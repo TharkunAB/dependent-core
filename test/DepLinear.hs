@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1751,71 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | The second key keeps the outer operand, while the default returns the observation.
+testNeedCaseLitSelection :: Bool
+testNeedCaseLitSelection =
+    case Is [LInt (Nonnegative BZero), LInt (Nonnegative (B1 BZero))] of
+        Is keys ->
+            case Is [ELit (LInt (Nonnegative BZero)), EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))] of
+                Is arms ->
+                    let ctxt = Is [ETerm (TPrim PInt), ETerm (TPrim PInt)]
+                        bodyTypes = LBCons TyLit (LBCons (TyIntAdd (TyVar EHere) (TyVar (EThere EHere))) LBNil)
+                        defaultType = TyVar EHere
+                        observation = TUOVar ctxt (Is Zero) EHere
+                        outside = TUOVar ctxt (Is (Succ Zero)) (EThere EHere)
+                        bodyUses =
+                            TLUCons
+                                (TUOLit ctxt)
+                                subUsageZeroMany
+                                (TLUCons (TUOIntAdd observation outside) (SUMult SMRefl) (TLUNil observation (SUMult SMOne)))
+                     in case checkTypedUsage
+                            []
+                            [ETerm (TPrim PInt)]
+                            (ECaseLit (ELit (LInt (Nonnegative (B1 BZero)))) (TPrim PInt) keys arms (EVar Zero))
+                            (TyCaseLit TyLit PrimitiveResult Refl bodyTypes defaultType) of
+                            Just (CheckedTypedUsage [UMult MMany] (TUOCaseLit (Is MMany) (TUOLit _) _)) ->
+                                case preserveNeedCaseLit
+                                    []
+                                    [ETerm (TPrim PInt)]
+                                    MMany
+                                    (LInt (Nonnegative (B1 BZero)))
+                                    (TPrim PInt)
+                                    keys
+                                    arms
+                                    (EVar Zero)
+                                    bodyTypes
+                                    defaultType
+                                    bodyUses
+                                    (LitBranchAdd (LitBranchVar Zero) (LitBranchVar (Succ Zero))) of
+                                    LiveNeedStep (TyIntAdd TyLit (TyVar EHere)) (TUOIntAdd (TUOLit _) (TUOVar _ (Is Zero) EHere)) (SCCons (UMult MMany) (UMult MMany) _ SCNil) NCaseLit ->
+                                        case preserveNeedCaseLit
+                                            []
+                                            [ETerm (TPrim PInt)]
+                                            MMany
+                                            (LInt (Nonnegative (B2 BZero)))
+                                            (TPrim PInt)
+                                            keys
+                                            arms
+                                            (EVar Zero)
+                                            bodyTypes
+                                            defaultType
+                                            bodyUses
+                                            (LitBranchVar Zero) of
+                                            LiveNeedStep TyLit (TUOLit _) (SCCons UZero (UMult MMany) _ SCNil) NCaseLit ->
+                                                testNeedCaseLitTargets keys arms
+                                            _ -> False
+                                    _ -> False
+                            _ -> False
+
+-- | The evaluator chooses the later key and the observed value in the default.
+testNeedCaseLitTargets :: foreach (keys :: List PrimLit) (arms :: List Expr) -> Bool
+testNeedCaseLitTargets keys arms =
+    case ( stepOfIn [] NoRoles [ETerm (TPrim PInt)] (ECaseLit (ELit (LInt (Nonnegative (B1 BZero)))) (TPrim PInt) keys arms (EVar Zero))
+         , stepOfIn [] NoRoles [ETerm (TPrim PInt)] (ECaseLit (ELit (LInt (Nonnegative (B2 BZero)))) (TPrim PInt) keys arms (EVar Zero))
+         ) of
+        (Just (Stepped (EIntAdd Int64Bits (ELit (LInt (Nonnegative (B1 BZero)))) (EVar Zero)) SLitCase), Just (Stepped (ELit (LInt (Nonnegative (B2 BZero)))) SLitCase)) -> True
+        _ -> False
+
 -- | A strict Solo case steps the producer in the erased function position.
 testNeedCaseSoloScrut :: Bool
 testNeedCaseSoloScrut =
@@ -3106,6 +3171,7 @@ linearTests =
     , ("linear preservation: an unready primitive field steps before arm selection", testNeedCasePrimitiveDemand)
     , ("linear preservation: one strict field steps with its dependent tail intact", testNeedConField)
     , ("linear preservation: evaluation cannot bypass an unready primitive field", testNeedConFieldOrder)
+    , ("linear preservation: literal key and default substitute the observed value within the join", testNeedCaseLitSelection)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)

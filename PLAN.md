@@ -1374,6 +1374,11 @@ outside the supported subset. See the [coverage counts](README.md).
        arm within the joined branch budget. A nullary constructor
        selects its corresponding ordinary or retained arm within that
        join. The retained target applies the original coercion.
+       A literal case selects the same key or default before and after
+       erasure. In branches formed from variables, literals and machine
+       addition, replacing the observed variable by the literal leaves
+       every outer charge unchanged. The selected charge stays within
+       the original branch join.
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

@@ -41,6 +41,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseMatchScrut,
     preserveNeedCaseMatchM,
     preserveNeedCaseMatchU,
+    LitBranchForm (..),
+    preserveNeedCaseLit,
     preserveNeedCaseLitScrut,
     preserveNeedCaseSoloScrut,
     preserveNeedHeadDeref,
@@ -61,9 +63,9 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
-import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
+import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
 import DHCore.Dep.Lemmas (substShiftTy, substShiftTys)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
@@ -92,7 +94,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk, TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
     LetTermVarOk,
@@ -133,14 +135,15 @@ import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, 
 import DHCore.Dep.Params (substShiftArgs)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
-import DHCore.Dep.PrimCase (validKeys (..))
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
 import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substParamsD (..), substParamsKindD (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMatchability, KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult, lenCtx (..))
+import DHCore.Dep.Subst (Hit (HitTerm), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMatchability, KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -1308,6 +1311,117 @@ preserveNeedCaseMatchU g m typing yes no =
      in case scaleZeroCtx m g of
             Refl -> case addCtxZeroL (supCtxLen lenY lenN) of
                 Refl -> LiveNeedStep typing no (subCtxSupR (sameLenTrans (sameLenSym lenY) lenN)) (NCase ReadyEnd (LThere LHere))
+
+-- | A literal branch with no local binder other than its scrutinee.
+type LitBranchForm :: Expr -> Type
+data LitBranchForm arm where
+    LitBranchVar :: foreach (x :: Nat) -> LitBranchForm (EVar x)
+    LitBranchValue :: LitBranchForm (ELit b)
+    LitBranchAdd :: LitBranchForm a -> LitBranchForm b -> LitBranchForm (EIntAdd w a b)
+
+-- | The kernel substitution for the observed primitive binder.
+literalSubst ::
+    foreach (l :: PrimLit) ->
+    SubstAt sig Zero (ETerm (TPrim (litType l)) : g) g (RANom (CoRefl unitBody)) (ELit l) (ETerm (TPrim (litType l)))
+literalSubst l = SZ (Is (ETerm (TPrim (litType l)))) (HitTerm (Is (ELit l)) TyLit)
+
+-- | Substitute the literal and retain exactly the charges of the outer variables.
+openLiteralUse ::
+    foreach (g :: List Entry) (l :: PrimLit) ->
+    LitBranchForm arm ->
+    TypedUsageOk sig (ETerm (TPrim (litType l)) : g) arm a (d0 : d) ->
+    TypedUsageOk sig g (substE Zero (termRepl (ELit l)) arm) (substTy Zero (termRepl (ELit l)) a) d
+openLiteralUse g _ (LitBranchVar Zero) (TUOVar _ _ EHere) = TUOLit (Is g)
+openLiteralUse _ _ (LitBranchVar Zero) (TUOVarR _ _ bad) = case bad of {}
+openLiteralUse _ _ (LitBranchVar Zero) (TUOVarTR _ _ bad) = case bad of {}
+openLiteralUse g l (LitBranchVar (Succ x)) (TUOVar _ _ old) =
+    case lookupSubst (ETerm (TPrim (litType l)) : g) (literalSubst l) old of
+        LSMiss ThZ new -> TUOVar (Is g) (Is x) new
+openLiteralUse g l (LitBranchVar (Succ x)) (TUOVarR _ _ old) =
+    case lookupSubst (ETerm (TPrim (litType l)) : g) (literalSubst l) old of
+        LSMiss ThZ new -> TUOVarR (Is g) (Is x) new
+openLiteralUse g l (LitBranchVar (Succ x)) (TUOVarTR _ _ old) =
+    case lookupSubst (ETerm (TPrim (litType l)) : g) (literalSubst l) old of
+        LSMiss ThZ new -> TUOVarTR (Is g) (Is x) new
+openLiteralUse g _ LitBranchValue (TUOLit _) = TUOLit (Is g)
+openLiteralUse g l (LitBranchAdd a b) (TUOIntAdd ua ub) =
+    case typedUsageLen ua of
+        SameLenCons _ _ _ -> case typedUsageLen ub of
+            SameLenCons _ _ _ -> TUOIntAdd (openLiteralUse g l a ua) (openLiteralUse g l b ub)
+
+-- | The chosen branch, its erased form, and its bound within the original join.
+type PickedLitBranch :: Sig -> List Entry -> PrimTy -> Ty -> Expr -> RTerm -> UsageCtx -> Type
+data PickedLitBranch sig g p r arm erased bound where
+    PickedLitBranch ::
+        forall sig g p r bound d0 d.
+        foreach (arm :: Expr) ->
+        HasType sig (ETerm (TPrim p) : g) arm (shiftTy Zero r) ->
+        TypedUsageOk sig (ETerm (TPrim p) : g) arm (shiftTy Zero r) (d0 : d) ->
+        SubCtx d bound ->
+        PickedLitBranch sig g p r arm (eraseTerm arm) bound
+
+-- | Carry a branch in the remaining alternatives through one skipped arm.
+pickLitRight ::
+    SameLen g da ->
+    SameLen g dr ->
+    PickedLitBranch sig g p r arm erased dr ->
+    PickedLitBranch sig g p r arm erased (supCtx da dr)
+pickLitRight before rest (PickedLitBranch arm typing usage bound) =
+    PickedLitBranch arm typing usage (subCtxTrans bound (subCtxSupR (sameLenTrans (sameLenSym before) rest)))
+
+-- | Select the same source and erased arm, including the default.
+pickLitBranch ::
+    foreach (i :: Maybe Nat) (arms :: List Expr) (def :: Expr) ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g p q ks arms def r bound ->
+    PickedLitBranch sig g p r (branchAt i arms def) (branchAt i (eraseTerms arms) (eraseTerm def)) bound
+pickLitBranch Nothing [] def LBNil typing (TLUNil usage _) =
+    case typedUsageLen usage of
+        SameLenCons _ _ len -> case sameLenR len of
+            Is d -> PickedLitBranch def typing usage (subCtxRefl d)
+pickLitBranch (Just _) [] def LBNil typing (TLUNil usage _) =
+    case typedUsageLen usage of
+        SameLenCons _ _ len -> case sameLenR len of
+            Is d -> PickedLitBranch def typing usage (subCtxRefl d)
+pickLitBranch Nothing (_ : arms) def (LBCons _ types) df (TLUCons usage _ uses) =
+    case typedUsageLen usage of
+        SameLenCons _ _ len -> pickLitRight len (typedLitAltsUsageLen uses) (pickLitBranch Nothing arms def types df uses)
+pickLitBranch (Just Zero) (arm : _) _ (LBCons typing _) _ (TLUCons usage _ uses) =
+    case typedUsageLen usage of
+        SameLenCons _ _ len ->
+            PickedLitBranch arm typing usage (subCtxSupL (sameLenTrans (sameLenSym len) (typedLitAltsUsageLen uses)))
+pickLitBranch (Just (Succ i)) (_ : arms) def (LBCons _ types) df (TLUCons usage _ uses) =
+    case typedUsageLen usage of
+        SameLenCons _ _ len -> pickLitRight len (typedLitAltsUsageLen uses) (pickLitBranch (Just i) arms def types df uses)
+
+-- | Select a supported literal branch and substitute the observed literal.
+preserveNeedCaseLit ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Mult) (l :: PrimLit) (r :: Ty) (ks :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
+    LitBranches sig (ETerm (TPrim (litType l)) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim (litType l)) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g (litType l) q ks arms def r bound ->
+    LitBranchForm (branchAt (findLit l ks) arms def) ->
+    LiveNeedStep
+        sig
+        g
+        (ECaseLit (ELit l) r ks arms def)
+        (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
+        r
+        (addCtx (scaleCtx q (zeroCtx g)) bound)
+preserveNeedCaseLit sig g q l r ks arms def types df uses form =
+    case pickLitBranch (findLit l ks) arms def types df uses of
+        PickedLitBranch arm typing usage bound ->
+            case substShiftTy Zero (termRepl (ELit l)) r of
+                Refl -> case eraseSubst Zero (termRepl (ELit l)) arm of
+                    Refl -> case scaleZeroCtx q g of
+                        Refl -> case addCtxZeroL (typedLitAltsUsageLen uses) of
+                            Refl ->
+                                LiveNeedStep
+                                    (tySubst sig Zero (ETerm (TPrim (litType l)) : g) g (RANom (CoRefl unitBody)) (ELit l) arm (literalSubst l) typing)
+                                    (openLiteralUse g l form usage)
+                                    bound
+                                    NCaseLit
 
 -- | Step a literal scrutinee without changing the keys, arms, or default.
 preserveNeedCaseLitScrut ::
