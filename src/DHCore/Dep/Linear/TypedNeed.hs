@@ -94,8 +94,10 @@ module DHCore.Dep.Linear.TypedNeed (
 
 import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, ltSuccR, thickGt, thickLt)
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
-import DHCore.Dep.AppendixC.Scoping (lookupEntryLtLen)
+import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen)
+import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
+import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
@@ -186,7 +188,7 @@ import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseT
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
 import qualified DHCore.Dep.Subst as DepSubst
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -1810,9 +1812,39 @@ instantiateLookupGrade c g g' m x sub arg at = case multGradeCut sub of
         LSMiss w _ -> case (thickOf w, thickAtMultLevel (lenCtx g') c x cut (lookupEntryLtLen at) w) of
             (Refl, Refl) -> MOVar
 
+-- | Recover a lookup from the bound already checked for this variable.
+boundedGradeEntry ::
+    foreach (g :: List Entry) (x :: Nat) ->
+    LTNat x (lenCtx g) ->
+    FoundEntry g x
+boundedGradeEntry [] _ impossible = case impossible of {}
+boundedGradeEntry (entry : _) Zero _ = FoundEntry (shiftEntry Zero entry) EHere
+boundedGradeEntry (_ : g) (Succ x) (LESucc bound) =
+    case boundedGradeEntry g x bound of
+        FoundEntry entry at -> FoundEntry (shiftEntry Zero entry) (EThere at)
+
+-- | Open a parsed grade using only the scope of its erased type.
+openScopedGrade ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (m :: Mult) (p :: Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    ScopedU (lenCtx g) (eraseTy p) ->
+    MultOfTy (lenCtx g) p grade ->
+    MultOfTy
+        (lenCtx g')
+        (substTy c (cohEvidence k0 e0) p)
+        (substMult (subLevel (lenCtx g) c) m grade)
+openScopedGrade _ _ _ _ TMultOne _ _ _ MOOne = MOOne
+openScopedGrade _ _ _ _ TMultMany _ _ _ MOMany = MOMany
+openScopedGrade c g g' m (TVar x) sub arg (SUVar bound) MOVar =
+    case boundedGradeEntry g x bound of
+        FoundEntry _ at -> instantiateLookupGrade c g g' m x sub arg at
+openScopedGrade c g g' m (TMultMul p q) sub arg (SUNode (SUsCons (SUNom sp) (SUsCons (SUNom sq) SUsNil))) (MOMul gp gq) =
+    MOMul (openScopedGrade c g g' m p sub arg sp gp) (openScopedGrade c g g' m q sub arg sq gq)
+
 -- | Carry a checked multiplicity parse through an arbitrary scoped cut.
 instantiateGradeAt ::
-    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (m :: Mult) (p :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (m :: Mult) (p :: Ty) ->
     SubstAt sig c g g' k0 e0 h ->
     MultOfTy (lenCtx g') (reflect e0) m ->
     HasKind sig g p (KTy TMultiplicity) ->
@@ -1821,14 +1853,8 @@ instantiateGradeAt ::
         (lenCtx g')
         (substTy c (cohEvidence k0 e0) p)
         (substMult (subLevel (lenCtx g) c) m grade)
-instantiateGradeAt _ _ _ _ TMultOne _ _ _ MOOne = MOOne
-instantiateGradeAt _ _ _ _ TMultMany _ _ _ MOMany = MOMany
-instantiateGradeAt c g g' m (TMultMul p q) sub arg (KMultMul kp kq) (MOMul gp gq) =
-    MOMul (instantiateGradeAt c g g' m p sub arg kp gp) (instantiateGradeAt c g g' m q sub arg kq gq)
-instantiateGradeAt c g g' m (TVar x) sub arg (KVarT at) MOVar = instantiateLookupGrade c g g' m x sub arg at
-instantiateGradeAt c g g' m (TVar x) sub arg (KVarTR at) MOVar = instantiateLookupGrade c g g' m x sub arg at
-instantiateGradeAt c g g' m (TVar x) sub arg (KVarR at) MOVar = instantiateLookupGrade c g g' m x sub arg at
-instantiateGradeAt c g g' m (TVar x) sub arg (KVarO at) MOVar = instantiateLookupGrade c g g' m x sub arg at
+instantiateGradeAt sig c g g' m p sub arg kind =
+    openScopedGrade c g g' m p sub arg (kindTyScopedU sig g p kind)
 
 {- | Instantiate the usage bound of an ordinary application with a checked
 arrow grade. The operands keep their usage vectors in the erased-beta fragment.
@@ -2002,7 +2028,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                 let level = subLevel (lenCtx g) c
                  in InstantiatedAppUse
                         (TUOApp (Is grade) mp oldF oldX)
-                        (TUOApp (Is (substMult level m grade)) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
+                        (TUOApp (Is (substMult level m grade)) (instantiateGradeAt sig c g g' m p sub mult kp mp) newF newX)
                         (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
     MultAppRetained p grade b kp mp tf tx -> case e of
         EApp f x -> case (substSubstTy Zero c LEZero (cohEvidence k0 e0) (termRepl x) b, substReflect c k0 e0 x) of
@@ -2012,7 +2038,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         let level = subLevel (lenCtx g) c
                          in InstantiatedAppUse
                                 (TUOAppR (Is grade) mp oldF oldX)
-                                (TUOAppR (Is (substMult level m grade)) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
+                                (TUOAppR (Is (substMult level m grade)) (instantiateGradeAt sig c g g' m p sub mult kp mp) newF newX)
                                 (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
     MultAppType b child -> case e of
         ETApp f t -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
@@ -2045,7 +2071,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                     (TUOLam (Is grade) mp old headBound)
                                     ( TUOLam
                                         (Is (substMult level m grade))
-                                        (instantiateGradeAt c g g' m p sub mult kp mp)
+                                        (instantiateGradeAt sig c g g' m p sub mult kp mp)
                                         new
                                         (subUsageTrans middle headUse (subUsageSubst level m headBound))
                                     )
@@ -2061,7 +2087,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                     (TUOLamR (Is grade) mp old headBound)
                                     ( TUOLamR
                                         (Is (substMult level m grade))
-                                        (instantiateGradeAt c g g' m p sub mult kp mp)
+                                        (instantiateGradeAt sig c g g' m p sub mult kp mp)
                                         new
                                         (subUsageTrans middle headUse (subUsageSubst level m headBound))
                                     )
@@ -2110,7 +2136,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 SameLenCons _ _ lenBody ->
                                     let level = subLevel (lenCtx g) c
                                         newGrade = substMult level m grade
-                                        newMult = instantiateGradeAt c g g' m p sub mult kp mp
+                                        newMult = instantiateGradeAt sig c g g' m p sub mult kp mp
                                         newIndex = letIndexSubst c (cohEvidence k0 e0) p body index
                                         newHead = subUsageTrans middle headUse (subUsageSubst level m headBound)
                                      in InstantiatedAppUse
