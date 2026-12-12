@@ -33,6 +33,8 @@ module DHCore.Dep.Linear.TypedNeed (
     instantiateUsage (..),
     preserveNeedMultAppBeta,
     preserveNeedMultArrowBeta,
+    MultAppTree (..),
+    preserveNeedMultTreeBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
     preserveNeedSizeOrdAppBeta,
@@ -1770,27 +1772,98 @@ preserveNeedMultArrowBeta ::
         (instTy r t)
         (instantiateUsage (lenCtx g) m (addCtx df (scaleCtx grade dx)))
 preserveNeedMultArrowBeta sig g t m p grade f x kind mult arrowKind arrowMult tf tx uf ux ff fx =
+    preserveNeedMultTreeBeta
+        sig
+        g
+        t
+        m
+        (EApp f x)
+        kind
+        mult
+        (TyApp tf tx)
+        (MultAppNode p grade arrowKind arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
+
+-- | An ordinary application tree with erased-beta leaves.
+type MultAppTree :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
+data MultAppTree sig g e a d where
+    MultAppLeaf ::
+        ErasedBetaForm e ->
+        TypedUsageOk sig (EType (KTy TMultiplicity) : g) e a (UZero : d) ->
+        MultAppTree sig g e a d
+    MultAppNode ::
+        forall {sig} {g} {b} {f} {x} {tm} {mf} {a} {df} {dx}.
+        foreach (p :: Ty) (grade :: Mult) ->
+        HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
+        MultOfTy (Succ (lenCtx g)) p grade ->
+        MultAppTree sig g f (TArr tm mf p a b) df ->
+        MultAppTree sig g x a dx ->
+        MultAppTree sig g (EApp f x) b (addCtx df (scaleCtx grade dx))
+
+-- | The opened usage is bounded by the instantiation of its source usage.
+type InstantiatedAppUse :: Sig -> List Entry -> Ty -> Mult -> Expr -> Ty -> UsageCtx -> Type
+data InstantiatedAppUse sig g t m e a d where
+    InstantiatedAppUse ::
+        TypedUsageOk sig (EType (KTy TMultiplicity) : g) e a (UZero : d) ->
+        TypedUsageOk sig g (substE Zero (typeRepl t) e) (instTy a t) du ->
+        SubCtx du (instantiateUsage (lenCtx g) m d) ->
+        InstantiatedAppUse sig g t m e a d
+
+-- | Carry exact leaf usages and ordered application bounds through substitution.
+openMultAppTree ::
+    foreach (g :: List Entry) (t :: Ty) (m :: Mult) (e :: Expr) ->
+    HasKind sig g t (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) t m ->
+    MultAppTree sig g e a d ->
+    InstantiatedAppUse sig g t m e a d
+openMultAppTree g t m e kind mult tree = case tree of
+    MultAppLeaf form use ->
+        case kindedCanon t kind of
+            Refl -> case instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) form use of
+                Refl ->
+                    let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
+                        opened = openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) e ErasedType sub Refl form use
+                     in case sameLenR (typedUsageLen opened) of
+                            Is d -> InstantiatedAppUse use opened (subCtxRefl d)
+    MultAppNode p grade kp mp tf tx -> case e of
+        EApp f x -> case (openMultAppTree g t m f kind mult tf, openMultAppTree g t m x kind mult tx) of
+            (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
+                case (sameLenR (typedUsageLen oldF), sameLenR (typedUsageLen oldX), typedUsageBF oldX, uScaleZeroEq grade) of
+                    (Is (_ : df), Is (_ : dx), BFCCons _ _ bfOldX, Refl) ->
+                        case instantiateUsageAdd (lenCtx g) m df (scaleCtx grade dx) of
+                            Refl ->
+                                let newGrade = substMult (lenCtx g) m grade
+                                    scaleBound = subCtxScaleBF newGrade newGrade (typedUsageBF newX) SMRefl boundX
+                                    substBound = instantiateUsageScale (lenCtx g) m grade bfOldX
+                                 in InstantiatedAppUse
+                                        (TUOApp (Is grade) mp oldF oldX)
+                                        (TUOApp (Is newGrade) (instantiateArrowGrade g t m p kind mult kp mp) newF newX)
+                                        (subCtxAdd boundF (subCtxTrans scaleBound substBound))
+
+-- | Open the checked application tree in the single erased beta step.
+preserveNeedMultTreeBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) (m :: Mult) (body :: Expr) ->
+    HasKind sig g t (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) t m ->
+    HasType sig (EType (KTy TMultiplicity) : g) body a ->
+    MultAppTree sig g body a d ->
+    LiveNeedStep
+        sig
+        g
+        (ETApp (ETLam mode (KTy TMultiplicity) body) t)
+        (substE Zero (typeRepl t) body)
+        (instTy a t)
+        (instantiateUsage (lenCtx g) m d)
+preserveNeedMultTreeBeta sig g t m body kind mult typing tree =
     let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
-        body = EApp f x
-     in case kindedCanon t kind of
-            Refl -> case (sameLenR (typedUsageLen uf), sameLenR (typedUsageLen ux), typedUsageBF ux) of
-                (Is (_ : df), Is (_ : dx), BFCCons _ _ bdx) ->
-                    case (instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) ff uf, instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) fx ux) of
-                        (Refl, Refl) ->
-                            case instantiateUsageAdd (lenCtx g) m df (scaleCtx grade dx) of
-                                Refl -> case eraseSubst Zero (typeRepl t) body of
-                                    Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) (TyApp tf tx) of
-                                        Refl ->
-                                            LiveNeedStep
-                                                (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub (TyApp tf tx))
-                                                ( TUOApp
-                                                    (Is (substMult (lenCtx g) m grade))
-                                                    (instantiateArrowGrade g t m p kind mult arrowKind arrowMult)
-                                                    (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) f ErasedType sub Refl ff uf)
-                                                    (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) x ErasedType sub Refl fx ux)
-                                                )
-                                                (subCtxAdd (subCtxRefl df) (instantiateUsageScale (lenCtx g) m grade bdx))
-                                                NUnbox
+     in case openMultAppTree g t m body kind mult tree of
+            InstantiatedAppUse _ use bound -> case eraseSubst Zero (typeRepl t) body of
+                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) typing of
+                    Refl ->
+                        LiveNeedStep
+                            (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub typing)
+                            use
+                            bound
+                            NUnbox
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::

@@ -26,7 +26,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultAppBeta, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedMultAppBeta, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
@@ -2371,6 +2371,54 @@ testNeedMultArrowProduct =
         (KMultMul (KVarT EHere) (KVarT (EThere EHere)))
         (MOMul MOVar MOVar)
 
+-- | An enclosing application scales the full substituted usage of its argument.
+testNeedMultTreeBeta :: Bool
+testNeedMultTreeBeta =
+    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            let h = EType (KTy TMultiplicity) : g
+                f = EVar (Succ (Succ (Succ Zero)))
+                x = EVar (Succ (Succ Zero))
+                p = TVar Zero
+                qp = TMultMul (TVar (Succ Zero)) (TVar Zero)
+                body = EApp (ETApp f p) (EApp (ETApp f qp) x)
+                fTy = TyVar (EThere (EThere (EThere EHere)))
+                xTy = TyVar (EThere (EThere EHere))
+                pKind = KVarT EHere
+                qpKind = KMultMul (KVarT (EThere EHere)) (KVarT EHere)
+                bodyTy = TyApp (TyTApp fTy pKind) (TyApp (TyTApp fTy qpKind) xTy)
+                sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultOne
+                fUse = TUOVar (Is h) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere)))
+                xUse = TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
+                fnForm = ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ (Succ Zero)))))
+                argForm = ErasedBetaBase (LitBranchVar (Succ (Succ Zero)))
+                pGrade = MVar (Succ (Succ (Succ Zero)))
+                qGrade = MVar (Succ (Succ Zero))
+                inner = MultAppNode qp (MMul qGrade pGrade) qpKind (MOMul MOVar MOVar) (MultAppLeaf fnForm (TUOTApp fUse)) (MultAppLeaf argForm xUse)
+                tree :: MultAppTree [] g body TMatchability [UZero, UMult (MMul pGrade (MMul qGrade pGrade)), UMult MMany]
+                tree = MultAppNode p pGrade pKind MOVar (MultAppLeaf fnForm (TUOTApp fUse)) inner
+             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                    Is e -> case checkTypedUsage [] g e sourceTy of
+                        Just (CheckedTypedUsage [UZero, UMult old, UMult MMany] (TUOTApp (TUOTLam (TUOApp _ _ _ (TUOApp _ _ _ _)) _))) ->
+                            case (eqMult old (MMul pGrade (MMul qGrade pGrade)), stepOfIn [] NoRoles g e) of
+                                (Just Refl, Just (Stepped target STBeta)) ->
+                                    case eqE target (EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) (EApp (ETApp (EVar (Succ (Succ Zero))) (TMultMul (TVar Zero) TMultOne)) (EVar (Succ Zero)))) of
+                                        Just Refl -> case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne bodyTy tree of
+                                            LiveNeedStep
+                                                (TyApp (TyTApp (TyVar _) _) (TyApp (TyTApp (TyVar _) _) (TyVar _)))
+                                                (TUOApp _ MOOne (TUOTApp _) (TUOApp _ (MOMul MOVar MOOne) (TUOTApp _) _))
+                                                (SCCons UZero UZero _ (SCCons (UMult actual) (UMult bound) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)))
+                                                edge@NUnbox ->
+                                                    case (eqMult actual (MMul qGrade MOne), eqMult bound (MMul MOne (MMul qGrade MOne))) of
+                                                        (Just Refl, Just Refl) ->
+                                                            case needStepTarget (RUnbox (RBox (RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ Zero))))))) edge of
+                                                                Is (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)))) -> True
+                                                        _ -> False
+                                            _ -> False
+                                        Nothing -> False
+                                _ -> False
+                        _ -> False
+
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
 testNeedErasedNominalBeta =
@@ -4054,6 +4102,7 @@ linearTests =
     , ("linear preservation: erased beta keeps the outer multiplicity level", testNeedMultAppBeta (TVar Zero) (MVar (Succ (Succ Zero))) (KVarT EHere) MOVar)
     , ("linear preservation: erased beta preserves a scoped outer arrow grade", testNeedMultArrowOuter)
     , ("linear preservation: erased beta preserves the order of symbolic grade products", testNeedMultArrowProduct)
+    , ("linear preservation: erased beta scales the nested application budget", testNeedMultTreeBeta)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
