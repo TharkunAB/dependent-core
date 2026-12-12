@@ -28,11 +28,11 @@ import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiftedCaseSlots (..), Liv
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
-import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
-import DHCore.Dep.StrictFields (ErasedSlot (EraseTy), FieldsReady (..), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsEx, SlotMultsField, SlotMultsNil), SlotsOk (SlotsEx, SlotsField, SlotsNil), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
+import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldsReady (..), LazySlot (LazyTm))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RARep, RANom), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -2496,6 +2496,7 @@ testNeedCaseExistentialField =
                     []
                     [SEx KType, SField TMultMany (TVar Zero)]
                     [TMatchability]
+                    []
                     [EVar Zero]
                     TMatchability
                     [EMatch Unmatchable, ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EMatch Matchable))]
@@ -2514,6 +2515,93 @@ testNeedCaseExistentialField =
                         (TUOApp _ MOMany (TUOTApp _) (TUOVar _ (Is Zero) EHere))
                         (SCCons (UMult MMany) (UMult MMany) _ SCNil)
                         (NCase (ReadyErased EraseTy (ReadyLazy LazyTm ReadyEnd)) (LThere LHere)) -> True
+                    _ -> False
+            _ -> False
+
+-- | The field type uses the preceding nominal coercion.
+type EqualityFieldSlots = [SEq (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
+
+-- | The second constructor stores both equations and a lifted field.
+type EqualityFieldSig = [MkDecl [] [MkCon [], MkCon EqualityFieldSlots], MkDecl [KTy TMatchability] [MkCon []]]
+
+-- | The source field is indexed by the exact nominal witness.
+type EqualityFieldCtx = [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
+
+-- | The selected arm applies the two actual witnesses in slot order.
+testNeedCaseEqualityFields :: Bool
+testNeedCaseEqualityFields =
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg EqualityFieldSig Zero [] [MkCon [], MkCon EqualityFieldSlots]
+        slots = SlotMultsEq (SlotMultsEqR (SlotMultsField MPOneL SlotMultsNil))
+        conFields =
+            SlotsEq
+                (CTrans (CRefl KMatchability) (CRefl KMatchability))
+                (SlotsEqR (RCSym (RCRefl KMultiplicity)) (SlotsField (TyVar EHere) SlotsNil))
+        ctxt :: Is EqualityFieldCtx
+        ctxt = Is [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
+        conUses = TSUEq (TSUEqR (TSUField (Is MMany) MOMany (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt)))
+        indexedKind = KApp (KCon (LThere LHere)) (KTm (TyCast TyMatch (CVar (EThere EHere)) KMatchability) Refl) TRKType
+        fieldKind = KArr (KTm TyMatch Refl) KMultMany indexedKind KMatchability
+        chosen =
+            TyCoLam
+                KMatchability
+                KMatchability
+                (KCoArrR KMultiplicity KMultiplicity fieldKind)
+                (TyCoLamR KMultiplicity KMultiplicity fieldKind (TyLam KMultMany indexedKind TyMatch (FreshTyFlag Zero TMatchability Refl)))
+        chosenUse =
+            TUOCoLam
+                ( TUOCoLamR
+                    ( TUOLam
+                        (Is MMany)
+                        MOMany
+                        (TUOMatch (Is [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))), ECoerR TMultiplicity TMultiplicity, ECoer TMatchability TMatchability, ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]))
+                        subUsageZeroMany
+                    )
+                    SUZero
+                )
+                SUZero
+        armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slots chosen AltsNil)
+        armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne slots chosenUse)
+     in case checkTypedUsage
+            [ MkDecl [] [MkCon [], MkCon [SEq (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
+            , MkDecl [KTy TMatchability] [MkCon []]
+            ]
+            [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
+            ( ECase
+                TMultOne
+                (ECon Zero (Succ Zero) [] [TagCo, TagCo, TagTm] [] [RANom (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)), RARep (RCoSym (RCoRefl TMultiplicity))] [EVar Zero])
+                TMatchability
+                [EMatch Unmatchable, ECoLam TMatchability TMatchability (ECoLamR TMultiplicity TMultiplicity (ELam ModeP TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))) (EMatch Matchable)))]
+            )
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            Just (CheckedTypedUsage [UMult MMany] (TUOCase (Is MOne) MOOne _ _ _)) ->
+                case preserveNeedCaseSlots
+                    [ MkDecl [] [MkCon [], MkCon [SEq (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
+                    , MkDecl [KTy TMatchability] [MkCon []]
+                    ]
+                    MOne
+                    TMultOne
+                    []
+                    [SEq (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
+                    []
+                    [RANom (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)), RARep (RCoSym (RCoRefl TMultiplicity))]
+                    [EVar Zero]
+                    TMatchability
+                    [EMatch Unmatchable, ECoLam TMatchability TMatchability (ECoLamR TMultiplicity TMultiplicity (ELam ModeP TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))) (EMatch Matchable)))]
+                    MOOne
+                    declaration
+                    KArgsNil
+                    (LThere LHere)
+                    (LThere LHere)
+                    (LCSCo (LCSCoR (LCSField LCSNil)))
+                    conFields
+                    conUses
+                    armTypes
+                    armUses of
+                    LiveNeedStep
+                        (TyApp (TyCoAppR (TyCoApp _ (CTrans (CRefl _) (CRefl _))) (RCSym (RCRefl _))) (TyVar EHere))
+                        (TUOApp _ MOMany (TUOCoAppR (TUOCoApp _)) (TUOVar _ (Is Zero) EHere))
+                        (SCCons (UMult MMany) (UMult MMany) _ SCNil)
+                        (NCase (ReadyErased EraseCo (ReadyErased EraseCo (ReadyLazy LazyTm ReadyEnd))) (LThere LHere)) -> True
                     _ -> False
             _ -> False
 
@@ -2738,6 +2826,7 @@ linearTests =
     , ("linear preservation: a selected Many field keeps its instantiated type and charge", testNeedCaseFieldMany)
     , ("linear preservation: an ordinary arm keeps a later field at its exact index", testNeedCaseDependentFields)
     , ("linear preservation: an existential application instantiates the chosen lifted field", testNeedCaseExistentialField)
+    , ("linear preservation: an ordinary arm applies its exact nominal and representational witnesses", testNeedCaseEqualityFields)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

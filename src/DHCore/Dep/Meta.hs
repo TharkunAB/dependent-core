@@ -16,6 +16,7 @@ module DHCore.Dep.Meta (
     substAltTy (..),
     applyAlt (..),
     substGAltTy (..),
+    substGAltTyEnv (..),
     applyGAlt (..),
     applyFunction (..),
     lookupUnique,

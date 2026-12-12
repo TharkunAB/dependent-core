@@ -1380,7 +1380,9 @@ outside the supported subset. See the [coverage counts](README.md).
        stays within the case grade times the declared field grade. An
        ordinary arm can also apply erased existential type arguments.
        Each exact argument instantiates the remaining field telescope
-       without contributing a usage charge.
+       without contributing a usage charge. Nominal and representational
+       equality slots likewise apply their original evidence in order.
+       A nominal slot also makes the evidence available to later slots.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm
