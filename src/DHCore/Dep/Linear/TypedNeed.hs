@@ -92,7 +92,7 @@ module DHCore.Dep.Linear.TypedNeed (
     spentOneLetNotSpineDemanded,
 ) where
 
-import DHCore.Arith (LE (LESucc, LEZero), LTNat, leRefl, leToLtSucc, ltSuccR, thickLt)
+import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, ltSuccR, thickGt, thickLt)
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
 import DHCore.Dep.AppendixC.Scoping (lookupEntryLtLen)
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
@@ -180,10 +180,11 @@ import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), I
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
+import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), lookupSubst, thickOf, tySubst)
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
+import DHCore.Type (thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -1720,16 +1721,76 @@ multLevelLt Zero _ bad = case bad of {}
 multLevelLt (Succ depth) Zero _ = leToLtSucc (leRefl depth)
 multLevelLt (Succ depth) (Succ x) (LESucc valid) = ltSuccR (multLevelLt depth x valid)
 
--- | Removing a newer binder keeps the level of a checked outer variable.
-instantiateOuterGrade ::
-    foreach (g :: List Entry) (x :: Nat) (m :: Mult) ->
-    LookupEntry g x en ->
-    MultOfTy (lenCtx g) (TVar x) (substMult (lenCtx g) m (MVar (subLevel (lenCtx g) x)))
-instantiateOuterGrade g x _ lookupProof =
-    case thickLt (lenCtx g) (subLevel (lenCtx g) x) (multLevelLt (lenCtx g) x (lookupEntryLtLen lookupProof)) of
-        Refl -> MOVar
+{- | Removing a de Bruijn index corresponds to removing its level.
+The old index is scoped at depth d+1, and its survivor is at depth d.
+-}
+thickAtMultLevel ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) ->
+    LE c d ->
+    LTNat x (Succ d) ->
+    Thick c x y ->
+    thick (subLevel (Succ d) c) (subLevel (Succ d) x) :~: Just (subLevel d y)
+thickAtMultLevel _ Zero Zero _ _ bad = case bad of {}
+thickAtMultLevel d Zero (Succ x) _ (LESucc scoped) ThZ =
+    thickLt d (subLevel d x) (multLevelLt d x scoped)
+thickAtMultLevel Zero (Succ _) _ bad _ _ = case bad of {}
+thickAtMultLevel (Succ d) (Succ c) Zero (LESucc cut) _ ThS0 =
+    thickGt (subLevel (Succ d) c) d (invLESucc (multLevelLt (Succ d) c (leToLtSucc cut)))
+thickAtMultLevel (Succ d) (Succ c) (Succ x) (LESucc cut) (LESucc scoped) (ThSS w) =
+    thickAtMultLevel d c x cut scoped w
 
--- | Transport the parsed grade through the exact type substitution.
+-- | A substitution removes one entry and its cut lies within the source context.
+type MultGradeCut :: Nat -> List Entry -> List Entry -> Type
+data MultGradeCut c g g' where
+    MultGradeCut ::
+        lenCtx g :~: Succ (lenCtx g') ->
+        LE c (lenCtx g') ->
+        MultGradeCut c g g'
+
+-- | Obtain the depth relation from the checked substitution.
+multGradeCut :: SubstAt sig c g g' k0 e0 h -> MultGradeCut c g g'
+multGradeCut (SZ _ _) = MultGradeCut Refl LEZero
+multGradeCut (SS _ _ sub) = case multGradeCut sub of
+    MultGradeCut Refl cut -> MultGradeCut Refl (LESucc cut)
+
+-- | In a grade, a lookup either names the removed variable or survives it.
+instantiateLookupGrade ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (m :: Mult) (x :: Nat) ->
+    SubstAt sig c g g' k0 e0 h ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    LookupEntry g x en ->
+    MultOfTy
+        (lenCtx g')
+        (substTy c (cohEvidence k0 e0) (TVar x))
+        (substMult (subLevel (lenCtx g) c) m (MVar (subLevel (lenCtx g) x)))
+instantiateLookupGrade c g g' m x sub arg at = case multGradeCut sub of
+    MultGradeCut Refl cut -> case lookupSubst g sub at of
+        LSHit _ -> case (thickSame c, instantiateBoundLevel (subLevel (lenCtx g) c) m) of
+            (Refl, Refl) -> arg
+        LSMiss w _ -> case (thickOf w, thickAtMultLevel (lenCtx g') c x cut (lookupEntryLtLen at) w) of
+            (Refl, Refl) -> MOVar
+
+-- | Carry a checked multiplicity parse through an arbitrary scoped cut.
+instantiateGradeAt ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (m :: Mult) (p :: Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    HasKind sig g p (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) p grade ->
+    MultOfTy
+        (lenCtx g')
+        (substTy c (cohEvidence k0 e0) p)
+        (substMult (subLevel (lenCtx g) c) m grade)
+instantiateGradeAt _ _ _ _ TMultOne _ _ _ MOOne = MOOne
+instantiateGradeAt _ _ _ _ TMultMany _ _ _ MOMany = MOMany
+instantiateGradeAt c g g' m (TMultMul p q) sub arg (KMultMul kp kq) (MOMul gp gq) =
+    MOMul (instantiateGradeAt c g g' m p sub arg kp gp) (instantiateGradeAt c g g' m q sub arg kq gq)
+instantiateGradeAt c g g' m (TVar x) sub arg (KVarT at) MOVar = instantiateLookupGrade c g g' m x sub arg at
+instantiateGradeAt c g g' m (TVar x) sub arg (KVarTR at) MOVar = instantiateLookupGrade c g g' m x sub arg at
+instantiateGradeAt c g g' m (TVar x) sub arg (KVarR at) MOVar = instantiateLookupGrade c g g' m x sub arg at
+instantiateGradeAt c g g' m (TVar x) sub arg (KVarO at) MOVar = instantiateLookupGrade c g g' m x sub arg at
+
+-- | The erased type beta removes the newest level.
 instantiateArrowGrade ::
     foreach (g :: List Entry) (t :: Ty) (m :: Mult) (p :: Ty) ->
     HasKind sig g t (KTy TMultiplicity) ->
@@ -1737,17 +1798,8 @@ instantiateArrowGrade ::
     HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
     MultOfTy (Succ (lenCtx g)) p grade ->
     MultOfTy (lenCtx g) (instTy p t) (substMult (lenCtx g) m grade)
-instantiateArrowGrade _ _ _ TMultOne _ _ _ MOOne = MOOne
-instantiateArrowGrade _ _ _ TMultMany _ _ _ MOMany = MOMany
-instantiateArrowGrade g t m (TMultMul p q) kind arg (KMultMul kp kq) (MOMul gp gq) =
-    MOMul (instantiateArrowGrade g t m p kind arg kp gp) (instantiateArrowGrade g t m q kind arg kq gq)
-instantiateArrowGrade g t m (TVar Zero) kind arg _ MOVar =
-    case (kindedCanon t kind, instantiateBoundLevel (lenCtx g) m) of
-        (Refl, Refl) -> arg
-instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarT (EThere at)) MOVar = instantiateOuterGrade g x m at
-instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarTR (EThere at)) MOVar = instantiateOuterGrade g x m at
-instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarR (EThere at)) MOVar = instantiateOuterGrade g x m at
-instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarO (EThere at)) MOVar = instantiateOuterGrade g x m at
+instantiateArrowGrade g t m p kind arg kp grade = case kindedCanon t kind of
+    Refl -> instantiateGradeAt Zero (EType (KTy TMultiplicity) : g) g m p (SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)) arg kp grade
 
 {- | Instantiate the usage bound of an ordinary application with a checked
 arrow grade. The operands keep their usage vectors in the erased-beta fragment.
