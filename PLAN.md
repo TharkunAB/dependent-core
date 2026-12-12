@@ -1388,6 +1388,12 @@ outside the supported subset. See the [coverage counts](README.md).
        A ready primitive slot already contains a literal. The arm
        receives its existing Many thunk without an extra usage charge.
        Before selection the strict slot must reach that literal.
+       Primitive field congruence lifts the live runtime edge of the
+       first pending primitive to the constructor. An earlier strict
+       field must already be a literal. The other fields keep their
+       types, witnesses and charges. The changed primitive contributes
+       at Many and does not change the environment for later slots.
+       A source field step that erases to zero is outside this lemma.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm

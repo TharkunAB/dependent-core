@@ -28,6 +28,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedIntAddLeft,
     preserveNeedIntAddRight,
     preserveNeedIntAddValues,
+    NeedSlotStep (..),
+    preserveNeedConField,
     preserveNeedCaseScrut,
     preserveNeedCaseNullary,
     preserveNeedCaseField,
@@ -59,7 +61,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -129,16 +131,16 @@ import DHCore.Dep.Linear.Usage (
 import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
 import DHCore.Dep.Params (substShiftArgs)
-import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
+import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
 import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
-import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMatchability, KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult, lenCtx (..))
+import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substParamsD (..), substParamsKindD (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMatchability, KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -448,6 +450,125 @@ preserveNeedIntAddValues g _ _ _ =
     case scaleZeroCtx MMany g of
         Refl -> case addCtxZeroL (zeroCtxLen g) of
             Refl -> LiveNeedStep TyLit (TUOLit (Is g)) (subCtxRefl (zeroCtx g)) NIntAddValues
+
+-- | A typed step in the first primitive slot that has not reached a literal.
+type NeedSlotStep :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Expr -> List Arg -> UsageCtx -> Type
+data NeedSlotStep sig g slots xs kos es fs env bound where
+    NeedPrimHere ::
+        LiveNeedStep sig g e e' (TPrim p) de ->
+        SlotsOk sig g slots xs kos es env ->
+        TypedSlotsUsageOk sig g slots xs kos es env dr ->
+        NeedSlotStep sig g (SPrimField p : slots) xs kos (e : es) (e' : es) env (addCtx (scaleCtx MMany de) dr)
+    NeedPastPrim ::
+        forall {sig} {g} {xs} {kos} {env} {slots} {es} {fs} {dr} (l :: PrimLit).
+        Is g ->
+        NeedSlotStep sig g slots xs kos es fs env dr ->
+        NeedSlotStep sig g (SPrimField (litType l) : slots) xs kos (ELit l : es) (ELit l : fs) env (addCtx (scaleCtx MMany (zeroCtx g)) dr)
+    NeedPastField ::
+        Is m ->
+        MultOfTy (lenCtx g) (substParamsD Zero env mp) m ->
+        HasType sig g e (substParamsD Zero env f) ->
+        TypedUsageOk sig g e (substParamsD Zero env f) de ->
+        NeedSlotStep sig g slots xs kos es fs (ArgTy (reflect e) : env) dr ->
+        NeedSlotStep sig g (SField mp f : slots) xs kos (e : es) (e : fs) env (addCtx (scaleCtx m de) dr)
+    NeedPastEx ::
+        HasKind sig g x (substParamsKindD Zero env k) ->
+        NeedSlotStep sig g slots xs kos es fs (ArgTy x : env) dr ->
+        NeedSlotStep sig g (SEx k : slots) (x : xs) kos es fs env dr
+    NeedPastEq ::
+        CoHas sig g co (substParamsD Zero env l) (substParamsD Zero env r) ->
+        NeedSlotStep sig g slots xs kos es fs (ArgCo co : env) dr ->
+        NeedSlotStep sig g (SEq (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
+    NeedPastEqR ::
+        RCoHas sig g co (substParamsD Zero env l) (substParamsD Zero env r) ->
+        NeedSlotStep sig g slots xs kos es fs env dr ->
+        NeedSlotStep sig g (SEqR (MkEqn l r) : slots) xs (RARep co : kos) es fs env dr
+    NeedPastSizeOrd ::
+        SizeOrdHas sig g ev (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env r)) ->
+        NeedSlotStep sig g slots xs kos es fs env dr ->
+        NeedSlotStep sig g (SSizeOrd rel s l r : slots) xs (RASizeOrd ev : kos) es fs env dr
+
+-- | Target typing, usage bound, and erased edge for a step in the slot list.
+type NeedSlotTarget :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Expr -> List Arg -> UsageCtx -> Type
+data NeedSlotTarget sig g slots xs kos es fs env bound where
+    NeedSlotTarget ::
+        SlotsOk sig g slots xs kos fs env ->
+        TypedSlotsUsageOk sig g slots xs kos fs env d ->
+        SubCtx d bound ->
+        FieldStep RLit NeedStep (slotOrder slots) (eraseTerms es) (eraseTerms fs) ->
+        NeedSlotTarget sig g slots xs kos es fs env bound
+
+-- | Preserve the slot environment and the budget around a live primitive step.
+needSlotTarget ::
+    foreach (slots :: List Slot) ->
+    NeedSlotStep sig g slots xs kos es fs env d ->
+    NeedSlotTarget sig g slots xs kos es fs env d
+needSlotTarget [] step = case step of {}
+needSlotTarget (SPrimField _ : _) (NeedPrimHere (LiveNeedStep typing use bound edge) types uses) =
+    case sameLenR (typedSlotsUsageLen uses) of
+        Is rest ->
+            NeedSlotTarget
+                (SlotsPrim typing types)
+                (TSUPrim use uses)
+                (subCtxAdd (subCtxScaleBF MMany MMany (typedUsageBF use) SMRefl bound) (subCtxRefl rest))
+                (FieldHere edge)
+needSlotTarget (SPrimField _ : slots) (NeedPastPrim (Is g) step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge ->
+            NeedSlotTarget
+                (SlotsPrim TyLit types)
+                (TSUPrim (TUOLit (Is g)) uses)
+                (subCtxAdd (subCtxRefl (scaleCtx MMany (zeroCtx g))) bound)
+                (FieldPastPrim edge)
+needSlotTarget (SField _ _ : slots) (NeedPastField (Is m) grade typing use step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge -> case sameLenR (scaleCtxLen m (typedUsageLen use)) of
+            Is prefix ->
+                NeedSlotTarget
+                    (SlotsField typing types)
+                    (TSUField (Is m) grade use uses)
+                    (subCtxAdd (subCtxRefl prefix) bound)
+                    (FieldPastLazy LazyTm edge)
+needSlotTarget (SEx k : slots) (NeedPastEx typing step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge ->
+            case k of
+                KType -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTy edge)
+                KUnboxed _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTy edge)
+                KTy _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyK edge)
+                KFun _ _ _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyArr edge)
+                KCoFun _ _ _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyArr edge)
+needSlotTarget (SEq _ : slots) (NeedPastEq typing step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge ->
+            NeedSlotTarget (SlotsEq typing types) (TSUEq uses) bound (FieldPastErased EraseCo edge)
+needSlotTarget (SEqR _ : slots) (NeedPastEqR typing step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge ->
+            NeedSlotTarget (SlotsEqR typing types) (TSUEqR uses) bound (FieldPastErased EraseCo edge)
+needSlotTarget (SSizeOrd _ _ _ _ : slots) (NeedPastSizeOrd typing step) =
+    case needSlotTarget slots step of
+        NeedSlotTarget types uses bound edge ->
+            NeedSlotTarget (SlotsSizeOrd typing types) (TSUSizeOrd uses) bound (FieldPastErased EraseCo edge)
+
+-- | Step one strict slot without changing the constructor type or other slots.
+preserveNeedConField ::
+    foreach (slots :: List Slot) ->
+    LookupAlg sig d ks cs ->
+    Lookup cs i (MkCon slots) ->
+    KArgs sig g ts ks [] ->
+    NeedSlotStep sig g slots xs kos es fs (tyArgs (revTys ts)) bound ->
+    LiveNeedStep
+        sig
+        g
+        (ECon d i ts (slotOrder slots) xs kos es)
+        (ECon d i ts (slotOrder slots) xs kos fs)
+        (tConApp d ts)
+        bound
+preserveNeedConField slots declaration ctor args fields =
+    case needSlotTarget slots fields of
+        NeedSlotTarget types uses bound edge ->
+            LiveNeedStep (TyCon declaration ctor args types) (TUOCon declaration ctor uses) bound (NConField edge)
 
 -- | Step the scrutinee of an ordinary constructor case.
 preserveNeedCaseScrut ::

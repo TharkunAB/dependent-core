@@ -24,13 +24,13 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
-import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastLazy), FieldsReady (..), LazySlot (LazyTm))
+import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SizeOrdHas (SO_UpLt), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
 import Data.Nat.Dependent (Nat (..))
@@ -2688,6 +2688,104 @@ testNeedCasePrimitiveDemand =
         Just (Stepped _ (SCaseScrut (SConField (FieldPastLazy LazyTm (FieldHere (FieldReduces SIntAddValues)))))) -> True
         _ -> False
 
+-- | The lifted tail depends on the matchability variable at slot one.
+type LivePrimCtx = [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm (TPrim PInt)]
+
+-- | A primitive step leaves the later dependent field at its original index.
+testNeedConField :: Bool
+testNeedConField =
+    case Is [SEx KType, SPrimField PInt, SField TMultOne TMatchability, SPrimField PInt, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))] of
+        Is slots ->
+            case Is [MkDecl [] [MkCon [], MkCon slots], MkDecl [KTy TMatchability] [MkCon []]] of
+                Is sig ->
+                    let ctxt :: Is LivePrimCtx
+                        ctxt = Is [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm (TPrim PInt)]
+                        declaration = LookupAlg LHere AlgInd
+                        selection = LThere LHere
+                        lazyTerm = TyVar (EThere EHere)
+                        depTerm = TyVar EHere
+                        intVar = TyVar (EThere (EThere EHere))
+                        primType = TyCaseMatch TyMatch PrimitiveResult intVar intVar
+                        sourceType = TyCon declaration selection KArgsNil (SlotsEx KMultiplicity (SlotsPrim TyLit (SlotsField lazyTerm (SlotsPrim primType (SlotsField depTerm SlotsNil)))))
+                        tailType = SlotsField depTerm SlotsNil
+                        tailUse = TSUField (Is MMany) MOMany (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt)
+                        lazyUse = TUOVar ctxt (Is (Succ Zero)) (EThere EHere)
+                        primStep ::
+                            LiveNeedStep
+                                sig
+                                LivePrimCtx
+                                (ECaseMatch (EMatch Matchable) (TPrim PInt) (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))
+                                (EVar (Succ (Succ Zero)))
+                                (TPrim PInt)
+                                [UZero, UZero, UMult MOne]
+                        primStep =
+                            LiveNeedStep
+                                intVar
+                                (TUOVar ctxt (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                                (subCtxRefl [UZero, UZero, UMult MOne])
+                                (NCase ReadyEnd LHere)
+                        fields =
+                            NeedPastEx
+                                KMultiplicity
+                                (NeedPastPrim @(LInt (Nonnegative BZero)) ctxt (NeedPastField (Is MOne) MOOne lazyTerm lazyUse (NeedPrimHere primStep tailType tailUse)))
+                     in case Is
+                            ( ECon
+                                Zero
+                                (Succ Zero)
+                                []
+                                [TagTy, TagPrim, TagTm, TagPrim, TagTm]
+                                [TMultiplicity]
+                                []
+                                [ ELit (LInt (Nonnegative BZero))
+                                , EVar (Succ Zero)
+                                , ECaseMatch (EMatch Matchable) (TPrim PInt) (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero)))
+                                , EVar Zero
+                                ]
+                            ) of
+                            Is source -> case ctxt of
+                                Is g -> case checkTypedUsage sig g source sourceType of
+                                    Just (CheckedTypedUsage [UMult MMany, UMult MOne, UMult MMany] (TUOCon _ (LThere LHere) _)) ->
+                                        case stepOfIn sig NoRoles g source of
+                                            Just
+                                                ( Stepped
+                                                        (ECon Zero (Succ Zero) [] [TagTy, TagPrim, TagTm, TagPrim, TagTm] [TMultiplicity] [] [ELit (LInt (Nonnegative BZero)), EVar (Succ Zero), EVar (Succ (Succ Zero)), EVar Zero])
+                                                        (SConField (FieldPastErased EraseTy (FieldPastPrim (FieldPastLazy LazyTm (FieldHere (FieldReduces SCaseMatchM))))))
+                                                    ) ->
+                                                    case preserveNeedConField slots declaration selection KArgsNil fields of
+                                                        LiveNeedStep
+                                                            (TyCon _ (LThere LHere) _ (SlotsEx _ (SlotsPrim TyLit (SlotsField (TyVar (EThere EHere)) (SlotsPrim (TyVar (EThere (EThere EHere))) (SlotsField (TyVar EHere) SlotsNil))))))
+                                                            (TUOCon _ _ (TSUEx (TSUPrim _ (TSUField (Is MOne) MOOne _ (TSUPrim _ (TSUField (Is MMany) MOMany _ (TSUNil _)))))))
+                                                            (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)))
+                                                            (NConField (FieldPastErased EraseTy (FieldPastPrim (FieldPastLazy LazyTm (FieldHere (NCase ReadyEnd LHere)))))) -> True
+                                                        _ -> False
+                                            _ -> False
+                                    _ -> False
+
+-- | An earlier unready primitive steps before the next pending primitive.
+testNeedConFieldOrder :: Bool
+testNeedConFieldOrder =
+    case stepOfIn
+        [MkDecl [] [MkCon [SPrimField PInt, SPrimField PInt]]]
+        NoRoles
+        []
+        ( ECon
+            Zero
+            Zero
+            []
+            [TagPrim, TagPrim]
+            []
+            []
+            [ ECaseMatch (EMatch Unmatchable) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero))))
+            , EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero))))
+            ]
+        ) of
+        Just
+            ( Stepped
+                    (ECon Zero Zero [] [TagPrim, TagPrim] [] [] [ELit (LInt (Nonnegative (B1 BZero))), EIntAdd Int64Bits _ _])
+                    (SConField (FieldHere (FieldReduces SCaseMatchU)))
+                ) -> True
+        _ -> False
+
 -- | A strict-size slot supplies an erased premise before the lifted field.
 testNeedCaseSizeOrder :: Bool
 testNeedCaseSizeOrder =
@@ -3006,6 +3104,8 @@ linearTests =
     , ("linear preservation: an ordinary arm applies its exact nominal and representational witnesses", testNeedCaseEqualityFields)
     , ("linear preservation: a ready primitive field has a zero-charge thunk", testNeedCasePrimitiveField)
     , ("linear preservation: an unready primitive field steps before arm selection", testNeedCasePrimitiveDemand)
+    , ("linear preservation: one strict field steps with its dependent tail intact", testNeedConField)
+    , ("linear preservation: evaluation cannot bypass an unready primitive field", testNeedConFieldOrder)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
