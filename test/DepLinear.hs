@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1752,6 +1752,80 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | Allocate an outer function at One and consume the new cell once.
+liftIdentityLet ::
+    foreach (header :: Entry) (dom :: Ty) ->
+    HasKind [] [header, ETerm dom] dom KType ->
+    LookupEntry [header, ETerm dom] (Succ Zero) (ETerm dom) ->
+    LiveLet [] [header, ETerm dom] TMultOne dom (EVar (Succ Zero)) (EVar Zero) dom [UZero, UMult MOne]
+liftIdentityLet header dom kind rhs =
+    LiveLet
+        KMultOne
+        kind
+        (TyVar rhs)
+        (TyVar EHere)
+        (Is MOne)
+        MOOne
+        (TUOVar (Is [header, ETerm dom]) (Is (Succ Zero)) rhs)
+        (TUOVar (Is [ETerm dom, header, ETerm dom]) (Is Zero) EHere)
+        (SUMult SMRefl)
+        (LetIndexFresh TUVar)
+
+-- | Type application shifts its outer type variable into the live let.
+testNeedLiftErasedType :: Bool
+testNeedLiftErasedType =
+    case Is (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero)) of
+        Is dom ->
+            let kind = KAll (KTm TyMatch Refl) WfKType (KVarT EHere)
+                binding = liftIdentityLet (EType KType) dom kind (EThere EHere)
+                source = TyTApp (TyLet KMultOne kind (TyVar (EThere EHere)) (TyVar EHere) (freshShiftedTy Zero dom) (LetIndexFresh TUVar)) (KVarT EHere)
+             in case checkTypedUsage [] [EType KType, ETerm dom] (ETApp (ELet TMultOne dom (EVar (Succ Zero)) (EVar Zero)) (TVar Zero)) source of
+                    Just (CheckedTypedUsage [UZero, UMult MOne] (TUOTApp (TUOLet _ MOOne _ _ _ _))) ->
+                        case preserveNeedLiftTApp [] [EType KType, ETerm dom] dom (TVar Zero) (TVar Zero) (KVarT EHere) binding of
+                            LiveNeedStep
+                                (TyLet _ _ _ (TyTApp (TyVar EHere) (KVarT (EThere EHere))) _ _)
+                                (TUOLet _ MOOne _ (TUOTApp (TUOVar _ (Is Zero) EHere)) _ _)
+                                (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                edge@NLiftUnbox -> case needStepTarget (RUnbox (RLet (RVar (Succ Zero)) (RVar Zero))) edge of
+                                    Is (RLet (RVar (Succ Zero)) (RUnbox (RVar Zero))) -> True
+                            _ -> False
+                    _ -> False
+
+-- | Each erased proof variable keeps its identity when entering the let.
+testNeedLiftErasedProofs :: Bool
+testNeedLiftErasedProofs =
+    case (Is (TCoArr TMatchability TMatchability TMatchability), Is (TCoArrR TMatchability TMatchability TMatchability), Is (TSizeLt SortSize TSize0 (TSizeUp TSize0))) of
+        (Is nominal, Is representational, Is pred) ->
+            let n = ECoer TMatchability TMatchability
+                r = ECoerR TMatchability TMatchability
+                s = ESizeOrd pred
+                size = TSizeArr pred TMatchability
+                nominalLet = liftIdentityLet n nominal (KCoArr KMatchability KMatchability KMatchability) (EThere EHere)
+                repLet = liftIdentityLet r representational (KCoArrR KMatchability KMatchability KMatchability) (EThere EHere)
+                orderLet = liftIdentityLet s size (KSizeArr (KSizeLt KSize0 (KSizeUp KSize0)) KMatchability) (EThere EHere)
+                validNominal = case preserveNeedLiftCoApp [] [n, ETerm nominal] nominal TMatchability (CoVar Zero) (CVar EHere) nominalLet of
+                    LiveNeedStep
+                        (TyLet _ _ _ (TyCoApp (TyVar EHere) (CVar (EThere EHere))) _ _)
+                        (TUOLet _ MOOne _ (TUOCoApp (TUOVar _ (Is Zero) EHere)) _ _)
+                        (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                        NLiftCoApp -> True
+                    _ -> False
+                validRep = case preserveNeedLiftCoAppR [] [r, ETerm representational] representational TMatchability (RCoVar Zero) (RCVar EHere) repLet of
+                    LiveNeedStep
+                        (TyLet _ _ _ (TyCoAppR (TyVar EHere) (RCVar (EThere EHere))) _ _)
+                        (TUOLet _ MOOne _ (TUOCoAppR (TUOVar _ (Is Zero) EHere)) _ _)
+                        (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                        NLiftCoApp -> True
+                    _ -> False
+                validOrder = case preserveNeedLiftSizeOrdApp [] [s, ETerm size] size TMatchability (SOrdVar Zero) (SO_Var EHere) orderLet of
+                    LiveNeedStep
+                        (TyLet _ _ _ (TySizeOrdApp (TyVar EHere) (SO_Var (EThere EHere))) _ _)
+                        (TUOLet _ MOOne _ (TUOSizeOrdApp (TUOVar _ (Is Zero) EHere)) _ _)
+                        (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                        NLiftCoApp -> True
+                    _ -> False
+             in validNominal && validRep && validOrder
+
 -- | An observed type instantiates the retained application of an outer variable.
 testNeedErasedTypeBeta :: Bool
 testNeedErasedTypeBeta =
@@ -3454,6 +3528,8 @@ linearTests =
     , ("linear preservation: NFix shares repeated recursion without increasing the capture budget", testNeedFix)
     , ("linear preservation: a live step crosses the four erased applications", testNeedErasedFrames)
     , ("linear preservation: four erased applications keep the checked demand path", testNeedErasedFrameDemand)
+    , ("linear preservation: type application moves past the checked let", testNeedLiftErasedType)
+    , ("linear preservation: three proof applications move past the checked let", testNeedLiftErasedProofs)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
