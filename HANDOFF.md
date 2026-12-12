@@ -98,6 +98,25 @@ product of the case grade and its instantiated field grade. Captured
 variables stay within the join of the arm usages. These selection
 proofs start with the premises of a typed and ready constructor.
 
+The constructor can step the first pending primitive field. A
+typed step in that field must give an actual runtime step. A cast
+that disappears during erasure cannot supply it.
+
+A literal case selects the matching key or the default. If that
+arm uses only variables, literals and machine addition, replacing
+the bound variable with the observed literal leaves the charges
+on outer variables unchanged.
+
+For a Solo match, the runtime shares the arm in a fresh One let.
+It shifts the payload under that let. The proof covers payloads in
+the ordinary lambda fragment at either arrow grade. A fixed point
+shares its recursive value in a Many let. This step preserves the
+outer budget even if the body refers to the recursive variable twice.
+
+A step in the function of a type or evidence application preserves
+the exact argument. The argument adds no runtime charge. The
+corresponding demand path keeps the same slot.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
