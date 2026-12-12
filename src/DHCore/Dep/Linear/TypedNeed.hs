@@ -38,6 +38,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedIntAddLeft,
     preserveNeedIntAddRight,
     preserveNeedIntAddValues,
+    preserveNeedLiftIntAddLeft,
+    preserveNeedLiftIntAddRight,
     NeedSlotStep (..),
     preserveNeedConField,
     preserveNeedCaseScrut,
@@ -80,7 +82,7 @@ module DHCore.Dep.Linear.TypedNeed (
 
 import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCoApp, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -2025,6 +2027,97 @@ preserveNeedLiftSizeOrdApp sig g dom r ev evidence (LiveLet kmp kdom rhs body q 
             r
             (LiveLet kmp kdom rhs (TySizeOrdApp body (sizeOrdWk @(ETerm dom) sig Zero g ev InsZ evidence)) q grade rhsUse (TUOSizeOrdApp bodyUse) binderUse newIndex)
             NLiftCoApp
+
+-- | Weakening an operand in the supported fragment adds no use of the let cell.
+weakenIntOperand ::
+    foreach (g :: List Entry) (dom :: Ty) ->
+    LitBranchForm e ->
+    TypedUsageOk sig g e a d ->
+    TypedUsageOk sig (ETerm dom : g) (shiftE Zero e) (shiftTy Zero a) (UZero : d)
+weakenIntOperand g dom (LitBranchVar x) (TUOVar _ _ at) =
+    TUOVar (Is (ETerm dom : g)) (Is (Succ x)) (EThere at)
+weakenIntOperand g dom (LitBranchVar x) (TUOVarR _ _ at) =
+    TUOVarR (Is (ETerm dom : g)) (Is (Succ x)) (EThere at)
+weakenIntOperand g dom (LitBranchVar x) (TUOVarTR _ _ at) =
+    TUOVarTR (Is (ETerm dom : g)) (Is (Succ x)) (EThere at)
+weakenIntOperand g dom LitBranchValue (TUOLit _) = TUOLit (Is (ETerm dom : g))
+weakenIntOperand g dom (LitBranchAdd a b) (TUOIntAdd ua ub) =
+    TUOIntAdd (weakenIntOperand g dom a ua) (weakenIntOperand g dom b ub)
+
+-- | Addition charges each operand at Many, including uses of the floated cell.
+finishLiftIntAdd ::
+    HasKind sig g dom KType ->
+    HasType sig g rhs dom ->
+    HasType sig (ETerm dom : g) body (TPrim PInt) ->
+    TypedUsageOk sig g rhs dom dr ->
+    TypedUsageOk sig (ETerm dom : g) body (TPrim PInt) (d0 : db) ->
+    SubCtx (addCtx db (scaleCtx MMany dr)) budget ->
+    NeedStep (eraseTerm source) (eraseTerm (ELet TMultMany dom rhs body)) ->
+    LiveNeedStep sig g source (ELet TMultMany dom rhs body) (TPrim PInt) budget
+finishLiftIntAdd dom rhs body rhsUse use bound edge = case typedUsageLen use of
+    SameLenCons _ headUse _ ->
+        LiveNeedStep
+            (TyLet KMultMany dom rhs body (freshShiftedTy Zero (TPrim PInt)) LetIndexMany)
+            (TUOLet (Is MMany) MOMany rhsUse use (subUsageMany headUse) (letIndexToTermVarOk MOMany LetIndexMany))
+            bound
+            edge
+
+-- | Float the live let in the left operand, shifting just the sibling operand.
+preserveNeedLiftIntAddLeft ::
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (b :: Expr) ->
+    HasType sig g b (TPrim PInt) ->
+    TypedUsageOk sig g b (TPrim PInt) db ->
+    LitBranchForm b ->
+    LiveLet sig g mp dom rhs a (TPrim PInt) da ->
+    LiveNeedStep
+        sig
+        g
+        (EIntAdd w (ELet mp dom rhs a) b)
+        (ELet TMultMany dom rhs (EIntAdd w a (shiftE Zero b)))
+        (TPrim PInt)
+        (addCtx (scaleCtx MMany da) (scaleCtx MMany db))
+preserveNeedLiftIntAddLeft sig g dom b typing use form (LiveLet _ kdom rhs body (Is q) _ rhsUse bodyUse _ _) =
+    case typedUsageLen bodyUse of
+        SameLenCons _ _ tailLen ->
+            let lenB = scaleCtxLen MMany (typedUsageLen use)
+                lenV = scaleCtxLen MMany tailLen
+                lenA = scaleCtxLen MMany (addCtxLen tailLen (scaleCtxLen q (typedUsageLen rhsUse)))
+             in case addCtxComm (sameLenTrans (sameLenSym lenB) lenV) of
+                    Refl -> case addCtxComm (sameLenTrans (sameLenSym lenB) lenA) of
+                        Refl -> case eraseShift Zero b of
+                            Refl -> case typedUsageBF bodyUse of
+                                BFCCons _ _ tailBF ->
+                                    finishLiftIntAdd
+                                        kdom
+                                        rhs
+                                        (TyIntAdd body (tyWk @(ETerm dom) sig Zero g b InsZ typing))
+                                        rhsUse
+                                        (TUOIntAdd bodyUse (weakenIntOperand g dom form use))
+                                        (liftLetBudget MMany q lenB tailLen (typedUsageLen rhsUse) tailBF (typedUsageBF rhsUse))
+                                        NLiftIntAddLeft
+
+-- | Float the right live let after the left integer operand is a literal.
+preserveNeedLiftIntAddRight ::
+    foreach (g :: List Entry) (dom :: Ty) (l :: Signed) ->
+    LiveLet sig g mp dom rhs b (TPrim PInt) db ->
+    LiveNeedStep
+        sig
+        g
+        (EIntAdd w (ELit (LInt l)) (ELet mp dom rhs b))
+        (ELet TMultMany dom rhs (EIntAdd w (ELit (LInt l)) b))
+        (TPrim PInt)
+        (addCtx (scaleCtx MMany (zeroCtx g)) (scaleCtx MMany db))
+preserveNeedLiftIntAddRight g dom _ (LiveLet _ kdom rhs body (Is q) _ rhsUse bodyUse _ _) =
+    case (typedUsageLen bodyUse, typedUsageBF bodyUse) of
+        (SameLenCons _ _ tailLen, BFCCons _ _ tailBF) ->
+            finishLiftIntAdd
+                kdom
+                rhs
+                (TyIntAdd TyLit body)
+                rhsUse
+                (TUOIntAdd (TUOLit (Is (ETerm dom : g))) bodyUse)
+                (liftLetBudget MMany q (scaleCtxLen MMany (zeroCtxLen g)) tailLen (typedUsageLen rhsUse) tailBF (typedUsageBF rhsUse))
+                NLiftIntAddRight
 
 {- | A body may use ordinary typing, a spent One cell, or a live let
 whose body already contains spent cells.
