@@ -1,25 +1,28 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE TypeAbstractions #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | The natural-number assembly and its successor over the combinator term model.
+-- | The natural-number assembly and its maps over the combinator term model.
 module Data.Realizability.Assembly.Nat.Dependent (
     NatRealizesAt,
     NatAssembly (..),
     TrackedNatMap (..),
+    ComposeNat,
+    composeNatMaps,
     natAssembly,
     trackNatSuccessor,
     natSuccessor,
 ) where
 
-import Data.Combinator.Confluence.Dependent (CombConv (..), combConvAppR, combConvTrans)
-import Data.Combinator.Dependent (CombTerm (..))
+import Data.Combinator.Confluence.Dependent (CombConv (..), CombStep (CStepB), combConvAppR, combConvTrans)
+import Data.Combinator.Dependent (CombOp (CB), CombTerm (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Realizability.SystemT.Dependent (numeralC (..))
 import Data.Sigma.Dependent (Sigma (Pair))
-import GHC.Matchability (Matchability)
+import GHC.Matchability (Matchability, U)
 
 -- | A term realizes @n@ when it converts to the chosen numeral for @n@.
 type NatRealizesAt :: CombTerm -> CombTerm -> Nat -> CombTerm -> Type
@@ -46,8 +49,8 @@ data TrackedNatMap z sc f where
     MkTrackedNatMap ::
         forall {m :: Matchability} (z :: CombTerm) (sc :: CombTerm) (f :: Nat %m -> Nat).
         foreach (tracker :: CombTerm) ->
-        ( forall {r :: CombTerm}.
-          foreach (n :: Nat) ->
+        ( forall (n :: Nat).
+          foreach (r :: CombTerm) ->
           NatRealizesAt z sc n r ->
           NatRealizesAt z sc (f n) (CApp tracker r)
         ) ->
@@ -62,12 +65,32 @@ natAssembly z sc =
 
 -- | Application of @sc@ sends a realizer of @n@ to a realizer of @Succ n@.
 trackNatSuccessor ::
-    forall (z :: CombTerm) {r :: CombTerm}.
-    foreach (sc :: CombTerm) (n :: Nat) ->
+    forall (z :: CombTerm).
+    foreach (sc :: CombTerm) ->
+    forall (n :: Nat) {r :: CombTerm}.
     NatRealizesAt z sc n r ->
     NatRealizesAt z sc (Succ n) (CApp sc r)
-trackNatSuccessor sc _ = combConvAppR sc
+trackNatSuccessor sc = combConvAppR sc
 
 -- | The successor map is tracked by the successor term of the numeral system.
 natSuccessor :: forall (z :: CombTerm). foreach (sc :: CombTerm) -> TrackedNatMap z sc Succ
-natSuccessor sc = MkTrackedNatMap sc (trackNatSuccessor @z sc)
+natSuccessor sc = MkTrackedNatMap sc (\ @n _ -> trackNatSuccessor @z sc @n)
+
+-- | The second map applied to the first result.
+type ComposeNat :: forall {mf :: Matchability} {mg :: Matchability}. (Nat %mg -> Nat) -> (Nat %mf -> Nat) -> Nat %U -> Nat
+type ComposeNat g f = \n -> g (f n)
+
+-- | Use B to apply the trackers in the order of the represented maps.
+composeNatMaps ::
+    forall
+        {mf :: Matchability}
+        {mg :: Matchability}
+        {z :: CombTerm}
+        {sc :: CombTerm}
+        (f :: Nat %mf -> Nat)
+        (g :: Nat %mg -> Nat).
+    TrackedNatMap z sc f -> TrackedNatMap z sc g -> TrackedNatMap z sc (ComposeNat g f)
+composeNatMaps (MkTrackedNatMap rf runF) (MkTrackedNatMap rg runG) =
+    MkTrackedNatMap
+        (CApp (CApp (CComb CB) rg) rf)
+        (\ @n r proof -> CCFwd (CApp rg (CApp rf r)) CStepB (runG @(f n) (CApp rf r) (runF @n r proof)))
