@@ -9,22 +9,31 @@ module Data.Realizability.Assembly.Nat.Dependent (
     NatRealizesAt,
     NatAssembly (..),
     TrackedNatMap (..),
+    IdNat,
     ComposeNat,
     composeNatMaps,
+    natIdentity,
+    natMapLeftUnit,
+    natMapRightUnit,
+    natMapAssociative,
     natAssembly,
     trackNatSuccessor,
     natSuccessor,
 ) where
 
-import Data.Combinator.Confluence.Dependent (CombConv (..), CombStep (CStepB), combConvAppR, combConvTrans)
-import Data.Combinator.Dependent (CombOp (CB), CombTerm (..))
+import Data.Combinator.Confluence.Dependent (CombConv (..), CombStep (CStepB, CStepI), combConvAppR, combConvTrans)
+import Data.Combinator.Dependent (CombOp (CB, CI), CombTerm (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Realizability.SystemT.Dependent (numeralC (..))
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.Matchability (Matchability, U)
 
--- | A term realizes @n@ when it converts to the chosen numeral for @n@.
+{- | A term realizes @n@ when it converts to the chosen numeral for @n@.
+If @sc@ is @CComb CI@, the same term @z@ realizes @Zero@ and @Succ Zero@.
+The second conversion uses the identity step backwards.
+-}
 type NatRealizesAt :: CombTerm -> CombTerm -> Nat -> CombTerm -> Type
 type NatRealizesAt z sc n r = CombConv r (numeralC z sc n)
 
@@ -94,3 +103,36 @@ composeNatMaps (MkTrackedNatMap rf runF) (MkTrackedNatMap rg runG) =
     MkTrackedNatMap
         (CApp (CApp (CComb CB) rg) rf)
         (\ @n r proof -> CCFwd (CApp rg (CApp rf r)) CStepB (runG @(f n) (CApp rf r) (runF @n r proof)))
+
+-- | The identity function on natural numbers.
+type IdNat :: Nat %U -> Nat
+type IdNat = \n -> n
+
+-- | The identity map is tracked by CI.
+natIdentity :: TrackedNatMap z sc IdNat
+natIdentity = MkTrackedNatMap (CComb CI) (\ @n r proof -> CCFwd r CStepI proof)
+
+-- | Left identity at a natural number.
+natMapLeftUnit ::
+    forall {m :: Matchability} (f :: Nat %m -> Nat) (n :: Nat).
+    ComposeNat IdNat f n :~: f n
+natMapLeftUnit = Refl
+
+-- | Right identity at a natural number.
+natMapRightUnit ::
+    forall {m :: Matchability} (f :: Nat %m -> Nat) (n :: Nat).
+    ComposeNat f IdNat n :~: f n
+natMapRightUnit = Refl
+
+-- | Associativity at a natural number.
+natMapAssociative ::
+    forall
+        {mf :: Matchability}
+        {mg :: Matchability}
+        {mh :: Matchability}
+        (f :: Nat %mf -> Nat)
+        (g :: Nat %mg -> Nat)
+        (h :: Nat %mh -> Nat)
+        (n :: Nat).
+    ComposeNat h (ComposeNat g f) n :~: ComposeNat (ComposeNat h g) f n
+natMapAssociative = Refl
