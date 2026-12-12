@@ -1462,8 +1462,8 @@ outside the supported subset. See the [coverage counts](README.md).
        multiplicity product.
 
        `preserveNeedMultTreeBeta` handles nested applications.
-       Each ordinary application supplies its arrow grade and kind
-       proof.
+       An ordinary application supplies its arrow grade and a
+       proof that the grade is in scope.
        The proof scales the opened argument's bound, then adds the
        function's bound. The two sides need not be syntactically
        equal. For example, after substituting One for `p` in
@@ -1476,8 +1476,35 @@ outside the supported subset. See the [coverage counts](README.md).
        the witnesses before erasure. The runtime step cannot
        distinguish two proofs that erase to the same term.
 
-       A leaf must have `ErasedBetaForm`. The tree does not yet
-       admit a new binder inside the body.
+       `MultAppTree` permits ordinary and retained lambdas,
+       type lambdas, both coercion lambdas, size order lambdas,
+       retained application, lets and directed multiplicity
+       coercions. A leaf must have `ErasedBetaForm`.
+
+       At a binder, move the substitution under the checked
+       context entry. Substitution removes one usage slot. It
+       replaces the grade at that level, keeps older levels and
+       decrements newer levels. The substituted head charge must
+       fit the binder's grade. In `((Λp. Λq. f @q x) @One) @Many`
+       the first step moves the level of q from 3 to 2 in the
+       example context. The second step substitutes Many there.
+
+       Retained application also substitutes the actual argument
+       in the result. In the example, changing `x` to `y` gives
+       `F y` where the result requires `F x`. A let transports its
+       `LetIndexOk` proof. A directed coercion keeps the child's
+       charges. Application uses the new arrow grade.
+
+       A parsed multiplicity alone does not establish scope.
+       An out-of-range index and the oldest valid index can both
+       give level zero. `recoverMultAppTree` takes a well-formed
+       context, a typing derivation and a usage derivation for
+       the same term. It compares variable lookups, aligns the
+       function types and obtains the grade scope from the
+       typing proof. It returns a type equality and a tree for
+       ordinary variables, type applications and ordinary
+       applications. Other forms can return `Nothing` even
+       when the kernel and usage checker accept them.
 
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each

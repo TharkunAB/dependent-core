@@ -168,8 +168,19 @@ to keep its level. It reconstructs a product in order. A tree of
 ordinary applications preserves a bound at each node. The actual
 charge can differ syntactically from the bound. The proof checks
 the inequality. Type and evidence applications can enclose these
-trees. Their arguments are checked before erasure. A binder inside
-the tree still needs a proof of how substitution moves each level.
+trees. Their arguments are checked before erasure.
+
+The tree also admits ordinary, retained and erased binders,
+retained applications, lets and directed multiplicity coercions.
+Substitution removes a slot. It keeps older levels and shifts
+newer levels down by one. The bound at the head of the body must
+fit the substituted binder grade. An application of a retained
+function keeps the argument in its result index.
+
+`recoverMultAppTree` takes the kernel and usage derivations in
+a well-formed context. It constructs a tree for ordinary variables,
+type applications and ordinary applications. A let still needs an
+explicit tree. A missing tree does not imply a failed type check.
 
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
