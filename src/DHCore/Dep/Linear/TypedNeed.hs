@@ -24,6 +24,10 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedAppHeadDeref,
     preserveNeedAppLeft,
     preserveNeedRetainedAppLeft,
+    preserveNeedTApp,
+    preserveNeedCoApp,
+    preserveNeedCoAppR,
+    preserveNeedSizeOrdApp,
     preserveNeedBeta,
     preserveNeedFix,
     preserveNeedIntAddLeft,
@@ -65,7 +69,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -145,7 +149,7 @@ import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitTerm), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
@@ -427,6 +431,38 @@ preserveNeedRetainedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse 
                 (TUOAppR (Is p) grade fnUse argUse)
                 (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
                 (NAppL step)
+
+-- | Step a type application without changing its type argument.
+preserveNeedTApp ::
+    HasKind sig g t k ->
+    LiveNeedStep sig g f f' (TAll mode flag k b) d ->
+    LiveNeedStep sig g (ETApp f t) (ETApp f' t) (instTy b t) d
+preserveNeedTApp kind (LiveNeedStep typing use bound edge) =
+    LiveNeedStep (TyTApp typing kind) (TUOTApp use) bound (NUnboxCong edge)
+
+-- | Step a nominal application without changing its evidence.
+preserveNeedCoApp ::
+    CoHas sig g co l r ->
+    LiveNeedStep sig g f f' (TCoArr l r b) d ->
+    LiveNeedStep sig g (ECoApp f co) (ECoApp f' co) (instCo b co) d
+preserveNeedCoApp evidence (LiveNeedStep typing use bound edge) =
+    LiveNeedStep (TyCoApp typing evidence) (TUOCoApp use) bound (NCoAppCong edge)
+
+-- | Step a representational application without changing its evidence.
+preserveNeedCoAppR ::
+    RCoHas sig g co l r ->
+    LiveNeedStep sig g f f' (TCoArrR l r b) d ->
+    LiveNeedStep sig g (ECoAppR f co) (ECoAppR f' co) (instRCo b co) d
+preserveNeedCoAppR evidence (LiveNeedStep typing use bound edge) =
+    LiveNeedStep (TyCoAppR typing evidence) (TUOCoAppR use) bound (NCoAppCong edge)
+
+-- | Step a size-order application without changing its evidence.
+preserveNeedSizeOrdApp ::
+    SizeOrdHas sig g ev p ->
+    LiveNeedStep sig g f f' (TSizeArr p r) d ->
+    LiveNeedStep sig g (ESizeOrdApp f ev) (ESizeOrdApp f' ev) r d
+preserveNeedSizeOrdApp evidence (LiveNeedStep typing use bound edge) =
+    LiveNeedStep (TySizeOrdApp typing evidence) (TUOSizeOrdApp use) bound (NCoAppCong edge)
 
 -- | Step the left operand and keep the original right operand charge.
 preserveNeedIntAddLeft ::
@@ -1726,6 +1762,10 @@ data LetBodySpine x e q where
     LetSpineApp :: LetBodySpine x f q -> LetBodySpine x (EApp f arg) (NCApp q (eraseTerm arg))
     LetSpineIntAddLeft :: LetBodySpine x a q -> LetBodySpine x (EIntAdd w a b) (NCIntAddLeft w q (eraseTerm b))
     LetSpineIntAddRight :: LetBodySpine x b q -> LetBodySpine x (EIntAdd w (ELit (LInt n)) b) (NCIntAddRight w n q)
+    LetSpineTApp :: LetBodySpine x f q -> LetBodySpine x (ETApp f ty) (NCUnbox q)
+    LetSpineCoApp :: LetBodySpine x f q -> LetBodySpine x (ECoApp f co) (NCCoApp q)
+    LetSpineCoAppR :: LetBodySpine x f q -> LetBodySpine x (ECoAppR f co) (NCCoApp q)
+    LetSpineSizeOrdApp :: LetBodySpine x f q -> LetBodySpine x (ESizeOrdApp f ev) (NCCoApp q)
     LetSpineCase :: LetBodySpine x scrut q -> LetBodySpine x (ECase m scrut r alts) (NCCase q (eraseTerms alts))
     LetSpineCaseR :: LetBodySpine x scrut q -> LetBodySpine x (ECaseR m i scrut co r alts) (NCCaseR q (eraseTerms alts))
     LetSpineCaseMatch :: LetBodySpine x scrut q -> LetBodySpine x (ECaseMatch scrut r yes no) (NCCase q [eraseTerm yes, eraseTerm no])
@@ -1746,6 +1786,10 @@ letBodySpineErases x (EVar _) NCHole LetSpineVar = case plusZeroR x of Refl -> R
 letBodySpineErases x (EApp f _) (NCApp q _) (LetSpineApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
 letBodySpineErases x (EIntAdd _ left _) (NCIntAddLeft _ q _) (LetSpineIntAddLeft inner) = case letBodySpineErases x left q inner of Refl -> Refl
 letBodySpineErases x (EIntAdd _ _ right) (NCIntAddRight _ _ q) (LetSpineIntAddRight inner) = case letBodySpineErases x right q inner of Refl -> Refl
+letBodySpineErases x (ETApp f _) (NCUnbox q) (LetSpineTApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
+letBodySpineErases x (ECoApp f _) (NCCoApp q) (LetSpineCoApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
+letBodySpineErases x (ECoAppR f _) (NCCoApp q) (LetSpineCoAppR inner) = case letBodySpineErases x f q inner of Refl -> Refl
+letBodySpineErases x (ESizeOrdApp f _) (NCCoApp q) (LetSpineSizeOrdApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
 letBodySpineErases x (ECase _ scrut _ _) (NCCase q _) (LetSpineCase inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
 letBodySpineErases x (ECaseR _ _ scrut _ _ _) (NCCaseR q _) (LetSpineCaseR inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
 letBodySpineErases x (ECaseMatch scrut _ _ _) (NCCase q _) (LetSpineCaseMatch inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
@@ -1848,6 +1892,14 @@ typedLetSpineNotUnused x (LetSpineIntAddLeft spine) (TUOIntAdd left right) zero 
     typedLetSpineNotUnused x spine left (spineScaledLeftUsage x MMany left (scaleCtxLen MMany (typedUsageLen right)) zero)
 typedLetSpineNotUnused x (LetSpineIntAddRight spine) (TUOIntAdd left right) zero =
     typedLetSpineNotUnused x spine right (spineScaledRightUsage x MMany (scaleCtxLen MMany (typedUsageLen left)) right zero)
+typedLetSpineNotUnused x (LetSpineTApp spine) (TUOTApp fn) zero =
+    typedLetSpineNotUnused x spine fn zero
+typedLetSpineNotUnused x (LetSpineCoApp spine) (TUOCoApp fn) zero =
+    typedLetSpineNotUnused x spine fn zero
+typedLetSpineNotUnused x (LetSpineCoAppR spine) (TUOCoAppR fn) zero =
+    typedLetSpineNotUnused x spine fn zero
+typedLetSpineNotUnused x (LetSpineSizeOrdApp spine) (TUOSizeOrdApp fn) zero =
+    typedLetSpineNotUnused x spine fn zero
 typedLetSpineNotUnused x (LetSpineCase spine) (TUOCase (Is p) _ _ scrut alts) zero =
     typedLetSpineNotUnused x spine scrut (spineScaledLeftUsage x p scrut (typedAltsUsageLen alts) zero)
 typedLetSpineNotUnused x (LetSpineCaseR spine) (TUOCaseR (Is p) _ _ scrut alts) zero =

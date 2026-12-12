@@ -1388,6 +1388,10 @@ outside the supported subset. See the [coverage counts](README.md).
        The body keeps its shifted type and uses the same slot. The
        let's usage stays within the fixed point's original Many-scaled
        outer budget.
+       A step under a type, nominal equality, representational
+       equality, or size-order application keeps the original erased
+       argument and adds no usage. Each of these frames also preserves
+       the checked demand path to its function.
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

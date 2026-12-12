@@ -11,6 +11,7 @@ module DepLinear (linearTests) where
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf, stepOfIn)
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
+import DHCore.Dep.EraseThm.Runtime qualified as Runtime
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), TypeUnusedE (TUVar), freshShiftedTy, letIndexDec)
 import DHCore.Dep.Linear
@@ -24,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppR, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedTApp, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1752,87 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | A shared child step crosses four erased applications without consuming their arguments.
+testNeedErasedFrames :: Bool
+testNeedErasedFrames =
+    case Is (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero))))) of
+        Is arrow ->
+            let arrowKind =
+                    KSizeArr
+                        (KSizeLt KSize0 (KSizeUp KSize0))
+                        (KCoArrR KMultiplicity KMultiplicity (KCoArr KMatchability KMatchability (KAll (KTm TyMatch Refl) WfKType (KVarT EHere))))
+                typing = TyFix arrowKind (TyVar (EThere EHere))
+                size = SO_UpLt KSize0
+                rep = RCSym (RCRefl KMultiplicity)
+                nominal = CTrans (CRefl KMatchability) (CRefl KMatchability)
+             in case checkTypedUsage
+                    []
+                    [ETerm arrow]
+                    ( ETApp
+                        (ECoApp (ECoAppR (ESizeOrdApp (EFix arrow (EVar (Succ Zero))) (SOrdUpLt TSize0)) (RCoSym (RCoRefl TMultiplicity))) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))
+                        TMatchability
+                    )
+                    (TyTApp (TyCoApp (TyCoAppR (TySizeOrdApp typing size) rep) nominal) KMatchability) of
+                    Just (CheckedTypedUsage [UMult MMany] (TUOTApp (TUOCoApp (TUOCoAppR (TUOSizeOrdApp used@(TUOFix _)))))) ->
+                        case preserveNeedTApp
+                            KMatchability
+                            (preserveNeedCoApp nominal (preserveNeedCoAppR rep (preserveNeedSizeOrdApp size (preserveNeedFix arrow typing used)))) of
+                            LiveNeedStep
+                                (TyTApp (TyCoApp (TyCoAppR (TySizeOrdApp (TyLet KMultMany _ (TyFix _ _) _ _ LetIndexMany) (SO_UpLt KSize0)) (RCSym (RCRefl KMultiplicity))) (CTrans (CRefl KMatchability) (CRefl KMatchability))) KMatchability)
+                                (TUOTApp (TUOCoApp (TUOCoAppR (TUOSizeOrdApp (TUOLet (Is MMany) MOMany _ _ _ _)))))
+                                (SCCons (UMult MMany) (UMult MMany) _ SCNil)
+                                edge@(NUnboxCong (NCoAppCong (NCoAppCong (NCoAppCong NFix)))) ->
+                                    case needStepTarget (RUnbox (Runtime.RCoApp (Runtime.RCoApp (Runtime.RCoApp (RFix (RVar (Succ Zero))))))) edge of
+                                        Is (RUnbox (Runtime.RCoApp (Runtime.RCoApp (Runtime.RCoApp (RLet (RFix (RVar (Succ Zero))) (RVar (Succ Zero))))))) -> True
+                                        _ -> False
+                            _ -> False
+                    _ -> False
+
+-- | The demanded variable provides all four source-level erased arrows.
+type ErasedFrameArrow =
+    TSizeArr
+        (TSizeLt SortSize TSize0 (TSizeUp TSize0))
+        (TCoArrR TMultiplicity TMultiplicity (TCoArr TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero))))
+
+-- | The nested demand applies the same erased arguments as the live frame test.
+type ErasedFrameDemand =
+    ETApp
+        (ECoApp (ECoAppR (ESizeOrdApp (EVar Zero) (SOrdUpLt TSize0)) (RCoSym (RCoRefl TMultiplicity))) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))
+        TMatchability
+
+-- | A spent cell cannot supply a second demand through the four applications.
+refuteSpentErasedFrames :: SpentOneBody [] [] ErasedFrameArrow rhs ErasedFrameDemand TMatchability delta -> Void
+refuteSpentErasedFrames =
+    spentOneBodyNotDemanded
+        (LetSpineTApp (LetSpineCoApp (LetSpineCoAppR (LetSpineSizeOrdApp LetSpineVar))))
+        (NCRUnbox (NCRCoApp (NCRCoApp (NCRCoApp NCRHole))))
+
+-- | The checked path selects the same slot and depth under the erased applications.
+testNeedErasedFrameDemand :: Bool
+testNeedErasedFrameDemand =
+    let size = SO_UpLt KSize0
+        rep = RCSym (RCRefl KMultiplicity)
+        nominal = CTrans (CRefl KMatchability) (CRefl KMatchability)
+     in case Is
+            ( ETApp
+                (ECoApp (ECoAppR (ESizeOrdApp (EVar Zero) (SOrdUpLt TSize0)) (RCoSym (RCoRefl TMultiplicity))) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))
+                TMatchability
+            ) of
+            Is source ->
+                case checkTypedUsage
+                    []
+                    [ETerm (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero)))))]
+                    source
+                    (TyTApp (TyCoApp (TyCoAppR (TySizeOrdApp (TyVar EHere) size) rep) nominal) KMatchability) of
+                    Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOCoApp (TUOCoAppR (TUOSizeOrdApp (TUOVar _ (Is Zero) EHere)))))) ->
+                        case letBodySpineErases
+                            Zero
+                            source
+                            (NCUnbox (NCCoApp (NCCoApp (NCCoApp NCHole))))
+                            (LetSpineTApp (LetSpineCoApp (LetSpineCoAppR (LetSpineSizeOrdApp LetSpineVar)))) of
+                            Refl -> True
+                    _ -> False
+
 -- | Unfolding shares the recursive value and retains the outer capture at Many.
 testNeedFix :: Bool
 testNeedFix =
@@ -3247,6 +3329,8 @@ linearTests =
     , ("linear preservation: Solo shares the arm at One and has a One payload", testNeedCaseSoloShared TMultOne MOne Refl SoloOne MOOne)
     , ("linear preservation: Solo shares the arm at One and has a Many payload", testNeedCaseSoloShared TMultMany MMany Refl SoloMany MOMany)
     , ("linear preservation: NFix shares repeated recursion without increasing the capture budget", testNeedFix)
+    , ("linear preservation: a live step crosses the four erased applications", testNeedErasedFrames)
+    , ("linear preservation: four erased applications keep the checked demand path", testNeedErasedFrameDemand)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
