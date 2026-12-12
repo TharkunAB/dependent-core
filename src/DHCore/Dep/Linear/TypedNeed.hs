@@ -30,6 +30,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedSizeOrdApp,
     ErasedBetaForm (..),
     preserveNeedTAppBeta,
+    instantiateUsage (..),
+    preserveNeedMultAppBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
     preserveNeedSizeOrdAppBeta,
@@ -90,7 +92,7 @@ module DHCore.Dep.Linear.TypedNeed (
 import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
@@ -106,12 +108,16 @@ import DHCore.Dep.Linear.Mult (
     botFreeScale,
     mMul (..),
     subMultMulL,
+    subMultMulLub,
     subMultMulR,
+    subMultSubst,
     subMultToMMul,
     subUsageMany,
     subUsageScaleBF,
     subUsageTrans,
     subUsageZeroMany,
+    substMult (..),
+    substUsage (..),
     uAdd (..),
     uAddAssoc,
     uAddComm,
@@ -123,10 +129,10 @@ import DHCore.Dep.Linear.Preserve (addCtxRearrange3, sameLenR, scaleUOneCtx, sca
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
-    BotFreeCtx (BFCCons),
+    BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
     SameLen (SameLenCons),
-    SubCtx (SCCons),
+    SubCtx (SCCons, SCNil),
     UsageCtx,
     addCtx (..),
     addCtxAssoc,
@@ -1572,6 +1578,156 @@ preserveNeedTAppBeta sig g k t body kind typing use form =
                             targetUse
                             (subCtxRefl bound)
                             NUnbox
+
+-- | Substitute a multiplicity level throughout a usage bound.
+instantiateUsage :: Nat -> Mult -> UsageCtx -> UsageCtx
+instantiateUsage _ _ [] = []
+instantiateUsage level m (u : d) = substUsage level m u : instantiateUsage level m d
+
+-- | Usage substitution commutes with the pointwise addition operation.
+instantiateUsageAdd ::
+    foreach (level :: Nat) (m :: Mult) (d :: UsageCtx) (e :: UsageCtx) ->
+    instantiateUsage level m (addCtx d e) :~: addCtx (instantiateUsage level m d) (instantiateUsage level m e)
+instantiateUsageAdd _ _ [] _ = Refl
+instantiateUsageAdd _ _ (_ : _) [] = Refl
+instantiateUsageAdd level m (u : d) (v : e) =
+    case instantiateUsageAdd level m d e of
+        Refl -> case u of
+            UBot -> case v of UBot -> Refl; UZero -> Refl; UMult _ -> Refl
+            UZero -> case v of UBot -> Refl; UZero -> Refl; UMult _ -> Refl
+            UMult _ -> case v of UBot -> Refl; UZero -> Refl; UMult _ -> Refl
+
+-- | Multiplicity substitution leaves a zero vector unchanged.
+instantiateUsageZero ::
+    forall a.
+    foreach (level :: Nat) (m :: Mult) (g :: List a) ->
+    instantiateUsage level m (zeroCtx g) :~: zeroCtx g
+instantiateUsageZero _ _ [] = Refl
+instantiateUsageZero level m (_ : g) = case instantiateUsageZero level m g of Refl -> Refl
+
+-- | Multiplicity substitution leaves a single use unchanged.
+instantiateUsageOne ::
+    forall a.
+    foreach (level :: Nat) (m :: Mult) (g :: List a) (x :: Nat) ->
+    instantiateUsage level m (singleCtx g x) :~: singleCtx g x
+instantiateUsageOne _ _ [] _ = Refl
+instantiateUsageOne level m (_ : g) Zero = case instantiateUsageZero level m g of Refl -> Refl
+instantiateUsageOne level m (_ : g) (Succ x) = case instantiateUsageOne level m g x of Refl -> Refl
+
+-- | Scaling by Many removes every multiplicity variable from a usage vector.
+instantiateUsageMany ::
+    foreach (level :: Nat) (m :: Mult) (d :: UsageCtx) ->
+    instantiateUsage level m (scaleCtx MMany d) :~: scaleCtx MMany d
+instantiateUsageMany _ _ [] = Refl
+instantiateUsageMany level m (u : d) = case instantiateUsageMany level m d of
+    Refl -> case u of UBot -> Refl; UZero -> Refl; UMult _ -> Refl
+
+-- | The usage of a supported base expression has no multiplicity variables.
+instantiateErasedBaseUse ::
+    foreach (level :: Nat) (m :: Mult) (g :: List Entry) ->
+    LitBranchForm e ->
+    TypedUsageOk sig g e a d ->
+    instantiateUsage level m d :~: d
+instantiateErasedBaseUse level m g form use = case form of
+    LitBranchVar x -> case use of
+        TUOVar _ _ _ -> instantiateUsageOne level m g x
+        TUOVarR _ _ _ -> instantiateUsageOne level m g x
+        TUOVarTR _ _ _ -> instantiateUsageOne level m g x
+    LitBranchValue -> case use of
+        TUOLit _ -> instantiateUsageZero level m g
+    LitBranchAdd f x -> case use of
+        TUOIntAdd uf ux ->
+            case (sameLenR (typedUsageLen uf), sameLenR (typedUsageLen ux)) of
+                (Is df, Is dx) -> case (instantiateUsageAdd level m (scaleCtx MMany df) (scaleCtx MMany dx), instantiateUsageMany level m df, instantiateUsageMany level m dx) of
+                    (Refl, Refl, Refl) -> Refl
+
+-- | Erased applications keep the usage of their function.
+instantiateErasedUse ::
+    foreach (level :: Nat) (m :: Mult) (g :: List Entry) ->
+    ErasedBetaForm e ->
+    TypedUsageOk sig g e a d ->
+    instantiateUsage level m d :~: d
+instantiateErasedUse level m g form use = case form of
+    ErasedBetaBase body -> instantiateErasedBaseUse level m g body use
+    ErasedBetaTApp f -> case use of TUOTApp uf -> instantiateErasedUse level m g f uf
+    ErasedBetaCoApp f -> case use of TUOCoApp uf -> instantiateErasedUse level m g f uf
+    ErasedBetaCoAppR f -> case use of TUOCoAppR uf -> instantiateErasedUse level m g f uf
+    ErasedBetaOrderApp f -> case use of TUOSizeOrdApp uf -> instantiateErasedUse level m g f uf
+
+-- | Scaling a nonzero entry uses the multiplicity product.
+scaleMultUsage :: foreach (p :: Mult) (q :: Mult) -> uScale p (UMult q) :~: UMult (mMul p q)
+scaleMultUsage MOne _ = Refl
+scaleMultUsage MMany _ = Refl
+scaleMultUsage (MVar _) _ = Refl
+scaleMultUsage (MMul _ _) _ = Refl
+
+-- | A product of substituted grades is bounded by the substituted original product.
+instantiateUsageScale ::
+    foreach (level :: Nat) (m :: Mult) (p :: Mult) ->
+    BotFreeCtx d ->
+    SubCtx (scaleCtx (substMult level m p) (instantiateUsage level m d)) (instantiateUsage level m (scaleCtx p d))
+instantiateUsageScale _ _ _ BFCNil = SCNil
+instantiateUsageScale level m p (BFCCons _ BFZero d) =
+    case (uScaleZeroEq p, uScaleZeroEq (substMult level m p)) of
+        (Refl, Refl) -> SCCons UZero UZero SUZero (instantiateUsageScale level m p d)
+instantiateUsageScale level m p (BFCCons _ (BFMult q) d) =
+    case (scaleMultUsage p q, scaleMultUsage (substMult level m p) (substMult level m q)) of
+        (Refl, Refl) ->
+            SCCons
+                (UMult (mMul (substMult level m p) (substMult level m q)))
+                (UMult (substMult level m (mMul p q)))
+                (SUMult (subMultMulLub (substMult level m p) (substMult level m q) (subMultSubst level m (subMultMulL p q)) (subMultSubst level m (subMultMulR p q))))
+                (instantiateUsageScale level m p d)
+
+-- | A level matches itself in multiplicity substitution.
+instantiateBoundLevel :: foreach (level :: Nat) (m :: Mult) -> substMult level m (MVar level) :~: m
+instantiateBoundLevel level _ = case thickSame level of Refl -> Refl
+
+{- | A bound multiplicity can change the charge of an ordinary application.
+Instantiate its outer budget at the bound level before comparing usages.
+-}
+preserveNeedMultAppBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) (m :: Mult) (f :: Expr) (x :: Expr) ->
+    HasKind sig g t (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) t m ->
+    HasType sig (EType (KTy TMultiplicity) : g) f (TArr tm mf (TVar Zero) a r) ->
+    HasType sig (EType (KTy TMultiplicity) : g) x a ->
+    TypedUsageOk sig (EType (KTy TMultiplicity) : g) f (TArr tm mf (TVar Zero) a r) (UZero : df) ->
+    TypedUsageOk sig (EType (KTy TMultiplicity) : g) x a (UZero : dx) ->
+    ErasedBetaForm f ->
+    ErasedBetaForm x ->
+    LiveNeedStep
+        sig
+        g
+        (ETApp (ETLam mode (KTy TMultiplicity) (EApp f x)) t)
+        (substE Zero (typeRepl t) (EApp f x))
+        (instTy r t)
+        (instantiateUsage (lenCtx g) m (addCtx df (scaleCtx (MVar (lenCtx g)) dx)))
+preserveNeedMultAppBeta sig g t m f x kind mult tf tx uf ux ff fx =
+    let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
+        body = EApp f x
+     in case kindedCanon t kind of
+            Refl -> case (sameLenR (typedUsageLen uf), sameLenR (typedUsageLen ux), typedUsageBF ux) of
+                (Is (_ : df), Is (_ : dx), BFCCons _ _ bdx) ->
+                    case (instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) ff uf, instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) fx ux) of
+                        (Refl, Refl) ->
+                            case instantiateUsageAdd (lenCtx g) m df (scaleCtx (MVar (lenCtx g)) dx) of
+                                Refl ->
+                                    let appBound = instantiateUsageScale (lenCtx g) m (MVar (lenCtx g)) bdx
+                                     in case instantiateBoundLevel (lenCtx g) m of
+                                            Refl -> case eraseSubst Zero (typeRepl t) body of
+                                                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) (TyApp tf tx) of
+                                                    Refl ->
+                                                        LiveNeedStep
+                                                            (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub (TyApp tf tx))
+                                                            ( TUOApp
+                                                                (Is m)
+                                                                mult
+                                                                (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) f ErasedType sub Refl ff uf)
+                                                                (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) x ErasedType sub Refl fx ux)
+                                                            )
+                                                            (subCtxAdd (subCtxRefl df) appBound)
+                                                            NUnbox
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
