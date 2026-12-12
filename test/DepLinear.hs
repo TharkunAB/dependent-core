@@ -2601,6 +2601,130 @@ testNeedMultLamBeta =
                                 _ -> False
                         _ -> False
 
+-- | Opening p shifts the inner q level. Opening q then instantiates that level.
+testNeedNestedMultBeta :: Bool
+testNeedNestedMultBeta =
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            let k = KTy TMultiplicity
+                h = EType k : g
+                j = EType k : h
+                fi = Succ (Succ (Succ Zero))
+                xi = Succ (Succ Zero)
+                inner = EApp (ETApp (EVar fi) (TVar Zero)) (EVar xi)
+                middle = EApp (ETApp (EVar xi) (TVar Zero)) (EVar (Succ Zero))
+                final = EApp (ETApp (EVar (Succ Zero)) TMultMany) (EVar Zero)
+                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)) (TyVar (EThere (EThere EHere)))
+                nested = ETLam ModeP k inner
+                nestedTy = TyTLam (WfKTy KMultiplicity) KMatchability innerTy
+                outerTy = TyTLam (WfKTy KMultiplicity) (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) KMatchability) nestedTy
+                tree =
+                    MultAppTLam
+                        ( MultAppNode
+                            (TVar Zero)
+                            (MVar fi)
+                            (KVarT EHere)
+                            MOVar
+                            (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is j) (Is fi) (EThere (EThere (EThere EHere))))))
+                            (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) (TUOVar (Is j) (Is xi) (EThere (EThere EHere))))
+                        )
+                        SUZero
+                middleTree =
+                    MultAppNode
+                        (TVar Zero)
+                        (MVar xi)
+                        (KVarT EHere)
+                        MOVar
+                        (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar xi))) (TUOTApp (TUOVar (Is h) (Is xi) (EThere (EThere EHere)))))
+                        (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
+             in case Is (ETApp (ETLam ModeP k nested) TMultOne) of
+                    Is e -> case (checkTypedUsage [] g e (TyTApp outerTy KMultOne), stepOfIn [] NoRoles g e) of
+                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ (Succ Zero)))), UMult MOne] _), Just (Stepped target STBeta)) ->
+                            case eqE target (ETLam ModeP k middle) of
+                                Just Refl -> case preserveNeedMultTreeBeta [] g TMultOne MOne nested KMultOne MOOne nestedTy tree of
+                                    LiveNeedStep
+                                        (TyTLam _ KMatchability middleTy)
+                                        (TUOTLam (TUOApp _ MOVar (TUOTApp _) _) SUZero)
+                                        (SCCons (UMult (MVar (Succ (Succ Zero)))) (UMult (MVar (Succ (Succ Zero)))) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                        first@NUnbox ->
+                                            case needStepTarget (eraseTerm e) first of
+                                                Is (RBox (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)))) ->
+                                                    case Is (ETApp target TMultMany) of
+                                                        Is call -> case (checkTypedUsage [] g call (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability middleTy) KMultMany), stepOfIn [] NoRoles g call) of
+                                                            (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped result STBeta)) ->
+                                                                case (eqE result final, eqE result (EApp (ETApp (EVar (Succ Zero)) TMultOne) (EVar Zero))) of
+                                                                    (Just Refl, Nothing) ->
+                                                                        case preserveNeedMultTreeBeta [] g TMultMany MMany middle KMultMany MOMany middleTy middleTree of
+                                                                            LiveNeedStep
+                                                                                (TyApp (TyTApp (TyVar (EThere EHere)) KMultMany) (TyVar EHere))
+                                                                                (TUOApp _ MOMany (TUOTApp _) _)
+                                                                                (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                                                                second@NUnbox ->
+                                                                                    case needStepTarget (eraseTerm call) second of
+                                                                                        Is (RApp (RUnbox (RVar (Succ Zero))) (RVar Zero)) -> True
+                                                                            _ -> False
+                                                                    _ -> False
+                                                            _ -> False
+                                                _ -> False
+                                    _ -> False
+                                Nothing -> False
+                        _ -> False
+
+-- | The three erased proof binders keep their zero head usage through beta.
+testNeedMultProofLamBeta :: Bool
+testNeedMultProofLamBeta =
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            let k = KTy TMultiplicity
+                relation = TSizeLt SortSize TSize0 (TSizeUp TSize0)
+                h = ESizeOrd relation : ECoerR TMatchability TMatchability : ECoer TMatchability TMatchability : EType k : g
+                fi = Succ (Succ (Succ (Succ (Succ Zero))))
+                xi = Succ (Succ (Succ (Succ Zero)))
+                qi = Succ (Succ (Succ Zero))
+                inner = EApp (ETApp (EVar fi) (TVar qi)) (EVar xi)
+                body = ECoLam TMatchability TMatchability (ECoLamR TMatchability TMatchability (ESizeOrdLam relation inner))
+                multKind = KVarT (EThere (EThere (EThere EHere)))
+                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) multKind) (TyVar (EThere (EThere (EThere (EThere EHere)))))
+                relKind = KSizeLt KSize0 (KSizeUp KSize0)
+                sizeKind = KSizeArr relKind KMatchability
+                repKind = KCoArrR KMatchability KMatchability sizeKind
+                bodyKind = KCoArr KMatchability KMatchability repKind
+                bodyTy = TyCoLam KMatchability KMatchability repKind (TyCoLamR KMatchability KMatchability sizeKind (TySizeOrdLam ISOPLt relKind (Is TMatchability) KMatchability innerTy))
+                tree =
+                    MultAppCoLam
+                        ( MultAppRepLam
+                            ( MultAppOrderLam
+                                TMatchability
+                                ( MultAppNode
+                                    (TVar qi)
+                                    (MVar (Succ (Succ Zero)))
+                                    multKind
+                                    MOVar
+                                    (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is h) (Is fi) (EThere (EThere (EThere (EThere (EThere EHere))))))))
+                                    (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) (TUOVar (Is h) (Is xi) (EThere (EThere (EThere (EThere EHere))))))
+                                )
+                                SUZero
+                            )
+                            SUZero
+                        )
+                        SUZero
+             in case Is (ETApp (ETLam ModeP k body) TMultMany) of
+                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) bodyKind bodyTy) KMultMany), stepOfIn [] NoRoles g e) of
+                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped target STBeta)) ->
+                            case eqE target (ECoLam TMatchability TMatchability (ECoLamR TMatchability TMatchability (ESizeOrdLam relation (EApp (ETApp (EVar xi) TMultMany) (EVar qi))))) of
+                                Just Refl -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany bodyTy tree of
+                                    LiveNeedStep
+                                        (TyCoLam _ _ _ (TyCoLamR _ _ _ (TySizeOrdLam ISOPLt _ _ _ (TyApp (TyTApp _ KMultMany) _))))
+                                        (TUOCoLam (TUOCoLamR (TUOSizeOrdLam (TUOApp _ MOMany _ _) SUZero) SUZero) SUZero)
+                                        (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                        edge@NUnbox ->
+                                            case needStepTarget (eraseTerm e) edge of
+                                                Is (Runtime.RCoLam (Runtime.RCoLam (Runtime.RCoLam (RApp (RUnbox (RVar (Succ (Succ (Succ (Succ Zero)))))) (RVar (Succ (Succ (Succ Zero)))))))) -> True
+                                                _ -> False
+                                    _ -> False
+                                Nothing -> False
+                        _ -> False
+
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
 testNeedErasedNominalBeta =
@@ -4288,6 +4412,8 @@ linearTests =
     , ("linear preservation: erased beta keeps a type argument above the application tree", testNeedMultTreeTypeWrapper)
     , ("linear preservation: erased beta keeps three proof witnesses above the application tree", testNeedMultTreeProofWrappers)
     , ("linear preservation: multiplicity beta preserves both sides of a term binder", testNeedMultLamBeta)
+    , ("linear preservation: nested multiplicity betas keep and then instantiate q", testNeedNestedMultBeta)
+    , ("linear preservation: multiplicity beta preserves the three erased proof binders", testNeedMultProofLamBeta)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)

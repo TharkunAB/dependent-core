@@ -100,7 +100,7 @@ import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, N
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
-import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy, substShiftTys, substSubstTy)
+import DHCore.Dep.Lemmas (shiftShiftTy, shiftSubstTy, substShiftTy, substShiftTys, substSubstTy)
 import DHCore.Dep.Linear.Bridge (subLevel (..))
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
@@ -1914,6 +1914,24 @@ data MultAppTree sig g e a d where
         MultAppTree sig (ETerm dom : g) body r (u : d) ->
         SubUsage u (UMult grade) ->
         MultAppTree sig g (ELam mode p dom body) (TArr mode (TTm (EMatch Unmatchable)) p dom (lowerTy r)) d
+    MultAppTLam ::
+        MultAppTree sig (EType k : g) body a (u : d) ->
+        SubUsage u UZero ->
+        MultAppTree sig g (ETLam mode k body) (TAll mode (TTm (EMatch Unmatchable)) k a) d
+    MultAppCoLam ::
+        MultAppTree sig (ECoer l r : g) body a (u : d) ->
+        SubUsage u UZero ->
+        MultAppTree sig g (ECoLam l r body) (TCoArr l r a) d
+    MultAppRepLam ::
+        MultAppTree sig (ECoerR l r : g) body a (u : d) ->
+        SubUsage u UZero ->
+        MultAppTree sig g (ECoLamR l r body) (TCoArrR l r a) d
+    MultAppOrderLam ::
+        forall {sig} {g} {d} {p} {body} {u}.
+        foreach (r :: Ty) ->
+        MultAppTree sig (ESizeOrd p : g) body (shiftTy Zero r) (u : d) ->
+        SubUsage u UZero ->
+        MultAppTree sig g (ESizeOrdLam p body) (TSizeArr p r) d
 
 -- | The opened usage stays within the substituted source usage at the actual cut.
 type InstantiatedAppUse :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Expr -> Ty -> UsageCtx -> Type
@@ -1986,20 +2004,9 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
             InstantiatedAppUse old new bound -> InstantiatedAppUse (TUOSizeOrdApp old) (TUOSizeOrdApp new) bound
     MultAppLam p grade dom r kp mp child headBound -> case e of
         ELam _ _ _ body ->
-            case (shiftCohEvidence Zero k0 e0, shiftReflect Zero e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
-                (Refl, Refl, Refl) ->
-                    case openMultAppTree
-                        sig
-                        (Succ c)
-                        (ETerm dom : g)
-                        (ETerm (substTy c (cohEvidence k0 e0) dom) : g')
-                        (shiftRArg Zero k0)
-                        (shiftE Zero e0)
-                        m
-                        body
-                        (under @(ETerm dom) sig c g' sub)
-                        (weakenGrade mult)
-                        child of
+            case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
+                (Refl, Refl) ->
+                    case openMultAppTreeUnder sig c g g' k0 e0 m (ETerm dom) body sub mult child of
                         InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
                             let level = subLevel (lenCtx g) c
                              in InstantiatedAppUse
@@ -2011,6 +2018,63 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                         (subUsageTrans middle headUse (subUsageSubst level m headBound))
                                     )
                                     rest
+    MultAppTLam child headBound -> case e of
+        ETLam _ k body -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case openMultAppTreeUnder sig c g g' k0 e0 m (EType k) body sub mult child of
+                InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                    InstantiatedAppUse
+                        (TUOTLam old headBound)
+                        (TUOTLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                        rest
+    MultAppCoLam child headBound -> case e of
+        ECoLam l r body -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case openMultAppTreeUnder sig c g g' k0 e0 m (ECoer l r) body sub mult child of
+                InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                    InstantiatedAppUse
+                        (TUOCoLam old headBound)
+                        (TUOCoLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                        rest
+    MultAppRepLam child headBound -> case e of
+        ECoLamR l r body -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case openMultAppTreeUnder sig c g g' k0 e0 m (ECoerR l r) body sub mult child of
+                InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                    InstantiatedAppUse
+                        (TUOCoLamR old headBound)
+                        (TUOCoLamR new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                        rest
+    MultAppOrderLam r child headBound -> case e of
+        ESizeOrdLam p body ->
+            case (shiftCohEvidence Zero k0 e0, shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r) of
+                (Refl, Refl) ->
+                    case openMultAppTreeUnder sig c g g' k0 e0 m (ESizeOrd p) body sub mult child of
+                        InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                            InstantiatedAppUse
+                                (TUOSizeOrdLam old headBound)
+                                (TUOSizeOrdLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                                rest
+
+-- | Carry the same context substitution under the next binder.
+openMultAppTreeUnder ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (binder :: Entry) (body :: Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    MultAppTree sig (binder : g) body a d ->
+    InstantiatedAppUse sig (Succ c) (binder : g) (substEntry c (cohEvidence k0 e0) binder : g') (shiftRArg Zero k0) (shiftE Zero e0) m body a d
+openMultAppTreeUnder sig c g g' k0 e0 m binder body sub mult child =
+    case shiftReflect Zero e0 of
+        Refl ->
+            openMultAppTree
+                sig
+                (Succ c)
+                (binder : g)
+                (substEntry c (cohEvidence k0 e0) binder : g')
+                (shiftRArg Zero k0)
+                (shiftE Zero e0)
+                m
+                body
+                (under @binder sig c g' sub)
+                (weakenGrade mult)
+                child
 
 -- | Open the checked application tree in the single erased beta step.
 preserveNeedMultTreeBeta ::
