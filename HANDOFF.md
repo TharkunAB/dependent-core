@@ -117,6 +117,13 @@ A step in the function of a type or evidence application preserves
 the exact argument. The argument adds no runtime charge. The
 corresponding demand path keeps the same slot.
 
+The beta rules for type, nominal equality, representational equality
+and size-order applications substitute the original argument. They
+preserve every outer charge when the body consists of variables,
+literals or machine addition followed by zero or more erased
+applications. The type rule also proves that the erased body cannot
+observe the type argument.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
