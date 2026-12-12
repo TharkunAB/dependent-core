@@ -2725,6 +2725,80 @@ testNeedMultProofLamBeta =
                                 Nothing -> False
                         _ -> False
 
+-- | A retained application still returns the family at its original argument.
+testNeedMultRetainedBeta :: Bool
+testNeedMultRetainedBeta =
+    case Is [MkDecl [KTy TMatchability] [MkCon []]] of
+        Is sig -> case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TPi ModeP Required (TVar Zero) TMatchability (TApp (TCon Zero) (TVar Zero))))] of
+            Is g ->
+                let k = KTy TMultiplicity
+                    h = EType k : g
+                    j = ERet TMatchability : h
+                    p = TVar Zero
+                    innerP = TVar (Succ Zero)
+                    grade = MVar (Succ (Succ (Succ Zero)))
+                    familyBody = TApp (TCon Zero) (TVar Zero)
+                    fIndex = Succ (Succ (Succ (Succ Zero)))
+                    arg = EVar (Succ Zero)
+                    inner = EApp (ETApp (EVar fIndex) innerP) (EVar Zero)
+                    lam = ELamR ModeP Required p TMatchability inner
+                    body = EApp lam arg
+                    hTy = TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere EHere))
+                    innerTy = TyAppR hTy (TyVarR EHere)
+                    lamTy = TyLamR (KVarT EHere) KMatchability (KApp (KCon LHere) (KVarR EHere) TRKType) innerTy
+                    bodyTy = TyAppR lamTy (TyVar (EThere EHere))
+                    resultKind = KApp (KCon LHere) (KVarO (EThere EHere)) TRKType
+                    tree =
+                        MultAppRetained
+                            p
+                            grade
+                            familyBody
+                            (KVarT EHere)
+                            MOVar
+                            ( MultAppLamR
+                                p
+                                grade
+                                TMatchability
+                                familyBody
+                                (KVarT EHere)
+                                MOVar
+                                ( MultAppRetained
+                                    innerP
+                                    grade
+                                    familyBody
+                                    (KVarT (EThere EHere))
+                                    MOVar
+                                    (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fIndex))) (TUOTApp (TUOVar (Is j) (Is fIndex) (EThere (EThere (EThere (EThere EHere)))))))
+                                    (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVarR (Is j) (Is Zero) EHere))
+                                )
+                                (SUMult SMRefl)
+                            )
+                            (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
+                    targetLam =
+                        ELamR
+                            ModeP
+                            Required
+                            TMultMany
+                            TMatchability
+                            (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) TMultMany) (EVar Zero))
+                 in case Is (ETApp (ETLam ModeP k body) TMultMany) of
+                        Is e -> case (checkTypedUsage sig g e (TyTApp (TyTLam (WfKTy KMultiplicity) resultKind bodyTy) KMultMany), stepOfIn sig NoRoles g e) of
+                            (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ (Succ Zero)))), UZero, UMult MOne] _), Just (Stepped target STBeta)) ->
+                                case (eqE target (EApp targetLam (EVar Zero)), eqE target (EApp targetLam (EVar (Succ Zero)))) of
+                                    (Just Refl, Nothing) ->
+                                        case preserveNeedMultTreeBeta sig g TMultMany MMany body KMultMany MOMany bodyTy tree of
+                                            LiveNeedStep
+                                                (TyAppR (TyLamR KMultMany _ (KApp (KCon LHere) (KVarR EHere) TRKType) (TyAppR (TyTApp _ KMultMany) (TyVarR EHere))) (TyVar EHere))
+                                                (TUOAppR _ MOMany (TUOLamR _ MOMany (TUOAppR _ MOMany (TUOTApp _) (TUOVarR _ _ EHere)) _) (TUOVar _ _ EHere))
+                                                (SCCons (UMult MMany) (UMult MMany) _ (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))
+                                                edge@NUnbox ->
+                                                    case needStepTarget (eraseTerm e) edge of
+                                                        Is (RApp (RLam (RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RVar Zero))) (RVar Zero)) -> True
+                                                        _ -> False
+                                            _ -> False
+                                    _ -> False
+                            _ -> False
+
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
 testNeedErasedNominalBeta =
@@ -4414,6 +4488,7 @@ linearTests =
     , ("linear preservation: multiplicity beta preserves both sides of a term binder", testNeedMultLamBeta)
     , ("linear preservation: nested multiplicity betas keep and then instantiate q", testNeedNestedMultBeta)
     , ("linear preservation: multiplicity beta preserves the three erased proof binders", testNeedMultProofLamBeta)
+    , ("linear preservation: retained multiplicity beta preserves its result index", testNeedMultRetainedBeta)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)

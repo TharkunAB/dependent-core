@@ -178,10 +178,10 @@ import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnre
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
-import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
+import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction, substRetFun)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
-import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substReflect, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
@@ -1888,6 +1888,14 @@ data MultAppTree sig g e a d where
         MultAppTree sig g f (TArr tm mf p a b) df ->
         MultAppTree sig g x a dx ->
         MultAppTree sig g (EApp f x) b (addCtx df (scaleCtx grade dx))
+    MultAppRetained ::
+        forall {sig} {g} {f} {x} {tm} {vis} {a} {df} {dx}.
+        foreach (p :: Ty) (grade :: Mult) (b :: Ty) ->
+        HasKind sig g p (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) p grade ->
+        MultAppTree sig g f (TPi tm vis p a b) df ->
+        MultAppTree sig g x a dx ->
+        MultAppTree sig g (EApp f x) (instTm b x) (addCtx df (scaleCtx grade dx))
     MultAppType ::
         forall {sig} {g} {d} {f} {mode} {mf} {k} {u}.
         foreach (b :: Ty) ->
@@ -1914,6 +1922,14 @@ data MultAppTree sig g e a d where
         MultAppTree sig (ETerm dom : g) body r (u : d) ->
         SubUsage u (UMult grade) ->
         MultAppTree sig g (ELam mode p dom body) (TArr mode (TTm (EMatch Unmatchable)) p dom (lowerTy r)) d
+    MultAppLamR ::
+        forall {sig} {g} {d} {body} {u} {mode} {vis}.
+        foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
+        HasKind sig g p (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) p grade ->
+        MultAppTree sig (ERet dom : g) body r (u : d) ->
+        SubUsage u (UMult grade) ->
+        MultAppTree sig g (ELamR mode vis p dom body) (mkRetFun mode vis p dom r) d
     MultAppTLam ::
         MultAppTree sig (EType k : g) body a (u : d) ->
         SubUsage u UZero ->
@@ -1968,20 +1984,21 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
     MultAppNode p grade kp mp tf tx -> case e of
         EApp f x -> case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
             (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
-                case (sameLenR (typedUsageLen oldF), sameLenR (typedUsageLen oldX)) of
-                    (Is df, Is dx) ->
-                        case (removeAtAddCtx c (sameLenTrans (sameLenSym (typedUsageLen oldF)) (scaleCtxLen grade (typedUsageLen oldX))), removeAtScaleCtx c grade dx) of
-                            (Refl, Refl) ->
-                                let level = subLevel (lenCtx g) c
-                                    newGrade = substMult level m grade
-                                 in case instantiateUsageAdd level m (removeAt c df) (scaleCtx grade (removeAt c dx)) of
-                                        Refl ->
-                                            let scaleBound = subCtxScaleBF newGrade newGrade (typedUsageBF newX) SMRefl boundX
-                                                substBound = instantiateUsageScale level m grade (removeAtBF c (typedUsageBF oldX))
-                                             in InstantiatedAppUse
-                                                    (TUOApp (Is grade) mp oldF oldX)
-                                                    (TUOApp (Is newGrade) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
-                                                    (subCtxAdd boundF (subCtxTrans scaleBound substBound))
+                let level = subLevel (lenCtx g) c
+                 in InstantiatedAppUse
+                        (TUOApp (Is grade) mp oldF oldX)
+                        (TUOApp (Is (substMult level m grade)) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
+                        (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
+    MultAppRetained p grade b kp mp tf tx -> case e of
+        EApp f x -> case (substSubstTy Zero c LEZero (cohEvidence k0 e0) (termRepl x) b, substReflect c k0 e0 x) of
+            (Refl, Refl) ->
+                case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
+                    (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
+                        let level = subLevel (lenCtx g) c
+                         in InstantiatedAppUse
+                                (TUOAppR (Is grade) mp oldF oldX)
+                                (TUOAppR (Is (substMult level m grade)) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
+                                (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
     MultAppType b child -> case e of
         ETApp f t -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
             InstantiatedAppUse old new bound ->
@@ -2012,6 +2029,22 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                              in InstantiatedAppUse
                                     (TUOLam (Is grade) mp old headBound)
                                     ( TUOLam
+                                        (Is (substMult level m grade))
+                                        (instantiateGradeAt c g g' m p sub mult kp mp)
+                                        new
+                                        (subUsageTrans middle headUse (subUsageSubst level m headBound))
+                                    )
+                                    rest
+    MultAppLamR p grade dom r kp mp child headBound -> case e of
+        ELamR tm vis _ _ body ->
+            case (shiftCohEvidence Zero k0 e0, substRetFun c (cohEvidence k0 e0) tm vis p dom r) of
+                (Refl, Refl) ->
+                    case openMultAppTreeUnder sig c g g' k0 e0 m (ERet dom) body sub mult child of
+                        InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                            let level = subLevel (lenCtx g) c
+                             in InstantiatedAppUse
+                                    (TUOLamR (Is grade) mp old headBound)
+                                    ( TUOLamR
                                         (Is (substMult level m grade))
                                         (instantiateGradeAt c g g' m p sub mult kp mp)
                                         new
@@ -2052,6 +2085,27 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 (TUOSizeOrdLam old headBound)
                                 (TUOSizeOrdLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                                 rest
+
+-- | Instantiate the ordered budget of an ordinary or retained application.
+instantiateAppBudget ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) (grade :: Mult) ->
+    SameLen g df ->
+    SameLen g dx ->
+    BotFreeCtx dx ->
+    BotFreeCtx dux ->
+    SubCtx duf (instantiateUsage level m (removeAt c df)) ->
+    SubCtx dux (instantiateUsage level m (removeAt c dx)) ->
+    SubCtx (addCtx duf (scaleCtx (substMult level m grade) dux)) (instantiateUsage level m (removeAt c (addCtx df (scaleCtx grade dx))))
+instantiateAppBudget c level m grade lenF lenX freeX freeNew boundF boundX =
+    case (sameLenR lenF, sameLenR lenX) of
+        (Is df, Is dx) ->
+            case (removeAtAddCtx c (sameLenTrans (sameLenSym lenF) (scaleCtxLen grade lenX)), removeAtScaleCtx c grade dx) of
+                (Refl, Refl) -> case instantiateUsageAdd level m (removeAt c df) (scaleCtx grade (removeAt c dx)) of
+                    Refl ->
+                        let newGrade = substMult level m grade
+                            scaleBound = subCtxScaleBF newGrade newGrade freeNew SMRefl boundX
+                            substBound = instantiateUsageScale level m grade (removeAtBF c freeX)
+                         in subCtxAdd boundF (subCtxTrans scaleBound substBound)
 
 -- | Carry the same context substitution under the next binder.
 openMultAppTreeUnder ::
