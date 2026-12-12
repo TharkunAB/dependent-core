@@ -124,6 +124,26 @@ literals or machine addition followed by zero or more erased
 applications. The type rule also proves that the erased body cannot
 observe the type argument.
 
+Moving a live let out of a type or evidence application preserves
+its grade and shifts the argument under the binder. This requires
+both typing and usage for the body at the shifted outer type.
+
+Moving a let out of either operand of machine addition gives the
+let grade Many. On the left, the proof can shift a right operand
+built from variables, literals and addition. On the right, the
+left operand must already be an integer literal.
+
+For a literal case, shifting the arms at depth one keeps the
+literal binder at zero. In the open example, the keyed arm adds
+the observed literal to an outer integer. Its reference to the
+outer integer moves from slot one to slot two. The default still
+returns the observed literal.
+
+A matchability case introduces no branch binder. Shift both arms
+at depth zero. The open example has a symbolic let grade. Each
+arm chooses a different variable. Joining the arms charges each
+of those variables at Many.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof

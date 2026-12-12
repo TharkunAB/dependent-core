@@ -1365,6 +1365,29 @@ outside the supported subset. See the [coverage counts](README.md).
        the lexical levels of the shifted grade. It shifts `b` below `f`
        and bounds the new usage by the old one.
 
+       A live let can move out of an application to a type, a
+       nominal equality, a representational equality, or a size-order proof.
+       `LiveLet` checks the body at the shifted outer type. The
+       argument moves under the binder. Each occurrence keeps its
+       identity, and the let keeps its grade and outer budget.
+       In integer addition, the let moves out at Many because
+       addition charges both operands at Many. Moving the left let
+       weakens a right operand built from variables, literals and
+       addition. Moving a right let requires an integer literal on
+       the left.
+
+       A let in a literal scrutinee moves past the case with grade
+       equal to the case grade times the original let grade. The proof
+       shifts each arm and the default below the literal binder.
+       This preserves the charge on the observed literal and inserts
+       a zero charge for the new let slot. The arms use variables,
+       literals and machine addition.
+
+       In a matchability case, the two arms shift at depth zero.
+       The proof keeps their joined usage and multiplies the case
+       grade by the let grade. The arms use the same fragment as
+       the literal case.
+
        Live typed congruence steps the scrutinee of ordinary and
        retained constructor cases, matchability cases, literal cases,
        and Solo cases. The arms keep their typing and usage. A retained
@@ -1398,6 +1421,15 @@ outside the supported subset. See the [coverage counts](README.md).
        erased applications. It keeps the outer usage unchanged.
        Ordinary applications and nested binders are outside this
        substitution proof.
+       In particular, let `f :: forall (p :: Multiplicity). A %p -> A`
+       and let `x :: A` be an outer argument. Abstracting
+       `f @p x` over `p` can leave the local level for `p` in the
+       charge on `x`. Applying this abstraction to Many gives
+       `f @Many x` after type beta. The reduct requires Many.
+       If `Many <= p` held, substituting One for `p` would give
+       `Many <= One`. A general theorem must account for the scope
+       of grades in the budget.
+
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product
