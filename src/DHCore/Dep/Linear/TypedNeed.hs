@@ -99,7 +99,7 @@ import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMu
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
-import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
+import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift, letIndexSubst)
 import DHCore.Dep.Lemmas (shiftShiftTy, shiftSubstTy, substShiftTy, substShiftTys, substSubstTy)
 import DHCore.Dep.Linear.Bridge (subLevel (..))
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
@@ -184,8 +184,9 @@ import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substReflect, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
+import qualified DHCore.Dep.Subst as DepSubst
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -1948,6 +1949,20 @@ data MultAppTree sig g e a d where
         MultAppTree sig (ESizeOrd p : g) body (shiftTy Zero r) (u : d) ->
         SubUsage u UZero ->
         MultAppTree sig g (ESizeOrdLam p body) (TSizeArr p r) d
+    MultAppLet ::
+        forall {sig} {g} {rhs} {body} {dr} {db} {u}.
+        foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
+        HasKind sig g p (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) p grade ->
+        MultAppTree sig g rhs dom dr ->
+        MultAppTree sig (ETerm dom : g) body r (u : db) ->
+        SubUsage u (UMult grade) ->
+        LetIndexOk p body ->
+        MultAppTree sig g (ELet p dom rhs body) (lowerTy r) (addCtx db (scaleCtx grade dr))
+    MultAppSubMult ::
+        SubMultHas sig g co a b ->
+        MultAppTree sig g body a d ->
+        MultAppTree sig g (ESubMult body co) b d
 
 -- | The opened usage stays within the substituted source usage at the actual cut.
 type InstantiatedAppUse :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Expr -> Ty -> UsageCtx -> Type
@@ -2085,6 +2100,30 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 (TUOSizeOrdLam old headBound)
                                 (TUOSizeOrdLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                                 rest
+    MultAppLet p grade dom r kp mp rhsTree bodyTree headBound index -> case e of
+        ELet _ _ rhs body ->
+            case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
+                (Refl, Refl) ->
+                    case (openMultAppTree sig c g g' k0 e0 m rhs sub mult rhsTree, openMultAppTreeUnder sig c g g' k0 e0 m (ETerm dom) body sub mult bodyTree) of
+                        (InstantiatedAppUse oldRhs newRhs rhsBound, InstantiatedAppUse oldBody newBody (SCCons _ middle headUse bodyBound)) ->
+                            case typedUsageLen oldBody of
+                                SameLenCons _ _ lenBody ->
+                                    let level = subLevel (lenCtx g) c
+                                        newGrade = substMult level m grade
+                                        newMult = instantiateGradeAt c g g' m p sub mult kp mp
+                                        newIndex = letIndexSubst c (cohEvidence k0 e0) p body index
+                                        newHead = subUsageTrans middle headUse (subUsageSubst level m headBound)
+                                     in InstantiatedAppUse
+                                            (TUOLet (Is grade) mp oldRhs oldBody headBound (letIndexToTermVarOk mp index))
+                                            (TUOLet (Is newGrade) newMult newRhs newBody newHead (letIndexToTermVarOk newMult newIndex))
+                                            (instantiateAppBudget c level m grade lenBody (typedUsageLen oldRhs) (typedUsageBF oldRhs) (typedUsageBF newRhs) bodyBound rhsBound)
+    MultAppSubMult sm child -> case e of
+        ESubMult body co -> case openMultAppTree sig c g g' k0 e0 m body sub mult child of
+            InstantiatedAppUse old new bound ->
+                InstantiatedAppUse
+                    (TUOSubMult sm old)
+                    (TUOSubMult (DepSubst.subMultSubst sig c g g' k0 e0 co sub sm) new)
+                    bound
 
 -- | Instantiate the ordered budget of an ordinary or retained application.
 instantiateAppBudget ::
