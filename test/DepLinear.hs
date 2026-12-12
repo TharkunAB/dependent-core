@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCaseLit, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1751,52 @@ testNeedCaseLitScrut =
                         (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
                     _ -> False
         _ -> False
+
+-- | The matchability case preserves a symbolic let grade and shifts its open arm.
+testNeedLiftMatchCase :: Bool
+testNeedLiftMatchCase =
+    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm TMatchability, ETerm TMatchability] of
+        Is g ->
+            let grade = MVar (Succ (Succ (Succ Zero)))
+                rhs = EVar (Succ Zero)
+                yes = EVar (Succ (Succ Zero))
+                no = EVar (Succ (Succ (Succ Zero)))
+                index = LetIndexFresh TUVar
+                typedRhs = TyVar (EThere EHere)
+                typedBody = TyVar EHere
+                rhsUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
+                bodyUse = TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere
+                yesType = TyVar (EThere (EThere EHere))
+                noType = TyVar (EThere (EThere (EThere EHere)))
+                binding = LiveLet (KVarT EHere) KMatchability typedRhs typedBody (Is grade) MOVar rhsUse bodyUse (SUMult SMOne) index
+                sourceTyping = TyCaseMatch (TyLet (KVarT EHere) KMatchability typedRhs typedBody (freshShiftedTy Zero TMatchability) index) (LiftedResult KMatchability) yesType noType
+             in case checkTypedUsage [] g (ECaseMatch (ELet (TVar Zero) TMatchability rhs (EVar Zero)) TMatchability yes no) sourceTyping of
+                    Just (CheckedTypedUsage [UZero, UMult (MVar (Succ (Succ (Succ Zero)))), UMult MMany, UMult MMany] (TUOCaseMatch (Is MOne) (TUOLet (Is (MVar (Succ (Succ (Succ Zero))))) MOVar _ _ _ _) _ _)) ->
+                        case preserveNeedLiftCaseMatch
+                            []
+                            g
+                            TMatchability
+                            TMatchability
+                            yes
+                            no
+                            MOne
+                            KMultOne
+                            MOOne
+                            (LiftedResult KMatchability)
+                            yesType
+                            noType
+                            (LitBranchVar (Succ (Succ Zero)))
+                            (LitBranchVar (Succ (Succ (Succ Zero))))
+                            (TUOVar (Is g) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                            (TUOVar (Is g) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere))))
+                            binding of
+                            LiveNeedStep
+                                (TyLet (KVarT EHere) _ _ (TyCaseMatch (TyVar EHere) _ (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))) _ (LetIndexFresh _))
+                                (TUOLet (Is (MVar (Succ (Succ (Succ Zero))))) MOVar _ (TUOCaseMatch (Is MOne) (TUOVar _ (Is Zero) EHere) (TUOVar _ (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere)))) (TUOVar _ (Is (Succ (Succ (Succ (Succ Zero))))) (EThere (EThere (EThere (EThere EHere)))))) _ _)
+                                (SCCons UZero UZero _ (SCCons (UMult (MVar (Succ (Succ (Succ Zero))))) (UMult (MVar (Succ (Succ (Succ Zero))))) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))))
+                                NLiftCase -> True
+                            _ -> False
+                    _ -> False
 
 -- | Keep the literal binder at zero and move an actual outer reference past the new cell.
 testNeedLiftLiteralCase :: Bool
@@ -3618,6 +3664,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: matchability-case float keeps the symbolic cell and distinct arms", testNeedLiftMatchCase)
     , ("linear preservation: literal-case float keeps the literal binder and branch usage", testNeedLiftLiteralCase)
     , ("linear preservation: IntAdd floats each One cell at Many", testNeedLiftIntAdd)
     , ("linear preservation: IntAdd steps the left operand before floating the right", testNeedLiftIntAddOrder)
