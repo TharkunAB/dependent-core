@@ -25,11 +25,11 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
-import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL, MPOneR), Sig, Slot (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy (..))
@@ -1751,6 +1751,66 @@ testNeedCaseLitScrut =
                         (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
                     _ -> False
         _ -> False
+
+-- | Float an ordinary case whose symbolic grade also appears in its field arm.
+testNeedLiftOrdinaryCase :: Bool
+testNeedLiftOrdinaryCase =
+    case Is [MkDecl [KTy TMultiplicity] [MkCon [], MkCon [SField TMultOne TMatchability]]] of
+        Is sig -> case Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability), ETerm TMatchability, ETerm (TApp (TCon Zero) (TVar Zero)), EType (KTy TMultiplicity)] of
+            Is g -> case Is [EVar (Succ Zero), EVar Zero] of
+                Is arms ->
+                    let q = TVar (Succ (Succ (Succ Zero)))
+                        rhs = EVar (Succ (Succ Zero))
+                        kq = KVarT (EThere (EThere (EThere EHere)))
+                        alg = LookupAlg LHere AlgInd
+                        dom = TApp (TCon Zero) q
+                        kdom = KApp (KCon LHere) kq TRKType
+                        kargs = KArgsCons kq KArgsNil
+                        typedRhs = TyVar (EThere (EThere EHere))
+                        typedBody = TyVar EHere
+                        index = LetIndexFresh TUVar
+                        rhsUse = TUOVar (Is g) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
+                        bodyUse = TUOVar (Is (ETerm dom : g)) (Is Zero) EHere
+                        binding = LiveLet KMultOne kdom typedRhs typedBody (Is MOne) MOOne rhsUse bodyUse (SUMult SMRefl) index
+                        oneField = SlotMultsField MPOneR SlotMultsNil
+                        types = AltsCons SlotMultsNil (TyVar (EThere EHere)) (AltsCons oneField (TyVar EHere) AltsNil)
+                        uses =
+                            TAUCons
+                                SlotMultsNil
+                                (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere))
+                                (TAUOne oneField (TUOVar (Is g) (Is Zero) EHere))
+                        sourceTyping = TyCase kq (TyLet KMultOne kdom typedRhs typedBody (freshShiftedTy Zero dom) index) alg kargs (LiftedResult KMatchability) types
+                     in case checkTypedUsage sig g (ECase q (ELet TMultOne dom rhs (EVar Zero)) TMatchability arms) sourceTyping of
+                            Just (CheckedTypedUsage [UMult MMany, UMult MMany, UMult (MVar Zero), UZero] (TUOCase (Is (MVar Zero)) MOVar _ (TUOLet _ MOOne _ _ _ _) _)) ->
+                                case preserveNeedLiftCase
+                                    sig
+                                    g
+                                    dom
+                                    TMultOne
+                                    rhs
+                                    (EVar Zero)
+                                    q
+                                    (MVar Zero)
+                                    Zero
+                                    [q]
+                                    TMatchability
+                                    arms
+                                    kq
+                                    MOVar
+                                    alg
+                                    kargs
+                                    (LiftedResult KMatchability)
+                                    (LitArmsCons (LitBranchVar (Succ Zero)) (LitArmsCons (LitBranchVar Zero) LitArmsNil))
+                                    types
+                                    uses
+                                    binding of
+                                    LiveNeedStep
+                                        (TyLet (KVarT _) _ _ (TyCase (KVarT _) (TyVar EHere) _ (KArgsCons (KVarT _) KArgsNil) _ (AltsCons SlotMultsNil (TyVar _) (AltsCons (SlotMultsField MPOneR SlotMultsNil) (TyVar _) AltsNil))) _ (LetIndexFresh _))
+                                        (TUOLet _ MOVar _ (TUOCase (Is (MVar Zero)) MOVar _ _ (TAUCons _ (TUOVar _ (Is (Succ (Succ Zero))) (EThere (EThere EHere))) (TAUOne _ (TUOVar _ (Is (Succ Zero)) (EThere EHere))))) _ _)
+                                        (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult (MVar Zero)) (UMult (MVar Zero)) _ (SCCons UZero UZero _ SCNil))))
+                                        NLiftCase -> True
+                                    _ -> False
+                            _ -> False
 
 -- | The matchability case preserves a symbolic let grade and shifts its open arm.
 testNeedLiftMatchCase :: Bool
@@ -3664,6 +3724,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: ordinary case float keeps the symbolic field arm", testNeedLiftOrdinaryCase)
     , ("linear preservation: matchability-case float keeps the symbolic cell and distinct arms", testNeedLiftMatchCase)
     , ("linear preservation: literal-case float keeps the literal binder and branch usage", testNeedLiftLiteralCase)
     , ("linear preservation: IntAdd floats each One cell at Many", testNeedLiftIntAdd)
