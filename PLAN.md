@@ -1540,9 +1540,26 @@ outside the supported subset. See the [coverage counts](README.md).
        the function type of its constructor slots. Substitution
        acts on that type and on the grades of the slots. The
        example instantiates the parameter of a datatype at One.
-       Its field arm then takes a One argument. This proof needs
-       a supplied tree. The usage judgment alone hides the
-       arguments of the datatype application.
+       Its field arm then takes a One argument.
+
+       When the body starts with a constructor case, use
+       `checkOrdinaryCaseUsage` or `checkRetainedCaseUsage`.
+       Each helper returns the checked scrutinee and arms at
+       the datatype arguments in the typing derivation. The
+       ordinary usage checker consumes this result directly.
+       `checkNeedMultBeta` also uses it to recover the tree.
+       Both paths check the charge on the erased binder.
+
+       In a retained case, preserve the scrutinee index and
+       its nominal coercion. Each arm keeps its constructor
+       number. The example changes One to Many, changes the
+       proof and reverses the arms in separate controls. Each
+       change fails comparison with the expected typed target.
+
+       Both case forms admit an empty alternative list. The
+       case checker keeps its existing treatment of impossible
+       arms. Recovery still needs a tree for each nonempty arm.
+       A nested constructor case may need a supplied tree.
 
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each

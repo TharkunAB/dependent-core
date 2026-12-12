@@ -190,9 +190,11 @@ Use `checkNeedMultBeta` with the original typing derivation. It
 checks usage once on the polymorphic function. This keeps the body
 type available and returns the original usage with the step.
 
-The proof also accepts a supplied tree for an ordinary constructor
-case. The scrutinee and arms must share the same datatype arguments.
-Recovering that association from a checked case remains open.
+When the lambda body starts with an ordinary or retained constructor
+case, the checker keeps the datatype arguments of the scrutinee and
+the arms together. This gives `checkNeedMultBeta` the evidence to
+recover the case tree. Retained alternatives also keep the nominal
+index and the arm number. Nested cases may need a supplied tree.
 
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
