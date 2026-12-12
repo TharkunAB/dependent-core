@@ -83,14 +83,20 @@ new scrutinees. Compose that equality with the original index proof.
 A runtime step alone gives no such equality. For matchability,
 the selected arm stays within the join of the two usage vectors.
 
-An ordinary match can select a nullary constructor or a constructor
-with one lifted field. A retained match can select a constructor with
-any number of lifted fields. The constructor and the arm must have
-the same tag. The proof applies each field in order and updates the
-types of the remaining fields. The retained target then applies the
-original coercion. Each field charge stays within the product of the
-case grade and the instantiated field grade. Captured variables stay
-within the join of the arm usages.
+An ordinary match selects the arm at the constructor tag. The proof
+covers all six kinds of constructor slot. Applying a field, type or
+nominal coercion instantiates the later slots that depend on it.
+Representational and size-order evidence leave the slot environment
+unchanged. Erased arguments have no runtime charge. A strict primitive
+field must already hold a literal. For example, an addition in the
+slot must step before the case can select its arm. An earlier lazy
+field need not be evaluated.
+
+A retained match takes lifted fields in order, then applies the
+original coercion. In both forms, each lifted field stays within the
+product of the case grade and its instantiated field grade. Captured
+variables stay within the join of the arm usages. These selection
+proofs start with the premises of a typed and ready constructor.
 
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
