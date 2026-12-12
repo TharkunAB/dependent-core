@@ -175,7 +175,7 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
     zeroCtxLen,
  )
-import DHCore.Dep.LocalContext (WfCtx)
+import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, TermEntry, TypeEntry))
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnreflect)
@@ -190,7 +190,7 @@ import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseT
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
 import qualified DHCore.Dep.Subst as DepSubst
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -1993,8 +1993,9 @@ data MultAppTree sig g e a d where
         MultAppTree sig g (ESubMult body co) b d
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
-This fragment includes term variables and ordinary, retained and erased
-applications. Return nothing outside these rules.
+This fragment covers term variables, ordinary and retained functions,
+and erased type and coercion binders and applications. It also covers
+size-order application. Return nothing outside these rules.
 -}
 recoverMultAppTree ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -2048,6 +2049,33 @@ recoverMultAppTree sig g e wf typing use = case e of
                                 Just (Refl, MultAppRetained p grade b scope parsed fn arg)
                 _ -> Nothing
         _ -> Nothing
+    ELam _ p dom body -> case (typing, use) of
+        (TyLam kp ka bodyTy _, TUOLam (Is grade) parsed bodyUse headBound) ->
+            case recoverMultAppTree sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+                Just (Refl, tree) -> case typeOfD sig (ETerm dom : g) body bodyTy of
+                    Is r -> Just (Refl, MultAppLam p grade dom r kp parsed tree headBound)
+                Nothing -> Nothing
+    ELamR _ _ p dom body -> case (typing, use) of
+        (TyLamR kp ka _ bodyTy, TUOLamR (Is grade) parsed bodyUse headBound) ->
+            case recoverMultAppTree sig (ERet dom : g) body (ExtendCtx (RetEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+                Just (Refl, tree) -> case typeOfD sig (ERet dom : g) body bodyTy of
+                    Is r -> Just (Refl, MultAppLamR p grade dom r kp parsed tree headBound)
+                Nothing -> Nothing
+    ETLam _ k body -> case (typing, use) of
+        (TyTLam wk _ bodyTy, TUOTLam bodyUse headBound) ->
+            case recoverMultAppTree sig (EType k : g) body (ExtendCtx (TypeEntry wk) wf) bodyTy bodyUse of
+                Just (Refl, tree) -> Just (Refl, MultAppTLam tree headBound)
+                Nothing -> Nothing
+    ECoLam l r body -> case (typing, use) of
+        (TyCoLam kl kr _ bodyTy, TUOCoLam bodyUse headBound) ->
+            case recoverMultAppTree sig (ECoer l r : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
+                Just (Refl, tree) -> Just (Refl, MultAppCoLam tree headBound)
+                Nothing -> Nothing
+    ECoLamR l r body -> case (typing, use) of
+        (TyCoLamR kl kr _ bodyTy, TUOCoLamR bodyUse headBound) ->
+            case recoverMultAppTree sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
+                Just (Refl, tree) -> Just (Refl, MultAppRepLam tree headBound)
+                Nothing -> Nothing
     _ -> Nothing
 
 -- | The opened usage stays within the substituted source usage at the actual cut.
