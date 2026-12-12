@@ -1455,6 +1455,30 @@ outside the supported subset. See the [coverage counts](README.md).
        Many and an outer multiplicity variable. The graded checker
        still computes the original symbolic vector before the step.
 
+       `preserveNeedMultArrowBeta` extends the proof to any
+       well-kinded grade parsed by `MultOfTy`. A context lookup
+       places an outer variable below the removed level. Substitution
+       keeps that level and preserves the order of factors in a
+       multiplicity product.
+
+       `preserveNeedMultTreeBeta` handles nested applications.
+       Each ordinary application supplies its arrow grade and kind
+       proof.
+       The proof scales the opened argument's bound, then adds the
+       function's bound. The two sides need not be syntactically
+       equal. For example, after substituting One for `p` in
+       `f @p (f @(q*p) x)`, the actual charge on `x` is `q*One`.
+       The bound obtained by substitution is `One*(q*One)`.
+
+       Type, nominal coercion, representational coercion and size
+       order applications preserve the child's bound. The typed
+       result keeps each substituted argument. The controls compare
+       the witnesses before erasure. The runtime step cannot
+       distinguish two proofs that erase to the same term.
+
+       A leaf must have `ErasedBetaForm`. The tree does not yet
+       admit a new binder inside the body.
+
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

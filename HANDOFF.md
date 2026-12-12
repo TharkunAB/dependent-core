@@ -162,6 +162,15 @@ single application whose arrow uses the bound multiplicity, first
 substitute that grade into the usage bound. This proof requires
 `ErasedBetaForm` for both operands and leaves the checker unchanged.
 
+A checked grade can also refer to an outer variable and combine
+grades in a product. The proof uses the variable's context lookup
+to keep its level. It reconstructs a product in order. A tree of
+ordinary applications preserves a bound at each node. The actual
+charge can differ syntactically from the bound. The proof checks
+the inequality. Type and evidence applications can enclose these
+trees. Their arguments are checked before erasure. A binder inside
+the tree still needs a proof of how substitution moves each level.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
