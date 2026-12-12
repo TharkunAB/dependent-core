@@ -1384,6 +1384,10 @@ outside the supported subset. See the [coverage counts](README.md).
        One or Many usage. Typed weakening covers the ordinary lambda
        fragment of the payload. The arm needs only its existing typing
        and usage.
+       A fixed point allocates its recursive value in a Many let.
+       The body keeps its shifted type and uses the same slot. The
+       let's usage stays within the fixed point's original Many-scaled
+       outer budget.
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

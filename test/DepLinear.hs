@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1751,33 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | Unfolding shares the recursive value and retains the outer capture at Many.
+testNeedFix :: Bool
+testNeedFix =
+    case Is (EFix TMatchability (ECaseMatch (EVar Zero) TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ Zero)))) of
+        Is source ->
+            let outer = TyVar (EThere EHere)
+                repeated = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) outer outer
+                typing = TyFix KMatchability (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) repeated outer)
+             in case checkTypedUsage [] [ETerm TMatchability] source typing of
+                    Just (CheckedTypedUsage [UMult MMany] used@(TUOFix bodyUse)) -> case typedUsageLen bodyUse of
+                        SameLenCons _ (UMult MMany) (SameLenCons _ (UMult MOne) SameLenNil) ->
+                            case stepOfIn [] NoRoles [ETerm TMatchability] source of
+                                Just (Stepped (ECaseMatch (EFix TMatchability _) TMatchability (ECaseMatch (EFix TMatchability _) TMatchability (EVar Zero) (EVar Zero)) (EVar Zero)) SFix) ->
+                                    case preserveNeedFix TMatchability typing used of
+                                        LiveNeedStep
+                                            (TyLet KMultMany KMatchability (TyFix _ _) (TyCaseMatch (TyVar EHere) _ (TyCaseMatch (TyVar EHere) _ _ _) (TyVar (EThere EHere))) _ LetIndexMany)
+                                            (TUOLet (Is MMany) MOMany (TUOFix _) _ _ _)
+                                            (SCCons (UMult MMany) (UMult MMany) _ SCNil)
+                                            edge@NFix ->
+                                                case needStepTarget (RFix (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) edge of
+                                                    Is (RLet (RFix (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) -> True
+                                                    _ -> False
+                                        _ -> False
+                                _ -> False
+                        _ -> False
+                    _ -> False
+
 -- | A Solo value shares the arm once at either accepted payload grade.
 testNeedCaseSoloShared ::
     foreach (q :: Ty) (m :: Mult) ->
@@ -3219,6 +3246,7 @@ linearTests =
     , ("linear preservation: literal key and default substitute the observed value within the join", testNeedCaseLitSelection)
     , ("linear preservation: Solo shares the arm at One and has a One payload", testNeedCaseSoloShared TMultOne MOne Refl SoloOne MOOne)
     , ("linear preservation: Solo shares the arm at One and has a Many payload", testNeedCaseSoloShared TMultMany MMany Refl SoloMany MOMany)
+    , ("linear preservation: NFix shares repeated recursion without increasing the capture budget", testNeedFix)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)

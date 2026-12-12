@@ -25,6 +25,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedAppLeft,
     preserveNeedRetainedAppLeft,
     preserveNeedBeta,
+    preserveNeedFix,
     preserveNeedIntAddLeft,
     preserveNeedIntAddRight,
     preserveNeedIntAddValues,
@@ -64,7 +65,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -118,6 +119,7 @@ import DHCore.Dep.Linear.Usage (
     singleCtx (..),
     subCtxAdd,
     subCtxAddManyAbsorb,
+    subCtxFixAbsorbBF,
     subCtxRefl,
     subCtxScaleBF,
     subCtxScaleUMulAssocBF,
@@ -179,6 +181,25 @@ preserveNeedBeta (TyApp (TyLam kmp ka body fresh) arg) (TUOApp pm grade (TUOLam 
         Refl -> (TyLet kmp ka arg body fresh index, TUOLet pm grade argUsage usage use (letIndexToTermVarOk grade index), NBeta)
 preserveNeedBeta (TyAppR f _) _ _ = case f of {}
 preserveNeedBeta _ (TUOAppR _ _ f _) _ = case f of {}
+
+-- | Allocate a fixed point at Many without increasing its outer usage bound.
+preserveNeedFix ::
+    foreach (a :: Ty) ->
+    HasType sig g (EFix a body) a ->
+    TypedUsageOk sig g (EFix a body) a bound ->
+    LiveNeedStep sig g (EFix a body) (ELet TMultMany a (EFix a body) body) a bound
+preserveNeedFix a (TyFix kind typing) (TUOFix use) =
+    case (typedUsageLen use, typedUsageBF use) of
+        (SameLenCons _ headUse len, BFCCons _ _ tailBF) ->
+            case sameLenR len of
+                Is outer -> case scaleUCtxMultEq MMany (scaleCtx MMany outer) of
+                    Refl -> case liftAppLowerShift a of
+                        Refl ->
+                            LiveNeedStep
+                                (TyLet KMultMany kind (TyFix kind typing) typing (freshShiftedTy Zero a) LetIndexMany)
+                                (TUOLet (Is MMany) MOMany (TUOFix use) use (subUsageMany headUse) (letIndexToTermVarOk MOMany LetIndexMany))
+                                (subCtxFixAbsorbBF (UMult MMany) (BFMult MMany) tailBF)
+                                NFix
 
 {- | A spent One let in the ordinary lambda fragment. The retained RHS has
 value and typing evidence. Only the body contributes usage.
