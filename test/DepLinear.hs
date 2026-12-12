@@ -3010,6 +3010,52 @@ testNeedMultMatchBeta =
                                 _ -> False
                         _ -> False
 
+-- | A primitive scrutinee and one graded operand shared by the branches.
+type LitBetaScope = [ETerm (TPrim PInt), ETerm TMatchability, ETerm RecoveryScheme, ETerm RecoveryScheme]
+
+-- | Preserve the observed value, keyed arm, default and directed outer join.
+testNeedMultLitBeta :: Bool
+testNeedMultLitBeta =
+    case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            let wf :: WfCtx [] LitBetaScope
+                wf = ExtendCtx (TermEntry PrimitiveResult) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
+                k = KTy TMultiplicity
+                oldP = MVar (Succ (Succ (Succ (Succ Zero))))
+                key = LInt (Nonnegative BZero)
+                inside = EApp (ETApp (EVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (TVar (Succ (Succ Zero)))) (EVar (Succ (Succ (Succ (Succ Zero)))))
+                arm = ECaseLit (EVar Zero) TMatchability [] [] inside
+                def = EApp (ETApp (EVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (TVar (Succ Zero))) (EVar (Succ (Succ (Succ Zero))))
+                body = ECaseLit (EVar (Succ Zero)) TMatchability [key] [arm] def
+                insideTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))
+                armTy = TyCaseLit (TyVar EHere) (LiftedResult KMatchability) Refl LBNil insideTy
+                defTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere EHere))) (TyVar (EThere (EThere (EThere EHere))))
+                bodyTy = TyCaseLit (TyVar (EThere EHere)) (LiftedResult KMatchability) Refl (LBCons armTy LBNil) defTy
+                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultOne
+                newInside = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) TMultOne) (EVar (Succ (Succ (Succ Zero))))
+                newArm = ECaseLit (EVar Zero) TMatchability [] [] newInside
+                newDef = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) TMultOne) (EVar (Succ (Succ Zero)))
+             in case Is (ETApp (ETLam ModeP k body) TMultOne) of
+                    Is source -> case (stepOfIn [] NoRoles g source, checkNeedMultBeta [] g ModeP TMultOne body wf typing) of
+                        (Just (Stepped target STBeta), Just (CheckedMultBeta [UMult MMany, UMult old, UMult MMany, UMult MMany] MOne MOOne (TUOTApp (TUOTLam (TUOCaseLit (Is MMany) _ _) SUZero)) live)) ->
+                            case ( eqE target (ECaseLit (EVar Zero) TMatchability [key] [newArm] newDef)
+                                 , eqE target (ECaseLit (EVar Zero) TMatchability [LInt (Nonnegative (B1 BZero))] [newArm] newDef)
+                                 , eqMult old (MMul oldP oldP)
+                                 ) of
+                                (Just Refl, Nothing, Just Refl) -> case live of
+                                    LiveNeedStep
+                                        (TyCaseLit (TyVar EHere) _ Refl (LBCons (TyCaseLit (TyVar EHere) _ Refl LBNil _) LBNil) _)
+                                        (TUOCaseLit (Is MMany) (TUOVar _ _ EHere) (TLUCons (TUOCaseLit (Is MMany) (TUOVar _ _ EHere) (TLUNil _ _)) _ (TLUNil _ _)))
+                                        (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult actual) (UMult bound) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))))
+                                        edge@NUnbox -> case (eqMult actual MOne, eqMult bound (MMul MOne MOne), eqMult actual bound) of
+                                            (Just Refl, Just Refl, Nothing) -> case needStepTarget (eraseTerm source) edge of
+                                                Is (Runtime.RCaseLit (RVar Zero) [LInt (Nonnegative BZero)] [Runtime.RCaseLit (RVar Zero) [] [] (RApp (RUnbox (RVar (Succ (Succ (Succ (Succ Zero)))))) (RVar (Succ (Succ (Succ Zero)))))] (RApp (RUnbox (RVar (Succ (Succ (Succ (Succ Zero)))))) (RVar (Succ (Succ Zero))))) -> True
+                                                _ -> False
+                                            _ -> False
+                                    _ -> False
+                                _ -> False
+                        _ -> False
+
 -- | An instantiated arrow can agree while the original arrow types differ.
 testNeedMultInstCollision :: Bool
 testNeedMultInstCollision =
@@ -4717,6 +4763,7 @@ linearTests =
     , ("linear preservation: recovery keeps the two Many integer operands", testNeedRecoverPrimitive)
     , ("linear preservation: checked result aligns the size-order lambda", testNeedRecoverOrderLam)
     , ("linear preservation: opened branches fit the substituted join", testNeedMultMatchBeta)
+    , ("linear preservation: opened literal cases retain key and observed binder", testNeedMultLitBeta)
     , ("linear preservation: instantiated type agreement can hide distinct body types", testNeedMultInstCollision)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)

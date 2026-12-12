@@ -194,8 +194,8 @@ import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvide
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
 import qualified DHCore.Dep.Subst as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -1989,6 +1989,12 @@ data MultAppTree sig g e a d where
         MultAppTree sig g matched r dm ->
         MultAppTree sig g unmatched r du ->
         MultAppTree sig g (ECaseMatch scrut r matched unmatched) r (addCtx (scaleCtx grade ds) (supCtx dm du))
+    MultAppLitCase ::
+        forall {sig} {g} {r} {scrut} {ks} {arms} {def} {ds} {da}.
+        foreach (p :: PrimTy) (grade :: Mult) ->
+        MultAppTree sig g scrut (TPrim p) ds ->
+        MultLitArms sig g p grade ks arms def r da ->
+        MultAppTree sig g (ECaseLit scrut r ks arms def) r (addCtx (scaleCtx grade ds) da)
     MultAppLet ::
         forall {sig} {g} {rhs} {body} {dr} {db} {u}.
         foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
@@ -2004,10 +2010,23 @@ data MultAppTree sig g e a d where
         MultAppTree sig g body a d ->
         MultAppTree sig g (ESubMult body co) b d
 
+-- | The literal arms and default under their actual primitive binder.
+type MultLitArms :: Sig -> List Entry -> PrimTy -> Mult -> List PrimLit -> List Expr -> Expr -> Ty -> UsageCtx -> Type
+data MultLitArms sig g p q ks arms def r d where
+    MultLitDefault ::
+        MultAppTree sig (ETerm (TPrim p) : g) def (shiftTy Zero r) (u : d) ->
+        SubUsage u (UMult q) ->
+        MultLitArms sig g p q [] [] def r d
+    MultLitArm ::
+        MultAppTree sig (ETerm (TPrim p) : g) arm (shiftTy Zero r) (u : da) ->
+        SubUsage u (UMult q) ->
+        MultLitArms sig g p q ks arms def r dr ->
+        MultLitArms sig g p q (l : ks) (arm : arms) def r (supCtx da dr)
+
 {- | Recover a scoped application tree from the kernel and usage derivations.
 This fragment covers literal branches, ordinary and retained functions,
 erased type and coercion binders, all four erased application forms,
-matchability cases, ordinary let and directed submultiplicity. Use the checked variant when
+matchability and literal cases, ordinary let and directed submultiplicity. Use the checked variant when
 a size-order lambda has a known result type. Return nothing outside the
 supported rules.
 -}
@@ -2106,6 +2125,15 @@ recoverMultAppTree sig g e wf typing use = case e of
                 (Just (Refl, scrutTree), Just (Refl, yesTree), Just (Refl, noTree)) ->
                     Just (Refl, MultAppMatchCase grade scrutTree yesTree noTree)
                 _ -> Nothing
+    ECaseLit scrut _ _ arms def -> case (typing, use) of
+        (TyCaseLit scrutTy _ _ armsTy defTy, TUOCaseLit (Is grade) scrutUse armsUse) ->
+            case recoverMultAppTree sig g scrut wf scrutTy scrutUse of
+                Just (Refl, scrutTree) -> case typeOfD sig g scrut scrutTy of
+                    Is (TPrim p) ->
+                        case recoverMultLitArms sig g p arms def (ExtendCtx (TermEntry PrimitiveResult) wf) armsTy defTy armsUse of
+                            Just armsTree -> Just (Refl, MultAppLitCase p grade scrutTree armsTree)
+                            Nothing -> Nothing
+                Nothing -> Nothing
     ELet p dom rhs body -> case (typing, use) of
         (TyLet kp ka rhsTy bodyTy _ index, TUOLet (Is grade) parsed rhsUse bodyUse headBound _) ->
             case ( recoverMultAppTree sig g rhs wf rhsTy rhsUse
@@ -2121,6 +2149,25 @@ recoverMultAppTree sig g e wf typing use = case e of
                     Just (_, tree) -> Just (Refl, MultAppSubMult usageCo tree)
                     Nothing -> Nothing
     _ -> Nothing
+
+-- | Recover every literal branch from its typed and graded premises.
+recoverMultLitArms ::
+    foreach (sig :: Sig) (g :: List Entry) (p :: PrimTy) (arms :: List Expr) (def :: Expr) ->
+    WfCtx sig (ETerm (TPrim p) : g) ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g p q ks arms def r d ->
+    Maybe (MultLitArms sig g p q ks arms def r d)
+recoverMultLitArms sig g p [] def wf LBNil defTy (TLUNil defUse headBound) =
+    case recoverMultAppTree sig (ETerm (TPrim p) : g) def wf defTy defUse of
+        Just (_, tree) -> Just (MultLitDefault tree headBound)
+        Nothing -> Nothing
+recoverMultLitArms sig g p (arm : arms) def wf (LBCons armTy armsTy) defTy (TLUCons armUse headBound armsUse) =
+    case ( recoverMultAppTree sig (ETerm (TPrim p) : g) arm wf armTy armUse
+         , recoverMultLitArms sig g p arms def wf armsTy defTy armsUse
+         ) of
+        (Just (_, tree), Just rest) -> Just (MultLitArm tree headBound rest)
+        _ -> Nothing
 
 -- | Recognize the binder-free leaves used by the erased substitution proof.
 literalBranchForm :: foreach (e :: Expr) -> Maybe (LitBranchForm e)
@@ -2299,6 +2346,17 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                             (TUOCaseMatch (Is grade) oldS oldM oldU)
                             (TUOCaseMatch (Is (substMult level m grade)) newS newM newU)
                             (instantiateMatchBudget c level m grade (typedUsageLen oldS) (typedUsageLen oldM) (typedUsageLen oldU) (typedUsageBF oldS) (typedUsageBF newS) boundS boundM boundU)
+    MultAppLitCase p grade scrutTree armsTree -> case e of
+        ECaseLit scrut r _ arms def ->
+            case ( openMultAppTree sig c g g' k0 e0 m scrut sub mult scrutTree
+                 , openMultLitArms sig c g g' k0 e0 m p r arms def sub mult armsTree
+                 ) of
+                (InstantiatedAppUse oldS newS boundS, InstantiatedLitArms oldArms newArms boundArms) ->
+                    let level = subLevel (lenCtx g) c
+                     in InstantiatedAppUse
+                            (TUOCaseLit (Is grade) oldS oldArms)
+                            (TUOCaseLit (Is (substMult level m grade)) newS newArms)
+                            (instantiateCaseBudget c level m grade (typedUsageLen oldS) (typedLitAltsUsageLen oldArms) (typedUsageBF oldS) (typedUsageBF newS) boundS boundArms)
     MultAppLet p grade dom r kp mp rhsTree bodyTree headBound index -> case e of
         ELet _ _ rhs body ->
             case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
@@ -2355,6 +2413,41 @@ instantiateSubCtx level m (SCCons u v step rest) =
     SCCons (substUsage level m u) (substUsage level m v) (subUsageSubst level m step) (instantiateSubCtx level m rest)
 
 -- | Bound each opened arm by the substituted source join.
+instantiateJoinBound ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) ->
+    SameLen dm du ->
+    SubCtx dm' (instantiateUsage level m (removeAt c dm)) ->
+    SubCtx du' (instantiateUsage level m (removeAt c du)) ->
+    SubCtx (supCtx dm' du') (instantiateUsage level m (removeAt c (supCtx dm du)))
+instantiateJoinBound c level m armLen boundM boundU =
+    let left = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupL armLen))
+        right = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupR armLen))
+     in subCtxSupLub (subCtxTrans boundM left) (subCtxTrans boundU right)
+
+-- | Add the separately scaled scrutinee to the bound for the opened arms.
+instantiateCaseBudget ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) (grade :: Mult) ->
+    SameLen g ds ->
+    SameLen g da ->
+    BotFreeCtx ds ->
+    BotFreeCtx ds' ->
+    SubCtx ds' (instantiateUsage level m (removeAt c ds)) ->
+    SubCtx da' (instantiateUsage level m (removeAt c da)) ->
+    SubCtx
+        (addCtx (scaleCtx (substMult level m grade) ds') da')
+        (instantiateUsage level m (removeAt c (addCtx (scaleCtx grade ds) da)))
+instantiateCaseBudget c level m grade lenS lenA freeS freeNew boundS boundA =
+    let caseLen = sameLenTrans (sameLenSym (scaleCtxLen grade lenS)) lenA
+     in case (sameLenR lenS, sameLenR lenA) of
+            (Is ds, Is da) -> case (removeAtAddCtx c caseLen, removeAtScaleCtx c grade ds) of
+                (Refl, Refl) -> case instantiateUsageAdd level m (scaleCtx grade (removeAt c ds)) (removeAt c da) of
+                    Refl ->
+                        let newGrade = substMult level m grade
+                            scaleBound = subCtxScaleBF newGrade newGrade freeNew SMRefl boundS
+                            oldScale = instantiateUsageScale level m grade (removeAtBF c freeS)
+                         in subCtxAdd (subCtxTrans scaleBound oldScale) boundA
+
+-- | Charge the scrutinee and join the two matchability branches.
 instantiateMatchBudget ::
     foreach (c :: Nat) (level :: Nat) (m :: Mult) (grade :: Mult) ->
     SameLen g ds ->
@@ -2369,21 +2462,69 @@ instantiateMatchBudget ::
         (addCtx (scaleCtx (substMult level m grade) ds') (supCtx dm' du'))
         (instantiateUsage level m (removeAt c (addCtx (scaleCtx grade ds) (supCtx dm du))))
 instantiateMatchBudget c level m grade lenS lenM lenU freeS freeNew boundS boundM boundU =
-    let armLen = sameLenTrans (sameLenSym lenM) lenU
-        joinLen = supCtxLen lenM lenU
-        caseLen = sameLenTrans (sameLenSym (scaleCtxLen grade lenS)) joinLen
-     in case (sameLenR lenS, sameLenR joinLen) of
-            (Is ds, Is join) -> case (removeAtAddCtx c caseLen, removeAtScaleCtx c grade ds) of
-                (Refl, Refl) -> case instantiateUsageAdd level m (scaleCtx grade (removeAt c ds)) (removeAt c join) of
-                    Refl ->
-                        let newGrade = substMult level m grade
-                            scaleBound = subCtxScaleBF newGrade newGrade freeNew SMRefl boundS
-                            oldScale = instantiateUsageScale level m grade (removeAtBF c freeS)
-                            left = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupL armLen))
-                            right = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupR armLen))
-                         in subCtxAdd
-                                (subCtxTrans scaleBound oldScale)
-                                (subCtxSupLub (subCtxTrans boundM left) (subCtxTrans boundU right))
+    instantiateCaseBudget
+        c
+        level
+        m
+        grade
+        lenS
+        (supCtxLen lenM lenU)
+        freeS
+        freeNew
+        boundS
+        (instantiateJoinBound c level m (sameLenTrans (sameLenSym lenM) lenU) boundM boundU)
+
+-- | Open the literal arms at the same cut, under the observed value.
+type InstantiatedLitArms :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> PrimTy -> Mult -> List PrimLit -> List Expr -> Expr -> Ty -> UsageCtx -> Type
+data InstantiatedLitArms sig c g g' k0 e0 m p q ks arms def r d where
+    InstantiatedLitArms ::
+        TypedLitAltsUsageOk sig g p q ks arms def r d ->
+        TypedLitAltsUsageOk
+            sig
+            g'
+            p
+            (substMult (subLevel (lenCtx g) c) m q)
+            ks
+            (substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) arms)
+            (substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) def)
+            (substTy c (cohEvidence k0 e0) r)
+            du ->
+        SubCtx du (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c d)) ->
+        InstantiatedLitArms sig c g g' k0 e0 m p q ks arms def r d
+
+-- | Transport each local head bound and combine the outer branch bounds.
+openMultLitArms ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (p :: PrimTy) (r :: Ty) (arms :: List Expr) (def :: Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    MultLitArms sig g p q ks arms def r d ->
+    InstantiatedLitArms sig c g g' k0 e0 m p q ks arms def r d
+openMultLitArms sig c g g' k0 e0 m p r arms def sub mult tree =
+    case (shiftCohEvidence Zero k0 e0, shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r) of
+        (Refl, Refl) -> case arms of
+            [] -> case tree of
+                MultLitDefault defTree headBound ->
+                    case openMultAppTreeUnder sig c g g' k0 e0 m (ETerm (TPrim p)) def sub mult defTree of
+                        InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                            InstantiatedLitArms
+                                (TLUNil old headBound)
+                                (TLUNil new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                                rest
+            (arm : more) -> case tree of
+                MultLitArm armTree headBound restTree ->
+                    case ( openMultAppTreeUnder sig c g g' k0 e0 m (ETerm (TPrim p)) arm sub mult armTree
+                         , openMultLitArms sig c g g' k0 e0 m p r more def sub mult restTree
+                         ) of
+                        (InstantiatedAppUse old new (SCCons _ middle headUse armBound), InstantiatedLitArms oldRest newRest restBound) ->
+                            case typedUsageLen old of
+                                SameLenCons _ _ armLen ->
+                                    let level = subLevel (lenCtx g) c
+                                        head' = subUsageTrans middle headUse (subUsageSubst level m headBound)
+                                        armsLen = sameLenTrans (sameLenSym armLen) (typedLitAltsUsageLen oldRest)
+                                     in InstantiatedLitArms
+                                            (TLUCons old headBound oldRest)
+                                            (TLUCons new head' newRest)
+                                            (instantiateJoinBound c level m armsLen armBound restBound)
 
 -- | Carry the same context substitution under the next binder.
 openMultAppTreeUnder ::
