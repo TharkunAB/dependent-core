@@ -36,6 +36,7 @@ module DHCore.Dep.Linear.TypedNeed (
     MultAppTree (..),
     recoverMultAppTree,
     recoverCheckedMultAppTree,
+    preserveCheckedNeedMultBeta,
     preserveNeedMultTreeBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
@@ -137,7 +138,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
@@ -2362,6 +2363,34 @@ preserveNeedMultTreeBeta sig g t m body kind mult typing tree =
                                 use
                                 bound
                                 NUnbox
+
+{- | Contract a checked multiplicity redex when its body can be recovered.
+Return the parsed grade with the step and its instantiated usage bound.
+The two pre-instantiation body types must agree by recovery.
+-}
+preserveCheckedNeedMultBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) (body :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) a ->
+    TypedUsageOk sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) a d ->
+    Maybe
+        ( some ( m ::
+                    Mult
+               ) |
+            Tuple2
+                (MultOfTy (lenCtx g) t m)
+                (LiveNeedStep sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) (substE Zero (typeRepl t) body) a (instantiateUsage (lenCtx g) m d))
+        )
+preserveCheckedNeedMultBeta sig g t body wf (TyTApp (TyTLam wk _ bodyTy) kind) (TUOTApp (TUOTLam bodyUse headBound)) =
+    case headBound of
+        SUZero ->
+            case ( parseMultAt (lenCtx g) t
+                 , recoverMultAppTree sig (EType (KTy TMultiplicity) : g) body (ExtendCtx (TypeEntry wk) wf) bodyTy bodyUse
+                 ) of
+                (Just (ParsedMult m mult), Just (Refl, tree)) -> Just (Pair m (mult, preserveNeedMultTreeBeta sig g t m body kind mult bodyTy tree))
+                _ -> Nothing
+        SUBot -> case typedUsageBF bodyUse of
+            BFCCons _ impossible _ -> case impossible of {}
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
