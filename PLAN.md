@@ -1388,6 +1388,23 @@ outside the supported subset. See the [coverage counts](README.md).
        grade by the let grade. The arms use the same fragment as
        the literal case.
 
+       Moving a let outside an ordinary constructor case weakens
+       the original alternatives and preserves their usage join.
+       The proof recovers the shifted scrutinee type by type
+       determinacy. A retained case also requires a checked nominal
+       equality from the shifted let to its body, and a valid
+       let index for the new case. The proof composes this equality
+       with the shifted original proof. The alternatives use the same
+       variable, literal and addition fragment as the literal case.
+
+       A constructor can move a let out of its first pending
+       primitive field. Each earlier primitive must be a literal.
+       The proof admits all six slot kinds. The other runtime
+       fields use the variable, literal and addition fragment.
+       They shift under the new binder. The lifted let has grade
+       Many because the selected primitive is strict and its usage
+       rule scales its charge by Many.
+
        Live typed congruence steps the scrutinee of ordinary and
        retained constructor cases, matchability cases, literal cases,
        and Solo cases. The arms keep their typing and usage. A retained
@@ -1429,6 +1446,14 @@ outside the supported subset. See the [coverage counts](README.md).
        If `Many <= p` held, substituting One for `p` would give
        `Many <= One`. A general theorem must account for the scope
        of grades in the budget.
+
+       For one ordinary application at the bound multiplicity,
+       `preserveNeedMultAppBeta` substitutes the supplied grade in
+       the usage bound at the level of the removed type binder.
+       Both operands must have `ErasedBetaForm`. The substituted
+       target fits the resulting bound. The examples use One,
+       Many and an outer multiplicity variable. The graded checker
+       still computes the original symbolic vector before the step.
 
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each

@@ -144,6 +144,24 @@ at depth zero. The open example has a symbolic let grade. Each
 arm chooses a different variable. Joining the arms charges each
 of those variables at Many.
 
+Moving a let outside an ordinary constructor case shifts each arm
+and preserves its original charge. A retained case also needs a
+checked equality between the shifted let and its body. The open
+example proves this equality by a let step and rejects a different
+variable of the same type.
+
+A strict constructor field can move a let outside the constructor.
+The earlier primitives must hold literals. The open example shifts
+an existential, a lazy field and a later operand under the new
+binder. The let grade becomes Many.
+
+The typed proofs now use each of the 30 rules of `NeedStep` in at
+least one fragment. Full operational preservation remains open.
+For example, type beta can change an application grade. For a
+single application whose arrow uses the bound multiplicity, first
+substitute that grade into the usage bound. This proof requires
+`ErasedBetaForm` for both operands and leaves the checker unchanged.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
