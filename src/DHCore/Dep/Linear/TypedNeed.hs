@@ -119,6 +119,7 @@ import DHCore.Dep.Linear.Mult (
     subMultToMMul,
     subUsageMany,
     subUsageScaleBF,
+    subUsageSubst,
     subUsageTrans,
     subUsageZeroMany,
     substMult (..),
@@ -130,7 +131,7 @@ import DHCore.Dep.Linear.Mult (
     uAddZeroR,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (addCtxRearrange3, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
+import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -146,6 +147,8 @@ import DHCore.Dep.Linear.Usage (
     addCtxLen,
     addCtxZeroL,
     addCtxZeroR,
+    removeAt (..),
+    removeAtBF,
     sameLenSym,
     sameLenTrans,
     scaleCtx (..),
@@ -178,15 +181,16 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
-import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), lookupSubst, thickOf, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
+import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
+import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -1448,49 +1452,73 @@ data ErasedHead entry where
     ErasedCoR :: ErasedHead (ECoerR l r)
     ErasedOrder :: ErasedHead (ESizeOrd p)
 
--- | These entries can supply a typed term variable.
-termEntry :: Entry -> Bool
-termEntry (ETerm _) = True
-termEntry (ERet _) = True
-termEntry (ETypeR _) = True
-termEntry _ = False
+-- | A checked substitution removes one zero from the all-zero usage.
+dropZeroUsage ::
+    SubstAt sig c g g' k0 e0 h ->
+    removeAt c (zeroCtx g) :~: zeroCtx g'
+dropZeroUsage (SZ _ _) = Refl
+dropZeroUsage (SS _ _ inner) = case dropZeroUsage inner of Refl -> Refl
 
--- | An erased head remains unavailable to term lookup after shifting.
-erasedHeadNotTerm :: ErasedHead h -> termEntry (shiftEntry Zero h) :~: False
-erasedHeadNotTerm ErasedType = Refl
-erasedHeadNotTerm ErasedCo = Refl
-erasedHeadNotTerm ErasedCoR = Refl
-erasedHeadNotTerm ErasedOrder = Refl
+-- | The surviving variable's single use moves to its new index.
+dropSingleUsage ::
+    SubstAt sig c g g' k0 e0 h ->
+    Thick c x y ->
+    removeAt c (singleCtx g x) :~: singleCtx g' y
+dropSingleUsage (SZ _ _) ThZ = Refl
+dropSingleUsage (SS _ _ inner) ThS0 = case dropZeroUsage inner of Refl -> Refl
+dropSingleUsage (SS _ _ inner) (ThSS w) = case dropSingleUsage inner w of Refl -> Refl
 
--- | The head of this context cannot supply a typed variable.
-noErasedHeadTerm :: ErasedHead h -> LookupEntry (h : g) Zero entry -> termEntry entry :~: True -> Void
-noErasedHeadTerm hd EHere eq = case erasedHeadNotTerm hd of Refl -> case eq of {}
+-- | A term lookup survives the removal of an erased entry.
+type OpenTermLookup :: Nat -> Repl -> List Entry -> List Entry -> Nat -> Entry -> Type
+data OpenTermLookup c replacement g g' x en where
+    OpenTermLookup ::
+        forall {c} {replacement} {g} {g'} {x} {en}.
+        foreach (y :: Nat) ->
+        LookupEntry g' y (substEntry c replacement en) ->
+        substE c replacement (EVar x) :~: EVar y ->
+        removeAt c (singleCtx g x) :~: singleCtx g' y ->
+        OpenTermLookup c replacement g g' x en
 
--- | Substitute the erased head while keeping the exact outer usage.
-openErasedBaseUse ::
-    foreach (g :: List Entry) (h :: Entry) ->
+-- | Use the checked context substitution to move an ordinary term lookup.
+openTermLookup ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (x :: Nat) ->
     ErasedHead h ->
-    SubstAt sig Zero (h : g) g k0 e0 h ->
+    SubstAt sig c g g' k0 e0 h ->
+    (ErasedHead (substEntry c (cohEvidence k0 e0) en) -> Void) ->
+    LookupEntry g x en ->
+    OpenTermLookup c (cohEvidence k0 e0) g g' x en
+openTermLookup c g g' x headEntry sub cannotBeErased at = case lookupSubst g sub at of
+    LSHit Refl -> case cannotBeErased headEntry of {}
+    LSMiss (w :: Thick cut ix surviving) new ->
+        case Pair (thick c x) (thickOf w) :: (some (found :: Maybe Nat) | found :~: Just surviving) of
+            Pair Nothing impossible -> case impossible of {}
+            Pair (Just y) Refl -> case thickOf w of
+                Refl -> OpenTermLookup y new Refl (dropSingleUsage sub w)
+
+-- | Open the binder-free portion of the erased-application fragment at a cut.
+openErasedBaseUseAt ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) ->
+    ErasedHead h ->
+    SubstAt sig c g g' k0 e0 h ->
     LitBranchForm body ->
-    TypedUsageOk sig (h : g) body a (d0 : d) ->
-    TypedUsageOk sig g (substE Zero (cohEvidence k0 e0) body) (substTy Zero (cohEvidence k0 e0) a) d
-openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVar _ _ old) = case noErasedHeadTerm hd old Refl of {}
-openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVarR _ _ old) = case noErasedHeadTerm hd old Refl of {}
-openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVarTR _ _ old) = case noErasedHeadTerm hd old Refl of {}
-openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVar _ _ old) =
-    case lookupSubst (h : g) sub old of
-        LSMiss ThZ new -> TUOVar (Is g) (Is x) new
-openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVarR _ _ old) =
-    case lookupSubst (h : g) sub old of
-        LSMiss ThZ new -> TUOVarR (Is g) (Is x) new
-openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVarTR _ _ old) =
-    case lookupSubst (h : g) sub old of
-        LSMiss ThZ new -> TUOVarTR (Is g) (Is x) new
-openErasedBaseUse g _ _ _ LitBranchValue (TUOLit _) = TUOLit (Is g)
-openErasedBaseUse g h hd sub (LitBranchAdd a b) (TUOIntAdd ua ub) =
-    case typedUsageLen ua of
-        SameLenCons _ _ _ -> case typedUsageLen ub of
-            SameLenCons _ _ _ -> TUOIntAdd (openErasedBaseUse g h hd sub a ua) (openErasedBaseUse g h hd sub b ub)
+    TypedUsageOk sig g body a d ->
+    TypedUsageOk sig g' (substE c (cohEvidence k0 e0) body) (substTy c (cohEvidence k0 e0) a) (removeAt c d)
+openErasedBaseUseAt c g g' hd sub form use = case form of
+    LitBranchVar x -> case use of
+        TUOVar _ _ at -> case openTermLookup c g g' x hd sub (\bad -> case bad of {}) at of
+            OpenTermLookup y new Refl Refl -> TUOVar (Is g') (Is y) new
+        TUOVarR _ _ at -> case openTermLookup c g g' x hd sub (\bad -> case bad of {}) at of
+            OpenTermLookup y new Refl Refl -> TUOVarR (Is g') (Is y) new
+        TUOVarTR _ _ at -> case openTermLookup c g g' x hd sub (\bad -> case bad of {}) at of
+            OpenTermLookup y new Refl Refl -> TUOVarTR (Is g') (Is y) new
+    LitBranchValue -> case use of
+        TUOLit _ -> case dropZeroUsage sub of
+            Refl -> TUOLit (Is g')
+    LitBranchAdd f x -> case use of
+        TUOIntAdd uf ux -> case (sameLenR (typedUsageLen uf), sameLenR (typedUsageLen ux)) of
+            (Is df, Is dx) -> case removeAtAddCtx c (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen uf))) (scaleCtxLen MMany (typedUsageLen ux))) of
+                Refl -> case (removeAtScaleCtx c MMany df, removeAtScaleCtx c MMany dx) of
+                    (Refl, Refl) -> TUOIntAdd (openErasedBaseUseAt c g g' hd sub f uf) (openErasedBaseUseAt c g g' hd sub x ux)
 
 -- | A body formed from binder-free terms and erased applications.
 type ErasedBetaForm :: Expr -> Type
@@ -1537,7 +1565,34 @@ erasedUseType g body form use = case form of
         ESizeOrdApp f _ -> case use of
             TUOSizeOrdApp inner -> case erasedUseType g f child inner of Is (TSizeArr _ r) -> Is r
 
--- | Carry an erased substitution through a supported body and its arguments.
+-- | Carry an erased substitution through a supported body at its actual cut.
+openErasedUseAt ::
+    foreach (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (body :: Expr) ->
+    ErasedHead h ->
+    SubstAt sig c g g' k0 e0 h ->
+    unreflect (reflect e0) :~: e0 ->
+    ErasedBetaForm body ->
+    TypedUsageOk sig g body a d ->
+    TypedUsageOk sig g' (substE c (cohEvidence k0 e0) body) (substTy c (cohEvidence k0 e0) a) (removeAt c d)
+openErasedUseAt c g g' _ _ _ hd sub _ (ErasedBetaBase form) use = openErasedBaseUseAt c g g' hd sub form use
+openErasedUseAt c g g' k0 e0 (ETApp f t) hd sub canon (ErasedBetaTApp form) (TUOTApp use) =
+    case erasedUseType g f form use of
+        Is (TAll _ _ _ b) -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t) b of
+            Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect t) of
+                Refl -> case substUnreflect c k0 e0 t canon of
+                    Refl -> TUOTApp (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
+openErasedUseAt c g g' k0 e0 (ECoApp f co) hd sub canon (ErasedBetaCoApp form) (TUOCoApp use) =
+    case erasedUseType g f form use of
+        Is (TCoArr _ _ b) -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl co) b of
+            Refl -> TUOCoApp (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
+openErasedUseAt c g g' k0 e0 (ECoAppR f co) hd sub canon (ErasedBetaCoAppR form) (TUOCoAppR use) =
+    case erasedUseType g f form use of
+        Is (TCoArrR _ _ b) -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (repRepl co) b of
+            Refl -> TUOCoAppR (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
+openErasedUseAt c g g' k0 e0 (ESizeOrdApp f _) hd sub canon (ErasedBetaOrderApp form) (TUOSizeOrdApp use) =
+    TUOSizeOrdApp (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
+
+-- | In an erased beta the removed entry is the head of the context.
 openErasedUse ::
     foreach (g :: List Entry) (h :: Entry) (k0 :: RArg) (e0 :: Expr) (body :: Expr) ->
     ErasedHead h ->
@@ -1546,23 +1601,7 @@ openErasedUse ::
     ErasedBetaForm body ->
     TypedUsageOk sig (h : g) body a (d0 : d) ->
     TypedUsageOk sig g (substE Zero (cohEvidence k0 e0) body) (substTy Zero (cohEvidence k0 e0) a) d
-openErasedUse g h _ _ _ hd sub _ (ErasedBetaBase form) use = openErasedBaseUse g h hd sub form use
-openErasedUse g h k0 e0 (ETApp f t) hd sub canon (ErasedBetaTApp form) (TUOTApp use) =
-    case erasedUseType (h : g) f form use of
-        Is (TAll _ _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (typeRepl t) b of
-            Refl -> case substCohRepl Zero k0 e0 (CoRefl unitBody) (unreflect t) of
-                Refl -> case substUnreflect Zero k0 e0 t canon of
-                    Refl -> TUOTApp (openErasedUse g h k0 e0 f hd sub canon form use)
-openErasedUse g h k0 e0 (ECoApp f co) hd sub canon (ErasedBetaCoApp form) (TUOCoApp use) =
-    case erasedUseType (h : g) f form use of
-        Is (TCoArr _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (coerRepl co) b of
-            Refl -> TUOCoApp (openErasedUse g h k0 e0 f hd sub canon form use)
-openErasedUse g h k0 e0 (ECoAppR f co) hd sub canon (ErasedBetaCoAppR form) (TUOCoAppR use) =
-    case erasedUseType (h : g) f form use of
-        Is (TCoArrR _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (repRepl co) b of
-            Refl -> TUOCoAppR (openErasedUse g h k0 e0 f hd sub canon form use)
-openErasedUse g h k0 e0 (ESizeOrdApp f _) hd sub canon (ErasedBetaOrderApp form) (TUOSizeOrdApp use) =
-    TUOSizeOrdApp (openErasedUse g h k0 e0 f hd sub canon form use)
+openErasedUse g h k0 e0 body = openErasedUseAt Zero (h : g) g k0 e0 body
 
 -- | Unbox a type lambda by substituting the original type argument.
 preserveNeedTAppBeta ::
@@ -1790,17 +1829,6 @@ instantiateGradeAt c g g' m (TVar x) sub arg (KVarTR at) MOVar = instantiateLook
 instantiateGradeAt c g g' m (TVar x) sub arg (KVarR at) MOVar = instantiateLookupGrade c g g' m x sub arg at
 instantiateGradeAt c g g' m (TVar x) sub arg (KVarO at) MOVar = instantiateLookupGrade c g g' m x sub arg at
 
--- | The erased type beta removes the newest level.
-instantiateArrowGrade ::
-    foreach (g :: List Entry) (t :: Ty) (m :: Mult) (p :: Ty) ->
-    HasKind sig g t (KTy TMultiplicity) ->
-    MultOfTy (lenCtx g) t m ->
-    HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
-    MultOfTy (Succ (lenCtx g)) p grade ->
-    MultOfTy (lenCtx g) (instTy p t) (substMult (lenCtx g) m grade)
-instantiateArrowGrade g t m p kind arg kp grade = case kindedCanon t kind of
-    Refl -> instantiateGradeAt Zero (EType (KTy TMultiplicity) : g) g m p (SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)) arg kp grade
-
 {- | Instantiate the usage bound of an ordinary application with a checked
 arrow grade. The operands keep their usage vectors in the erased-beta fragment.
 -}
@@ -1824,29 +1852,39 @@ preserveNeedMultArrowBeta ::
         (instTy r t)
         (instantiateUsage (lenCtx g) m (addCtx df (scaleCtx grade dx)))
 preserveNeedMultArrowBeta sig g t m p grade f x kind mult arrowKind arrowMult tf tx uf ux ff fx =
-    preserveNeedMultTreeBeta
-        sig
-        g
-        t
-        m
-        (EApp f x)
-        kind
-        mult
-        (TyApp tf tx)
-        (MultAppNode p grade arrowKind arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
+    case uScaleZeroEq grade of
+        Refl ->
+            preserveNeedMultTreeBeta
+                sig
+                g
+                t
+                m
+                (EApp f x)
+                kind
+                mult
+                (TyApp tf tx)
+                (MultAppNode p grade arrowKind arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
 
--- | A tree of ordinary and erased applications with erased-beta leaves.
+-- | Removing a slot commutes with substituting the grades in the other slots.
+instantiateDropUsage ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) (d :: UsageCtx) ->
+    instantiateUsage level m (removeAt c d) :~: removeAt c (instantiateUsage level m d)
+instantiateDropUsage _ _ _ [] = Refl
+instantiateDropUsage Zero _ _ (_ : _) = Refl
+instantiateDropUsage (Succ c) level m (_ : d) = case instantiateDropUsage c level m d of Refl -> Refl
+
+-- | A tree of ordinary and erased applications and ordinary lambdas.
 type MultAppTree :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
 data MultAppTree sig g e a d where
     MultAppLeaf ::
         ErasedBetaForm e ->
-        TypedUsageOk sig (EType (KTy TMultiplicity) : g) e a (UZero : d) ->
+        TypedUsageOk sig g e a d ->
         MultAppTree sig g e a d
     MultAppNode ::
         forall {sig} {g} {b} {f} {x} {tm} {mf} {a} {df} {dx}.
         foreach (p :: Ty) (grade :: Mult) ->
-        HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
-        MultOfTy (Succ (lenCtx g)) p grade ->
+        HasKind sig g p (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) p grade ->
         MultAppTree sig g f (TArr tm mf p a b) df ->
         MultAppTree sig g x a dx ->
         MultAppTree sig g (EApp f x) b (addCtx df (scaleCtx grade dx))
@@ -1868,67 +1906,111 @@ data MultAppTree sig g e a d where
     MultAppOrder ::
         MultAppTree sig g f (TSizeArr q b) d ->
         MultAppTree sig g (ESizeOrdApp f ev) b d
+    MultAppLam ::
+        forall {sig} {g} {d} {body} {u} {mode}.
+        foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
+        HasKind sig g p (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) p grade ->
+        MultAppTree sig (ETerm dom : g) body r (u : d) ->
+        SubUsage u (UMult grade) ->
+        MultAppTree sig g (ELam mode p dom body) (TArr mode (TTm (EMatch Unmatchable)) p dom (lowerTy r)) d
 
--- | The opened usage is bounded by the instantiation of its source usage.
-type InstantiatedAppUse :: Sig -> List Entry -> Ty -> Mult -> Expr -> Ty -> UsageCtx -> Type
-data InstantiatedAppUse sig g t m e a d where
+-- | The opened usage stays within the substituted source usage at the actual cut.
+type InstantiatedAppUse :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Expr -> Ty -> UsageCtx -> Type
+data InstantiatedAppUse sig c g g' k0 e0 m e a d where
     InstantiatedAppUse ::
-        TypedUsageOk sig (EType (KTy TMultiplicity) : g) e a (UZero : d) ->
-        TypedUsageOk sig g (substE Zero (typeRepl t) e) (instTy a t) du ->
-        SubCtx du (instantiateUsage (lenCtx g) m d) ->
-        InstantiatedAppUse sig g t m e a d
+        TypedUsageOk sig g e a d ->
+        TypedUsageOk sig g' (substE c (cohEvidence k0 e0) e) (substTy c (cohEvidence k0 e0) a) du ->
+        SubCtx du (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c d)) ->
+        InstantiatedAppUse sig c g g' k0 e0 m e a d
+
+-- | The replacement of the erased multiplicity entry keeps its expression form.
+multSubstCanon ::
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    unreflect (reflect e0) :~: e0
+multSubstCanon sub = case hitOf sub of
+    HitType (Is t) kind -> case kindedCanon t kind of Refl -> Refl
 
 -- | Carry exact leaf usages and ordered application bounds through substitution.
 openMultAppTree ::
-    foreach (g :: List Entry) (t :: Ty) (m :: Mult) (e :: Expr) ->
-    HasKind sig g t (KTy TMultiplicity) ->
-    MultOfTy (lenCtx g) t m ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (e :: Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
     MultAppTree sig g e a d ->
-    InstantiatedAppUse sig g t m e a d
-openMultAppTree g t m e kind mult tree = case tree of
+    InstantiatedAppUse sig c g g' k0 e0 m e a d
+openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
     MultAppLeaf form use ->
-        case kindedCanon t kind of
-            Refl -> case instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) form use of
-                Refl ->
-                    let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
-                        opened = openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) e ErasedType sub Refl form use
-                     in case sameLenR (typedUsageLen opened) of
-                            Is d -> InstantiatedAppUse use opened (subCtxRefl d)
+        case sameLenR (typedUsageLen use) of
+            Is d -> case (instantiateDropUsage c (subLevel (lenCtx g) c) m d, instantiateErasedUse (subLevel (lenCtx g) c) m g form use) of
+                (Refl, Refl) ->
+                    InstantiatedAppUse
+                        use
+                        (openErasedUseAt c g g' k0 e0 e ErasedType sub (multSubstCanon sub) form use)
+                        (subCtxRefl (removeAt c d))
     MultAppNode p grade kp mp tf tx -> case e of
-        EApp f x -> case (openMultAppTree g t m f kind mult tf, openMultAppTree g t m x kind mult tx) of
+        EApp f x -> case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
             (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
-                case (sameLenR (typedUsageLen oldF), sameLenR (typedUsageLen oldX), typedUsageBF oldX, uScaleZeroEq grade) of
-                    (Is (_ : df), Is (_ : dx), BFCCons _ _ bfOldX, Refl) ->
-                        case instantiateUsageAdd (lenCtx g) m df (scaleCtx grade dx) of
-                            Refl ->
-                                let newGrade = substMult (lenCtx g) m grade
-                                    scaleBound = subCtxScaleBF newGrade newGrade (typedUsageBF newX) SMRefl boundX
-                                    substBound = instantiateUsageScale (lenCtx g) m grade bfOldX
-                                 in InstantiatedAppUse
-                                        (TUOApp (Is grade) mp oldF oldX)
-                                        (TUOApp (Is newGrade) (instantiateArrowGrade g t m p kind mult kp mp) newF newX)
-                                        (subCtxAdd boundF (subCtxTrans scaleBound substBound))
+                case (sameLenR (typedUsageLen oldF), sameLenR (typedUsageLen oldX)) of
+                    (Is df, Is dx) ->
+                        case (removeAtAddCtx c (sameLenTrans (sameLenSym (typedUsageLen oldF)) (scaleCtxLen grade (typedUsageLen oldX))), removeAtScaleCtx c grade dx) of
+                            (Refl, Refl) ->
+                                let level = subLevel (lenCtx g) c
+                                    newGrade = substMult level m grade
+                                 in case instantiateUsageAdd level m (removeAt c df) (scaleCtx grade (removeAt c dx)) of
+                                        Refl ->
+                                            let scaleBound = subCtxScaleBF newGrade newGrade (typedUsageBF newX) SMRefl boundX
+                                                substBound = instantiateUsageScale level m grade (removeAtBF c (typedUsageBF oldX))
+                                             in InstantiatedAppUse
+                                                    (TUOApp (Is grade) mp oldF oldX)
+                                                    (TUOApp (Is newGrade) (instantiateGradeAt c g g' m p sub mult kp mp) newF newX)
+                                                    (subCtxAdd boundF (subCtxTrans scaleBound substBound))
     MultAppType b child -> case e of
-        ETApp f u -> case kindedCanon t kind of
-            Refl -> case openMultAppTree g t m f kind mult child of
-                InstantiatedAppUse old new bound ->
-                    case substSubstTy Zero Zero LEZero (typeRepl t) (typeRepl u) b of
-                        Refl -> case substCohRepl Zero (RANom (CoRefl unitBody)) (unreflect t) (CoRefl unitBody) (unreflect u) of
-                            Refl -> case substUnreflect Zero (RANom (CoRefl unitBody)) (unreflect t) u Refl of
-                                Refl -> InstantiatedAppUse (TUOTApp old) (TUOTApp new) bound
-    MultAppCo b child -> case e of
-        ECoApp f co -> case openMultAppTree g t m f kind mult child of
+        ETApp f t -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
             InstantiatedAppUse old new bound ->
-                case substSubstTy Zero Zero LEZero (typeRepl t) (coerRepl co) b of
+                case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t) b of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect t) of
+                        Refl -> case substUnreflect c k0 e0 t (multSubstCanon sub) of
+                            Refl -> InstantiatedAppUse (TUOTApp old) (TUOTApp new) bound
+    MultAppCo b child -> case e of
+        ECoApp f co -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
+            InstantiatedAppUse old new bound ->
+                case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl co) b of
                     Refl -> InstantiatedAppUse (TUOCoApp old) (TUOCoApp new) bound
     MultAppRep b child -> case e of
-        ECoAppR f co -> case openMultAppTree g t m f kind mult child of
+        ECoAppR f co -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
             InstantiatedAppUse old new bound ->
-                case substSubstTy Zero Zero LEZero (typeRepl t) (repRepl co) b of
+                case substSubstTy Zero c LEZero (cohEvidence k0 e0) (repRepl co) b of
                     Refl -> InstantiatedAppUse (TUOCoAppR old) (TUOCoAppR new) bound
     MultAppOrder child -> case e of
-        ESizeOrdApp f _ -> case openMultAppTree g t m f kind mult child of
+        ESizeOrdApp f _ -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of
             InstantiatedAppUse old new bound -> InstantiatedAppUse (TUOSizeOrdApp old) (TUOSizeOrdApp new) bound
+    MultAppLam p grade dom r kp mp child headBound -> case e of
+        ELam _ _ _ body ->
+            case (shiftCohEvidence Zero k0 e0, shiftReflect Zero e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
+                (Refl, Refl, Refl) ->
+                    case openMultAppTree
+                        sig
+                        (Succ c)
+                        (ETerm dom : g)
+                        (ETerm (substTy c (cohEvidence k0 e0) dom) : g')
+                        (shiftRArg Zero k0)
+                        (shiftE Zero e0)
+                        m
+                        body
+                        (under @(ETerm dom) sig c g' sub)
+                        (weakenGrade mult)
+                        child of
+                        InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
+                            let level = subLevel (lenCtx g) c
+                             in InstantiatedAppUse
+                                    (TUOLam (Is grade) mp old headBound)
+                                    ( TUOLam
+                                        (Is (substMult level m grade))
+                                        (instantiateGradeAt c g g' m p sub mult kp mp)
+                                        new
+                                        (subUsageTrans middle headUse (subUsageSubst level m headBound))
+                                    )
+                                    rest
 
 -- | Open the checked application tree in the single erased beta step.
 preserveNeedMultTreeBeta ::
@@ -1936,7 +2018,7 @@ preserveNeedMultTreeBeta ::
     HasKind sig g t (KTy TMultiplicity) ->
     MultOfTy (lenCtx g) t m ->
     HasType sig (EType (KTy TMultiplicity) : g) body a ->
-    MultAppTree sig g body a d ->
+    MultAppTree sig (EType (KTy TMultiplicity) : g) body a (UZero : d) ->
     LiveNeedStep
         sig
         g
@@ -1946,15 +2028,16 @@ preserveNeedMultTreeBeta ::
         (instantiateUsage (lenCtx g) m d)
 preserveNeedMultTreeBeta sig g t m body kind mult typing tree =
     let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
-     in case openMultAppTree g t m body kind mult tree of
-            InstantiatedAppUse _ use bound -> case eraseSubst Zero (typeRepl t) body of
-                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) typing of
-                    Refl ->
-                        LiveNeedStep
-                            (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub typing)
-                            use
-                            bound
-                            NUnbox
+     in case kindedCanon t kind of
+            Refl -> case openMultAppTree sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) m body sub mult tree of
+                InstantiatedAppUse _ use bound -> case eraseSubst Zero (typeRepl t) body of
+                    Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) typing of
+                        Refl ->
+                            LiveNeedStep
+                                (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub typing)
+                                use
+                                bound
+                                NUnbox
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
