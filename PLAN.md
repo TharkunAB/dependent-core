@@ -1379,6 +1379,11 @@ outside the supported subset. See the [coverage counts](README.md).
        addition, replacing the observed variable by the literal leaves
        every outer charge unchanged. The selected charge stays within
        the original branch join.
+       A Solo value shares the arm in a fresh One let before applying
+       it to the weakened payload. The payload retains the arm arrow's
+       One or Many usage. Typed weakening covers the ordinary lambda
+       fragment of the payload. The arm needs only its existing typing
+       and usage.
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

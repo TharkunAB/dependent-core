@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedConField, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -32,7 +32,7 @@ import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), Field
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SizeOrdHas (SO_UpLt), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SizeOrdHas (SO_UpLt), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -1751,6 +1751,51 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | A Solo value shares the arm once at either accepted payload grade.
+testNeedCaseSoloShared ::
+    foreach (q :: Ty) (m :: Mult) ->
+    shiftTy Zero (shiftTy Zero q) :~: q ->
+    SoloArmMult q ->
+    MultOfTy (Succ (Succ Zero)) q m ->
+    Bool
+testNeedCaseSoloShared q m Refl solo grade =
+    case Is [ETerm TMatchability, ETerm (TArr ModeP unmatchableTy q TMatchability TMatchability)] of
+        Is g ->
+            let armType = TyVar (EThere EHere)
+                srcType = TyCaseSolo solo (TySolo KMatchability (TyVar EHere)) armType KMatchability
+             in case checkTypedUsage [] g (ECaseSolo (ESolo (EVar Zero)) (EVar (Succ Zero))) srcType of
+                    Just (CheckedTypedUsage [UMult sourceGrade, UMult MOne] (TUOCaseSolo _ _ (TUOSolo (TUOVar _ (Is Zero) EHere)) (TUOVar _ (Is (Succ Zero)) (EThere EHere)))) ->
+                        case stepOfIn [] NoRoles g (ECaseSolo (ESolo (EVar Zero)) (EVar (Succ Zero))) of
+                            Just (Stepped (EApp (EVar (Succ Zero)) (EVar Zero)) SCaseSolo) ->
+                                case preserveNeedCaseSoloValue
+                                    []
+                                    g
+                                    q
+                                    m
+                                    TMatchability
+                                    TMatchability
+                                    (EVar Zero)
+                                    solo
+                                    grade
+                                    KMatchability
+                                    KMatchability
+                                    (TyVar EHere)
+                                    (LUVar EHere)
+                                    armType
+                                    (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)) of
+                                    LiveNeedStep
+                                        (TyLet KMultOne _ (TyVar (EThere EHere)) (TyApp (TyVar EHere) (TyVar (EThere EHere))) _ (LetIndexFresh _))
+                                        (TUOLet (Is MOne) MOOne (TUOVar _ (Is (Succ Zero)) (EThere EHere)) (TUOApp _ _ (TUOVar _ (Is Zero) EHere) (TUOVar _ (Is (Succ Zero)) (EThere EHere))) _ _)
+                                        (SCCons (UMult used) (UMult bound) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                        edge@NBeta ->
+                                            case needStepTarget (RApp (RLam (RApp (RVar Zero) (RVar (Succ Zero)))) (RVar (Succ Zero))) edge of
+                                                Is (RLet (RVar (Succ Zero)) (RApp (RVar Zero) (RVar (Succ Zero)))) ->
+                                                    isJust (eqMult m sourceGrade) && isJust (eqMult m used) && isJust (eqMult m bound)
+                                                _ -> False
+                                    _ -> False
+                            _ -> False
+                    _ -> False
+
 -- | The second key keeps the outer operand, while the default returns the observation.
 testNeedCaseLitSelection :: Bool
 testNeedCaseLitSelection =
@@ -3172,6 +3217,8 @@ linearTests =
     , ("linear preservation: one strict field steps with its dependent tail intact", testNeedConField)
     , ("linear preservation: evaluation cannot bypass an unready primitive field", testNeedConFieldOrder)
     , ("linear preservation: literal key and default substitute the observed value within the join", testNeedCaseLitSelection)
+    , ("linear preservation: Solo shares the arm at One and has a One payload", testNeedCaseSoloShared TMultOne MOne Refl SoloOne MOOne)
+    , ("linear preservation: Solo shares the arm at One and has a Many payload", testNeedCaseSoloShared TMultMany MMany Refl SoloMany MOMany)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)

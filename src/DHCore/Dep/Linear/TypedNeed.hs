@@ -45,6 +45,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseLit,
     preserveNeedCaseLitScrut,
     preserveNeedCaseSoloScrut,
+    preserveNeedCaseSoloValue,
     preserveNeedHeadDeref,
     preserveNeedLetBody,
     preserveNeedLiftApp,
@@ -66,7 +67,7 @@ import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, s
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NConField, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
-import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
+import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
 import DHCore.Dep.Lemmas (substShiftTy, substShiftTys)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
@@ -142,8 +143,8 @@ import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitTerm), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMatchability, KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult, lenCtx (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -1460,6 +1461,70 @@ preserveNeedCaseSoloScrut m solo grade arm kr armUse (LiveNeedStep typing use bo
                 (TUOCaseSolo (Is m) grade use armUse)
                 (subCtxAdd (subCtxRefl da) (subCtxScaleBF m m (typedUsageBF use) SMRefl bound))
                 (NAppL edge)
+
+-- | A Solo arm admits only an ordinary One or Many arrow.
+soloArmGradeKind :: SoloArmMult q -> HasKind sig g q (KTy TMultiplicity)
+soloArmGradeKind SoloOne = KMultOne
+soloArmGradeKind SoloMany = KMultMany
+
+{- | Open a Solo value by sharing its arm in a One let. Only the payload
+moves under the new binder. The original arm can have any checked usage.
+-}
+preserveNeedCaseSoloValue ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (m :: Mult) (a :: Ty) (r :: Ty) (field :: Expr) ->
+    SoloArmMult q ->
+    MultOfTy (lenCtx g) q m ->
+    HasKind sig g a KType ->
+    HasKind sig g r KType ->
+    HasType sig g field a ->
+    LambdaUsage True g field a df ->
+    HasType sig g arm (TArr ModeP unmatchableTy q a r) ->
+    TypedUsageOk sig g arm (TArr ModeP unmatchableTy q a r) da ->
+    LiveNeedStep
+        sig
+        g
+        (ECaseSolo (ESolo field) arm)
+        (ELet TMultOne (TArr ModeP unmatchableTy q a r) arm (EApp (EVar Zero) (shiftE Zero field)))
+        r
+        (addCtx da (scaleCtx m df))
+preserveNeedCaseSoloValue sig g q m a r field solo grade fieldKind resultKind fieldType fieldUse armType armUse =
+    case Is (TArr ModeP unmatchableTy q a r) of
+        Is arrow ->
+            let lenA = typedUsageLen armUse
+                lenF = scaleCtxLen m (typedUsageLen (lambdaTypedUsage g field fieldUse))
+                index = LetIndexFresh (TUApp TUVar (freshToTypeUnusedE (freshShiftedE Zero field)))
+             in case uScaleZeroEq m of
+                    Refl -> case addCtxZeroL lenF of
+                        Refl -> case scaleOneBudget lenA of
+                            Refl -> case addCtxComm (sameLenTrans (sameLenSym lenA) lenF) of
+                                Refl -> case liftAppLowerShift r of
+                                    Refl -> case eraseShift Zero field of
+                                        Refl -> case sameLenR (addCtxLen lenA lenF) of
+                                            Is budget ->
+                                                LiveNeedStep
+                                                    ( TyLet
+                                                        KMultOne
+                                                        (KArr (KTm TyMatch Refl) (soloArmGradeKind solo) fieldKind resultKind)
+                                                        armType
+                                                        (TyApp (TyVar EHere) (tyWk @(ETerm arrow) sig Zero g field InsZ fieldType))
+                                                        (freshShiftedTy Zero r)
+                                                        index
+                                                    )
+                                                    ( TUOLet
+                                                        (Is MOne)
+                                                        MOOne
+                                                        armUse
+                                                        ( TUOApp
+                                                            (Is m)
+                                                            (weakenGrade grade)
+                                                            (TUOVar (Is (ETerm arrow : g)) (Is Zero) EHere)
+                                                            (lambdaTypedUsage (ETerm arrow : g) (shiftE Zero field) (weakenLambda Zero g (ETerm arrow : g) field InsZ fieldUse))
+                                                        )
+                                                        (SUMult SMRefl)
+                                                        (letIndexToTermVarOk MOOne index)
+                                                    )
+                                                    (subCtxRefl budget)
+                                                    NBeta
 
 -- | A shifted argument preserves the binding's index premise.
 liftAppIndex :: foreach (arg :: Expr) -> LetIndexOk mp f -> LetIndexOk mp (EApp f (shiftE Zero arg))
