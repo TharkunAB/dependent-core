@@ -1383,6 +1383,9 @@ outside the supported subset. See the [coverage counts](README.md).
        without contributing a usage charge. Nominal and representational
        equality slots likewise apply their original evidence in order.
        A nominal slot also makes the evidence available to later slots.
+       A ready primitive slot already contains a literal. The arm
+       receives its existing Many thunk without an extra usage charge.
+       Before selection the strict slot must reach that literal.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm
