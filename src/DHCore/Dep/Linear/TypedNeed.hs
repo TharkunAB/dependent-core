@@ -32,6 +32,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseNullary,
     preserveNeedCaseField,
     preserveNeedCaseFields,
+    preserveNeedCaseSlots,
+    LiftedCaseSlots (..),
     preserveNeedCaseRNullary,
     preserveNeedCaseRFields,
     preserveNeedCaseRScrut,
@@ -125,18 +127,18 @@ import DHCore.Dep.Linear.Usage (
     zeroCtxLen,
  )
 import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
-import DHCore.Dep.Meta (applyFunction, substAltTy, substGAltTy, typedCanon)
+import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTy, typedCanon)
 import DHCore.Dep.Params (shiftTyArgs, substShiftArgs)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
-import DHCore.Dep.Sig (Con (MkCon), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SField), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
-import DHCore.Dep.Step (applyOrd (..))
-import DHCore.Dep.StepLemmas (substFieldMultsOk, substSlotMultsOk)
-import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd, ReadyLazy), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Arg (ArgTy), Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Matchable, Unmatchable), RArg (RANom), RetVis (Required), SlotTag (TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), termRepl (..), tyArgs (..), unitBody (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsField, SlotMultsNil), SlotsOk (SlotsField, SlotsNil), SoloArmMult, lenCtx (..))
+import DHCore.Dep.Sig (Con (MkCon), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEx, SField), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
+import DHCore.Dep.Step (applyOrd (..), applySlots (..))
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
+import DHCore.Dep.StrictFields (ErasedSlot (EraseTy, EraseTyArr, EraseTyK), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy), LazySlot (LazyTm))
+import DHCore.Dep.Syntax (Arg (ArgTy), Co (CoRefl, CoTrans), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom), RetVis (Required), SlotTag (TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), reflects (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsEx, SlotMultsField, SlotMultsNil), SlotsOk (SlotsEx, SlotsField, SlotsNil), SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -689,7 +691,7 @@ fieldApplicationBound ::
     foreach (m :: Mult) (p :: Mult) (mp :: Mult) ->
     SubMult mp (mMul m p) ->
     TypedUsageOk sig g e a de ->
-    TypedSlotsUsageOk sig g slots [] [] es env ds ->
+    TypedSlotsUsageOk sig g slots xs kos es env ds ->
     TypedUsageOk sig g arm f da ->
     SubCtx (addCtx (scaleCtx m ds) (addCtx da (scaleCtx mp de))) (addCtx (scaleCtx m (addCtx (scaleCtx p de) ds)) da)
 fieldApplicationBound m p mp prod field rest arm =
@@ -714,20 +716,42 @@ fieldApplicationBound m p mp prod field rest arm =
                                 moveHead
                                 (subCtxAdd (subCtxScaleAddDistRev m (sameLenTrans (sameLenSym lenP) lenR) (scaleCtxBF p bfF) bfR) (subCtxRefl da))
 
--- | The lifted fields are lazy and their applications erase in order.
+-- | A telescope with lifted runtime fields and erased type arguments.
+type LiftedCaseSlots :: List Slot -> Type
+data LiftedCaseSlots slots where
+    LCSNil :: LiftedCaseSlots []
+    LCSField :: LiftedCaseSlots slots -> LiftedCaseSlots (SField grade ty : slots)
+    LCSEx :: LiftedCaseSlots slots -> LiftedCaseSlots (SEx k : slots)
+
+-- | A telescope made of value fields is a lifted case telescope.
+liftedCaseSlots :: FieldsOf slots mpis fs -> LiftedCaseSlots slots
+liftedCaseSlots FieldsOfNil = LCSNil
+liftedCaseSlots (FieldsOfCons fields) = LCSField (liftedCaseSlots fields)
+
+-- | The field applications erase in order. Only type arguments disappear.
 eraseLiftedArm ::
-    foreach (slots :: List Slot) (arm :: Expr) (es :: List Expr) ->
-    FieldsOf slots mpis fs ->
-    SlotsOk sig g slots [] [] es env ->
+    foreach (slots :: List Slot) (arm :: Expr) (xs :: List Ty) (es :: List Expr) ->
+    LiftedCaseSlots slots ->
+    SlotsOk sig g slots xs [] es env ->
     Tuple2
-        (eraseTerm (applyOrd (slotOrder slots) arm [] [] es) :~: rApplyOrd (slotOrder slots) (eraseTerm arm) (eraseTerms es))
+        (eraseTerm (applyOrd (slotOrder slots) arm xs [] es) :~: rApplyOrd (slotOrder slots) (eraseTerm arm) (eraseTerms es))
         (FieldsReady RLit (slotOrder slots) (eraseTerms es))
-eraseLiftedArm [] _ [] FieldsOfNil SlotsNil = (Refl, ReadyEnd)
-eraseLiftedArm (SField _ _ : slots) arm (e : es) (FieldsOfCons fields) (SlotsField _ rest) =
-    case eraseLiftedArm slots (EApp arm e) es fields rest of
+eraseLiftedArm [] _ [] [] LCSNil SlotsNil = (Refl, ReadyEnd)
+eraseLiftedArm (SField _ _ : slots) arm xs (e : es) (LCSField fields) (SlotsField _ rest) =
+    case eraseLiftedArm slots (EApp arm e) xs es fields rest of
         (Refl, ready) -> (Refl, ReadyLazy LazyTm ready)
-eraseLiftedArm [] _ (_ : _) FieldsOfNil ok = case ok of {}
-eraseLiftedArm (SField _ _ : _) _ [] (FieldsOfCons _) ok = case ok of {}
+eraseLiftedArm (SEx k : slots) arm (x : xs) es (LCSEx tailSlots) (SlotsEx _ rest) =
+    case eraseLiftedArm slots (ETApp arm x) xs es tailSlots rest of
+        (Refl, ready) -> case k of
+            KType -> (Refl, ReadyErased EraseTy ready)
+            KUnboxed _ -> (Refl, ReadyErased EraseTy ready)
+            KTy _ -> (Refl, ReadyErased EraseTyK ready)
+            KFun _ _ _ -> (Refl, ReadyErased EraseTyArr ready)
+            KCoFun _ _ _ -> (Refl, ReadyErased EraseTyArr ready)
+eraseLiftedArm [] _ (_ : _) _ LCSNil ok = case ok of {}
+eraseLiftedArm [] _ [] (_ : _) LCSNil ok = case ok of {}
+eraseLiftedArm (SField _ _ : _) _ _ [] (LCSField _) ok = case ok of {}
+eraseLiftedArm (SEx _ : _) _ [] _ (LCSEx _) ok = case ok of {}
 
 -- | Select the retained arm, apply the lifted fields, then apply its refinement.
 preserveNeedCaseRFields ::
@@ -755,7 +779,7 @@ preserveNeedCaseRFields sig m q d i ts slots es idx co r alts grade _ _ con arm 
                                     (Is typePis, Is usePis, Is fieldBudget) ->
                                         case applyTypedRetainedFields sig m q slots mpis fs typePis usePis fields selected env idx d i ts r [] es grade fieldTypes fieldUses typeMults typing useMults use of
                                             TypedAppliedArm targetType targetUse targetBound ->
-                                                case eraseLiftedArm slots selected es fields fieldTypes of
+                                                case eraseLiftedArm slots selected [] es (liftedCaseSlots fields) fieldTypes of
                                                     (Refl, ready) ->
                                                         LiveNeedStep
                                                             (TyCoApp targetType link)
@@ -799,24 +823,24 @@ applyFieldUsage (TPi _ _ _ _ _) _ mp RetainedFun grade arm field = TUOAppR (Is m
 {- | Apply an ordinary arm to lifted fields. The next field can depend on
 the value of the current field. The arm prefix keeps its application grades.
 -}
-applyTypedOrdinaryFields ::
+applyTypedOrdinarySlots ::
     foreach (sig :: Sig) (m :: Mult) (q :: Ty) (slots :: List Slot) (typePis :: List Ty) (usePis :: List Ty) ->
-    FieldsOf slots mpis fs ->
-    foreach (arm :: Expr) (env :: List Ty) (r :: Ty) (es :: List Expr) ->
+    LiftedCaseSlots slots ->
+    foreach (arm :: Expr) (env :: List Ty) (r :: Ty) (xs :: List Ty) (es :: List Expr) ->
     MultOfTy (lenCtx g) q m ->
-    SlotsOk sig g slots [] [] es (tyArgs env) ->
-    TypedSlotsUsageOk sig g slots [] [] es (tyArgs env) ds ->
+    SlotsOk sig g slots xs [] es (tyArgs env) ->
+    TypedSlotsUsageOk sig g slots xs [] es (tyArgs env) ds ->
     SlotMultsOk q slots (tyArgs env) typePis ->
     HasType sig g arm (galtTy slots typePis (tyArgs env) r) ->
     SlotMultsOk q slots (tyArgs env) usePis ->
     TypedUsageOk sig g arm (galtTy slots usePis (tyArgs env) r) da ->
-    TypedAppliedArm sig g (applyOrd (slotOrder slots) arm [] [] es) r (addCtx (scaleCtx m ds) da)
-applyTypedOrdinaryFields _ m _ [] [] [] FieldsOfNil _ _ _ [] _ SlotsNil (TSUNil (Is g)) SlotMultsNil typing SlotMultsNil use =
+    TypedAppliedArm sig g (applySlots slots arm xs [] es) r (addCtx (scaleCtx m ds) da)
+applyTypedOrdinarySlots _ m _ [] [] [] LCSNil _ _ _ [] [] _ SlotsNil (TSUNil (Is g)) SlotMultsNil typing SlotMultsNil use =
     case scaleZeroCtx m g of
         Refl -> case addCtxZeroL (typedUsageLen use) of
             Refl -> case sameLenR (typedUsageLen use) of
                 Is budget -> TypedAppliedArm typing use (subCtxRefl budget)
-applyTypedOrdinaryFields sig m q (SField _ fieldTy : slots) (typePi : typePis) (usePi : usePis) (FieldsOfCons fields) arm env r (e : es) grade (SlotsField typing restTypes) (TSUField (Is p) fieldMult use restUses) (SlotMultsField _ typeRest) armType (SlotMultsField productGrade useRest) armUse =
+applyTypedOrdinarySlots sig m q (SField _ fieldTy : slots) (typePi : typePis) (usePi : usePis) (LCSField fields) arm env r xs (e : es) grade (SlotsField typing restTypes) (TSUField (Is p) fieldMult use restUses) (SlotMultsField _ typeRest) armType (SlotMultsField productGrade useRest) armUse =
     case shiftTyArgs Zero env of
         Refl ->
             let canon = typedCanon sig e typing
@@ -830,7 +854,7 @@ applyTypedOrdinaryFields sig m q (SField _ fieldTy : slots) (typePi : typePis) (
                     (Refl, Refl, Refl, Refl, Refl, Refl) ->
                         case fieldGrade m p grade fieldMult productGrade of
                             FieldGrade mp armMult subGrade ->
-                                case applyTypedOrdinaryFields
+                                case applyTypedOrdinarySlots
                                     sig
                                     m
                                     q
@@ -841,6 +865,7 @@ applyTypedOrdinaryFields sig m q (SField _ fieldTy : slots) (typePi : typePis) (
                                     (EApp arm e)
                                     (reflect e : env)
                                     r
+                                    xs
                                     es
                                     grade
                                     restTypes
@@ -851,10 +876,43 @@ applyTypedOrdinaryFields sig m q (SField _ fieldTy : slots) (typePi : typePis) (
                                     (applyFieldUsage (mkRetFun ModeP Required usePi (substParamsD Zero (tyArgs env) fieldTy) (galtTy slots usePis (tyArgs (TVar Zero : shiftTys Zero env)) (shiftTy Zero r))) e mp (retFunction ModeP Required usePi (substParamsD Zero (tyArgs env) fieldTy) (galtTy slots usePis (tyArgs (TVar Zero : shiftTys Zero env)) (shiftTy Zero r))) armMult armUse use) of
                                     TypedAppliedArm targetType targetUse subRest ->
                                         TypedAppliedArm targetType targetUse (subCtxTrans subRest (fieldApplicationBound m p mp subGrade use restUses armUse))
-applyTypedOrdinaryFields _ _ _ [] [] [] FieldsOfNil _ _ _ (_ : _) _ ok _ _ _ _ _ = case ok of {}
-applyTypedOrdinaryFields _ _ _ (SField _ _ : _) [] _ (FieldsOfCons _) _ _ _ _ _ _ _ fm _ _ _ = case fm of {}
-applyTypedOrdinaryFields _ _ _ (SField _ _ : _) (_ : _) [] (FieldsOfCons _) _ _ _ _ _ _ _ _ _ fm _ = case fm of {}
-applyTypedOrdinaryFields _ _ _ (SField _ _ : _) (_ : _) (_ : _) (FieldsOfCons _) _ _ _ [] _ ok _ _ _ _ _ = case ok of {}
+applyTypedOrdinarySlots sig m q (SEx _ : slots) typePis usePis (LCSEx tailSlots) arm env r (x : xs) es grade (SlotsEx kx restTypes) (TSUEx restUses) (SlotMultsEx typeRest) armType (SlotMultsEx useRest) armUse =
+    case kindedCanon x kx of
+        Refl -> case shiftTyArgs Zero env of
+            Refl -> case ( substGAltTy Zero (RANom (CoRefl unitBody)) (unreflect x) Refl slots typePis (TVar Zero : shiftTys Zero env) (shiftTy Zero r)
+                         , substGAltTy Zero (RANom (CoRefl unitBody)) (unreflect x) Refl slots usePis (TVar Zero : shiftTys Zero env) (shiftTy Zero r)
+                         , substShiftArgs Zero (typeRepl x) (tyArgs env)
+                         , substShiftTys Zero (typeRepl x) env
+                         , substShiftTy Zero (typeRepl x) q
+                         , substShiftTy Zero (typeRepl x) r
+                         ) of
+                (Refl, Refl, Refl, Refl, Refl, Refl) ->
+                    applyTypedOrdinarySlots
+                        sig
+                        m
+                        q
+                        slots
+                        (substSlotPis Zero (typeRepl x) slots typePis)
+                        (substSlotPis Zero (typeRepl x) slots usePis)
+                        tailSlots
+                        (ETApp arm x)
+                        (x : env)
+                        r
+                        xs
+                        es
+                        grade
+                        restTypes
+                        restUses
+                        (substSlotMultsOk Zero (RANom (CoRefl unitBody)) (unreflect x) Refl (shiftTy Zero q) slots (tyArgs (TVar Zero : shiftTys Zero env)) typeRest)
+                        (TyTApp armType kx)
+                        (substSlotMultsOk Zero (RANom (CoRefl unitBody)) (unreflect x) Refl (shiftTy Zero q) slots (tyArgs (TVar Zero : shiftTys Zero env)) useRest)
+                        (TUOTApp armUse)
+applyTypedOrdinarySlots _ _ _ [] [] [] LCSNil _ _ _ (_ : _) _ _ ok _ _ _ _ _ = case ok of {}
+applyTypedOrdinarySlots _ _ _ [] [] [] LCSNil _ _ _ [] (_ : _) _ ok _ _ _ _ _ = case ok of {}
+applyTypedOrdinarySlots _ _ _ (SField _ _ : _) [] _ (LCSField _) _ _ _ _ _ _ _ _ fm _ _ _ = case fm of {}
+applyTypedOrdinarySlots _ _ _ (SField _ _ : _) (_ : _) [] (LCSField _) _ _ _ _ _ _ _ _ _ _ fm _ = case fm of {}
+applyTypedOrdinarySlots _ _ _ (SField _ _ : _) (_ : _) (_ : _) (LCSField _) _ _ _ _ [] _ ok _ _ _ _ _ = case ok of {}
+applyTypedOrdinarySlots _ _ _ (SEx _ : _) _ _ (LCSEx _) _ _ _ [] _ _ ok _ _ _ _ _ = case ok of {}
 
 -- | Select the ordinary arm and apply its lifted fields in telescope order.
 preserveNeedCaseFields ::
@@ -870,7 +928,24 @@ preserveNeedCaseFields ::
     AltsOk sig g q alts cs ts r ->
     TypedAltsUsageOk sig g q alts cs ts r da ->
     LiveNeedStep sig g (ECase q (ECon d i ts (slotOrder slots) [] [] es) r alts) (applyOrd (slotOrder slots) arm [] [] es) r (addCtx (scaleCtx m ds) da)
-preserveNeedCaseFields sig m q ts slots es r alts grade _ _ con arm fields fieldTypes fieldUses armTypes armUses =
+preserveNeedCaseFields sig m q ts slots es r alts grade decl args con arm fields =
+    preserveNeedCaseSlots sig m q ts slots [] es r alts grade decl args con arm (liftedCaseSlots fields)
+
+-- | Select the ordinary arm and apply its type arguments and lifted fields in telescope order.
+preserveNeedCaseSlots ::
+    foreach (sig :: Sig) (m :: Mult) (q :: Ty) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) (r :: Ty) (alts :: List Expr) ->
+    MultOfTy (lenCtx g) q m ->
+    LookupAlg sig d ks cs ->
+    KArgs sig g ts ks [] ->
+    Lookup cs i (MkCon slots) ->
+    Lookup alts i arm ->
+    LiftedCaseSlots slots ->
+    SlotsOk sig g slots xs [] es (tyArgs (revTys ts)) ->
+    TypedSlotsUsageOk sig g slots xs [] es (tyArgs (revTys ts)) ds ->
+    AltsOk sig g q alts cs ts r ->
+    TypedAltsUsageOk sig g q alts cs ts r da ->
+    LiveNeedStep sig g (ECase q (ECon d i ts (slotOrder slots) xs [] es) r alts) (applyOrd (slotOrder slots) arm xs [] es) r (addCtx (scaleCtx m ds) da)
+preserveNeedCaseSlots sig m q ts slots xs es r alts grade _ _ con arm fields fieldTypes fieldUses armTypes armUses =
     case lookupTypedOrdinaryArm con arm armTypes armUses of
         TypedOrdinaryArm typeMults typing useMults use armBound ->
             case lookupVal alts arm of
@@ -878,10 +953,10 @@ preserveNeedCaseFields sig m q ts slots es r alts grade _ _ con arm fields field
                     let env = revTys ts
                      in case (slotMultsPis q slots (tyArgs env) typeMults, slotMultsPis q slots (tyArgs env) useMults, sameLenR (typedSlotsUsageLen fieldUses)) of
                             (Is typePis, Is usePis, Is fieldBudget) ->
-                                case applyTypedOrdinaryFields sig m q slots typePis usePis fields selected env r es grade fieldTypes fieldUses typeMults typing useMults use of
+                                case applyTypedOrdinarySlots sig m q slots typePis usePis fields selected env r xs es grade fieldTypes fieldUses typeMults typing useMults use of
                                     TypedAppliedArm targetType targetUse targetBound ->
-                                        case eraseLiftedArm slots selected es fields fieldTypes of
-                                            (Refl, ready) ->
+                                        case (applyOrdSlotOrder slots selected xs [] es, eraseLiftedArm slots selected xs es fields fieldTypes) of
+                                            (Refl, (Refl, ready)) ->
                                                 LiveNeedStep
                                                     targetType
                                                     targetUse

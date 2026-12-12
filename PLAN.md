@@ -1377,7 +1377,10 @@ outside the supported subset. See the [coverage counts](README.md).
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product
-       stays within the case grade times the declared field grade.
+       stays within the case grade times the declared field grade. An
+       ordinary arm can also apply erased existential type arguments.
+       Each exact argument instantiates the remaining field telescope
+       without contributing a usage charge.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm
