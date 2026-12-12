@@ -138,7 +138,7 @@ import DHCore.Dep.Linear.Mult (
     uAddZeroR,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
+import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxRemoveAt, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -170,6 +170,7 @@ import DHCore.Dep.Linear.Usage (
     subCtxScaleBF,
     subCtxScaleUMulAssocBF,
     subCtxSupL,
+    subCtxSupLub,
     subCtxSupR,
     subCtxTrans,
     supCtx (..),
@@ -1981,6 +1982,13 @@ data MultAppTree sig g e a d where
         MultAppTree sig (ESizeOrd p : g) body (shiftTy Zero r) (u : d) ->
         SubUsage u UZero ->
         MultAppTree sig g (ESizeOrdLam p body) (TSizeArr p r) d
+    MultAppMatchCase ::
+        forall {sig} {g} {r} {scrut} {matched} {unmatched} {ds} {dm} {du}.
+        foreach (grade :: Mult) ->
+        MultAppTree sig g scrut TMatchability ds ->
+        MultAppTree sig g matched r dm ->
+        MultAppTree sig g unmatched r du ->
+        MultAppTree sig g (ECaseMatch scrut r matched unmatched) r (addCtx (scaleCtx grade ds) (supCtx dm du))
     MultAppLet ::
         forall {sig} {g} {rhs} {body} {dr} {db} {u}.
         foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
@@ -1999,7 +2007,7 @@ data MultAppTree sig g e a d where
 {- | Recover a scoped application tree from the kernel and usage derivations.
 This fragment covers literal branches, ordinary and retained functions,
 erased type and coercion binders, all four erased application forms,
-ordinary let and directed submultiplicity. Use the checked variant when
+matchability cases, ordinary let and directed submultiplicity. Use the checked variant when
 a size-order lambda has a known result type. Return nothing outside the
 supported rules.
 -}
@@ -2089,6 +2097,15 @@ recoverMultAppTree sig g e wf typing use = case e of
             case recoverMultAppTree sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
                 Just (Refl, tree) -> Just (Refl, MultAppRepLam tree headBound)
                 Nothing -> Nothing
+    ECaseMatch scrut _ matched unmatched -> case (typing, use) of
+        (TyCaseMatch scrutTy _ yesTy noTy, TUOCaseMatch (Is grade) scrutUse yesUse noUse) ->
+            case ( recoverMultAppTree sig g scrut wf scrutTy scrutUse
+                 , recoverMultAppTree sig g matched wf yesTy yesUse
+                 , recoverMultAppTree sig g unmatched wf noTy noUse
+                 ) of
+                (Just (Refl, scrutTree), Just (Refl, yesTree), Just (Refl, noTree)) ->
+                    Just (Refl, MultAppMatchCase grade scrutTree yesTree noTree)
+                _ -> Nothing
     ELet p dom rhs body -> case (typing, use) of
         (TyLet kp ka rhsTy bodyTy _ index, TUOLet (Is grade) parsed rhsUse bodyUse headBound _) ->
             case ( recoverMultAppTree sig g rhs wf rhsTy rhsUse
@@ -2270,6 +2287,18 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 (TUOSizeOrdLam old headBound)
                                 (TUOSizeOrdLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                                 rest
+    MultAppMatchCase grade scrutTree yesTree noTree -> case e of
+        ECaseMatch scrut _ matched unmatched ->
+            case ( openMultAppTree sig c g g' k0 e0 m scrut sub mult scrutTree
+                 , openMultAppTree sig c g g' k0 e0 m matched sub mult yesTree
+                 , openMultAppTree sig c g g' k0 e0 m unmatched sub mult noTree
+                 ) of
+                (InstantiatedAppUse oldS newS boundS, InstantiatedAppUse oldM newM boundM, InstantiatedAppUse oldU newU boundU) ->
+                    let level = subLevel (lenCtx g) c
+                     in InstantiatedAppUse
+                            (TUOCaseMatch (Is grade) oldS oldM oldU)
+                            (TUOCaseMatch (Is (substMult level m grade)) newS newM newU)
+                            (instantiateMatchBudget c level m grade (typedUsageLen oldS) (typedUsageLen oldM) (typedUsageLen oldU) (typedUsageBF oldS) (typedUsageBF newS) boundS boundM boundU)
     MultAppLet p grade dom r kp mp rhsTree bodyTree headBound index -> case e of
         ELet _ _ rhs body ->
             case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
@@ -2315,6 +2344,46 @@ instantiateAppBudget c level m grade lenF lenX freeX freeNew boundF boundX =
                             scaleBound = subCtxScaleBF newGrade newGrade freeNew SMRefl boundX
                             substBound = instantiateUsageScale level m grade (removeAtBF c freeX)
                          in subCtxAdd boundF (subCtxTrans scaleBound substBound)
+
+-- | Apply multiplicity substitution to a pointwise usage bound.
+instantiateSubCtx ::
+    foreach (level :: Nat) (m :: Mult) ->
+    SubCtx d e ->
+    SubCtx (instantiateUsage level m d) (instantiateUsage level m e)
+instantiateSubCtx _ _ SCNil = SCNil
+instantiateSubCtx level m (SCCons u v step rest) =
+    SCCons (substUsage level m u) (substUsage level m v) (subUsageSubst level m step) (instantiateSubCtx level m rest)
+
+-- | Bound each opened arm by the substituted source join.
+instantiateMatchBudget ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) (grade :: Mult) ->
+    SameLen g ds ->
+    SameLen g dm ->
+    SameLen g du ->
+    BotFreeCtx ds ->
+    BotFreeCtx ds' ->
+    SubCtx ds' (instantiateUsage level m (removeAt c ds)) ->
+    SubCtx dm' (instantiateUsage level m (removeAt c dm)) ->
+    SubCtx du' (instantiateUsage level m (removeAt c du)) ->
+    SubCtx
+        (addCtx (scaleCtx (substMult level m grade) ds') (supCtx dm' du'))
+        (instantiateUsage level m (removeAt c (addCtx (scaleCtx grade ds) (supCtx dm du))))
+instantiateMatchBudget c level m grade lenS lenM lenU freeS freeNew boundS boundM boundU =
+    let armLen = sameLenTrans (sameLenSym lenM) lenU
+        joinLen = supCtxLen lenM lenU
+        caseLen = sameLenTrans (sameLenSym (scaleCtxLen grade lenS)) joinLen
+     in case (sameLenR lenS, sameLenR joinLen) of
+            (Is ds, Is join) -> case (removeAtAddCtx c caseLen, removeAtScaleCtx c grade ds) of
+                (Refl, Refl) -> case instantiateUsageAdd level m (scaleCtx grade (removeAt c ds)) (removeAt c join) of
+                    Refl ->
+                        let newGrade = substMult level m grade
+                            scaleBound = subCtxScaleBF newGrade newGrade freeNew SMRefl boundS
+                            oldScale = instantiateUsageScale level m grade (removeAtBF c freeS)
+                            left = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupL armLen))
+                            right = instantiateSubCtx level m (subCtxRemoveAt c (subCtxSupR armLen))
+                         in subCtxAdd
+                                (subCtxTrans scaleBound oldScale)
+                                (subCtxSupLub (subCtxTrans boundM left) (subCtxTrans boundU right))
 
 -- | Carry the same context substitution under the next binder.
 openMultAppTreeUnder ::

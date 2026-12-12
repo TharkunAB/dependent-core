@@ -2961,6 +2961,55 @@ testNeedRecoverOrderLam =
                                 _ -> False
                         _ -> False
 
+type MatchBetaScope = [ETerm TMatchability, ETerm TMatchability, ETerm RecoveryScheme, ETerm RecoveryScheme]
+
+-- | Both arms call a polymorphic function stored in a separate context entry.
+matchBetaFunction :: WfEntry [] g (ETerm RecoveryScheme)
+matchBetaFunction =
+    TermEntry (LiftedResult (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) (KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability)))
+
+-- | The opened join lies below the substituted original join at One.
+testNeedMultMatchBeta :: Bool
+testNeedMultMatchBeta =
+    case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            let wf :: WfCtx [] MatchBetaScope
+                wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
+                k = KTy TMultiplicity
+                p = TVar Zero
+                oldP = MVar (Succ (Succ (Succ (Succ Zero))))
+                oldX = EVar (Succ (Succ Zero))
+                yesArm = EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) p) oldX
+                noArm = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) p) oldX
+                body = ECaseMatch (EVar (Succ Zero)) TMatchability yesArm noArm
+                xTy = TyVar (EThere (EThere EHere))
+                yesTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)) xTy
+                noTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT EHere)) xTy
+                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) yesTy noTy)) KMultOne
+                targetX = EVar (Succ Zero)
+                newYes = EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) targetX
+                newNo = EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) TMultOne) targetX
+             in case Is (ETApp (ETLam ModeP k body) TMultOne) of
+                    Is source -> case (stepOfIn [] NoRoles g source, checkNeedMultBeta [] g ModeP TMultOne body wf typing) of
+                        (Just (Stepped target STBeta), Just (CheckedMultBeta [UMult MOne, UMult old, UMult MMany, UMult MMany] MOne MOOne (TUOTApp (TUOTLam (TUOCaseMatch (Is MOne) _ _ _) SUZero)) live)) ->
+                            case ( eqE target (ECaseMatch (EVar Zero) TMatchability newYes newNo)
+                                 , eqE target (ECaseMatch (EVar Zero) TMatchability newNo newYes)
+                                 , eqMult old (MMul oldP oldP)
+                                 ) of
+                                (Just Refl, Nothing, Just Refl) -> case live of
+                                    LiveNeedStep
+                                        (TyCaseMatch (TyVar EHere) _ (TyApp (TyTApp _ KMultOne) _) (TyApp (TyTApp _ KMultOne) _))
+                                        (TUOCaseMatch (Is MOne) (TUOVar _ _ EHere) (TUOApp _ MOOne _ _) (TUOApp _ MOOne _ _))
+                                        (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult actual) (UMult bound) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))))
+                                        edge@NUnbox -> case (eqMult actual MOne, eqMult bound (MMul MOne MOne), eqMult actual bound) of
+                                            (Just Refl, Just Refl, Nothing) -> case needStepTarget (eraseTerm source) edge of
+                                                Is (RCase (RVar Zero) [RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)), RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ Zero))]) -> True
+                                                _ -> False
+                                            _ -> False
+                                    _ -> False
+                                _ -> False
+                        _ -> False
+
 -- | An instantiated arrow can agree while the original arrow types differ.
 testNeedMultInstCollision :: Bool
 testNeedMultInstCollision =
@@ -4667,6 +4716,7 @@ linearTests =
     , ("linear preservation: recovery keeps a runtime-relevant type entry", testNeedRecoverRelevantVar)
     , ("linear preservation: recovery keeps the two Many integer operands", testNeedRecoverPrimitive)
     , ("linear preservation: checked result aligns the size-order lambda", testNeedRecoverOrderLam)
+    , ("linear preservation: opened branches fit the substituted join", testNeedMultMatchBeta)
     , ("linear preservation: instantiated type agreement can hide distinct body types", testNeedMultInstCollision)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
