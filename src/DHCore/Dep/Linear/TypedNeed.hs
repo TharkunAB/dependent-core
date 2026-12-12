@@ -1920,7 +1920,7 @@ data MultAppTree sig g e a d where
     MultAppRetained ::
         forall {sig} {g} {f} {x} {tm} {vis} {a} {df} {dx}.
         foreach (p :: Ty) (grade :: Mult) (b :: Ty) ->
-        HasKind sig g p (KTy TMultiplicity) ->
+        ScopedU (lenCtx g) (eraseTy p) ->
         MultOfTy (lenCtx g) p grade ->
         MultAppTree sig g f (TPi tm vis p a b) df ->
         MultAppTree sig g x a dx ->
@@ -1993,8 +1993,8 @@ data MultAppTree sig g e a d where
         MultAppTree sig g (ESubMult body co) b d
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
-The first fragment includes ordinary variables, erased type application
-and ordinary application. Return nothing outside these rules.
+This fragment includes term variables and ordinary, retained and erased
+applications. Return nothing outside these rules.
 -}
 recoverMultAppTree ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -2006,11 +2006,29 @@ recoverMultAppTree sig g e wf typing use = case e of
     EVar x -> case (typing, use) of
         (TyVar expected, TUOVar _ _ actual) -> case lookupEntryUnique expected actual of
             Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
+        (TyVarR expected, TUOVarR _ _ actual) -> case lookupEntryUnique expected actual of
+            Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
+        (TyVarTR expected, TUOVarTR _ _ actual) -> case lookupEntryUnique expected actual of
+            Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
         _ -> Nothing
     ETApp f _ -> case (typing, use) of
         (TyTApp fnTy _, TUOTApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
             Just (Refl, fn) -> case typeOfD sig g f fnTy of
                 Is (TAll _ _ _ b) -> Just (Refl, MultAppType b fn)
+            Nothing -> Nothing
+    ECoApp f _ -> case (typing, use) of
+        (TyCoApp fnTy _, TUOCoApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
+            Just (Refl, fn) -> case typeOfD sig g f fnTy of
+                Is (TCoArr _ _ b) -> Just (Refl, MultAppCo b fn)
+            Nothing -> Nothing
+    ECoAppR f _ -> case (typing, use) of
+        (TyCoAppR fnTy _, TUOCoAppR fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
+            Just (Refl, fn) -> case typeOfD sig g f fnTy of
+                Is (TCoArrR _ _ b) -> Just (Refl, MultAppRep b fn)
+            Nothing -> Nothing
+    ESizeOrdApp f _ -> case (typing, use) of
+        (TySizeOrdApp fnTy _, TUOSizeOrdApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
+            Just (Refl, fn) -> Just (Refl, MultAppOrder fn)
             Nothing -> Nothing
     EApp f x -> case (typing, use) of
         (TyApp fnTy argTy, TUOApp (Is grade) parsed fnUse argUse) ->
@@ -2020,6 +2038,14 @@ recoverMultAppTree sig g e wf typing use = case e of
                         Is (TArr _ _ p _ _) -> case tyTypeScopedU sig g f wf fnTy of
                             SUNode (SUsCons _ (SUsCons _ (SUsCons (SUNom scope) _))) ->
                                 Just (Refl, MultAppNode p grade scope parsed fn arg)
+                _ -> Nothing
+        (TyAppR fnTy argTy, TUOAppR (Is grade) parsed fnUse argUse) ->
+            case (recoverMultAppTree sig g f wf fnTy fnUse, recoverMultAppTree sig g x wf argTy argUse) of
+                (Just (Refl, fn), Just (Refl, arg)) ->
+                    case typeOfD sig g f fnTy of
+                        Is (TPi _ _ p _ b) -> case tyTypeScopedU sig g f wf fnTy of
+                            SUNode (SUsCons _ (SUsCons _ (SUsCons (SUNom scope) _))) ->
+                                Just (Refl, MultAppRetained p grade b scope parsed fn arg)
                 _ -> Nothing
         _ -> Nothing
     _ -> Nothing
@@ -2064,7 +2090,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         (TUOApp (Is grade) mp oldF oldX)
                         (TUOApp (Is (substMult level m grade)) (openScopedGrade c g g' m p sub mult scope mp) newF newX)
                         (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
-    MultAppRetained p grade b kp mp tf tx -> case e of
+    MultAppRetained p grade b scope mp tf tx -> case e of
         EApp f x -> case (substSubstTy Zero c LEZero (cohEvidence k0 e0) (termRepl x) b, substReflect c k0 e0 x) of
             (Refl, Refl) ->
                 case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
@@ -2072,7 +2098,7 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         let level = subLevel (lenCtx g) c
                          in InstantiatedAppUse
                                 (TUOAppR (Is grade) mp oldF oldX)
-                                (TUOAppR (Is (substMult level m grade)) (instantiateGradeAt sig c g g' m p sub mult kp mp) newF newX)
+                                (TUOAppR (Is (substMult level m grade)) (openScopedGrade c g g' m p sub mult scope mp) newF newX)
                                 (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
     MultAppType b child -> case e of
         ETApp f t -> case openMultAppTree sig c g g' k0 e0 m f sub mult child of

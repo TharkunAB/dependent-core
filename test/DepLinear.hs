@@ -2497,29 +2497,31 @@ testNeedMultTreeProofWrappers =
                             xTy = TyVar (EThere (EThere (EThere (EThere EHere))))
                             bodyTy = TySizeOrdApp (TyCoAppR (TyCoApp (TyApp fTy xTy) (CVar (EThere (EThere (EThere EHere))))) (RCVar (EThere (EThere EHere)))) (SO_Var (EThere EHere))
                             sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultMany
-                            fUse = TUOTApp (TUOVar (Is h) (Is fi) (EThere (EThere (EThere (EThere (EThere EHere))))))
-                            xUse = TUOVar (Is h) (Is xi) (EThere (EThere (EThere (EThere EHere))))
-                            tree =
-                                MultAppOrder
-                                    ( MultAppRep
-                                        repBody
-                                        ( MultAppCo
-                                            coBody
-                                            ( MultAppNode
-                                                (TVar Zero)
-                                                (MVar fi)
-                                                (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
-                                                MOVar
-                                                (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) fUse)
-                                                (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) xUse)
+                            multKind = WfKTy KMultiplicity
+                            relKind = KSizeLt KSize0 (KSizeUp KSize0)
+                            fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability (KCoArr KMatchability KMatchability (KCoArrR KMatchability KMatchability (KSizeArr relKind KMatchability))))
+                            flagKind = KTm TyMatch Refl
+                            wf =
+                                ExtendCtx
+                                    (TypeEntry multKind)
+                                    ( ExtendCtx
+                                        (SizeOrdEntry ISOPLt relKind)
+                                        ( ExtendCtx
+                                            (RepEntry KMatchability KMatchability)
+                                            ( ExtendCtx
+                                                (NomEntry KMatchability KMatchability)
+                                                ( ExtendCtx
+                                                    (TermEntry (LiftedResult KMatchability))
+                                                    (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx)
+                                                )
                                             )
                                         )
                                     )
                          in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultMany) of
                                 Is e -> case checkTypedUsage [] g e sourceTy of
-                                    Just (CheckedTypedUsage [UZero, UZero, UZero, UMult old, UMult MOne] (TUOTApp (TUOTLam (TUOSizeOrdApp (TUOCoAppR (TUOCoApp (TUOApp _ _ _ _)))) _))) ->
-                                        case (eqMult old (MVar fi), stepOfIn [] NoRoles g e) of
-                                            (Just Refl, Just (Stepped target STBeta)) ->
+                                    Just (CheckedTypedUsage [UZero, UZero, UZero, UMult old, UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))) ->
+                                        case (eqMult old (MVar fi), stepOfIn [] NoRoles g e, recoverMultAppTree [] h body wf bodyTy checkedUse) of
+                                            (Just Refl, Just (Stepped target STBeta), Just (Refl, tree)) ->
                                                 let call = EApp (ETApp (EVar xi) TMultMany) (EVar (Succ (Succ (Succ Zero))))
                                                     co = CoVar (Succ (Succ Zero))
                                                     rep = RCoVar (Succ Zero)
@@ -2756,7 +2758,7 @@ testNeedMultRetainedBeta =
                             p
                             grade
                             familyBody
-                            (KVarT EHere)
+                            (kindTyScopedU sig h p (KVarT EHere))
                             MOVar
                             ( MultAppLamR
                                 p
@@ -2769,7 +2771,7 @@ testNeedMultRetainedBeta =
                                     innerP
                                     grade
                                     familyBody
-                                    (KVarT (EThere EHere))
+                                    (kindTyScopedU sig j innerP (KVarT (EThere EHere)))
                                     MOVar
                                     (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fIndex))) (TUOTApp (TUOVar (Is j) (Is fIndex) (EThere (EThere (EThere (EThere EHere)))))))
                                     (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVarR (Is j) (Is Zero) EHere))
