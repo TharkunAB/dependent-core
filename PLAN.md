@@ -1374,14 +1374,14 @@ outside the supported subset. See the [coverage counts](README.md).
        arm within the joined branch budget. A nullary constructor
        selects its corresponding ordinary or retained arm within that
        join. The retained target applies the original coercion.
-       Ordinary selection of a constructor with one lifted field applies
-       the selected arm to that field. The arm product is bounded by
-       the case grade times the declared field grade. The proof
-       keeps the original join and constructor charge.
+       An ordinary match on a constructor with lifted fields applies
+       the selected arm in field order. Substitution instantiates each
+       later field at the value of the earlier fields. Each arm product
+       stays within the case grade times the declared field grade.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm
-       join. Ordinary telescope selection and full typed preservation
+       join. Matches with other slot kinds and full typed preservation
        remain open in this layer.
 
        The typed machine-integer addition rule charges each operand
