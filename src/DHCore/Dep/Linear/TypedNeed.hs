@@ -1783,7 +1783,7 @@ preserveNeedMultArrowBeta sig g t m p grade f x kind mult arrowKind arrowMult tf
         (TyApp tf tx)
         (MultAppNode p grade arrowKind arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
 
--- | An ordinary application tree with erased-beta leaves.
+-- | A tree of ordinary and erased applications with erased-beta leaves.
 type MultAppTree :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
 data MultAppTree sig g e a d where
     MultAppLeaf ::
@@ -1798,6 +1798,24 @@ data MultAppTree sig g e a d where
         MultAppTree sig g f (TArr tm mf p a b) df ->
         MultAppTree sig g x a dx ->
         MultAppTree sig g (EApp f x) b (addCtx df (scaleCtx grade dx))
+    MultAppType ::
+        forall {sig} {g} {d} {f} {mode} {mf} {k} {u}.
+        foreach (b :: Ty) ->
+        MultAppTree sig g f (TAll mode mf k b) d ->
+        MultAppTree sig g (ETApp f u) (instTy b u) d
+    MultAppCo ::
+        forall {sig} {g} {d} {f} {l} {r} {co}.
+        foreach (b :: Ty) ->
+        MultAppTree sig g f (TCoArr l r b) d ->
+        MultAppTree sig g (ECoApp f co) (instCo b co) d
+    MultAppRep ::
+        forall {sig} {g} {d} {f} {l} {r} {co}.
+        foreach (b :: Ty) ->
+        MultAppTree sig g f (TCoArrR l r b) d ->
+        MultAppTree sig g (ECoAppR f co) (instRCo b co) d
+    MultAppOrder ::
+        MultAppTree sig g f (TSizeArr q b) d ->
+        MultAppTree sig g (ESizeOrdApp f ev) b d
 
 -- | The opened usage is bounded by the instantiation of its source usage.
 type InstantiatedAppUse :: Sig -> List Entry -> Ty -> Mult -> Expr -> Ty -> UsageCtx -> Type
@@ -1838,6 +1856,27 @@ openMultAppTree g t m e kind mult tree = case tree of
                                         (TUOApp (Is grade) mp oldF oldX)
                                         (TUOApp (Is newGrade) (instantiateArrowGrade g t m p kind mult kp mp) newF newX)
                                         (subCtxAdd boundF (subCtxTrans scaleBound substBound))
+    MultAppType b child -> case e of
+        ETApp f u -> case kindedCanon t kind of
+            Refl -> case openMultAppTree g t m f kind mult child of
+                InstantiatedAppUse old new bound ->
+                    case substSubstTy Zero Zero LEZero (typeRepl t) (typeRepl u) b of
+                        Refl -> case substCohRepl Zero (RANom (CoRefl unitBody)) (unreflect t) (CoRefl unitBody) (unreflect u) of
+                            Refl -> case substUnreflect Zero (RANom (CoRefl unitBody)) (unreflect t) u Refl of
+                                Refl -> InstantiatedAppUse (TUOTApp old) (TUOTApp new) bound
+    MultAppCo b child -> case e of
+        ECoApp f co -> case openMultAppTree g t m f kind mult child of
+            InstantiatedAppUse old new bound ->
+                case substSubstTy Zero Zero LEZero (typeRepl t) (coerRepl co) b of
+                    Refl -> InstantiatedAppUse (TUOCoApp old) (TUOCoApp new) bound
+    MultAppRep b child -> case e of
+        ECoAppR f co -> case openMultAppTree g t m f kind mult child of
+            InstantiatedAppUse old new bound ->
+                case substSubstTy Zero Zero LEZero (typeRepl t) (repRepl co) b of
+                    Refl -> InstantiatedAppUse (TUOCoAppR old) (TUOCoAppR new) bound
+    MultAppOrder child -> case e of
+        ESizeOrdApp f _ -> case openMultAppTree g t m f kind mult child of
+            InstantiatedAppUse old new bound -> InstantiatedAppUse (TUOSizeOrdApp old) (TUOSizeOrdApp new) bound
 
 -- | Open the checked application tree in the single erased beta step.
 preserveNeedMultTreeBeta ::

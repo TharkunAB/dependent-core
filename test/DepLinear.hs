@@ -2419,6 +2419,127 @@ testNeedMultTreeBeta =
                                 _ -> False
                         _ -> False
 
+-- | A type application over an ordinary subtree keeps its exact argument.
+testNeedMultTreeTypeWrapper :: Bool
+testNeedMultTreeTypeWrapper =
+    case Is (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability) of
+        Is arrow ->
+            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) arrow)))] of
+                Is g ->
+                    let h = EType (KTy TMultiplicity) : g
+                        f = EVar (Succ (Succ Zero))
+                        x = EVar (Succ Zero)
+                        body = ETApp (EApp (ETApp f (TVar Zero)) x) (TVar Zero)
+                        fTy = TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere)
+                        xTy = TyVar (EThere EHere)
+                        bodyTy = TyTApp (TyApp fTy xTy) (KVarT EHere)
+                        resultKind = KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability
+                        sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) resultKind bodyTy) KMultMany
+                        fUse = TUOTApp (TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                        xUse = TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)
+                        tree =
+                            MultAppType
+                                arrow
+                                ( MultAppNode
+                                    (TVar Zero)
+                                    (MVar (Succ (Succ Zero)))
+                                    (KVarT EHere)
+                                    MOVar
+                                    (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ Zero))))) fUse)
+                                    (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) xUse)
+                                )
+                     in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultMany) of
+                            Is e -> case checkTypedUsage [] g e sourceTy of
+                                Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam (TUOTApp (TUOApp _ _ _ _)) _))) ->
+                                    case stepOfIn [] NoRoles g e of
+                                        Just (Stepped target STBeta) ->
+                                            let call = EApp (ETApp (EVar (Succ Zero)) TMultMany) (EVar Zero)
+                                             in case (eqE target (ETApp call TMultMany), eqE target (ETApp call TMultOne)) of
+                                                    (Just Refl, Nothing) ->
+                                                        case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany bodyTy tree of
+                                                            LiveNeedStep
+                                                                (TyTApp (TyApp (TyTApp (TyVar (EThere EHere)) KMultMany) (TyVar EHere)) KMultMany)
+                                                                (TUOTApp (TUOApp _ MOMany (TUOTApp _) _))
+                                                                (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                                                edge@NUnbox ->
+                                                                    case needStepTarget (RUnbox (RBox (RUnbox (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)))))) edge of
+                                                                        Is (RUnbox (RApp (RUnbox (RVar (Succ Zero))) (RVar Zero))) -> True
+                                                            _ -> False
+                                                    _ -> False
+                                        _ -> False
+                                _ -> False
+
+-- | Three erased proof applications keep their exact witnesses above a live call.
+testNeedMultTreeProofWrappers :: Bool
+testNeedMultTreeProofWrappers =
+    case Is (TSizeLt SortSize TSize0 (TSizeUp TSize0)) of
+        Is rel ->
+            let repBody = TSizeArr rel TMatchability
+                coBody = TCoArrR TMatchability TMatchability repBody
+                codomain = TCoArr TMatchability TMatchability coBody
+             in case Is [ESizeOrd rel, ECoerR TMatchability TMatchability, ECoer TMatchability TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability codomain))] of
+                    Is g ->
+                        let h = EType (KTy TMultiplicity) : g
+                            fi = Succ (Succ (Succ (Succ (Succ Zero))))
+                            xi = Succ (Succ (Succ (Succ Zero)))
+                            f = EVar fi
+                            x = EVar xi
+                            app = EApp (ETApp f (TVar Zero)) x
+                            nominal = CoVar (Succ (Succ (Succ Zero)))
+                            representational = RCoVar (Succ (Succ Zero))
+                            order = SOrdVar (Succ Zero)
+                            body = ESizeOrdApp (ECoAppR (ECoApp app nominal) representational) order
+                            fTy = TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT EHere)
+                            xTy = TyVar (EThere (EThere (EThere (EThere EHere))))
+                            bodyTy = TySizeOrdApp (TyCoAppR (TyCoApp (TyApp fTy xTy) (CVar (EThere (EThere (EThere EHere))))) (RCVar (EThere (EThere EHere)))) (SO_Var (EThere EHere))
+                            sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultMany
+                            fUse = TUOTApp (TUOVar (Is h) (Is fi) (EThere (EThere (EThere (EThere (EThere EHere))))))
+                            xUse = TUOVar (Is h) (Is xi) (EThere (EThere (EThere (EThere EHere))))
+                            tree =
+                                MultAppOrder
+                                    ( MultAppRep
+                                        repBody
+                                        ( MultAppCo
+                                            coBody
+                                            ( MultAppNode
+                                                (TVar Zero)
+                                                (MVar fi)
+                                                (KVarT EHere)
+                                                MOVar
+                                                (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) fUse)
+                                                (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) xUse)
+                                            )
+                                        )
+                                    )
+                         in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultMany) of
+                                Is e -> case checkTypedUsage [] g e sourceTy of
+                                    Just (CheckedTypedUsage [UZero, UZero, UZero, UMult old, UMult MOne] (TUOTApp (TUOTLam (TUOSizeOrdApp (TUOCoAppR (TUOCoApp (TUOApp _ _ _ _)))) _))) ->
+                                        case (eqMult old (MVar fi), stepOfIn [] NoRoles g e) of
+                                            (Just Refl, Just (Stepped target STBeta)) ->
+                                                let call = EApp (ETApp (EVar xi) TMultMany) (EVar (Succ (Succ (Succ Zero))))
+                                                    co = CoVar (Succ (Succ Zero))
+                                                    rep = RCoVar (Succ Zero)
+                                                    ev = SOrdVar Zero
+                                                 in case ( eqE target (ESizeOrdApp (ECoAppR (ECoApp call co) rep) ev)
+                                                         , eqE target (ESizeOrdApp (ECoAppR (ECoApp call (CoRefl TMatchability)) rep) ev)
+                                                         , eqE target (ESizeOrdApp (ECoAppR (ECoApp call co) (RCoRefl TMatchability)) ev)
+                                                         , eqE target (ESizeOrdApp (ECoAppR (ECoApp call co) rep) (SOrdUpLt TSize0))
+                                                         ) of
+                                                        (Just Refl, Nothing, Nothing, Nothing) ->
+                                                            case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany bodyTy tree of
+                                                                LiveNeedStep
+                                                                    (TySizeOrdApp (TyCoAppR (TyCoApp (TyApp (TyTApp _ KMultMany) _) (CVar (EThere (EThere EHere)))) (RCVar (EThere EHere))) (SO_Var EHere))
+                                                                    (TUOSizeOrdApp (TUOCoAppR (TUOCoApp (TUOApp _ MOMany _ _))))
+                                                                    (SCCons UZero UZero _ (SCCons UZero UZero _ (SCCons UZero UZero _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))))
+                                                                    edge@NUnbox ->
+                                                                        case needStepTarget (RUnbox (RBox (Runtime.RCoApp (Runtime.RCoApp (Runtime.RCoApp (RApp (RUnbox (RVar fi)) (RVar xi))))))) edge of
+                                                                            Is (Runtime.RCoApp (Runtime.RCoApp (Runtime.RCoApp (RApp (RUnbox (RVar (Succ (Succ (Succ (Succ Zero)))))) (RVar (Succ (Succ (Succ Zero)))))))) -> True
+                                                                            _ -> False
+                                                                _ -> False
+                                                        _ -> False
+                                            _ -> False
+                                    _ -> False
+
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
 testNeedErasedNominalBeta =
@@ -4103,6 +4224,8 @@ linearTests =
     , ("linear preservation: erased beta preserves a scoped outer arrow grade", testNeedMultArrowOuter)
     , ("linear preservation: erased beta preserves the order of symbolic grade products", testNeedMultArrowProduct)
     , ("linear preservation: erased beta scales the nested application budget", testNeedMultTreeBeta)
+    , ("linear preservation: erased beta keeps a type argument above the application tree", testNeedMultTreeTypeWrapper)
+    , ("linear preservation: erased beta keeps three proof witnesses above the application tree", testNeedMultTreeProofWrappers)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
