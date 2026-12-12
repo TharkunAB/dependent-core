@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1751,94 @@ testNeedCaseLitScrut =
                         (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
                     _ -> False
         _ -> False
+
+-- | The field-free arm sees the retained index in the context before its binding.
+type RetainedLiftCtx =
+    [ ETerm (TCoArr (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability)
+    , ETerm (TCon Zero)
+    , ETerm (TCon Zero)
+    ]
+
+-- | The shifted source let under the new cell.
+type RetainedLiftShifted = ELet TMultMany (TCon Zero) (EVar (Succ (Succ Zero))) (EVar (Succ (Succ (Succ Zero))))
+
+-- | The original let body reads the older constructor value.
+type RetainedLiftBody = EVar (Succ (Succ Zero))
+
+-- | SLet substitutes at the unused cell. The precise older variable survives.
+retainedLiftLink ::
+    CoHas NeedCaseSig (ETerm (TCon Zero) : RetainedLiftCtx) (CoStep RetainedLiftShifted RetainedLiftBody) (TTm RetainedLiftShifted) (TVar (Succ (Succ Zero)))
+retainedLiftLink =
+    CStep
+        SLet
+        (TyVar (EThere (EThere EHere)))
+        ( TyLet
+            KMultMany
+            (KCon LHere)
+            (TyVar (EThere (EThere EHere)))
+            (TyVar (EThere (EThere (EThere EHere))))
+            (freshShiftedTy Zero (TCon Zero))
+            LetIndexMany
+        )
+
+-- | Use the checked SLet link and retain the original branch index.
+testNeedLiftRetainedCase :: Bool
+testNeedLiftRetainedCase =
+    case Is [MkDecl [] [MkCon []]] of
+        Is sig -> case Is [ETerm (TCoArr (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)] of
+            Is g ->
+                let rhs = EVar (Succ Zero)
+                    body = EVar (Succ (Succ Zero))
+                    sourceLet = ELet TMultMany (TCon Zero) rhs body
+                    typedRhs = TyVar (EThere EHere)
+                    typedBody = TyVar (EThere (EThere EHere))
+                    kind = KCon LHere
+                    rhsUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
+                    bodyUse = TUOVar (Is (ETerm (TCon Zero) : g)) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
+                    binding = LiveLet KMultMany kind typedRhs typedBody (Is MMany) MOMany rhsUse bodyUse (SUZeroMany SMMany) LetIndexMany
+                    typedLet = TyLet KMultMany kind typedRhs typedBody (freshShiftedTy Zero (TCon Zero)) LetIndexMany
+                    idx = KTm typedLet Refl
+                    alg = LookupAlg LHere AlgInd
+                    armTypes = AltsRCons FieldsOfNil FieldMultsNil (TyVar EHere) AltsRNil
+                    armUses = TARUOne FieldsOfNil FieldMultsNil (TUOVar (Is g) (Is Zero) EHere)
+                    sourceType = TyCaseR KMultOne typedLet idx (CRefl idx) alg KArgsNil KMatchability armTypes
+                 in case checkTypedUsage sig g (ECaseR TMultOne (TTm sourceLet) sourceLet (CoRefl (TTm sourceLet)) TMatchability [EVar Zero]) sourceType of
+                        Just (CheckedTypedUsage [UMult MOne, UMult MMany, UZero] (TUOCaseR (Is MOne) MOOne _ (TUOLet _ MOMany _ _ _ _) _)) ->
+                            case preserveNeedLiftCaseR
+                                sig
+                                g
+                                (TCon Zero)
+                                TMultMany
+                                rhs
+                                body
+                                TMultOne
+                                MOne
+                                Zero
+                                []
+                                (TTm sourceLet)
+                                (CoRefl (TTm sourceLet))
+                                TMatchability
+                                [EVar Zero]
+                                KMultOne
+                                MOOne
+                                alg
+                                KArgsNil
+                                KMatchability
+                                idx
+                                (CRefl idx)
+                                retainedLiftLink
+                                LetIndexMany
+                                (LitArmsCons (LitBranchVar Zero) LitArmsNil)
+                                armTypes
+                                armUses
+                                binding of
+                                LiveNeedStep
+                                    (TyLet KMultMany _ _ (TyCaseR KMultOne (TyVar (EThere (EThere EHere))) _ (CTrans (CRefl _) (CStep SLet (TyVar (EThere (EThere EHere))) _)) _ _ _ (AltsRCons FieldsOfNil FieldMultsNil (TyVar (EThere EHere)) AltsRNil)) _ LetIndexMany)
+                                    (TUOLet _ MOMany _ (TUOCaseR (Is MOne) MOOne _ _ (TARUOne _ _ (TUOVar _ (Is (Succ Zero)) (EThere EHere)))) _ _)
+                                    (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons UZero UZero _ SCNil)))
+                                    NLiftCaseR -> True
+                                _ -> False
+                        _ -> False
 
 -- | Float an ordinary case whose symbolic grade also appears in its field arm.
 testNeedLiftOrdinaryCase :: Bool
@@ -3724,6 +3812,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: retained case float composes the checked scrutinee link", testNeedLiftRetainedCase)
     , ("linear preservation: ordinary case float keeps the symbolic field arm", testNeedLiftOrdinaryCase)
     , ("linear preservation: matchability-case float keeps the symbolic cell and distinct arms", testNeedLiftMatchCase)
     , ("linear preservation: literal-case float keeps the literal binder and branch usage", testNeedLiftLiteralCase)
