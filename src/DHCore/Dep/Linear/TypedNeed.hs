@@ -32,6 +32,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedTAppBeta,
     instantiateUsage (..),
     preserveNeedMultAppBeta,
+    preserveNeedMultArrowBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
     preserveNeedSizeOrdAppBeta,
@@ -89,14 +90,16 @@ module DHCore.Dep.Linear.TypedNeed (
     spentOneLetNotSpineDemanded,
 ) where
 
-import DHCore.Arith (LE (LEZero))
+import DHCore.Arith (LE (LESucc, LEZero), LTNat, leRefl, leToLtSucc, ltSuccR, thickLt)
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
+import DHCore.Dep.AppendixC.Scoping (lookupEntryLtLen)
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
 import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy, substShiftTys, substSubstTy)
+import DHCore.Dep.Linear.Bridge (subLevel (..))
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -177,7 +180,7 @@ import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftFieldMul
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarO, KVarR, KVarT, KVarTR), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -1704,6 +1707,69 @@ preserveNeedMultAppBeta ::
         (instTy r t)
         (instantiateUsage (lenCtx g) m (addCtx df (scaleCtx (MVar (lenCtx g)) dx)))
 preserveNeedMultAppBeta sig g t m f x kind mult tf tx uf ux ff fx =
+    preserveNeedMultArrowBeta sig g t m (TVar Zero) (MVar (lenCtx g)) f x kind mult (KVarT EHere) MOVar tf tx uf ux ff fx
+
+-- | A valid de Bruijn index denotes a level strictly below the context depth.
+multLevelLt ::
+    foreach (depth :: Nat) (x :: Nat) ->
+    LTNat x depth ->
+    LTNat (subLevel depth x) depth
+multLevelLt Zero _ bad = case bad of {}
+multLevelLt (Succ depth) Zero _ = leToLtSucc (leRefl depth)
+multLevelLt (Succ depth) (Succ x) (LESucc valid) = ltSuccR (multLevelLt depth x valid)
+
+-- | Removing a newer binder keeps the level of a checked outer variable.
+instantiateOuterGrade ::
+    foreach (g :: List Entry) (x :: Nat) (m :: Mult) ->
+    LookupEntry g x en ->
+    MultOfTy (lenCtx g) (TVar x) (substMult (lenCtx g) m (MVar (subLevel (lenCtx g) x)))
+instantiateOuterGrade g x _ lookupProof =
+    case thickLt (lenCtx g) (subLevel (lenCtx g) x) (multLevelLt (lenCtx g) x (lookupEntryLtLen lookupProof)) of
+        Refl -> MOVar
+
+-- | Transport the parsed grade through the exact type substitution.
+instantiateArrowGrade ::
+    foreach (g :: List Entry) (t :: Ty) (m :: Mult) (p :: Ty) ->
+    HasKind sig g t (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) t m ->
+    HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
+    MultOfTy (Succ (lenCtx g)) p grade ->
+    MultOfTy (lenCtx g) (instTy p t) (substMult (lenCtx g) m grade)
+instantiateArrowGrade _ _ _ TMultOne _ _ _ MOOne = MOOne
+instantiateArrowGrade _ _ _ TMultMany _ _ _ MOMany = MOMany
+instantiateArrowGrade g t m (TMultMul p q) kind arg (KMultMul kp kq) (MOMul gp gq) =
+    MOMul (instantiateArrowGrade g t m p kind arg kp gp) (instantiateArrowGrade g t m q kind arg kq gq)
+instantiateArrowGrade g t m (TVar Zero) kind arg _ MOVar =
+    case (kindedCanon t kind, instantiateBoundLevel (lenCtx g) m) of
+        (Refl, Refl) -> arg
+instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarT (EThere at)) MOVar = instantiateOuterGrade g x m at
+instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarTR (EThere at)) MOVar = instantiateOuterGrade g x m at
+instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarR (EThere at)) MOVar = instantiateOuterGrade g x m at
+instantiateArrowGrade g _ m (TVar (Succ x)) _ _ (KVarO (EThere at)) MOVar = instantiateOuterGrade g x m at
+
+{- | Instantiate the usage bound of an ordinary application with a checked
+arrow grade. The operands keep their usage vectors in the erased-beta fragment.
+-}
+preserveNeedMultArrowBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) (m :: Mult) (p :: Ty) (grade :: Mult) (f :: Expr) (x :: Expr) ->
+    HasKind sig g t (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) t m ->
+    HasKind sig (EType (KTy TMultiplicity) : g) p (KTy TMultiplicity) ->
+    MultOfTy (Succ (lenCtx g)) p grade ->
+    HasType sig (EType (KTy TMultiplicity) : g) f (TArr tm mf p a r) ->
+    HasType sig (EType (KTy TMultiplicity) : g) x a ->
+    TypedUsageOk sig (EType (KTy TMultiplicity) : g) f (TArr tm mf p a r) (UZero : df) ->
+    TypedUsageOk sig (EType (KTy TMultiplicity) : g) x a (UZero : dx) ->
+    ErasedBetaForm f ->
+    ErasedBetaForm x ->
+    LiveNeedStep
+        sig
+        g
+        (ETApp (ETLam mode (KTy TMultiplicity) (EApp f x)) t)
+        (substE Zero (typeRepl t) (EApp f x))
+        (instTy r t)
+        (instantiateUsage (lenCtx g) m (addCtx df (scaleCtx grade dx)))
+preserveNeedMultArrowBeta sig g t m p grade f x kind mult arrowKind arrowMult tf tx uf ux ff fx =
     let sub = SZ (Is (EType (KTy TMultiplicity))) (HitType (Is t) kind)
         body = EApp f x
      in case kindedCanon t kind of
@@ -1711,23 +1777,20 @@ preserveNeedMultAppBeta sig g t m f x kind mult tf tx uf ux ff fx =
                 (Is (_ : df), Is (_ : dx), BFCCons _ _ bdx) ->
                     case (instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) ff uf, instantiateErasedUse (lenCtx g) m (EType (KTy TMultiplicity) : g) fx ux) of
                         (Refl, Refl) ->
-                            case instantiateUsageAdd (lenCtx g) m df (scaleCtx (MVar (lenCtx g)) dx) of
-                                Refl ->
-                                    let appBound = instantiateUsageScale (lenCtx g) m (MVar (lenCtx g)) bdx
-                                     in case instantiateBoundLevel (lenCtx g) m of
-                                            Refl -> case eraseSubst Zero (typeRepl t) body of
-                                                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) (TyApp tf tx) of
-                                                    Refl ->
-                                                        LiveNeedStep
-                                                            (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub (TyApp tf tx))
-                                                            ( TUOApp
-                                                                (Is m)
-                                                                mult
-                                                                (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) f ErasedType sub Refl ff uf)
-                                                                (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) x ErasedType sub Refl fx ux)
-                                                            )
-                                                            (subCtxAdd (subCtxRefl df) appBound)
-                                                            NUnbox
+                            case instantiateUsageAdd (lenCtx g) m df (scaleCtx grade dx) of
+                                Refl -> case eraseSubst Zero (typeRepl t) body of
+                                    Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) (TyApp tf tx) of
+                                        Refl ->
+                                            LiveNeedStep
+                                                (tySubst sig Zero (EType (KTy TMultiplicity) : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub (TyApp tf tx))
+                                                ( TUOApp
+                                                    (Is (substMult (lenCtx g) m grade))
+                                                    (instantiateArrowGrade g t m p kind mult arrowKind arrowMult)
+                                                    (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) f ErasedType sub Refl ff uf)
+                                                    (openErasedUse g (EType (KTy TMultiplicity)) (RANom (CoRefl unitBody)) (unreflect t) x ErasedType sub Refl fx ux)
+                                                )
+                                                (subCtxAdd (subCtxRefl df) (instantiateUsageScale (lenCtx g) m grade bdx))
+                                                NUnbox
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
