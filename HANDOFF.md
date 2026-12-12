@@ -177,10 +177,18 @@ newer levels down by one. The bound at the head of the body must
 fit the substituted binder grade. An application of a retained
 function keeps the argument in its result index.
 
-`recoverMultAppTree` takes the kernel and usage derivations in
-a well-formed context. It constructs a tree for ordinary variables,
-type applications and ordinary applications. A let still needs an
-explicit tree. A missing tree does not imply a failed type check.
+The caller can supply the typing and usage proofs for a multiplicity
+application to `preserveCheckedNeedMultBeta`. The proof recovers the
+tree for supported variables, literal branches, applications,
+ordinary and retained binders, type and coercion binders, lets,
+directed multiplicity coercions and matchability cases. It returns
+the grade, a typed step and a proof of the bound. Recovery can
+decline a well-typed term.
+
+A size-order lambda needs equal body types before instantiation.
+Use `checkNeedMultBeta` with the original typing derivation. It
+checks usage once on the polymorphic function. This keeps the body
+type available and returns the original usage with the step.
 
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case

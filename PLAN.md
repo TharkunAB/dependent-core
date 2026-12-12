@@ -1502,9 +1502,33 @@ outside the supported subset. See the [coverage counts](README.md).
        the same term. It compares variable lookups, aligns the
        function types and obtains the grade scope from the
        typing proof. It returns a type equality and a tree for
-       ordinary variables, type applications and ordinary
-       applications. Other forms can return `Nothing` even
-       when the kernel and usage checker accept them.
+       variables, literal branches, ordinary and retained
+       functions, erased applications, type and coercion lambdas,
+       lets, directed multiplicity coercions and matchability
+       cases. Recovery can return `Nothing` for a term that
+       both checkers accept.
+
+       `preserveCheckedNeedMultBeta` uses this recovery on the
+       body of a checked multiplicity application. It needs the
+       original body types to agree. Instantiating two arrows at
+       One can produce identical types even when one arrow used
+       a variable grade and the other used One.
+
+       `checkNeedMultBeta` checks usage on the function once.
+       The universal type gives both derivations the same body
+       type. This lets `recoverCheckedMultAppTree` handle a
+       size-order lambda at the head of that body. The result
+       pairs the original usage proof with the step at the
+       instantiated bound. A nested size-order lambda under an
+       ordinary application can still fall outside recovery.
+
+       For a matchability case, map each arm's bound to the
+       substituted bound of the original join. The least upper
+       bound of the opened arms then fits that bound. The proof
+       charges the scrutinee separately. In the example, both
+       arms use the same argument at grade p. Opening at One
+       gives One for that argument. The substituted bound is
+       `MMul MOne MOne`. The two expressions differ.
 
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
