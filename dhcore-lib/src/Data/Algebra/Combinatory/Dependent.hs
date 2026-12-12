@@ -79,6 +79,9 @@ We expect these to move upstream:
     "Data.Category.Slice.Rel.Nat.Pi.Dependent"), and @DichR@ (a
     comparison that retains the proof of @m <= n@) next to @Dich@ in
     @Data.Nat.Order.Dependent@.
+  * @Data.Realizability.Assembly.Nat.Dependent@ (14d): the natural-number
+    assembly over the combinator term model and the tracked successor.
+    It uses the System T numeral relation at an explicit natural number.
   * The rest of Slice 14 as it lands: assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
     assemblies that applicative morphisms induce (14g).
