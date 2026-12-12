@@ -181,7 +181,7 @@ The caller can supply the typing and usage proofs for a multiplicity
 application to `preserveCheckedNeedMultBeta`. The proof recovers the
 tree for supported variables, literal branches, applications,
 ordinary and retained binders, type and coercion binders, lets,
-directed multiplicity coercions and matchability cases. It returns
+directed multiplicity coercions, matchability and literal cases. It returns
 the grade, a typed step and a proof of the bound. Recovery can
 decline a well-typed term.
 
@@ -189,6 +189,10 @@ A size-order lambda needs equal body types before instantiation.
 Use `checkNeedMultBeta` with the original typing derivation. It
 checks usage once on the polymorphic function. This keeps the body
 type available and returns the original usage with the step.
+
+The proof also accepts a supplied tree for an ordinary constructor
+case. The scrutinee and arms must share the same datatype arguments.
+Recovering that association from a checked case remains open.
 
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case

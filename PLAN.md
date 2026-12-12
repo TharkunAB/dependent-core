@@ -1504,9 +1504,9 @@ outside the supported subset. See the [coverage counts](README.md).
        typing proof. It returns a type equality and a tree for
        variables, literal branches, ordinary and retained
        functions, erased applications, type and coercion lambdas,
-       lets, directed multiplicity coercions and matchability
-       cases. Recovery can return `Nothing` for a term that
-       both checkers accept.
+       lets, directed multiplicity coercions, matchability cases
+       and literal cases. Recovery can return `Nothing` for a
+       term that both checkers accept.
 
        `preserveCheckedNeedMultBeta` uses this recovery on the
        body of a checked multiplicity application. It needs the
@@ -1529,6 +1529,20 @@ outside the supported subset. See the [coverage counts](README.md).
        arms use the same argument at grade p. Opening at One
        gives One for that argument. The substituted bound is
        `MMul MOne MOne`. The two expressions differ.
+
+       A literal case binds the observed primitive in each arm
+       and in the default. Transport the head charge under that
+       binder before combining the bounds on the outer slots.
+       The keys and the order of the arms stay fixed.
+
+       For an ordinary constructor case, `MultOrdArms` shares
+       the datatype arguments with the scrutinee. Each arm has
+       the function type of its constructor slots. Substitution
+       acts on that type and on the grades of the slots. The
+       example instantiates the parameter of a datatype at One.
+       Its field arm then takes a One argument. This proof needs
+       a supplied tree. The usage judgment alone hides the
+       arguments of the datatype application.
 
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
