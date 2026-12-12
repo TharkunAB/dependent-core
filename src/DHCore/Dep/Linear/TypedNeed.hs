@@ -35,6 +35,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedMultArrowBeta,
     MultAppTree (..),
     MultOrdArms (..),
+    MultRetainedArms (..),
     recoverMultAppTree,
     recoverCheckedMultAppTree,
     preserveCheckedNeedMultBeta,
@@ -2006,6 +2007,15 @@ data MultAppTree sig g e a d where
         MultAppTree sig g scrut (tConApp d ts) ds ->
         MultOrdArms sig g q alts cs ts r da ->
         MultAppTree sig g (ECase q scrut r alts) r (addCtx (scaleCtx grade ds) da)
+    MultAppRetainedCase ::
+        forall {sig} {g} {r} {scrut} {alts} {ks} {ds} {da} {idx} {co}.
+        foreach (q :: Ty) (grade :: Mult) (d :: Nat) (cs :: List Con) (ts :: List Ty) ->
+        HasKind sig g q (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) q grade ->
+        LookupAlg sig d ks cs ->
+        MultAppTree sig g scrut (tConApp d ts) ds ->
+        MultRetainedArms sig g q alts cs ts idx d Zero r da ->
+        MultAppTree sig g (ECaseR q idx scrut co r alts) r (addCtx (scaleCtx grade ds) da)
     MultAppLet ::
         forall {sig} {g} {rhs} {body} {dr} {db} {u}.
         foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
@@ -2050,6 +2060,25 @@ data MultOrdArms sig g q alts cs ts r d where
         MultAppTree sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) da ->
         MultOrdArms sig g q (a2 : alts) (c2 : cs) ts r dr ->
         MultOrdArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts r (supCtx da dr)
+
+-- | Retained alternatives at the original index, in constructor order.
+type MultRetainedArms :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> UsageCtx -> Type
+data MultRetainedArms sig g q alts cs ts idx d j r da where
+    MultRetainedEmpty ::
+        BotFreeCtx da ->
+        SameLen g da ->
+        MultRetainedArms sig g q [] [] ts idx d j r da
+    MultRetainedOne ::
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        MultAppTree sig g alt (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) da ->
+        MultRetainedArms sig g q [alt] [MkCon slots] ts idx d j r da
+    MultRetainedCons ::
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        MultAppTree sig g alt (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) da ->
+        MultRetainedArms sig g q (a2 : alts) (c2 : cs) ts idx d (Succ j) r dr ->
+        MultRetainedArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts idx d j r (supCtx da dr)
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
 This fragment covers literal branches, ordinary and retained functions,
@@ -2398,6 +2427,19 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 (TUOCase (Is grade) parsed decl oldS oldArms)
                                 (TUOCase (Is (substMult level m grade)) newGrade decl newS newArms)
                                 (instantiateCaseBudget c level m grade (typedUsageLen oldS) (typedAltsUsageLen oldArms) (typedUsageBF oldS) (typedUsageBF newS) boundS boundArms)
+    MultAppRetainedCase q grade d cs ts kp parsed decl scrutTree armsTree -> case e of
+        ECaseR _ idx scrut _ r arms -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
+            Refl ->
+                case ( openMultAppTree sig c g g' k0 e0 m scrut sub mult scrutTree
+                     , openMultRetainedArms @_ @Zero sig c g g' k0 e0 m q cs ts idx r arms sub mult armsTree
+                     ) of
+                    (InstantiatedAppUse oldS newS boundS, InstantiatedRetainedArms oldArms newArms boundArms) ->
+                        let level = subLevel (lenCtx g) c
+                            newGrade = instantiateGradeAt sig c g g' m q sub mult kp parsed
+                         in InstantiatedAppUse
+                                (TUOCaseR (Is grade) parsed decl oldS oldArms)
+                                (TUOCaseR (Is (substMult level m grade)) newGrade decl newS newArms)
+                                (instantiateCaseBudget c level m grade (typedUsageLen oldS) (typedAltsRUsageLen oldArms) (typedUsageBF oldS) (typedUsageBF newS) boundS boundArms)
     MultAppLet p grade dom r kp mp rhsTree bodyTree headBound index -> case e of
         ELet _ _ rhs body ->
             case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
@@ -2658,6 +2700,76 @@ openMultOrdArms sig c g g' k0 e0 m q cs ts r arms sub mult tree = case tree of
                                 (TAUCons grades old oldRest)
                                 (TAUCons newGrades new newRest)
                                 (instantiateJoinBound c (subLevel (lenCtx g) c) m armsLen armBound restBound)
+
+-- | A retained arm opened at the actual constructor number and scrutinee index.
+type InstantiatedRetainedArm :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Ty -> List Ty -> List Ty -> List Ty -> List Ty -> Ty -> Nat -> Nat -> Ty -> Expr -> UsageCtx -> Type
+data InstantiatedRetainedArm sig c g g' k0 e0 m q mpis fs pis ts idx d j r arm da where
+    InstantiatedRetainedArm ::
+        TypedUsageOk sig g arm (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) da ->
+        FieldMultsOk (substTy c (cohEvidence k0 e0) q) mpis (tyArgs (revTys (substTys c (cohEvidence k0 e0) ts))) (substFieldPis c (cohEvidence k0 e0) pis) ->
+        TypedUsageOk sig g' (substE c (cohEvidence k0 e0) arm) (altTy (substFieldPis c (cohEvidence k0 e0) pis) fs (tyArgs (revTys (substTys c (cohEvidence k0 e0) ts))) (substTy c (cohEvidence k0 e0) idx) d j (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) []) da' ->
+        SubCtx da' (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c da)) ->
+        InstantiatedRetainedArm sig c g g' k0 e0 m q mpis fs pis ts idx d j r arm da
+
+-- | Substitute the retained arm type and the original field grades together.
+openMultRetainedArm ::
+    forall d j {pis} {da}.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (q :: Ty) (mpis :: List Ty) (fs :: List Ty) (ts :: List Ty) (idx :: Ty) (r :: Ty) (arm :: Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+    MultAppTree sig g arm (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) da ->
+    InstantiatedRetainedArm sig c g g' k0 e0 m q mpis fs pis ts idx d j r arm da
+openMultRetainedArm sig c g g' k0 e0 m q mpis fs ts idx r arm sub mult grades tree =
+    let canon = multSubstCanon sub
+     in case fieldMultsPis q mpis (tyArgs (revTys ts)) grades of
+            Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
+                Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                    Refl -> case substAltTy @d @j c k0 e0 canon pis fs (tyArgs (revTys ts)) idx ts r [] of
+                        Refl -> case openMultAppTree sig c g g' k0 e0 m arm sub mult tree of
+                            InstantiatedAppUse old new bound ->
+                                InstantiatedRetainedArm old (substFieldMultsOk c k0 e0 canon q mpis (tyArgs (revTys ts)) grades) new bound
+
+-- | The opened retained alternatives and their bound in the original branch join.
+type InstantiatedRetainedArms :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> UsageCtx -> Type
+data InstantiatedRetainedArms sig c g g' k0 e0 m q alts cs ts idx d j r da where
+    InstantiatedRetainedArms ::
+        TypedAltsRUsageOk sig g q alts cs ts idx d j r da ->
+        TypedAltsRUsageOk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) idx) d j (substTy c (cohEvidence k0 e0) r) da' ->
+        SubCtx da' (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c da)) ->
+        InstantiatedRetainedArms sig c g g' k0 e0 m q alts cs ts idx d j r da
+
+-- | Advance the constructor number with the tail and combine the directed bounds.
+openMultRetainedArms ::
+    forall d j {da}.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (q :: Ty) (cs :: List Con) (ts :: List Ty) (idx :: Ty) (r :: Ty) (arms :: List Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    MultRetainedArms sig g q arms cs ts idx d j r da ->
+    InstantiatedRetainedArms sig c g g' k0 e0 m q arms cs ts idx d j r da
+openMultRetainedArms sig c g g' k0 e0 m q cs ts idx r arms sub mult tree = case tree of
+    MultRetainedEmpty bf len ->
+        case instantiateEmptyOrdUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeOrdUsageLen g' sub len) of
+            (newBF, newLen) -> case sameLenR newLen of
+                Is d' -> InstantiatedRetainedArms (TARUEmpty bf len) (TARUEmpty newBF newLen) (subCtxRefl d')
+    MultRetainedOne fields grades armTree -> case cs of
+        [MkCon slots] -> case arms of
+            [arm] -> case fieldsMultsVal slots fields of
+                Is2 mpis fs -> case openMultRetainedArm @d @j sig c g g' k0 e0 m q mpis fs ts idx r arm sub mult grades armTree of
+                    InstantiatedRetainedArm old newGrades new bound -> InstantiatedRetainedArms (TARUOne fields grades old) (TARUOne fields newGrades new) bound
+    MultRetainedCons fields grades armTree restTree -> case cs of
+        MkCon slots : more -> case arms of
+            arm : rest -> case fieldsMultsVal slots fields of
+                Is2 mpis fs ->
+                    case ( openMultRetainedArm @d @j sig c g g' k0 e0 m q mpis fs ts idx r arm sub mult grades armTree
+                         , openMultRetainedArms @d @(Succ j) sig c g g' k0 e0 m q more ts idx r rest sub mult restTree
+                         ) of
+                        (InstantiatedRetainedArm old newGrades new armBound, InstantiatedRetainedArms oldRest newRest restBound) ->
+                            let armsLen = sameLenTrans (sameLenSym (typedUsageLen old)) (typedAltsRUsageLen oldRest)
+                             in InstantiatedRetainedArms
+                                    (TARUCons fields grades old oldRest)
+                                    (TARUCons fields newGrades new newRest)
+                                    (instantiateJoinBound c (subLevel (lenCtx g) c) m armsLen armBound restBound)
 
 -- | Carry the same context substitution under the next binder.
 openMultAppTreeUnder ::
