@@ -34,6 +34,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedMultAppBeta,
     preserveNeedMultArrowBeta,
     MultAppTree (..),
+    recoverMultAppTree,
     preserveNeedMultTreeBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
@@ -94,9 +95,9 @@ module DHCore.Dep.Linear.TypedNeed (
 
 import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, ltSuccR, thickGt, thickLt)
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
-import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen)
+import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen, tyTypeScopedU)
 import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
-import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
+import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, slotMultsPis, typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
@@ -174,6 +175,7 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
     zeroCtxLen,
  )
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnreflect)
@@ -1890,7 +1892,7 @@ preserveNeedMultArrowBeta sig g t m p grade f x kind mult arrowKind arrowMult tf
                 kind
                 mult
                 (TyApp tf tx)
-                (MultAppNode p grade arrowKind arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
+                (MultAppNode p grade (kindTyScopedU sig (EType (KTy TMultiplicity) : g) p arrowKind) arrowMult (MultAppLeaf ff uf) (MultAppLeaf fx ux))
 
 -- | Removing a slot commutes with substituting the grades in the other slots.
 instantiateDropUsage ::
@@ -1910,7 +1912,7 @@ data MultAppTree sig g e a d where
     MultAppNode ::
         forall {sig} {g} {b} {f} {x} {tm} {mf} {a} {df} {dx}.
         foreach (p :: Ty) (grade :: Mult) ->
-        HasKind sig g p (KTy TMultiplicity) ->
+        ScopedU (lenCtx g) (eraseTy p) ->
         MultOfTy (lenCtx g) p grade ->
         MultAppTree sig g f (TArr tm mf p a b) df ->
         MultAppTree sig g x a dx ->
@@ -1990,6 +1992,38 @@ data MultAppTree sig g e a d where
         MultAppTree sig g body a d ->
         MultAppTree sig g (ESubMult body co) b d
 
+{- | Recover a scoped application tree from the kernel and usage derivations.
+The first fragment includes ordinary variables, erased type application
+and ordinary application. Return nothing outside these rules.
+-}
+recoverMultAppTree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g e a ->
+    TypedUsageOk sig g e b d ->
+    Maybe (Tuple2 (a :~: b) (MultAppTree sig g e b d))
+recoverMultAppTree sig g e wf typing use = case e of
+    EVar x -> case (typing, use) of
+        (TyVar expected, TUOVar _ _ actual) -> case lookupEntryUnique expected actual of
+            Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
+        _ -> Nothing
+    ETApp f _ -> case (typing, use) of
+        (TyTApp fnTy _, TUOTApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
+            Just (Refl, fn) -> case typeOfD sig g f fnTy of
+                Is (TAll _ _ _ b) -> Just (Refl, MultAppType b fn)
+            Nothing -> Nothing
+    EApp f x -> case (typing, use) of
+        (TyApp fnTy argTy, TUOApp (Is grade) parsed fnUse argUse) ->
+            case (recoverMultAppTree sig g f wf fnTy fnUse, recoverMultAppTree sig g x wf argTy argUse) of
+                (Just (Refl, fn), Just (Refl, arg)) ->
+                    case typeOfD sig g f fnTy of
+                        Is (TArr _ _ p _ _) -> case tyTypeScopedU sig g f wf fnTy of
+                            SUNode (SUsCons _ (SUsCons _ (SUsCons (SUNom scope) _))) ->
+                                Just (Refl, MultAppNode p grade scope parsed fn arg)
+                _ -> Nothing
+        _ -> Nothing
+    _ -> Nothing
+
 -- | The opened usage stays within the substituted source usage at the actual cut.
 type InstantiatedAppUse :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Expr -> Ty -> UsageCtx -> Type
 data InstantiatedAppUse sig c g g' k0 e0 m e a d where
@@ -2022,13 +2056,13 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         use
                         (openErasedUseAt c g g' k0 e0 e ErasedType sub (multSubstCanon sub) form use)
                         (subCtxRefl (removeAt c d))
-    MultAppNode p grade kp mp tf tx -> case e of
+    MultAppNode p grade scope mp tf tx -> case e of
         EApp f x -> case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
             (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
                 let level = subLevel (lenCtx g) c
                  in InstantiatedAppUse
                         (TUOApp (Is grade) mp oldF oldX)
-                        (TUOApp (Is (substMult level m grade)) (instantiateGradeAt sig c g g' m p sub mult kp mp) newF newX)
+                        (TUOApp (Is (substMult level m grade)) (openScopedGrade c g g' m p sub mult scope mp) newF newX)
                         (instantiateAppBudget c level m grade (typedUsageLen oldF) (typedUsageLen oldX) (typedUsageBF oldX) (typedUsageBF newX) boundF boundX)
     MultAppRetained p grade b kp mp tf tx -> case e of
         EApp f x -> case (substSubstTy Zero c LEZero (cohEvidence k0 e0) (termRepl x) b, substReflect c k0 e0 x) of

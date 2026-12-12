@@ -8,7 +8,8 @@
 -}
 module DepLinear (linearTests) where
 
-import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf, stepOfIn)
+import DHCore.Dep.AppendixC.Scoping (kindTyScopedU)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), Synth (..), checkClosed, stepOf, stepOfIn, synth)
 import DHCore.Dep.Eq (eqE)
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), LiftField (..), NeedCanStep (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needProgress, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
@@ -26,7 +27,8 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedMultAppBeta, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedMultAppBeta, recoverMultAppTree, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
@@ -2396,9 +2398,9 @@ testNeedMultTreeBeta =
                 argForm = ErasedBetaBase (LitBranchVar (Succ (Succ Zero)))
                 pGrade = MVar (Succ (Succ (Succ Zero)))
                 qGrade = MVar (Succ (Succ Zero))
-                inner = MultAppNode qp (MMul qGrade pGrade) qpKind (MOMul MOVar MOVar) (MultAppLeaf fnForm (TUOTApp fUse)) (MultAppLeaf argForm xUse)
+                inner = MultAppNode qp (MMul qGrade pGrade) (kindTyScopedU [] h qp qpKind) (MOMul MOVar MOVar) (MultAppLeaf fnForm (TUOTApp fUse)) (MultAppLeaf argForm xUse)
                 tree :: MultAppTree [] (EType (KTy TMultiplicity) : g) body TMatchability [UZero, UZero, UMult (MMul pGrade (MMul qGrade pGrade)), UMult MMany]
-                tree = MultAppNode p pGrade pKind MOVar (MultAppLeaf fnForm (TUOTApp fUse)) inner
+                tree = MultAppNode p pGrade (kindTyScopedU [] h p pKind) MOVar (MultAppLeaf fnForm (TUOTApp fUse)) inner
              in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
                     Is e -> case checkTypedUsage [] g e sourceTy of
                         Just (CheckedTypedUsage [UZero, UMult old, UMult MMany] (TUOTApp (TUOTLam (TUOApp _ _ _ (TUOApp _ _ _ _)) _))) ->
@@ -2445,7 +2447,7 @@ testNeedMultTreeTypeWrapper =
                                 ( MultAppNode
                                     (TVar Zero)
                                     (MVar (Succ (Succ Zero)))
-                                    (KVarT EHere)
+                                    (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
                                     MOVar
                                     (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ Zero))))) fUse)
                                     (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) xUse)
@@ -2506,7 +2508,7 @@ testNeedMultTreeProofWrappers =
                                             ( MultAppNode
                                                 (TVar Zero)
                                                 (MVar fi)
-                                                (KVarT EHere)
+                                                (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
                                                 MOVar
                                                 (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) fUse)
                                                 (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) xUse)
@@ -2567,7 +2569,7 @@ testNeedMultLamBeta =
                         ( MultAppNode
                             p
                             grade
-                            pKind
+                            (kindTyScopedU [] h p pKind)
                             (MOMul (MOMul MOVar MOVar) MOVar)
                             (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ (Succ Zero)))))) (TUOTApp (TUOVar (Is h) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere))))))
                             (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVar (Is h) (Is Zero) EHere))
@@ -2624,7 +2626,7 @@ testNeedNestedMultBeta =
                         ( MultAppNode
                             (TVar Zero)
                             (MVar fi)
-                            (KVarT EHere)
+                            (kindTyScopedU [] j (TVar Zero) (KVarT EHere))
                             MOVar
                             (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is j) (Is fi) (EThere (EThere (EThere EHere))))))
                             (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) (TUOVar (Is j) (Is xi) (EThere (EThere EHere))))
@@ -2634,7 +2636,7 @@ testNeedNestedMultBeta =
                     MultAppNode
                         (TVar Zero)
                         (MVar xi)
-                        (KVarT EHere)
+                        (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
                         MOVar
                         (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar xi))) (TUOTApp (TUOVar (Is h) (Is xi) (EThere (EThere EHere)))))
                         (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
@@ -2699,7 +2701,7 @@ testNeedMultProofLamBeta =
                                 ( MultAppNode
                                     (TVar qi)
                                     (MVar (Succ (Succ Zero)))
-                                    multKind
+                                    (kindTyScopedU [] h (TVar qi) multKind)
                                     MOVar
                                     (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is h) (Is fi) (EThere (EThere (EThere (EThere (EThere EHere))))))))
                                     (MultAppLeaf (ErasedBetaBase (LitBranchVar xi)) (TUOVar (Is h) (Is xi) (EThere (EThere (EThere (EThere EHere))))))
@@ -2830,7 +2832,7 @@ testNeedMultLetBeta =
                         ( MultAppNode
                             innerP
                             grade
-                            (KVarT (EThere EHere))
+                            (kindTyScopedU [] j innerP (KVarT (EThere EHere)))
                             MOVar
                             (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is j) (Is fi) (EThere (EThere (EThere EHere))))))
                             (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVar (Is j) (Is Zero) EHere))
@@ -2883,7 +2885,7 @@ testNeedMultSubMultBeta =
                     MultAppNode
                         p
                         (MVar (Succ (Succ Zero)))
-                        (KVarT EHere)
+                        (kindTyScopedU [] h p (KVarT EHere))
                         MOVar
                         (MultAppSubMult sm (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ (Succ Zero)))) (TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))))
                         (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
@@ -2903,6 +2905,80 @@ testNeedMultSubMultBeta =
                                     _ -> False
                                 Nothing -> False
                         _ -> False
+
+type RecoveryScheme = TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)
+type RecoveryOuter = [EType (KTy TMultiplicity), ETerm TMatchability, ETerm RecoveryScheme]
+type RecoveryScope = EType (KTy TMultiplicity) : RecoveryOuter
+type RecoveryFunction = EVar (Succ (Succ (Succ Zero)))
+type RecoveryArgument = EVar (Succ (Succ Zero))
+type RecoveryCall = EApp (ETApp RecoveryFunction (TVar Zero)) (EApp (ETApp RecoveryFunction (TMultMul (TVar (Succ Zero)) (TVar Zero))) RecoveryArgument)
+
+-- | Both multiplicities and the stored polymorphic function are in scope.
+recoveryContext :: WfCtx [] RecoveryScope
+recoveryContext =
+    ExtendCtx
+        (TypeEntry (WfKTy KMultiplicity))
+        ( ExtendCtx
+            (TypeEntry (WfKTy KMultiplicity))
+            ( ExtendCtx
+                (TermEntry (LiftedResult KMatchability))
+                ( ExtendCtx
+                    (TermEntry (LiftedResult (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) (KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability))))
+                    EmptyCtx
+                )
+            )
+        )
+
+-- | Type both calls against the same stored function.
+recoveryTyping :: HasType [] RecoveryScope RecoveryCall TMatchability
+recoveryTyping =
+    TyApp
+        (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere))
+        (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KMultMul (KVarT (EThere EHere)) (KVarT EHere))) (TyVar (EThere (EThere EHere))))
+
+-- | Recover an application tree from the kernel's own graded derivation.
+testNeedRecoverMultTree :: Bool
+testNeedRecoverMultTree =
+    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+        Is g ->
+            case Is (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TVar Zero)) (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TMultMul (TVar (Succ Zero)) (TVar Zero))) (EVar (Succ (Succ Zero))))) of
+                Is body ->
+                    let h = EType (KTy TMultiplicity) : g
+                        targetF = EVar (Succ (Succ Zero))
+                        targetX = EVar (Succ Zero)
+                        targetCall = EApp (ETApp targetF TMultOne) (EApp (ETApp targetF (TMultMul (TVar Zero) TMultOne)) targetX)
+                        wrongCall = EApp (ETApp targetF TMultOne) (EApp (ETApp targetF (TMultMul TMultOne (TVar Zero))) targetX)
+                     in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                            Is e -> case (checkTypedUsage [] h body recoveryTyping, stepOfIn [] NoRoles g e) of
+                                (Just (CheckedTypedUsage (UZero : _) use), Just (Stepped target STBeta)) ->
+                                    case (recoverMultAppTree [] h body recoveryContext recoveryTyping use, eqE target targetCall, eqE target wrongCall) of
+                                        (Just (Refl, tree), Just Refl, Nothing) ->
+                                            case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne recoveryTyping tree of
+                                                LiveNeedStep
+                                                    (TyApp _ (TyApp _ (TyVar (EThere EHere))))
+                                                    (TUOApp _ MOOne (TUOTApp _) (TUOApp (Is charged) (MOMul MOVar MOOne) (TUOTApp _) _))
+                                                    (SCCons UZero UZero _ (SCCons _ _ _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)))
+                                                    edge@NUnbox ->
+                                                        case eqMult charged (MMul (MVar (Succ (Succ Zero))) MOne) of
+                                                            Just Refl -> case needStepTarget (RUnbox (RBox (RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RApp (RUnbox (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ Zero))))))) edge of
+                                                                Is (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)))) -> True
+                                                            Nothing -> False
+                                                _ -> False
+                                        _ -> False
+                                _ -> False
+
+-- | A well-formed checked let remains outside this recovery fragment.
+testNeedRecoverUnsupported :: Bool
+testNeedRecoverUnsupported =
+    case (Is [ETerm TMatchability], Is (ELet TMultOne TMatchability (EVar Zero) (EVar Zero))) of
+        (Is g, Is e) ->
+            case synth [] NoRoles g e of
+                Just (Synth _ typing) ->
+                    case checkTypedUsage [] g e typing of
+                        Just (CheckedTypedUsage [UMult MOne] use) ->
+                            isNothing (recoverMultAppTree [] g e (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx) typing use)
+                        _ -> False
+                Nothing -> False
 
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
@@ -4597,6 +4673,8 @@ linearTests =
     , ("linear preservation: multiplicity beta transports the checked let index", testNeedMultLetBeta)
     , ("linear preservation: one let cannot be used in a type index", testNeedMultLetIndex)
     , ("linear preservation: directed submultiplicity exposes the new grade", testNeedMultSubMultBeta)
+    , ("linear preservation: checked usage recovers a nested application tree", testNeedRecoverMultTree)
+    , ("linear preservation: checked let stays outside application recovery", testNeedRecoverUnsupported)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
