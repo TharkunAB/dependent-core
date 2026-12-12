@@ -56,6 +56,8 @@ module DHCore.Dep.Linear.TypedNeed (
     LitBranchForm (..),
     preserveNeedCaseLit,
     preserveNeedCaseLitScrut,
+    LitArmForms (..),
+    preserveNeedLiftCaseLit,
     preserveNeedCaseSoloScrut,
     preserveNeedCaseSoloValue,
     preserveNeedHeadDeref,
@@ -81,12 +83,12 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Arith (LE (LEZero))
-import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCaseLit, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
-import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
-import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
-import DHCore.Dep.Lemmas (substShiftTy, substShiftTys, substSubstTy)
+import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
+import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCaseLit, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
+import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy, substShiftTys, substSubstTy)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -162,9 +164,9 @@ import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
-import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, sizeOrdWk, tyWk)
+import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, runtimeWk, sizeOrdWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -2118,6 +2120,127 @@ preserveNeedLiftIntAddRight g dom _ (LiveLet _ kdom rhs body (Is q) _ rhsUse bod
                 (TUOIntAdd (TUOLit (Is (ETerm dom : g))) bodyUse)
                 (liftLetBudget MMany q (scaleCtxLen MMany (zeroCtxLen g)) tailLen (typedUsageLen rhsUse) tailBF (typedUsageBF rhsUse))
                 NLiftIntAddRight
+
+-- | The supported literal arms have no inner binders.
+type LitArmForms :: List Expr -> Type
+data LitArmForms arms where
+    LitArmsNil :: LitArmForms []
+    LitArmsCons :: LitBranchForm arm -> LitArmForms arms -> LitArmForms (arm : arms)
+
+-- | Keep the literal binder's charge and insert zero for the floated cell.
+weakenLitArmUse ::
+    foreach (p :: PrimTy) (g :: List Entry) (dom :: Ty) ->
+    LitBranchForm e ->
+    TypedUsageOk sig (ETerm (TPrim p) : g) e a (d0 : d) ->
+    TypedUsageOk sig (ETerm (TPrim p) : ETerm dom : g) (shiftE (Succ Zero) e) (shiftTy (Succ Zero) a) (d0 : UZero : d)
+weakenLitArmUse p g dom (LitBranchVar x) (TUOVar _ _ at) =
+    case x of
+        Zero -> TUOVar (Is (ETerm (TPrim p) : ETerm dom : g)) (Is Zero) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+        Succ i -> TUOVar (Is (ETerm (TPrim p) : ETerm dom : g)) (Is (Succ (Succ i))) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+weakenLitArmUse p g dom (LitBranchVar x) (TUOVarR _ _ at) =
+    case x of
+        Zero -> TUOVarR (Is (ETerm (TPrim p) : ETerm dom : g)) (Is Zero) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+        Succ i -> TUOVarR (Is (ETerm (TPrim p) : ETerm dom : g)) (Is (Succ (Succ i))) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+weakenLitArmUse p g dom (LitBranchVar x) (TUOVarTR _ _ at) =
+    case x of
+        Zero -> TUOVarTR (Is (ETerm (TPrim p) : ETerm dom : g)) (Is Zero) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+        Succ i -> TUOVarTR (Is (ETerm (TPrim p) : ETerm dom : g)) (Is (Succ (Succ i))) (lookupWk (ETerm (TPrim p) : g) (InsS (InsZ @(ETerm dom))) at)
+weakenLitArmUse p g dom LitBranchValue (TUOLit _) = TUOLit (Is (ETerm (TPrim p) : ETerm dom : g))
+weakenLitArmUse p g dom (LitBranchAdd a b) (TUOIntAdd ua ub) =
+    case (typedUsageLen ua, typedUsageLen ub) of
+        (SameLenCons _ _ _, SameLenCons _ _ _) -> TUOIntAdd (weakenLitArmUse p g dom a ua) (weakenLitArmUse p g dom b ub)
+
+-- | Weakening commutes with the literal alternatives' usage join.
+weakenLitArms ::
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (p :: PrimTy) (r :: Ty) (arms :: List Expr) (def :: Expr) ->
+    LitArmForms arms ->
+    LitBranchForm def ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g p m ks arms def r da ->
+    Tuple3
+        (LitBranches sig (ETerm (TPrim p) : ETerm dom : g) ks (shiftEs (Succ Zero) arms) (shiftTy Zero (shiftTy Zero r)))
+        (HasType sig (ETerm (TPrim p) : ETerm dom : g) (shiftE (Succ Zero) def) (shiftTy Zero (shiftTy Zero r)))
+        (TypedLitAltsUsageOk sig (ETerm dom : g) p m ks (shiftEs (Succ Zero) arms) (shiftE (Succ Zero) def) (shiftTy Zero r) (UZero : da))
+weakenLitArms sig g dom p r [] def LitArmsNil defForm LBNil defType (TLUNil defUse binder) =
+    case shiftShiftTy @Zero @Zero LEZero r of
+        Refl ->
+            ( LBNil
+            , tyWk @(ETerm dom) sig (Succ Zero) (ETerm (TPrim p) : g) def (InsS InsZ) defType
+            , TLUNil (weakenLitArmUse p g dom defForm defUse) binder
+            )
+weakenLitArms sig g dom p r (arm : arms) def (LitArmsCons form forms) defForm (LBCons typing types) defType (TLUCons use binder uses) =
+    case weakenLitArms sig g dom p r arms def forms defForm types defType uses of
+        (types', defType', uses') -> case shiftShiftTy @Zero @Zero LEZero r of
+            Refl ->
+                ( LBCons (tyWk @(ETerm dom) sig (Succ Zero) (ETerm (TPrim p) : g) arm (InsS InsZ) typing) types'
+                , defType'
+                , TLUCons (weakenLitArmUse p g dom form use) binder uses'
+                )
+
+-- | The shifted alternatives and result satisfy the new let's index premise.
+liftLitCaseIndex ::
+    forall mq mp n q scrut ks.
+    foreach (r :: Ty) (arms :: List Expr) (def :: Expr) ->
+    LetIndexOk mp scrut ->
+    MultOfTy n (floatedLetGrade mq mp) q ->
+    LetIndexOk (floatedLetGrade mq mp) (ECaseLit scrut (shiftTy Zero r) ks (shiftEs (Succ Zero) arms) (shiftE (Succ Zero) def))
+liftLitCaseIndex _ _ _ LetIndexMany _ = LetIndexMany
+liftLitCaseIndex _ _ _ _ MOMany = LetIndexMany
+liftLitCaseIndex r arms def (LetIndexFresh scrut) _ =
+    LetIndexFresh
+        (TUCaseLit scrut (freshShiftedTy Zero r) (freshToTypeUnusedEs (freshShiftedEs (Succ Zero) arms)) (freshToTypeUnusedE (freshShiftedE (Succ Zero) def)))
+
+-- | Moving the scrutinee let preserves the order of the case's usage sum.
+liftLetScrutBudget ::
+    foreach (m :: Mult) (q :: Mult) ->
+    SameLen g da ->
+    SameLen g dv ->
+    SameLen g dr ->
+    BotFreeCtx dv ->
+    BotFreeCtx dr ->
+    SubCtx
+        (addCtx (addCtx (scaleCtx m dv) da) (scaleCtx (mMul m q) dr))
+        (addCtx (scaleCtx m (addCtx dv (scaleCtx q dr))) da)
+liftLetScrutBudget m q lenA lenV lenR bfV bfR =
+    case addCtxComm (sameLenTrans (sameLenSym lenA) (scaleCtxLen m lenV)) of
+        Refl -> case addCtxComm (sameLenTrans (sameLenSym lenA) (scaleCtxLen m (addCtxLen lenV (scaleCtxLen q lenR)))) of
+            Refl -> liftLetBudget m q lenA lenV lenR bfV bfR
+
+-- | Float the live scrutinee let and shift each literal arm under its binder.
+preserveNeedLiftCaseLit ::
+    forall mq mp rhs scrut ks da ds.
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (p :: PrimTy) (r :: Ty) (arms :: List Expr) (def :: Expr) (m :: Mult) ->
+    HasKind sig g mq (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) mq m ->
+    RuntimeType sig g r ->
+    validKeys p ks :~: True ->
+    LitArmForms arms ->
+    LitBranchForm def ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g p m ks arms def r da ->
+    LiveLet sig g mp dom rhs scrut (TPrim p) ds ->
+    LiveNeedStep
+        sig
+        g
+        (ECaseLit (ELet mp dom rhs scrut) r ks arms def)
+        (ELet (floatedLetGrade mq mp) dom rhs (ECaseLit scrut (shiftTy Zero r) ks (shiftEs (Succ Zero) arms) (shiftE (Succ Zero) def)))
+        r
+        (addCtx (scaleCtx m ds) da)
+preserveNeedLiftCaseLit sig g dom p r arms def m km gm kr keys forms defForm types defType uses (LiveLet kmp kdom rhs body (Is q) gq rhsUse bodyUse binderUse index) =
+    case weakenLitArms sig g dom p r arms def forms defForm types defType uses of
+        (arms', def', uses') -> case liftLetProduct km kmp gm gq of
+            (gradeKind, grade, Refl) -> case (typedUsageLen bodyUse, typedUsageBF bodyUse) of
+                (SameLenCons _ headUse len, BFCCons _ headBF bf) ->
+                    case (uAddZeroR (uScale m headUse), liftAppLowerShift r, eraseShiftEs (Succ Zero) arms, eraseShift (Succ Zero) def) of
+                        (Refl, Refl, Refl, Refl) ->
+                            let newIndex = liftLitCaseIndex @mq @mp r arms def index grade
+                             in LiveNeedStep
+                                    (TyLet gradeKind kdom rhs (TyCaseLit body (runtimeWk sig Zero g r (InsZ @(ETerm dom)) kr) keys arms' def') (freshShiftedTy Zero r) newIndex)
+                                    (TUOLet (Is (mMul m q)) grade rhsUse (TUOCaseLit (Is m) bodyUse uses') (subUsageScaleBF m m headUse (UMult q) headBF SMRefl binderUse) (letIndexToTermVarOk grade newIndex))
+                                    (liftLetScrutBudget m q (typedLitAltsUsageLen uses) len (typedUsageLen rhsUse) bf (typedUsageBF rhsUse))
+                                    NLiftCaseLit
 
 {- | A body may use ordinary typing, a spent One cell, or a live let
 whose body already contains spent cells.

@@ -13,7 +13,7 @@ import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCanStep (..), NeedCtx (.
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Runtime qualified as Runtime
 import DHCore.Dep.EraseThm.Step (RStep (RSIntAddLeft, RSIntAddValues), RValue (..), eraseTerm (..))
-import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), TypeUnusedE (TUApp, TUVar), freshShiftedTy, letIndexDec)
+import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), TypeUnusedE (TUApp, TUCaseMatch, TUVar), freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexDec)
 import DHCore.Dep.Linear
 import DHCore.Dep.Linear.Bridge (
     CheckedClosedLinear (..),
@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCaseLit, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1751,6 +1751,62 @@ testNeedCaseLitScrut =
                         (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
                     _ -> False
         _ -> False
+
+-- | Keep the literal binder at zero and move an actual outer reference past the new cell.
+testNeedLiftLiteralCase :: Bool
+testNeedLiftLiteralCase =
+    case (Is [ETerm (TPrim PInt), ETerm TMatchability], Is (LInt (Nonnegative BZero)), Is [EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))]) of
+        (Is g, Is key, Is arms) ->
+            let branchCtx = ETerm (TPrim PInt) : g
+                body = ECaseMatch (EVar Zero) (TPrim PInt) (ELit key) (ELit key)
+                scrut = ELet TMultOne TMatchability (EVar (Succ Zero)) body
+                typedRhs = TyVar (EThere EHere)
+                typedBody = TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit
+                rhsUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
+                bodyUse =
+                    TUOCaseMatch
+                        (Is MOne)
+                        (TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere)
+                        (TUOLit (Is (ETerm TMatchability : g)))
+                        (TUOLit (Is (ETerm TMatchability : g)))
+                index = LetIndexFresh (TUCaseMatch TUVar (freshShiftedTy Zero (TPrim PInt)) (freshToTypeUnusedE (freshShiftedE Zero (ELit key))) (freshToTypeUnusedE (freshShiftedE Zero (ELit key))))
+                binding = LiveLet KMultOne KMatchability typedRhs typedBody (Is MOne) MOOne rhsUse bodyUse (SUMult SMRefl) index
+                literalBinder = TUOVar (Is branchCtx) (Is Zero) EHere
+                outer = TUOVar (Is branchCtx) (Is (Succ Zero)) (EThere EHere)
+                keyType :: HasType [] [ETerm (TPrim PInt), ETerm (TPrim PInt), ETerm TMatchability] (EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))) (TPrim PInt)
+                keyType = TyIntAdd (TyVar EHere) (TyVar (EThere EHere))
+                sourceType = TyCaseLit (TyLet KMultOne KMatchability typedRhs typedBody (freshShiftedTy Zero (TPrim PInt)) index) PrimitiveResult (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True) (LBCons keyType LBNil) (TyVar EHere)
+                checkedArms ::
+                    TypedLitAltsUsageOk [] [ETerm (TPrim PInt), ETerm TMatchability] PInt MMany [LInt (Nonnegative BZero)] [EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))] (EVar Zero) (TPrim PInt) [UMult MMany, UZero]
+                checkedArms = TLUCons (TUOIntAdd literalBinder outer) (SUMult SMRefl) (TLUNil literalBinder (SUMult SMOne))
+             in case checkTypedUsage [] g (ECaseLit scrut (TPrim PInt) [key] arms (EVar Zero)) sourceType of
+                    Just (CheckedTypedUsage [UMult MMany, UMult MMany] (TUOCaseLit (Is MMany) (TUOLet _ MOOne _ _ _ _) _)) ->
+                        case preserveNeedLiftCaseLit
+                            []
+                            g
+                            TMatchability
+                            PInt
+                            (TPrim PInt)
+                            arms
+                            (EVar Zero)
+                            MMany
+                            KMultMany
+                            MOMany
+                            PrimitiveResult
+                            (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
+                            (LitArmsCons (LitBranchAdd (LitBranchVar Zero) (LitBranchVar (Succ Zero))) LitArmsNil :: LitArmForms [EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))])
+                            (LitBranchVar Zero)
+                            (LBCons keyType LBNil)
+                            (TyVar EHere)
+                            checkedArms
+                            binding of
+                            LiveNeedStep
+                                (TyLet KMultMany _ _ (TyCaseLit _ _ _ (LBCons (TyIntAdd (TyVar EHere) (TyVar (EThere (EThere EHere)))) LBNil) (TyVar EHere)) _ LetIndexMany)
+                                (TUOLet _ MOMany _ (TUOCaseLit (Is MMany) _ (TLUCons (TUOIntAdd (TUOVar _ (Is Zero) EHere) (TUOVar _ (Is (Succ (Succ Zero))) (EThere (EThere EHere)))) _ (TLUNil (TUOVar _ (Is Zero) EHere) _))) _ _)
+                                (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))
+                                NLiftCaseLit -> True
+                            _ -> False
+                    _ -> False
 
 -- | The moved One cell feeds an open function returning an unboxed integer.
 testNeedLiftIntAdd :: Bool
@@ -3562,6 +3618,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: literal-case float keeps the literal binder and branch usage", testNeedLiftLiteralCase)
     , ("linear preservation: IntAdd floats each One cell at Many", testNeedLiftIntAdd)
     , ("linear preservation: IntAdd steps the left operand before floating the right", testNeedLiftIntAddOrder)
     , ("linear preservation: IntAdd demand paths keep the lifted slot", testIntAddDemandSpines)
