@@ -1392,6 +1392,12 @@ outside the supported subset. See the [coverage counts](README.md).
        equality, or size-order application keeps the original erased
        argument and adds no usage. Each of these frames also preserves
        the checked demand path to its function.
+       Erased beta substitutes the original type or evidence and
+       removes the erased binder's zero charge. The proof covers
+       variables, literals, machine addition, and the same four
+       erased applications. It keeps the outer usage unchanged.
+       Ordinary applications and nested binders are outside this
+       substitution proof.
        An ordinary match on a constructor with lifted fields applies
        the selected arm in field order. Substitution instantiates each
        later field at the value of the earlier fields. Each arm product

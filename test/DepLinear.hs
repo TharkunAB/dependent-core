@@ -25,15 +25,15 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppR, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedTApp, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitBranchForm (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SizeOrdHas (SO_UpLt), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym, RCVar), RuntimeType (..), SizeOrdHas (SO_UpLt, SO_Var), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -1752,6 +1752,129 @@ testNeedCaseLitScrut =
                     _ -> False
         _ -> False
 
+-- | An observed type instantiates the retained application of an outer variable.
+testNeedErasedTypeBeta :: Bool
+testNeedErasedTypeBeta =
+    case Is [ETerm (TAll ModeP unmatchableTy KType (TVar Zero))] of
+        Is g ->
+            let typing = TyTApp (TyVar (EThere EHere)) (KVarT EHere)
+                use = TUOTApp (TUOVar (Is (EType KType : g)) (Is (Succ Zero)) (EThere EHere))
+             in case Is (ETApp (ETLam ModeP KType (ETApp (EVar (Succ Zero)) (TVar Zero))) TMatchability) of
+                    Is source ->
+                        case checkTypedUsage [] g source (TyTApp (TyTLam WfKType (KVarT EHere) typing) KMatchability) of
+                            Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOTLam _ _))) ->
+                                case stepOfIn [] NoRoles g source of
+                                    Just (Stepped (ETApp (EVar Zero) TMatchability) STBeta) ->
+                                        case preserveNeedTAppBeta
+                                            []
+                                            g
+                                            KType
+                                            TMatchability
+                                            (ETApp (EVar (Succ Zero)) (TVar Zero))
+                                            KMatchability
+                                            typing
+                                            use
+                                            (ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ Zero)))) of
+                                            LiveNeedStep (TyTApp (TyVar EHere) KMatchability) (TUOTApp (TUOVar _ (Is Zero) EHere)) (SCCons (UMult MOne) (UMult MOne) _ SCNil) edge@NUnbox ->
+                                                case needStepTarget (RUnbox (RBox (RUnbox (RVar (Succ Zero))))) edge of
+                                                    Is (RUnbox (RVar Zero)) -> True
+                                                    _ -> False
+                                            _ -> False
+                                    _ -> False
+                            _ -> False
+
+-- | A nominal beta substitutes the exact composed proof through an outer call.
+testNeedErasedNominalBeta :: Bool
+testNeedErasedNominalBeta =
+    case Is [ETerm (TCoArr TMatchability TMatchability TMatchability)] of
+        Is g ->
+            let typing = TyCoApp (TyVar (EThere EHere)) (CVar EHere)
+                ev = CTrans (CRefl KMatchability) (CRefl KMatchability)
+                use = TUOCoApp (TUOVar (Is (ECoer TMatchability TMatchability : g)) (Is (Succ Zero)) (EThere EHere))
+             in case Is (ECoApp (ECoLam TMatchability TMatchability (ECoApp (EVar (Succ Zero)) (CoVar Zero))) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability))) of
+                    Is source ->
+                        case checkTypedUsage [] g source (TyCoApp (TyCoLam KMatchability KMatchability KMatchability typing) ev) of
+                            Just (CheckedTypedUsage [UMult MOne] (TUOCoApp (TUOCoLam _ _))) ->
+                                case stepOfIn [] NoRoles g source of
+                                    Just (Stepped (ECoApp (EVar Zero) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability))) SCoBeta) ->
+                                        case preserveNeedCoAppBeta
+                                            []
+                                            g
+                                            TMatchability
+                                            TMatchability
+                                            (CoTrans (CoRefl TMatchability) (CoRefl TMatchability))
+                                            (ECoApp (EVar (Succ Zero)) (CoVar Zero))
+                                            ev
+                                            typing
+                                            use
+                                            (ErasedBetaCoApp (ErasedBetaBase (LitBranchVar (Succ Zero)))) of
+                                            LiveNeedStep (TyCoApp (TyVar EHere) (CTrans (CRefl KMatchability) (CRefl KMatchability))) (TUOCoApp (TUOVar _ (Is Zero) EHere)) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta -> True
+                                            _ -> False
+                                    _ -> False
+                            _ -> False
+
+-- | Representational beta substitutes the original symmetric proof.
+testNeedErasedRepBeta :: Bool
+testNeedErasedRepBeta =
+    case Is [ETerm (TCoArrR TMultiplicity TMultiplicity TMatchability)] of
+        Is g ->
+            let typing = TyCoAppR (TyVar (EThere EHere)) (RCVar EHere)
+                ev = RCSym (RCRefl KMultiplicity)
+                use = TUOCoAppR (TUOVar (Is (ECoerR TMultiplicity TMultiplicity : g)) (Is (Succ Zero)) (EThere EHere))
+             in case Is (ECoAppR (ECoLamR TMultiplicity TMultiplicity (ECoAppR (EVar (Succ Zero)) (RCoVar Zero))) (RCoSym (RCoRefl TMultiplicity))) of
+                    Is source ->
+                        case checkTypedUsage [] g source (TyCoAppR (TyCoLamR KMultiplicity KMultiplicity KMatchability typing) ev) of
+                            Just (CheckedTypedUsage [UMult MOne] (TUOCoAppR (TUOCoLamR _ _))) ->
+                                case stepOfIn [] NoRoles g source of
+                                    Just (Stepped (ECoAppR (EVar Zero) (RCoSym (RCoRefl TMultiplicity))) SCoBetaR) ->
+                                        case preserveNeedCoAppRBeta
+                                            []
+                                            g
+                                            TMultiplicity
+                                            TMultiplicity
+                                            (RCoSym (RCoRefl TMultiplicity))
+                                            (ECoAppR (EVar (Succ Zero)) (RCoVar Zero))
+                                            ev
+                                            typing
+                                            use
+                                            (ErasedBetaCoAppR (ErasedBetaBase (LitBranchVar (Succ Zero)))) of
+                                            LiveNeedStep (TyCoAppR (TyVar EHere) (RCSym (RCRefl KMultiplicity))) (TUOCoAppR (TUOVar _ (Is Zero) EHere)) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta -> True
+                                            _ -> False
+                                    _ -> False
+                            _ -> False
+
+-- | Size-order beta substitutes the exact strict ordering proof.
+testNeedErasedOrderBeta :: Bool
+testNeedErasedOrderBeta =
+    case Is (TSizeLt SortSize TSize0 (TSizeUp TSize0)) of
+        Is rel ->
+            case Is [ETerm (TSizeArr rel TMatchability)] of
+                Is g ->
+                    let typing = TySizeOrdApp (TyVar (EThere EHere)) (SO_Var EHere)
+                        ev = SO_UpLt KSize0
+                        use = TUOSizeOrdApp (TUOVar (Is (ESizeOrd rel : g)) (Is (Succ Zero)) (EThere EHere))
+                     in case Is (ESizeOrdApp (ESizeOrdLam rel (ESizeOrdApp (EVar (Succ Zero)) (SOrdVar Zero))) (SOrdUpLt TSize0)) of
+                            Is source ->
+                                case checkTypedUsage [] g source (TySizeOrdApp (TySizeOrdLam ISOPLt (KSizeLt KSize0 (KSizeUp KSize0)) (Is TMatchability) KMatchability typing) ev) of
+                                    Just (CheckedTypedUsage [UMult MOne] (TUOSizeOrdApp (TUOSizeOrdLam _ _))) ->
+                                        case stepOfIn [] NoRoles g source of
+                                            Just (Stepped (ESizeOrdApp (EVar Zero) (SOrdUpLt TSize0)) SSizeOrdBeta) ->
+                                                case preserveNeedSizeOrdAppBeta
+                                                    []
+                                                    g
+                                                    rel
+                                                    TMatchability
+                                                    (SOrdUpLt TSize0)
+                                                    (ESizeOrdApp (EVar (Succ Zero)) (SOrdVar Zero))
+                                                    ev
+                                                    typing
+                                                    use
+                                                    (ErasedBetaOrderApp (ErasedBetaBase (LitBranchVar (Succ Zero)))) of
+                                                    LiveNeedStep (TySizeOrdApp (TyVar EHere) (SO_UpLt KSize0)) (TUOSizeOrdApp (TUOVar _ (Is Zero) EHere)) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta -> True
+                                                    _ -> False
+                                            _ -> False
+                                    _ -> False
+
 -- | A shared child step crosses four erased applications without consuming their arguments.
 testNeedErasedFrames :: Bool
 testNeedErasedFrames =
@@ -3331,6 +3454,10 @@ linearTests =
     , ("linear preservation: NFix shares repeated recursion without increasing the capture budget", testNeedFix)
     , ("linear preservation: a live step crosses the four erased applications", testNeedErasedFrames)
     , ("linear preservation: four erased applications keep the checked demand path", testNeedErasedFrameDemand)
+    , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
+    , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
+    , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
+    , ("linear preservation: size-order beta substitutes its exact witness", testNeedErasedOrderBeta)
     , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
     , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)

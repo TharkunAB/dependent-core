@@ -28,6 +28,11 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCoApp,
     preserveNeedCoAppR,
     preserveNeedSizeOrdApp,
+    ErasedBetaForm (..),
+    preserveNeedTAppBeta,
+    preserveNeedCoAppBeta,
+    preserveNeedCoAppRBeta,
+    preserveNeedSizeOrdAppBeta,
     preserveNeedBeta,
     preserveNeedFix,
     preserveNeedIntAddLeft,
@@ -68,12 +73,13 @@ module DHCore.Dep.Linear.TypedNeed (
     spentOneLetNotSpineDemanded,
 ) where
 
-import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Arith (LE (LEZero))
+import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, slotMultsPis, typeOfD)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
-import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
+import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
-import DHCore.Dep.Lemmas (substShiftTy, substShiftTys)
+import DHCore.Dep.Lemmas (substShiftTy, substShiftTys, substSubstTy)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -139,18 +145,18 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
-import DHCore.Dep.Params (substShiftArgs)
+import DHCore.Dep.Params (substShiftArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
 import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
-import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substFieldMultsOk, substSlotMultsOk)
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, substCohRepl, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Subst (Hit (HitTerm), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RetVis (Required), SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..))
+import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftE (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -1370,7 +1376,7 @@ preserveNeedCaseMatchU g m typing yes no =
             Refl -> case addCtxZeroL (supCtxLen lenY lenN) of
                 Refl -> LiveNeedStep typing no (subCtxSupR (sameLenTrans (sameLenSym lenY) lenN)) (NCase ReadyEnd (LThere LHere))
 
--- | A literal branch with no local binder other than its scrutinee.
+-- | The binder-free expression forms used by the literal substitution proof.
 type LitBranchForm :: Expr -> Type
 data LitBranchForm arm where
     LitBranchVar :: foreach (x :: Nat) -> LitBranchForm (EVar x)
@@ -1406,6 +1412,212 @@ openLiteralUse g l (LitBranchAdd a b) (TUOIntAdd ua ub) =
     case typedUsageLen ua of
         SameLenCons _ _ _ -> case typedUsageLen ub of
             SameLenCons _ _ _ -> TUOIntAdd (openLiteralUse g l a ua) (openLiteralUse g l b ub)
+
+-- | An erased application removes an entry of one of these four forms.
+type ErasedHead :: Entry -> Type
+data ErasedHead entry where
+    ErasedType :: ErasedHead (EType k)
+    ErasedCo :: ErasedHead (ECoer l r)
+    ErasedCoR :: ErasedHead (ECoerR l r)
+    ErasedOrder :: ErasedHead (ESizeOrd p)
+
+-- | These entries can supply a typed term variable.
+termEntry :: Entry -> Bool
+termEntry (ETerm _) = True
+termEntry (ERet _) = True
+termEntry (ETypeR _) = True
+termEntry _ = False
+
+-- | An erased head remains unavailable to term lookup after shifting.
+erasedHeadNotTerm :: ErasedHead h -> termEntry (shiftEntry Zero h) :~: False
+erasedHeadNotTerm ErasedType = Refl
+erasedHeadNotTerm ErasedCo = Refl
+erasedHeadNotTerm ErasedCoR = Refl
+erasedHeadNotTerm ErasedOrder = Refl
+
+-- | The head of this context cannot supply a typed variable.
+noErasedHeadTerm :: ErasedHead h -> LookupEntry (h : g) Zero entry -> termEntry entry :~: True -> Void
+noErasedHeadTerm hd EHere eq = case erasedHeadNotTerm hd of Refl -> case eq of {}
+
+-- | Substitute the erased head while keeping the exact outer usage.
+openErasedBaseUse ::
+    foreach (g :: List Entry) (h :: Entry) ->
+    ErasedHead h ->
+    SubstAt sig Zero (h : g) g k0 e0 h ->
+    LitBranchForm body ->
+    TypedUsageOk sig (h : g) body a (d0 : d) ->
+    TypedUsageOk sig g (substE Zero (cohEvidence k0 e0) body) (substTy Zero (cohEvidence k0 e0) a) d
+openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVar _ _ old) = case noErasedHeadTerm hd old Refl of {}
+openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVarR _ _ old) = case noErasedHeadTerm hd old Refl of {}
+openErasedBaseUse _ _ hd _ (LitBranchVar Zero) (TUOVarTR _ _ old) = case noErasedHeadTerm hd old Refl of {}
+openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVar _ _ old) =
+    case lookupSubst (h : g) sub old of
+        LSMiss ThZ new -> TUOVar (Is g) (Is x) new
+openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVarR _ _ old) =
+    case lookupSubst (h : g) sub old of
+        LSMiss ThZ new -> TUOVarR (Is g) (Is x) new
+openErasedBaseUse g h _ sub (LitBranchVar (Succ x)) (TUOVarTR _ _ old) =
+    case lookupSubst (h : g) sub old of
+        LSMiss ThZ new -> TUOVarTR (Is g) (Is x) new
+openErasedBaseUse g _ _ _ LitBranchValue (TUOLit _) = TUOLit (Is g)
+openErasedBaseUse g h hd sub (LitBranchAdd a b) (TUOIntAdd ua ub) =
+    case typedUsageLen ua of
+        SameLenCons _ _ _ -> case typedUsageLen ub of
+            SameLenCons _ _ _ -> TUOIntAdd (openErasedBaseUse g h hd sub a ua) (openErasedBaseUse g h hd sub b ub)
+
+-- | A body formed from binder-free terms and erased applications.
+type ErasedBetaForm :: Expr -> Type
+data ErasedBetaForm body where
+    ErasedBetaBase :: LitBranchForm body -> ErasedBetaForm body
+    ErasedBetaTApp :: ErasedBetaForm f -> ErasedBetaForm (ETApp f t)
+    ErasedBetaCoApp :: ErasedBetaForm f -> ErasedBetaForm (ECoApp f co)
+    ErasedBetaCoAppR :: ErasedBetaForm f -> ErasedBetaForm (ECoAppR f co)
+    ErasedBetaOrderApp :: ErasedBetaForm f -> ErasedBetaForm (ESizeOrdApp f ev)
+
+-- | Recover a type from the binder-free part of the proof.
+erasedBaseUseType ::
+    foreach (g :: List Entry) (body :: Expr) ->
+    LitBranchForm body ->
+    TypedUsageOk sig g body a d ->
+    Is a
+erasedBaseUseType g body form use = case form of
+    LitBranchVar _ -> case use of
+        TUOVar _ _ at -> case entryAt g at of Is (ETerm a) -> Is a
+        TUOVarR _ _ at -> case entryAt g at of Is (ERet a) -> Is a
+        TUOVarTR _ _ at -> case entryAt g at of Is (ETypeR a) -> Is a
+    LitBranchValue -> case body of
+        ELit l -> case use of TUOLit _ -> Is (TPrim (litType l))
+    LitBranchAdd _ _ -> case use of TUOIntAdd _ _ -> Is (TPrim PInt)
+
+-- | Recover the precise source type from the admitted usage derivation.
+erasedUseType ::
+    foreach (g :: List Entry) (body :: Expr) ->
+    ErasedBetaForm body ->
+    TypedUsageOk sig g body a d ->
+    Is a
+erasedUseType g body form use = case form of
+    ErasedBetaBase base -> erasedBaseUseType g body base use
+    ErasedBetaTApp child -> case body of
+        ETApp f t -> case use of
+            TUOTApp inner -> case erasedUseType g f child inner of Is (TAll _ _ _ b) -> Is (instTy b t)
+    ErasedBetaCoApp child -> case body of
+        ECoApp f co -> case use of
+            TUOCoApp inner -> case erasedUseType g f child inner of Is (TCoArr _ _ b) -> Is (instCo b co)
+    ErasedBetaCoAppR child -> case body of
+        ECoAppR f co -> case use of
+            TUOCoAppR inner -> case erasedUseType g f child inner of Is (TCoArrR _ _ b) -> Is (instRCo b co)
+    ErasedBetaOrderApp child -> case body of
+        ESizeOrdApp f _ -> case use of
+            TUOSizeOrdApp inner -> case erasedUseType g f child inner of Is (TSizeArr _ r) -> Is r
+
+-- | Carry an erased substitution through a supported body and its arguments.
+openErasedUse ::
+    foreach (g :: List Entry) (h :: Entry) (k0 :: RArg) (e0 :: Expr) (body :: Expr) ->
+    ErasedHead h ->
+    SubstAt sig Zero (h : g) g k0 e0 h ->
+    unreflect (reflect e0) :~: e0 ->
+    ErasedBetaForm body ->
+    TypedUsageOk sig (h : g) body a (d0 : d) ->
+    TypedUsageOk sig g (substE Zero (cohEvidence k0 e0) body) (substTy Zero (cohEvidence k0 e0) a) d
+openErasedUse g h _ _ _ hd sub _ (ErasedBetaBase form) use = openErasedBaseUse g h hd sub form use
+openErasedUse g h k0 e0 (ETApp f t) hd sub canon (ErasedBetaTApp form) (TUOTApp use) =
+    case erasedUseType (h : g) f form use of
+        Is (TAll _ _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (typeRepl t) b of
+            Refl -> case substCohRepl Zero k0 e0 (CoRefl unitBody) (unreflect t) of
+                Refl -> case substUnreflect Zero k0 e0 t canon of
+                    Refl -> TUOTApp (openErasedUse g h k0 e0 f hd sub canon form use)
+openErasedUse g h k0 e0 (ECoApp f co) hd sub canon (ErasedBetaCoApp form) (TUOCoApp use) =
+    case erasedUseType (h : g) f form use of
+        Is (TCoArr _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (coerRepl co) b of
+            Refl -> TUOCoApp (openErasedUse g h k0 e0 f hd sub canon form use)
+openErasedUse g h k0 e0 (ECoAppR f co) hd sub canon (ErasedBetaCoAppR form) (TUOCoAppR use) =
+    case erasedUseType (h : g) f form use of
+        Is (TCoArrR _ _ b) -> case substSubstTy Zero Zero LEZero (cohEvidence k0 e0) (repRepl co) b of
+            Refl -> TUOCoAppR (openErasedUse g h k0 e0 f hd sub canon form use)
+openErasedUse g h k0 e0 (ESizeOrdApp f _) hd sub canon (ErasedBetaOrderApp form) (TUOSizeOrdApp use) =
+    TUOSizeOrdApp (openErasedUse g h k0 e0 f hd sub canon form use)
+
+-- | Unbox a type lambda by substituting the original type argument.
+preserveNeedTAppBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (k :: Kind) (t :: Ty) (body :: Expr) ->
+    HasKind sig g t k ->
+    HasType sig (EType k : g) body b ->
+    TypedUsageOk sig (EType k : g) body b (UZero : d) ->
+    ErasedBetaForm body ->
+    LiveNeedStep sig g (ETApp (ETLam mode k body) t) (substE Zero (typeRepl t) body) (instTy b t) d
+preserveNeedTAppBeta sig g k t body kind typing use form =
+    let sub = SZ (Is (EType k)) (HitType (Is t) kind)
+        targetUse = openErasedUse g (EType k) (RANom (CoRefl unitBody)) (unreflect t) body ErasedType sub (case kindedCanon t kind of Refl -> Refl) form use
+     in case eraseSubst Zero (typeRepl t) body of
+            Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) body (AtIrrelType EHere) typing of
+                Refl -> case sameLenR (typedUsageLen targetUse) of
+                    Is bound ->
+                        LiveNeedStep
+                            (tySubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect t) body sub typing)
+                            targetUse
+                            (subCtxRefl bound)
+                            NUnbox
+
+-- | Contract a nominal application with the original equality witness.
+preserveNeedCoAppBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (l :: Ty) (r :: Ty) (co :: Co) (body :: Expr) ->
+    CoHas sig g co l r ->
+    HasType sig (ECoer l r : g) body b ->
+    TypedUsageOk sig (ECoer l r : g) body b (UZero : d) ->
+    ErasedBetaForm body ->
+    LiveNeedStep sig g (ECoApp (ECoLam l r body) co) (substE Zero (coerRepl co) body) (instCo b co) d
+preserveNeedCoAppBeta sig g l r co body evidence typing use form =
+    let sub = SZ (Is (ECoer l r)) (HitCoer (Is co) evidence)
+        targetUse = openErasedUse g (ECoer l r) (RANom co) (ETy unitBody) body ErasedCo sub Refl form use
+     in case eraseSubst Zero (coerRepl co) body of
+            Refl -> case sameLenR (typedUsageLen targetUse) of
+                Is bound ->
+                    LiveNeedStep
+                        (tySubst sig Zero (ECoer l r : g) g (RANom co) (ETy unitBody) body sub typing)
+                        targetUse
+                        (subCtxRefl bound)
+                        NCoBeta
+
+-- | Contract a representational application with the original equality witness.
+preserveNeedCoAppRBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (l :: Ty) (r :: Ty) (co :: RCo) (body :: Expr) ->
+    RCoHas sig g co l r ->
+    HasType sig (ECoerR l r : g) body b ->
+    TypedUsageOk sig (ECoerR l r : g) body b (UZero : d) ->
+    ErasedBetaForm body ->
+    LiveNeedStep sig g (ECoAppR (ECoLamR l r body) co) (substE Zero (repRepl co) body) (instRCo b co) d
+preserveNeedCoAppRBeta sig g l r co body evidence typing use form =
+    let sub = SZ (Is (ECoerR l r)) (HitRep (Is co) evidence)
+        targetUse = openErasedUse g (ECoerR l r) (RARep co) (ETy unitBody) body ErasedCoR sub Refl form use
+     in case eraseSubst Zero (repRepl co) body of
+            Refl -> case sameLenR (typedUsageLen targetUse) of
+                Is bound ->
+                    LiveNeedStep
+                        (tySubst sig Zero (ECoerR l r : g) g (RARep co) (ETy unitBody) body sub typing)
+                        targetUse
+                        (subCtxRefl bound)
+                        NCoBeta
+
+-- | Contract a size-order application with the original order witness.
+preserveNeedSizeOrdAppBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (p :: Ty) (r :: Ty) (ev :: SizeOrdEv) (body :: Expr) ->
+    SizeOrdHas sig g ev p ->
+    HasType sig (ESizeOrd p : g) body (shiftTy Zero r) ->
+    TypedUsageOk sig (ESizeOrd p : g) body (shiftTy Zero r) (UZero : d) ->
+    ErasedBetaForm body ->
+    LiveNeedStep sig g (ESizeOrdApp (ESizeOrdLam p body) ev) (substE Zero (sizeOrdRepl ev) body) r d
+preserveNeedSizeOrdAppBeta sig g p r ev body evidence typing use form =
+    let sub = SZ (Is (ESizeOrd p)) (HitSizeOrd (Is ev) evidence)
+        targetUse = openErasedUse g (ESizeOrd p) (RASizeOrd ev) (ETy unitBody) body ErasedOrder sub Refl form use
+     in case substShiftTy Zero (sizeOrdRepl ev) r of
+            Refl -> case eraseSubst Zero (sizeOrdRepl ev) body of
+                Refl -> case sameLenR (typedUsageLen targetUse) of
+                    Is bound ->
+                        LiveNeedStep
+                            (tySubst sig Zero (ESizeOrd p : g) g (RASizeOrd ev) (ETy unitBody) body sub typing)
+                            targetUse
+                            (subCtxRefl bound)
+                            NCoBeta
 
 -- | The chosen branch, its erased form, and its bound within the original join.
 type PickedLitBranch :: Sig -> List Entry -> PrimTy -> Ty -> Expr -> RTerm -> UsageCtx -> Type
