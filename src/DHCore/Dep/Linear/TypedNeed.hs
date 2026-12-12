@@ -94,7 +94,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, ltSuccR, thickGt, thickLt)
-import DHCore.Dep.AppendixC.Determinacy (tyUnique)
+import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen, tyTypeScopedU)
 import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, slotMultsPis, typeOfD)
@@ -1994,8 +1994,9 @@ data MultAppTree sig g e a d where
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
 This fragment covers term variables, ordinary and retained functions,
-and erased type and coercion binders and applications. It also covers
-size-order application. Return nothing outside these rules.
+erased type and coercion binders, all four erased application forms,
+ordinary let and directed submultiplicity. A size-order lambda needs
+its unshifted result type. Return nothing outside the supported rules.
 -}
 recoverMultAppTree ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -2076,6 +2077,20 @@ recoverMultAppTree sig g e wf typing use = case e of
             case recoverMultAppTree sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
                 Just (Refl, tree) -> Just (Refl, MultAppRepLam tree headBound)
                 Nothing -> Nothing
+    ELet p dom rhs body -> case (typing, use) of
+        (TyLet kp ka rhsTy bodyTy _ index, TUOLet (Is grade) parsed rhsUse bodyUse headBound _) ->
+            case ( recoverMultAppTree sig g rhs wf rhsTy rhsUse
+                 , recoverMultAppTree sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse
+                 ) of
+                (Just (Refl, rhsTree), Just (Refl, bodyTree)) -> case typeOfD sig (ETerm dom : g) body bodyTy of
+                    Is r -> Just (Refl, MultAppLet p grade dom r kp parsed rhsTree bodyTree headBound index)
+                _ -> Nothing
+    ESubMult e0 _ -> case (typing, use) of
+        (TySubMult innerTy sourceCo, TUOSubMult usageCo innerUse) ->
+            case subMultUnique sourceCo usageCo of
+                CoEndsEq Refl Refl -> case recoverMultAppTree sig g e0 wf innerTy innerUse of
+                    Just (_, tree) -> Just (Refl, MultAppSubMult usageCo tree)
+                    Nothing -> Nothing
     _ -> Nothing
 
 -- | The opened usage stays within the substituted source usage at the actual cut.

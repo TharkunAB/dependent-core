@@ -9,7 +9,7 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.AppendixC.Scoping (kindTyScopedU)
-import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), Synth (..), checkClosed, stepOf, stepOfIn, synth)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf, stepOfIn)
 import DHCore.Dep.Eq (eqE)
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), LiftField (..), NeedCanStep (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needProgress, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
@@ -2768,42 +2768,25 @@ testNeedMultLetBeta =
         Is g ->
             let k = KTy TMultiplicity
                 h = EType k : g
-                j = ETerm TMatchability : h
                 fi = Succ (Succ (Succ Zero))
                 p = TVar Zero
                 innerP = TVar (Succ Zero)
-                grade = MVar (Succ (Succ Zero))
                 arg = EVar (Succ Zero)
                 inside = EApp (ETApp (EVar fi) innerP) (EVar Zero)
                 body = ELet p TMatchability arg inside
                 innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere))) (TyVar EHere)
                 index = LetIndexFresh (TUApp (TUTApp TUVar (freshShiftedTy Zero p)) TUVar)
                 typing = TyLet (KVarT EHere) KMatchability (TyVar (EThere EHere)) innerTy (freshShiftedTy Zero TMatchability) index
-                tree =
-                    MultAppLet
-                        p
-                        grade
-                        TMatchability
-                        TMatchability
-                        (KVarT EHere)
-                        MOVar
-                        (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
-                        ( MultAppNode
-                            innerP
-                            grade
-                            (kindTyScopedU [] j innerP (KVarT (EThere EHere)))
-                            MOVar
-                            (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fi))) (TUOTApp (TUOVar (Is j) (Is fi) (EThere (EThere (EThere EHere))))))
-                            (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVar (Is j) (Is Zero) EHere))
-                        )
-                        (SUMult SMRefl)
-                        index
+                multKind = WfKTy KMultiplicity
+                flagKind = KTm TyMatch Refl
+                fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
+                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
                 targetBody = EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) (EVar Zero)
              in case Is (ETApp (ETLam ModeP k body) TMultOne) of
                     Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultOne), stepOfIn [] NoRoles g e) of
-                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped target STBeta)) ->
-                            case eqE target (ELet TMultOne TMatchability (EVar Zero) targetBody) of
-                                Just Refl -> case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne typing tree of
+                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))), Just (Stepped target STBeta)) ->
+                            case (eqE target (ELet TMultOne TMatchability (EVar Zero) targetBody), recoverMultAppTree [] h body wf typing checkedUse) of
+                                (Just Refl, Just (Refl, tree)) -> case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne typing tree of
                                     LiveNeedStep
                                         (TyLet KMultOne _ (TyVar EHere) (TyApp (TyTApp _ KMultOne) (TyVar EHere)) _ (LetIndexFresh _))
                                         (TUOLet _ MOOne (TUOVar _ _ EHere) (TUOApp _ MOOne (TUOTApp _) _) _ (LTVUnused _))
@@ -2813,7 +2796,7 @@ testNeedMultLetBeta =
                                                 Is (RLet (RVar Zero) (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar Zero))) -> True
                                                 _ -> False
                                     _ -> False
-                                Nothing -> False
+                                _ -> False
                         _ -> False
 
 -- | A One let cannot expose its cell in a retained type argument.
@@ -2840,20 +2823,15 @@ testNeedMultSubMultBeta =
                 sm = Kernel.SMOne (KTm TyMatch Refl) (KVarT EHere) KMatchability (LiftedResult KMatchability)
                 body = EApp (ESubMult f cast) x
                 typing = TyApp (TySubMult fTy sm) (TyVar (EThere EHere))
-                tree =
-                    MultAppNode
-                        p
-                        (MVar (Succ (Succ Zero)))
-                        (kindTyScopedU [] h p (KVarT EHere))
-                        MOVar
-                        (MultAppSubMult sm (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ (Succ Zero)))) (TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))))
-                        (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
+                flagKind = KTm TyMatch Refl
+                fnKind = KArr flagKind KMultOne KMatchability KMatchability
+                wf = ExtendCtx (TypeEntry (WfKTy KMultiplicity)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
                 reversed = ESubMult (ELam ModeP TMultMany TMatchability (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
              in case Is (ETApp (ETLam ModeP k body) TMultMany) of
                     Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultMany), stepOfIn [] NoRoles g e) of
-                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped target STBeta)) ->
-                            case eqE target (EApp (ESubMult (EVar (Succ Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) (EVar Zero)) of
-                                Just Refl -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany typing tree of
+                        (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))), Just (Stepped target STBeta)) ->
+                            case (eqE target (EApp (ESubMult (EVar (Succ Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) (EVar Zero)), recoverMultAppTree [] h body wf typing checkedUse) of
+                                (Just Refl, Just (Refl, tree)) -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany typing tree of
                                     LiveNeedStep
                                         (TyApp (TySubMult (TyVar (EThere EHere)) (Kernel.SMOne _ KMultMany _ _)) (TyVar EHere))
                                         (TUOApp (Is MMany) MOMany (TUOSubMult (Kernel.SMOne _ KMultMany _ _) _) _)
@@ -2862,7 +2840,7 @@ testNeedMultSubMultBeta =
                                             case needStepTarget (eraseTerm e) edge of
                                                 Is (RApp (RVar (Succ Zero)) (RVar Zero)) -> isNothing (checkClosed [] reversed)
                                     _ -> False
-                                Nothing -> False
+                                _ -> False
                         _ -> False
 
 type RecoveryScheme = TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)
@@ -2937,18 +2915,18 @@ testNeedRecoverRelevantVar =
                     _ -> False
             _ -> False
 
--- | A well-formed checked let remains outside this recovery fragment.
+-- | A well-formed size-order lambda remains outside this recovery fragment.
 testNeedRecoverUnsupported :: Bool
 testNeedRecoverUnsupported =
-    case (Is [ETerm TMatchability], Is (ELet TMultOne TMatchability (EVar Zero) (EVar Zero))) of
-        (Is g, Is e) ->
-            case synth [] NoRoles g e of
-                Just (Synth _ typing) ->
-                    case checkTypedUsage [] g e typing of
+    case Is [ETerm TMatchability] of
+        Is g ->
+            let rel = TSizeLt SortSize TSize0 (TSizeUp TSize0)
+                typing = TySizeOrdLam ISOPLt (KSizeLt KSize0 (KSizeUp KSize0)) (Is TMatchability) KMatchability (TyVar (EThere EHere))
+             in case Is (ESizeOrdLam rel (EVar (Succ Zero))) of
+                    Is e -> case checkTypedUsage [] g e typing of
                         Just (CheckedTypedUsage [UMult MOne] use) ->
                             isNothing (recoverMultAppTree [] g e (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx) typing use)
                         _ -> False
-                Nothing -> False
 
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
@@ -4645,7 +4623,7 @@ linearTests =
     , ("linear preservation: directed submultiplicity exposes the new grade", testNeedMultSubMultBeta)
     , ("linear preservation: checked usage recovers a nested application tree", testNeedRecoverMultTree)
     , ("linear preservation: recovery keeps a runtime-relevant type entry", testNeedRecoverRelevantVar)
-    , ("linear preservation: checked let stays outside application recovery", testNeedRecoverUnsupported)
+    , ("linear preservation: checked size-order lambda stays outside application recovery", testNeedRecoverUnsupported)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)
