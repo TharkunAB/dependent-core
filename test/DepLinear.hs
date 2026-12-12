@@ -27,7 +27,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedMultAppBeta, recoverMultAppTree, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedMultAppBeta, recoverCheckedMultAppTree, recoverMultAppTree, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
@@ -2915,17 +2915,51 @@ testNeedRecoverRelevantVar =
                     _ -> False
             _ -> False
 
--- | A well-formed size-order lambda remains outside this recovery fragment.
-testNeedRecoverUnsupported :: Bool
-testNeedRecoverUnsupported =
-    case Is [ETerm TMatchability] of
+-- | A nested literal/add leaf preserves the two Many operand charges.
+testNeedRecoverPrimitive :: Bool
+testNeedRecoverPrimitive =
+    case Is [ETerm (TPrim PInt), ETerm (TPrim PInt)] of
         Is g ->
-            let rel = TSizeLt SortSize TSize0 (TSizeUp TSize0)
-                typing = TySizeOrdLam ISOPLt (KSizeLt KSize0 (KSizeUp KSize0)) (Is TMatchability) KMatchability (TyVar (EThere EHere))
-             in case Is (ESizeOrdLam rel (EVar (Succ Zero))) of
+            let wf = ExtendCtx (TermEntry PrimitiveResult) (ExtendCtx (TermEntry PrimitiveResult) EmptyCtx)
+                typing = TyIntAdd TyLit (TyIntAdd (TyVar EHere) (TyVar (EThere EHere)))
+             in case Is (EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero)))) of
                     Is e -> case checkTypedUsage [] g e typing of
-                        Just (CheckedTypedUsage [UMult MOne] use) ->
-                            isNothing (recoverMultAppTree [] g e (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx) typing use)
+                        Just (CheckedTypedUsage [UMult MMany, UMult MMany] use) ->
+                            case recoverMultAppTree [] g e wf typing use of
+                                Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchAdd LitBranchValue (LitBranchAdd (LitBranchVar Zero) (LitBranchVar (Succ Zero))))) (TUOIntAdd (TUOLit _) (TUOIntAdd (TUOVar _ _ EHere) (TUOVar _ _ (EThere EHere))))) -> True
+                                _ -> False
+                        _ -> False
+
+-- | A checked size-order lambda opens with its original proof and result type.
+testNeedRecoverOrderLam :: Bool
+testNeedRecoverOrderLam =
+    case Is [ETerm (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) TMatchability)] of
+        Is g ->
+            let k = KTy TMultiplicity
+                h = EType k : g
+                rel = TSizeLt SortSize TSize0 (TSizeUp TSize0)
+                relKind = KSizeLt KSize0 (KSizeUp KSize0)
+                wf = ExtendCtx (TypeEntry (WfKTy KMultiplicity)) (ExtendCtx (TermEntry (LiftedResult (KSizeArr relKind KMatchability))) EmptyCtx)
+                typing = TySizeOrdLam ISOPLt relKind (Is TMatchability) KMatchability (TySizeOrdApp (TyVar (EThere (EThere EHere))) (SO_Var EHere))
+                body = ESizeOrdLam rel (ESizeOrdApp (EVar (Succ (Succ Zero))) (SOrdVar Zero))
+             in case Is (ETApp (ETLam ModeP k body) TMultOne) of
+                    Is e -> case (checkTypedUsage [] h body typing, stepOfIn [] NoRoles g e) of
+                        (Just (CheckedTypedUsage [UZero, UMult MOne] use), Just (Stepped target STBeta)) ->
+                            case ( recoverMultAppTree [] h body wf typing use
+                                 , recoverCheckedMultAppTree [] h body wf typing use
+                                 , eqE target (ESizeOrdLam rel (ESizeOrdApp (EVar (Succ Zero)) (SOrdVar Zero)))
+                                 , eqE target (ESizeOrdLam rel (ESizeOrdApp (EVar (Succ Zero)) (SOrdUpLt TSize0)))
+                                 ) of
+                                (Nothing, Just tree, Just Refl, Nothing) ->
+                                    case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne typing tree of
+                                        LiveNeedStep
+                                            (TySizeOrdLam ISOPLt _ _ _ (TySizeOrdApp (TyVar (EThere EHere)) (SO_Var EHere)))
+                                            (TUOSizeOrdLam (TUOSizeOrdApp (TUOVar _ _ (EThere EHere))) SUZero)
+                                            (SCCons (UMult MOne) (UMult MOne) _ SCNil)
+                                            edge@NUnbox -> case needStepTarget (eraseTerm e) edge of
+                                                Is (Runtime.RCoLam (Runtime.RCoApp (RVar (Succ Zero)))) -> True
+                                        _ -> False
+                                _ -> False
                         _ -> False
 
 -- | A nominal beta substitutes the exact composed proof through an outer call.
@@ -4623,7 +4657,8 @@ linearTests =
     , ("linear preservation: directed submultiplicity exposes the new grade", testNeedMultSubMultBeta)
     , ("linear preservation: checked usage recovers a nested application tree", testNeedRecoverMultTree)
     , ("linear preservation: recovery keeps a runtime-relevant type entry", testNeedRecoverRelevantVar)
-    , ("linear preservation: checked size-order lambda stays outside application recovery", testNeedRecoverUnsupported)
+    , ("linear preservation: recovery keeps the two Many integer operands", testNeedRecoverPrimitive)
+    , ("linear preservation: checked result aligns the size-order lambda", testNeedRecoverOrderLam)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)
     , ("linear preservation: representational beta substitutes its exact witness", testNeedErasedRepBeta)

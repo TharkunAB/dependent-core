@@ -35,6 +35,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedMultArrowBeta,
     MultAppTree (..),
     recoverMultAppTree,
+    recoverCheckedMultAppTree,
     preserveNeedMultTreeBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
@@ -175,7 +176,7 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
     zeroCtxLen,
  )
-import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, TermEntry, TypeEntry))
+import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, SizeOrdEntry, TermEntry, TypeEntry))
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnreflect)
@@ -1993,10 +1994,11 @@ data MultAppTree sig g e a d where
         MultAppTree sig g (ESubMult body co) b d
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
-This fragment covers term variables, ordinary and retained functions,
+This fragment covers literal branches, ordinary and retained functions,
 erased type and coercion binders, all four erased application forms,
-ordinary let and directed submultiplicity. A size-order lambda needs
-its unshifted result type. Return nothing outside the supported rules.
+ordinary let and directed submultiplicity. Use the checked variant when
+a size-order lambda has a known result type. Return nothing outside the
+supported rules.
 -}
 recoverMultAppTree ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -2013,6 +2015,13 @@ recoverMultAppTree sig g e wf typing use = case e of
         (TyVarTR expected, TUOVarTR _ _ actual) -> case lookupEntryUnique expected actual of
             Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
         _ -> Nothing
+    ELit _ -> case (typing, use) of
+        (TyLit, TUOLit _) -> Just (Refl, MultAppLeaf (ErasedBetaBase LitBranchValue) use)
+    EIntAdd _ f x -> case (typing, use) of
+        (TyIntAdd _ _, TUOIntAdd _ _) ->
+            case (literalBranchForm f, literalBranchForm x) of
+                (Just lf, Just lx) -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchAdd lf lx)) use)
+                _ -> Nothing
     ETApp f _ -> case (typing, use) of
         (TyTApp fnTy _, TUOTApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
             Just (Refl, fn) -> case typeOfD sig g f fnTy of
@@ -2092,6 +2101,35 @@ recoverMultAppTree sig g e wf typing use = case e of
                     Just (_, tree) -> Just (Refl, MultAppSubMult usageCo tree)
                     Nothing -> Nothing
     _ -> Nothing
+
+-- | Recognize the binder-free leaves used by the erased substitution proof.
+literalBranchForm :: foreach (e :: Expr) -> Maybe (LitBranchForm e)
+literalBranchForm (EVar x) = Just (LitBranchVar x)
+literalBranchForm (ELit _) = Just LitBranchValue
+literalBranchForm (EIntAdd _ f x) = case (literalBranchForm f, literalBranchForm x) of
+    (Just lf, Just lx) -> Just (LitBranchAdd lf lx)
+    _ -> Nothing
+literalBranchForm _ = Nothing
+
+{- | Recover a tree when typing and usage already have the same result type.
+A size-order lambda needs this equality because its usage premise contains
+only the shifted result type. Use the source typing result for the witness.
+-}
+recoverCheckedMultAppTree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g e a ->
+    TypedUsageOk sig g e a d ->
+    Maybe (MultAppTree sig g e a d)
+recoverCheckedMultAppTree sig g e wf typing use = case e of
+    ESizeOrdLam p body -> case (typing, use) of
+        (TySizeOrdLam predForm kp (Is r) _ bodyTy, TUOSizeOrdLam bodyUse headBound) ->
+            case recoverCheckedMultAppTree sig (ESizeOrd p : g) body (ExtendCtx (SizeOrdEntry predForm kp) wf) bodyTy bodyUse of
+                Just tree -> Just (MultAppOrderLam r tree headBound)
+                Nothing -> Nothing
+    _ -> case recoverMultAppTree sig g e wf typing use of
+        Just (Refl, tree) -> Just tree
+        Nothing -> Nothing
 
 -- | The opened usage stays within the substituted source usage at the actual cut.
 type InstantiatedAppUse :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Expr -> Ty -> UsageCtx -> Type
