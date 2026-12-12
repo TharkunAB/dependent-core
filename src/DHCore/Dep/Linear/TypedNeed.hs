@@ -37,6 +37,8 @@ module DHCore.Dep.Linear.TypedNeed (
     recoverMultAppTree,
     recoverCheckedMultAppTree,
     preserveCheckedNeedMultBeta,
+    CheckedMultBeta (..),
+    checkNeedMultBeta,
     preserveNeedMultTreeBeta,
     preserveNeedCoAppBeta,
     preserveNeedCoAppRBeta,
@@ -138,7 +140,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
@@ -2391,6 +2393,40 @@ preserveCheckedNeedMultBeta sig g t body wf (TyTApp (TyTLam wk _ bodyTy) kind) (
                 _ -> Nothing
         SUBot -> case typedUsageBF bodyUse of
             BFCCons _ impossible _ -> case impossible of {}
+
+-- | The original checked redex and its step at the same source budget.
+type CheckedMultBeta :: Sig -> List Entry -> TermMode -> Ty -> Expr -> Ty -> Type
+data CheckedMultBeta sig g mode t body a where
+    CheckedMultBeta ::
+        forall {sig} {g} {mode} {t} {body} {a}.
+        foreach (d :: UsageCtx) (m :: Mult) ->
+        MultOfTy (lenCtx g) t m ->
+        TypedUsageOk sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) a d ->
+        LiveNeedStep sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) (substE Zero (typeRepl t) body) a (instantiateUsage (lenCtx g) m d) ->
+        CheckedMultBeta sig g mode t body a
+
+{- | Check the function of a typed multiplicity redex and open its recovered body.
+Checking the lambda preserves its universal result type. Its body types
+therefore agree before instantiation, including for a size-order lambda.
+-}
+checkNeedMultBeta ::
+    foreach (sig :: Sig) (g :: List Entry) (mode :: TermMode) (t :: Ty) (body :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) a ->
+    Maybe (CheckedMultBeta sig g mode t body a)
+checkNeedMultBeta sig g mode t body wf (TyTApp fnTy@(TyTLam wk _ bodyTy) kind) =
+    case checkTypedUsage sig g (ETLam mode (KTy TMultiplicity) body) fnTy of
+        Just (CheckedTypedUsage d fnUse@(TUOTLam bodyUse headBound)) -> case headBound of
+            SUZero ->
+                case ( parseMultAt (lenCtx g) t
+                     , recoverCheckedMultAppTree sig (EType (KTy TMultiplicity) : g) body (ExtendCtx (TypeEntry wk) wf) bodyTy bodyUse
+                     ) of
+                    (Just (ParsedMult m mult), Just tree) ->
+                        Just (CheckedMultBeta d m mult (TUOTApp fnUse) (preserveNeedMultTreeBeta sig g t m body kind mult bodyTy tree))
+                    _ -> Nothing
+            SUBot -> case typedUsageBF bodyUse of
+                BFCCons _ impossible _ -> case impossible of {}
+        Nothing -> Nothing
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
