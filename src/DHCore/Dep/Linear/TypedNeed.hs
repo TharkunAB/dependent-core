@@ -34,6 +34,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedMultAppBeta,
     preserveNeedMultArrowBeta,
     MultAppTree (..),
+    MultOrdArms (..),
     recoverMultAppTree,
     recoverCheckedMultAppTree,
     preserveCheckedNeedMultBeta,
@@ -144,7 +145,7 @@ import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (CheckedTypedUsage), Mult
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
-    SameLen (SameLenCons),
+    SameLen (SameLenCons, SameLenNil),
     SubCtx (SCCons, SCNil),
     UsageCtx,
     addCtx (..),
@@ -182,19 +183,19 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, SizeOrdEntry, TermEntry, TypeEntry))
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
-import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
-import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnreflect)
+import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTy, substGAltTyEnv, typedCanon)
+import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substTyArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction, substRetFun)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
-import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substReflect, substSlotMultsOk)
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substApplyTyArgs, substCohRepl, substFieldMultsOk, substReflect, substRevTys, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
 import qualified DHCore.Dep.Subst as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substTy (..), substTys (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
@@ -1995,6 +1996,15 @@ data MultAppTree sig g e a d where
         MultAppTree sig g scrut (TPrim p) ds ->
         MultLitArms sig g p grade ks arms def r da ->
         MultAppTree sig g (ECaseLit scrut r ks arms def) r (addCtx (scaleCtx grade ds) da)
+    MultAppOrdCase ::
+        forall {sig} {g} {r} {scrut} {alts} {ks} {ds} {da}.
+        foreach (q :: Ty) (grade :: Mult) (d :: Nat) (cs :: List Con) (ts :: List Ty) ->
+        HasKind sig g q (KTy TMultiplicity) ->
+        MultOfTy (lenCtx g) q grade ->
+        LookupAlg sig d ks cs ->
+        MultAppTree sig g scrut (tConApp d ts) ds ->
+        MultOrdArms sig g q alts cs ts r da ->
+        MultAppTree sig g (ECase q scrut r alts) r (addCtx (scaleCtx grade ds) da)
     MultAppLet ::
         forall {sig} {g} {rhs} {body} {dr} {db} {u}.
         foreach (p :: Ty) (grade :: Mult) (dom :: Ty) (r :: Ty) ->
@@ -2022,6 +2032,23 @@ data MultLitArms sig g p q ks arms def r d where
         SubUsage u (UMult q) ->
         MultLitArms sig g p q ks arms def r dr ->
         MultLitArms sig g p q (l : ks) (arm : arms) def r (supCtx da dr)
+
+-- | Ordinary alternatives at one shared list of constructor parameters.
+type MultOrdArms :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> UsageCtx -> Type
+data MultOrdArms sig g q alts cs ts r d where
+    MultOrdEmpty ::
+        BotFreeCtx d ->
+        SameLen g d ->
+        MultOrdArms sig g q [] [] ts r d
+    MultOrdOne ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        MultAppTree sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) da ->
+        MultOrdArms sig g q [alt] [MkCon slots] ts r da
+    MultOrdCons ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        MultAppTree sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) da ->
+        MultOrdArms sig g q (a2 : alts) (c2 : cs) ts r dr ->
+        MultOrdArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts r (supCtx da dr)
 
 {- | Recover a scoped application tree from the kernel and usage derivations.
 This fragment covers literal branches, ordinary and retained functions,
@@ -2357,6 +2384,19 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                             (TUOCaseLit (Is grade) oldS oldArms)
                             (TUOCaseLit (Is (substMult level m grade)) newS newArms)
                             (instantiateCaseBudget c level m grade (typedUsageLen oldS) (typedLitAltsUsageLen oldArms) (typedUsageBF oldS) (typedUsageBF newS) boundS boundArms)
+    MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree -> case e of
+        ECase _ scrut r arms -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
+            Refl ->
+                case ( openMultAppTree sig c g g' k0 e0 m scrut sub mult scrutTree
+                     , openMultOrdArms sig c g g' k0 e0 m q cs ts r arms sub mult armsTree
+                     ) of
+                    (InstantiatedAppUse oldS newS boundS, InstantiatedOrdArms oldArms newArms boundArms) ->
+                        let level = subLevel (lenCtx g) c
+                            newGrade = instantiateGradeAt sig c g g' m q sub mult kp parsed
+                         in InstantiatedAppUse
+                                (TUOCase (Is grade) parsed decl oldS oldArms)
+                                (TUOCase (Is (substMult level m grade)) newGrade decl newS newArms)
+                                (instantiateCaseBudget c level m grade (typedUsageLen oldS) (typedAltsUsageLen oldArms) (typedUsageBF oldS) (typedUsageBF newS) boundS boundArms)
     MultAppLet p grade dom r kp mp rhsTree bodyTree headBound index -> case e of
         ELet _ _ rhs body ->
             case (shiftCohEvidence Zero k0 e0, substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r) of
@@ -2525,6 +2565,98 @@ openMultLitArms sig c g g' k0 e0 m p r arms def sub mult tree =
                                             (TLUCons old headBound oldRest)
                                             (TLUCons new head' newRest)
                                             (instantiateJoinBound c level m armsLen armBound restBound)
+
+-- | Preserve the length relation after removing the substituted entry.
+removeOrdUsageLen ::
+    foreach (g' :: List Entry) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SameLen g d ->
+    SameLen g' (removeAt c d)
+removeOrdUsageLen _ (SZ _ _) (SameLenCons _ _ rest) = rest
+removeOrdUsageLen g' (SS _ _ sub) (SameLenCons _ u rest) = case g' of
+    entry : more -> SameLenCons entry u (removeOrdUsageLen more sub rest)
+
+-- | Preserve the length and bottom-free premises of an empty case bound.
+instantiateEmptyOrdUsage ::
+    foreach (level :: Nat) (m :: Mult) ->
+    BotFreeCtx d ->
+    SameLen g d ->
+    Tuple2 (BotFreeCtx (instantiateUsage level m d)) (SameLen g (instantiateUsage level m d))
+instantiateEmptyOrdUsage _ _ BFCNil SameLenNil = (BFCNil, SameLenNil)
+instantiateEmptyOrdUsage level m (BFCCons _ BFZero rest) (SameLenCons entry _ len) =
+    case instantiateEmptyOrdUsage level m rest len of
+        (new, newLen) -> (BFCCons UZero BFZero new, SameLenCons entry UZero newLen)
+instantiateEmptyOrdUsage level m (BFCCons _ (BFMult q) rest) (SameLenCons entry _ len) =
+    case instantiateEmptyOrdUsage level m rest len of
+        (new, newLen) ->
+            let charge = substMult level m q
+             in (BFCCons (UMult charge) (BFMult charge) new, SameLenCons entry (UMult charge) newLen)
+
+-- | A single opened arm and its transported slot multiplicities.
+type InstantiatedOrdArm :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Ty -> List Slot -> List Ty -> List Ty -> Ty -> Expr -> UsageCtx -> Type
+data InstantiatedOrdArm sig c g g' k0 e0 m q slots pis ts r arm da where
+    InstantiatedOrdArm ::
+        TypedUsageOk sig g arm (galtTy slots pis (tyArgs (revTys ts)) r) da ->
+        SlotMultsOk (substTy c (cohEvidence k0 e0) q) slots (tyArgs (revTys (substTys c (cohEvidence k0 e0) ts))) (substSlotPis c (cohEvidence k0 e0) slots pis) ->
+        TypedUsageOk sig g' (substE c (cohEvidence k0 e0) arm) (galtTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (tyArgs (revTys (substTys c (cohEvidence k0 e0) ts))) (substTy c (cohEvidence k0 e0) r)) da' ->
+        SubCtx da' (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c da)) ->
+        InstantiatedOrdArm sig c g g' k0 e0 m q slots pis ts r arm da
+
+-- | Transport an arm's whole function type without traversing its field binders again.
+openMultOrdArm ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (q :: Ty) (slots :: List Slot) (ts :: List Ty) (r :: Ty) (arm :: Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+    MultAppTree sig g arm (galtTy slots pis (tyArgs (revTys ts)) r) da ->
+    InstantiatedOrdArm sig c g g' k0 e0 m q slots pis ts r arm da
+openMultOrdArm sig c g g' k0 e0 m q slots ts r arm sub mult grades tree =
+    let canon = multSubstCanon sub
+     in case slotMultsPis q slots (tyArgs (revTys ts)) grades of
+            Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
+                Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                    Refl -> case substGAltTy c k0 e0 canon slots pis (revTys ts) r of
+                        Refl -> case openMultAppTree sig c g g' k0 e0 m arm sub mult tree of
+                            InstantiatedAppUse old new bound ->
+                                InstantiatedOrdArm old (substSlotMultsOk c k0 e0 canon q slots (tyArgs (revTys ts)) grades) new bound
+
+-- | Open the ordinary alternatives at their shared constructor arguments.
+type InstantiatedOrdArms :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> Ty -> List Expr -> List Con -> List Ty -> Ty -> UsageCtx -> Type
+data InstantiatedOrdArms sig c g g' k0 e0 m q alts cs ts r da where
+    InstantiatedOrdArms ::
+        TypedAltsUsageOk sig g q alts cs ts r da ->
+        TypedAltsUsageOk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) da' ->
+        SubCtx da' (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c da)) ->
+        InstantiatedOrdArms sig c g g' k0 e0 m q alts cs ts r da
+
+-- | Join opened alternatives without changing the original arm order.
+openMultOrdArms ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (q :: Ty) (cs :: List Con) (ts :: List Ty) (r :: Ty) (arms :: List Expr) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    MultOrdArms sig g q arms cs ts r da ->
+    InstantiatedOrdArms sig c g g' k0 e0 m q arms cs ts r da
+openMultOrdArms sig c g g' k0 e0 m q cs ts r arms sub mult tree = case tree of
+    MultOrdEmpty bf len ->
+        case instantiateEmptyOrdUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeOrdUsageLen g' sub len) of
+            (newBF, newLen) -> case sameLenR newLen of
+                Is d -> InstantiatedOrdArms (TAUEmpty bf len) (TAUEmpty newBF newLen) (subCtxRefl d)
+    MultOrdOne grades armTree -> case cs of
+        [MkCon slots] -> case arms of
+            [arm] -> case openMultOrdArm sig c g g' k0 e0 m q slots ts r arm sub mult grades armTree of
+                InstantiatedOrdArm old newGrades new bound -> InstantiatedOrdArms (TAUOne grades old) (TAUOne newGrades new) bound
+    MultOrdCons grades armTree restTree -> case cs of
+        MkCon slots : more -> case arms of
+            arm : rest ->
+                case ( openMultOrdArm sig c g g' k0 e0 m q slots ts r arm sub mult grades armTree
+                     , openMultOrdArms sig c g g' k0 e0 m q more ts r rest sub mult restTree
+                     ) of
+                    (InstantiatedOrdArm old newGrades new armBound, InstantiatedOrdArms oldRest newRest restBound) ->
+                        let armsLen = sameLenTrans (sameLenSym (typedUsageLen old)) (typedAltsUsageLen oldRest)
+                         in InstantiatedOrdArms
+                                (TAUCons grades old oldRest)
+                                (TAUCons newGrades new newRest)
+                                (instantiateJoinBound c (subLevel (lenCtx g) c) m armsLen armBound restBound)
 
 -- | Carry the same context substitution under the next binder.
 openMultAppTreeUnder ::
