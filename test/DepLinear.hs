@@ -27,7 +27,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), MultOrdArms (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveCheckedNeedMultBeta, recoverCheckedMultAppTree, recoverMultAppTree, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveCheckedNeedMultBeta, recoverCheckedMultAppTree, recoverMultAppTree, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
@@ -3065,8 +3065,6 @@ testNeedMultOrdBeta =
                 Is g ->
                     let k = KTy TMultiplicity
                         p = TVar Zero
-                        h = EType k : g
-                        j = ETerm TMatchability : h
                         decl :: LookupAlg [MkDecl [KTy TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]
                         decl = LookupAlg LHere AlgInd
                         grades :: SlotMultsOk TMultOne [SField (TVar Zero) TMatchability] [ArgTy (TVar Zero)] [TVar Zero]
@@ -3082,46 +3080,61 @@ testNeedMultOrdBeta =
                         scrutTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)
                         typing = TyCase KMultOne scrutTy decl (KArgsCons (KVarT EHere) KArgsNil) (LiftedResult KMatchability) (AltsCons SlotMultsNil (TyVar (EThere EHere)) (AltsCons grades armTy AltsNil))
                         sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultOne
-                        scrutTree = MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fIndex))) (TUOTApp (TUOVar (Is h) (Is fIndex) (EThere (EThere (EThere EHere)))))
-                        leaf = MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere))
-                        useP = MVar fIndex
-                        armTree =
-                            MultAppLam
-                                p
-                                useP
-                                TMatchability
-                                TMatchability
-                                (KVarT EHere)
-                                MOVar
-                                ( MultAppNode
-                                    fieldP
-                                    useP
-                                    (kindTyScopedU sig j fieldP (KVarT (EThere EHere)))
-                                    MOVar
-                                    (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar fIndex))) (TUOTApp (TUOVar (Is j) (Is fIndex) (EThere (EThere (EThere EHere))))))
-                                    (MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVar (Is j) (Is Zero) EHere))
-                                )
-                                (SUMult SMRefl)
-                        tree = MultAppOrdCase TMultOne MOne Zero [MkCon [], MkCon [SField (TVar Zero) TMatchability]] [TVar Zero] KMultOne MOOne decl scrutTree (MultOrdCons SlotMultsNil leaf (MultOrdOne grades armTree))
+                        multKind = WfKTy KMultiplicity
+                        flagKind = KTm TyMatch Refl
+                        fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
+                        scrutKind = KAll flagKind multKind (KApp (KCon LHere) (KVarT EHere) TRKType)
+                        wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) (ExtendCtx (TermEntry (LiftedResult scrutKind)) EmptyCtx))
                         newArm = ELam ModeP TMultOne TMatchability (EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) (EVar Zero))
                         newScrut = ETApp (EVar (Succ (Succ Zero))) TMultOne
                      in case Is (ETApp (ETLam ModeP k body) TMultOne) of
-                            Is source -> case (checkTypedUsage sig g source sourceTy, stepOfIn sig NoRoles g source) of
-                                (Just (CheckedTypedUsage [UMult MMany, UMult MMany, UMult MOne] (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ _) SUZero))), Just (Stepped target STBeta)) ->
-                                    case ( eqE target (ECase TMultOne newScrut TMatchability [EVar Zero, newArm])
-                                         , eqE target (ECase TMultOne (ETApp (EVar (Succ (Succ Zero))) TMultMany) TMatchability [EVar Zero, newArm])
-                                         ) of
-                                        (Just Refl, Nothing) -> case preserveNeedMultTreeBeta sig g TMultOne MOne body KMultOne MOOne typing tree of
-                                            LiveNeedStep
-                                                (TyCase KMultOne (TyTApp _ KMultOne) _ (KArgsCons KMultOne KArgsNil) _ (AltsCons SlotMultsNil _ (AltsCons (SlotMultsField MPOneL SlotMultsNil) (TyLam KMultOne _ _ _) AltsNil)))
-                                                (TUOCase (Is MOne) MOOne _ _ (TAUCons SlotMultsNil _ (TAUOne (SlotMultsField MPOneL SlotMultsNil) (TUOLam _ MOOne _ _))))
-                                                (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))
-                                                edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
-                                                    Is (RCase (RUnbox (RVar (Succ (Succ Zero)))) [RVar Zero, RLam (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar Zero))]) -> True
-                                                    _ -> False
+                            Is source -> case (checkTypedUsage sig g source sourceTy, checkNeedMultBeta sig g ModeP TMultOne body wf sourceTy, stepOfIn sig NoRoles g source) of
+                                ( Just (CheckedTypedUsage [UMult MMany, UMult MMany, UMult MOne] (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ _) SUZero)))
+                                    , Just (CheckedMultBeta [UMult MMany, UMult MMany, UMult MOne] MOne MOOne (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ _) SUZero)) live)
+                                    , Just (Stepped target STBeta)
+                                    ) ->
+                                        case ( eqE target (ECase TMultOne newScrut TMatchability [EVar Zero, newArm])
+                                             , eqE target (ECase TMultOne (ETApp (EVar (Succ (Succ Zero))) TMultMany) TMatchability [EVar Zero, newArm])
+                                             ) of
+                                            (Just Refl, Nothing) -> case live of
+                                                LiveNeedStep
+                                                    (TyCase KMultOne (TyTApp _ KMultOne) _ (KArgsCons KMultOne KArgsNil) _ (AltsCons SlotMultsNil _ (AltsCons (SlotMultsField MPOneL SlotMultsNil) (TyLam KMultOne _ _ _) AltsNil)))
+                                                    (TUOCase (Is MOne) MOOne _ _ (TAUCons SlotMultsNil _ (TAUOne (SlotMultsField MPOneL SlotMultsNil) (TUOLam _ MOOne _ _))))
+                                                    (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))
+                                                    edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
+                                                        Is (RCase (RUnbox (RVar (Succ (Succ Zero)))) [RVar Zero, RLam (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar Zero))]) -> True
+                                                        _ -> False
+                                                _ -> False
                                             _ -> False
-                                        _ -> False
                                 _ -> False
+
+-- | The all-absurd empty alternatives keep the checker's zero vector.
+testNeedMultEmptyCaseBeta :: Bool
+testNeedMultEmptyCaseBeta =
+    case (Is [MkDecl [] []], Is [ETerm (TCon Zero)]) of
+        (Is sig, Is g) ->
+            let wf = ExtendCtx (TermEntry (LiftedResult (KCon LHere))) EmptyCtx
+                decl :: LookupAlg [MkDecl [] []] Zero [] []
+                decl = LookupAlg LHere AlgInd
+                body = ECase TMultOne (EVar (Succ Zero)) TMatchability []
+                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyCase KMultOne (TyVar (EThere EHere)) decl KArgsNil (LiftedResult KMatchability) AltsNil)) KMultOne
+             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                    Is source ->
+                        case (checkTypedUsage sig g source typing, checkNeedMultBeta sig g ModeP TMultOne body wf typing, stepOfIn sig NoRoles g source) of
+                            ( Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ (TAUEmpty _ _)) SUZero)))
+                                , Just (CheckedMultBeta [UMult MOne] MOne MOOne (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ (TAUEmpty _ _)) SUZero)) live)
+                                , Just (Stepped target STBeta)
+                                ) -> case eqE target (ECase TMultOne (EVar Zero) TMatchability []) of
+                                    Just Refl -> case live of
+                                        LiveNeedStep
+                                            (TyCase KMultOne (TyVar EHere) _ KArgsNil _ AltsNil)
+                                            (TUOCase (Is MOne) MOOne _ (TUOVar _ _ EHere) (TAUEmpty (BFCCons UZero BFZero BFCNil) _))
+                                            (SCCons (UMult MOne) (UMult MOne) _ SCNil)
+                                            edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
+                                                Is (RCase (RVar Zero) []) -> True
+                                        _ -> False
+                                    Nothing -> False
+                            _ -> False
 
 -- | An instantiated arrow can agree while the original arrow types differ.
 testNeedMultInstCollision :: Bool
@@ -4832,6 +4845,7 @@ linearTests =
     , ("linear preservation: opened branches fit the substituted join", testNeedMultMatchBeta)
     , ("linear preservation: opened literal cases retain key and observed binder", testNeedMultLitBeta)
     , ("linear preservation: ordinary case opens the shared datatype grade", testNeedMultOrdBeta)
+    , ("linear preservation: empty alternatives keep the checked zero bound", testNeedMultEmptyCaseBeta)
     , ("linear preservation: instantiated type agreement can hide distinct body types", testNeedMultInstCollision)
     , ("linear preservation: type beta substitutes into the outer application", testNeedErasedTypeBeta)
     , ("linear preservation: nominal beta substitutes its exact witness", testNeedErasedNominalBeta)

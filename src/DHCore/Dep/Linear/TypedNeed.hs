@@ -102,7 +102,7 @@ import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, 
 import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen, tyTypeScopedU)
 import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
-import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, slotMultsPis, typeOfD)
+import DHCore.Dep.Context (Insert (InsS, InsZ), conPartsKArgs, entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, slotMultsPis, typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
@@ -119,6 +119,7 @@ import DHCore.Dep.Linear.Mult (
     SubUsage (SUBot, SUMult, SUZero),
     Usage (UBot, UMult, UZero),
     botFreeScale,
+    checkSubUsage,
     mMul (..),
     subMultMulL,
     subMultMulLub,
@@ -141,7 +142,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxRemoveAt, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (CheckedOrdinaryCaseUsage (CheckedOrdinaryCaseUsage), CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkOrdinaryCaseUsage, checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
@@ -189,7 +190,7 @@ import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction, substRetFun)
-import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
+import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg (LookupAlg), MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substApplyTyArgs, substCohRepl, substFieldMultsOk, substReflect, substRevTys, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
@@ -2756,19 +2757,73 @@ checkNeedMultBeta ::
     WfCtx sig g ->
     HasType sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) a ->
     Maybe (CheckedMultBeta sig g mode t body a)
-checkNeedMultBeta sig g mode t body wf (TyTApp fnTy@(TyTLam wk _ bodyTy) kind) =
-    case checkTypedUsage sig g (ETLam mode (KTy TMultiplicity) body) fnTy of
-        Just (CheckedTypedUsage d fnUse@(TUOTLam bodyUse headBound)) -> case headBound of
-            SUZero ->
-                case ( parseMultAt (lenCtx g) t
-                     , recoverCheckedMultAppTree sig (EType (KTy TMultiplicity) : g) body (ExtendCtx (TypeEntry wk) wf) bodyTy bodyUse
-                     ) of
-                    (Just (ParsedMult m mult), Just tree) ->
-                        Just (CheckedMultBeta d m mult (TUOTApp fnUse) (preserveNeedMultTreeBeta sig g t m body kind mult bodyTy tree))
-                    _ -> Nothing
-            SUBot -> case typedUsageBF bodyUse of
-                BFCCons _ impossible _ -> case impossible of {}
+checkNeedMultBeta sig g mode t body wf (TyTApp fnTy@(TyTLam _ _ bodyTy) kind) =
+    case checkMultBetaBody sig g mode body wf fnTy of
+        Just (Pair d (bodyUse, tree)) -> case parseMultAt (lenCtx g) t of
+            Just (ParsedMult m mult) ->
+                Just (CheckedMultBeta d m mult (TUOTApp (TUOTLam bodyUse SUZero)) (preserveNeedMultTreeBeta sig g t m body kind mult bodyTy tree))
+            Nothing -> Nothing
         Nothing -> Nothing
+
+-- | Check the body once, keeping the shared constructor arguments for an ordinary case.
+checkMultBetaBody ::
+    foreach (sig :: Sig) (g :: List Entry) (mode :: TermMode) (body :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g (ETLam mode (KTy TMultiplicity) body) (TAll mode (TTm (EMatch Unmatchable)) (KTy TMultiplicity) a) ->
+    Maybe
+        ( some ( d ::
+                    UsageCtx
+               ) |
+            Tuple2
+                (TypedUsageOk sig (EType (KTy TMultiplicity) : g) body a (UZero : d))
+                (MultAppTree sig (EType (KTy TMultiplicity) : g) body a (UZero : d))
+        )
+checkMultBetaBody sig g mode body wf fnTy@(TyTLam wk _ bodyTy) =
+    let h = EType (KTy TMultiplicity) : g
+        innerWf = ExtendCtx (TypeEntry wk) wf
+     in case body of
+            ECase q scrut _ arms -> case bodyTy of
+                TyCase kp scrutTy decl@(LookupAlg ld _) args _ armsTy -> case conPartsKArgs ld (typeOfD sig h scrut scrutTy) args of
+                    Is2 d ts -> case algConsVal sig decl of
+                        Is cs -> case checkOrdinaryCaseUsage sig (EType (KTy TMultiplicity) : g) q scrut arms decl scrutTy armsTy of
+                            Just (CheckedOrdinaryCaseUsage grade _ _ parsed scrutUse armsUse) ->
+                                let use = TUOCase (Is grade) parsed decl scrutUse armsUse
+                                 in case typedUsageLen use of
+                                        SameLenCons _ headCharge rest -> case checkSubUsage headCharge UZero of
+                                            Just SUZero ->
+                                                case (sameLenR rest, recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse, recoverMultOrdArms sig h arms innerWf armsTy armsUse) of
+                                                    (Is tailUsage, Just scrutTree, Just armsTree) ->
+                                                        Just (Pair tailUsage (use, MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree))
+                                                    _ -> Nothing
+                                            Just SUBot -> case typedUsageBF use of
+                                                BFCCons _ impossible _ -> case impossible of {}
+                                            Nothing -> Nothing
+                            Nothing -> Nothing
+            _ -> case checkTypedUsage sig g (ETLam mode (KTy TMultiplicity) body) fnTy of
+                Just (CheckedTypedUsage d (TUOTLam bodyUse headBound)) -> case headBound of
+                    SUZero -> case recoverCheckedMultAppTree sig h body innerWf bodyTy bodyUse of
+                        Just tree -> Just (Pair d (bodyUse, tree))
+                        Nothing -> Nothing
+                    SUBot -> case typedUsageBF bodyUse of
+                        BFCCons _ impossible _ -> case impossible of {}
+                Nothing -> Nothing
+
+-- | Recover ordinary arms when typing and usage share their constructor arguments.
+recoverMultOrdArms ::
+    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
+    WfCtx sig g ->
+    AltsOk sig g q arms cs ts r ->
+    TypedAltsUsageOk sig g q arms cs ts r d ->
+    Maybe (MultOrdArms sig g q arms cs ts r d)
+recoverMultOrdArms _ _ [] _ AltsNil (TAUEmpty bf len) = Just (MultOrdEmpty bf len)
+recoverMultOrdArms sig g [arm] wf (AltsCons _ typing AltsNil) (TAUOne grades use) =
+    case recoverMultAppTree sig g arm wf typing use of
+        Just (_, tree) -> Just (MultOrdOne grades tree)
+        Nothing -> Nothing
+recoverMultOrdArms sig g (arm : more@(_ : _)) wf (AltsCons _ typing rest) (TAUCons grades use uses) =
+    case (recoverMultAppTree sig g arm wf typing use, recoverMultOrdArms sig g more wf rest uses) of
+        (Just (_, tree), Just arms) -> Just (MultOrdCons grades tree arms)
+        _ -> Nothing
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::

@@ -37,6 +37,8 @@ module DHCore.Dep.Linear.TypedUsage (
 
     -- * Sound-by-construction checker over HasType
     CheckedTypedUsage (..),
+    CheckedOrdinaryCaseUsage (..),
+    checkOrdinaryCaseUsage,
     checkTypedUsage,
     checkTypedUsageClosed,
 ) where
@@ -996,6 +998,34 @@ data CheckedTypedUsage (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) wher
         TypedUsageOk sig g e a delta ->
         CheckedTypedUsage sig g e a
 
+-- | The checked scrutinee and alternatives at the same constructor arguments.
+type CheckedOrdinaryCaseUsage :: Sig -> List Entry -> Ty -> Expr -> Nat -> List Ty -> List Expr -> List Con -> Ty -> Type
+data CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r where
+    CheckedOrdinaryCaseUsage ::
+        forall {sig} {g} {q} {scrut} {d} {ts} {alts} {cs} {r}.
+        foreach (grade :: Mult) (ds :: UsageCtx) (da :: UsageCtx) ->
+        MultOfTy (lenCtx g) q grade ->
+        TypedUsageOk sig g scrut (tConApp d ts) ds ->
+        TypedAltsUsageOk sig g q alts cs ts r da ->
+        CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r
+
+-- | Check a case's grade, scrutinee, and alternatives at the typed parameters.
+checkOrdinaryCaseUsage ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (scrut :: Expr) (alts :: List Expr) ->
+    LookupAlg sig d ks cs ->
+    HasType sig g scrut (tConApp d ts) ->
+    AltsOk sig g q alts cs ts r ->
+    Maybe (CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r)
+checkOrdinaryCaseUsage sig g q scrut alts _ scrutTy altsTy = case parseMultAt (lenCtx g) q of
+    Just (ParsedMult grade parsed) -> case checkTypedUsageRes sig g scrut scrutTy of
+        Just result -> case toConcreteUsage g scrut result of
+            ConcreteUsage _ ds scrutUse -> case checkTypedAlts sig g alts altsTy of
+                Just arms -> case toConcreteAlts g alts arms of
+                    CheckedTypedAlts da altsUse -> Just (CheckedOrdinaryCaseUsage grade ds da parsed scrutUse altsUse)
+                Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+
 -- | Check constructor arguments structurally along 'SlotsOk'.
 checkTypedSlots ::
     foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
@@ -1342,15 +1372,9 @@ checkTypedUsageRes sig g e d = case e of
                             Nothing -> Nothing
             Nothing -> Nothing
     ECase q scrut r alts -> case d of
-        TyCase _ dS ld _ _ altsOk -> case parseMultAt (lenCtx g) q of
-            Just (ParsedMult qm eq) -> case checkTypedUsageRes sig g scrut dS of
-                Just rs -> case toConcreteUsage g scrut rs of
-                    ConcreteUsage _ ds uS -> case checkTypedAlts sig g alts altsOk of
-                        Just rA -> case toConcreteAlts g alts rA of
-                            CheckedTypedAlts da uA ->
-                                Just (URConcrete (Is r) (addCtx (scaleCtx qm ds) da) (TUOCase (Is qm) eq ld uS uA))
-                        Nothing -> Nothing
-                Nothing -> Nothing
+        TyCase _ dS ld _ _ altsOk -> case checkOrdinaryCaseUsage sig g q scrut alts ld dS altsOk of
+            Just (CheckedOrdinaryCaseUsage qm ds da eq uS uA) ->
+                Just (URConcrete (Is r) (addCtx (scaleCtx qm ds) da) (TUOCase (Is qm) eq ld uS uA))
             Nothing -> Nothing
     ECaseR q _ scrut _ r alts -> case d of
         TyCaseR _ dS _ _ ld _ _ altsROk -> case parseMultAt (lenCtx g) q of
