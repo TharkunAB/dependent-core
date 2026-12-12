@@ -1383,14 +1383,16 @@ outside the supported subset. See the [coverage counts](README.md).
        without contributing a usage charge. Nominal and representational
        equality slots likewise apply their original evidence in order.
        A nominal slot also makes the evidence available to later slots.
+       A size-order slot applies the exact relation witness without a
+       usage charge or a change to the result type.
        A ready primitive slot already contains a literal. The arm
        receives its existing Many thunk without an extra usage charge.
        Before selection the strict slot must reach that literal.
        A retained constructor with lifted fields applies its selected
        arm in field order before applying the original coercion. Each
        application stays inside the same scaled field budget and arm
-       join. Matches with other slot kinds and full typed preservation
-       remain open in this layer.
+       join. The ordinary constructor selection proof covers each
+       slot kind. Full typed preservation remains open in this layer.
 
        The typed machine-integer addition rule charges each operand
        at Many, matching GHC's wired primitive type. A left step

@@ -49,6 +49,7 @@ import DHCore.Dep.Context (
     Is2 (..),
     PiParts (..),
     RCoArrParts (..),
+    SizeArrParts (..),
     allParts,
     arrParts,
     coArrParts,
@@ -58,6 +59,7 @@ import DHCore.Dep.Context (
     piParts,
     rcoArrParts,
     rcoEnds,
+    sizeArrParts,
     subMultEnds,
     typeOfD,
  )
@@ -374,6 +376,13 @@ data TypedUsageOk sig g e a delta where
     TUOCoAppR ::
         TypedUsageOk sig g f (TCoArrR t1 t2 b) delta ->
         TypedUsageOk sig g (ECoAppR f co) (instRCo b co) delta
+    TUOSizeOrdLam ::
+        TypedUsageOk sig (ESizeOrd p : g) b (shiftTy Zero r) (d0 : delta) ->
+        SubUsage d0 UZero ->
+        TypedUsageOk sig g (ESizeOrdLam p b) (TSizeArr p r) delta
+    TUOSizeOrdApp ::
+        TypedUsageOk sig g f (TSizeArr p r) delta ->
+        TypedUsageOk sig g (ESizeOrdApp f ev) r delta
     TUOCast ::
         CoHas sig g co t1 t2 ->
         TypedUsageOk sig g e t1 delta ->
@@ -598,6 +607,8 @@ typedUsageLen (TUOCoLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOCoLamR d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOCoApp d) = typedUsageLen d
 typedUsageLen (TUOCoAppR d) = typedUsageLen d
+typedUsageLen (TUOSizeOrdLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
+typedUsageLen (TUOSizeOrdApp d) = typedUsageLen d
 typedUsageLen (TUOCast _ d) = typedUsageLen d
 typedUsageLen (TUOCastR _ d) = typedUsageLen d
 typedUsageLen (TUOSubMult _ d) = typedUsageLen d
@@ -666,6 +677,8 @@ typedUsageBF (TUOCoLam d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOCoLamR d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOCoApp d) = typedUsageBF d
 typedUsageBF (TUOCoAppR d) = typedUsageBF d
+typedUsageBF (TUOSizeOrdLam d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
+typedUsageBF (TUOSizeOrdApp d) = typedUsageBF d
 typedUsageBF (TUOCast _ d) = typedUsageBF d
 typedUsageBF (TUOCastR _ d) = typedUsageBF d
 typedUsageBF (TUOSubMult _ d) = typedUsageBF d
@@ -766,6 +779,9 @@ data IsAbsurdBranch (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) where
     ABCoLamR ::
         IsAbsurdBranch sig (ECoerR t1 t2 : g) body b ->
         IsAbsurdBranch sig g (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
+    ABSizeOrdLam ::
+        IsAbsurdBranch sig (ESizeOrd p : g) body (shiftTy Zero r) ->
+        IsAbsurdBranch sig g (ESizeOrdLam p body) (TSizeArr p r)
     ABCast ::
         CoHas sig g co t1 t2 ->
         IsAbsurdBranch sig g e t1 ->
@@ -810,6 +826,10 @@ instantiateAbsurd g (ECoLam t1 t2 body) delta (ABCoLam ab) bf sl =
 instantiateAbsurd g (ECoLamR t1 t2 body) delta (ABCoLamR ab) bf sl =
     TUOCoLamR
         (instantiateAbsurd (ECoerR t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoerR t1 t2) UZero sl))
+        SUZero
+instantiateAbsurd g (ESizeOrdLam p body) delta (ABSizeOrdLam ab) bf sl =
+    TUOSizeOrdLam
+        (instantiateAbsurd (ESizeOrd p : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ESizeOrd p) UZero sl))
         SUZero
 instantiateAbsurd g (ECast e0 _) delta (ABCast c ab) bf sl =
     TUOCast c (instantiateAbsurd g e0 delta ab bf sl)
@@ -1468,9 +1488,21 @@ checkTypedUsageRes sig g e d = case e of
     ESizeMax _ _ -> Nothing
     ESizeFin _ -> Nothing
     ESizeInfty -> Nothing
-    ESizeOrdLam _ _ -> Nothing
+    ESizeOrdLam p body -> case d of
+        TySizeOrdLam _ _ (Is r) _ db -> case checkTypedUsageRes sig (ESizeOrd p : g) body db of
+            Just (URAbsurd _ ab) -> Just (URAbsurd (Is (TSizeArr p r)) (ABSizeOrdLam ab))
+            Just (URConcrete _ (d0 : db') uB) -> case checkSubUsage d0 UZero of
+                Just sub -> Just (URConcrete (Is (TSizeArr p r)) db' (TUOSizeOrdLam uB sub))
+                Nothing -> Nothing
+            Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
+            Nothing -> Nothing
+    ESizeOrdApp f _ -> case d of
+        TySizeOrdApp dF _ -> case checkTypedUsageRes sig g f dF of
+            Just rf -> case toConcreteUsage g f rf of
+                ConcreteUsage isF df uF -> case sizeArrParts isF of
+                    SizeArrParts _ r -> Just (URConcrete (Is r) df (TUOSizeOrdApp uF))
+            Nothing -> Nothing
     ESizeSubLam _ _ _ -> Nothing
-    ESizeOrdApp _ _ -> Nothing
     ESizeSubApp _ _ -> Nothing
     EDelay _ _ _ _ -> Nothing
     EForce _ _ _ -> Nothing

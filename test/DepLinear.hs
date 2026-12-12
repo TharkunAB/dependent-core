@@ -24,15 +24,15 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), OrdinaryCaseSlots (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastLazy), FieldsReady (..), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RARep, RANom), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches (..), LookupEntry (..), RCoHas (RCRefl, RCSym), RuntimeType (..), SizeOrdHas (SO_UpLt), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKType))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -2505,7 +2505,6 @@ testNeedCaseExistentialField =
                     KArgsNil
                     (LThere LHere)
                     (LThere LHere)
-                    (LCSEx (LCSField LCSNil))
                     (ReadyErased EraseTy (ReadyLazy LazyTm ReadyEnd))
                     conFields
                     conUses
@@ -2593,7 +2592,6 @@ testNeedCaseEqualityFields =
                     KArgsNil
                     (LThere LHere)
                     (LThere LHere)
-                    (LCSCo (LCSCoR (LCSField LCSNil)))
                     (ReadyErased EraseCo (ReadyErased EraseCo (ReadyLazy LazyTm ReadyEnd)))
                     conFields
                     conUses
@@ -2653,7 +2651,6 @@ testNeedCasePrimitiveField =
                     KArgsNil
                     (LThere LHere)
                     (LThere LHere)
-                    (LCSField (LCSPrim LCSNil))
                     (ReadyLazy LazyTm (ReadyPrim ReadyEnd))
                     conFields
                     conUses
@@ -2690,6 +2687,100 @@ testNeedCasePrimitiveDemand =
         ) of
         Just (Stepped _ (SCaseScrut (SConField (FieldPastLazy LazyTm (FieldHere (FieldReduces SIntAddValues)))))) -> True
         _ -> False
+
+-- | A strict-size slot supplies an erased premise before the lifted field.
+testNeedCaseSizeOrder :: Bool
+testNeedCaseSizeOrder =
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]] Zero [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]
+        grades = SlotMultsSizeOrd (SlotMultsField MPOneL SlotMultsNil)
+        conFields = SlotsSizeOrd (SO_UpLt KSize0) (SlotsField (TyVar EHere) SlotsNil)
+        ctxt = Is [ETerm TMatchability]
+        conUses = TSUSizeOrd (TSUField (Is MOne) MOOne (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt))
+        chosen =
+            TySizeOrdLam
+                ISOPLt
+                (KSizeLt KSize0 (KSizeUp KSize0))
+                (Is (TArr ModeP unmatchableTy TMultOne TMatchability TMatchability))
+                (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl))
+        bodyG = Is [ETerm TMatchability, ESizeOrd (TSizeLt SortSize TSize0 (TSizeUp TSize0)), ETerm TMatchability]
+        chosenUse = TUOSizeOrdLam (TUOLam (Is MOne) MOOne (TUOVar bodyG (Is Zero) EHere) (SUMult SMRefl)) SUZero
+        armTypes = AltsCons SlotMultsNil TyMatch (AltsCons grades chosen AltsNil)
+        armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne grades chosenUse)
+     in case checkTypedUsage
+            [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]]
+            [ETerm TMatchability]
+            ( ECase
+                TMultOne
+                (ECon Zero (Succ Zero) [] [TagCo, TagTm] [] [RASizeOrd (SOrdUpLt TSize0)] [EVar Zero])
+                TMatchability
+                [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
+            )
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            Just (CheckedTypedUsage [UMult MOne] (TUOCase (Is MOne) MOOne _ _ _)) ->
+                case preserveNeedCaseSlots
+                    [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]]
+                    MOne
+                    TMultOne
+                    []
+                    [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]
+                    []
+                    [RASizeOrd (SOrdUpLt TSize0)]
+                    [EVar Zero]
+                    TMatchability
+                    [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
+                    MOOne
+                    declaration
+                    KArgsNil
+                    (LThere LHere)
+                    (LThere LHere)
+                    (ReadyErased EraseCo (ReadyLazy LazyTm ReadyEnd))
+                    conFields
+                    conUses
+                    armTypes
+                    armUses of
+                    LiveNeedStep
+                        (TyApp (TySizeOrdApp _ (SO_UpLt KSize0)) (TyVar EHere))
+                        (TUOApp _ MOOne (TUOSizeOrdApp (TUOSizeOrdLam _ SUZero)) (TUOVar _ (Is Zero) EHere))
+                        (SCCons (UMult MOne) (UMult MOne) _ SCNil)
+                        (NCase (ReadyErased EraseCo (ReadyLazy LazyTm ReadyEnd)) (LThere LHere)) -> True
+                    _ -> False
+            _ -> False
+
+-- | The term checker and usage checker accept the same size-order case.
+testNeedCaseSizeOrderChecked :: Bool
+testNeedCaseSizeOrderChecked =
+    case checkClosed
+        [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]]
+        ( ELam
+            ModeP
+            TMultOne
+            TMatchability
+            ( ECase
+                TMultOne
+                (ECon Zero (Succ Zero) [] [TagCo, TagTm] [] [RASizeOrd (SOrdUpLt TSize0)] [EVar Zero])
+                TMatchability
+                [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
+            )
+        ) of
+        Just (Checked _ _ typing) ->
+            case checkTypedUsageClosed
+                [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]]
+                ( ELam
+                    ModeP
+                    TMultOne
+                    TMatchability
+                    ( ECase
+                        TMultOne
+                        (ECon Zero (Succ Zero) [] [TagCo, TagTm] [] [RASizeOrd (SOrdUpLt TSize0)] [EVar Zero])
+                        TMatchability
+                        [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
+                    )
+                )
+                typing of
+                Just (TUOLam _ MOOne (TUOCase (Is MOne) MOOne _ _ _) _) -> True
+                _ -> False
+        Nothing -> False
 
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
@@ -2915,6 +3006,8 @@ linearTests =
     , ("linear preservation: an ordinary arm applies its exact nominal and representational witnesses", testNeedCaseEqualityFields)
     , ("linear preservation: a ready primitive field has a zero-charge thunk", testNeedCasePrimitiveField)
     , ("linear preservation: an unready primitive field steps before arm selection", testNeedCasePrimitiveDemand)
+    , ("linear preservation: a size-order slot adds no runtime charge", testNeedCaseSizeOrder)
+    , ("linear preservation: the size-order case passes the term and usage checkers", testNeedCaseSizeOrderChecked)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
