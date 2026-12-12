@@ -143,7 +143,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxRemoveAt, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (CheckedOrdinaryCaseUsage (CheckedOrdinaryCaseUsage), CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkOrdinaryCaseUsage, checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (CheckedOrdinaryCaseUsage (CheckedOrdinaryCaseUsage), CheckedRetainedCaseUsage (CheckedRetainedCaseUsage), CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkOrdinaryCaseUsage, checkRetainedCaseUsage, checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
@@ -2871,25 +2871,28 @@ checkNeedMultBeta ::
     Maybe (CheckedMultBeta sig g mode t body a)
 checkNeedMultBeta sig g mode t body wf (TyTApp fnTy@(TyTLam _ _ bodyTy) kind) =
     case checkMultBetaBody sig g mode body wf fnTy of
-        Just (Pair d (bodyUse, tree)) -> case parseMultAt (lenCtx g) t of
+        Just (CheckedMultBody d bodyUse tree) -> case parseMultAt (lenCtx g) t of
             Just (ParsedMult m mult) ->
                 Just (CheckedMultBeta d m mult (TUOTApp (TUOTLam bodyUse SUZero)) (preserveNeedMultTreeBeta sig g t m body kind mult bodyTy tree))
             Nothing -> Nothing
         Nothing -> Nothing
 
--- | Check the body once, keeping the shared constructor arguments for an ordinary case.
+-- | A recovered beta body with zero charge at the erased binder.
+type CheckedMultBody :: Sig -> List Entry -> Expr -> Ty -> Type
+data CheckedMultBody sig g body a where
+    CheckedMultBody ::
+        forall {sig} {g} {body} {a}.
+        foreach (d :: UsageCtx) ->
+        TypedUsageOk sig (EType (KTy TMultiplicity) : g) body a (UZero : d) ->
+        MultAppTree sig (EType (KTy TMultiplicity) : g) body a (UZero : d) ->
+        CheckedMultBody sig g body a
+
+-- | Check the body once, keeping the shared constructor arguments for a case.
 checkMultBetaBody ::
     foreach (sig :: Sig) (g :: List Entry) (mode :: TermMode) (body :: Expr) ->
     WfCtx sig g ->
     HasType sig g (ETLam mode (KTy TMultiplicity) body) (TAll mode (TTm (EMatch Unmatchable)) (KTy TMultiplicity) a) ->
-    Maybe
-        ( some ( d ::
-                    UsageCtx
-               ) |
-            Tuple2
-                (TypedUsageOk sig (EType (KTy TMultiplicity) : g) body a (UZero : d))
-                (MultAppTree sig (EType (KTy TMultiplicity) : g) body a (UZero : d))
-        )
+    Maybe (CheckedMultBody sig g body a)
 checkMultBetaBody sig g mode body wf fnTy@(TyTLam wk _ bodyTy) =
     let h = EType (KTy TMultiplicity) : g
         innerWf = ExtendCtx (TypeEntry wk) wf
@@ -2899,26 +2902,47 @@ checkMultBetaBody sig g mode body wf fnTy@(TyTLam wk _ bodyTy) =
                     Is2 d ts -> case algConsVal sig decl of
                         Is cs -> case checkOrdinaryCaseUsage sig (EType (KTy TMultiplicity) : g) q scrut arms decl scrutTy armsTy of
                             Just (CheckedOrdinaryCaseUsage grade _ _ parsed scrutUse armsUse) ->
-                                let use = TUOCase (Is grade) parsed decl scrutUse armsUse
-                                 in case typedUsageLen use of
-                                        SameLenCons _ headCharge rest -> case checkSubUsage headCharge UZero of
-                                            Just SUZero ->
-                                                case (sameLenR rest, recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse, recoverMultOrdArms sig h arms innerWf armsTy armsUse) of
-                                                    (Is tailUsage, Just scrutTree, Just armsTree) ->
-                                                        Just (Pair tailUsage (use, MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree))
-                                                    _ -> Nothing
-                                            Just SUBot -> case typedUsageBF use of
-                                                BFCCons _ impossible _ -> case impossible of {}
-                                            Nothing -> Nothing
+                                checkMultBetaCase (TUOCase (Is grade) parsed decl scrutUse armsUse) $
+                                    case ( recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse
+                                         , recoverMultOrdArms sig h arms innerWf armsTy armsUse
+                                         ) of
+                                        (Just scrutTree, Just armsTree) -> Just (MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree)
+                                        _ -> Nothing
+                            Nothing -> Nothing
+            ECaseR q _ scrut _ _ arms -> case bodyTy of
+                TyCaseR kp scrutTy _ _ decl@(LookupAlg ld _) args _ armsTy -> case conPartsKArgs ld (typeOfD sig h scrut scrutTy) args of
+                    Is2 d ts -> case algConsVal sig decl of
+                        Is cs -> case checkRetainedCaseUsage sig (EType (KTy TMultiplicity) : g) q scrut arms decl scrutTy armsTy of
+                            Just (CheckedRetainedCaseUsage grade _ _ parsed scrutUse armsUse) ->
+                                checkMultBetaCase (TUOCaseR (Is grade) parsed decl scrutUse armsUse) $
+                                    case ( recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse
+                                         , recoverMultRetainedArms sig h arms innerWf armsTy armsUse
+                                         ) of
+                                        (Just scrutTree, Just armsTree) -> Just (MultAppRetainedCase q grade d cs ts kp parsed decl scrutTree armsTree)
+                                        _ -> Nothing
                             Nothing -> Nothing
             _ -> case checkTypedUsage sig g (ETLam mode (KTy TMultiplicity) body) fnTy of
                 Just (CheckedTypedUsage d (TUOTLam bodyUse headBound)) -> case headBound of
                     SUZero -> case recoverCheckedMultAppTree sig h body innerWf bodyTy bodyUse of
-                        Just tree -> Just (Pair d (bodyUse, tree))
+                        Just tree -> Just (CheckedMultBody d bodyUse tree)
                         Nothing -> Nothing
                     SUBot -> case typedUsageBF bodyUse of
                         BFCCons _ impossible _ -> case impossible of {}
                 Nothing -> Nothing
+
+-- | Enforce the erased lambda head bound before recovering the case tree.
+checkMultBetaCase ::
+    TypedUsageOk sig (EType (KTy TMultiplicity) : g) body a du ->
+    Maybe (MultAppTree sig (EType (KTy TMultiplicity) : g) body a du) ->
+    Maybe (CheckedMultBody sig g body a)
+checkMultBetaCase use recovered = case typedUsageLen use of
+    SameLenCons _ headCharge rest -> case checkSubUsage headCharge UZero of
+        Just SUZero -> case (sameLenR rest, recovered) of
+            (Is tailUsage, Just tree) -> Just (CheckedMultBody tailUsage use tree)
+            (_, Nothing) -> Nothing
+        Just SUBot -> case typedUsageBF use of
+            BFCCons _ impossible _ -> case impossible of {}
+        Nothing -> Nothing
 
 -- | Recover ordinary arms when typing and usage share their constructor arguments.
 recoverMultOrdArms ::
@@ -2936,6 +2960,25 @@ recoverMultOrdArms sig g (arm : more@(_ : _)) wf (AltsCons _ typing rest) (TAUCo
     case (recoverMultAppTree sig g arm wf typing use, recoverMultOrdArms sig g more wf rest uses) of
         (Just (_, tree), Just arms) -> Just (MultOrdCons grades tree arms)
         _ -> Nothing
+
+-- | Recover retained alternatives with the original index and constructor order.
+recoverMultRetainedArms ::
+    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
+    WfCtx sig g ->
+    AltsROk sig g q arms cs ts idx d j r ->
+    TypedAltsRUsageOk sig g q arms cs ts idx d j r da ->
+    Maybe (MultRetainedArms sig g q arms cs ts idx d j r da)
+recoverMultRetainedArms _ _ [] _ AltsRNil (TARUEmpty bf len) = Just (MultRetainedEmpty bf len)
+recoverMultRetainedArms sig g [arm] wf (AltsRCons typingFields _ typing AltsRNil) (TARUOne fields grades use) =
+    case (fieldsOfUnique typingFields fields, fieldsOfMultsUnique typingFields fields) of
+        (Refl, Refl) -> case recoverMultAppTree sig g arm wf typing use of
+            Just (_, tree) -> Just (MultRetainedOne fields grades tree)
+            Nothing -> Nothing
+recoverMultRetainedArms sig g (arm : more@(_ : _)) wf (AltsRCons typingFields _ typing rest) (TARUCons fields grades use uses) =
+    case (fieldsOfUnique typingFields fields, fieldsOfMultsUnique typingFields fields) of
+        (Refl, Refl) -> case (recoverMultAppTree sig g arm wf typing use, recoverMultRetainedArms sig g more wf rest uses) of
+            (Just (_, tree), Just arms) -> Just (MultRetainedCons fields grades tree arms)
+            _ -> Nothing
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::

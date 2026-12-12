@@ -39,6 +39,8 @@ module DHCore.Dep.Linear.TypedUsage (
     CheckedTypedUsage (..),
     CheckedOrdinaryCaseUsage (..),
     checkOrdinaryCaseUsage,
+    CheckedRetainedCaseUsage (..),
+    checkRetainedCaseUsage,
     checkTypedUsage,
     checkTypedUsageClosed,
 ) where
@@ -1026,6 +1028,34 @@ checkOrdinaryCaseUsage sig g q scrut alts _ scrutTy altsTy = case parseMultAt (l
         Nothing -> Nothing
     Nothing -> Nothing
 
+-- | The checked retained case shares its datatype arguments and nominal index.
+type CheckedRetainedCaseUsage :: Sig -> List Entry -> Ty -> Expr -> Nat -> List Ty -> List Expr -> List Con -> Ty -> Ty -> Type
+data CheckedRetainedCaseUsage sig g q scrut d ts alts cs idx r where
+    CheckedRetainedCaseUsage ::
+        forall {sig} {g} {q} {scrut} {d} {ts} {alts} {cs} {idx} {r}.
+        foreach (grade :: Mult) (ds :: UsageCtx) (da :: UsageCtx) ->
+        MultOfTy (lenCtx g) q grade ->
+        TypedUsageOk sig g scrut (tConApp d ts) ds ->
+        TypedAltsRUsageOk sig g q alts cs ts idx d Zero r da ->
+        CheckedRetainedCaseUsage sig g q scrut d ts alts cs idx r
+
+-- | Check a retained case's grade, scrutinee, and alternatives at the typed parameters.
+checkRetainedCaseUsage ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (scrut :: Expr) (alts :: List Expr) ->
+    LookupAlg sig d ks cs ->
+    HasType sig g scrut (tConApp d ts) ->
+    AltsROk sig g q alts cs ts idx d Zero r ->
+    Maybe (CheckedRetainedCaseUsage sig g q scrut d ts alts cs idx r)
+checkRetainedCaseUsage sig g q scrut alts _ scrutTy altsTy = case parseMultAt (lenCtx g) q of
+    Just (ParsedMult grade parsed) -> case checkTypedUsageRes sig g scrut scrutTy of
+        Just result -> case toConcreteUsage g scrut result of
+            ConcreteUsage _ ds scrutUse -> case checkTypedAltsR sig g alts altsTy of
+                Just arms -> case toConcreteAltsR g alts arms of
+                    CheckedTypedAltsR da altsUse -> Just (CheckedRetainedCaseUsage grade ds da parsed scrutUse altsUse)
+                Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+
 -- | Check constructor arguments structurally along 'SlotsOk'.
 checkTypedSlots ::
     foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
@@ -1377,15 +1407,9 @@ checkTypedUsageRes sig g e d = case e of
                 Just (URConcrete (Is r) (addCtx (scaleCtx qm ds) da) (TUOCase (Is qm) eq ld uS uA))
             Nothing -> Nothing
     ECaseR q _ scrut _ r alts -> case d of
-        TyCaseR _ dS _ _ ld _ _ altsROk -> case parseMultAt (lenCtx g) q of
-            Just (ParsedMult qm eq) -> case checkTypedUsageRes sig g scrut dS of
-                Just rs -> case toConcreteUsage g scrut rs of
-                    ConcreteUsage _ ds uS -> case checkTypedAltsR sig g alts altsROk of
-                        Just rA -> case toConcreteAltsR g alts rA of
-                            CheckedTypedAltsR da uA ->
-                                Just (URConcrete (Is r) (addCtx (scaleCtx qm ds) da) (TUOCaseR (Is qm) eq ld uS uA))
-                        Nothing -> Nothing
-                Nothing -> Nothing
+        TyCaseR _ dS _ _ ld _ _ altsROk -> case checkRetainedCaseUsage sig g q scrut alts ld dS altsROk of
+            Just (CheckedRetainedCaseUsage qm ds da eq uS uA) ->
+                Just (URConcrete (Is r) (addCtx (scaleCtx qm ds) da) (TUOCaseR (Is qm) eq ld uS uA))
             Nothing -> Nothing
     ELet mp a rhs body -> case d of
         TyLet _ _ dE dB _ letIdxOk -> case parseMultAt (lenCtx g) mp of
