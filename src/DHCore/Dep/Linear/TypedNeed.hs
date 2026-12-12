@@ -42,6 +42,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedLiftIntAddRight,
     NeedSlotStep (..),
     preserveNeedConField,
+    NeedSlotFloat (..),
+    preserveNeedLiftConField,
     preserveNeedCaseScrut,
     preserveNeedCaseNullary,
     preserveNeedCaseField,
@@ -88,7 +90,7 @@ module DHCore.Dep.Linear.TypedNeed (
 import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
 import DHCore.Dep.Context (Insert (InsS, InsZ), entryAt, fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis, typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
 import DHCore.Dep.EraseThm.Step (AtIrrel (AtIrrelType), RValue, eraseLookup, eraseShift, eraseShiftEs, eraseSubst, eraseTerm (..), eraseTerms (..), irrelSubst, rApplyOrd (..))
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TUCase, TUCaseLit, TUCaseMatch, TUCoApp, TUCoAppR, TULam, TULet, TUSizeOrdApp, TUTApp, TUVar), fTyTPrim, freshDecisionTy, freshShiftTy, freshShiftedCo, freshShiftedE, freshShiftedEs, freshShiftedRCo, freshShiftedSizeOrd, freshShiftedTy, freshToTypeUnusedE, freshToTypeUnusedEs, letIndexShift)
@@ -158,17 +160,17 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTyEnv, typedCanon)
-import DHCore.Dep.Params (shiftTyArgs, substShiftArgs, substUnreflect)
+import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained (FunView (OrdinaryFun, RetainedFun), lowerFresh, mkRetFun (..), retFunction)
-import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
+import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfMultsUnique, fieldsOfUnique, galtTy (..), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
-import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftFieldMultsOk, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substCohRepl, substFieldMultsOk, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSMiss), SubstAt (SZ), Thick (ThZ), lookupSubst, tySubst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substParamsD (..), substParamsKindD (..), substTy (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import Data.Kind (Type)
@@ -2456,6 +2458,191 @@ preserveNeedLiftCaseR sig g dom mp rhs scrut q m d ts idx co r alts kq gq alg ar
                                                         (TUOLet (Is (mMul m p)) grade rhsUse (TUOCaseR (Is m) (weakenGrade gq) alg bodyUse arms') (subUsageScaleBF m m headUse (UMult p) headBF SMRefl binderUse) (letIndexToTermVarOk grade newIndex))
                                                         (liftLetScrutBudget m p (typedAltsRUsageLen uses) len (typedUsageLen rhsUse) bf (typedUsageBF rhsUse))
                                                         NLiftCaseR
+
+-- | Locate a live let in the first strict field that still needs evaluation.
+type NeedSlotFloat :: Sig -> List Entry -> Ty -> Ty -> Expr -> List Slot -> List Ty -> List RArg -> List Expr -> List Expr -> List Arg -> UsageCtx -> Type
+data NeedSlotFloat sig g dom mp rhs slots xs kos es fs env bound where
+    FloatPrimHere ::
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {kos} {env} {f} {p} {df} {slots} {da}.
+        foreach (es :: List Expr) ->
+        LiveLet sig g mp dom rhs f (TPrim p) df ->
+        LitArmForms es ->
+        TypedSlotsUsageOk sig g slots xs kos es env da ->
+        NeedSlotFloat sig g dom mp rhs (SPrimField p : slots) xs kos (ELet mp dom rhs f : es) (f : shiftEs Zero es) env (addCtx (scaleCtx MMany df) da)
+    FloatPastPrim ::
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {kos} {env} {slots} {es} {fs} {dr}.
+        foreach (l :: PrimLit) ->
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs env dr ->
+        NeedSlotFloat sig g dom mp rhs (SPrimField (litType l) : slots) xs kos (ELit l : es) (ELit l : fs) env (addCtx (scaleCtx MMany (zeroCtx g)) dr)
+    FloatPastField ::
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {kos} {env} {m} {fieldMp} {fieldTy} {de} {slots} {es} {fs} {dr}.
+        foreach (e :: Expr) ->
+        Is m ->
+        MultOfTy (lenCtx g) (substParamsD Zero env fieldMp) m ->
+        TypedUsageOk sig g e (substParamsD Zero env fieldTy) de ->
+        LitBranchForm e ->
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs (ArgTy (reflect e) : env) dr ->
+        NeedSlotFloat sig g dom mp rhs (SField fieldMp fieldTy : slots) xs kos (e : es) (shiftE Zero e : fs) env (addCtx (scaleCtx m de) dr)
+    FloatPastEx ::
+        forall {sig} {g} {dom} {mp} {rhs} {kos} {es} {fs} {env} {dr} {slots} {xs} {k}.
+        foreach (x :: Ty) ->
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs (ArgTy x : env) dr ->
+        NeedSlotFloat sig g dom mp rhs (SEx k : slots) (x : xs) kos es fs env dr
+    FloatPastEq ::
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {es} {fs} {env} {dr} {slots} {kos} {l} {r}.
+        foreach (co :: Co) ->
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs (ArgCo co : env) dr ->
+        NeedSlotFloat sig g dom mp rhs (SEq (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
+    FloatPastEqR ::
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs env dr ->
+        NeedSlotFloat sig g dom mp rhs (SEqR (MkEqn l r) : slots) xs (RARep co : kos) es fs env dr
+    FloatPastSizeOrd ::
+        NeedSlotFloat sig g dom mp rhs slots xs kos es fs env dr ->
+        NeedSlotFloat sig g dom mp rhs (SSizeOrd rel s l r : slots) xs (RASizeOrd ev : kos) es fs env dr
+
+-- | Shift the sibling slot expressions and insert zero for the new let cell.
+weakenSlotUsage ::
+    foreach (g :: List Entry) (dom :: Ty) (slots :: List Slot) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    LitArmForms es ->
+    TypedSlotsUsageOk sig g slots xs kos es env d ->
+    TypedSlotsUsageOk sig (ETerm dom : g) slots (shiftTys Zero xs) (shiftRArgs Zero kos) (shiftEs Zero es) (shiftArgs Zero env) (UZero : d)
+weakenSlotUsage g dom [] _ _ _ _ _ (TSUNil _) = TSUNil (Is (ETerm dom : g))
+weakenSlotUsage g dom (SEx _ : slots) env (x : xs) kos es forms (TSUEx uses) =
+    TSUEx (weakenSlotUsage g dom slots (ArgTy x : env) xs kos es forms uses)
+weakenSlotUsage g dom (SEq _ : slots) env xs (RANom co : kos) es forms (TSUEq uses) =
+    TSUEq (weakenSlotUsage g dom slots (ArgCo co : env) xs kos es forms uses)
+weakenSlotUsage g dom (SEqR _ : slots) env xs (RARep _ : kos) es forms (TSUEqR uses) =
+    TSUEqR (weakenSlotUsage g dom slots env xs kos es forms uses)
+weakenSlotUsage g dom (SSizeOrd _ _ _ _ : slots) env xs (RASizeOrd _ : kos) es forms (TSUSizeOrd uses) =
+    TSUSizeOrd (weakenSlotUsage g dom slots env xs kos es forms uses)
+weakenSlotUsage g dom (SPrimField _ : slots) env xs kos (_ : es) (LitArmsCons form forms) (TSUPrim use uses) =
+    TSUPrim (weakenLitBranchUse g dom form use) (weakenSlotUsage g dom slots env xs kos es forms uses)
+weakenSlotUsage g dom (SField fieldMp fieldTy : slots) env xs kos (e : es) (LitArmsCons form forms) (TSUField (Is m) grade use uses) =
+    case (shiftParamsDTy Zero Zero env fieldMp, shiftParamsDTy Zero Zero env fieldTy, shiftReflect Zero e, uScaleZeroEq m) of
+        (Refl, Refl, Refl, Refl) ->
+            TSUField (Is m) (weakenGrade grade) (weakenLitBranchUse g dom form use) (weakenSlotUsage g dom slots (ArgTy (reflect e) : env) xs kos es forms uses)
+
+-- | The field float extracts the live RHS and its scaled usage from the constructor.
+type NeedSlotFloatResult :: Sig -> List Entry -> Ty -> Expr -> List Slot -> List Ty -> List RArg -> List Expr -> List Expr -> List Arg -> UsageCtx -> Type
+data NeedSlotFloatResult sig g dom rhs slots xs kos es fs env bound where
+    SlotFloatResult ::
+        HasKind sig g dom KType ->
+        HasType sig g rhs dom ->
+        TypedUsageOk sig g rhs dom dr ->
+        SlotsOk sig (ETerm dom : g) slots (shiftTys Zero xs) (shiftRArgs Zero kos) fs (shiftArgs Zero env) ->
+        TypedSlotsUsageOk sig (ETerm dom : g) slots (shiftTys Zero xs) (shiftRArgs Zero kos) fs (shiftArgs Zero env) (d0 : df) ->
+        SubCtx (addCtx df (scaleCtx MMany dr)) bound ->
+        LiftField (slotOrder slots) (eraseTerms es) (eraseTerm rhs) (eraseTerms fs) ->
+        NeedSlotFloatResult sig g dom rhs slots xs kos es fs env bound
+
+-- | Adding a prefix field keeps the extracted RHS charge at the end of the sum.
+prependFloatBudget ::
+    SameLen g prefix ->
+    SameLen g df ->
+    SameLen g dr ->
+    SubCtx (addCtx df (scaleCtx MMany dr)) bound ->
+    SubCtx (addCtx (addCtx prefix df) (scaleCtx MMany dr)) (addCtx prefix bound)
+prependFloatBudget prefix body rhs bound =
+    case addCtxAssoc (sameLenTrans (sameLenSym prefix) body) (sameLenTrans (sameLenSym body) (scaleCtxLen MMany rhs)) of
+        Refl -> case sameLenR prefix of
+            Is pre -> subCtxAdd (subCtxRefl pre) bound
+
+-- | Replace one strict slot after weakening the complete original constructor.
+slotFloatTarget ::
+    foreach (g :: List Entry) (dom :: Ty) (slots :: List Slot) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) ->
+    NeedSlotFloat sig g dom mp rhs slots xs kos es fs env bound ->
+    SlotsOk sig (ETerm dom : g) slots (shiftTys Zero xs) (shiftRArgs Zero kos) (shiftEs Zero es) (shiftArgs Zero env) ->
+    NeedSlotFloatResult sig g dom rhs slots xs kos es fs env bound
+slotFloatTarget _ _ [] _ _ _ step _ = case step of {}
+slotFloatTarget g dom (SPrimField _ : slots) env xs kos (FloatPrimHere es (LiveLet _ kdom rhs body (Is q) _ rhsUse bodyUse _ _) forms uses) (SlotsPrim _ weakened) =
+    case (typedUsageLen bodyUse, typedUsageBF bodyUse, eraseShiftEs Zero es) of
+        (SameLenCons _ _ tailLen, BFCCons _ _ tailBF, Refl) ->
+            SlotFloatResult
+                kdom
+                rhs
+                rhsUse
+                (SlotsPrim body weakened)
+                (TSUPrim bodyUse (weakenSlotUsage g dom slots env xs kos es forms uses))
+                (liftLetScrutBudget MMany q (typedSlotsUsageLen uses) tailLen (typedUsageLen rhsUse) tailBF (typedUsageBF rhsUse))
+                LFHere
+slotFloatTarget g dom (SPrimField _ : slots) env xs kos (FloatPastPrim _ step) (SlotsPrim _ weakened) =
+    case slotFloatTarget g dom slots env xs kos step weakened of
+        SlotFloatResult kind rhs rhsUse types uses bound lf -> case typedSlotsUsageLen uses of
+            SameLenCons _ _ tailLen ->
+                SlotFloatResult
+                    kind
+                    rhs
+                    rhsUse
+                    (SlotsPrim TyLit types)
+                    (TSUPrim (TUOLit (Is (ETerm dom : g))) uses)
+                    (prependFloatBudget (scaleCtxLen MMany (zeroCtxLen g)) tailLen (typedUsageLen rhsUse) bound)
+                    (LFAfterPrim lf)
+slotFloatTarget g dom (SField fieldMp fieldTy : slots) env xs kos (FloatPastField e (Is m) grade use form step) (SlotsField typing weakened) =
+    case (shiftParamsDTy Zero Zero env fieldMp, shiftParamsDTy Zero Zero env fieldTy, shiftReflect Zero e, eraseShift Zero e) of
+        (Refl, Refl, Refl, Refl) ->
+            case slotFloatTarget g dom slots (ArgTy (reflect e) : env) xs kos step weakened of
+                SlotFloatResult kind rhs rhsUse types uses bound lf -> case typedSlotsUsageLen uses of
+                    SameLenCons _ _ tailLen ->
+                        SlotFloatResult
+                            kind
+                            rhs
+                            rhsUse
+                            (SlotsField typing types)
+                            (TSUField (Is m) (weakenGrade grade) (weakenLitBranchUse g dom form use) uses)
+                            (prependFloatBudget (scaleCtxLen m (typedUsageLen use)) tailLen (typedUsageLen rhsUse) bound)
+                            (LFAfterLazy LazyTm lf)
+slotFloatTarget g dom (SEx k : slots) env (_ : xs) kos (FloatPastEx x step) (SlotsEx typing weakened) =
+    case slotFloatTarget g dom slots (ArgTy x : env) xs kos step weakened of
+        SlotFloatResult kind rhs rhsUse types uses bound lf -> case k of
+            KType -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTy lf)
+            KUnboxed _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTy lf)
+            KTy _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyK lf)
+            KFun _ _ _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf)
+            KCoFun _ _ _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf)
+slotFloatTarget g dom (SEq _ : slots) env xs (_ : kos) (FloatPastEq co step) (SlotsEq typing weakened) =
+    case slotFloatTarget g dom slots (ArgCo co : env) xs kos step weakened of
+        SlotFloatResult kind rhs rhsUse types uses bound lf ->
+            SlotFloatResult kind rhs rhsUse (SlotsEq typing types) (TSUEq uses) bound (LFAfterErased EraseCo lf)
+slotFloatTarget g dom (SEqR _ : slots) env xs (_ : kos) (FloatPastEqR step) (SlotsEqR typing weakened) =
+    case slotFloatTarget g dom slots env xs kos step weakened of
+        SlotFloatResult kind rhs rhsUse types uses bound lf ->
+            SlotFloatResult kind rhs rhsUse (SlotsEqR typing types) (TSUEqR uses) bound (LFAfterErased EraseCo lf)
+slotFloatTarget g dom (SSizeOrd _ _ _ _ : slots) env xs (_ : kos) (FloatPastSizeOrd step) (SlotsSizeOrd typing weakened) =
+    case slotFloatTarget g dom slots env xs kos step weakened of
+        SlotFloatResult kind rhs rhsUse types uses bound lf ->
+            SlotFloatResult kind rhs rhsUse (SlotsSizeOrd typing types) (TSUSizeOrd uses) bound (LFAfterErased EraseCo lf)
+
+-- | Float the first demanded primitive let through an ordinary constructor.
+preserveNeedLiftConField ::
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (d :: Nat) (i :: Nat) (slots :: List Slot) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    LookupAlg sig d ks cs ->
+    Lookup cs i (MkCon slots) ->
+    KArgs sig g ts ks [] ->
+    SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
+    NeedSlotFloat sig g dom mp rhs slots xs kos es fs (tyArgs (revTys ts)) bound ->
+    LiveNeedStep
+        sig
+        g
+        (ECon d i ts (slotOrder slots) xs kos es)
+        (ELet TMultMany dom rhs (ECon d i (shiftTys Zero ts) (slotOrder slots) (shiftTys Zero xs) (shiftRArgs Zero kos) fs))
+        (tConApp d ts)
+        bound
+preserveNeedLiftConField sig g dom d i slots ts xs kos es alg con args types step =
+    let weakenedConstructor ::
+            HasType sig (ETerm dom : g) (ECon d i (shiftTys Zero ts) (slotOrder slots) (shiftTys Zero xs) (shiftRArgs Zero kos) (shiftEs Zero es)) (shiftTy Zero (tConApp d ts))
+        weakenedConstructor = tyWk @(ETerm dom) sig Zero g (ECon d i ts (slotOrder slots) xs kos es) InsZ (TyCon alg con args types)
+     in case weakenedConstructor of
+            TyCon alg' con' args' weakened -> case lookupAlgUnique alg alg' of
+                AlgEq Refl Refl -> case lookupUnique con con' of
+                    Refl -> case (shiftRevTys Zero ts, shiftTyArgs Zero (revTys ts), shiftApplyTyArgs Zero (TCon d) ts, liftAppLowerShift (tConApp d ts)) of
+                        (Refl, Refl, Refl, Refl) -> case slotFloatTarget g dom slots (tyArgs (revTys ts)) xs kos step weakened of
+                            SlotFloatResult kind rhs rhsUse types' uses bound lf -> case typedSlotsUsageLen uses of
+                                SameLenCons _ headUse _ ->
+                                    LiveNeedStep
+                                        (TyLet KMultMany kind rhs (TyCon alg' con' args' types') (freshShiftedTy Zero (tConApp d ts)) LetIndexMany)
+                                        (TUOLet (Is MMany) MOMany rhsUse (TUOCon alg' con' uses) (subUsageMany headUse) (letIndexToTermVarOk MOMany LetIndexMany))
+                                        bound
+                                        (NLiftConField lf)
 
 {- | A body may use ordinary typing, a spent One cell, or a live let
 whose body already contains spent cells.

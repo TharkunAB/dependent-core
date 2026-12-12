@@ -9,7 +9,7 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf, stepOfIn)
-import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCanStep (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needProgress, needSound, needStepTarget)
+import DHCore.Dep.EraseThm.CallByNeed (Answer (..), LiftField (..), NeedCanStep (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needProgress, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Runtime qualified as Runtime
 import DHCore.Dep.EraseThm.Step (RStep (RSIntAddLeft, RSIntAddValues), RValue (..), eraseTerm (..))
@@ -25,11 +25,11 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseSlots, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftConField, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedTApp, preserveNeedTAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
-import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL, MPOneR), Sig, Slot (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL, MPOneR), Sig, Slot (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy (..))
@@ -1751,6 +1751,63 @@ testNeedCaseLitScrut =
                         (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
                     _ -> False
         _ -> False
+
+-- | Skip an erased type, a lazy field, and a ready primitive before floating.
+testNeedLiftStrictField :: Bool
+testNeedLiftStrictField =
+    case Is [SEx KType, SField TMultOne TMatchability, SPrimField PInt, SPrimField PInt, SPrimField PInt] of
+        Is slots -> case Is [MkDecl [] [MkCon slots]] of
+            Is sig -> case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt)), ETerm TMatchability, EType KType] of
+                Is g ->
+                    let rhs = EVar (Succ (Succ (Succ Zero)))
+                        body = EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)
+                        ready = ELit (LInt (Nonnegative (B1 BZero)))
+                        focus = ELet TMultOne TMatchability rhs body
+                        typedRhs = TyVar (EThere (EThere (EThere EHere)))
+                        typedBody = TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar EHere)
+                        rhsUse = TUOVar (Is g) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere)))
+                        bodyUse =
+                            TUOApp
+                                (Is MOne)
+                                MOOne
+                                (TUOVar (Is (ETerm TMatchability : g)) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere))))
+                                (TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere)
+                        index = LetIndexFresh (TUApp TUVar TUVar)
+                        binding = LiveLet KMultOne KMatchability typedRhs typedBody (Is MOne) MOOne rhsUse bodyUse (SUMult SMRefl) index
+                        focusType = TyLet KMultOne KMatchability typedRhs typedBody (freshShiftedTy Zero (TPrim PInt)) index
+                        alg = LookupAlg LHere AlgInd
+                        witness = TVar (Succ (Succ (Succ (Succ Zero))))
+                        types = SlotsEx (KVarT (EThere (EThere (EThere (EThere EHere))))) (SlotsField (TyVar (EThere EHere)) (SlotsPrim TyLit (SlotsPrim focusType (SlotsPrim (TyVar EHere) SlotsNil))))
+                        path =
+                            FloatPastEx
+                                witness
+                                ( FloatPastField
+                                    (EVar (Succ Zero))
+                                    (Is MOne)
+                                    MOOne
+                                    (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere))
+                                    (LitBranchVar (Succ Zero))
+                                    ( FloatPastPrim
+                                        (LInt (Nonnegative (B1 BZero)))
+                                        ( FloatPrimHere
+                                            [EVar Zero]
+                                            binding
+                                            (LitArmsCons (LitBranchVar Zero) LitArmsNil)
+                                            (TSUPrim (TUOVar (Is g) (Is Zero) EHere) (TSUNil (Is g)))
+                                        )
+                                    )
+                                )
+                     in case Is [EVar (Succ Zero), ready, focus, EVar Zero] of
+                            Is es -> case checkTypedUsage sig g (ECon Zero Zero [] (slotOrder slots) [witness] [] es) (TyCon alg LHere KArgsNil types) of
+                                Just (CheckedTypedUsage [UMult MMany, UMult MOne, UMult MMany, UMult MMany, UZero] (TUOCon _ _ (TSUEx (TSUField _ MOOne _ (TSUPrim (TUOLit _) (TSUPrim (TUOLet _ MOOne _ _ _ _) _)))))) ->
+                                    case preserveNeedLiftConField sig g TMatchability Zero Zero slots [] [witness] [] es alg LHere KArgsNil types path of
+                                        LiveNeedStep
+                                            (TyLet KMultMany _ _ (TyCon _ LHere _ (SlotsEx (KVarT (EThere (EThere (EThere (EThere (EThere EHere)))))) (SlotsField (TyVar (EThere (EThere EHere))) (SlotsPrim TyLit (SlotsPrim (TyApp (TyVar _) (TyVar EHere)) (SlotsPrim (TyVar (EThere EHere)) SlotsNil)))))) _ LetIndexMany)
+                                            (TUOLet _ MOMany _ (TUOCon _ LHere _) _ _)
+                                            (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons UZero UZero _ SCNil)))))
+                                            (NLiftConField (LFAfterErased EraseTy (LFAfterLazy LazyTm (LFAfterPrim LFHere)))) -> True
+                                        _ -> False
+                                _ -> False
 
 -- | The field-free arm sees the retained index in the context before its binding.
 type RetainedLiftCtx =
@@ -3812,6 +3869,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: float the first unmet primitive field", testNeedLiftStrictField)
     , ("linear preservation: retained case float composes the checked scrutinee link", testNeedLiftRetainedCase)
     , ("linear preservation: ordinary case float keeps the symbolic field arm", testNeedLiftOrdinaryCase)
     , ("linear preservation: matchability-case float keeps the symbolic cell and distinct arms", testNeedLiftMatchCase)
