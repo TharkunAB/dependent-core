@@ -2384,6 +2384,10 @@ of the upstream modules again. The increments, in the order of the work:
     stale files at issue time with a different body at the same value
     ABI. Compare the same 90 client runs with the prior checkpoint.
     Keep the installed proofs outside the client count.
+  - Check that the stored group binds its local term names before
+    decoding it. A private helper in another group is outside this
+    scope. Check the original Nat client and retain unrelated bindings
+    when one definition depends on such a helper.
   - If the client has no usage for the owner, check at most one
     intermediate module in the same installed unit. Match the client's
     direct package usage to the intermediate interface. Check its
