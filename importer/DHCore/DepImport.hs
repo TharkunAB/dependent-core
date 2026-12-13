@@ -9777,9 +9777,10 @@ trNonRecLet env join fun@(Core.Lam token rhs) body rest
                     Core.Case x b result alts
                         | isOneShotInfo (idOneShotInfo token)
                         , isDeadOcc (idOccInfo token)
-                        , isWiredCaseFailure result rhs
-                        , Just plan <- indexedFailureJoin join x b result alts -> do
-                            checked <- tryM (trCaseWithApartness plan env x b result alts)
+                        , isWiredCaseFailure result rhs -> do
+                            checked <- tryM $ case indexedFailureJoin join x b result alts of
+                                Just plan -> trCaseWithApartness plan env x b result alts
+                                Nothing -> trNominalFailure join [] env result body
                             either (const runOrdinary) pure checked
                     _ -> runOrdinary
 trNonRecLet env b rhs source rest = do
@@ -11232,6 +11233,7 @@ data CaseApartness
     | FailureDefault [Var]
     | FailureJoin [(DataCon, Int)] [(DataCon, (Var, Core.CoreExpr, Id, Core.CoreAlt))]
     | FailureJoinInner Var [(DataCon, Int)]
+    | NominalFailurePath Id [(Ty, Ty, Co)]
 
 -- | Recognize the exact two-case matrix and its shared nominal index.
 indexedFailureJoin :: Id -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> Maybe CaseApartness
@@ -11300,6 +11302,14 @@ nominalSlot col idx dc = do
 -- | Check the actual lexical coercion against its instantiated live EqSpec.
 exactCaseCo :: Id -> Var -> DataCon -> Int -> EqSpec -> [Var] -> Maybe Var
 exactCaseCo scrut idx dc pos spec bs = do
+    v <- exactNominalCaseCo scrut dc pos spec bs
+    (lhs, _) <- eqSides (varType v)
+    guard (lhs `eqType` R.TyVarTy idx)
+    pure v
+
+-- | Check one named nominal slot against the instantiated native telescope.
+exactNominalCaseCo :: Id -> DataCon -> Int -> EqSpec -> [Var] -> Maybe Var
+exactNominalCaseCo scrut dc pos spec bs = do
     (tc, params) <- splitTyConApp_maybe (idType scrut)
     let univ = dataConUnivTyVars dc
         exs = dataConExTyCoVars dc
@@ -11309,7 +11319,7 @@ exactCaseCo scrut idx dc pos spec bs = do
     guard (isCoVar v)
     (lhs, rhs) <- eqSides (varType v)
     let inst = TySubst.substTyWith (univ ++ exs) (params ++ map R.TyVarTy actualExs)
-    guard (lhs `eqType` R.TyVarTy idx && lhs `eqType` inst (R.TyVarTy (eqSpecTyVar spec)) && rhs `eqType` inst (eqSpecType spec))
+    guard (lhs `eqType` inst (R.TyVarTy (eqSpecTyVar spec)) && rhs `eqType` inst (eqSpecType spec))
     pure v
 
 -- | Require a fresh ordinary declaration and all of its native constructors.
@@ -11330,6 +11340,98 @@ liveCaseConstructors tc d = do
             , all exact (zip [1 ..] native) ->
                 pure native
         _ -> mismatch
+
+{- Note [Nominal paths to a failure join]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A strict case can share a failure join across nested alternatives.
+Keep every case on a reachable path. At a constructor arm, its own
+nominal slots can contradict the slots of an enclosing arm. This can
+prove the whole arm impossible even when its inner case would have an
+unexplained omission without the outer contradiction.
+
+Use the actual native EqSpecs and only their nominal slots. For a
+default, bind those slots for each live constructor it covers. Each
+case binds a dead case Id and scrutinizes an exact lexical variable.
+Only algebraic telescopes with no payload fields or existentials and
+closed enum heads in their equations take this path.
+-}
+
+-- | Follow the original ordinary cases to the exact failure jump.
+trNominalFailure :: Id -> [(Ty, Ty, Co)] -> [Bnd] -> R.Type -> Core.CoreExpr -> M Expr
+trNominalFailure join eqs env expected rhs
+    | not (join `elemVarSet` exprFreeVars rhs) = trExprAt env expected rhs
+    | not (hasJump rhs && exprType rhs `eqType` expected && isLiftedTypeKind (typeKind expected)) = refused
+    | Just proof <- findApartCo eqs = EAbsurd <$> trLiftedTy env expected <*> pure proof
+    | Core.Case scrut@(Core.Var v) b result alts <- rhs
+    , Just (_, BVar bound) <- bndOf v env
+    , all ordinaryCaseValue [v, b]
+    , idType bound `eqType` idType v && idType v `eqType` idType b
+    , isLiftedTypeKind (typeKind (idType v))
+    , isNothing (indexOf b env)
+    , not (any ((b `elemVarSet`) . tyCoVarsOfType) [result, idType b])
+    , not (null alts)
+    , let tags = [tag | Core.Alt tag _ _ <- alts]
+    , length tags == length (nub tags)
+    , all (validArm b result) alts =
+        trCaseWithApartness (NominalFailurePath join eqs) env scrut b result alts
+    | otherwise = refused
+  where
+    refused = failM "reachable or unsupported nominal failure-join path"
+    hasJump (Core.App (Core.Var f) arg) = f == join && idType f `eqType` idType join && isUnitToken arg
+    hasJump (Core.Case (Core.Var _) _ res alts) =
+        res `eqType` expected && any (\(Core.Alt _ _ alt) -> hasJump alt) alts
+    hasJump _ = False
+    validArm b result (Core.Alt tag bs body) =
+        exprType body `eqType` result
+            && not (b `elemVarSet` exprFreeVars (Core.mkLams bs body))
+            && case tag of
+                Core.DEFAULT -> null bs
+                Core.DataAlt _ ->
+                    length bs == length (nub bs)
+                        && all (\v -> isCoVar v && v /= b && v /= join && isNothing (indexOf v env)) bs
+                Core.LitAlt _ -> False
+
+-- | Check all native constructors that can supply nominal slots on this path.
+checkNominalCaseLayout :: TyCon -> Int -> [Con] -> [Core.CoreAlt] -> M ()
+checkNominalCaseLayout tc d cons alts = do
+    native <- liveCaseConstructors tc d
+    unless (all (`elem` native) [dc | Core.Alt (Core.DataAlt dc) _ _ <- alts]) refuse
+    carriers <- concat <$> zipWithM layout native cons
+    forM_ (nub carriers) $ \carrier -> do
+        (i, _) <- tyConInfoMasked carrier []
+        _ <- liveCaseConstructors carrier i
+        pure ()
+  where
+    refuse :: M a
+    refuse = failM ("failure-join case requires exact nominal enum slots: " ++ pp tc)
+    layout dc (MkCon slots)
+        | null (dataConExTyCoVars dc)
+        , (_, _, specs, theta, fields, _) <- dataConFullSig dc
+        , null theta && null fields
+        , length specs == length slots =
+            zipWithM carrier specs slots
+        | otherwise = refuse
+    carrier spec SEq{}
+        | Just (p, []) <- splitTyConApp_maybe (eqSpecType spec)
+        , Just dc <- isPromotedDataCon_maybe p
+        , Just (kind, []) <- splitTyConApp_maybe (tyVarKind (eqSpecTyVar spec))
+        , dataConTyCon dc == kind
+        , isEnumerationTyCon kind =
+            pure kind
+    carrier _ _ = refuse
+
+-- | Enclosing nominal equations weakened under the slots of this arm.
+shiftPathEqs :: [Slot] -> [(Ty, Ty, Co)] -> [(Ty, Ty, Co)]
+shiftPathEqs slots eqs = foldr (const shift) eqs slots
+  where
+    shift = map (\(l, r, c) -> (shiftTy Zero l, shiftTy Zero r, shiftCo Zero c))
+
+-- | Identify the anonymous nominal slots of one live default alternative.
+nominalDefaultEntries :: [Slot] -> Ty -> M [Bnd]
+nominalDefaultEntries [] _ = pure []
+nominalDefaultEntries (SEq{} : ss) (TCoArr l r@(TPro _ _ [] []) b) =
+    (BRefinement l r :) <$> nominalDefaultEntries ss b
+nominalDefaultEntries _ _ = failM "failure-join default does not bind exact nominal enum slots"
 
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
@@ -11397,7 +11499,11 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
         (tc, tyArgs) <- caseTyCon b
         supportedTyCon tc
         alts <- M $ \st ->
-            let selected = if stInType st || not (idType b `eqType` exprType scrut) then Nothing else specialiseCaseDefault b tc tyArgs originalAlts
+            let selected = case apartness of
+                    NominalFailurePath{} -> Nothing
+                    _
+                        | stInType st || not (idType b `eqType` exprType scrut) -> Nothing
+                        | otherwise -> specialiseCaseDefault b tc tyArgs originalAlts
              in Right (fromMaybe originalAlts selected, st)
         let mask = maskOf tc tyArgs
         when (any (not . null . unpackedLiftedFields mask) (tyConDataCons tc)) $
@@ -11415,10 +11521,14 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                 pure ()
             FailureJoin slots _ -> checkLiveJoin slots
             FailureJoinInner _ slots -> checkLiveJoin slots
+            NominalFailurePath{} -> pure ()
         q <- trMultTy env (Var.idMult b)
         scrut' <- trExpr env scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
         let caseAlg cons = do
+                case apartness of
+                    NominalFailurePath{} -> checkNominalCaseLayout tc d cons originalAlts
+                    _ -> pure ()
                 -- See Note [Int# result of an indexed constructor case].
                 let endsInNominalEq (MkCon slots) = case reverse slots of
                         SEq{} : _ -> True
@@ -11433,7 +11543,15 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                         else pure Nothing
                 let boxResult = maybe id boxIntResult resultBox
                     trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
-                    trDataArm dc bs scope rhs
+                    trDataArm dc slots bs scope rhs
+                        | NominalFailurePath join outer <- apartness
+                        , (_, _, specs, _, _, _) <- dataConFullSig dc = do
+                            coVars <-
+                                maybe (failM ("wrong nominal CoVars in failure alternative: " ++ pp dc)) pure $
+                                    zipWithM (\pos spec -> exactNominalCaseCo b dc pos spec bs) [0 ..] specs
+                            local <- envEqsFrom (Just coVars) scope
+                            unless (length local == length slots) $ failM "failure-join arm lost a nominal equation"
+                            trNominalFailure join (local ++ shiftPathEqs slots outer) scope resTy rhs
                         | FailureJoin slots arms <- apartness
                         , Just (co, inner, innerBinder, selected) <- lookup dc arms =
                             trCaseWithApartness (FailureJoinInner co slots) scope inner innerBinder resTy [selected]
@@ -11449,6 +11567,19 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                                 trCaseWithApartness (FailureDefault nominal) scope inner innerBinder innerResult []
                             either (const (trArm scope rhs)) pure checked
                         | otherwise = trArm scope rhs
+                    trMissing scope dc slots ty = case (apartness, [rhs | Core.Alt Core.DEFAULT [] rhs <- alts]) of
+                        (NominalFailurePath join outer, defaults) -> do
+                            entries <- nominalDefaultEntries slots ty
+                            defaultAltWith entries scope dc slots ty $ \inner -> do
+                                local <- envEqs (take (length slots) inner)
+                                let eqs = local ++ shiftPathEqs slots outer
+                                case defaults of
+                                    [rhs] -> trNominalFailure join eqs inner resTy rhs
+                                    _ -> case findApartCo eqs of
+                                        Just co -> EAbsurd <$> trLiftedTy inner resTy <*> pure co
+                                        Nothing -> failM ("failure-join case has a reachable omission: " ++ pp dc)
+                        (_, [rhs]) -> defaultAlt scope dc slots ty (`trArm` rhs)
+                        _ -> absurdAlt apartness scope dc slots ty
                     resultType scope = maybe (trTy scope resTy) (pure . TCon) resultBox
                     unbox = if isJust resultBox then unboxIntResult else id
                     bDead =
@@ -11504,12 +11635,9 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                                                 conExpr = Core.mkConApp dc (map Core.Type tyArgs ++ map Core.varToCoreExpr bs)
                                              in Core.Let (Core.NonRec bLocal conExpr) rhs
                                         | otherwise = rhs
-                                 in altLams env dc qEff argEnv slots bs (trDataArm dc bs) rhs' liftedRes
+                                 in altLams env dc qEff argEnv slots bs (trDataArm dc slots bs) rhs' liftedRes
                             Nothing ->
-                                let ty = galtTy slots (slotFieldPis qEff slots argEnv) argEnv r
-                                 in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
-                                        [rhs] -> defaultAlt env dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt apartness env dc slots ty
+                                trMissing env dc slots (galtTy slots (slotFieldPis qEff slots argEnv) argEnv r)
                         pure (unbox (ECase qEff scrut' r alts'))
                     else do
                         bTy <- trTy env (idType b)
@@ -11520,12 +11648,9 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                         ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs (trDataArm dc bs) rhs liftedRes
+                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs (trDataArm dc slots bs) rhs liftedRes
                             Nothing ->
-                                let ty = galtTy slots (slotFieldPis q1 slots argEnv) argEnv r
-                                 in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
-                                        [rhs] -> defaultAlt inner dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt apartness inner dc slots ty
+                                trMissing inner dc slots (galtTy slots (slotFieldPis q1 slots argEnv) argEnv r)
                         pure (ELet q bTy scrut' (unbox (ECase q1 (EVar 0) r alts')))
         case decl of
             Just (MkNewDecl _ _) -> case alts of
