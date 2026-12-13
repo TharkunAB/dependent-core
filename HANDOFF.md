@@ -219,25 +219,29 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `39ee880` checked 2,656 of 4,198 binding
-occurrences across 90 runs. This adds 21 checks and 21 mutation
-rejections. The 266 conditional checks still refer to local assumptions.
-The 1,542 outside entries consist of 482 assumed declarations and
-1,060 skipped entries.
+The full comparison on `fe52d6b` checked 2,662 of 4,198 binding
+occurrences across 90 runs. It retained every check and mutation
+rejection from `39ee880`. Six equality methods now pass the check.
+Fourteen existing checks no longer need a local assumption. Of the
+2,662 checks, 253 still depend on local assumptions. The 1,536 outside
+entries consist of 476 assumed declarations and 1,060 skipped entries.
 
-The next rule checks the tag guard in derived equality for closed
-datatypes with lazy fields. It compares constructor tags before it
-evaluates the original result arm. The arm still compares fields when
-the tags agree. Test both operand demands, unequal tags with unused
-fields, and equal tags with different fields. The target determines
-which of the small and large tag operations is valid.
+The self-host script now asks for installed term proofs. It uses a
+separate directory for each target. In six focused runs the importer
+and the independent reader checked 476 of 569 client bindings, up from
+441. They rejected 381 mutations, up from 346. All six used the same
+checked list equality method. Two of the new checks still depend
+on a local assumption. Twenty-two previous checks no longer need one.
+Count only the client bindings in these comparisons.
 
-The focused comparison adds the equality methods for `Nat`, `PosSet`
-and `Arg`. The first two check without local assumptions. Eight previous
-checks no longer need assumed methods. The `Arg` method still depends on
-two members of its recursive group. The equality methods for `Ty` and
-`U` still need the list equality method. Preserve this distinction when
-comparing the complete sample.
+Keep the exact companion files with the client. The reader can check
+an opaque value of the right type even if its implementation differs.
+The issuer compares the proof bytes and the installed interface pin.
+An explicit dependency on the original module takes precedence.
+The issuer alone associates a native term with its installed proof.
+When a later module gets a source table for list append, it cannot
+use a previous installed proof as the equation for that table.
+Check this case with both a separate proof and a bundle.
 
 ## Earlier state on 2026-12-09
 

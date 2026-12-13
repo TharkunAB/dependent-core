@@ -13,7 +13,7 @@ GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeCoerce` a
 * **Standalone logical soundness and graded linearity:** `DHCore.Dep.Logical` (Slice 10a-1) proves normalization and logical consistency for a predicative fragment with restricted structural recursion. `DHCore.Dep.Linear` (Slice 9f) carries intrinsic multiplicities (`TMultiplicity`, `TMultOne`, `TMultMany`, `TMultMul`), directed non-symmetric `SubMultCo`/`ESubMult`, `CORE.md` §3.1/§3.2 `LetIndexOk`, monomorphic CBN and call-by-need single-use preservation (`Usage`, `Preserve`, `CallByNeed`), and full polymorphic `HasType`-layered usage checking (`TypedUsage`, wired to `--check-linear`).
 * **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` writes hash-consed binary `.ohs` artifacts with named declaration and binding tables and per-item ABI hashes. `dhcore-check` verifies standalone and multi-module closures (`--dep` or `-I` / `-i` discovery, optional `--check-linear`), produces tree-shaken standalone bundles (`--bundle` with `--entry`), builds kernel `CheckedEnv` values, and rejects injected typing and linearity mutations without linking `-package ghc`. `dhcore-surface` adds an in-kernel total `.dhs` parser, lossless `.ohs` to `.dhs` round-trip (`--from-ohs`), and standalone Haskell emission (`--emit-hs`).
 * **GHC-free execution via MicroHs, Tromp BLC, the `ζ / κ / ρ / ι` combinator square, and proof-carrying superoptimization:** `dhcore-comb` compiles verified `.ohs` closures to Lennart Augustsson's MicroHs `.comb` (`v8.4`, compatible with `eval.c`), John Tromp's Binary Lambda Calculus (`--cert=blc`, `--cert=blc-opt`), and four substructural one-point bases (`ζ`, `κ`, Rosser `ρ`, and default Barker `ι`), removing GHC's backend and RTS from the execution trust layer. Passing `--superopt` runs contextual, proof-carrying Dependent Core superoptimization (`DHCore.Dep.Superopt`: `Apart`-refuted GADT branch pruning, phantom-index rebox elimination, retained-match coercion stripping, and kernel-verified CSE hoisting). Compiling the unmodified flat DAG LF checker (`DHCore.Dep.Hilbert.LFDagSyntax.checkLFDag`) through `--verified` produces a `1,992`-byte self-evaluating `checkLFDag.blc` (`1,205` bytes with `--verified --superopt`, `769` bytes host-shared with `--superopt`; `2,188` -> `1,346` bytes with bit decoding in `checkLFDagBits.blc`) that runs live in `evalBLC` and external MicroHs `eval.c` on real exported `.lfdag` certificates (`DepTag.isZero`, `86` nodes, `4,049` bits) and rejects tampered certificates.
-* **Real-world self-hosting.** At `39ee880` with `dependent-libraries` at `453b8747a0`, `scripts/import-selfhost.sh` passed **90** runs across **65** distinct modules. Some modules run in more than one profile. Of 4,198 binding occurrences, **2,656** checked, **0** failed and **1,542** were outside the supported subset. The kernel rejected all **2,167** injected mutations. Of the checked bodies, **2,390** had no local assumptions and **266** depended on at least one. The script retains each binding result in `import-selfhost/logs` under the build directory.
+* **Real-world self-hosting.** At `fe52d6b` with `dependent-libraries` at `453b8747a0`, `scripts/import-selfhost.sh` passed **90** runs across **65** distinct modules. Some modules run in more than one profile. Of 4,198 binding occurrences, **2,662** checked, **0** failed and **1,536** were outside the supported subset. The kernel rejected all **2,173** injected mutations. Of the checked bodies, **2,409** had no local assumptions and **253** depended on at least one. The script retains each binding result in `import-selfhost/logs` under the build directory.
 * **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls (`test/CompileTime.hs`).
 
 ## Formats and pipelines
@@ -206,11 +206,11 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
   module, package use and stored Core body. It checks directly referenced
   self-recursive definitions that the kernel can verify in isolation.
   It supplies an opaque value slot, with no equation for use in types.
-  It skips owners whose source table is loaded, withheld or uninterpreted
-  bodies, and mutual recursion. A generated companion has a separate
-  identity from the native owner, including after bundling. Supplying
-  the companion to a later native import with `--dep` gives it no native
-  association. Explicit dependencies on the original module retain
+  It skips mutually recursive groups, withheld or uninterpreted
+  functions and functions with a loaded source table. A generated
+  proof has its own module and binding names. A later import with
+  `--dep` cannot use this proof as a type equation for the original
+  function, even after bundling. Explicit source dependencies retain
   precedence. The self-host script enables this option with a private
   directory per target in both its `both` and `omit` modes.
 
@@ -219,7 +219,7 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 
   ```sh
   _build/dhcore-import-dep --installed-proof-dir proofs --emit-ohs Consumer.ohs \
-    "$GHC_LIBDIR" compile-out 0 Consumer.hs both
+    "$("$DHCORE_GHC" --print-libdir)" compile-out 0 Consumer.hs both
   _build/dhcore-check -I proofs Consumer.ohs both
   ```
 
@@ -227,11 +227,11 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
   before using an existing companion. The reader checks the supplied
   opaque body and its value ABI. Two different bodies can share that ABI.
 
-  On GHC `ad853588a6`, a focused replay of seven self-host rows checked
-  36 additional bindings through the installed list equality method and
-  rejected their 36 mutations. Three new checks retained existing local
-  assumptions. The ordinary append clients `appendNE` and `concatList`
-  still lack checked bodies because `(++)` has a source table.
+  On GHC `ad853588a6`, a focused replay of six self-host rows checked
+  35 additional bindings through the installed list equality method and
+  rejected their 35 mutations. Two new checks retained existing local
+  assumptions. The dependent modules that define `appendNE` and
+  `concatList` load a source table for `(++)`. This path excludes it.
 
 ## Quick start
 

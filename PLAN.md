@@ -2358,6 +2358,28 @@ of the upstream modules again. The increments, in the order of the work:
   `SlotVal`-only) in `TestOhsLink` and `scripts/check.sh`; `DepLinkGroup` and
   self-host lose no checked case; `+RTS -s` on `DHCore.Dep.Roles`, `Context`,
   `Syntax`, and `Ends` show no blowup.
+- **Opaque installed terms.** With `--installed-proof-dir`, check
+  directly referenced recursive functions whose installed interfaces
+  contain saved Core but no ordinary unfolding. Match the exact unit,
+  module, package usage and type. Recover a single self-recursive
+  component. Check its body without assumptions. Supply an opaque value
+  slot and no equation. Preserve explicit `--dep` precedence. Refuse
+  ambiguous modules and bodies with a loaded source table, withheld
+  status or an uninterpreted table. See Note [Installed term proofs] in
+  `importer/DHCoreHost/InstalledTerms.hs`.
+  - Check that the independent reader accepts the original client with
+    its companion and rejects changes to the checked bindings. Test
+    stale files at issue time with a different body at the same value
+    ABI. Compare the same 90 client runs with the prior checkpoint.
+    Keep the installed proofs outside the client count.
+  - A client can acquire a source table for list append even when an
+    earlier client had none. Give the installed proof its own module
+    and binding names. Only the issuer maps the native identifier to
+    this value slot. Check that passing the proof to a later client
+    with `--dep` gives it no equation, even after bundling.
+  - Before accepting a term with a loaded source table, test a
+    published equation, a withheld equation and a conflicting
+    rewrite rule. Keep the saved term out of type reduction.
 - **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
   - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
   - **Type families over slots.** An unpinned slot kind can depend on
