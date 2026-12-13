@@ -6988,41 +6988,39 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 _ -> Nothing
             , st
             )
-    case mShared of
-        Just (sg, j, closedG)
-            | isNothing (bndOf f env) -> do
-                let d = sgDecl sg
-                    ids = sgIds sg
-                    tys = sgParamTys sg
-                    groupTy = TCon (nat d)
-                    members = zip ids tys
-                    methods = map fst (sgOpenMethods sg)
-                    n = length tys
-                    (mCurriedTys, mkGroup) = mkGroupCombinator d tys []
-                    mEnv = replicate n BAnon ++ env
-                    mVars = [EVar (nat (n - 1 - k)) | k <- [0 .. n - 1]]
-                    gAtM = foldl EApp mkGroup mVars
-                sig <- currentSig
-                lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
-                rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
-                cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
-                wA <- wrapCalc mEnv (map KTy mCurriedTys) cA0
-                let cA = case wA of
-                        Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w (map reflect methods))
-                        Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
-                    scoped = BGroup d members : env
-                leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
-                rightB <- trTy scoped r
-                case joinCall sig leftB rightB of
-                    Just cB0 -> do
-                        wB <- wrapCalc scoped [KTy groupTy] cB0
-                        let cB = case wB of
-                                Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect closedG)))
-                                Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
-                        pure (Just (CoTrans cA cB))
-                    Nothing | apart -> pure Nothing
-                    Nothing -> failM "no open reduction for shared group method"
-        _ -> do
+    let compact (sg, j, closedG) = do
+            let d = sgDecl sg
+                ids = sgIds sg
+                tys = sgParamTys sg
+                groupTy = TCon (nat d)
+                members = zip ids tys
+                methods = map fst (sgOpenMethods sg)
+                n = length tys
+                (mCurriedTys, mkGroup) = mkGroupCombinator d tys []
+                mEnv = replicate n BAnon ++ env
+                mVars = [EVar (nat (n - 1 - k)) | k <- [0 .. n - 1]]
+                gAtM = foldl EApp mkGroup mVars
+            sig <- currentSig
+            lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
+            rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
+            cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
+            wA <- wrapCalc mEnv (map KTy mCurriedTys) cA0
+            let cA = case wA of
+                    Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w (map reflect methods))
+                    Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
+                scoped = BGroup d members : env
+            leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
+            rightB <- trTy scoped r
+            case joinCall sig leftB rightB of
+                Just cB0 -> do
+                    wB <- wrapCalc scoped [KTy groupTy] cB0
+                    let cB = case wB of
+                            Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect closedG)))
+                            Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
+                    pure (Just (CoTrans cA cB))
+                Nothing | apart -> pure Nothing
+                Nothing -> failM "no open reduction for shared group method"
+        legacy = do
             (d, members) <- case bndOf f env of
                 Just (_, BDefGroup _ d members _ _ _) -> pure (d, members)
                 _ -> do
@@ -7088,6 +7086,23 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                         Nothing | apart -> pure Nothing
                         Nothing -> failM "no open reduction for method"
                 _ -> failM "not a fixed-point projection"
+    case mShared of
+        Just shared | isNothing (bndOf f env) -> compact shared
+        Just shared@(sg, j, closedG)
+            | Just (_, BDefGroup native d members _ k (Just table)) <- bndOf f env
+            , idName native == idName f
+            , idType native `eqType` idType f
+            , sourceTableId_maybe native == Just tc
+            , d == sgDecl sg
+            , k == j
+            , map (idName . fst) members == map idName (sgIds sg)
+            , map snd members == sgParamTys sg
+            , table == closedG -> do
+                proved <- tryM (compact shared)
+                case proved of
+                    Right (Just evidence) -> pure (Just evidence)
+                    _ -> legacy
+        _ -> legacy
 abstractFixAxiom _ _ _ _ _ = failM "not a source-table application"
 
 {- | Compare equal call heads before reducing their arguments independently.
@@ -13279,9 +13294,45 @@ buildOpenGroup env vs tys' pairs = do
     let grpKey = DKGroup curMod (sort (map getOccString vs))
     d <- allocDeclWithKey grpKey (MkDecl kinds [MkCon (mkFieldSlots paramTys)])
     let groupTy = tConApp (nat d) args
-    rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs tys') : env)) tys' pairs
-    let groupE = EFix groupTy (ECon (nat d) 0 (map (shiftTyN 1) args) (map (const TagTm) tys') [] [] rhss)
+    (bodyEnv, wrap) <- shareTransparentGroupUnfolds env (map snd pairs)
+    let extra = length bodyEnv - length env
+        bodyTy = shiftTyN extra groupTy
+        bodyTys = map (shiftTyN extra) tys'
+    rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs bodyTys) : bodyEnv)) bodyTys pairs
+    let groupE = wrap (EFix bodyTy (ECon (nat d) 0 (map (shiftTyN (extra + 1)) args) (map (const TagTm) tys') [] [] rhss))
     pure (d, [], tys', groupTy, groupE, Nothing)
+
+-- | Bind each used, exact transparent group unfolding once above the group.
+shareTransparentGroupUnfolds :: [Bnd] -> [Core.CoreExpr] -> M ([Bnd], Expr -> Expr)
+shareTransparentGroupUnfolds env rhss = do
+    sig <- currentSig
+    upstream <- M (\st -> Right (fromMaybe Set.empty (stUpstreamSlotNames st), st))
+    let tables = nub (concatMap exprCoRuleTyCons rhss)
+    (env', lam, app) <- foldM (share sig upstream) (env, id, id) tables
+    (env'', appliedLam, appliedApp) <- pushAppliedEqs env env'
+    pure (env'', app . lam . appliedApp . appliedLam)
+  where
+    share sig upstream st@(curEnv, lam, app) tc = do
+        owner <- sourceFun env tc
+        case owner of
+            Just f
+                | idName f `Set.member` upstream
+                , Just (i, BVar native) <- bndOf f env
+                , idName native == idName f
+                , sourceTableId_maybe native == Just tc
+                , i > 0
+                , BTransparent (Just ownerName) fTy body0 <- env !! (i - 1)
+                , ownerName == idName native
+                , isClosedTy fTy
+                , Just (projectionProof, rhs) <- unfoldGroupMember sig env (shiftEN (i + 1) body0) -> do
+                    let extra = length curEnv - length env
+                        lhsHere = TVar (nat (i + extra))
+                        rhsHere = shiftEN extra rhs
+                        proof = CoTrans (CoVar (nat (i - 1))) projectionProof
+                        lam' inner = lam (ECoLam lhsHere (reflect rhsHere) inner)
+                        app' fn = ECoApp (app fn) proof
+                    pure (BSharedUnfold ownerName fTy rhsHere : curEnv, lam', app')
+            _ -> pure st
 
 {- Note [Transparent source-table rows]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
