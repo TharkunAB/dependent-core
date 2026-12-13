@@ -15,22 +15,23 @@ module DHCoreHost.GhcExport (
     compileWithDeps,
     compileWithDepsWithOpts,
     compileWithInstalledTerms,
+    compileWithRequestedEquations,
     toUpstreamEnv,
     omitBind,
     omitFailing,
 ) where
 
 import Control.Exception (evaluate, mask, onException)
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
+import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..), splitRecBindsExact)
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
 import DHCoreHost.InstalledTerms (InstalledTermProof, installedTermProofs, writeInstalledTermProofs)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
 import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), globalKeyModule)
 import Data.Data (Data, gmapT)
 import qualified Data.IntMap.Strict as IntMap
-import Data.List (find)
+import Data.List (find, nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Type.Equality ((:~:) (..))
@@ -38,8 +39,10 @@ import Data.Typeable (eqT)
 import GHC (CoreModule (..), Ghc, LoadHowMuch (..), ModSummary (..), SuccessFlag (..), compileToCoreSimplified, depanal, getModSummary, getSession, getSessionDynFlags, guessTarget, load, mgModSummaries, moduleNameString, runGhc, setSessionDynFlags, setTargets)
 import GHC.Core (noUnfolding)
 import qualified GHC.Core as Core
+import GHC.Core.Coercion (Role (Nominal))
+import GHC.Core.Coercion.Axiom (coAxiomName, coAxiomRole)
 import GHC.Core.TyCo.Compare (eqType)
-import GHC.Core.TyCon (tyConName)
+import GHC.Core.TyCon (closedFamilyTyConCoAxiom_maybe, tyConName)
 import qualified GHC.Data.OsPath as OsPath
 import GHC.Driver.Backend (backendGeneratesCode)
 import GHC.Driver.DynFlags (
@@ -71,7 +74,7 @@ import GHC.Types.Avail (availNames)
 import GHC.Types.Basic (SourceTableOrigin (NominalSourceTable))
 import GHC.Types.Id (idDetails, idName, idType, isId, isImplicitId, setIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Id.Info (IdDetails (..))
-import GHC.Types.Name (getOccString, nameModule_maybe)
+import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.SafeHaskell (getSafeMode)
 import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TyThing (TyThing (..))
@@ -92,6 +95,7 @@ import System.FilePath (takeDirectory)
 data CompiledCore = CompiledCore
     { ccModuleName :: !String
     , ccSafeMode :: !String
+    , ccRequestedEquationGroups :: !(Either String (Set.Set (Set.Set Name)))
     , ccBinds :: ![Core.CoreBind]
     , ccExtEnv :: !ExtEnv
     , ccFamilies :: !FamilyEnv
@@ -120,11 +124,11 @@ compileToDependentCore = compileToDependentCoreWithOpts defaultGhcCompileOpts
 -- | Compile a Haskell source file with optional extra package databases and packages.
 compileToDependentCoreWithOpts :: GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO CompiledCore
 compileToDependentCoreWithOpts copts incDirs libdir out opt file =
-    fst <$> compileAndFindInstalledTerms False [] copts incDirs libdir out opt file
+    fst <$> compileAndFindInstalledTerms [] False [] copts incDirs libdir out opt file
 
 -- | Collect installed terms while their exact native session is available.
-compileAndFindInstalledTerms :: Bool -> [String] -> GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (CompiledCore, [InstalledTermProof])
-compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt file = do
+compileAndFindInstalledTerms :: [String] -> Bool -> [String] -> GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (CompiledCore, [InstalledTermProof])
+compileAndFindInstalledTerms requests recoverDeps excluded copts incDirs libdir out opt file = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg (["base", "ghc-experimental", "ghc-internal"] ++ gcoPackages copts)
         extraPkgDbs = reverse (map (PackageDB . PkgDbPath . OsPath.unsafeEncodeUtf) (gcoPackageDbs copts))
@@ -154,7 +158,7 @@ compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt f
                     -- rejects all UnivCo coercions, including erase-total-proof coercions.
                     [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
-        (cm, nativeIface) <- compileWithPublishedTables recoverDeps file
+        (cm, nativeIface) <- compileWithPublishedTables (recoverDeps || not (null requests)) file
         hscEnv <- getSession
         hptIds <- liftIO (concatHpt (typeEnvIds . md_types . hm_details) (hsc_HPT hscEnv))
         exported <- liftIO (concatHpt (exportedIds . hm_details) (hsc_HPT hscEnv))
@@ -172,6 +176,11 @@ compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt f
             ( CompiledCore
                 { ccModuleName = moduleNameString (moduleName (cm_module cm))
                 , ccSafeMode = show (cm_safe cm)
+                , ccRequestedEquationGroups =
+                    case (requests, nativeIface) of
+                        ([], _) -> Right Set.empty
+                        (_, Just (iface, True)) -> resolveNativeEquationGroups iface (cm_binds cm) requests
+                        _ -> Left "requested native equations require native publication with rewrite rules disabled"
                 , ccBinds = cm_binds cm
                 , ccExtEnv = ext
                 , ccFamilies = families
@@ -290,6 +299,70 @@ attachPublishedTables partial details binds = map attach binds
             Core.NonRec (setIdDetails v (idDetails published)) rhs
     attach bind = bind
 
+{- Note [Native equation publication]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Use the published family and its axiom from the same native compilation as
+the Core binder. GHC can publish a checked source closure with source tables
+that predate simplification. See Note [Certifying a checked source closure]
+in GHC.Tc.Gen.SourceClosure. That publication identifies the exact owner and
+its helpers. The importer still checks the current Core bodies.
+
+For a closure, require all and only the other members of the native recursive
+component. Compare full Names so a table in another unit or module cannot
+authorize an edge through its occurrence name.
+-}
+
+-- | Resolve requested names only within the producer and its exact native groups.
+resolveNativeEquationGroups :: ModIface -> [Core.CoreBind] -> [String] -> Either String (Set.Set (Set.Set Name))
+resolveNativeEquationGroups iface binds = fmap Set.fromList . traverse resolve
+  where
+    producer = mi_module iface
+    decls = Map.fromListWith (++) [(ifName decl, [decl]) | (_, decl) <- mi_decls iface]
+    groups = map (Core.bindersOfBinds . pure) (concatMap split binds)
+    split (Core.Rec pairs) = splitRecBindsExact pairs
+    split binding = [binding]
+    resolve want =
+        case [group | group <- groups, v <- group, nameModule_maybe (idName v) == Just producer, getOccString v == want] of
+            [group]
+                | let names = map idName group
+                , length (nub (map getOccString names)) == length names
+                , let members = Set.fromList names
+                , all (hasEquation members) group ->
+                    Right members
+            [_] -> Left ("no matching published native equation group for " ++ want)
+            _ -> Left ("no unique native producer binding for " ++ want)
+    hasEquation members v
+        | let name = idName v
+        , nameModule_maybe name == Just producer
+        , Just tc <- sourceTableId_maybe v
+        , let table = tyConName tc
+        , nameModule_maybe table == Just producer
+        , Just [IfaceId{ifIdDetails = details}] <- Map.lookup name decls
+        , Just [IfaceFamily{ifFamFlav = IfaceClosedTypeFamilyTyCon (IfaceClosedTyFamTyCon (Just (publishedAxiom, _)))}] <- Map.lookup table decls
+        , Just axiom <- closedFamilyTyConCoAxiom_maybe tc
+        , coAxiomName axiom == publishedAxiom
+        , nameModule_maybe publishedAxiom == Just producer
+        , coAxiomRole axiom == Nominal =
+            matchesPublication v name table members details
+        | otherwise = False
+    matchesPublication v name table _ (IfSourceTableId published NominalSourceTable) =
+        case idDetails v of
+            SourceTableId liveOwner liveTable NominalSourceTable ->
+                table == published && name == liveOwner && table == tyConName liveTable
+            _ -> False
+    matchesPublication v name table members (IfCheckedClosureSourceTableId published helpers) =
+        case idDetails v of
+            CheckedClosureSourceTableId liveOwner liveTable liveHelpers ->
+                table == published
+                    && name == liveOwner
+                    && table == tyConName liveTable
+                    && helpers == liveHelpers
+                    && not (null helpers)
+                    && length helpers == Set.size members - 1
+                    && Set.fromList helpers == Set.delete name members
+            _ -> False
+    matchesPublication _ _ _ _ _ = False
+
 {- | Compile a file against @--dep@ artifacts: remove the unfoldings of their
 modules, and fail with one line for each stale artifact. With no artifacts,
 this is 'compileToDependentCore'. See Note [Upstream unfoldings in --dep
@@ -306,16 +379,32 @@ compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
 
 -- | Issue checked dependencies from exact installed definitions.
 compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [InstalledTermProof]))
-compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
+compileWithInstalledTerms proofs = compileWithRequestedEquations [] (Just proofs)
+
+-- | Compile one producer and authorize requested equations from its native Core and interface.
+compileWithRequestedEquations ::
+    [String] ->
+    Maybe FilePath ->
+    GhcCompileOpts ->
+    [OhsModule] ->
+    [FilePath] ->
+    FilePath ->
+    FilePath ->
+    Int ->
+    FilePath ->
+    IO (Either [String] (CompiledCore, [InstalledTermProof]))
+compileWithRequestedEquations requests proofs copts deps incDirs libdir out opt file = do
     -- Bundling keeps the original module in each binding key.
     let excluded = map ohsModuleName deps ++ [globalKeyModule (ohbKey b) | dep <- deps, b <- ohsBindings dep]
     (compiled, installed) <-
-        compileAndFindInstalledTerms True excluded copts incDirs libdir out opt file
+        compileAndFindInstalledTerms requests (maybe False (const True) proofs) excluded copts incDirs libdir out opt file
     case checkExplicitUpstream deps compiled of
         Left errors -> pure (Left errors)
-        Right cc -> do
-            writeInstalledTermProofs proofs installed
-            pure (Right (cc, installed))
+        Right cc -> case ccRequestedEquationGroups cc of
+            Left err -> pure (Left [err])
+            Right _ -> do
+                forM_ proofs (`writeInstalledTermProofs` installed)
+                pure (Right (cc, installed))
 
 -- | Validate explicit upstream artifacts and keep their unfolding policy.
 checkExplicitUpstream :: [OhsModule] -> CompiledCore -> Either [String] CompiledCore

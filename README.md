@@ -231,6 +231,16 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
   An equation-slot hash includes the body. A value-slot hash can remain
   the same when the body changes.
 
+  Use `--publish-native-equation NAME` with `--no-eval --emit-ohs FILE`
+  and mode `both` to issue an equation for a native binding. The importer
+  requires rewrite rules to be disabled and matches the live binding,
+  closed family and any recursive helpers in the same compilation. It
+  checks the equation and a rejected mutation for each requested group
+  and member without assumptions. The output lists their equation
+  fingerprints. Issue the provider from the same immutable inputs before
+  compiling a client with `--dep`. An explicit proof file can still
+  describe an earlier body with the same name and type.
+
 ## Quick start
 
 Set `DHCORE_GHC` to the `ghc` binary from [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch). By default, `scripts/ghc.sh` expects [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) next to this checkout (override with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database via `DHCORE_PACKAGE_DB`).

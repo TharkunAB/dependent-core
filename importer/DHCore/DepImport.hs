@@ -13,6 +13,7 @@ module DHCore.DepImport (
     exprCoAxiomRules,
     installedEquationPrefix,
     splitRecBinds,
+    splitRecBindsExact,
     UpstreamBinding (..),
     UpstreamEnv (..),
     emptyUpstreamEnv,
@@ -29,6 +30,7 @@ module DHCore.DepImport (
     targetIntWidth,
     importBindsForCheckWithUpstream,
     importBindsForCheckWithUpstreamNamed,
+    importBindsForCheckWithEquations,
 ) where
 
 import Control.Applicative ((<|>))
@@ -88,7 +90,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
@@ -313,6 +315,7 @@ data St = St
     , stLocalSourceTcs :: Map.Map Name Id
     , stSeen :: [Name]
     , stLiteralBounds :: LiteralBounds
+    , stRequestedEquationGroups :: Set.Set (Set.Set Name)
     , stPinnedDefs :: Set.Set Name
     {- ^ The source-table functions that stay 'BDef' rows. See Note
     [Transparent source-table rows].
@@ -12033,7 +12036,14 @@ exprTypeVarNames = go
 
 -- | Split a 'Core.Rec' group into topological strongly connected components, tracking both variable (local and global) and @T:f@ dependencies.
 splitRecBinds :: [(Id, Core.CoreExpr)] -> [Core.CoreBind]
-splitRecBinds pairs = map toBind (stronglyConnComp nodes)
+splitRecBinds = splitRecBindsWith True
+
+-- | Split an equation group using the actual family and binder Names.
+splitRecBindsExact :: [(Id, Core.CoreExpr)] -> [Core.CoreBind]
+splitRecBindsExact = splitRecBindsWith False
+
+splitRecBindsWith :: Bool -> [(Id, Core.CoreExpr)] -> [Core.CoreBind]
+splitRecBindsWith allowTableOccurrence pairs = map toBind (stronglyConnComp nodes)
   where
     keyOf v = idName v
     groupNames = Map.fromList [(idName v, ()) | (v, _) <- pairs]
@@ -12047,7 +12057,9 @@ splitRecBinds pairs = map toBind (stronglyConnComp nodes)
     tcDeps tcs =
         [ nm
         | tc <- tcs
-        , Just nm <- [Map.lookup (tyConName tc) srcTcMap <|> Map.lookup (getOccString (tyConName tc)) srcNameMap]
+        , let table = tyConName tc
+              fallback = if allowTableOccurrence then Map.lookup (getOccString table) srcNameMap else Nothing
+        , Just nm <- [Map.lookup table srcTcMap <|> fallback]
         ]
     (<|>) :: Maybe a -> Maybe a -> Maybe a
     Just x <|> _ = Just x
@@ -12196,8 +12208,20 @@ importBindsForCheckWithUpstreamNamed ::
     UpstreamEnv ->
     [Core.CoreBind] ->
     Either String CheckImportResult
-importBindsForCheckWithUpstreamNamed mMod platform families ext up binds
-    | null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
+importBindsForCheckWithUpstreamNamed = importBindsForCheckWithEquations Set.empty
+
+-- | Check a producer with exact equation groups from its native publication.
+importBindsForCheckWithEquations ::
+    Set.Set (Set.Set Name) ->
+    Maybe ModuleName ->
+    Platform ->
+    Fam.FamilyEnv ->
+    ExtEnv ->
+    UpstreamEnv ->
+    [Core.CoreBind] ->
+    Either String CheckImportResult
+importBindsForCheckWithEquations requested mMod platform families ext up binds
+    | Set.null requested && null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
     | otherwise = do
         let (initial0, groups) = prepareImport mMod (targetBounds platform) families ext binds
             upSig = ueSig up
@@ -12206,7 +12230,8 @@ importBindsForCheckWithUpstreamNamed mMod platform families ext up binds
             upIndex = Map.fromList [(k, i) | (i, k) <- IntMap.toList upKeys]
             initial =
                 initial0
-                    { stIndex = upIndex
+                    { stRequestedEquationGroups = requested
+                    , stIndex = upIndex
                     , stDeclKeys = upKeys
                     , stExplicitDeclKeys = ueExplicitDeclKeys up
                     , stDecls = Map.fromList (zip [0 ..] upSig)
@@ -12216,6 +12241,10 @@ importBindsForCheckWithUpstreamNamed mMod platform families ext up binds
             M discover = do
                 env0 <- initUpstreamEnv ext up binds
                 collectForCheck [] env0 groups
+        unless (Set.null requested) $ do
+            let imported = Set.fromList (map (Set.fromList . map idName . Core.bindersOfBinds . pure) groups)
+            unless (requested `Set.isSubsetOf` imported) $
+                Left "requested native equation group differs from the translated group"
         fst <$> discover initial
 
 collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M CheckImportResult
@@ -12423,6 +12452,7 @@ prepareImport mMod bounds families ext binds =
         localSourceTcs
         []
         bounds
+        Set.empty
         pinned
         False
         Map.empty
@@ -12847,9 +12877,9 @@ importGroup env (Core.NonRec v rhs)
                                                 Right Nothing -> ordinary
                                                 Left ferr -> Left ferr
                                     pure (ty0, res)
-        transparent <- isTransparentRow v ty e
+        (transparent, pinned) <- rowTransparency v ty e
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
-        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs False ty e transparent env)
+        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs False ty e transparent pinned env)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
@@ -12881,9 +12911,9 @@ importGroup env (Core.Rec [(v, rhs)])
                         | otherwise -> do
                             e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
                             pure (ty0, e0)
-        transparent <- isTransparentRow v ty e
+        (transparent, pinned) <- rowTransparency v ty e
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
-        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs True ty e transparent env)
+        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs True ty e transparent pinned env)
 importGroup env (Core.Rec pairs) = do
     let vs = map fst pairs
         sortedOccs = sort (map getOccString vs)
@@ -13019,8 +13049,23 @@ importOpaqueGroup env pairs tys' closed groupName gKey mKey =
     let vs = map fst pairs
      in do
             groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
+            publish <- requestedNativeGroup vs
             case groupRes of
                 Left err -> pure (groupFails env vs tys' groupName gKey mKey err)
+                Right (d, typeDeps, _, groupTy, _, closedTable)
+                    | publish -> do
+                        unless (closed && null typeDeps && groupTy == TCon (nat d)) $
+                            failM ("requested native equation group requires closed member types: " ++ groupName)
+                        body <- buildPlainGroupBody d env vs tys' pairs
+                        unless (isJust (I.elaborateE Zero Zero body)) $
+                            failM ("requested native equation group requires a closed body: " ++ groupName)
+                        let members = zip vs tys'
+                            tagged = zip3 [0 ..] vs tys'
+                            projAt j = groupProj (2 * j + 1) tys' j
+                            rows = [(mKey v, Binding (getOccString v) (Right ty) (Right (projAt j)) True) | (j, v, ty) <- tagged]
+                            pinMember acc (j, v, _) = BAnon : pushGroupMember v d members pairs j closedTable acc
+                            env' = foldl pinMember (BAnon : BAnon : env) tagged
+                        pure ((gKey, Binding groupName (Right groupTy) (Right body) True) : rows, env')
                 Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
                     tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
                     let membersFinal = zip vs tysFinal
@@ -13178,6 +13223,12 @@ buildPlainGroup env vs tys' pairs = do
     curMod <- M (\s -> Right (stModuleName s, s))
     let grpKey = DKGroup curMod (sort (map getOccString vs))
     d <- allocDeclWithKey grpKey (MkDecl [] [MkCon (map (SField TMultMany) tys')])
+    body <- buildPlainGroupBody d env vs tys' pairs
+    pure (d, TCon (nat d), body)
+
+-- | Build the checked group equation at the existing tuple declaration.
+buildPlainGroupBody :: Int -> [Bnd] -> [Id] -> [Ty] -> [(Id, Core.CoreExpr)] -> M Expr
+buildPlainGroupBody d env vs tys' pairs = do
     let groupTy = TCon (nat d)
         members = zip vs tys'
         selfSet = Set.fromList (map idName vs)
@@ -13217,7 +13268,7 @@ buildPlainGroup env vs tys' pairs = do
                         ]
             bindTables (Map.elems (Map.union localDeps extDeps)) baseEnv declared method
     rhss <- zipWithM (sharedPlainMethod (BGroup d members : env)) tys' pairs
-    pure (d, groupTy, EFix groupTy (ECon (nat d) 0 [] (map (const TagTm) tys') [] [] rhss))
+    pure (EFix groupTy (ECon (nat d) 0 [] (map (const TagTm) tys') [] [] rhss))
 
 {- Note [Groups over slots]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -13394,24 +13445,54 @@ group mention a transparent row of a @--dep@ module, the types are open. See
 Note [Groups over slots].
 -}
 
--- | Whether a translated binding is a transparent row. See Note [Transparent source-table rows].
-isTransparentRow :: Var -> Either String Ty -> Either String Expr -> M Bool
-isTransparentRow v (Right _) (Right _)
-    | isJust (sourceTableId_maybe v) = M (\st -> Right (not (idName v `Set.member` stPinnedDefs st), st))
-isTransparentRow _ _ _ = pure False
+{- Note [Requested native equations]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The native issuer checks each group against the Core and partial interface
+from one compilation. The normal importer split can use source table
+occurrences to order bindings. It cannot grant an equation. The requested
+and translated member sets must match by Name.
+
+Keep the local pinned binding when publishing its equation. Later producer
+proofs need its local definition. The anonymous slot accounts for the
+published equation without making it available to those local proofs.
+-}
+
+-- | Check that the translated group is the exact native group that was requested.
+requestedNativeGroup :: [Id] -> M Bool
+requestedNativeGroup ids = M $ \st ->
+    let requested = Set.fromList (map idName ids) `Set.member` stRequestedEquationGroups st
+        matches v = do
+            owner <- nameModule_maybe (idName v)
+            tc <- sourceTableId_maybe v
+            live <- Map.lookup (tyConName tc) (stLocalSourceTcs st)
+            ax <- closedFamilyTyConCoAxiom_maybe tc
+            guard (idName live == idName v && idType live `eqType` idType v)
+            guard (nameModule_maybe (tyConName tc) == Just owner && coAxiomRole ax == R.Nominal)
+     in Right (requested && all (isJust . matches) ids, st)
+
+-- | Check row transparency and whether to keep its local pinned definition.
+rowTransparency :: Var -> Either String Ty -> Either String Expr -> M (Bool, Bool)
+rowTransparency v (Right ty) (Right e)
+    | isJust (sourceTableId_maybe v) = do
+        pinned <- M (\st -> Right (idName v `Set.member` stPinnedDefs st, st))
+        requested <- requestedNativeGroup [v]
+        let closed = isJust (I.elaborateTy Zero Zero ty) && isJust (I.elaborateE Zero Zero e)
+        pure (not pinned || (requested && closed), pinned)
+rowTransparency _ _ _ = pure (False, False)
 
 -- A binder enters the scope of later bindings only when its type is in
 -- the subset, so that the kernel context has a type for each entry. A
 -- transparent row binds its value and its equation. See Note [Transparent
 -- source-table rows].
-push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Either String Expr -> Bool -> [Bnd] -> [Bnd]
-push v rhs isRec (Right ty) exprRes transparent env
+push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Either String Expr -> Bool -> Bool -> [Bnd] -> [Bnd]
+push v rhs isRec (Right ty) exprRes transparent pinned env
     | Just _ <- sourceTableId_maybe v = case exprRes of
+        Right _ | transparent && pinned -> BAnon : BDef v rhs isRec : env
         Right e | transparent -> BTransparent (Just (idName v)) ty e : BVar v : env
         Left _ | not isRec -> BVar v : env
         _ -> BDef v rhs isRec : env
     | otherwise = BVar v : env
-push _ _ _ (Left _) _ _ env = env
+push _ _ _ (Left _) _ _ _ env = env
 
 pushNoDef :: Var -> Either String Ty -> [Bnd] -> [Bnd]
 pushNoDef v (Right _) env = BVar v : env

@@ -4,7 +4,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ...] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -31,6 +31,12 @@ fragment has no mark.
 With @--emit-ohs OUT.ohs@, the program also writes the verified 'CheckedEnv'
 (signature, types, and checked bodies) to a binary @.ohs@ artifact.
 
+With @--publish-native-equation NAME@, the program also checks and issues
+the exact native equation group that contains NAME. Use it with
+@--no-eval --emit-ohs OUT.ohs@ and mode @both@. It requires a native source
+table with rewrite rules disabled and rejects a request without a checked
+equation and a rejected mutation for each member and group.
+
 With @--dep UPSTREAM.ohs@, the program links the upstream artifacts, verifies
 their rows again, and binds them before the bindings of FILE, as
 @dhcore-export --dep@ followed by @dhcore-check --dep@ does. The written
@@ -51,10 +57,12 @@ import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
     UpstreamEnv (..),
+    emptyUpstreamEnv,
     importBindsForCheckNamed,
-    targetIntWidth,
+    importBindsForCheckWithEquations,
     importBindsForCheckWithUpstreamNamed,
     importBindsForFamiliesNamed,
+    targetIntWidth,
  )
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
@@ -68,15 +76,17 @@ import DHCoreHost.CheckedEnv (
     inferInCheckedEnv,
     initCheckedEnv,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, omitBind, toUpstreamEnv)
+import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, compileWithRequestedEquations, omitBind, toUpstreamEnv)
 import DHCoreHost.InstalledTerms (InstalledTermProof (..))
-import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth, verifyUpstreamModules)
+import DHCoreHost.Link (LinkedUpstream (..), checkUpstreamTarget, discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModuleAtWidth, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
-import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
+import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsModule (ohsBindings), OhsStatus (..), writeOhsFile, zeroFingerprint)
 import qualified Data.IntMap.Strict as IntMap
+import Data.List (intercalate, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
+import GHC.Types.Name (getOccString)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -102,11 +112,12 @@ data MainOpts = MainOpts
     , moEmitOhs :: !(Maybe FilePath)
     , moDeps :: ![FilePath]
     , moInstalledProofs :: !(Maybe FilePath)
+    , moRequestedEquations :: ![String]
     }
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing)
+parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing [])
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
@@ -118,6 +129,7 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing)
     go o ("--package" : pkg : rest) = go o{moPkgs = pkg : moPkgs o} rest
     go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
     go o ("--installed-proof-dir" : dir : rest) = go o{moInstalledProofs = Just dir} rest
+    go o ("--publish-native-equation" : name : rest) = go o{moRequestedEquations = name : moRequestedEquations o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--check-linear" : rest) = go o{moCheckLinear = True} rest
     go o ("--check-logical" : rest) = go o{moCheckLogical = True} rest
@@ -129,6 +141,7 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing)
             , moPkgDbs = reverse (moPkgDbs o)
             , moPkgs = reverse (moPkgs o)
             , moDeps = reverse (moDeps o)
+            , moRequestedEquations = reverse (moRequestedEquations o)
             }
         , pos
         )
@@ -156,10 +169,11 @@ checkBinding ::
     Bool ->
     Bool ->
     Bool ->
+    Bool ->
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)], [OhsBinding]) ->
     (GlobalKey, Binding) ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)], [OhsBinding])
-checkBinding mode checkLin checkLog explain keepOhs (env, outs, mutations, linMuts, ohsRev) (gKey, Binding name tyRes exprRes transparent) =
+checkBinding mode checkLin checkLog explain keepOhs requireEquation (env, outs, mutations, linMuts, ohsRev) (gKey, Binding name tyRes exprRes transparent) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
@@ -214,6 +228,9 @@ checkBinding mode checkLin checkLog explain keepOhs (env, outs, mutations, linMu
                                         ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
                                     pure (env', Failed : outs, muts', linMuts', ohsRev')
                                 else do
+                                    when (requireEquation && not (transparent && maybe False Set.null mRoots && fmap fst mutRes == Just Passed)) $ do
+                                        putStrLn ("requested native equation lacks an unconditional check or rejected mutation: " ++ name)
+                                        exitFailure
                                     let assumpSuffix = case mRoots of
                                             Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
                                             _ -> ""
@@ -262,7 +279,11 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ...] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+    let requests = moRequestedEquations opts
+    unless (null requests || (mode == Both && not (moEval opts) && isJust (moEmitOhs opts))) $ do
+        putStrLn "--publish-native-equation requires --no-eval, --emit-ohs, and both mode"
+        exitFailure
     depMods <-
         discoverOhsUpstreamRoots (moIncDirs opts) (moDeps opts)
             >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
@@ -272,13 +293,18 @@ main = do
         requireCompile result = either (\errs -> mapM_ putStrLn errs >> exitFailure) pure result
         ghcOpts = GhcCompileOpts (moPkgDbs opts) (moPkgs opts)
     explicitUp <- linkProofs depMods
-    (cc, installed) <- case moInstalledProofs opts of
-        Nothing -> do
+    (cc, installed) <- case (requests, moInstalledProofs opts) of
+        ([], Nothing) -> do
             result <- compileWithDepsWithOpts ghcOpts depMods (moIncDirs opts) libdir out opt file
             compiled <- requireCompile result
             pure (compiled, [])
-        Just dir ->
+        ([], Just dir) ->
             compileWithInstalledTerms dir ghcOpts depMods (moIncDirs opts) libdir out opt file >>= requireCompile
+        (_, proofDir) ->
+            compileWithRequestedEquations requests proofDir ghcOpts depMods (moIncDirs opts) libdir out opt file >>= requireCompile
+    requested <- case ccRequestedEquationGroups cc of
+        Left err -> putStrLn err >> exitFailure
+        Right groups -> pure groups
     linkedUp <- if null installed then pure explicitUp else linkProofs (depMods ++ map itpArtifact installed)
     when (moExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ccSafeMode cc)
     let width = targetIntWidth (ccPlatform cc)
@@ -289,9 +315,25 @@ main = do
         equationIds = Map.unions (map itpEquationIds installed)
         explicitDeclKeys = maybe Set.empty (Set.fromList . IntMap.elems . luDeclKeys) explicitUp
         keepOhs = isJust (moEmitOhs opts)
+        upstream =
+            (maybe emptyUpstreamEnv toUpstreamEnv linkedUp)
+                { ueExplicitDeclKeys = explicitDeclKeys
+                , ueInstalledTermSlots = termSlots
+                , ueInstalledEquationIds = equationIds
+                }
+        requestedKeys =
+            Set.fromList $
+                concat
+                    [ map (GKBinding (ccModuleName cc)) names
+                        ++ [GKGroup (ccModuleName cc) names | length names > 1]
+                    | group <- Set.toList requested
+                    , let names = sort (map getOccString (Set.toList group))
+                    ]
         imported
-            | Just lu <- linkedUp =
-                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueExplicitDeclKeys = explicitDeclKeys, ueInstalledTermSlots = termSlots, ueInstalledEquationIds = equationIds}) binds
+            | not (Set.null requested) =
+                importBindsForCheckWithEquations requested (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) upstream binds
+            | Just _ <- linkedUp =
+                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) upstream binds
             | moEval opts =
                 importBindsForFamiliesNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
             | otherwise =
@@ -313,7 +355,7 @@ main = do
         Left err -> putStrLn ("importer bug: " ++ err) >> exitFailure
         Right e -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure e
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
-        checkRow st (Right row) = checkBinding mode (moCheckLinear opts) (moCheckLogical opts) (moExplain opts) keepOhs st row
+        checkRow st (Right row) = checkBinding mode (moCheckLinear opts) (moCheckLogical opts) (moExplain opts) keepOhs (fst row `Set.member` requestedKeys) st row
     (_, plain, mutations, linMuts, ohsRev) <- foldM checkRow (env0, [], [], [], []) rows
     when (mode /= Mutate) (report mode plain)
     when (mode == Both || mode == Mutate) $ do
@@ -331,5 +373,20 @@ main = do
                 case packOhsModuleAtWidth (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (reverse ohsRev) of
                     Left err -> putStrLn ("failed to pack .ohs: " ++ err) >> exitFailure
                     Right m -> pure m
+            let published =
+                    Map.fromList
+                        [ (ohbKey b, fingerprint)
+                        | b <- ohsBindings checkedOhs
+                        , ohbKey b `Set.member` requestedKeys
+                        , Just fingerprint <- [ohbEqAbiHash b]
+                        ]
+                missing = requestedKeys `Set.difference` Map.keysSet published
+            unless (Set.null missing) $ do
+                putStrLn ("missing requested checked native equations: " ++ show (Set.toAscList missing))
+                exitFailure
             writeOhsFile outPath checkedOhs
+            mapM_ (\(key, fingerprint) -> putStrLn ("CHECKED NATIVE EQUATION " ++ equationName key ++ " " ++ show fingerprint)) (Map.toAscList published)
             putStrLn ("WROTE checked .ohs -> " ++ outPath)
+  where
+    equationName (GKGroup _ ns) = intercalate "+" ns
+    equationName (GKBinding _ n) = n
