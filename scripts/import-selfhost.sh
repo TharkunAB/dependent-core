@@ -115,6 +115,8 @@ avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
 nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
 nat_properties_proof="$WORK/nat-properties-proofs/Data.Nat.Dependent.Properties.ohs"
+thinning_proof="$WORK/thinning-proofs/Data.List.Thinning.Dependent.ohs"
+syntax_proof="$WORK/syntax-proofs/DHCore.Dep.Syntax.ohs"
 
 # Stage each prerequisite at its consumer's optimization level. Only the
 # numbered rows contribute to the self-host counts.
@@ -409,8 +411,9 @@ run_pool() {
   if [[ "$typing_cached" -eq 0 ]]; then
     spawn_job run_typing
   fi
-  spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs"
-  spawn_job run_check_module 70 "DHCore.Dep.Step" 0 1 "$ROOT/src/DHCore/Dep/Step.hs"
+  spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof"
+  spawn_job run_step
 
   # Base, math, containers, and transformers modules at -O1.
   spawn_job run_check_module 71 "Data.Ord.Dependent" 1 1 "$DEPENDENT_BASE/Data/Ord/Dependent.hs"
@@ -450,6 +453,20 @@ run_pool() {
   return "$rc"
 }
 
+run_step() {
+  run_check_module 70 "DHCore.Dep.Step" 0 4 "$ROOT/src/DHCore/Dep/Step.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction
+  local log="$build_dir/import-selfhost/logs/070.log"
+  if [[ ! -e "$WORK/failed/070" ]] && {
+    ! grep -Fq 'OK   castRDelayNoStep ::' "$log" ||
+    ! grep -Fxq 'OK   castRDelayNoStep: the kernel rejects the changed binding' "$log" ||
+    ! grep -Eq '^LOCAL ASSUMPTIONS castRDelayNoStep: (none|valueNoStep@[0-9]+)$' "$log"
+  }; then
+    echo "FAIL DHCore.Dep.Step (-O0): missing checked castRDelayNoStep with at most the valueNoStep assumption" >"$WORK/logs/070.log"
+    echo "DHCore.Dep.Step" >"$WORK/failed/070"
+  fi
+}
+
 run_ctx_both() {
   run_check_module 67 "DHCore.Dep.Context" 0 48 "$ROOT/src/DHCore/Dep/Context.hs"
 }
@@ -473,6 +490,9 @@ stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.h
   --dep "$nat_proof" -I "${nat_proof%/*}"
 require_provider_mutations nat-properties \
   plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero leTrans
+# Only Roles and Step use these proofs. Typing and Context keep their ordinary inputs.
+stage_provider 0 thinning "$DEPENDENT_MATH/Data/List/Thinning/Dependent.hs" "$thinning_proof"
+stage_provider 0 syntax "$ROOT/src/DHCore/Dep/Syntax.hs" "$syntax_proof"
 
 rc_ctx_both=0
 rc_ctx_omit=0
