@@ -2382,6 +2382,13 @@ of the upstream modules again. The increments, in the order of the work:
     rewrite rule. Keep the saved term out of type reduction.
 - **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
   - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
+  - **Imported helpers.** A type can call an external helper that uses
+    an upstream slot. Follow the helper's available unfolding to find
+    these dependencies. Require the exact external owner, source
+    table and closed type. Preserve the existing depth bound. In
+    `Context.lookupEntryUnique`, check the inline form, an unrelated
+    upstream proof and a named `Syntax` provider. Substituting
+    `shiftTyN` for `shiftTy` in the proof must fail at the original type.
   - **Type families over slots.** An unpinned slot kind can depend on
     earlier slots. Parameter and capture kinds can use the whole
     prefix. See "Resume Slice 9" for the order of the checks and the

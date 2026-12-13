@@ -219,9 +219,8 @@ run_typing() {
   run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
 }
 
-# Run the 88 lighter modules (79 library runs + 9 non-Context kernel runs)
-# across MAX_WORKERS parallel slots while the two heavy DHCore.Dep.Context
-# runs execute from T=0 in their own dedicated lanes.
+# Run the other 88 checks in the worker pool. When there are at least
+# three workers, two workers check the Context profiles separately.
 run_pool() {
   local max_workers=$1
   local fifo="$WORK/pool.fifo"
@@ -389,8 +388,7 @@ elif [[ "$SELFHOST_JOBS" -eq 2 ]]; then
   ) || rc_pool=$?
   wait "$pid_ctx_both" || rc_ctx_both=$?
 else
-  # Launch both heavy DHCore.Dep.Context runs immediately at T=0 so they never
-  # wait behind the 88 lighter runs, while capping concurrent RSS well under 24G.
+  # Start both Context profiles before the pool.
   run_ctx_both &
   pid_ctx_both=$!
   run_ctx_omit &

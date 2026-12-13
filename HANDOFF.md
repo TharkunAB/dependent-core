@@ -243,6 +243,18 @@ When a later module gets a source table for list append, it cannot
 use a previous installed proof as the equation for that table.
 Check this case with both a separate proof and a bundle.
 
+The `ohs-context-slots` check imports `lookupEntryUnique` from the
+original `Context` source. The upstream `Syntax` artifact supplies
+two value parameters to `LookupEntry` through `shiftEntry`.
+The kernel rejects a change to the value parameter in the proof
+even when the replacement has the same type. This test exercises
+explicit linking. The main self-import still uses the original
+inline translation for these helpers.
+
+When the cache has the `Typing` interface, the self-import script
+starts row 066 first in the worker pool. A cold run keeps the
+original order. Check the same 90 logs and memory limit in both cases.
+
 ## Earlier state on 2026-12-09
 
 - **Status (2026-12-09, evening) — paused:** Matti paused the project to save usage. Batch 6 is merged into `main` and pushed. Every team agent is parked with a final handoff note (local). Funext stays the priority when work resumes; PLAN.md, Slice 15, "What funext depends on", gives the order. Slice 13 gives the logical fragment the structure of a category with families and a realizability model over our combinators. Slice 14 goes from our combinators to a realizability topos and holds the local library `dhcore-lib`.
