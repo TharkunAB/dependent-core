@@ -240,7 +240,7 @@ run_pool() {
   spawn_job run_check_module 4 "Data.Function.Dependent" 0 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
   spawn_job run_check_module 5 "Data.Sigma.Dependent" 0 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 6 "Data.Type.Equality.Dependent" 0 15 "$DEPENDENT_BASE/Data/Type/Equality/Dependent.hs"
-  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 27 "$DEPENDENT_BASE/Data/Nat/Dependent.hs"
+  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 27 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" '$fEqNat_$c=='
   spawn_job run_check_module 8 "Data.Decision" 0 32 "$DEPENDENT_BASE/Data/Decision.hs"
   spawn_job run_check_module 9 "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
   spawn_job run_check_module 10 "Data.Vec.Dependent" 0 16 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
@@ -273,7 +273,10 @@ run_pool() {
   # dependent-libraries@606589f (f5f56c9) dropped sndSpec from Topos (5 -> 4).
   spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 4 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" '$fGenCatUnitUnitCat_$ccompSpec'
   spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
-  spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs"
+  # GHC gives the PosSet equality method a NatSet name with a generated suffix.
+  # Check the raw row log for this method after a compiler update.
+  spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs" \
+    '$fEqNatSet_$c==1'
   spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs"
   spawn_job run_check_module 40 "Data.Trie.Dependent" 0 33 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" \
     '$fEqBal_$c==' '$fEqBal_$c/='
@@ -303,7 +306,7 @@ run_pool() {
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs"
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
   spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
-    '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/='
+    '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c=='
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
   spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/='
