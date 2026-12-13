@@ -8,6 +8,7 @@ import qualified RawDataFix
 import qualified RawDeclaredPremises
 import qualified RawDiscard
 import qualified RawFamily
+import qualified RawFormASlots
 import qualified RawFunCoherence
 import qualified RawLocalGroup
 import qualified RawMatch
@@ -41,6 +42,7 @@ main = do
         "--closed-cover" : rest -> withArgs ("--closed-cover" : rest) RawFamily.main
         "--normalized-index" : rest -> withArgs ("--normalized-index" : rest) RawFamily.main
         ["--data-fix", artifact] -> RawDataFix.run artifact
+        "--form-a-slots" : rest -> RawFormASlots.run rest
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->
             RawDeclaredPremises.run libdir unit providerIface consumerIface staleIface provider consumer
         ["--signed-bool", index, provider, transport] -> TestLinkedBool.run index provider transport

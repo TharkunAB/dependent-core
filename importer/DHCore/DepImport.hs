@@ -317,6 +317,10 @@ data St = St
     {- ^ Top-level binder environment at the current upstream row or binding
     group. See Note [Form A declarations over slots].
     -}
+    , stUpstreamSlotNames :: Maybe (Set.Set Name)
+    {- ^ Exact GHC names of matched value slots in the upstream telescope.
+    'Nothing' means there is no upstream telescope.
+    -}
     , stDeclSlots :: IntMap.IntMap [DeclSlot]
     {- ^ Leading 'KTy' value-slot parameters of each translated or seeded
     declaration index. See Note [Form A declarations over slots].
@@ -3666,7 +3670,13 @@ importer abstracts those slots as leading 'KTy' parameters of the declaration
      rows). Stop at already-known declarations in 'stDeclSlots' and at seeded
      zero-slot declarations in 'stDecls'. Pinned functions ('stPinnedDefs',
      'BDef', 'BUpDef') and external non-@--dep@ functions stay inlined instead
-     of becoming slots.
+     of becoming slots. An external source-table helper can use a value
+     slot inside its unfolding. Follow that unfolding if it uses an
+     upstream slot. Adding an unrelated companion then leaves the slot
+     list unchanged. Use the exact owner in 'ExtEnv'. Its identity,
+     source table and type must match the occurrence. The driver can
+     strip a provider's unfolding from 'ExtEnv' while an occurrence
+     inside another unfolding still has a copy.
   2. Canonical order and ABI stability. Order the discovered slots
      topologically by slot-type dependencies, and break ties by
      @(ModuleName, OccName)@. Reordering two independent upstream functions
@@ -3993,7 +4003,7 @@ reflSlotRArgs env d slots = do
 data DeclSlotClass
     = DSCNone
     | DSCSlot !DeclSlot
-    | DSCInlinedLocal !Id !Core.CoreExpr
+    | DSCInlined !Id !Core.CoreExpr
     | DSCInlinedUp !Int !Expr
 
 -- | Work item for 'computeDeclSlots'.
@@ -4125,17 +4135,24 @@ computeDeclSlots rootTc rootMask = do
                                     Just strippedStr ->
                                         listToMaybe (collect (sameModOcc strippedStr))
                                             <|> listToMaybe [v | (v, _, _) <- Map.elems (stLocalDefs st), sameModOcc strippedStr v]
+        mentionsUpstream names rhs =
+            any (`Set.member` names) (exprAllVarNames rhs)
+                || any upstreamTable (exprTyCons rhs ++ exprCoTyCons True rhs)
+          where
+            upstreamTable tc = case resolveSourceTc tc of
+                Just v -> sourceTableId_maybe v == Just tc && idName v `Set.member` names
+                Nothing -> isJust (lookupUpSlotTc topEnv tc)
         classifyId v
             | not (isId v) = DSCNone
             | otherwise = case bndOf v topEnv of
                 Just (_, BVar w) -> DSCSlot (DeclSlotId w (nameModOf curMod (idName w)) (getOccString w))
                 Just (_, BGroup _ _) -> DSCSlot (DeclSlotId v (nameModOf curMod (idName v)) (getOccString v))
-                Just (_, BDef w rhs _) -> DSCInlinedLocal w rhs
+                Just (_, BDef w rhs _) -> DSCInlined w rhs
                 Just (_, BUpDef _ dBase body) -> DSCInlinedUp dBase body
                 Just _ -> DSCNone
                 Nothing -> case Map.lookup (idName v) (stLocalDefs st) of
                     Just (w, rhs, _)
-                        | idName w `Set.member` stPinnedDefs st -> DSCInlinedLocal w rhs
+                        | idName w `Set.member` stPinnedDefs st -> DSCInlined w rhs
                         | isJust (sourceTableId_maybe w) ->
                             DSCSlot (DeclSlotId w (nameModOf curMod (idName w)) (getOccString w))
                         | otherwise -> DSCNone
@@ -4144,6 +4161,17 @@ computeDeclSlots rootTc rootMask = do
                             | Map.member (tyConName tc) (stLocalSourceTcs st)
                             , not (idName v `Set.member` stPinnedDefs st) ->
                                 DSCSlot (DeclSlotId v (nameModOf curMod (idName v)) (getOccString v))
+                        Just tc
+                            | Just names <- stUpstreamSlotNames st
+                            , not (isWithheldOrUninterp (stExt st) v)
+                            , Just owner <- Map.lookup (idName v) (extIds (stExt st))
+                            , idName owner == idName v
+                            , sourceTableId_maybe owner == Just tc
+                            , idType owner `eqType` idType v
+                            , isEmptyVarSet (tyCoVarsOfType (idType owner))
+                            , Just rhs <- Core.maybeUnfoldingTemplate (realIdUnfolding owner)
+                            , mentionsUpstream names rhs ->
+                                DSCInlined owner rhs
                         _ -> DSCNone
         slotWork (DeclSlotId v _ _) = [DSWType (idType v)]
         slotWork (DeclSlotUp m occ ty) = case lookupUpIdx m occ of
@@ -4238,7 +4266,7 @@ computeDeclSlots rootTc rootMask = do
                     (found', isNew) <- insertSlot found slot
                     let extra = if followSlotTypes && isNew then slotWork slot else []
                     stepVars visTcs visInl visUp found' vs (extra ++ rest) tcApps
-                DSCInlinedLocal w rhs ->
+                DSCInlined w rhs ->
                     stepInlined visTcs visInl visUp found w rhs $ \visInl' extra ->
                         stepVars visTcs visInl' visUp found vs (extra ++ rest) tcApps
                 DSCInlinedUp dBase body ->
@@ -4252,7 +4280,7 @@ computeDeclSlots rootTc rootMask = do
                         (found', isNew) <- insertSlot found slot
                         let extra = if followSlotTypes && isNew then slotWork slot else []
                         stepTcApps visTcs visInl visUp found' more (extra ++ rest)
-                    DSCInlinedLocal w rhs ->
+                    DSCInlined w rhs ->
                         stepInlined visTcs visInl visUp found w rhs $ \visInl' extra ->
                             stepTcApps visTcs visInl' visUp found more (extra ++ rest)
                     DSCInlinedUp dBase body ->
@@ -11804,7 +11832,8 @@ initUpstreamEnv ext up binds = do
                     )
                 )
     (env0, _) <- foldM (pushUpstream byModOcc downTypeTcs) ([], 0) (ueBindings up)
-    M (\s -> Right (env0, s{stTopEnv = env0, stInstalledTermSlots = ueInstalledTermSlots up}))
+    let names = Set.fromList [idName v | BVar v <- env0]
+    M (\s -> Right (env0, s{stTopEnv = env0, stInstalledTermSlots = ueInstalledTermSlots up, stUpstreamSlotNames = Just names}))
   where
     dedupIds = go Set.empty
       where
@@ -11915,6 +11944,7 @@ prepareImport mMod bounds families ext binds =
         False
         Map.empty
         []
+        Nothing
         IntMap.empty
     , orderedBinds
     )

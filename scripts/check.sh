@@ -2447,6 +2447,23 @@ check_ohs_forma_opt() {
   fi
 }
 
+check_ohs_context_slots() {
+  local cell="$build_dir/ohs-context-slots"
+  local dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+  local dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+  local dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+  local includes=("$dep_base" "$dep_math" "$dep_trans" "$DHCORE_LIB" "$ROOT/src")
+  local include_flags=() include
+  for include in "${includes[@]}"; do include_flags+=(-I "$include"); done
+  mkdir -p "$cell/native/"{inline,unrelated,named}
+  "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$cell/Syntax.ohs" \
+    "${include_flags[@]}" "$ohs_libdir" "$cell/syntax" 0 "$ROOT/src/DHCore/Dep/Syntax.hs" >"$cell/syntax.log"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$cell/opaque" 0 \
+    "$ROOT/importer/examples/OpaqueDependency.hs" "$cell/OpaqueDependency.ohs" >"$cell/opaque.log"
+  timeout 90 "$build_dir/raw-checks" --form-a-slots "$ohs_libdir" "$cell/native" \
+    "$ROOT/src/DHCore/Dep/Context.hs" "$cell/Syntax.ohs" "$cell/OpaqueDependency.ohs" "${includes[@]}"
+}
+
 check_ohs_assump() {
   local dep_assump_check up_opaque dep_assump_import
   echo "=== --dep upstream assumed bindings on OK lines ==="
@@ -3729,6 +3746,7 @@ done
 batch_add "ohs-bundle" check_ohs_bundle
 batch_add "ohs-forma-O0" check_ohs_forma_opt 0
 batch_add "ohs-forma-O2" check_ohs_forma_opt 2
+batch_add "ohs-context-slots" check_ohs_context_slots
 batch_add "ohs-even-O0" check_ohs_even_opt 0
 batch_add "ohs-even-O2" check_ohs_even_opt 2
 batch_add "ohs-withheld-O0" check_ohs_withheld_opt 0
