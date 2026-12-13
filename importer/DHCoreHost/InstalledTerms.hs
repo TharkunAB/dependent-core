@@ -54,6 +54,7 @@ import GHC.IfaceToCore (tcTopIfaceBindings)
 import GHC.Tc.Utils.Monad (initIfaceLcl, initIfaceLoad, withIfaceTrackLogical)
 import GHC.Types.Id (
     Id,
+    idDetails,
     idName,
     idType,
     isImplicitId,
@@ -62,9 +63,11 @@ import GHC.Types.Id (
     sourceTableId_maybe,
     uninterpTableId_maybe,
  )
+import GHC.Types.Id.Info (IdDetails (SourceTableId, VanillaId))
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TypeEnv (emptyTypeEnv)
+import GHC.Types.Var (setIdDetails)
 import GHC.Unit.Finder (InstalledFindResult (InstalledFound), findExactModule, runFinderM)
 import GHC.Unit.Module (Module, getModuleInstantiation, moduleName, moduleNameString, moduleStableString, moduleUnit)
 import GHC.Unit.Module.Deps (Usage (UsagePackageModule, usg_mod, usg_mod_hash))
@@ -98,6 +101,13 @@ Hydrate the actual saved group. Use the importer's dependency analysis
 to select a self-recursive singleton. Require its exact compiler type
 and check it without other saved definitions. Keep the resulting row
 opaque. Do not copy the body into IdInfo or source table caches.
+
+An ordinary source-table owner can also have a saved term body. Clear the
+table details on its binder only in this independent check. Keep its Name,
+type, RHS and recursive references. That check uses an empty external
+environment and requires an opaque result without family normalizations.
+The client keeps the original Id and any available source equations.
+
 The issuer maps the exact GHC Name to an opaque upstream value slot.
 Use that map only in ordinary term translation. The stored proof's module
 and binding names are outside the native source namespace. Even if a
@@ -176,13 +186,19 @@ installedTermProofs env client explicitModules opt ext binds =
                     Nothing -> pure Nothing
             _ -> pure Nothing
 
--- | Require a plain value with no usable ordinary unfolding.
+-- | Require an ordinary value with no usable unfolding.
 eligible :: Id -> Bool
 eligible v =
     not (isImplicitId v || isWithheldBodyId v)
-        && isNothing (sourceTableId_maybe v)
+        && supportedTable
         && isNothing (uninterpTableId_maybe v)
         && isNothing (Core.maybeUnfoldingTemplate (realIdUnfolding v))
+  where
+    supportedTable = case sourceTableId_maybe v of
+        Nothing -> True
+        Just _ -> case idDetails v of
+            SourceTableId{} -> True
+            _ -> False
 
 -- | Read the exact installed interface and fingerprint its body-bearing file.
 readInstalled :: HscEnv -> Module -> ModIface -> IO (Maybe (ModIface, Fingerprint))
@@ -227,15 +243,26 @@ recoverGroups env owner saved wanted = fmap concat $ mapM hydrate groups
                 $ withIfaceTrackLogical (mi_has_logical_constructs saved)
                 $ tcTopIfaceBindings types [raw]
         pure
-            [ bind
+            [ Core.Rec [(opaque, rhs)]
             | Core.Rec pairs <- decoded
-            , bind@(Core.Rec [(v, rhs)]) <- splitRecBinds pairs
+            , Core.Rec [(v, rhs)] <- splitRecBinds pairs
             , Just requested <- [Map.lookup (idName v) wanted]
             , eligible v
             , nameModule_maybe (idName v) == Just owner
             , idType v `eqType` idType requested
             , exprType rhs `eqType` idType requested
+            , Just opaque <- [opaqueStoredBinder v rhs]
             ]
+
+-- | Use an ordinary binder for the isolated proof of a saved table owner.
+-- See Note [Installed term proofs].
+opaqueStoredBinder :: Id -> Core.CoreExpr -> Maybe Id
+opaqueStoredBinder v rhs
+    | isNothing (sourceTableId_maybe v) = Just v
+    | otherwise = do
+        let self = filter ((== idName v) . idName) (exprGlobalIds rhs)
+        guard (not (null self) && all ((`eqType` idType v) . idType) self)
+        pure (setIdDetails v VanillaId)
 
 -- | Check candidate bodies and pack their opaque upstream rows.
 checkedProof :: HscEnv -> String -> Int -> [Core.CoreBind] -> Maybe OhsModule
