@@ -476,8 +476,8 @@ run_pool() {
 }
 
 run_step() {
-  run_check_module 70 "DHCore.Dep.Step" 0 5 "$ROOT/src/DHCore/Dep/Step.hs" \
-    --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction lamNoStep
+  run_check_module 70 "DHCore.Dep.Step" 0 7 "$ROOT/src/DHCore/Dep/Step.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction lamNoStep subMultUnique
   local log="$build_dir/import-selfhost/logs/070.log"
   if [[ ! -e "$WORK/failed/070" ]] && {
     ! grep -Fq 'OK   castRDelayNoStep ::' "$log" ||
@@ -485,6 +485,14 @@ run_step() {
     ! grep -Eq '^LOCAL ASSUMPTIONS castRDelayNoStep: (none|valueNoStep@[0-9]+)$' "$log"
   }; then
     echo "FAIL DHCore.Dep.Step (-O0): missing checked castRDelayNoStep with at most the valueNoStep assumption" >"$WORK/logs/070.log"
+    echo "DHCore.Dep.Step" >"$WORK/failed/070"
+  fi
+  if [[ ! -e "$WORK/failed/070" ]] && {
+    ! grep -Fq 'OK   sizeSubUnique ::' "$log" ||
+    ! grep -Fxq 'OK   sizeSubUnique: the kernel rejects the changed binding' "$log" ||
+    ! grep -Eq '^LOCAL ASSUMPTIONS sizeSubUnique: (none|coUnique@[0-9]+)$' "$log"
+  }; then
+    echo "FAIL DHCore.Dep.Step (-O0): missing checked sizeSubUnique with at most the coUnique assumption" >"$WORK/logs/070.log"
     echo "DHCore.Dep.Step" >"$WORK/failed/070"
   fi
 }
