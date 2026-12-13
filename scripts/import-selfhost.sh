@@ -437,7 +437,9 @@ run_pool() {
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   spawn_job run_check_module 86 "Data.Relation.Rewriting.Dependent" 1 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   spawn_job run_check_module 87 "Data.Relation.WellFounded.Dependent" 1 4 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
-  spawn_job run_check_module 88 "Data.Category.Dependent" 1 8 "$DEPENDENT_MATH/Data/Category/Dependent.hs"
+  spawn_job run_check_module 88 "Data.Category.Dependent" 1 38 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+    --dep "$nat_proof" --dep "$nat_properties_proof" compPreorder '$fCategoryNatPreorderMor1' '$fCategoryNatPreorderMor2' \
+    --check-only '$fCategoryOpsNatPreorderMor'
   spawn_job run_check_module 89 "Control.Monad.Chain.Dependent" 1 21 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
 
   local pid rc=0
@@ -469,7 +471,8 @@ stage_provider 1 nat "$DEPENDENT_BASE/Data/Nat/Dependent.hs" "$nat_proof"
 require_provider_mutations nat plus mul compareNat
 stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" "$nat_properties_proof" \
   --dep "$nat_proof" -I "${nat_proof%/*}"
-require_provider_mutations nat-properties plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero
+require_provider_mutations nat-properties \
+  plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero leTrans
 
 rc_ctx_both=0
 rc_ctx_omit=0
