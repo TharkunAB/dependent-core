@@ -97,7 +97,8 @@ import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
 import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
 import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv)
-import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idDetails, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Id.Info (IdDetails (VanillaId))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
@@ -9478,7 +9479,9 @@ per byte. At the terminator, unpackCString# returns nil and
 unpackAppendCString# returns its suffix. Translate that suffix once as
 the last lazy tail. The ordinary constructor translation checks the
 list and Char fields. Match the known keys and the exact native types at
-full application. This rule only reads literal bytes in the Core node.
+full application. For an append, a compiler-generated global may hold
+the literal. Check the exact live Id and its ordinary top-level
+unfolding. A bare LitString has no computation to move or duplicate.
 -}
 
 -- | Translate the exact literal bytes and keep the original lazy tail.
@@ -9487,6 +9490,33 @@ trLiteralCString env bytes suffix
     | BS.all (\byte -> byte > 0 && byte <= 0x7f) bytes =
         trExpr env (BS.foldr (mkConsExpr charTy . mkCharExpr . chr . fromIntegral) suffix bytes)
     | otherwise = failM "string literal contains a NUL or a non-ASCII byte"
+
+-- | Read an append literal from Core or its exact loaded global Id.
+appendCStringBytes :: [Bnd] -> Core.CoreExpr -> M BS.ByteString
+appendCStringBytes _ (Core.Lit (LitString bytes)) = pure bytes
+appendCStringBytes env (Core.Var v)
+    | isGlobalId v
+    , isNothing (bndOf v env)
+    , Just _ <- nameModule_maybe (idName v)
+    , idType v `eqType` addrPrimTy
+    , VanillaId <- idDetails v = do
+        loaded <- M (\st -> Right (Map.lookup (idName v) (extIds (stExt st)), st))
+        case loaded >>= literalUnfolding of
+            Just bytes | matches bytes -> pure bytes
+            _ -> failM "unpackAppendCString# requires a live literal Addr# unfolding"
+  where
+    literalUnfolding live
+        | idName live == idName v
+        , isGlobalId live
+        , idType live `eqType` addrPrimTy
+        , VanillaId <- idDetails live
+        , Core.CoreUnfolding{Core.uf_src = Core.VanillaSrc, Core.uf_is_top = True, Core.uf_tmpl = Core.Lit (LitString bytes)} <- realIdUnfolding live =
+            Just bytes
+        | otherwise = Nothing
+    matches bytes = case realIdUnfolding v of
+        Core.NoUnfolding -> True
+        _ -> literalUnfolding v == Just bytes
+appendCStringBytes _ _ = failM "unpackAppendCString# requires a literal address"
 
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
@@ -9499,12 +9529,13 @@ trApp env expr = case Core.collectArgs expr of
                     trLiteralCString env bytes (mkNilExpr charTy)
             _ -> failM "unpackCString# requires a direct literal at its native type"
         | v `hasKey` unpackCStringAppendIdKey -> case args of
-            [Core.Lit (LitString bytes), suffix]
+            [address, suffix]
                 | isGlobalId v
                 , idType v `eqType` R.mkVisFunTyManyU addrPrimTy (R.mkVisFunTyManyU stringTy stringTy)
-                , exprType suffix `eqType` stringTy ->
+                , exprType suffix `eqType` stringTy -> do
+                    bytes <- appendCStringBytes env address
                     trLiteralCString env bytes suffix
-            _ -> failM "unpackAppendCString# requires a direct literal and a String suffix at its native type"
+            _ -> failM "unpackAppendCString# requires a literal address and a String suffix at its native type"
     (Core.Var v, args)
         | markedSoloWorker v -> trMarkedSoloCall env v args
         | markedUnitWorker v -> trMarkedUnitCall env v args
