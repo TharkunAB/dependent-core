@@ -302,12 +302,14 @@ run_pool() {
   spawn_job run_check_module 42 "Data.Tree.AVL.Dependent" 0 21 "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs"
   # dependent-libraries@606589f (ef42e6e) indexed RNode/BNode directly (22 -> 15; 0 failed).
   spawn_job run_check_module 43 "Data.Tree.RedBlack.Dependent" 0 15 "$DEPENDENT_CONTAINERS/Data/Tree/RedBlack/Dependent.hs"
-  spawn_job run_check_module 44 "Data.Heap.Dependent" 0 16 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs"
+  spawn_job run_check_module 44 "Data.Heap.Dependent" 0 19 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
+    rankLeftist rankHeap makeT
   spawn_job run_check_module 45 "Data.List.Sorted.Dependent" 0 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
   spawn_job run_check_module 46 "Data.Queue.Dependent" 0 12 "$DEPENDENT_CONTAINERS/Data/Queue/Dependent.hs"
   spawn_job run_check_module 47 "Data.Deque.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
   spawn_job run_check_module 48 "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
-  spawn_job run_check_module 49 "Data.Sequence.Dependent" 0 25 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" splitFin
+  spawn_job run_check_module 49 "Data.Sequence.Dependent" 0 100 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" \
+    splitFin viewLSeq viewRSeq
   # dependent-libraries@69d817b (192089a) backed Map/Set with AVLMap wrappers (6 -> 2, 4 -> 1; 0 failed).
   spawn_job run_check_module 50 "Data.Map.Dependent" 0 2 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
   spawn_job run_check_module 51 "Data.Set.Dependent" 0 1 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
@@ -348,7 +350,8 @@ run_pool() {
   spawn_job run_check_module 79 "Data.Iso.Dependent" 1 53 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   spawn_job run_check_module 80 "Data.Relation.Dependent" 1 24 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
   spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 24 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
-  spawn_job run_check_module 82 "Data.Heap.Dependent" 1 21 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs"
+  spawn_job run_check_module 82 "Data.Heap.Dependent" 1 24 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
+    rankLeftist rankHeap '$wmakeT'
   spawn_job run_check_module 83 "Data.List.Sorted.Dependent" 1 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
   spawn_job run_check_module 84 "Data.List.Dependent.All" 1 20 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
