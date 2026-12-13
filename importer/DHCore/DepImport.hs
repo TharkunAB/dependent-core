@@ -100,9 +100,9 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
 import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
-import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv, isOneShotInfo)
+import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), SourceTableOrigin (NominalSourceTable), isDeadOcc, isMarkedCbv, isOneShotInfo)
 import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idDetails, idJoinArity, idName, idOccInfo, idOneShotInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
-import GHC.Types.Id.Info (IdDetails (VanillaId))
+import GHC.Types.Id.Info (IdDetails (SourceTableId, VanillaId))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
@@ -5158,16 +5158,7 @@ trTy' env t = case t of
                 | Fam.appliedPromotedResultFamily tc args -> do
                     use <- trAppliedPromotedFamilyUse tc args
                     trTy env (Fam.useRhs use)
-                | isTypeFamilyTyCon tc -> do
-                    let mask = maskOf tc args
-                    unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
-                    checkFamilyClassifierMask tc args mask
-                    resolved <- trFamilyApplication env tc args mask
-                    case resolved of
-                        Left use -> trConstraintRhs env use
-                        Right (f, declSlots) -> do
-                            slotArgs <- mapM (slotArgIn env) declSlots
-                            TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
+                | isTypeFamilyTyCon tc -> trFamilyTy env tc args
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
@@ -5227,6 +5218,25 @@ trTy' env t = case t of
         | Just i <- indexOf v env = pure (TVar (nat i))
         | isGlobalId v || isJust (bndOf v env) = reflect <$> tyIdRef env v
         | otherwise = failM ("free variable in a type: " ++ pp v)
+
+-- | Keep the ordinary family path when concrete-carrier normalization fails.
+trFamilyTy :: [Bnd] -> TyCon -> [R.Type] -> M Ty
+trFamilyTy env tc args
+    | Fam.knownCarrierBindShape tc args = do
+        result <- tryM (trKnownCarrierBind env tc args)
+        either (const ordinary) (pure . reflect) result
+    | otherwise = ordinary
+  where
+    ordinary = do
+        let mask = maskOf tc args
+        unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
+        checkFamilyClassifierMask tc args mask
+        resolved <- trFamilyApplication env tc args mask
+        case resolved of
+            Left use -> trConstraintRhs env use
+            Right (f, declSlots) -> do
+                slotArgs <- mapM (slotArgIn env) declSlots
+                TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
 
 {- Note [Global TermVarTy in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5618,6 +5628,9 @@ tyExpr' env t = case t of
                 | Fam.appliedPromotedResultFamily tc args -> do
                     use <- trAppliedPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
+                | Fam.knownCarrierBindShape tc args -> do
+                    result <- tryM (trKnownCarrierBind env tc args)
+                    either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -7256,6 +7269,103 @@ trPromotedRhs captures constructor t = case coreFullView t of
             constructor (nat d) (nat (dataConTag dc - 1)) <$> mapM (trPromotedRhs captures constructor) fields
     _ -> failM "promoted family RHS is not a constructor template"
 
+{- Note [Known-carrier family results]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An open family can return a value of a carrier selected by an earlier
+argument. The kernel's ordinary family declarations return Type. For a
+known carrier, use the authentic native branch to translate the application
+as a call to a checked source definition.
+
+The native matcher verifies the captures, casts and branch identity. The
+importer verifies the exact nominal source table and translates the current
+helper body in a closed scope. A definition in the translation environment
+must agree with that body. A value slot alone supplies no equation.
+An explicit native axiom must also prove the translated endpoints.
+-}
+
+-- | Normalize an eligible family using its current checked source definition.
+trKnownCarrierBind :: [Bnd] -> TyCon -> [R.Type] -> M Expr
+trKnownCarrierBind env tc args = do
+    families <- M (\st -> Right (stFamily st, st))
+    use <- either failM pure (Fam.knownCarrierBindUse families tc args)
+    withSeen (tyConName tc) $ case coreFullView (Fam.useRhs use) of
+        R.CastTy bare co
+            | coercionRole co == R.Nominal
+            , Just (table, actual) <- splitTyConApp_maybe (coreFullView bare) -> do
+                let Pair domain result = coercionKind co
+                unless (eqType domain (typeKind bare) && eqType result (typeKind (Fam.useRhs use))) $
+                    failM "different helper and family result kinds"
+                either failM pure (Fam.checkArgumentKinds (tyConTyVars table) actual)
+                checkKnownCarrierSource env (Fam.useAxiom use) table
+                recordFamilyNormalization tc use
+                tyExpr env (Fam.useRhs use)
+        _ -> failM "known-carrier family has no exact nominal helper RHS"
+
+-- | Require the current nominal source owner and a checked equation or live body.
+checkKnownCarrierSource :: [Bnd] -> Name -> TyCon -> M ()
+checkKnownCarrierSource env origin table = do
+    st <- M (\s -> Right (s, s))
+    ax <- maybe (failM "native helper has no source-table axiom") pure (closedFamilyTyConCoAxiom_maybe table)
+    let tableName = tyConName table
+        ext = stExt st
+        local = Map.lookup tableName (stLocalSourceTcs st)
+        imported = Map.lookup tableName (extSourceTcs ext)
+        sameOwner f actual = idName f == idName actual && eqType (idType f) (idType actual)
+        liveDetails owner = case idDetails owner of
+            SourceTableId ownerName liveTable NominalSourceTable
+                | Just liveAx <- closedFamilyTyConCoAxiom_maybe liveTable ->
+                    ownerName == idName owner
+                        && tyConName liveTable == tableName
+                        && eqType (tyConKind liveTable) (tyConKind table)
+                        && coAxiomName liveAx == coAxiomName ax
+                        && coAxiomRole liveAx == R.Nominal
+            _ -> False
+    owner <- maybe (failM "live nominal helper owner absent") pure (local <|> imported)
+    candidate <- sourceFun env table
+    unless
+        ( liveDetails owner
+            && coAxiomRole ax == R.Nominal
+            && tyConName (co_ax_tc ax) == tableName
+            && nameModule_maybe (coAxiomName ax) == nameModule_maybe (idName owner)
+            && nameModule_maybe origin == nameModule_maybe (idName owner)
+            && nameModule_maybe tableName == nameModule_maybe (idName owner)
+            && maybe False (sameOwner owner) candidate
+            && not (isWithheldOrUninterp ext owner)
+        ) $
+        failM "known-carrier helper owner, table or nominal origin differs"
+    nativeBody <- case Map.lookup (idName owner) (stLocalDefs st) of
+        Just (live, rhs, False) | sameOwner owner live -> pure rhs
+        Nothing
+            | isNothing local
+            , Just live <- Map.lookup (idName owner) (extIds ext)
+            , sameOwner owner live
+            , liveDetails live -> do
+                withheld <- reachesWithheld live
+                when withheld $ failM "known-carrier helper body reaches an opaque definition"
+                lookupExtUnfolding live >>= maybe (failM "known-carrier helper has no live body") pure
+        _ -> failM "known-carrier helper has no live nonrecursive body"
+    ty <- trLiftedTy [] (idType owner)
+    body <- withSeen (idName owner) (trBinderRhs [] owner nativeBody)
+    sig <- currentSig
+    case Kernel.wfSig sig of
+        Just ws | isJust (Kernel.check sig (Kernel.checkedRolesOf sig ws) [] body ty) -> pure ()
+        _ -> failM "the kernel rejects the closed nominal helper definition"
+    case bndOf owner env of
+        Just (i, BVar actual)
+            | sameOwner owner actual
+            , isJust local
+            , i > 0
+            , BTransparent (Just checkedName) storedTy storedBody <- env !! (i - 1)
+            , checkedName == idName owner && storedTy == ty && storedBody == body -> pure ()
+        Just (_, BDef actual _ False)
+            | sameOwner owner actual && isJust local -> checkBody owner body
+        Nothing | isNothing local -> checkBody owner body
+        _ -> failM "known-carrier helper is opaque or differs from the checked live body"
+  where
+    checkBody owner body = do
+        used <- varRef env owner
+        unless (used == body) $ failM "known-carrier helper differs from the checked live body"
+
 -- | Prove equality of the normalized endpoints of an authenticated native axiom.
 trNormalizedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> Fam.FamilyUse -> M Co
 trNormalizedFamilyAxiom env native use = do
@@ -7414,7 +7524,21 @@ See Note [Form A family slot ordering].
 trRegisteredAxiom :: [Bnd] -> CoAxiomRule -> [R.Coercion] -> M Co
 trRegisteredAxiom env rule cos = do
     families <- M (\st -> Right (stFamily st, st))
-    use <- either failM pure (Fam.decodeFamily families rule cos)
+    case Fam.decodeFamily families rule cos of
+        Right use -> trRegisteredFamilyUse env use
+        Left err
+            | Right use <- Fam.decodeKnownCarrierBind families rule cos -> do
+                checked <- tryM $ do
+                    let tc = Fam.familyTyCon (Fam.useDecl use)
+                    left <- inTypeContext (reflect <$> trKnownCarrierBind env tc (Fam.useLhs use))
+                    right <- trTy env (Fam.useRhs use)
+                    maybe (failM "known-carrier family endpoints differ") pure (bridgeCastTy left right)
+                either (const (failM err)) pure checked
+            | otherwise -> failM err
+
+-- | Translate the ordinary lifted or promoted family forms.
+trRegisteredFamilyUse :: [Bnd] -> Fam.FamilyUse -> M Co
+trRegisteredFamilyUse env use = do
     let tc = Fam.familyTyCon (Fam.useDecl use)
     let args = Fam.useLhs use
     if Fam.promotedResultFamily tc args

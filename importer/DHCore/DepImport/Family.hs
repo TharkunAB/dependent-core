@@ -15,6 +15,9 @@ module DHCore.DepImport.Family (
     constraintNormalizationApplication,
     constraintNormalizationUse,
     decodeFamily,
+    knownCarrierBindShape,
+    knownCarrierBindUse,
+    decodeKnownCarrierBind,
     checkArgumentKinds,
     monomorphicDatatype,
     promotedResultFamily,
@@ -38,18 +41,20 @@ import Data.List (findIndex, isPrefixOf, nub, sortBy, tails)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, isJust, isNothing)
 import qualified Data.Set as Set
-import GHC.Builtin.WiredIn.Types (liftedTypeKind)
-import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
+import GHC.Builtin.WiredIn.Types (liftedTypeKind, unmatchableDataConTy)
+import GHC.Core.Coercion (coercionKind, coercionLKind, coercionRole, isReflCo, mkSymCo)
 import GHC.Core.Coercion.Axiom
 import GHC.Core.DataCon (DataCon, dataConExTyCoVars, dataConFullSig, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArity, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, isLazyDataConRep, isVanillaDataCon)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
-import GHC.Core.TyCo.FVs (tyCoVarsOfType)
+import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type (TermVarTy), scaledMult, scaledThing)
+import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as Subst
 import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isConstraintKind, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isConstraintKind, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkCastTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Data.FastString (fsLit)
+import GHC.Data.Pair (Pair (..))
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT, hsc_units)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe, stableNameCmp)
@@ -214,7 +219,11 @@ closedCoveringBranch _ = Nothing
 
 -- | Decode a branch without using the axiom application's cached incompatibility list.
 decodeFamily :: FamilyEnv -> CoAxiomRule -> [Coercion] -> Either String FamilyUse
-decodeFamily env rule args = do
+decodeFamily = decodeFamilyWith validFamilyResult
+
+-- | Authenticate native branch identity and its raw and registered endpoints.
+decodeFamilyWith :: (TyCon -> [Type] -> Type -> Bool) -> FamilyEnv -> CoAxiomRule -> [Coercion] -> Either String FamilyUse
+decodeFamilyWith acceptsResult env rule args = do
     (claimed, flavour, rawIndex, name, raw) <- case rule of
         UnbranchedAxiom ax -> pure (coAxiomTyCon ax, OpenFamily, 0, coAxiomName ax, coAxiomSingleBranch ax)
         BranchedAxiom ax i -> do
@@ -232,8 +241,8 @@ decodeFamily env rule args = do
         _ -> Left "family axiom does not identify a declared branch"
     let ts = map coercionLKind args
     unless (all (\c -> coercionRole c == Nominal && isReflCo c) args) (Left "family instantiation needs reflexive nominal arguments")
-    (lhs, rhs) <- instantiate (familyTyCon decl) b ts
-    (rawLhs, rawRhs) <- instantiate (familyTyCon decl) raw ts
+    (lhs, rhs) <- instantiateFamilyWith acceptsResult (familyTyCon decl) b ts
+    (rawLhs, rawRhs) <- instantiateFamilyWith acceptsResult (familyTyCon decl) raw ts
     unless (eqTypes lhs rawLhs && eqType rhs rawRhs) (Left "family endpoints disagree with the registered declaration")
     let apart a z = or (zipWith rigidMismatch a z)
     case flavour of
@@ -243,6 +252,101 @@ decodeFamily env rule args = do
                 (all (apart lhs . coAxBranchLHS . snd) (take index branches) || isJust (closedCoveringBranch decl))
                 (Left "earlier closed family branch has no rigid mismatch")
     pure (FamilyUse decl index name ts lhs rhs)
+
+{- | Recognize a saturated monadic bind telescope at a rigid carrier head.
+The result and the two value domains must use the same live classifier.
+This preliminary test grants no equation authority.
+-}
+knownCarrierBindShape :: TyCon -> [Type] -> Bool
+knownCarrierBindShape tc args = case (famTyConFlav_maybe tc, tyConTyVars tc, args) of
+    (Just OpenTypeFamilyTyCon, [m, a, b, x, k], [headTy, _, _, _, _])
+        | tyConArity tc == 5
+        , not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
+        , Just (carrier, parameters) <- splitTyConApp_maybe (coreFullView headTy)
+        , isAlgTyCon carrier
+        , not (isNewTyCon carrier || isCoinductiveTyCon carrier)
+        , length parameters + 1 == tyConArity carrier
+        , Just (spec, [mArg, bArg]) <- splitTyConApp_maybe (coreFullView (tyConResKind tc))
+        , Just OpenTypeFamilyTyCon <- famTyConFlav_maybe spec
+        , eqTypes [mArg, bArg] (map mkTyVarTy [m, b])
+        , eqType (tyVarKind x) (mkTyConApp spec (map mkTyVarTy [m, a]))
+        , R.FunTy R.FTF_T_T match mult dom cod <- coreFullView (tyVarKind k)
+        , eqType match unmatchableDataConTy
+        , isManyTy mult
+        , eqType dom (mkTyVarTy a)
+        , eqType cod (tyConResKind tc) ->
+            all (isLiftedTypeKind . tyVarKind) [a, b]
+    _ -> False
+
+-- | Select one live rule. Capture the ordinary head parameters and invert
+-- the two explicit nominal casts using the already captured prefix.
+knownCarrierBindUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
+knownCarrierBindUse env tc args = do
+    decl <- lookupFamily env tc
+    let live = familyTyCon decl
+        branches = familyBranches decl
+    unless (eqType (tyConKind live) (tyConKind tc) && knownCarrierBindShape live args) $
+        Left "outside known-carrier family result"
+    checkArgumentKinds (tyConTyVars live) args
+    checkOpenApartness branches
+    case [(index, origin, branch, ts) | (index, (origin, branch)) <- zip [0 ..] branches, Just ts <- [matchBranch branch]] of
+        [(index, origin, branch, ts)] -> do
+            (lhs, rhs) <- instantiateFamilyWith acceptsKnownCarrier live branch ts
+            unless
+                ( eqTypes lhs args
+                    && and [or (zipWith rigidMismatch lhs (coAxBranchLHS other)) | (i, (_, other)) <- zip [0 ..] branches, i /= index]
+                ) $
+                Left "known-carrier family endpoints differ or a competing branch applies"
+            pure (FamilyUse decl index origin ts lhs rhs)
+        _ -> Left "no unique known-carrier family equation"
+  where
+    matchBranch branch = do
+        let vars = coAxBranchTyVars branch
+        [actualHead, a, b, x, k] <- pure args
+        [patHead, pa, pb, px, pk] <- pure (coAxBranchLHS branch)
+        (headTc, ts) <- splitTyConApp_maybe (coreFullView actualHead)
+        (patTc, ps) <- splitTyConApp_maybe (coreFullView patHead)
+        guard (headTc == patTc && length ps == length ts)
+        names <- traverse getTyVar_maybe (ps ++ [pa, pb])
+        guard (length (nub names) == length names && all (`elem` vars) names)
+        let prefix = zip names (ts ++ [a, b])
+        xv <- matchCast vars prefix px x
+        kv <- matchCast vars (prefix ++ [xv]) pk k
+        let bindings = prefix ++ [xv, kv]
+        guard (length bindings == length vars)
+        traverse (`lookup` bindings) vars
+    matchCast vars prefix patternTy actual = do
+        R.CastTy (R.TyVarTy v) co <- pure (coreFullView patternTy)
+        guard (v `elem` vars && v `notElem` map fst prefix && coercionRole co == Nominal)
+        guard (isEmptyVarSet (tyCoVarsOfCo co `minusVarSet` mkVarSet (map fst prefix)))
+        let subst = Subst.zipTvSubst (map fst prefix) (map snd prefix)
+            co' = Subst.substCo subst co
+            Pair from to = coercionKind co'
+            raw = mkCastTy actual (mkSymCo co')
+        guard (eqType from (Subst.substTy subst (tyVarKind v)))
+        guard (eqType to (typeKind actual) && eqType from (typeKind raw))
+        pure (v, raw)
+
+-- | Accept a native axiom only at the independently selected live rule.
+decodeKnownCarrierBind :: FamilyEnv -> CoAxiomRule -> [Coercion] -> Either String FamilyUse
+decodeKnownCarrierBind env rule args = do
+    native <- decodeFamilyWith acceptsKnownCarrier env rule args
+    let tc = familyTyCon (useDecl native)
+    selected <- knownCarrierBindUse env tc (useLhs native)
+    unless
+        ( useAxiom selected == useAxiom native
+            && useBranch selected == useBranch native
+            && eqTypes (useArguments selected) (useArguments native)
+            && eqTypes (useLhs selected) (useLhs native)
+            && eqType (useRhs selected) (useRhs native)
+        ) $
+        Left "known-carrier equation has a different native origin or endpoint"
+    pure native
+
+-- | Check the result of the selected branch before any Core body is used.
+acceptsKnownCarrier :: TyCon -> [Type] -> Type -> Bool
+acceptsKnownCarrier tc lhs rhs =
+    knownCarrierBindShape tc lhs && tcIsLiftedTypeKind (typeKind (typeKind rhs))
 
 -- | Check apartness of the loaded ordinary open equations.
 checkOpenApartness :: [(Name, CoAxBranch)] -> Either String ()
@@ -496,7 +600,11 @@ appliedPromotedFamilyUse env tc args = do
 
 -- | Instantiate a homogeneous type-only telescope in binder order.
 instantiate :: TyCon -> CoAxBranch -> [Type] -> Either String ([Type], Type)
-instantiate tc b ts = do
+instantiate = instantiateFamilyWith validFamilyResult
+
+-- | Check the native structure and scope before applying a result restriction.
+instantiateFamilyWith :: (TyCon -> [Type] -> Type -> Bool) -> TyCon -> CoAxBranch -> [Type] -> Either String ([Type], Type)
+instantiateFamilyWith acceptsResult tc b ts = do
     let vs = coAxBranchTyVars b
         ps = coAxBranchLHS b
     unless (null (coAxBranchCoVars b) && null (cab_eta_tvs b) && length ps == tyConArity tc) (Left "unsupported family telescope")
@@ -507,13 +615,19 @@ instantiate tc b ts = do
         rhs = Subst.substTy subst (coAxBranchRHS b)
         result = typeKind rhs
     unless (eqType (typeKind (mkTyConApp tc lhs)) result) (Left "family equation result kinds differ")
-    let appliedNullary = case appliedPromotedCarrier tc lhs of
+    unless (acceptsResult tc lhs rhs) (Left "family result requires a lifted representation")
+    pure (lhs, rhs)
+
+-- | Preserve the result restrictions of the ordinary family path.
+validFamilyResult :: TyCon -> [Type] -> Type -> Bool
+validFamilyResult tc lhs rhs =
+    isLiftedTypeKind result
+        || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result))
+        || case appliedPromotedCarrier tc lhs of
             Just (_, parent, params) -> nullaryAtCarrier parent params rhs
             Nothing -> False
-    unless
-        (isLiftedTypeKind result || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result)) || appliedNullary)
-        (Left "family result requires a lifted representation")
-    pure (lhs, rhs)
+  where
+    result = typeKind rhs
 
 -- | Check a native application against its telescope in binder order.
 checkArgumentKinds :: [TyVar] -> [Type] -> Either String ()

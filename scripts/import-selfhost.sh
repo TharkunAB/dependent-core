@@ -158,7 +158,7 @@ require_provider_mutations() {
   done
 }
 
-# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
+# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
@@ -167,7 +167,10 @@ run_check_module() {
     proof_flags+=(--dep "$2" -I "${2%/*}")
     shift 2
   done
-  if [[ ${#proof_flags[@]} -gt 0 ]]; then
+  if [[ ${1:-} == --show-assumptions ]]; then
+    proof_flags+=(--show-assumptions)
+    shift
+  elif [[ ${#proof_flags[@]} -gt 0 ]]; then
     proof_flags+=(--show-assumptions)
   fi
   local tag jdir full_log out rc checked failed outside rejected accepted name
@@ -412,7 +415,8 @@ run_pool() {
   spawn_job run_check_module 51 "Data.Set.Dependent" 0 8 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs" \
     --dep "$avl_proof" --dep "$map_proof" fromList insert singleton toAscList --check-only empty null size member
   spawn_job run_check_module 52 "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
-  spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs"
+  spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs" \
+    --show-assumptions '$cmBindCongL' '$cmBindCongL1'
   spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
   spawn_job run_check_module 55 "Control.Monad.Trans.Except.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs"
   spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"
