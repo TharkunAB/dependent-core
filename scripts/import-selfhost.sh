@@ -327,11 +327,11 @@ run_pool() {
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
   spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
     '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
-    '$fEqExpr_$c==' '$fEqRArg_$c=='
+    '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList'
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
   spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/=' \
-    '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec'
+    '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
   spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
   if [[ "$typing_cached" -eq 0 ]]; then
     spawn_job run_typing
