@@ -74,13 +74,14 @@ import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
+import GHC.Core.Make (pAT_ERROR_ID)
 import GHC.Core.Make (mkCharExpr, mkConsExpr, mkNilExpr)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
@@ -296,6 +297,7 @@ data St = St
     , stDeclKeys :: IntMap.IntMap DeclKey
     , stExplicitDeclKeys :: !(Set.Set DeclKey)
     , stDecls :: Map.Map Int Decl
+    , stLiveCaseDecls :: !(IntMap.IntMap TyCon)
     , stNext :: Int
     , stCurrentOwner :: !String
     , stExternalGroups :: Map.Map Module (Map.Map Name [(Id, Core.CoreExpr)])
@@ -4655,7 +4657,11 @@ tyConInfoMasked tc mask = do
                             }
                         )
             decl <- trDeclMasked tc mask slots
-            M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
+            M $ \s ->
+                let live = case decl of
+                        MkDecl{} -> IntMap.insert i tc (stLiveCaseDecls s)
+                        _ -> stLiveCaseDecls s
+                 in Right ((), s{stDecls = Map.insert i decl (stDecls s), stLiveCaseDecls = live})
             pure (i, slots)
 
 -- | The key for an ordinary declaration with its native kind mask.
@@ -11152,9 +11158,65 @@ specialiseCaseDefault outer tc params (Core.Alt Core.DEFAULT [] original@(Core.C
         Var.isNonCoVarId v && isManyTy (Var.idMult v) && isLiftedTypeKind (typeKind t) && idType v `eqType` t
 specialiseCaseDefault _ _ _ _ = Nothing
 
+{- Note [Failure defaults in ordinary constructor arms]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can implement an empty match as a strict case with a wired match
+failure default. In a direct constructor arm, the live nominal
+coercion binders can rule out every constructor of the inner scrutinee.
+Keep both scrutinies. Give each omitted constructor its full live
+telescope and check a contradiction in that telescope.
+
+Both case declarations must have been translated from live GHC in
+this import. A seeded ordinary declaration can have an obsolete
+constructor, slot or equation. The proof uses the enclosing arm's
+actual nominal coercions and the omitted constructor's nominal slots.
+It does not use a lifted equality field or a call equation.
+-}
+
+-- | Recognize the direct default used by a programmatic empty case.
+ordinaryFailureCase :: Core.CoreExpr -> Maybe (Core.CoreExpr, Id, R.Type)
+ordinaryFailureCase
+    (Core.Case scrut@(Core.Var v) b result [Core.Alt Core.DEFAULT [] (Core.Case failure marker result' [])])
+        | all (\w -> Var.isNonCoVarId w && not (isJoinId w)) [v, b, marker]
+        , idType v `eqType` idType b
+        , isLiftedTypeKind (typeKind (idType v))
+        , result `eqType` result'
+        , idType marker `eqType` unitTy
+        , (Core.Var err, [Core.Type rep, Core.Type ty, Core.Lit (LitString _)]) <- Core.collectArgs failure
+        , err == pAT_ERROR_ID
+        , idType err `eqType` idType pAT_ERROR_ID
+        , rep `eqType` liftedRepTy
+        , ty `eqType` unitTy
+        , exprType failure `eqType` unitTy =
+            Just (scrut, b, result)
+ordinaryFailureCase _ = Nothing
+
+-- | Require a fresh ordinary declaration and all of its native constructors.
+liveCaseConstructors :: TyCon -> Int -> M [DataCon]
+liveCaseConstructors tc d = do
+    st <- M (\s -> Right (s, s))
+    let native = tyConDataCons tc
+        mismatch = failM ("failure default requires a live ordinary constructor table: " ++ pp tc)
+        exact (tag, dc) = dataConTyCon dc == tc && dataConTag dc == tag && not (retainedTele dc)
+    case Map.lookup d (stDecls st) of
+        Just (MkDecl _ cons)
+            | not (stInType st)
+            , IntMap.lookup d (stLiveCaseDecls st) == Just tc
+            , isAlgTyCon tc
+            , not (isBoxedEqTyCon tc || isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
+            , not (null native)
+            , length cons == length native
+            , all exact (zip [1 ..] native) ->
+                pure native
+        _ -> mismatch
+
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
-trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
+trCase = trCaseWithApartness Nothing
+
+-- | Select the allowed enclosing coercions for a checked failure default.
+trCaseWithApartness :: Maybe [Var] -> [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trCaseWithApartness Nothing env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
     | isCoVar b
     , Just (tc, _) <- splitTyConApp_maybe (idType innerWild)
     , not (isNewTyCon tc)
@@ -11164,7 +11226,7 @@ trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coer
             subst = CoreSubst.extendCvSubst (CoreSubst.extendSubstInScopeList (CoreSubst.mkEmptySubst scope) (b : bs)) b rhsCo
             rhs' = CoreSubst.substExpr subst rhs
          in trCase env dict innerWild resTy [Core.Alt (Core.DataAlt dc) bs rhs']
-trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
+trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collectArgs scrut of
     (Core.Var sel, args)
         | Just cls <- isClassOpId_maybe sel
         , isCoVar b
@@ -11220,6 +11282,10 @@ trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
         when (any (not . null . unpackedLiftedFields mask) (tyConDataCons tc)) $
             checkUnpackedWorkerAlts tc mask tyArgs alts
         (d, declSlots) <- tyConInfoMasked tc mask
+        forM_ apartVars $ \_ -> do
+            unless (null originalAlts) $ failM "certified default must omit every alternative"
+            _ <- liveCaseConstructors tc d
+            pure ()
         q <- trMultTy env (Var.idMult b)
         scrut' <- trExpr env scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
@@ -11238,6 +11304,19 @@ trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
                         else pure Nothing
                 let boxResult = maybe id boxIntResult resultBox
                     trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
+                    trDataArm bs scope rhs
+                        | Just (inner, innerBinder, innerResult) <- ordinaryFailureCase rhs
+                        , innerResult `eqType` resTy
+                        , isLiftedTypeKind (typeKind resTy)
+                        , let nominal = [v | v <- bs, isCoVar v, isJust (eqSides (varType v))]
+                        , not (null nominal) = do
+                            checked <- tryM $ do
+                                native <- liveCaseConstructors tc d
+                                unless ([dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts] == native && length originalAlts == length native) $
+                                    failM "failure default requires a complete enclosing constructor table"
+                                trCaseWithApartness (Just nominal) scope inner innerBinder innerResult []
+                            either (const (trArm scope rhs)) pure checked
+                        | otherwise = trArm scope rhs
                     resultType scope = maybe (trTy scope resTy) (pure . TCon) resultBox
                     unbox = if isJust resultBox then unboxIntResult else id
                     bDead =
@@ -11293,12 +11372,12 @@ trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
                                                 conExpr = Core.mkConApp dc (map Core.Type tyArgs ++ map Core.varToCoreExpr bs)
                                              in Core.Let (Core.NonRec bLocal conExpr) rhs
                                         | otherwise = rhs
-                                 in altLams env dc qEff argEnv slots bs trArm rhs' liftedRes
+                                 in altLams env dc qEff argEnv slots bs (trDataArm bs) rhs' liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis qEff slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt env dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt env dc slots ty
+                                        _ -> absurdAlt apartVars env dc slots ty
                         pure (unbox (ECase qEff scrut' r alts'))
                     else do
                         bTy <- trTy env (idType b)
@@ -11309,12 +11388,12 @@ trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
                         ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs trArm rhs liftedRes
+                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs (trDataArm bs) rhs liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis q1 slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt inner dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt inner dc slots ty
+                                        _ -> absurdAlt apartVars inner dc slots ty
                         pure (ELet q bTy scrut' (unbox (ECase q1 (EVar 0) r alts')))
         case decl of
             Just (MkNewDecl _ _) -> case alts of
@@ -11441,41 +11520,52 @@ promoted constructors with different indices, then 'EAbsurd' at that
 coercion. A non-dependent 'SField' slot shifts @b@ under 'ELam', because
 'TArr' does not bind a variable in 'Ty'.
 -}
-absurdAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
-absurdAlt env0 dc slots ty = do
-    eqs0 <- envEqs env0
+absurdAlt :: Maybe [Var] -> [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
+absurdAlt apartVars env0 dc slots ty = do
+    eqs0 <- envEqsFrom apartVars env0
     sig <- currentSig
     go sig env0 eqs0 slots ty
   where
+    findApart sig scope eqs =
+        findApartCo eqs <|> case apartVars of
+            Nothing -> findApartCallCo sig scope eqs
+            Just _ -> Nothing
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
     go sig curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
             env' = BAnon : curEnv
-         in case findApartCo eqs' <|> findApartCallCo sig env' eqs' of
+         in case findApart sig env' eqs' of
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
                 Nothing -> ECoLam t1 t2 <$> go sig env' eqs' ss b
     go sig curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go sig curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) = ELamR ModeP Required mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go sig curEnv eqs (SSizeOrd{} : ss) (TSizeArr p b) = ESizeOrdLam p <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs [] r = case findApartCo eqs <|> findApartCallCo sig curEnv eqs of
+    go sig curEnv eqs [] r = case findApart sig curEnv eqs of
         Just co -> pure (EAbsurd r co)
         Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
     go _ _ _ _ _ = failM "importer bug: an alternative type does not match its constructor"
 
 -- | Collect nominal equality coercions bound in @env@.
 envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
-envEqs env = go 0 env
+envEqs = envEqsFrom Nothing
+
+-- | Collect the allowed nominal coercions from their exact lexical binders.
+envEqsFrom :: Maybe [Var] -> [Bnd] -> M [(Ty, Ty, Co)]
+envEqsFrom allowed env = go 0 env
   where
+    matches v w = v == w && varType v `eqType` varType w
     go _ [] = pure []
-    go i (BRefinement l r : rest) = do
-        more <- go (i + 1) rest
-        let liftSide t = iterate (shiftTy Zero) t !! (i + 1)
-        pure ((liftSide l, liftSide r, CoVar (nat i)) : more)
+    go i (BRefinement l r : rest)
+        | isNothing allowed = do
+            more <- go (i + 1) rest
+            let liftSide t = iterate (shiftTy Zero) t !! (i + 1)
+            pure ((liftSide l, liftSide r, CoVar (nat i)) : more)
     go i (BVar v : rest)
         | isCoVar v
+        , maybe True (any (matches v)) allowed
         , Just (l, r) <- eqSides (varType v) = do
             res <- tryM ((,) <$> trTy env l <*> trTy env r)
             more <- go (i + 1) rest
@@ -12433,6 +12523,7 @@ prepareImport mMod bounds families ext binds =
         IntMap.empty
         Set.empty
         Map.empty
+        IntMap.empty
         0
         ""
         (externalGroups ext)

@@ -476,8 +476,8 @@ run_pool() {
 }
 
 run_step() {
-  run_check_module 70 "DHCore.Dep.Step" 0 4 "$ROOT/src/DHCore/Dep/Step.hs" \
-    --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction
+  run_check_module 70 "DHCore.Dep.Step" 0 5 "$ROOT/src/DHCore/Dep/Step.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction lamNoStep
   local log="$build_dir/import-selfhost/logs/070.log"
   if [[ ! -e "$WORK/failed/070" ]] && {
     ! grep -Fq 'OK   castRDelayNoStep ::' "$log" ||
