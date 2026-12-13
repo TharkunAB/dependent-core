@@ -62,12 +62,12 @@ import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
+import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
+import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
-import GHC.Builtin.PrimOps (PrimOp (DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
-import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
@@ -90,7 +90,7 @@ import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
 import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
 import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv)
-import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
@@ -8547,6 +8547,8 @@ trExpr env expr = case expr of
     Core.Case scrut b resTy alts
         | Just (tc, same, left, right) <- closedEnumTagComparison expr ->
             trClosedEnumTagComparison env tc same left right
+        | Just (tc, tag, left, right, matched, different) <- closedPayloadTagGuard expr ->
+            trClosedPayloadTagGuard env tc tag left right matched different
         | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
         | idType b `eqType` unboxedUnitTy
         , [Core.Alt tag [] arm] <- alts
@@ -8959,22 +8961,18 @@ axioms are needed.
 -- | Recognize the exact simplified Core for the Bool comparison of two tags.
 closedEnumTagComparison :: Core.CoreExpr -> Maybe (TyCon, Bool, Core.CoreExpr, Core.CoreExpr)
 closedEnumTagComparison expr = do
-    (leftCase, leftTag, inner) <- tagCase expr
-    (rightCase, rightTag, result) <- tagCase inner
+    (leftCase, leftTag, inner) <- nativeTagCase boolTy expr
+    (rightCase, rightTag, result) <- nativeTagCase boolTy inner
     guard (leftTag /= rightTag)
-    (tc, left) <- operand leftCase
-    (tc', right) <- operand rightCase
+    (tag, tc, left) <- nativeTagOperand leftCase
+    (tag', tc', right) <- nativeTagOperand rightCase
+    guard (wiredTagOp DataToTagSmallOp tag && wiredTagOp DataToTagSmallOp tag')
+    guard (isEnumerationTyCon tc && not (isTypeDataTyCon tc))
     guard (tc == tc')
     same <- comparison leftTag rightTag result
     guard (not (leftTag `elemVarSet` exprFreeVars right))
     pure (tc, same, left, right)
   where
-    tagCase (Core.Case scrut binder ty [Core.Alt Core.DEFAULT [] rhs])
-        | ty `eqType` boolTy && caseBinder intPrimTy binder = Just (scrut, binder, rhs)
-    tagCase _ = Nothing
-
-    caseBinder ty v = Var.isNonCoVarId v && not (isJoinId v) && idType v `eqType` ty
-
     comparison leftTag rightTag result =
         case result of
             Core.Case
@@ -8985,7 +8983,7 @@ closedEnumTagComparison expr = do
                     , Core.Alt (Core.DataAlt yes) [] (Core.Var noId)
                     ]
                     | ty `eqType` boolTy
-                    , caseBinder boolTy binder
+                    , tagCaseBinder boolTy binder
                     , no == falseDataCon && yes == trueDataCon
                     , invertedArms yesId noId -> do
                         cmp <- fromTagToEnum scrut
@@ -8998,14 +8996,14 @@ closedEnumTagComparison expr = do
                     , Core.Alt (Core.LitAlt (LitNumber LitNumInt 1)) [] (Core.Var noId)
                     ]
                     | ty `eqType` boolTy
-                    , caseBinder intPrimTy binder
+                    , tagCaseBinder intPrimTy binder
                     , invertedArms yesId noId ->
                         False <$ equalsOp leftTag rightTag cmp
             _ -> do
                 cmp <- fromTagToEnum result
-                op <- comparisonOp leftTag rightTag cmp
-                let equal = wired IntEqOp op
-                guard (equal || wired IntNeOp op)
+                op <- nativeTagComparisonOp leftTag rightTag cmp
+                let equal = wiredTagOp IntEqOp op
+                guard (equal || wiredTagOp IntNeOp op)
                 pure equal
 
     invertedArms yes no =
@@ -9015,28 +9013,44 @@ closedEnumTagComparison expr = do
             && idType no `eqType` boolTy
 
     equalsOp leftTag rightTag cmp = do
-        op <- comparisonOp leftTag rightTag cmp
-        guard (wired IntEqOp op)
+        op <- nativeTagComparisonOp leftTag rightTag cmp
+        guard (wiredTagOp IntEqOp op)
 
     fromTagToEnum e = do
         (Core.Var toEnum, [Core.Type ty, cmp]) <- pure (Core.collectArgs e)
-        guard (wired TagToEnumOp toEnum && ty `eqType` boolTy)
+        guard (wiredTagOp TagToEnumOp toEnum && ty `eqType` boolTy)
         pure cmp
 
-    comparisonOp leftTag rightTag e = do
-        (Core.Var op, [Core.Var lhs, Core.Var rhs]) <- pure (Core.collectArgs e)
-        guard (lhs == leftTag && rhs == rightTag && all (caseBinder intPrimTy) [lhs, rhs])
-        pure op
+-- | Read a strict observation with one alternative and no alternative binders.
+nativeTagCase :: R.Type -> Core.CoreExpr -> Maybe (Core.CoreExpr, Id, Core.CoreExpr)
+nativeTagCase result (Core.Case scrut binder ty [Core.Alt Core.DEFAULT [] rhs])
+    | ty `eqType` result && tagCaseBinder intPrimTy binder = Just (scrut, binder, rhs)
+nativeTagCase _ _ = Nothing
 
-    operand e = do
-        (Core.Var tag, [Core.Type levity, Core.Type t, value]) <- pure (Core.collectArgs e)
-        guard (wired DataToTagSmallOp tag && levity `eqType` liftedDataConTy)
-        (tc, []) <- splitTyConApp_maybe t
-        guard (isEnumerationTyCon tc && not (isTypeDataTyCon tc) && isLiftedTypeKind (typeKind t))
-        guard (not (Core.isTyCoArg value) && exprType value `eqType` t)
-        pure (tc, value)
+-- | Require a non-join term binder with the expected type.
+tagCaseBinder :: R.Type -> Id -> Bool
+tagCaseBinder ty v = Var.isNonCoVarId v && not (isJoinId v) && idType v `eqType` ty
 
-    wired op v = v == primOpId op && idType v `eqType` idType (primOpId op)
+-- | Read an application to the exact observed Int# binders, in order.
+nativeTagComparisonOp :: Id -> Id -> Core.CoreExpr -> Maybe Id
+nativeTagComparisonOp leftTag rightTag e = do
+    (Core.Var op, [Core.Var lhs, Core.Var rhs]) <- pure (Core.collectArgs e)
+    guard (lhs == leftTag && rhs == rightTag && all (tagCaseBinder intPrimTy) [lhs, rhs])
+    pure op
+
+-- | Read a saturated, lifted tag operand of closed kind Type.
+nativeTagOperand :: Core.CoreExpr -> Maybe (Id, TyCon, Core.CoreExpr)
+nativeTagOperand e = do
+    (Core.Var tag, [Core.Type levity, Core.Type t, value]) <- pure (Core.collectArgs e)
+    guard (levity `eqType` liftedDataConTy)
+    (tc, []) <- splitTyConApp_maybe t
+    guard (isLiftedTypeKind (typeKind t) && not (Core.isTyCoArg value) && exprType value `eqType` t)
+    pure (tag, tc, value)
+
+-- | Match both the wired-in primitive identity and its type.
+wiredTagOp :: PrimOp -> Id -> Bool
+wiredTagOp op v =
+    v == primOpId op && isPrimOpId_maybe v == Just op && idType v `eqType` idType (primOpId op)
 
 -- | Translate the native observation using complete, typed constructor cases.
 trClosedEnumTagComparison :: [Bnd] -> TyCon -> Bool -> Core.CoreExpr -> Core.CoreExpr -> M Expr
@@ -9062,6 +9076,167 @@ trClosedEnumTagComparison env tc same left right = do
     no <- workerApp env falseDataCon [] []
     let row i = ECase TMultMany b r [if (i == j) == same then yes else no | j <- tags]
     pure (ECase TMultMany a r (map row tags))
+
+{- Note [Closed datatype tag guards]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+See Note [Generating Eq instances] in GHC.Tc.Deriv.Generate. The guard
+forces the left operand, then the right operand, before comparing their
+tags. On unequal tags the simplified guard returns False for equality or
+True for inequality. On equal tags it runs the original body. That body
+can return a Bool for a nullary constructor without inspecting the second
+operand again. Keep the guard even when neither result arm needs the
+operands.
+
+Translate the comparison to two strict cases on the original operands.
+Fields bind as in ordinary alternatives. These cases do not force lazy
+fields. A Bool case selects the original result arm. This keeps the field
+comparisons in the original body and avoids copying them into each
+equal-tag alternative.
+
+Check the live constructor order and field slots before using the kernel
+declaration. Select the primop that fits the target as specified by DTT3
+in Note [DataToTag overview] in GHC.Tc.Instance.Class.
+-}
+
+-- | Recognize the strict tag mismatch guard around a Bool result.
+closedPayloadTagGuard :: Core.CoreExpr -> Maybe (TyCon, Id, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr)
+closedPayloadTagGuard expr = do
+    ((leftCase, leftTag), (rightCase, rightTag), cmp, resultBinders, matched, different) <- enclosing <|> nested
+    (tag, tc, left) <- nativeTagOperand leftCase
+    (tag', tc', right) <- nativeTagOperand rightCase
+    guard (tc == tc' && not (isEnumerationTyCon tc) && tag == tag' && idType tag `eqType` idType tag')
+    guard (wiredTagOp DataToTagSmallOp tag || wiredTagOp DataToTagLargeOp tag)
+    guard (all unrestrictedOperand [left, right])
+    op <- nativeTagComparisonOp leftTag rightTag cmp
+    guard (wiredTagOp IntNeOp op)
+    let binders = leftTag : rightTag : resultBinders
+        arms = exprsFreeVars [matched, different]
+    guard (all isLocalId binders && length (nub binders) == length binders)
+    guard (all (not . (`elemVarSet` arms)) binders)
+    guard (not (leftTag `elemVarSet` exprFreeVars right))
+    pure (tc, tag, left, right, matched, different)
+  where
+    enclosing = do
+        (scrut, binders, matched, different) <- forwarded <|> direct
+        (left, right, cmp) <- tagSpine intPrimTy scrut
+        pure (left, right, cmp, binders, matched, different)
+
+    nested = do
+        (left, right, selected) <- tagSpine boolTy expr
+        (cmp, binder, matched, different) <- resultCase selected
+        pure (left, right, cmp, [binder], matched, different)
+
+    tagSpine result e = do
+        (leftCase, leftTag, inner) <- nativeTagCase result e
+        (rightCase, rightTag, rest) <- nativeTagCase result inner
+        pure ((leftCase, leftTag), (rightCase, rightTag), rest)
+
+    direct = do
+        (scrut, binder, matched, different) <- resultCase expr
+        pure (scrut, [binder], matched, different)
+
+    forwarded = do
+        (scrut, outer, inner) <- nativeTagCase boolTy expr
+        (Core.Var observed, binder, matched, different) <- resultCase inner
+        guard (outer == observed && tagCaseBinder intPrimTy observed)
+        pure (scrut, [outer, binder], matched, different)
+
+    resultCase
+        ( Core.Case
+                scrut
+                binder
+                ty
+                [ Core.Alt Core.DEFAULT [] matched
+                    , Core.Alt (Core.LitAlt (LitNumber LitNumInt 1)) [] different@(Core.Var con)
+                    ]
+            )
+            | ty `eqType` boolTy
+            , tagCaseBinder intPrimTy binder
+            , Just dc <- isDataConWorkId_maybe con
+            , dc == falseDataCon || dc == trueDataCon
+            , con == dataConWorkId dc
+            , idType con `eqType` boolTy
+            , exprType matched `eqType` boolTy =
+                Just (scrut, binder, matched, different)
+    resultCase _ = Nothing
+
+    unrestrictedOperand (Core.Var v) = Var.isNonCoVarId v && not (isJoinId v) && isManyTy (Var.idMult v)
+    unrestrictedOperand _ = False
+
+-- | Translate a checked Bool guard on a closed datatype with lazy fields.
+trClosedPayloadTagGuard :: [Bnd] -> TyCon -> Id -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> M Expr
+trClosedPayloadTagGuard env tc tag left right matched different = do
+    let constructors = tyConDataCons tc
+        tags = map dataConTag constructors
+        size = length constructors
+    limit <- M (\s -> Right (maxSmallTag (stLiteralBounds s), s))
+    unless
+        ( isAlgTyCon tc
+            && not (isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
+            && null (tyConTyVars tc)
+            && size >= 2
+            && any ((> 0) . dataConSourceArity) constructors
+            && tags == [1 .. size]
+            && all lazyLayout constructors
+            && maybe False (\bound -> wiredTagOp (if size <= bound then DataToTagSmallOp else DataToTagLargeOp) tag) limit
+        )
+        $ failM ("unsupported closed datatype tag table: " ++ pp tc)
+    (d, declSlots) <- tyConInfoMasked tc []
+    decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
+    live <- trDeclMasked tc [] []
+    slots <- case (decl, live) of
+        (Just cached, MkDecl [] cons)
+            | null declSlots
+            , cached == live
+            , length cons == size
+            , and (zipWith slotsMatch constructors cons) ->
+                pure (zip constructors cons)
+        _ -> failM ("closed datatype tag table differs from the kernel declaration: " ++ pp tc)
+    a <- trExpr env left
+    b <- trExpr env right
+    r <- trTy env boolTy
+    yes <- workerApp env trueDataCon [] []
+    no <- workerApp env falseDataCon [] []
+    let arm (dc, MkCon fields) scope =
+            defaultAlt scope dc fields (galtTy fields (slotFieldPis TMultMany fields []) [] r)
+        open fields e = foldr (const (shiftE Zero)) e fields
+    rows <- forM slots $ \entry@(dc, MkCon fields) -> arm entry env $ \scope -> do
+        columns <- forM slots $ \column@(other, MkCon otherFields) ->
+            arm column scope $ \_ -> pure (open fields (open otherFields (if dc == other then yes else no)))
+        pure (ECase TMultMany (open fields b) r columns)
+    different' <- trExprAt env boolTy different
+    matched' <- trExprAt env boolTy matched
+    pure (ECase TMultMany (ECase TMultMany a r rows) r [different', matched'])
+  where
+    lazyLayout dc =
+        isVanillaDataCon dc
+            && not (retainedTele dc)
+            && null (dataConUserTyVars dc)
+            && dataConTyCon dc == tc
+            && length source == dataConSourceArity dc
+            && length worker == length source
+            && length worker == dataConRepArity dc
+            && dataConRepFieldCounts dc == replicate (length source) 1
+            && length bangs == length source
+            && all lazyBang bangs
+            && all (not . isMarkedStrict) (dataConRepStrictness dc)
+            && and (zipWith sameField source worker)
+      where
+        source = dataConOrigArgTys dc
+        worker = dataConRepArgTys dc
+        bangs = dataConImplBangs dc
+
+    lazyBang HsLazy = True
+    lazyBang _ = False
+
+    sameField source worker =
+        isLiftedTypeKind (typeKind (R.scaledThing source))
+            && R.scaledThing source `eqType` R.scaledThing worker
+            && R.scaledMult source `eqType` R.scaledMult worker
+
+    slotsMatch dc (MkCon fields) = length fields == dataConSourceArity dc && all plainField fields
+    plainField SField{} = True
+    plainField _ = False
 
 -- | Substitute the selected literal for the whole-case binder in each arm.
 trCaseMatch :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
