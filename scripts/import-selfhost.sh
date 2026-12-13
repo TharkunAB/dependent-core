@@ -263,7 +263,8 @@ run_pool() {
   spawn_job run_check_module 10 "Data.Vec.Dependent" 0 16 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   spawn_job run_check_module_omit 11 "Data.Vec.Dependent" 20 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   spawn_job run_check_module 12 "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" plusComm mulComm
-  spawn_job run_check_module 13 "Data.List.Dependent.Properties" 0 2 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs"
+  spawn_job run_check_module 13 "Data.List.Dependent.Properties" 0 2 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs" \
+    appendNilR mapId lengthZip lengthReverseOnto
   spawn_job run_check_module 14 "Data.List.Dependent.All" 0 13 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
   spawn_job run_check_module_omit 15 "Data.List.Dependent.All" 20 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
   spawn_job run_check_module 16 "Data.Either.Dependent" 0 17 "$DEPENDENT_BASE/Data/Either/Dependent.hs"

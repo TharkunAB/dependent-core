@@ -219,20 +219,23 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `fe52d6b` checked 2,662 of 4,198 binding
-occurrences across 90 runs. It retained every check and mutation
-rejection from `39ee880`. Six equality methods now pass the check.
-Fourteen existing checks no longer need a local assumption. Of the
-2,662 checks, 253 still depend on local assumptions. The 1,536 outside
-entries consist of 476 assumed declarations and 1,060 skipped entries.
+The full comparison on `f75403b` checked 2,698 of 4,198 entries
+across 90 runs. It retained every check and mutation rejection from
+`fe52d6b`. The kernel checked 36 additional entries and rejected 36
+additional mutations. Twenty-two previous checks no longer need a
+local assumption. Three new checks depend on local assumptions.
+The total is 234 conditional checks and 2,464 checks without local
+assumptions. The remaining entries consist of 444 assumed declarations
+and 1,056 skipped entries. Count recursive groups separately when
+comparing runs that produce different groups.
 
-The self-host script now asks for installed term proofs. It uses a
-separate directory for each target. In six focused runs the importer
-and the independent reader checked 476 of 569 client bindings, up from
-441. They rejected 381 mutations, up from 346. All six used the same
-checked list equality method. Two of the new checks still depend
-on a local assumption. Twenty-two previous checks no longer need one.
-Count only the client bindings in these comparisons.
+The self-host script requests installed proofs in a separate directory
+for each target. Count only the client bindings. An ordinary value use
+can have an opaque proof even if the native identifier also has a
+source table. A use of a nominal equation requires the matching table
+and an independently checked body. The target must disable rewrite
+rules for this path. Check the original list properties, All and
+Algebra with the independent reader.
 
 Keep the exact companion files with the client. The reader can check
 an opaque value of the right type even if its implementation differs.

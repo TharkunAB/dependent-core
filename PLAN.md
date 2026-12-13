@@ -2358,15 +2358,14 @@ of the upstream modules again. The increments, in the order of the work:
   `SlotVal`-only) in `TestOhsLink` and `scripts/check.sh`; `DepLinkGroup` and
   self-host lose no checked case; `+RTS -s` on `DHCore.Dep.Roles`, `Context`,
   `Syntax`, and `Ends` show no blowup.
-- **Opaque installed terms.** With `--installed-proof-dir`, check
+- **Installed terms and equations.** With `--installed-proof-dir`, check
   directly referenced recursive functions whose installed interfaces
-  contain saved Core but no ordinary unfolding. Match the exact unit,
+  contain saved Core and lack a usable unfolding. Match the exact unit,
   module, package usage and type. Recover a single self-recursive
-  component. Check its body without assumptions. Supply an opaque value
-  slot and no equation. Preserve explicit `--dep` precedence. Refuse
-  ambiguous modules and bodies with a loaded source table, withheld
-  status or an uninterpreted table. See Note [Installed term proofs] in
-  `importer/DHCoreHost/InstalledTerms.hs`.
+  component. Check its body without assumptions. An opaque value slot
+  supplies no equation. Preserve explicit `--dep` precedence. Refuse
+  ambiguous modules, withheld definitions and uninterpreted tables.
+  See Note [Installed term proofs] in `importer/DHCoreHost/InstalledTerms.hs`.
   - Check that the independent reader accepts the original client with
     its companion and rejects changes to the checked bindings. Test
     stale files at issue time with a different body at the same value
@@ -2377,9 +2376,15 @@ of the upstream modules again. The increments, in the order of the work:
     and binding names. Only the issuer maps the native identifier to
     this value slot. Check that passing the proof to a later client
     with `--dep` gives it no equation, even after bundling.
-  - Before accepting a term with a loaded source table, test a
-    published equation, a withheld equation and a conflicting
-    rewrite rule. Keep the saved term out of type reduction.
+  - Check the actual branch use against the live nominal axiom and
+    its owner in the issuing compilation. Require disabled rewrite
+    rules in that target. Give the equation its own identity and
+    body hash. Check explicit and bundled inputs, a second unit with
+    the same module name, and a body change that preserves the type.
+    Confirm that the reader refuses the old equation use.
+  - Require the original list proofs at row 013. Changing the direction
+    of a cast can preserve validity when its endpoints agree. Change
+    one nontrivial computation step in the proof instead.
 - **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
   - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
   - **Imported helpers.** A type can call an external helper that uses
