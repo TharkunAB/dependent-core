@@ -6,6 +6,7 @@
 # checks (both and omit) at T=0 alongside bounded parallel workers for the
 # remaining 88 modules so peak memory stays well below 24G.
 # These checks count typing and mutation results, so skip evaluation of closed values.
+# Keep issued installed term proofs in the private job directory.
 #
 # Usage: scripts/import-selfhost.sh
 #
@@ -40,7 +41,7 @@ fi
 # Recursive groups can produce large typing derivations. Optimize the host
 # checker independently of the input module optimization level.
 "$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 \
-  -package ghc -package array -package binary -package bytestring -package containers \
+  -package ghc -package array -package binary -package bytestring -package containers -package directory \
   -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1" \
@@ -112,6 +113,7 @@ run_check_module() {
   seed_job_cache "$opt" "$jdir"
   rc=0
   "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+    --installed-proof-dir "$jdir/.installed-proofs" \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$libdir" "$jdir" "$opt" "$file" both >"$full_log" 2>&1 || rc=$?
   out=$(<"$full_log")
@@ -174,6 +176,7 @@ run_check_module_omit() {
   seed_job_cache 0 "$jdir"
   rc=0
   "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+    --installed-proof-dir "$jdir/.installed-proofs" \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$libdir" "$jdir" 0 "$file" omit >"$full_log" 2>&1 || rc=$?
   out=$(<"$full_log")
@@ -277,7 +280,7 @@ run_pool() {
   # Check the raw row log for this method after a compiler update.
   spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs" \
     '$fEqNatSet_$c==1'
-  spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs"
+  spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs" '$fEqTree_$c=='
   spawn_job run_check_module 40 "Data.Trie.Dependent" 0 33 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" \
     '$fEqBal_$c==' '$fEqBal_$c/='
   spawn_job run_check_module 41 "Data.Tree.BST.Dependent" 0 30 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
@@ -303,10 +306,11 @@ run_pool() {
   spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 6 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs"
 
   # Non-Context kernel self-host modules at -O0 (upstream-first).
-  spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs"
+  spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
   spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
-    '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c=='
+    '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
+    '$fEqExpr_$c==' '$fEqRArg_$c=='
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
   spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/='
