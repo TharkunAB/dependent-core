@@ -19,7 +19,7 @@ build_dep_importer() {
   tool_tag=${DHCORE_TOOL_TAG:-O0}
   read -r -a tool_opts <<<"${DHCORE_TOOL_OPTS:--O0 -dynamic-too}"
   "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
-    -package ghc -package array -package binary -package bytestring -package containers \
+    -package ghc -package array -package binary -package bytestring -package containers -package directory \
     -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
 }
 

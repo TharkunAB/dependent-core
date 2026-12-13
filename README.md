@@ -201,6 +201,35 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 * `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler, evaluator, and flat DAG LF proof certificate exporter over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`, `DHCoreHost.BLC`, `DHCoreHost.LFDagExport`). It emits MicroHs `.comb` (`v8.4`), JSON, Tromp `BLC` / `BLC-opt`, substructural one-point bit codes (`ζ`, `κ`, Rosser `ρ`, default Barker `ι`), live reflected flat DAG LF certificates (`--cert=lf`), s-expressions, and differential `evalRTerm` / `evalComb` / `evalIota` / `evalBLC` checks.
 * `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): single-process export and check driver for quick iteration, with `--dep UPSTREAM.ohs` support.
 
+  Use `--installed-proof-dir DIR` to check supported installed terms that
+  lack an ordinary unfolding. The importer requires an exact installed
+  module, package use and stored Core body. It checks directly referenced
+  self-recursive definitions that the kernel can verify in isolation.
+  It supplies an opaque value slot, with no equation for use in types.
+  Source-table owners, withheld or uninterpreted bodies, and mutual
+  recursion remain outside this path. Explicit `--dep` files retain
+  precedence. The self-host script enables this option with a private
+  directory per target in both its `both` and `omit` modes.
+
+  To replay an emitted module with the independent reader, use a dedicated
+  proof directory and keep the exact files from the issuing invocation.
+
+  ```sh
+  _build/dhcore-import-dep --installed-proof-dir proofs --emit-ohs Consumer.ohs \
+    "$GHC_LIBDIR" compile-out 0 Consumer.hs both
+  _build/dhcore-check -I proofs Consumer.ohs both
+  ```
+
+  The issuer compares both the installed-body pin and the exact proof bytes
+  before using an existing companion. The reader checks the supplied
+  opaque body and its value ABI. Two different bodies can share that ABI.
+
+  On GHC `ad853588a6`, a focused replay of seven self-host rows checked
+  36 additional bindings through the installed list equality method and
+  rejected their 36 mutations. Three new checks retained existing local
+  assumptions. The ordinary append clients `appendNE` and `concatList`
+  still lack checked bodies because `(++)` has a source table.
+
 ## Quick start
 
 Set `DHCORE_GHC` to the `ghc` binary from [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch). By default, `scripts/ghc.sh` expects [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) next to this checkout (override with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database via `DHCORE_PACKAGE_DB`).

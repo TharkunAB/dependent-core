@@ -255,7 +255,7 @@ build_dep_importer
   -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" "$ROOT/importer/DepCheck.hs" -o "$build_dir/dhcore-check"
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
-  -package ghc -package array -package binary -package bytestring -package containers \
+  -package ghc -package array -package binary -package bytestring -package containers -package directory \
   -i"$ROOT/importer" "$ROOT/importer/DepExport.hs" -o "$build_dir/dhcore-export"
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
   -package array -package binary -package bytestring -package containers \

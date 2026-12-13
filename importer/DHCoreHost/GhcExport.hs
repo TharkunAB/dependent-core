@@ -14,6 +14,7 @@ module DHCoreHost.GhcExport (
     compileToDependentCoreWithOpts,
     compileWithDeps,
     compileWithDepsWithOpts,
+    compileWithInstalledTerms,
     toUpstreamEnv,
     omitBind,
     omitFailing,
@@ -24,6 +25,7 @@ import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
+import DHCoreHost.InstalledTerms (installedTermProofs, writeInstalledTermProofs)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
 import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..))
 import Data.Data (Data, gmapT)
@@ -80,7 +82,7 @@ import GHC.Unit.Home.PackageTable (concatHpt)
 import GHC.Unit.Module (GenModule (Module), moduleName)
 import GHC.Unit.Module.ModDetails (ModDetails, md_exports, md_types)
 import GHC.Unit.Module.ModGuts (CgGuts (..))
-import GHC.Unit.Module.ModIface (PartialModIface, mi_decls, mi_module, mi_trust)
+import GHC.Unit.Module.ModIface (ModIface, PartialModIface, mi_decls, mi_module, mi_trust)
 import GHC.Unit.Module.ModSummary (msHsFilePath, ms_unitid)
 import GHC.Unit.Module.Status (HscBackendAction (..))
 import System.FilePath (takeDirectory)
@@ -116,7 +118,12 @@ compileToDependentCore = compileToDependentCoreWithOpts defaultGhcCompileOpts
 
 -- | Compile a Haskell source file with optional extra package databases and packages.
 compileToDependentCoreWithOpts :: GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO CompiledCore
-compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
+compileToDependentCoreWithOpts copts incDirs libdir out opt file =
+    fst <$> compileAndFindInstalledTerms False [] copts incDirs libdir out opt file
+
+-- | Collect installed terms while their exact native session is available.
+compileAndFindInstalledTerms :: Bool -> [String] -> GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (CompiledCore, [(OhsModule, String)])
+compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt file = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg (["base", "ghc-experimental", "ghc-internal"] ++ gcoPackages copts)
         extraPkgDbs = reverse (map (PackageDB . PkgDbPath . OsPath.unsafeEncodeUtf) (gcoPackageDbs copts))
@@ -146,7 +153,7 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
                     -- rejects all UnivCo coercions, including erase-total-proof coercions.
                     [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
-        cm <- compileWithPublishedTables file
+        (cm, nativeIface) <- compileWithPublishedTables recoverDeps file
         hscEnv <- getSession
         hptIds <- liftIO (concatHpt (typeEnvIds . md_types . hm_details) (hsc_HPT hscEnv))
         exported <- liftIO (concatHpt (exportedIds . hm_details) (hsc_HPT hscEnv))
@@ -155,16 +162,22 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
             idMap = Map.fromList [(idName v, v) | v <- allIds]
             srcMap = Map.fromList [(tyConName tc, v) | v <- allIds, Just tc <- [sourceTableId_maybe v]]
         families <- liftIO (getFamilyEnv hscEnv (cm_types cm))
+        let ext = ExtEnv idMap srcMap
+        saved <- case nativeIface of
+            Just iface | recoverDeps -> liftIO (installedTermProofs hscEnv iface excluded opt ext (cm_binds cm))
+            _ -> pure []
         pure
-            CompiledCore
+            ( CompiledCore
                 { ccModuleName = moduleNameString (moduleName (cm_module cm))
                 , ccSafeMode = show (cm_safe cm)
                 , ccBinds = cm_binds cm
-                , ccExtEnv = ExtEnv idMap srcMap
+                , ccExtEnv = ext
                 , ccFamilies = families
                 , ccPlatform = targetPlatform (hsc_dflags hscEnv)
                 , ccExportedIds = Map.fromListWith Set.union [(m, Set.singleton n) | (m, n) <- exported]
                 }
+            , saved
+            )
   where
     -- An implicit Id (a data constructor worker or wrapper, a class method)
     -- has no binding and thus no row.
@@ -193,8 +206,8 @@ no details. The normal family and upstream checks still apply.
 -}
 
 -- | Compile one target and recover the ordinary source tables it publishes.
-compileWithPublishedTables :: FilePath -> Ghc CoreModule
-compileWithPublishedTables file = do
+compileWithPublishedTables :: Bool -> FilePath -> Ghc (CoreModule, Maybe ModIface)
+compileWithPublishedTables recoverDeps file = do
     target <- guessTarget file Nothing Nothing
     setTargets [target]
     graph <- depanal [] False
@@ -203,7 +216,7 @@ compileWithPublishedTables file = do
         Just summary
             | all ((== HsSrcFile) . ms_hsc_src) summaries
             , backendGeneratesCode (backend (ms_hspp_opts summary))
-            , xopt LangExt.DependentTypes (ms_hspp_opts summary) || gopt Opt_WriteSourceEquations (ms_hspp_opts summary)
+            , recoverDeps || xopt LangExt.DependentTypes (ms_hspp_opts summary) || gopt Opt_WriteSourceEquations (ms_hspp_opts summary)
             , not (gopt Opt_CheckedNativeNatTransport (ms_hspp_opts summary)) -> do
                 let m = ms_mod summary
                     -- See Note [Source tables published after Tidy].
@@ -239,16 +252,19 @@ compileWithPublishedTables file = do
                                     let binds = attachPublishedTables partial details (cg_binds cg)
                                         localTypes = typeEnvFromEntities (Core.bindersOfBinds binds) [] [] []
                                     pure
-                                        CoreModule
+                                        ( CoreModule
                                             { cm_module = m
                                             , cm_types = tcg_type_env tcg `plusTypeEnv` md_types details `plusTypeEnv` localTypes
                                             , cm_binds = binds
                                             , cm_safe = getSafeMode (mi_trust partial)
                                             }
+                                        , Just full
+                                        )
                                 HscUpdate{} -> fail "the target did not produce native Core"
         _ -> do
             setTargets []
-            compileToCoreSimplified file
+            cm <- compileToCoreSimplified file
+            pure (cm, Nothing)
 
 -- | Use details from this Core program. See Note [Source tables published after Tidy].
 attachPublishedTables :: PartialModIface -> ModDetails -> [Core.CoreBind] -> [Core.CoreBind]
@@ -283,14 +299,32 @@ compileWithDeps = compileWithDepsWithOpts defaultGhcCompileOpts
 -- | Compile a file against @--dep@ artifacts with optional extra package databases and packages.
 compileWithDepsWithOpts :: GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] CompiledCore)
 compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
-    cc <- stripUpstreamUnfoldings (map ohsModuleName deps) <$> compileToDependentCoreWithOpts copts incDirs libdir out opt file
-    pure $ case staleUpstreamIds deps cc of
+    compiled <- compileToDependentCoreWithOpts copts incDirs libdir out opt file
+    pure (checkExplicitUpstream deps compiled)
+
+-- | Issue opaque dependencies from exact installed definitions.
+compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [OhsModule]))
+compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
+    (compiled, installed) <-
+        compileAndFindInstalledTerms True (map ohsModuleName deps) copts incDirs libdir out opt file
+    case checkExplicitUpstream deps compiled of
+        Left errors -> pure (Left errors)
+        Right cc -> do
+            writeInstalledTermProofs proofs installed
+            pure (Right (cc, map fst installed))
+
+-- | Validate explicit upstream artifacts and keep their unfolding policy.
+checkExplicitUpstream :: [OhsModule] -> CompiledCore -> Either [String] CompiledCore
+checkExplicitUpstream deps compiled =
+    case staleUpstreamIds deps cc of
         [] -> Right cc
         stale ->
             Left
                 ( ["stale --dep artifact for " ++ m ++ ": no row for the exported Ids " ++ unwords ids | (m, ids) <- stale]
                     ++ ["export each stale --dep module again"]
                 )
+  where
+    cc = stripUpstreamUnfoldings (map ohsModuleName deps) compiled
 
 -- | The rows of linked upstream modules that the translator can bind.
 toUpstreamEnv :: LinkedUpstream -> UpstreamEnv

@@ -4,7 +4,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -34,7 +34,14 @@ With @--emit-ohs OUT.ohs@, the program also writes the verified 'CheckedEnv'
 With @--dep UPSTREAM.ohs@, the program links the upstream artifacts, verifies
 their rows again, and binds them before the bindings of FILE, as
 @dhcore-export --dep@ followed by @dhcore-check --dep@ does. The written
-@.ohs@ pins each upstream artifact.
+@.ohs@ records the ABI of imported slots.
+
+With @--installed-proof-dir DIR@, the importer can issue checked opaque
+proofs for supported installed Core definitions. Use @dhcore-check -I DIR@
+to discover these proofs when checking an emitted module. Keep the proofs
+from the issuing invocation. The reader rechecks each body and compares
+its value ABI. See Note [Installed term proofs] in
+"DHCoreHost.InstalledTerms".
 -}
 module Main (main) where
 
@@ -59,7 +66,7 @@ import DHCoreHost.CheckedEnv (
     inferInCheckedEnv,
     initCheckedEnv,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, omitBind, toUpstreamEnv)
+import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, omitBind, toUpstreamEnv)
 import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
 import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
@@ -89,11 +96,12 @@ data MainOpts = MainOpts
     , moExplain :: !Bool
     , moEmitOhs :: !(Maybe FilePath)
     , moDeps :: ![FilePath]
+    , moInstalledProofs :: !(Maybe FilePath)
     }
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] [] [] True False False False Nothing [])
+parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing)
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
@@ -104,6 +112,7 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [])
     go o ("-package" : pkg : rest) = go o{moPkgs = pkg : moPkgs o} rest
     go o ("--package" : pkg : rest) = go o{moPkgs = pkg : moPkgs o} rest
     go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
+    go o ("--installed-proof-dir" : dir : rest) = go o{moInstalledProofs = Just dir} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--check-linear" : rest) = go o{moCheckLinear = True} rest
     go o ("--check-logical" : rest) = go o{moCheckLogical = True} rest
@@ -248,16 +257,24 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     depMods <-
         discoverOhsUpstreamRoots (moIncDirs opts) (moDeps opts)
             >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
-    linkedUp <-
-        if null depMods
-            then pure Nothing
-            else either (\err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure) (pure . Just) (linkUpstreamOhs depMods)
-    let ghcOpts = GhcCompileOpts (moPkgDbs opts) (moPkgs opts)
-    cc <- compileWithDepsWithOpts ghcOpts depMods (moIncDirs opts) libdir out opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
+    let linkProofs [] = pure Nothing
+        linkProofs deps =
+            either (\err -> putStrLn ("failed to link upstream .ohs files: " ++ err) >> exitFailure) (pure . Just) (linkUpstreamOhs deps)
+        requireCompile result = either (\errs -> mapM_ putStrLn errs >> exitFailure) pure result
+        ghcOpts = GhcCompileOpts (moPkgDbs opts) (moPkgs opts)
+    explicitUp <- linkProofs depMods
+    (cc, installed) <- case moInstalledProofs opts of
+        Nothing -> do
+            result <- compileWithDepsWithOpts ghcOpts depMods (moIncDirs opts) libdir out opt file
+            compiled <- requireCompile result
+            pure (compiled, [])
+        Just dir ->
+            compileWithInstalledTerms dir ghcOpts depMods (moIncDirs opts) libdir out opt file >>= requireCompile
+    linkedUp <- if null installed then pure explicitUp else linkProofs (depMods ++ installed)
     when (moExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ccSafeMode cc)
     let width = targetIntWidth (ccPlatform cc)
     either (\err -> putStrLn ("failed to match .ohs target: " ++ err) >> exitFailure) pure $

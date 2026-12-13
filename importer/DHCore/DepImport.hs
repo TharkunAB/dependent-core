@@ -9,6 +9,8 @@ See Note [The dependent Core subset of the importer].
 module DHCore.DepImport (
     ExtEnv (..),
     emptyExtEnv,
+    exprGlobalIds,
+    splitRecBinds,
     UpstreamBinding (..),
     UpstreamEnv (..),
     emptyUpstreamEnv,
