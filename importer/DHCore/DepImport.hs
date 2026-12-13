@@ -10861,6 +10861,66 @@ preserves the original worker result type and its call sites.
 DHCore.Dep.Prim.IntResult proves the strict adapter reduction.
 -}
 
+{- Note [Repeated scrutiny in an ordinary default alternative]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An outer constructor case already evaluates its scrutinee. In its
+DEFAULT arm, only constructors absent from the explicit outer arms can
+occur. If a case in each dispatch arm tests the exact outer case binder
+and lists that complement, specialize the dispatch separately for each
+remaining constructor. Keep the outer case and the dispatch in their
+original order. Bind the original lazy field values in the outer arm
+and substitute them into the selected inner arm.
+-}
+
+-- | Specialize an ordinary default with an exact repeated constructor dispatch.
+specialiseCaseDefault :: Id -> TyCon -> [R.Type] -> [Core.CoreAlt] -> Maybe [Core.CoreAlt]
+specialiseCaseDefault outer tc params (Core.Alt Core.DEFAULT [] original@(Core.Case disc@(Core.Var discriminant) middle result alternatives) : explicit@(_ : _))
+    | isManyTy (Var.idMult outer)
+    , isAlgTyCon tc && not (isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
+    , Var.isNonCoVarId middle && middle /= outer && discriminant /= outer
+    , not (null alternatives) = do
+        given <- traverse ctor explicit
+        let live = tyConDataCons tc
+            remaining = filter (`notElem` given) live
+        guard (length given == length (nub given) && all (`elem` live) given && not (null remaining))
+        repeated <- traverse (recheck remaining) alternatives
+        expanded <- traverse (expand repeated) remaining
+        pure (explicit ++ expanded)
+  where
+    ctor (Core.Alt (Core.DataAlt dc) _ _) = Just dc
+    ctor _ = Nothing
+    recheck remaining (Core.Alt tag scope (Core.Case (Core.Var observed) inner ty arms)) = do
+        guard (outer == observed && idType outer `eqType` idType observed)
+        guard (Var.isNonCoVarId inner && inner /= outer && idType inner `eqType` idType outer && isManyTy (Var.idMult inner))
+        guard (outer `notElem` scope && ty `eqType` result && map ctor arms == map Just remaining)
+        pure (tag, scope, inner, arms)
+    recheck _ _ = Nothing
+    expand repeated dc = do
+        let source = dataConOrigArgTys dc
+            worker = dataConRepArgTys dc
+            univ = dataConUnivTyVars dc
+            fieldTypes = map (TySubst.substTy (TySubst.zipTvSubst univ params) . R.scaledThing) worker
+        guard (isVanillaDataCon dc && not (retainedTele dc) && length univ == length params)
+        guard (length source == length worker && dataConRepFieldCounts dc == replicate (length source) 1)
+        guard (and (zipWith (\a b -> R.scaledThing a `eqType` R.scaledThing b) source worker))
+        selected <- forM repeated $ \(tag, scope, inner, arms) -> do
+            Core.Alt _ bs rhs <- findAlt dc arms
+            guard (inner `notElem` bs && not (inner `elemVarSet` exprFreeVars (Core.mkLams bs rhs)))
+            guard (length bs == length fieldTypes && and (zipWith validField bs fieldTypes))
+            guard (length bs == length (nub bs) && all (\v -> not (varUsedInTypes v bs rhs)) bs)
+            pure (tag, scope, bs, rhs)
+        (_, _, fields, _) : _ <- pure selected
+        let enclosing = outer : middle : concat [scope | (_, scope, _, _) <- selected]
+        guard (all (\v -> v `notElem` enclosing && not (v `elemVarSet` exprFreeVars original)) fields)
+        let rebuild (tag, scope, bs, rhs) =
+                let replacements = zip bs (map Core.Var fields)
+                    liveScope = mkInScopeSet (exprsFreeVars (rhs : map snd replacements))
+                 in Core.Alt tag scope (CoreSubst.substExpr (CoreSubst.mkOpenSubst liveScope replacements) rhs)
+        pure (Core.Alt (Core.DataAlt dc) fields (Core.Case disc middle result (map rebuild selected)))
+    validField v t =
+        Var.isNonCoVarId v && isManyTy (Var.idMult v) && isLiftedTypeKind (typeKind t) && idType v `eqType` t
+specialiseCaseDefault _ _ _ _ = Nothing
+
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
@@ -10873,11 +10933,11 @@ trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coer
             subst = CoreSubst.extendCvSubst (CoreSubst.extendSubstInScopeList (CoreSubst.mkEmptySubst scope) (b : bs)) b rhsCo
             rhs' = CoreSubst.substExpr subst rhs
          in trCase env dict innerWild resTy [Core.Alt (Core.DataAlt dc) bs rhs']
-trCase env scrut b resTy alts = case Core.collectArgs scrut of
+trCase env scrut b resTy originalAlts = case Core.collectArgs scrut of
     (Core.Var sel, args)
         | Just cls <- isClassOpId_maybe sel
         , isCoVar b
-        , [Core.Alt Core.DEFAULT [] rhs] <- alts -> do
+        , [Core.Alt Core.DEFAULT [] rhs] <- originalAlts -> do
             unless (varType b `eqType` exprType scrut) $ failM ("equality selector result disagrees with its case binder: " ++ pp b)
             let tc = classTyCon cls
                 (selTvs, bodyTy) = splitForAllVars (idType sel)
@@ -10922,6 +10982,9 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
     _ -> do
         (tc, tyArgs) <- caseTyCon b
         supportedTyCon tc
+        alts <- M $ \st ->
+            let selected = if stInType st || not (idType b `eqType` exprType scrut) then Nothing else specialiseCaseDefault b tc tyArgs originalAlts
+             in Right (fromMaybe originalAlts selected, st)
         let mask = maskOf tc tyArgs
         when (any (not . null . unpackedLiftedFields mask) (tyConDataCons tc)) $
             checkUnpackedWorkerAlts tc mask tyArgs alts
