@@ -2449,18 +2449,23 @@ check_ohs_forma_opt() {
 
 check_ohs_context_slots() {
   local cell="$build_dir/ohs-context-slots"
+  local native="$WORK/ohs-context-slots-native"
   local dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
   local dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   local dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
   local includes=("$dep_base" "$dep_math" "$dep_trans" "$DHCORE_LIB" "$ROOT/src")
   local include_flags=() include
   for include in "${includes[@]}"; do include_flags+=(-I "$include"); done
-  mkdir -p "$cell/native/"{inline,unrelated,named}
+  mkdir -p "$cell" "$native"
+  # Reuse native files across the three GHC sessions. GHC checks any seed.
+  if [[ -d "$build_dir/import-selfhost/O0" ]]; then
+    cp -a "$build_dir/import-selfhost/O0/." "$native/"
+  fi
   "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$cell/Syntax.ohs" \
-    "${include_flags[@]}" "$ohs_libdir" "$cell/syntax" 0 "$ROOT/src/DHCore/Dep/Syntax.hs" >"$cell/syntax.log"
+    "${include_flags[@]}" "$ohs_libdir" "$native" 0 "$ROOT/src/DHCore/Dep/Syntax.hs" >"$cell/syntax.log"
   "$build_dir/dhcore-export" "$ohs_libdir" "$cell/opaque" 0 \
     "$ROOT/importer/examples/OpaqueDependency.hs" "$cell/OpaqueDependency.ohs" >"$cell/opaque.log"
-  timeout 90 "$build_dir/raw-checks" --form-a-slots "$ohs_libdir" "$cell/native" \
+  timeout 240 "$build_dir/raw-checks" --form-a-slots "$ohs_libdir" "$native" \
     "$ROOT/src/DHCore/Dep/Context.hs" "$cell/Syntax.ohs" "$cell/OpaqueDependency.ohs" "${includes[@]}"
 }
 

@@ -50,7 +50,7 @@ run (libdir : out : context : syntaxArtifact : unrelatedArtifact : includes) = d
     syntaxModule = "DHCore.Dep.Syntax"
 
     check label provider testSlot = do
-        cc <- compileWithDeps (toList provider) includes libdir (out ++ "/" ++ label) 0 context >>= either (fail . unlines) pure
+        cc <- compileWithDeps (toList provider) includes libdir out 0 context >>= either (fail . unlines) pure
         core <- case [b | b@(Core.Rec [(v, _)]) <- ccBinds cc, getOccString v == selected] of
             [b@(Core.Rec [(v, rhs)])]
                 | null [u | (u, _) <- Core.flattenBinds (ccBinds cc), u /= v, u `elemVarSet` exprFreeVars rhs] ->
