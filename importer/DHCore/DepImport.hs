@@ -430,6 +430,7 @@ data ExtProofGroup = ExtProofGroup
     { epgKey :: Name
     , epgDecl :: Int
     , epgTypeDeps :: [SharedDef]
+    , epgValueDeps :: [(Id, Ty)]
     , epgIds :: [Id]
     , epgParamTys :: [Ty]
     , epgClosed :: Expr
@@ -781,9 +782,11 @@ varRef env v = case bndOf v env of
     Just (_, BDefGroup _ d members pairs j cached) -> case cached of
         Just table -> pure (projectGroup table (map snd members) j)
         Nothing -> inlineGroup env d members pairs j
-    Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
-        Just j -> bridgeEnvVar env i v (groupProj i (map (shiftTyN (i + 1) . snd) members) j)
-        Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
+    Just (i, BGroup d members) -> do
+        checkGroupProjection d v
+        case elemIndex v (map fst members) of
+            Just j -> bridgeEnvVar env i v (groupProj i (map (shiftTyN (i + 1) . snd) members) j)
+            Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
     Just (_, BUnitJoin _) -> failM "unsaturated unboxed-unit join"
     Just (i, BPrimVar _) -> pure (EApp (EVar (nat i)) (EMatch Matchable))
     Just (i, BVar w) -> bridgeEnvVar env i w (EVar (nat i))
@@ -796,12 +799,8 @@ varRef env v = case bndOf v env of
             when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
                 failM ("withheld or uninterpreted function in a type: " ++ pp v)
             -- See Note [Installed term proofs] in DHCoreHost.InstalledTerms.
-            let termSlot = do
-                    guard (not (stInType st0))
-                    GKBinding m nm <- Map.lookup (idName v) (stInstalledTermSlots st0)
-                    findIndex (\case BUpSlot m' nm' _ -> m == m' && nm == nm'; _ -> False) env
             case bndOf v (stTopEnv st0) of
-                _ | Just i <- termSlot -> pure (EVar (nat i))
+                _ | Just (i, _) <- installedTermSlot st0 env v -> pure (EVar (nat i))
                 Just (_, BUpDef _ _ body) ->
                     if isJust (I.elaborateE Zero Zero body)
                         then pure body
@@ -1687,9 +1686,10 @@ To keep both 'Sig' and caller bindings compact without changing the kernel:
 
   1. Parameterize the synthetic tuple declaration over the closed shared
      helper tables that occur in the member types ('epgTypeDeps').
-  2. Translate the group once in the empty context with
-     'withSharedGroupWrapper', producing a closed tuple 'epgClosed' that
-     shares its computational helpers and nested proof groups internally.
+  2. Translate the group with 'withSharedGroupWrapper'. The closed
+     'epgClosed' shares its computational helpers and nested proof groups.
+     An ordinary group can take installed value parameters. See Note
+     [Installed value parameters for imported groups].
   3. Inside a caller wrapper ('withSharedWrapper' or 'withSharedGroupWrapper'),
      discover reachable imported proof groups (directly or through
      non-recursive external unfoldings) and bind each group once with 'ELet',
@@ -1775,6 +1775,15 @@ collectExtProofGroupIds env excludeNames tys exprs = do
             (reach', _, revFound) = foldl step (stExtProofReach st, Set.empty, []) (concatMap exprAllVarNames exprs)
          in Right (reverse revFound, st{stExtProofReach = reach'})
 
+-- | Find an authorized installed value by its exact native Id and slot key.
+installedTermSlot :: St -> [Bnd] -> Id -> Maybe (Int, Bnd)
+installedTermSlot st env v = do
+    guard (not (stInType st))
+    GKBinding owner binding <- Map.lookup (idName v) (stInstalledTermSlots st)
+    let matches (BUpSlot m name _) = m == owner && name == binding
+        matches _ = False
+    find (matches . snd) (zip [0 ..] env)
+
 -- | Build and cache a compact parameterized 'ExtProofGroup' for an imported recursive group.
 ensureExtProofGroup :: Id -> M (Maybe ExtProofGroup)
 ensureExtProofGroup v = do
@@ -1803,7 +1812,13 @@ ensureExtProofGroup v = do
                             else do
                                 oldSeen <- M (\s -> Right (stSeen s, s))
                                 M (\s -> Right ((), s{stSeen = key : oldSeen}))
-                                res <- tryM (buildExtProofGroup key ids pairs)
+                                closed <- tryM (buildExtProofGroup key ids pairs [])
+                                res <- case closed of
+                                    Left _
+                                        | not hasSourceTable
+                                        , captures@(_ : _) <- extProofValueDeps st0 pairs ->
+                                            tryM (buildExtProofGroup key ids pairs captures)
+                                    _ -> pure closed
                                 M (\s -> Right ((), s{stSeen = oldSeen}))
                                 case res of
                                     Right epg -> do
@@ -1869,9 +1884,52 @@ reachesPolyExtSourceGroup env exprs = M $ \st ->
                             _ -> dfs seen' xs
      in Right (dfs Set.empty (concatMap exprAllVarNames exprs), st)
 
--- | Translate an imported proof group once, parameterized over its shared helper type dependencies.
-buildExtProofGroup :: Name -> [Id] -> [(Id, Core.CoreExpr)] -> M ExtProofGroup
-buildExtProofGroup key ids pairs = do
+{- Note [Installed value parameters for imported groups]
+-------------------------------------------------------
+An ordinary recursive group can call an installed value that has no native
+unfolding. The closed translation cannot refer to that value slot. Retry
+with an ordinary lambda parameter for each authorized value used by the
+actual group. Store each parameter's exact Id and closed type. Apply the
+closed result to the corresponding slots in the caller's scope. The slot
+lookup uses the existing installed proof authorization. It refuses type
+positions. After the wrapper binds the group, its members remain unavailable
+in types. No parameter supplies an equation.
+-}
+
+-- | Keep an applied installed-value group out of types. Match the exact group binder.
+checkGroupProjection :: Int -> Id -> M ()
+checkGroupProjection d v = do
+    st <- M (\s -> Right (s, s))
+    when (stInType st) $
+        case Map.lookup (idName v) (stExtProofGroups st) of
+            Just group
+                | epgDecl group == d
+                , not (null (epgValueDeps group)) ->
+                    failM ("installed value group in a type: " ++ pp v)
+            _ -> pure ()
+
+-- | Find the checked ordinary value slots referenced by a native group.
+extProofValueDeps :: St -> [(Id, Core.CoreExpr)] -> [(Id, (ModuleName, String, Ty))]
+extProofValueDeps st pairs =
+    [ (v, (m, name, ty))
+    | v <- Map.elems byName
+    , Just live <- [Map.lookup (idName v) (extIds (stExt st))]
+    , idType v `eqType` idType live
+    , Just (_, BUpSlot m name ty) <- [installedTermSlot st (stTopEnv st) v]
+    , isClosedTy ty
+    ]
+  where
+    byName =
+        Map.fromList
+            [ ((moduleStableString owner, getOccString v), v)
+            | (_, rhs) <- pairs
+            , v <- exprGlobalIds rhs
+            , Just owner <- [nameModule_maybe (idName v)]
+            ]
+
+-- | Translate a group over its shared helper types and checked installed values.
+buildExtProofGroup :: Name -> [Id] -> [(Id, Core.CoreExpr)] -> [(Id, (ModuleName, String, Ty))] -> M ExtProofGroup
+buildExtProofGroup key ids pairs captures = do
     unless (all (isLiftedTypeKind . typeKind . idType) ids) $
         failM "unlifted field in an imported proof group"
     polyHit <- reachesPolyExtSourceGroup [] (map snd pairs)
@@ -1894,18 +1952,30 @@ buildExtProofGroup key ids pairs = do
     let extMod = nameModOf curMod key
         tag = "ext-proof:" ++ extMod ++ ":" ++ intercalate "+" (sort (map getOccString ids))
     d <- allocSynthDecl tag (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
-    wrapped <- withSharedGroupWrapper [] d typeDeps sgParamTys ids pairs
-    unless (isJust (I.elaborateE Zero Zero wrapped)) $
+    let env = reverse [BUpSlot m name ty | (_, (m, name, ty)) <- captures]
+    wrapped <- withSharedGroupWrapper env d typeDeps sgParamTys ids pairs
+    let closed = foldr (\(_, (_, _, ty)) body -> ELam ModeP TMultMany ty body) wrapped captures
+    unless (isJust (I.elaborateE Zero Zero closed)) $
         failM "non-closed imported proof group"
     pure
         ExtProofGroup
             { epgKey = key
             , epgDecl = d
             , epgTypeDeps = typeDeps
+            , epgValueDeps = [(v, ty) | (v, (_, _, ty)) <- captures]
             , epgIds = ids
             , epgParamTys = sgParamTys
-            , epgClosed = wrapped
+            , epgClosed = closed
             }
+
+-- | Apply the exact checked ordinary arguments in parameter order.
+applyExtProofGroup :: [Bnd] -> ExtProofGroup -> M Expr
+applyExtProofGroup env group = do
+    st <- M (\s -> Right (s, s))
+    args <- forM (epgValueDeps group) $ \(v, expected) -> case installedTermSlot st env v of
+        Just (i, BUpSlot _ _ ty) | ty == expected -> pure (EVar (nat i))
+        _ -> failM ("missing checked imported group argument: " ++ pp v)
+    pure (foldl EApp (epgClosed group) args)
 
 {- | Bind each imported proof group once via 'ELet' inside a sharing wrapper,
 casting its closed parameters to the wrapper's in-scope shared variables.
@@ -1928,22 +1998,24 @@ bindExtProofGroups env0 epgs = foldM step (env0, id) (dedupBy epgKey epgs)
                             cToClosed <- sharedToClosedCo curEnv (valIdx - 1) recipe
                             pure (TVar (nat valIdx), CoSym cToClosed)
                     _ -> pure (TTm (sdClosed sd), CoRefl (TTm (sdClosed sd)))
+            applied <- applyExtProofGroup curEnv epg
             let d = epgDecl epg
                 groupTyAtEnv = tConApp (nat d) typeArgs
                 valAtEnv
-                    | all isCoRefl coArgs = epgClosed epg
-                    | otherwise = ECast (epgClosed epg) (CoCon (nat d) coArgs)
+                    | all isCoRefl coArgs = applied
+                    | otherwise = ECast applied (CoCon (nat d) coArgs)
                 tysAtEnv = map (substParams (revTys typeArgs)) (epgParamTys epg)
                 membersAtEnv = zip (epgIds epg) tysAtEnv
             pure (BGroup d membersAtEnv : curEnv, \inner -> curWrap (ELet TMultMany groupTyAtEnv valAtEnv inner))
 
 -- | Project one member from a cached 'ExtProofGroup' in a context without a sharing wrapper.
-extProofProjection :: ExtProofGroup -> Id -> M Expr
-extProofProjection epg v = do
+extProofProjection :: [Bnd] -> ExtProofGroup -> Id -> M Expr
+extProofProjection env epg v = do
     j <- maybe (failM "missing imported proof group member") pure (elemIndex (idName v) (map idName (epgIds epg)))
     let typeArgs = [TTm (sdClosed sd) | sd <- epgTypeDeps epg]
         tys = map (substParams (revTys typeArgs)) (epgParamTys epg)
-    pure (projectGroup (epgClosed epg) tys j)
+    value <- applyExtProofGroup env epg
+    pure (projectGroup value tys j)
 
 {- | Wrap an expression in a flat definitional sharing wrapper for all eligible closed helpers.
 See Note [Flat definitional sharing wrappers].
@@ -3387,7 +3459,7 @@ inlineExt env v = do
         Nothing -> do
             cachedProof <- M (\s -> Right (Map.lookup (idName v) (stExtProofGroups s), s))
             case cachedProof of
-                Just epg -> extProofProjection epg v
+                Just epg -> extProofProjection env epg v
                 Nothing -> do
                     cached <- M (\s -> Right (Map.lookup (idName v) (stExternalMembers s), s))
                     case cached of
@@ -3399,7 +3471,7 @@ inlineExt env v = do
                                 _ -> do
                                     proofRes <- tryM (ensureExtProofGroup v)
                                     case proofRes of
-                                        Right (Just epg) -> extProofProjection epg v
+                                        Right (Just epg) -> extProofProjection env epg v
                                         _ -> do
                                             failedProof <- M (\s -> Right (idName v `Set.member` stExtProofFailed s, s))
                                             when failedProof $
@@ -3839,9 +3911,11 @@ trCallCoKernelTy env whole = go
 slotArgIn :: [Bnd] -> DeclSlot -> M Ty
 slotArgIn env (DeclSlotId v _ _) = case bndOf v env of
     Just (i, BVar _) -> pure (TVar (nat i))
-    Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
-        Just j -> pure (reflect (groupProj i (map (shiftTyN (i + 1) . snd) members) j))
-        Nothing -> failM ("importer bug: missing declaration slot in group: " ++ pp v)
+    Just (i, BGroup d members) -> do
+        inTypeContext (checkGroupProjection d v)
+        case elemIndex v (map fst members) of
+            Just j -> pure (reflect (groupProj i (map (shiftTyN (i + 1) . snd) members) j))
+            Nothing -> failM ("importer bug: missing declaration slot in group: " ++ pp v)
     _ -> failM ("declaration slot not in scope: " ++ pp v)
 slotArgIn env (DeclSlotUp m occ _) =
     case findIndex (\case BUpSlot m' occ' _ -> m' == m && occ' == occ; _ -> False) env of
@@ -5020,6 +5094,7 @@ trTy' env t = case t of
     termVar v
         | Just (_, BUnitJoin _) <- bndOf v env = failM "unboxed-unit join in a type"
         | Just (i, BPrimVar _) <- bndOf v env = pure (reflect (EApp (EVar (nat i)) (EMatch Matchable)))
+        | Just (i, BGroup d _) <- bndOf v env = checkGroupProjection d v >> pure (TVar (nat i))
         | Just i <- indexOf v env = pure (TVar (nat i))
         | isGlobalId v || isJust (bndOf v env) = reflect <$> tyIdRef env v
         | otherwise = failM ("free variable in a type: " ++ pp v)

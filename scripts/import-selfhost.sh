@@ -375,7 +375,7 @@ run_pool() {
     '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
     '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec'
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK \
-    '$fShowRole_$cshowsPrec'
+    '$fShowRole_$cshowsPrec' '$fEqSlot_$c==' '$fEqSlot_$c==1' '$fEqDecl_$c=='
   spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/=' \
     '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
