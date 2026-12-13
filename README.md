@@ -206,8 +206,11 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
   module, package use and stored Core body. It checks directly referenced
   self-recursive definitions that the kernel can verify in isolation.
   It supplies an opaque value slot, with no equation for use in types.
-  Source-table owners, withheld or uninterpreted bodies, and mutual
-  recursion remain outside this path. Explicit `--dep` files retain
+  It skips owners whose source table is loaded, withheld or uninterpreted
+  bodies, and mutual recursion. A generated companion has a separate
+  identity from the native owner, including after bundling. Supplying
+  the companion to a later native import with `--dep` gives it no native
+  association. Explicit dependencies on the original module retain
   precedence. The self-host script enables this option with a private
   directory per target in both its `both` and `omit` modes.
 

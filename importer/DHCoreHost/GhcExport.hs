@@ -25,7 +25,7 @@ import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
-import DHCoreHost.InstalledTerms (installedTermProofs, writeInstalledTermProofs)
+import DHCoreHost.InstalledTerms (InstalledTermProof, installedTermProofs, writeInstalledTermProofs)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
 import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..))
 import Data.Data (Data, gmapT)
@@ -122,7 +122,7 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file =
     fst <$> compileAndFindInstalledTerms False [] copts incDirs libdir out opt file
 
 -- | Collect installed terms while their exact native session is available.
-compileAndFindInstalledTerms :: Bool -> [String] -> GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (CompiledCore, [(OhsModule, String)])
+compileAndFindInstalledTerms :: Bool -> [String] -> GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (CompiledCore, [InstalledTermProof])
 compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt file = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg (["base", "ghc-experimental", "ghc-internal"] ++ gcoPackages copts)
@@ -303,7 +303,7 @@ compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
     pure (checkExplicitUpstream deps compiled)
 
 -- | Issue opaque dependencies from exact installed definitions.
-compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [OhsModule]))
+compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [InstalledTermProof]))
 compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
     (compiled, installed) <-
         compileAndFindInstalledTerms True (map ohsModuleName deps) copts incDirs libdir out opt file
@@ -311,7 +311,7 @@ compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
         Left errors -> pure (Left errors)
         Right cc -> do
             writeInstalledTermProofs proofs installed
-            pure (Right (cc, map fst installed))
+            pure (Right (cc, installed))
 
 -- | Validate explicit upstream artifacts and keep their unfolding policy.
 checkExplicitUpstream :: [OhsModule] -> CompiledCore -> Either [String] CompiledCore
@@ -332,6 +332,7 @@ toUpstreamEnv lu =
     UpstreamEnv
         { ueSig = luSig lu
         , ueDeclKeys = luDeclKeys lu
+        , ueInstalledTermSlots = Map.empty
         , ueBindings =
             [ UpstreamBinding
                 { ubModule = lmName lm

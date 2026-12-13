@@ -2,6 +2,7 @@
 
 -- | Issue opaque proofs for selected installed Core definitions.
 module DHCoreHost.InstalledTerms (
+    InstalledTermProof (..),
     installedTermProofs,
     writeInstalledTermProofs,
 ) where
@@ -22,6 +23,7 @@ import DHCore.DepImport.Family (emptyFamilyEnv)
 import DHCoreHost.CheckedEnv (CheckOutcome (..), checkAndExtendEnv, initCheckedEnv)
 import DHCoreHost.Link (packOhsModuleAtWidth)
 import DHCoreHost.OHS (
+    GlobalKey (GKBinding),
     OhsBinding (..),
     OhsModule (..),
     OhsStatus (OhsVerified),
@@ -37,6 +39,7 @@ import qualified Data.Set as Set
 import qualified GHC.Core as Core
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.Utils (exprType)
+import GHC.Data.FastString (fsLit, zEncodeFS, zString)
 import GHC.Data.Maybe (MaybeErr (Succeeded))
 import GHC.Driver.DynFlags (targetPlatform)
 import GHC.Driver.Env (HscEnv (hsc_dflags), hsc_all_home_unit_ids, lookupIfaceByModuleHsc)
@@ -94,9 +97,13 @@ Compare the loaded interface identity and hash with the file GHC finds.
 Hydrate the actual saved group. Use the importer's dependency analysis
 to select a self-recursive singleton. Require its exact compiler type
 and check it without other saved definitions. Keep the resulting row
-opaque. Do not copy the body into IdInfo or source table caches. The
-ordinary term reference uses its checked upstream value slot. That
-slot supplies no unfolding equation, including through other helpers.
+opaque. Do not copy the body into IdInfo or source table caches.
+The issuer maps the exact GHC Name to an opaque upstream value slot.
+Use that map only in ordinary term translation. The stored proof's module
+and binding names are outside the native source namespace. Even if a
+later compiler session synthesizes a source table for the native Id,
+explicit --dep and bundled proofs cannot match that Id. Bundling keeps
+the original key and qualifies the binding name.
 
 The issuer associates the proof with the exact installed body. It refuses
 an existing proof file with different bytes. The general reader checks
@@ -105,8 +112,23 @@ with the same value ABI when a caller supplies that body as an upstream
 artifact. Keep the issuer's proof files pinned during independent replay.
 -}
 
+-- | A stored proof and the native references authenticated at issue time.
+data InstalledTermProof = InstalledTermProof
+    { itpArtifact :: !OhsModule
+    , itpPin :: !String
+    , itpSlots :: !(Map.Map Name GlobalKey)
+    }
+
+-- | Form a path-safe artifact module label disjoint from native modules.
+installedProofModule :: Module -> String
+installedProofModule owner = "$InstalledTerm." ++ zString (zEncodeFS (fsLit (moduleStableString owner)))
+
+-- | Form a proof binding name disjoint from native occurrences.
+installedProofName :: String -> String
+installedProofName name = "$InstalledTerm." ++ name
+
 -- | Return checked installed proofs for directly referenced missing terms.
-installedTermProofs :: HscEnv -> ModIface -> [String] -> Int -> ExtEnv -> [Core.CoreBind] -> IO [(OhsModule, String)]
+installedTermProofs :: HscEnv -> ModIface -> [String] -> Int -> ExtEnv -> [Core.CoreBind] -> IO [InstalledTermProof]
 installedTermProofs env client explicitModules opt ext binds =
     catMaybes <$> mapM recover (Map.toList requests)
   where
@@ -129,6 +151,7 @@ installedTermProofs env client explicitModules opt ext binds =
             , moduleUnitId m `Set.notMember` hsc_all_home_unit_ids env
             , let label = moduleNameString (moduleName m)
             , label `notElem` explicitModules
+            , installedProofModule m `notElem` explicitModules
             , Map.lookup label knownModules == Just (Set.singleton m)
             ]
     recover (owner, wanted) = do
@@ -140,11 +163,16 @@ installedTermProofs env client explicitModules opt ext binds =
                 case raw of
                     Just (saved, digest) -> do
                         cores <- recoverGroups env owner saved wanted
-                        let label = moduleNameString (moduleName owner)
+                        let label = installedProofModule owner
                             check = checkedProof env label opt
                             independent = filter (maybe False (const True) . check . pure) cores
                             pin = unwords [moduleStableString owner, show (mi_mod_hash iface), show digest]
-                        pure (fmap (\proof -> (proof, pin)) (check independent))
+                            slots =
+                                Map.fromList
+                                    [ (idName v, GKBinding label (installedProofName (getOccString v)))
+                                    | (v, _) <- Core.flattenBinds independent
+                                    ]
+                        pure (fmap (\proof -> InstalledTermProof proof pin slots) (check independent))
                     Nothing -> pure Nothing
             _ -> pure Nothing
 
@@ -233,25 +261,27 @@ checkedProof env label opt binds = do
             (reverse rev)
         )
   where
-    add (scope, rows) (key, b) = do
+    add (scope, rows) (_, b) = do
         guard (not (bindingTransparent b))
         ty <- either (const Nothing) Just (bindingType b)
         body <- either (const Nothing) Just (bindingExpr b)
         case checkAndExtendEnv scope (bindingName b) OhsVerified ty body of
             CheckPassed scope' (Just roots) _
                 | Set.null roots ->
-                    Just (scope', OhsBinding (bindingName b) key OhsVerified (Just ty) (Just body) "" zeroFingerprint Nothing : rows)
+                    let name = installedProofName (bindingName b)
+                        row = OhsBinding name (GKBinding label name) OhsVerified (Just ty) (Just body) "" zeroFingerprint Nothing
+                     in Just (scope', row : rows)
             _ -> Nothing
 
 -- | Retain any existing proof only if its body and input pin still match.
-writeInstalledTermProofs :: FilePath -> [(OhsModule, String)] -> IO ()
+writeInstalledTermProofs :: FilePath -> [InstalledTermProof] -> IO ()
 writeInstalledTermProofs _ [] = pure ()
 writeInstalledTermProofs out proofs = do
     createDirectoryIfMissing True out
     let lock = out </> ".issuing"
     bracket_ (createDirectory lock) (removeDirectoryRecursive lock) (mapM_ (write lock) proofs)
   where
-    write lock (proof, pin) = do
+    write lock InstalledTermProof{itpArtifact = proof, itpPin = pin} = do
         let path = out </> (ohsModuleName proof ++ ".ohs")
             pinPath = path ++ ".pin"
             bytes = encodeOhs proof

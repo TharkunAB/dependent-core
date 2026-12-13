@@ -49,6 +49,7 @@ import Control.Monad (foldM, unless, when)
 import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
+    UpstreamEnv (..),
     importBindsForCheckNamed,
     targetIntWidth,
     importBindsForCheckWithUpstreamNamed,
@@ -67,9 +68,11 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, omitBind, toUpstreamEnv)
+import DHCoreHost.InstalledTerms (InstalledTermProof (..))
 import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
 import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import System.Environment (getArgs)
@@ -274,16 +277,17 @@ main = do
             pure (compiled, [])
         Just dir ->
             compileWithInstalledTerms dir ghcOpts depMods (moIncDirs opts) libdir out opt file >>= requireCompile
-    linkedUp <- if null installed then pure explicitUp else linkProofs (depMods ++ installed)
+    linkedUp <- if null installed then pure explicitUp else linkProofs (depMods ++ map itpArtifact installed)
     when (moExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ccSafeMode cc)
     let width = targetIntWidth (ccPlatform cc)
     either (\err -> putStrLn ("failed to match .ohs target: " ++ err) >> exitFailure) pure $
         checkUpstreamTarget (ccModuleName cc) width linkedUp
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
+        termSlots = Map.unions (map itpSlots installed)
         keepOhs = isJust (moEmitOhs opts)
         imported
             | Just lu <- linkedUp =
-                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
+                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueInstalledTermSlots = termSlots}) binds
             | moEval opts =
                 importBindsForFamiliesNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
             | otherwise =

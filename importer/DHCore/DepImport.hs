@@ -247,11 +247,12 @@ data UpstreamEnv = UpstreamEnv
     { ueSig :: !Sig
     , ueDeclKeys :: !(IntMap.IntMap DeclKey)
     , ueBindings :: ![UpstreamBinding]
+    , ueInstalledTermSlots :: !(Map.Map Name GlobalKey)
     }
 
 -- | Empty upstream @.ohs@ environment.
 emptyUpstreamEnv :: UpstreamEnv
-emptyUpstreamEnv = UpstreamEnv [] IntMap.empty []
+emptyUpstreamEnv = UpstreamEnv [] IntMap.empty [] Map.empty
 
 {- | The leading parameter of a specialized declaration.
 See Note [Form A declarations over slots] for top-level values and
@@ -294,6 +295,7 @@ data St = St
     , stFamily :: Fam.FamilyEnv
     , stFamilyNormalizations :: !(Set.Set String)
     , stExt :: ExtEnv
+    , stInstalledTermSlots :: !(Map.Map Name GlobalKey)
     , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
     , stLocalSourceTcs :: Map.Map Name Id
     , stSeen :: [Name]
@@ -778,7 +780,13 @@ varRef env v = case bndOf v env of
             st0 <- M (\s -> Right (s, s))
             when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
                 failM ("withheld or uninterpreted function in a type: " ++ pp v)
+            -- See Note [Installed term proofs] in DHCoreHost.InstalledTerms.
+            let termSlot = do
+                    guard (not (stInType st0))
+                    GKBinding m nm <- Map.lookup (idName v) (stInstalledTermSlots st0)
+                    findIndex (\case BUpSlot m' nm' _ -> m == m' && nm == nm'; _ -> False) env
             case bndOf v (stTopEnv st0) of
+                _ | Just i <- termSlot -> pure (EVar (nat i))
                 Just (_, BUpDef _ _ body) ->
                     if isJust (I.elaborateE Zero Zero body)
                         then pure body
@@ -11796,7 +11804,7 @@ initUpstreamEnv ext up binds = do
                     )
                 )
     (env0, _) <- foldM (pushUpstream byModOcc downTypeTcs) ([], 0) (ueBindings up)
-    M (\s -> Right (env0, s{stTopEnv = env0}))
+    M (\s -> Right (env0, s{stTopEnv = env0, stInstalledTermSlots = ueInstalledTermSlots up}))
   where
     dedupIds = go Set.empty
       where
@@ -11898,6 +11906,7 @@ prepareImport mMod bounds families ext binds =
         families
         Set.empty
         ext
+        Map.empty
         localDefs
         localSourceTcs
         []
