@@ -219,15 +219,15 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `ab5599a` checked 2,762 of 4,198 entries
+The full comparison on `1d3639c` checked 2,846 of 4,198 entries
 across 90 runs. It retained every check and mutation rejection from
-`f75403b`. The kernel checked 64 additional library entries and rejected
-50 additional mutations. Four existing checks lost their last local
-assumption. Four new checks depend on local assumptions. This gives
-234 conditional checks and 2,528 checks without local assumptions.
-The remaining entries consist of 432 assumed declarations and 1,004
-skipped entries. Compare each original binding by name and profile.
-Count any new recursive groups separately.
+`ab5599a`. The kernel checked 84 additional entries and rejected 80
+additional mutations. Twenty-four previous checks lost their last
+local assumption. Of the 84 new checks, 41 depend on local assumptions.
+The totals are 251 conditional checks and 2,595 checks without local
+assumptions. The remaining entries consist of 379 assumed declarations
+and 973 skipped entries. Count recursive groups separately when comparing
+runs that produce different groups.
 
 The importer checks retained sums with two indices at the same closed
 carrier. The returned witness comes first in the payload. Check the
@@ -247,6 +247,12 @@ source table. A use of a nominal equation requires the matching table
 and an independently checked body. The target must disable rewrite
 rules for this path. Check the original list properties, All and
 Algebra with the independent reader.
+
+An ordinary value can appear in the generated code without a direct
+package usage for its owner. For example, Syntax uses Show, which
+records the append operator from Base. Require exact agreement between
+the loaded and installed records for the intermediate module. Check the
+owner and occurrence fingerprints. Keep equation uses on the direct path.
 
 Keep the exact companion files with the client. The reader can check
 an opaque value of the right type even if its implementation differs.

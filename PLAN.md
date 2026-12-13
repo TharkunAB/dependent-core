@@ -2384,6 +2384,13 @@ of the upstream modules again. The increments, in the order of the work:
     stale files at issue time with a different body at the same value
     ABI. Compare the same 90 client runs with the prior checkpoint.
     Keep the installed proofs outside the client count.
+  - If the client has no usage for the owner, check at most one
+    intermediate module in the same installed unit. Match the client's
+    direct package usage to the intermediate interface. Check its
+    recorded owner ABI and the exact entity fingerprint against the
+    live and installed definitions. Refuse mismatches and ambiguous
+    evidence. Test the original Syntax and Sig renderers. Only the direct
+    path can supply an equation. See Note [Installed value usages].
   - A client can acquire a source table for list append even when an
     earlier client had none. Give the installed proof its own module
     and binding names. Only the issuer maps the native identifier to
