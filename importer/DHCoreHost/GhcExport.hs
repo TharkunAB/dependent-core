@@ -27,7 +27,7 @@ import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
 import DHCoreHost.InstalledTerms (InstalledTermProof, installedTermProofs, writeInstalledTermProofs)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..))
+import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), globalKeyModule)
 import Data.Data (Data, gmapT)
 import Data.List (find)
 import qualified Data.Map.Strict as Map
@@ -305,8 +305,10 @@ compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
 -- | Issue opaque dependencies from exact installed definitions.
 compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [InstalledTermProof]))
 compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
+    -- Bundling keeps the original module in each binding key.
+    let excluded = map ohsModuleName deps ++ [globalKeyModule (ohbKey b) | dep <- deps, b <- ohsBindings dep]
     (compiled, installed) <-
-        compileAndFindInstalledTerms True (map ohsModuleName deps) copts incDirs libdir out opt file
+        compileAndFindInstalledTerms True excluded copts incDirs libdir out opt file
     case checkExplicitUpstream deps compiled of
         Left errors -> pure (Left errors)
         Right cc -> do
