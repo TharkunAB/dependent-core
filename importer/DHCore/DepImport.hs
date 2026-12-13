@@ -9479,9 +9479,14 @@ per byte. At the terminator, unpackCString# returns nil and
 unpackAppendCString# returns its suffix. Translate that suffix once as
 the last lazy tail. The ordinary constructor translation checks the
 list and Char fields. Match the known keys and the exact native types at
-full application. For an append, a compiler-generated global may hold
-the literal. Check the exact live Id and its ordinary top-level
-unfolding. A bare LitString has no computation to move or duplicate.
+full application. A top-level binder can hold the address.
+For a binder in this module, check the exact Name in the final top-level
+binding map and the nonrecursive Core RHS. This includes private
+bindings whose Names have no module qualifier. For an external global,
+require the exact loaded ordinary top-level unfolding. Check any
+occurrence unfolding against the literal bytes. OtherCon [] records
+only evaluation and supplies no bytes. A bare LitString has no
+computation to move or duplicate.
 -}
 
 -- | Translate the exact literal bytes and keep the original lazy tail.
@@ -9491,49 +9496,58 @@ trLiteralCString env bytes suffix
         trExpr env (BS.foldr (mkConsExpr charTy . mkCharExpr . chr . fromIntegral) suffix bytes)
     | otherwise = failM "string literal contains a NUL or a non-ASCII byte"
 
--- | Read an append literal from Core or its exact loaded global Id.
-appendCStringBytes :: [Bnd] -> Core.CoreExpr -> M BS.ByteString
-appendCStringBytes _ (Core.Lit (LitString bytes)) = pure bytes
-appendCStringBytes env (Core.Var v)
-    | isGlobalId v
-    , isNothing (bndOf v env)
-    , Just _ <- nameModule_maybe (idName v)
-    , idType v `eqType` addrPrimTy
-    , VanillaId <- idDetails v = do
-        loaded <- M (\st -> Right (Map.lookup (idName v) (extIds (stExt st)), st))
-        case loaded >>= literalUnfolding of
-            Just bytes | matches bytes -> pure bytes
-            _ -> failM "unpackAppendCString# requires a live literal Addr# unfolding"
+-- | Read a literal address from the exact Core binding or loaded global Id.
+literalCStringBytes :: [Bnd] -> Core.CoreExpr -> M BS.ByteString
+literalCStringBytes _ (Core.Lit (LitString bytes)) = pure bytes
+literalCStringBytes env (Core.Var v)
+    | exactBinder v
+    , isNothing (bndOf v env) = do
+        st <- M (\st -> Right (st, st))
+        case Map.lookup (idName v) (stLocalDefs st) of
+            Just (live, Core.Lit (LitString bytes), False)
+                | exactBinder live && agreesLocal live bytes && agreesLocal v bytes -> pure bytes
+            Just _ -> failM "string unpacking requires the exact local literal Addr# body"
+            Nothing
+                | Just _ <- nameModule_maybe (idName v)
+                , Just live <- Map.lookup (idName v) (extIds (stExt st))
+                , Just bytes <- literalUnfolding live
+                , agrees v bytes ->
+                    pure bytes
+            Nothing -> failM "string unpacking requires a live literal Addr# unfolding"
   where
+    exactBinder live
+        | VanillaId <- idDetails live = idName live == idName v && isGlobalId live && idType live `eqType` addrPrimTy
+        | otherwise = False
     literalUnfolding live
-        | idName live == idName v
-        , isGlobalId live
-        , idType live `eqType` addrPrimTy
-        , VanillaId <- idDetails live
+        | exactBinder live
         , Core.CoreUnfolding{Core.uf_src = Core.VanillaSrc, Core.uf_is_top = True, Core.uf_tmpl = Core.Lit (LitString bytes)} <- realIdUnfolding live =
             Just bytes
         | otherwise = Nothing
-    matches bytes = case realIdUnfolding v of
+    agreesLocal live bytes = case realIdUnfolding live of
+        Core.OtherCon [] -> True
+        _ -> agrees live bytes
+    agrees live bytes = case realIdUnfolding live of
         Core.NoUnfolding -> True
-        _ -> literalUnfolding v == Just bytes
-appendCStringBytes _ _ = failM "unpackAppendCString# requires a literal address"
+        _ -> literalUnfolding live == Just bytes
+literalCStringBytes _ _ = failM "string unpacking requires a literal address"
 
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
         | v `hasKey` unpackCStringIdKey -> case args of
-            [Core.Lit (LitString bytes)]
+            [address]
                 | isGlobalId v
-                , idType v `eqType` R.mkVisFunTyManyU addrPrimTy stringTy ->
+                , idType v `eqType` R.mkVisFunTyManyU addrPrimTy stringTy -> do
+                    bytes <- literalCStringBytes env address
                     trLiteralCString env bytes (mkNilExpr charTy)
-            _ -> failM "unpackCString# requires a direct literal at its native type"
+            _ -> failM "unpackCString# requires a literal address at its native type"
         | v `hasKey` unpackCStringAppendIdKey -> case args of
             [address, suffix]
                 | isGlobalId v
                 , idType v `eqType` R.mkVisFunTyManyU addrPrimTy (R.mkVisFunTyManyU stringTy stringTy)
                 , exprType suffix `eqType` stringTy -> do
-                    bytes <- appendCStringBytes env address
+                    bytes <- literalCStringBytes env address
                     trLiteralCString env bytes suffix
             _ -> failM "unpackAppendCString# requires a literal address and a String suffix at its native type"
     (Core.Var v, args)
