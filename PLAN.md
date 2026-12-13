@@ -1256,6 +1256,12 @@ outside the supported subset. See the [coverage counts](README.md).
     binds that parameter at `KType`. Each use supplies its own type.
     `SomeVec Bool` and `SomeVec Nat` use the same declaration.
     A changed payload, element type or length must fail.
+    The payload can put the witness first, as in `Queue n a` or
+    `Deque n a`. Keep the order in the live payload equation.
+    Require the same witness in the result. Issue one checked Vec
+    artifact for both clients. Check each new client binding without
+    local assumptions and reject its mutation. Count the Vec module
+    only once in the original 90 runs.
     The optimized `packListVec` needs the checked `size` definition
     from `Data.List.Dependent`. A result indexed by the external
     `first` projection still needs its body.
@@ -2387,6 +2393,13 @@ of the upstream modules again. The increments, in the order of the work:
     stale files at issue time with a different body at the same value
     ABI. Compare the same 90 client runs with the prior checkpoint.
     Keep the installed proofs outside the client count.
+  - An imported recursive group without a source table can use
+    installed values. First try to check the closed group. If that
+    fails, bind the required values as ordinary parameters. Match each
+    exact identifier, slot and closed type at the call site. Refuse a
+    type-level use of a group that needs these values. Test the Sig
+    equality methods with the independent reader. Reserve the installed
+    slot if an explicit dependency already supplies it.
   - Check that the stored group binds its local term names before
     decoding it. A private helper in another group is outside this
     scope. Check the original Nat client and retain unrelated bindings

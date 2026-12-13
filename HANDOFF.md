@@ -219,15 +219,20 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `37328ca` checked 2,862 of 4,198 entries
+The full comparison on `fce8e1b` checked 2,870 of 4,198 entries
 across 90 runs. It retained every check and mutation rejection from
-`1d3639c`. The kernel checked 16 additional entries without local
-assumptions and rejected 16 additional mutations. Sixteen previous
-checks lost their last local assumption. The totals are 235 conditional
-checks and 2,627 checks without local assumptions. The remaining entries
-consist of 363 assumed declarations and 973 skipped entries. Count
-recursive groups separately when comparing runs that produce different
-groups.
+`37328ca`. The kernel checked eight more Nat strings without local
+assumptions and rejected all eight mutations. The totals are 235
+conditional checks and 2,635 checks without local assumptions. Another
+355 declarations have checked types and assumed bodies. The remaining
+973 entries are outside the subset.
+
+The Queue and Deque clients use the same checked Vec artifact.
+The provider runs separately before the client checks. Read
+`import-selfhost/vec-provider.log` in the build directory to verify
+the four required Vec bodies and their mutations. Only row 010
+contributes the provider's results to the aggregate. Check that the
+client retains the returned length as the first payload index.
 
 The importer checks retained sums with two indices at the same closed
 carrier. The returned witness comes first in the payload. Check the
@@ -240,6 +245,11 @@ against the loaded unfolding. Refuse a conflicting occurrence or a
 local variable that shadows the address. Check the original Nat strings,
 the show methods for `VisibilityClass` and the list renderer for
 `MatchFlag`. Raw addresses remain outside this check.
+
+An ordinary imported recursive group can use a checked installed value
+as a parameter. Match the actual slot again at each use. Keep the
+applied group out of types. Check the original Sig equality methods
+and their mutations. The explicit dependency contract still applies.
 
 The self-host script requests installed proofs in a separate directory
 for each target. Count only the client bindings. An ordinary value use
