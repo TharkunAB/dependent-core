@@ -35,6 +35,7 @@ import DHCoreHost.OHS (
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (toList)
 import Data.IORef (newIORef)
+import Data.List (partition)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, mapMaybe, maybeToList)
 import qualified Data.Set as Set
@@ -83,7 +84,7 @@ import GHC.Types.TypeEnv (emptyTypeEnv)
 import GHC.Types.Var (setIdDetails)
 import GHC.Unit.Finder (InstalledFindResult (InstalledFound), findExactModule, runFinderM)
 import GHC.Unit.Module (Module, getModuleInstantiation, moduleName, moduleNameString, moduleStableString, moduleUnit)
-import GHC.Unit.Module.Deps (Usage (UsageHomeModule, UsageHomeModuleBytecode, UsageHomeModuleInterface, UsageMergedRequirement, UsagePackageModule, usg_entities, usg_mod, usg_mod_hash, usg_mod_name, usg_unit_id))
+import GHC.Unit.Module.Deps (Usage (UsageHomeModule, UsageHomeModuleBytecode, UsageHomeModuleInterface, UsageMergedRequirement, UsagePackageModule, usg_entities, usg_iface_hash, usg_mod, usg_mod_hash, usg_mod_name, usg_unit_id))
 import GHC.Unit.Module.Location (ml_hi_file)
 import GHC.Unit.Module.ModIface (
     IfaceSimplifiedCore (mi_sc_extra_decls),
@@ -201,14 +202,17 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
     recover (owner, wanted) =
         lookupIfaceByModuleHsc env owner >>= \case
             Just iface
-                | [abi | UsagePackageModule{usg_mod = m, usg_mod_hash = abi} <- usages, m == owner] == [mi_mod_hash iface] ->
-                    recoverAuthorized True iface wanted
-                | not (any (usageNamesModule owner) usages) -> do
-                    evidence <- intermediateUsages env iface usages
-                    let opaqueTerms = Map.filterWithKey (\name _ -> Set.member name termNames && attestsTerm iface evidence (getOccName name)) wanted
-                    recoverAuthorized False iface opaqueTerms
+                | Just ordinary <- ordinaryOwnerUsages iface usages -> recoverUsing iface ordinary
             _ -> pure []
       where
+        recoverUsing iface ordinary
+            | [abi | UsagePackageModule{usg_mod = m, usg_mod_hash = abi} <- ordinary, m == owner] == [mi_mod_hash iface] =
+                recoverAuthorized True iface wanted
+            | not (any (usageNamesModule owner) ordinary) = do
+                evidence <- intermediateUsages env iface ordinary
+                let opaqueTerms = Map.filterWithKey (\name _ -> Set.member name termNames && attestsTerm iface evidence (getOccName name)) wanted
+                recoverAuthorized False iface opaqueTerms
+            | otherwise = pure []
         recoverAuthorized withEquations iface authorized
             | Map.null authorized = pure []
             | otherwise =
@@ -297,8 +301,14 @@ Core can name a value from a module that a source client uses through an
 installed interface. For example, an imported Show class method can expose
 an ordinary call to (++) from a module in the same unit as that interface.
 
-If the client has no usage for the owner's module name, consider one
-intermediate module in the same installed unit. Use only its interface
+A client can record a proof-interface dependency on the owner. It can
+come from a transitive import. Require a single record with the exact
+owner module, unit and full interface fingerprint. This record supplies
+no authority for the term. The ordinary usage must also pass the checks
+below.
+
+If the client has no ordinary usage for the owner's module name, consider
+one intermediate module in the same installed unit. Use only its interface
 from this compiler session and the client's exact package usage for it.
 Read that installed interface again and compare the owner records.
 Require a home-module usage for the exact owner, with current module and
@@ -314,6 +324,18 @@ require direct usage and explicit dependencies retain priority.
 -- | Get the compiler's recorded interface usages.
 interfaceUsages :: ModIface -> [Usage]
 interfaceUsages = maybe [] id . mi_usages
+
+-- | Check any proof dependency on this owner before using ordinary usages.
+ordinaryOwnerUsages :: ModIface -> [Usage] -> Maybe [Usage]
+ordinaryOwnerUsages iface usages = case partition ownerProofUsage usages of
+    ([], ordinary) -> Just ordinary
+    ([UsageHomeModuleInterface{usg_mod = m, usg_iface_hash = fp}], ordinary)
+        | m == owner && fp == mi_iface_hash iface -> Just ordinary
+    _ -> Nothing
+  where
+    owner = mi_module iface
+    ownerProofUsage usage@UsageHomeModuleInterface{} = usageNamesModule owner usage
+    ownerProofUsage _ = False
 
 -- | Detect a recorded module name even if the record gives a different unit.
 usageNamesModule :: Module -> Usage -> Bool
