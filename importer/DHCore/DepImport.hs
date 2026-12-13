@@ -10,6 +10,8 @@ module DHCore.DepImport (
     ExtEnv (..),
     emptyExtEnv,
     exprGlobalIds,
+    exprCoAxiomRules,
+    installedEquationPrefix,
     splitRecBinds,
     UpstreamBinding (..),
     UpstreamEnv (..),
@@ -248,11 +250,16 @@ data UpstreamEnv = UpstreamEnv
     , ueDeclKeys :: !(IntMap.IntMap DeclKey)
     , ueBindings :: ![UpstreamBinding]
     , ueInstalledTermSlots :: !(Map.Map Name GlobalKey)
+    , ueInstalledEquationIds :: !(Map.Map GlobalKey Id)
     }
 
 -- | Empty upstream @.ohs@ environment.
 emptyUpstreamEnv :: UpstreamEnv
-emptyUpstreamEnv = UpstreamEnv [] IntMap.empty [] Map.empty
+emptyUpstreamEnv = UpstreamEnv [] IntMap.empty [] Map.empty Map.empty
+
+-- | Artifact namespace for equation proofs tied to an installed GHC Id.
+installedEquationPrefix :: String
+installedEquationPrefix = "$InstalledEquation."
 
 {- | The leading parameter of a specialized declaration.
 See Note [Form A declarations over slots] for top-level values and
@@ -1211,18 +1218,22 @@ betaChain sig e n = do
 
 -- | Collect type constructors inside a coercion. When @includeApp@ is 'True', include 'R.TyConAppCo' heads.
 coTyCons :: Bool -> R.Coercion -> [TyCon]
-coTyCons includeApp = go
+coTyCons includeApp = coRefs (\tc -> [tc | includeApp]) (maybe [] pure . Fam.ordinaryRuleTyCon)
+
+-- | Collect explicit occurrences without traversing types, Ids or metadata.
+coRefs :: (TyCon -> [a]) -> (CoAxiomRule -> [a]) -> R.Coercion -> [a]
+coRefs appRefs ruleRefs = go
   where
     go co = case co of
         R.Refl _ -> []
         R.GRefl _ _ mco -> mcoTyCons mco
-        R.TyConAppCo _ tc cos -> (if includeApp then (tc :) else id) (concatMap go cos)
+        R.TyConAppCo _ tc cos -> appRefs tc ++ concatMap go cos
         R.AppCo c1 c2 -> go c1 ++ go c2
         R.ForAllCo _ _ _ mco kco bco -> go mco ++ mcoTyCons kco ++ go bco
         R.FunCo _ _ _ ma mult c1 c2 -> go ma ++ go mult ++ go c1 ++ go c2
         R.DepFunCo _ _ _ dco bco -> mcoTyCons dco ++ go bco
         R.CoVarCo _ -> []
-        R.AxiomCo rule cos -> maybe [] (: []) (Fam.ordinaryRuleTyCon rule) ++ concatMap go cos
+        R.AxiomCo rule cos -> ruleRefs rule ++ concatMap go cos
         R.UnivCo _ _ _ _ _ -> []
         R.SymCo c -> go c
         R.TransCo c1 c2 -> go c1 ++ go c2
@@ -1238,16 +1249,20 @@ coTyCons includeApp = go
 
 -- | Collect type constructors appearing inside coercions of a Core expression.
 exprCoTyCons :: Bool -> Core.CoreExpr -> [TyCon]
-exprCoTyCons includeApp = go
+exprCoTyCons includeApp = exprCoRefs (coTyCons includeApp)
+
+-- | Traverse the explicit coercions in a Core RHS.
+exprCoRefs :: (R.Coercion -> [a]) -> Core.CoreExpr -> [a]
+exprCoRefs refs = go
   where
     go (Core.App f a) = go f ++ go a
     go (Core.Lam _ e) = go e
     go (Core.Let (Core.NonRec _ r) b) = go r ++ go b
     go (Core.Let (Core.Rec ps) b) = concatMap (go . snd) ps ++ go b
     go (Core.Case s _ _ alts) = go s ++ concatMap (\(Core.Alt _ _ r) -> go r) alts
-    go (Core.Cast e co) = go e ++ coTyCons includeApp co
+    go (Core.Cast e co) = go e ++ refs co
     go (Core.Tick _ e) = go e
-    go (Core.Coercion co) = coTyCons includeApp co
+    go (Core.Coercion co) = refs co
     go (Core.Pack _ _ e) = go e
     go (Core.Unpack _ _ s b) = go s ++ go b
     go _ = []
@@ -1255,6 +1270,10 @@ exprCoTyCons includeApp = go
 -- | Collect 'R.AxiomCo' rule type constructors occurring inside a Core expression.
 exprCoRuleTyCons :: Core.CoreExpr -> [TyCon]
 exprCoRuleTyCons = exprCoTyCons False
+
+-- | Collect axiom rules used in explicit Core casts and coercions.
+exprCoAxiomRules :: Core.CoreExpr -> [CoAxiomRule]
+exprCoAxiomRules = exprCoRefs (coRefs (const []) pure)
 
 -- | Closed fixed-point combinator for a single-recursive shared helper.
 mkSingleFixCombinator :: Ty -> (Ty, Expr)
@@ -11819,7 +11838,7 @@ initUpstreamEnv ext up binds = do
         matchedCands =
             [ v
             | ub <- ueBindings up
-            , v <- Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
+            , v <- matchingIds byModOcc ub
             ]
         downTypeTcs =
             Set.fromList
@@ -11851,10 +11870,16 @@ initUpstreamEnv ext up binds = do
                 Right ty' | ty' == ubType ub -> pure (Just v)
                 _ -> go vs
 
+    -- A bundle can change ubModule and ubName but retains the original key.
+    matchingIds byModOcc ub
+        | GKBinding m _ <- ubKey ub
+        , installedEquationPrefix `isPrefixOf` m =
+            [v | ubTransparent ub, Just v <- [Map.lookup (ubKey ub) (ueInstalledEquationIds up)]]
+        | otherwise = Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
+
     pushUpstream byModOcc downTypeTcs (env, depth) ub = do
         M (\s -> Right ((), s{stTopEnv = env}))
-        let cands = Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
-        mv <- findMatchingId env ub cands
+        mv <- findMatchingId env ub (matchingIds byModOcc ub)
         let value = case mv of
                 Just v
                     | not (ubAssumed ub)

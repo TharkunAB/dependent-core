@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 
--- | Issue opaque proofs for selected installed Core definitions.
+-- | Issue checked proofs for selected installed Core definitions.
 module DHCoreHost.InstalledTerms (
     InstalledTermProof (..),
     installedTermProofs,
@@ -14,8 +14,10 @@ import DHCore.DepImport (
     CheckImportResult (..),
     ExtEnv (..),
     emptyExtEnv,
+    exprCoAxiomRules,
     exprGlobalIds,
     importBindsForCheckNamed,
+    installedEquationPrefix,
     splitRecBinds,
     targetIntWidth,
  )
@@ -26,7 +28,7 @@ import DHCoreHost.OHS (
     GlobalKey (GKBinding),
     OhsBinding (..),
     OhsModule (..),
-    OhsStatus (OhsVerified),
+    OhsStatus (OhsTransparent, OhsVerified),
     encodeOhs,
     zeroFingerprint,
  )
@@ -34,10 +36,12 @@ import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (toList)
 import Data.IORef (newIORef)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, isNothing, mapMaybe)
+import Data.Maybe (isNothing, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import qualified GHC.Core as Core
+import GHC.Core.Coercion.Axiom (CoAxiomRule (BranchedAxiom), Role (Nominal), coAxiomBranches, coAxiomName, coAxiomRole, coAxiomTyCon, numBranches)
 import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.TyCon (closedFamilyTyConCoAxiom_maybe, tyConName)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit, zEncodeFS, zString)
 import GHC.Data.Maybe (MaybeErr (Succeeded))
@@ -52,6 +56,7 @@ import GHC.Iface.Syntax (
  )
 import GHC.IfaceToCore (tcTopIfaceBindings)
 import GHC.Tc.Utils.Monad (initIfaceLcl, initIfaceLoad, withIfaceTrackLogical)
+import GHC.Types.Basic (SourceTableOrigin (FinalCoreSourceTable, NominalSourceTable))
 import GHC.Types.Id (
     Id,
     idDetails,
@@ -108,6 +113,19 @@ type, RHS and recursive references. That check uses an empty external
 environment and requires an opaque result without family normalizations.
 The client keeps the original Id and any available source equations.
 
+With rewrite rules disabled for the target, an explicit nominal coercion
+can also request a separate equation proof. Match it against the exact
+closed source table of the live owner from the same compiler invocation.
+GHC can certify a table directly from final installed Core. Require a
+nominal axiom for that route too.
+Attach only those table details to the saved binder. Independently check
+its actual body, and leave the reduction of each used native equation to
+the client proof. The equation and term artifacts use distinct namespaces.
+The equation artifact key identifies one exact native module and binding.
+Its pin also identifies the body-bearing file. The native exporter matches
+that key only with this invocation's authorization. This holds when an
+explicit dependency or a bundle carries the reserved key.
+
 The issuer maps the exact GHC Name to an opaque upstream value slot.
 Use that map only in ordinary term translation. The stored proof's module
 and binding names are outside the native source namespace. Even if a
@@ -127,6 +145,7 @@ data InstalledTermProof = InstalledTermProof
     { itpArtifact :: !OhsModule
     , itpPin :: !String
     , itpSlots :: !(Map.Map Name GlobalKey)
+    , itpEquationIds :: !(Map.Map GlobalKey Id)
     }
 
 -- | Form a path-safe artifact module label disjoint from native modules.
@@ -137,23 +156,27 @@ installedProofModule owner = "$InstalledTerm." ++ zString (zEncodeFS (fsLit (mod
 installedProofName :: String -> String
 installedProofName name = "$InstalledTerm." ++ name
 
--- | Return checked installed proofs for directly referenced missing terms.
-installedTermProofs :: HscEnv -> ModIface -> [String] -> Int -> ExtEnv -> [Core.CoreBind] -> IO [InstalledTermProof]
-installedTermProofs env client explicitModules opt ext binds =
-    catMaybes <$> mapM recover (Map.toList requests)
+-- | Return independently checked term and equation proofs for installed bindings.
+installedTermProofs :: HscEnv -> ModIface -> [String] -> Int -> Bool -> ExtEnv -> [Core.CoreBind] -> IO [InstalledTermProof]
+installedTermProofs env client explicitModules opt rulesDisabled ext binds =
+    concat <$> mapM recover (Map.toList requests)
   where
-    referenced = concatMap (exprGlobalIds . snd) (Core.flattenBinds binds)
+    bodies = map snd (Core.flattenBinds binds)
+    referenced = concatMap exprGlobalIds bodies
+    termNames = Set.fromList [idName v | v <- referenced, eligible v]
+    equationOwners =
+        Map.fromList [(idName v, v) | rulesDisabled, v <- mapMaybe (liveEquationOwner ext) (concatMap exprCoAxiomRules bodies)]
     knownModules =
         Map.fromListWith
             Set.union
             [ (moduleNameString (moduleName m), Set.singleton m)
-            | m <- mi_module client : mapMaybe nameModule_maybe (Map.keys (extIds ext) ++ map idName referenced)
+            | m <- mi_module client : mapMaybe nameModule_maybe (Map.keys (extIds ext) ++ map idName referenced ++ Map.keys equationOwners)
             ]
     requests =
         Map.fromListWith
             Map.union
             [ (m, Map.singleton (idName v) v)
-            | v <- referenced
+            | v <- referenced ++ Map.elems equationOwners
             , eligible v
             , maybe True (\known -> eligible known && idType known `eqType` idType v) (Map.lookup (idName v) (extIds ext))
             , Just m <- [nameModule_maybe (idName v)]
@@ -174,17 +197,67 @@ installedTermProofs env client explicitModules opt ext binds =
                     Just (saved, digest) -> do
                         cores <- recoverGroups env owner saved wanted
                         let label = installedProofModule owner
-                            check = checkedProof env label opt
-                            independent = filter (maybe False (const True) . check . pure) cores
+                            check = checkedProof env label opt OhsVerified
+                            independent = filter (maybe False (const True) . check . pure) (mapMaybe asTerm cores)
                             pin = unwords [moduleStableString owner, show (mi_mod_hash iface), show digest]
                             slots =
                                 Map.fromList
                                     [ (idName v, GKBinding label (installedProofName (getOccString v)))
                                     | (v, _) <- Core.flattenBinds independent
                                     ]
-                        pure (fmap (\proof -> InstalledTermProof proof pin slots) (check independent))
-                    Nothing -> pure Nothing
-            _ -> pure Nothing
+                            terms = maybeToList ((\proof -> InstalledTermProof proof pin slots Map.empty) <$> check independent)
+                        pure (terms ++ mapMaybe (asEquation owner pin) cores)
+                    Nothing -> pure []
+            _ -> pure []
+    asTerm (Core.Rec [(v, rhs)]) = do
+        guard (Set.member (idName v) termNames)
+        opaque <- opaqueStoredBinder v rhs
+        pure (Core.Rec [(opaque, rhs)])
+    asTerm _ = Nothing
+    asEquation owner pin (Core.Rec [(v, rhs)]) = do
+        live <- Map.lookup (idName v) equationOwners
+        guard (idType live `eqType` idType v && storedSelfMatches v rhs)
+        let sameTable = sourceTableId_maybe v == sourceTableId_maybe live
+        guard $ case idDetails v of
+            VanillaId -> True
+            SourceTableId _ _ origin -> equationOrigin origin && sameTable
+            _ -> False
+        let occ = getOccString v
+            label = installedEquationPrefix ++ zString (zEncodeFS (fsLit (unwords [moduleStableString owner, occ])))
+            key = GKBinding label occ
+        guard (label `notElem` explicitModules)
+        proof <- checkedProof env label opt OhsTransparent [Core.Rec [(setIdDetails v (idDetails live), rhs)]]
+        case ohsBindings proof of
+            [row]
+                | ohbKey row == key
+                , Just _ <- ohbEqAbiHash row ->
+                    pure (InstalledTermProof proof (pin ++ " " ++ occ) Map.empty (Map.singleton key live))
+            _ -> Nothing
+    asEquation _ _ _ = Nothing
+
+{- | Find the live nominal source-table owner of an explicit branch use.
+See Note [Installed term proofs].
+-}
+liveEquationOwner :: ExtEnv -> CoAxiomRule -> Maybe Id
+liveEquationOwner ext (BranchedAxiom ax index) = do
+    let usedTable = coAxiomTyCon ax
+    v <- Map.lookup (tyConName usedTable) (extSourceTcs ext)
+    SourceTableId owner _ origin <- pure (idDetails v)
+    guard (equationOrigin origin)
+    liveTable <- sourceTableId_maybe v
+    liveAxiom <- closedFamilyTyConCoAxiom_maybe liveTable
+    modl <- nameModule_maybe owner
+    guard (liveTable == usedTable && liveAxiom == ax && coAxiomTyCon liveAxiom == liveTable)
+    guard (coAxiomRole ax == Nominal && coAxiomRole liveAxiom == Nominal && nameModule_maybe (coAxiomName liveAxiom) == Just modl)
+    guard (index >= 0 && index < numBranches (coAxiomBranches liveAxiom))
+    pure v
+liveEquationOwner _ _ = Nothing
+
+-- | Allow closed tables recovered from source or the stored Core body.
+equationOrigin :: SourceTableOrigin -> Bool
+equationOrigin NominalSourceTable = True
+equationOrigin FinalCoreSourceTable = True
+equationOrigin _ = False
 
 -- | Require an ordinary value with no usable unfolding.
 eligible :: Id -> Bool
@@ -243,7 +316,7 @@ recoverGroups env owner saved wanted = fmap concat $ mapM hydrate groups
                 $ withIfaceTrackLogical (mi_has_logical_constructs saved)
                 $ tcTopIfaceBindings types [raw]
         pure
-            [ Core.Rec [(opaque, rhs)]
+            [ Core.Rec [(v, rhs)]
             | Core.Rec pairs <- decoded
             , Core.Rec [(v, rhs)] <- splitRecBinds pairs
             , Just requested <- [Map.lookup (idName v) wanted]
@@ -251,23 +324,27 @@ recoverGroups env owner saved wanted = fmap concat $ mapM hydrate groups
             , nameModule_maybe (idName v) == Just owner
             , idType v `eqType` idType requested
             , exprType rhs `eqType` idType requested
-            , Just opaque <- [opaqueStoredBinder v rhs]
             ]
 
--- | Use an ordinary binder for the isolated proof of a saved table owner.
--- See Note [Installed term proofs].
+{- | Use an ordinary binder for the isolated proof of a saved table owner.
+See Note [Installed term proofs].
+-}
 opaqueStoredBinder :: Id -> Core.CoreExpr -> Maybe Id
 opaqueStoredBinder v rhs
     | isNothing (sourceTableId_maybe v) = Just v
-    | otherwise = do
-        let self = filter ((== idName v) . idName) (exprGlobalIds rhs)
-        guard (not (null self) && all ((`eqType` idType v) . idType) self)
-        pure (setIdDetails v VanillaId)
+    | storedSelfMatches v rhs = Just (setIdDetails v VanillaId)
+    | otherwise = Nothing
 
--- | Check candidate bodies and pack their opaque upstream rows.
-checkedProof :: HscEnv -> String -> Int -> [Core.CoreBind] -> Maybe OhsModule
-checkedProof _ _ _ [] = Nothing
-checkedProof env label opt binds = do
+-- | Check the type of the references to the recovered recursive binder.
+storedSelfMatches :: Id -> Core.CoreExpr -> Bool
+storedSelfMatches v rhs =
+    let self = filter ((== idName v) . idName) (exprGlobalIds rhs)
+     in not (null self) && all ((`eqType` idType v) . idType) self
+
+-- | Check candidate bodies and pack their upstream rows.
+checkedProof :: HscEnv -> String -> Int -> OhsStatus -> [Core.CoreBind] -> Maybe OhsModule
+checkedProof _ _ _ _ [] = Nothing
+checkedProof env label opt status binds = do
     let platform = targetPlatform (hsc_dflags env)
         checked result = either (const Nothing) Just result
     result <- checked (importBindsForCheckNamed (Just label) platform emptyFamilyEnv emptyExtEnv binds)
@@ -289,14 +366,14 @@ checkedProof env label opt binds = do
         )
   where
     add (scope, rows) (_, b) = do
-        guard (not (bindingTransparent b))
+        guard (bindingTransparent b == (status == OhsTransparent))
         ty <- either (const Nothing) Just (bindingType b)
         body <- either (const Nothing) Just (bindingExpr b)
-        case checkAndExtendEnv scope (bindingName b) OhsVerified ty body of
+        case checkAndExtendEnv scope (bindingName b) status ty body of
             CheckPassed scope' (Just roots) _
                 | Set.null roots ->
-                    let name = installedProofName (bindingName b)
-                        row = OhsBinding name (GKBinding label name) OhsVerified (Just ty) (Just body) "" zeroFingerprint Nothing
+                    let name = if status == OhsTransparent then bindingName b else installedProofName (bindingName b)
+                        row = OhsBinding name (GKBinding label name) status (Just ty) (Just body) "" zeroFingerprint Nothing
                      in Just (scope', row : rows)
             _ -> Nothing
 

@@ -164,7 +164,8 @@ compileAndFindInstalledTerms recoverDeps excluded copts incDirs libdir out opt f
         families <- liftIO (getFamilyEnv hscEnv (cm_types cm))
         let ext = ExtEnv idMap srcMap
         saved <- case nativeIface of
-            Just iface | recoverDeps -> liftIO (installedTermProofs hscEnv iface excluded opt ext (cm_binds cm))
+            Just (iface, rulesDisabled)
+                | recoverDeps -> liftIO (installedTermProofs hscEnv iface excluded opt rulesDisabled ext (cm_binds cm))
             _ -> pure []
         pure
             ( CompiledCore
@@ -206,7 +207,7 @@ no details. The normal family and upstream checks still apply.
 -}
 
 -- | Compile one target and recover the ordinary source tables it publishes.
-compileWithPublishedTables :: Bool -> FilePath -> Ghc (CoreModule, Maybe ModIface)
+compileWithPublishedTables :: Bool -> FilePath -> Ghc (CoreModule, Maybe (ModIface, Bool))
 compileWithPublishedTables recoverDeps file = do
     target <- guessTarget file Nothing Nothing
     setTargets [target]
@@ -258,7 +259,7 @@ compileWithPublishedTables recoverDeps file = do
                                             , cm_binds = binds
                                             , cm_safe = getSafeMode (mi_trust partial)
                                             }
-                                        , Just full
+                                        , Just (full, not (gopt Opt_EnableRewriteRules (hsc_dflags local)))
                                         )
                                 HscUpdate{} -> fail "the target did not produce native Core"
         _ -> do
@@ -302,7 +303,7 @@ compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
     compiled <- compileToDependentCoreWithOpts copts incDirs libdir out opt file
     pure (checkExplicitUpstream deps compiled)
 
--- | Issue opaque dependencies from exact installed definitions.
+-- | Issue checked dependencies from exact installed definitions.
 compileWithInstalledTerms :: FilePath -> GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] (CompiledCore, [InstalledTermProof]))
 compileWithInstalledTerms proofs copts deps incDirs libdir out opt file = do
     -- Bundling keeps the original module in each binding key.
@@ -335,6 +336,7 @@ toUpstreamEnv lu =
         { ueSig = luSig lu
         , ueDeclKeys = luDeclKeys lu
         , ueInstalledTermSlots = Map.empty
+        , ueInstalledEquationIds = Map.empty
         , ueBindings =
             [ UpstreamBinding
                 { ubModule = lmName lm

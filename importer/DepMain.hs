@@ -36,11 +36,12 @@ their rows again, and binds them before the bindings of FILE, as
 @dhcore-export --dep@ followed by @dhcore-check --dep@ does. The written
 @.ohs@ records the ABI of imported slots.
 
-With @--installed-proof-dir DIR@, the importer can issue checked opaque
-proofs for supported installed Core definitions. Use @dhcore-check -I DIR@
-to discover these proofs when checking an emitted module. Keep the proofs
-from the issuing invocation. The reader rechecks each body and compares
-its value ABI. See Note [Installed term proofs] in
+With @--installed-proof-dir DIR@, the importer can check supported installed
+Core definitions. A nominal use may request an equation when rewrite rules
+are disabled in the target. Use @dhcore-check -I DIR@ to discover these
+proofs. Keep the proof files from the issuing compilation. The reader
+rechecks their bodies and the ABI of the slots the target uses.
+See Note [Installed term proofs] in
 "DHCoreHost.InstalledTerms".
 -}
 module Main (main) where
@@ -284,10 +285,11 @@ main = do
         checkUpstreamTarget (ccModuleName cc) width linkedUp
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
         termSlots = Map.unions (map itpSlots installed)
+        equationIds = Map.unions (map itpEquationIds installed)
         keepOhs = isJust (moEmitOhs opts)
         imported
             | Just lu <- linkedUp =
-                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueInstalledTermSlots = termSlots}) binds
+                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueInstalledTermSlots = termSlots, ueInstalledEquationIds = equationIds}) binds
             | moEval opts =
                 importBindsForFamiliesNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
             | otherwise =

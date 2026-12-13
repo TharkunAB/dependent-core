@@ -317,7 +317,7 @@ run libdir outDir upFile unFile unClientFile = do
     case (halfWUp, halfUUp) of
         (Just bw, Just bu) | not (ubTransparent bw) && not (ubTransparent bu) -> pure ()
         _ -> fail "non-vacuity check failed: halfW and halfU must be non-transparent upstream rows"
-    let upEnv = UpstreamEnv (cirSig cirUn) (cirDeclKeys cirUn) upBindings Map.empty
+    let upEnv = UpstreamEnv (cirSig cirUn) (cirDeclKeys cirUn) upBindings Map.empty Map.empty
         stripId v = setIdUnfolding v C.noUnfolding
         halfWStripped = stripId halfW
         halfUStripped = stripId halfUWithheld
