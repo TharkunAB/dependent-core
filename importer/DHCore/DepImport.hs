@@ -8695,6 +8695,8 @@ trExpr env expr = case expr of
             trClosedEnumTagComparison env tc same left right
         | Just (tc, tag, left, right, matched, different) <- closedPayloadTagGuard expr ->
             trClosedPayloadTagGuard env tc tag left right matched different
+        | Just complete <- completeRepeatedCases expr ->
+            trExpr env complete
         | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
         | idType b `eqType` unboxedUnitTy
         , [Core.Alt tag [] arm] <- alts
@@ -9197,6 +9199,95 @@ nativeTagOperand e = do
 wiredTagOp :: PrimOp -> Id -> Bool
 wiredTagOp op v =
     v == primOpId op && isPrimOpId_maybe v == Just op && idType v `eqType` idType (primOpId op)
+
+{- Note [Repeated constructor scrutiny under defaults]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A case can repeat scrutiny of an already matched variable. Inside a
+default branch, GHC omits constructors that the enclosing case selected.
+For the exact two-variable Bool shape below, replace the defaults with
+explicit constructor arms. Confirm the repeated variables and the full
+complement in each table before reusing its field binders.
+
+Keep the left case outermost. Preserve its nullary constructor arm. In
+each other left arm, keep the right case and add its original nullary
+arm. Only the literal False result is duplicated. The transformation
+keeps all field binders on their respective constructor arms and does
+not move a join or use a case binder in a new scope.
+-}
+
+-- | Complete an exact repeated pair of cases using their enclosing arms.
+completeRepeatedCases :: Core.CoreExpr -> Maybe Core.CoreExpr
+completeRepeatedCases expr = do
+    (left, leftBinder, [Core.Alt Core.DEFAULT [] nonzeroLeft, zeroLeft@(Core.Alt (Core.DataAlt zero) [] leftZeroResult)]) <- boolCase expr
+    (right, rightBinder, [Core.Alt Core.DEFAULT [] nonzeroRight, zeroRight@(Core.Alt (Core.DataAlt zero') [] (Core.Var no))]) <- boolCase nonzeroLeft
+    let ty = idType left
+    guard (left /= right && idType right `eqType` ty && all ordinaryId [left, right])
+    (tc, []) <- splitTyConApp_maybe ty
+    guard (isAlgTyCon tc && not (isClassTyCon tc || isNewTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc))
+    guard (null (tyConTyVars tc) && isLiftedTypeKind (typeKind ty))
+    [first, one, two] <- pure (tyConDataCons tc)
+    guard (first == zero && first == zero' && map dataConTag [first, one, two] == [1, 2, 3])
+    guard (all (\dc -> dataConTyCon dc == tc && isVanillaDataCon dc && not (retainedTele dc)) [first, one, two])
+    guard (null (dataConOrigArgTys zero) && dataConRepArity zero == 0)
+    guard (all (unaryField ty) [one, two])
+    guard (isBoolWorker falseDataCon no)
+    (rightInZero, leftZeroBinder, [Core.Alt Core.DEFAULT [] (Core.Var yes), Core.Alt (Core.DataAlt zero'') [] (Core.Var no')]) <- boolCase leftZeroResult
+    guard (sameVar right rightInZero && zero'' == zero && isBoolWorker trueDataCon yes && isBoolWorker falseDataCon no')
+    (leftAgain, leftInner, leftAlts) <- boolCase nonzeroRight
+    guard (sameVar left leftAgain || sameVar leftBinder leftAgain)
+    leftRows <- complement ty [one, two] leftAlts
+    rows <- forM leftRows $ \(con, field, rhs) -> do
+        (rightAgain, rightInner, rightAlts) <- boolCase rhs
+        guard (sameVar right rightAgain || sameVar rightBinder rightAgain)
+        rightRows <- complement ty [one, two] rightAlts
+        let alt = Core.Alt (Core.DataAlt con) [field] (Core.Case (Core.Var right) rightInner boolTy (zeroRight : rightAlts))
+        pure (rightInner, map (\(_, v, _) -> v) rightRows, map (\(_, _, row) -> row) rightRows, alt)
+    let surrounding = [leftBinder, rightBinder, leftZeroBinder, leftInner]
+        siblings = [v | (v, _, _, _) <- rows]
+        fieldBinders = [v | (_, v, _) <- leftRows] ++ concat [vs | (_, vs, _, _) <- rows]
+        shared = left : right : surrounding ++ fieldBinders
+        leaves = concat [rhss | (_, _, rhss, _) <- rows]
+    guard (length shared == length (nub shared))
+    -- GHC may reuse a dead binder in two sibling alternatives.
+    guard (all (`notElem` shared) siblings)
+    guard (all (\rhs -> all (\v -> not (v `elemVarSet` exprFreeVars rhs)) (surrounding ++ siblings)) leaves)
+    guard (all (not . any isJoinId . nonDetEltsUniqSet . exprFreeVars) leaves)
+    pure (Core.Case (Core.Var left) leftBinder boolTy (zeroLeft : [alt | (_, _, _, alt) <- rows]))
+  where
+    ordinaryId v = Var.isNonCoVarId v && not (isJoinId v) && isManyTy (Var.idMult v)
+
+    boolCase (Core.Case (Core.Var v) binder result alts)
+        | ordinaryId binder
+        , idType binder `eqType` idType v
+        , result `eqType` boolTy =
+            Just (v, binder, alts)
+    boolCase _ = Nothing
+
+    sameVar expected actual = expected == actual && idType expected `eqType` idType actual && ordinaryId actual
+
+    isBoolWorker dc v = v == dataConWorkId dc && idType v `eqType` boolTy
+
+    unaryField ty dc
+        | [source] <- dataConOrigArgTys dc
+        , [worker] <- dataConRepArgTys dc
+        , [mark] <- dataConRepStrictness dc =
+            dataConRepArity dc == 1
+                && R.scaledThing source `eqType` ty
+                && R.scaledThing worker `eqType` ty
+                && R.scaledMult source `eqType` R.scaledMult worker
+                && not (isMarkedStrict mark)
+        | otherwise = False
+
+    complement ty expected rows = do
+        decoded <- forM rows $ \case
+            Core.Alt (Core.DataAlt dc) [field] rhs
+                | ordinaryId field
+                , idType field `eqType` ty
+                , exprType rhs `eqType` boolTy ->
+                    pure (dc, field, rhs)
+            _ -> Nothing
+        guard ([dc | (dc, _, _) <- decoded] == expected)
+        pure decoded
 
 -- | Translate the native observation using complete, typed constructor cases.
 trClosedEnumTagComparison :: [Bnd] -> TyCon -> Bool -> Core.CoreExpr -> Core.CoreExpr -> M Expr
