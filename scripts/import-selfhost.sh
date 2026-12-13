@@ -110,44 +110,60 @@ publish_job_cache() {
 
 include_flags=(-I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS"
   -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src")
-vec_proofs="$WORK/vec-proofs"
-vec_proof="$vec_proofs/Data.Vec.Dependent.ohs"
+vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
+avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
+map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
 
-# Issue the ordinary O0 Vec artifact once. Check its rows separately from
-# the self-host counts. The two clients read it without sharing a native cache.
-issue_vec_proof() {
-  local native="$WORK/vec-native" log="$build_dir/import-selfhost/vec-provider.log"
-  local name
+# Stage ordinary O0 prerequisites before the workers start. Only the
+# numbered rows contribute to the self-host counts.
+stage_provider() {
+  local name=$1 source=$2 proof=$3
+  shift 3
+  local native="$WORK/$name-native" proofs="$WORK/$name-proofs"
+  local log="$build_dir/import-selfhost/$name-provider.log"
+  local emit=()
+  if [[ -n "$proof" ]]; then
+    emit=(--emit-ohs "$proof")
+  fi
   seed_job_cache 0 "$native"
-  mkdir -p "$vec_proofs"
+  mkdir -p "$proofs"
   if ! "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
-      --show-assumptions --installed-proof-dir "$vec_proofs" --emit-ohs "$vec_proof" \
-      "${include_flags[@]}" "$libdir" "$native" 0 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" both >"$log" 2>&1 \
-    || [[ ! -s "$vec_proof" ]] \
+      --show-assumptions --installed-proof-dir "$proofs" "${emit[@]}" \
+      "${include_flags[@]}" "$@" "$libdir" "$native" 0 "$source" both >"$log" 2>&1 \
+    || { [[ -n "$proof" ]] && [[ ! -s "$proof" ]]; } \
     || ! grep -Eq '^[1-9][0-9]* checked, 0 failed, [0-9]+ outside the subset$' "$log" \
-    || ! grep -Eq '^[1-9][0-9]* changed bindings rejected, 0 accepted, [0-9]+ not changed$' "$log"; then
-    echo "FAIL selfhost: could not issue the ordinary O0 Vec proof"
+    || ! grep -Eq '^[0-9]+ changed bindings rejected, 0 accepted, [0-9]+ not changed$' "$log"; then
+    echo "FAIL selfhost: $name ordinary O0 prerequisite"
     cat "$log"
     return 1
   fi
-  for name in appendVec mapVec packListVec reverseVec1; do
+}
+
+require_provider_mutations() {
+  local provider=$1
+  shift
+  local name log="$build_dir/import-selfhost/$provider-provider.log"
+  for name in "$@"; do
     if ! grep -Fxq "LOCAL ASSUMPTIONS $name: none" "$log" \
       || ! grep -Fxq "OK   $name: the kernel rejects the changed binding" "$log"; then
-      echo "FAIL selfhost: Vec proof is missing an unconditional check or rejected mutation for $name"
+      echo "FAIL selfhost: $provider prerequisite is missing an unconditional check or rejected mutation for $name"
       cat "$log"
       return 1
     fi
   done
 }
 
-# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF] [REQUIRED_BINDINGS...]
+# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
   local proof_flags=()
-  if [[ ${1:-} == --dep ]]; then
-    proof_flags=(--dep "$2" -I "${2%/*}" --show-assumptions)
+  while [[ ${1:-} == --dep ]]; do
+    proof_flags+=(--dep "$2" -I "${2%/*}")
     shift 2
+  done
+  if [[ ${#proof_flags[@]} -gt 0 ]]; then
+    proof_flags+=(--show-assumptions)
   fi
   local tag jdir full_log out rc checked failed outside rejected accepted name
   tag=$(printf '%03d' "$idx")
@@ -195,10 +211,16 @@ run_check_module() {
     return 0
   fi
   # Preserve the named binding regressions at this row.
-  local guard_failure
+  local guard_failure require_mutation=1
   for name in "$@"; do
-    if ! grep -Fq "OK   $name ::" <<<"$out" || ! grep -Fxq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
-      guard_failure="missing checked binding or rejected mutation"
+    if [[ "$name" == --check-only ]]; then
+      require_mutation=0
+      continue
+    fi
+    if ! grep -Fq "OK   $name ::" <<<"$out"; then
+      guard_failure="missing checked binding"
+    elif [[ "$require_mutation" -eq 1 ]] && ! grep -Fxq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
+      guard_failure="missing rejected mutation"
     elif [[ ${#proof_flags[@]} -gt 0 ]] && ! grep -Fxq "LOCAL ASSUMPTIONS $name: none" <<<"$out"; then
       guard_failure="missing unconditional check"
     else
@@ -356,9 +378,11 @@ run_pool() {
   spawn_job run_check_module 48 "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
   spawn_job run_check_module 49 "Data.Sequence.Dependent" 0 100 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" \
     splitFin viewLSeq viewRSeq
-  # dependent-libraries@69d817b (192089a) backed Map/Set with AVLMap wrappers (6 -> 2, 4 -> 1; 0 failed).
-  spawn_job run_check_module 50 "Data.Map.Dependent" 0 2 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
-  spawn_job run_check_module 51 "Data.Set.Dependent" 0 1 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
+  # Map uses checked AVL values. Set also uses Map.singleton.
+  spawn_job run_check_module 50 "Data.Map.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" \
+    --dep "$avl_proof" --check-only empty singleton null size lookup member insert fromList toAscList mapValues toPlain
+  spawn_job run_check_module 51 "Data.Set.Dependent" 0 8 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs" \
+    --dep "$avl_proof" --dep "$map_proof" fromList insert singleton toAscList --check-only empty null size member
   spawn_job run_check_module 52 "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
   spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs"
   spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
@@ -424,7 +448,14 @@ run_ctx_omit() {
   run_check_module_omit 68 "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs"
 }
 
-issue_vec_proof
+stage_provider vec "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_proof"
+require_provider_mutations vec appendVec mapVec packListVec reverseVec1
+stage_provider avl "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs" "$avl_proof"
+require_provider_mutations avl singletonAVLMap
+# Keep the original constructor mutation before Map's linked alias uses the checked AVL slot.
+stage_provider map-standalone "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" ""
+require_provider_mutations map-standalone singleton
+stage_provider map "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" "$map_proof" --dep "$avl_proof" -I "${avl_proof%/*}"
 
 rc_ctx_both=0
 rc_ctx_omit=0
