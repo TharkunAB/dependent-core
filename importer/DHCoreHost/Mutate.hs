@@ -166,12 +166,32 @@ isReflKernelSubMultCo = \case
     SMCoPi _ _ _ _ sc -> isReflKernelSubMultCo sc
     SMCoTrans sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
 
-{- | Change the first non-reflexive cast, coercion application or lambda, in
-pre-order: a coercion becomes its symmetric coercion, and a lambda binder
-type becomes @forall a. a@. Structurally reflexive coercions (including
-coercion variables whose endpoints are equal) are passed over (their
-symmetric coercions stay well typed). Any other cast in real Core is not
-reflexive, so the change gives a type error.
+-- | Falsify the recorded result of the first nontrivial computation step.
+mutateReductionStep :: Co -> Maybe Co
+mutateReductionStep co = case co of
+    CoStep source target | source /= target -> Just (CoStep source source)
+    CoSym c -> CoSym <$> mutateReductionStep c
+    CoTrans l r -> binary CoTrans l r
+    CoApp l r -> binary CoApp l r
+    CoInst l r -> binary CoInst l r
+    CoNth n c -> CoNth n <$> mutateReductionStep c
+    CoCon d cs -> CoCon d <$> firstIn cs
+    CoCall f cs -> CoCall f <$> firstIn cs
+    CoAll tm flag k c -> CoAll tm flag k <$> mutateReductionStep c
+    CoAllD tm flag kind c -> CoAllD tm flag kind <$> mutateReductionStep c
+    CoPi tm lv rv mult domain c -> CoPi tm lv rv mult domain <$> mutateReductionStep c
+    _ -> Nothing
+  where
+    binary build l r = (\l' -> build l' r) <$> mutateReductionStep l <|> build l <$> mutateReductionStep r
+    firstIn [] = Nothing
+    firstIn (c : cs) = (: cs) <$> mutateReductionStep c <|> (c :) <$> firstIn cs
+
+{- | Change the first eligible cast, coercion application or lambda in
+pre-order. Skip structurally reflexive coercions. A representational cast
+can contain a nominal proof that records a computation. Prefer falsifying
+one step in that proof. Other coercion mutations take the symmetric
+coercion. Composite evidence with equal endpoints may still type-check
+after symmetry. A lambda mutation changes its binder type to @forall a. a@.
 -}
 mutate :: Expr -> Maybe Expr
 mutate = go []
@@ -182,6 +202,9 @@ mutate = go []
             | otherwise -> Just (ECast e (CoSym co))
         ECastR e rco
             | isReflKernelRCo rvs rco -> (\e' -> ECastR e' rco) <$> go rvs e
+            | RCoSub c <- rco
+            , Just c' <- mutateReductionStep c ->
+                Just (ECastR e (RCoSub c'))
             | otherwise -> Just (ECastR e (RCoSym rco))
         ESubMult e sc
             | isReflKernelSubMultCo sc -> (\e' -> ESubMult e' sc) <$> go rvs e
