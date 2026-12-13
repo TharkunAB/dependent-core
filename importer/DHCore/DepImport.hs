@@ -8943,10 +8943,11 @@ checkBreakpointId env v = do
 {- Note [Closed enum tag comparisons]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Derived Eq evaluates two dataToTagSmall# scrutinees from left to right.
-The comparison uses the resulting Int# binders, and tagToEnum# converts
-its result to Bool. Translate the whole spine to two constructor cases.
-Each case forces its original operand. No other use of a tag binder or
-continuation is part of this rule.
+The comparison uses the resulting Int# binders. Its result has one of
+three forms. tagToEnum# converts a comparison to Bool. A complete Bool
+case can invert that conversion. An Int# case can invert equality by
+returning False on 1# and True by default. Translate the whole spine to
+two constructor cases. Each case forces its original operand.
 
 Check the full native constructor table against the kernel declaration.
 Require nullary constructors with tags that fit this target's pointer tag
@@ -8964,20 +8965,68 @@ closedEnumTagComparison expr = do
     (tc, left) <- operand leftCase
     (tc', right) <- operand rightCase
     guard (tc == tc')
-    (Core.Var toEnum, [Core.Type t, cmp]) <- pure (Core.collectArgs result)
-    guard (wired TagToEnumOp toEnum && t `eqType` boolTy)
-    (Core.Var op, [Core.Var lhs, Core.Var rhs]) <- pure (Core.collectArgs cmp)
-    guard (lhs == leftTag && rhs == rightTag && all validTagBinder [lhs, rhs])
-    let same = wired IntEqOp op
-    guard (same || wired IntNeOp op)
+    same <- comparison leftTag rightTag result
     guard (not (leftTag `elemVarSet` exprFreeVars right))
     pure (tc, same, left, right)
   where
     tagCase (Core.Case scrut binder ty [Core.Alt Core.DEFAULT [] rhs])
-        | ty `eqType` boolTy && validTagBinder binder = Just (scrut, binder, rhs)
+        | ty `eqType` boolTy && caseBinder intPrimTy binder = Just (scrut, binder, rhs)
     tagCase _ = Nothing
 
-    validTagBinder v = Var.isNonCoVarId v && not (isJoinId v) && idType v `eqType` intPrimTy
+    caseBinder ty v = Var.isNonCoVarId v && not (isJoinId v) && idType v `eqType` ty
+
+    comparison leftTag rightTag result =
+        case result of
+            Core.Case
+                scrut
+                binder
+                ty
+                [ Core.Alt (Core.DataAlt no) [] (Core.Var yesId)
+                    , Core.Alt (Core.DataAlt yes) [] (Core.Var noId)
+                    ]
+                    | ty `eqType` boolTy
+                    , caseBinder boolTy binder
+                    , no == falseDataCon && yes == trueDataCon
+                    , invertedArms yesId noId -> do
+                        cmp <- fromTagToEnum scrut
+                        False <$ equalsOp leftTag rightTag cmp
+            Core.Case
+                cmp
+                binder
+                ty
+                [ Core.Alt Core.DEFAULT [] (Core.Var yesId)
+                    , Core.Alt (Core.LitAlt (LitNumber LitNumInt 1)) [] (Core.Var noId)
+                    ]
+                    | ty `eqType` boolTy
+                    , caseBinder intPrimTy binder
+                    , invertedArms yesId noId ->
+                        False <$ equalsOp leftTag rightTag cmp
+            _ -> do
+                cmp <- fromTagToEnum result
+                op <- comparisonOp leftTag rightTag cmp
+                let equal = wired IntEqOp op
+                guard (equal || wired IntNeOp op)
+                pure equal
+
+    invertedArms yes no =
+        yes == dataConWorkId trueDataCon
+            && no == dataConWorkId falseDataCon
+            && idType yes `eqType` boolTy
+            && idType no `eqType` boolTy
+
+    equalsOp leftTag rightTag cmp = do
+        op <- comparisonOp leftTag rightTag cmp
+        guard (wired IntEqOp op)
+
+    fromTagToEnum e = do
+        (Core.Var toEnum, [Core.Type ty, cmp]) <- pure (Core.collectArgs e)
+        guard (wired TagToEnumOp toEnum && ty `eqType` boolTy)
+        pure cmp
+
+    comparisonOp leftTag rightTag e = do
+        (Core.Var op, [Core.Var lhs, Core.Var rhs]) <- pure (Core.collectArgs e)
+        guard (lhs == leftTag && rhs == rightTag && all (caseBinder intPrimTy) [lhs, rhs])
+        pure op
 
     operand e = do
         (Core.Var tag, [Core.Type levity, Core.Type t, value]) <- pure (Core.collectArgs e)
