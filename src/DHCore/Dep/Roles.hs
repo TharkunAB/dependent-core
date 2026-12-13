@@ -258,9 +258,11 @@ initRoles (d : ds) = initDecl d : initRoles ds
 
 -- | Bump the role at index @p@ of @rs@ to at least @req@.
 bumpAt :: Nat -> Role -> List Role -> List Role
-bumpAt _ _ [] = []
-bumpAt Zero req (r : rs) = maxRole r req : rs
-bumpAt (Succ p) req (r : rs) = r : bumpAt p req rs
+bumpAt p req rs = case rs of
+    [] -> []
+    r : rest -> case p of
+        Zero -> maxRole r req : rest
+        Succ i -> r : bumpAt i req rest
 
 -- | Bump parameter @x - d@ of @rs@ to at least @req@, if @x >= d@.
 bumpVar :: Nat -> Nat -> Role -> List Role -> List Role
