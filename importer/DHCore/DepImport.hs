@@ -4567,7 +4567,10 @@ the returned witness. The open form admits the ordered parameters
 Translate each formal capture kind under its earlier captures. Check the
 actual witness domain after substituting the actual captures. Translate
 both fields under the formal telescope, including when those actuals
-contain a saturated promoted constructor.
+contain a saturated promoted constructor. A payload can also apply an
+ordinary datatype to the closed carrier, the returned witness, and the
+captured index. Both indices must have the carrier kind. This keeps the
+order of the operands in a payload such as @w :~: n@.
 
 The nested isomorphism shape has one outer witness at @hom a b@ and one
 inner witness at @hom b a@. The inner family keeps exactly the outer
@@ -4662,6 +4665,11 @@ checkedSumEquation family = do
     eligibleArgs [w] [fixed, R.TyVarTy v] = v == w && isJust (Fam.monomorphicDatatype fixed)
     eligibleArgs [a, w] [R.TyVarTy first, R.TyVarTy second] =
         a == first && w == second && tcIsLiftedTypeKind (tyVarKind a)
+    eligibleArgs [x, w] [carrier, R.TyVarTy first, R.TyVarTy second]
+        | first == w && second == x =
+            isJust (Fam.monomorphicDatatype carrier)
+                && carrier `eqType` tyVarKind w
+                && carrier `eqType` tyVarKind x
     eligibleArgs [x, w] [carrier, R.TyVarTy original, other] =
         isJust (Fam.monomorphicDatatype carrier) && matchingField x w carrier original other
     eligibleArgs [obj, hom, a, b, x, w] [carrier, R.TyVarTy original, other]
