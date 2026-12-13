@@ -1308,6 +1308,15 @@ outside the supported subset. See the [coverage counts](README.md).
     the integer result `1#` of equality and True for the default.
     Keep comparisons of constructors with fields and large tag
     operations outside this rule. Preserve a reachable match failure.
+  * For a closed datatype with lazy fields, recognize the generated
+    tag mismatch guard at two unrestricted operands. Check each
+    constructor and its field layout against the kernel declaration.
+    Require the small or large tag operation for the actual target.
+    Demand the left operand, then the right. Bind the fields without
+    evaluating them. Use the tag comparison to select the original
+    result arm. Keep checking the actual field comparisons.
+    Strict fields, mixed tag operations and uses of the intermediate
+    machine integers outside the guard remain outside this rule.
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
 * **Slice 9f: Linear Core and graded multiplicities (`-XLinearTypes`, GraD).**

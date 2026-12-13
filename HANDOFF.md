@@ -219,13 +219,25 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The first focused comparison uses the `Eq` methods in
-`DHCore.Dep.Syntax`, `DHCore.Dep.Untyped` and `Data.Trie.Dependent`.
-The kernel checked 18 additional methods and rejected their mutations.
-Nine dictionaries no longer needed the method assumptions. Check
-the whole sample before updating the aggregate. The two tag cases
-preserve operand order. A payload-bearing constructor still needs a
-separate check for field demand.
+The full comparison on `39ee880` checked 2,656 of 4,198 binding
+occurrences across 90 runs. This adds 21 checks and 21 mutation
+rejections. The 266 conditional checks still refer to local assumptions.
+The 1,542 outside entries consist of 482 assumed declarations and
+1,060 skipped entries.
+
+The next rule checks the tag guard in derived equality for closed
+datatypes with lazy fields. It compares constructor tags before it
+evaluates the original result arm. The arm still compares fields when
+the tags agree. Test both operand demands, unequal tags with unused
+fields, and equal tags with different fields. The target determines
+which of the small and large tag operations is valid.
+
+The focused comparison adds the equality methods for `Nat`, `PosSet`
+and `Arg`. The first two check without local assumptions. Eight previous
+checks no longer need assumed methods. The `Arg` method still depends on
+two members of its recursive group. The equality methods for `Ty` and
+`U` still need the list equality method. Preserve this distinction when
+comparing the complete sample.
 
 ## Earlier state on 2026-12-09
 
