@@ -56,6 +56,8 @@ import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import qualified Data.ByteString as BS
+import Data.Char (chr)
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, sort, stripPrefix)
@@ -65,18 +67,19 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import GHC.Arr (Array, listArray, (!))
-import GHC.Builtin.KnownKeys (multMulTyConKey)
+import GHC.Builtin.KnownKeys (multMulTyConKey, unpackCStringAppendIdKey, unpackCStringIdKey)
 import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
-import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
+import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
+import GHC.Core.Make (mkCharExpr, mkConsExpr, mkNilExpr)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
@@ -9467,9 +9470,41 @@ trNonRecLet env b rhs source rest = do
         Core.Var _ | b `elemVarSet` exprFreeVars source, freshFlagEs Zero [body] -> substE Zero (termRepl value) body
         _ -> ELet mp ty value body
 
+{- Note [Direct ASCII string literals]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC emits a LitString with a NUL terminator. For bytes 1 through 127,
+both ASCII unpackers in GHC.Internal.Types return one C# and list cons
+per byte. At the terminator, unpackCString# returns nil and
+unpackAppendCString# returns its suffix. Translate that suffix once as
+the last lazy tail. The ordinary constructor translation checks the
+list and Char fields. Match the known keys and the exact native types at
+full application. This rule only reads literal bytes in the Core node.
+-}
+
+-- | Translate the exact literal bytes and keep the original lazy tail.
+trLiteralCString :: [Bnd] -> BS.ByteString -> Core.CoreExpr -> M Expr
+trLiteralCString env bytes suffix
+    | BS.all (\byte -> byte > 0 && byte <= 0x7f) bytes =
+        trExpr env (BS.foldr (mkConsExpr charTy . mkCharExpr . chr . fromIntegral) suffix bytes)
+    | otherwise = failM "string literal contains a NUL or a non-ASCII byte"
+
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
+    (Core.Var v, args)
+        | v `hasKey` unpackCStringIdKey -> case args of
+            [Core.Lit (LitString bytes)]
+                | isGlobalId v
+                , idType v `eqType` R.mkVisFunTyManyU addrPrimTy stringTy ->
+                    trLiteralCString env bytes (mkNilExpr charTy)
+            _ -> failM "unpackCString# requires a direct literal at its native type"
+        | v `hasKey` unpackCStringAppendIdKey -> case args of
+            [Core.Lit (LitString bytes), suffix]
+                | isGlobalId v
+                , idType v `eqType` R.mkVisFunTyManyU addrPrimTy (R.mkVisFunTyManyU stringTy stringTy)
+                , exprType suffix `eqType` stringTy ->
+                    trLiteralCString env bytes suffix
+            _ -> failM "unpackAppendCString# requires a direct literal and a String suffix at its native type"
     (Core.Var v, args)
         | markedSoloWorker v -> trMarkedSoloCall env v args
         | markedUnitWorker v -> trMarkedUnitCall env v args
