@@ -2364,13 +2364,16 @@ of the upstream modules again. The increments, in the order of the work:
   Test the reversed order, a different carrier, and a declaration change.
   Check the Heap and Sequence callers by name in the self-import suite.
 - **ASCII list prefixes.** Check the native type and the known key of
-  the unpacker. Translate a direct ASCII literal into list and character
-  constructors. Only the append form can use an alias for the address.
-  Require the exact global identifier and its top-level literal unfolding.
+  each unpacker. Translate ASCII bytes into list and character
+  constructors. Both forms can use a direct literal or a named address.
+  For an address in the same module, require an exact top-level binder
+  with a nonrecursive literal body. For an external address, require the
+  corresponding global identifier and its top-level literal unfolding.
   See Note [Direct ASCII string literals] in `importer/DHCore/DepImport.hs`.
   Test empty prefixes, suffix demand and callbacks. Refuse a partial
   application, a conflicting literal, a shadowed name and an arbitrary
   address. Preserve earlier checks of the Syntax and Untyped modules.
+  Check the Nat string bindings separately from the raw addresses.
 - **Installed terms and equations.** With `--installed-proof-dir`, check
   directly referenced recursive functions whose installed interfaces
   contain saved Core and lack a usable unfolding. Match the exact unit,

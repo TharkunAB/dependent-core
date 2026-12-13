@@ -219,26 +219,27 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `1d3639c` checked 2,846 of 4,198 entries
+The full comparison on `37328ca` checked 2,862 of 4,198 entries
 across 90 runs. It retained every check and mutation rejection from
-`ab5599a`. The kernel checked 84 additional entries and rejected 80
-additional mutations. Twenty-four previous checks lost their last
-local assumption. Of the 84 new checks, 41 depend on local assumptions.
-The totals are 251 conditional checks and 2,595 checks without local
-assumptions. The remaining entries consist of 379 assumed declarations
-and 973 skipped entries. Count recursive groups separately when comparing
-runs that produce different groups.
+`1d3639c`. The kernel checked 16 additional entries without local
+assumptions and rejected 16 additional mutations. Sixteen previous
+checks lost their last local assumption. The totals are 235 conditional
+checks and 2,627 checks without local assumptions. The remaining entries
+consist of 363 assumed declarations and 973 skipped entries. Count
+recursive groups separately when comparing runs that produce different
+groups.
 
 The importer checks retained sums with two indices at the same closed
 carrier. The returned witness comes first in the payload. Check the
 original Heap and Sequence clients, including the optimized Heap worker.
 
-For a direct ASCII literal at a known unpacker, check the equivalent
-character and list constructors. Preserve the lazy suffix. For an
-indirect append prefix, check the original identifier and the exact
-literal in its loaded top-level unfolding. Reject a missing, shadowed
-or conflicting definition. Check the show methods for `VisibilityClass`
-and the list renderer for `MatchFlag`.
+Check the ASCII text from both known unpackers as character and list
+constructors. Keep the suffix lazy. A named address in the same module
+must refer to an exact top-level literal. Check external addresses
+against the loaded unfolding. Refuse a conflicting occurrence or a
+local variable that shadows the address. Check the original Nat strings,
+the show methods for `VisibilityClass` and the list renderer for
+`MatchFlag`. Raw addresses remain outside this check.
 
 The self-host script requests installed proofs in a separate directory
 for each target. Count only the client bindings. An ordinary value use
