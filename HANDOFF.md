@@ -219,15 +219,26 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `f75403b` checked 2,698 of 4,198 entries
+The full comparison on `ab5599a` checked 2,762 of 4,198 entries
 across 90 runs. It retained every check and mutation rejection from
-`fe52d6b`. The kernel checked 36 additional entries and rejected 36
-additional mutations. Twenty-two previous checks no longer need a
-local assumption. Three new checks depend on local assumptions.
-The total is 234 conditional checks and 2,464 checks without local
-assumptions. The remaining entries consist of 444 assumed declarations
-and 1,056 skipped entries. Count recursive groups separately when
-comparing runs that produce different groups.
+`f75403b`. The kernel checked 64 additional library entries and rejected
+50 additional mutations. Four existing checks lost their last local
+assumption. Four new checks depend on local assumptions. This gives
+234 conditional checks and 2,528 checks without local assumptions.
+The remaining entries consist of 432 assumed declarations and 1,004
+skipped entries. Compare each original binding by name and profile.
+Count any new recursive groups separately.
+
+The importer checks retained sums with two indices at the same closed
+carrier. The returned witness comes first in the payload. Check the
+original Heap and Sequence clients, including the optimized Heap worker.
+
+For a direct ASCII literal at a known unpacker, check the equivalent
+character and list constructors. Preserve the lazy suffix. For an
+indirect append prefix, check the original identifier and the exact
+literal in its loaded top-level unfolding. Reject a missing, shadowed
+or conflicting definition. Check the show methods for `VisibilityClass`
+and the list renderer for `MatchFlag`.
 
 The self-host script requests installed proofs in a separate directory
 for each target. Count only the client bindings. An ordinary value use

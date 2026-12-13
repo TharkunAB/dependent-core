@@ -2358,6 +2358,19 @@ of the upstream modules again. The increments, in the order of the work:
   `SlotVal`-only) in `TestOhsLink` and `scripts/check.sh`; `DepLinkGroup` and
   self-host lose no checked case; `+RTS -s` on `DHCore.Dep.Roles`, `Context`,
   `Syntax`, and `Ends` show no blowup.
+- **Two indices in a retained sum.** Check an ordinary payload of the
+  form `P carrier witness index`. Require both indices at the same
+  closed carrier. Verify the live equation and the payload declaration.
+  Test the reversed order, a different carrier, and a declaration change.
+  Check the Heap and Sequence callers by name in the self-import suite.
+- **ASCII list prefixes.** Check the native type and the known key of
+  the unpacker. Translate a direct ASCII literal into list and character
+  constructors. Only the append form can use an alias for the address.
+  Require the exact global identifier and its top-level literal unfolding.
+  See Note [Direct ASCII string literals] in `importer/DHCore/DepImport.hs`.
+  Test empty prefixes, suffix demand and callbacks. Refuse a partial
+  application, a conflicting literal, a shadowed name and an arbitrary
+  address. Preserve earlier checks of the Syntax and Untyped modules.
 - **Installed terms and equations.** With `--installed-proof-dir`, check
   directly referenced recursive functions whose installed interfaces
   contain saved Core and lack a usable unfolding. Match the exact unit,
