@@ -2378,12 +2378,14 @@ of the upstream modules again. The increments, in the order of the work:
   original Map mutation in a separate run. A linked alias can refer
   directly to the checked provider slot. Keep the provider runs out
   of the 90 numbered results.
-- **Optimized arithmetic clients.** Issue Nat at the same optimization
-  level as the linked clients. Verify `plus` and `mul` without
-  assumptions. Check the Algebra, Heap and All modules at `-O1`.
-  Preserve the provider's distinction between values and equations.
-  An algebraic structure can still depend on a separate proof of
-  its laws. Report the assumptions separately.
+- **Optimized arithmetic clients.** Issue Nat and its properties at
+  the same optimization level as their clients. Verify `plus`, `mul`,
+  `compareNat` and every required law without assumptions. Check
+  Algebra and Category with both providers. Check Relation, Heap
+  and All using Nat. Require the exact provider for each imported
+  equation. An opaque value alone does not supply an equation.
+  Test a fresh provider in which a law body has changed to an error.
+  Keep any remaining total order premise visible.
 - **ASCII list prefixes.** Check the native type and the known key of
   each unpacker. Translate ASCII bytes into list and character
   constructors. Both forms can use a direct literal or a named address.

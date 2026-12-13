@@ -219,13 +219,12 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `7f7f625` checked 2,880 of 4,198 entries
-across 90 runs. It retained every check and mutation rejection from
-`fce8e1b`. The kernel checked ten additional entries without local
-assumptions and rejected all ten mutations. Nine earlier checks lost
-their last local assumption. The totals are 226 conditional checks,
-2,654 checks without local assumptions, 347 assumed declarations
-and 971 skipped entries.
+The full comparison on `850b692` checked 2,911 of 4,198 entries
+across 90 runs. It retained every checked name and every earlier type
+check from `7f7f625`. Of the 31 new checks, 24 had no local assumptions.
+Seven earlier checks lost their last local assumption. The totals
+were 226 conditional checks, 2,685 checks without local assumptions,
+328 assumed declarations and 959 skipped entries.
 
 The Trie balance methods scrutinize a case binder again after a
 second dispatch. The first match excludes constructors in the default
@@ -239,10 +238,17 @@ mutation and the provider mutation of `singletonAVLMap` as required
 checks. Read the separate logs in `import-selfhost`. Only numbered
 runs contribute to the aggregate.
 
-Use an optimized Nat provider for the corresponding Algebra, Heap
-and All clients. Check the exact `plus` and `mul` definitions at `-O1`.
-Some Algebra records depend on separate law proofs. Count these
-assumptions explicitly. Keep the existing rewrite rule settings.
+Issue Nat and its arithmetic laws at `-O1` for the optimized clients.
+Use both providers for Algebra and Category. Use Nat alone for
+Relation, Heap and All. Keep the existing rewrite rule settings.
+Check the ten arithmetic properties and `leTrans` without assumptions.
+In Relation, `natTotalOrder` still needs the proof of `natIsTotalOrder`.
+
+Use fresh artifacts for each provider on the same immutable sources.
+An explicit `--dep` can describe a previous implementation with the
+same names and types. For example, replacing `plusAssoc` with an error
+does not invalidate the old proof by type alone. The fresh provider
+check must reject that assumption before the consumer runs.
 
 The Queue and Deque clients use the same checked Vec artifact.
 The provider runs separately before the client checks. Read
