@@ -433,8 +433,8 @@ run_pool() {
   if [[ "$typing_cached" -eq 0 ]]; then
     spawn_job run_typing
   fi
-  spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs" \
-    --dep "$thinning_proof" --dep "$syntax_proof"
+  spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 52 "$ROOT/src/DHCore/Dep/Roles.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1
   spawn_job run_step
 
   # Base, math, containers, and transformers modules at -O1.
