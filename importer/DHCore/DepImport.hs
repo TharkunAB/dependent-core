@@ -82,6 +82,7 @@ import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (Bra
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Make (pAT_ERROR_ID)
+import GHC.Core.Multiplicity (mkMultMul)
 import GHC.Core.Make (mkCharExpr, mkConsExpr, mkNilExpr)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
@@ -713,6 +714,7 @@ data Bnd
     | BPackage Id
     | BUnitJoin Id
     | BRefinement Ty Ty
+    | BRetainedCase TyCon Int (Maybe Var) Ty Ty
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
@@ -739,6 +741,7 @@ indexOf v = findIndex is
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _ _) = w == v
     is (BRefinement _ _) = False
+    is (BRetainedCase _ _ cv _ _) = cv == Just v
     is BAnon = False
     is BSharedEq{} = False
     is BSharedUnfold{} = False
@@ -5271,6 +5274,7 @@ sourceFun env tc = do
         cand p (BDefGroup v _ _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
         cand _ (BRefinement _ _) = []
+        cand _ BRetainedCase{} = []
         cand _ BAnon = []
         cand _ (BPackage _) = []
         cand _ BSharedEq{} = []
@@ -8854,6 +8858,15 @@ trExpr env expr = case expr of
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
         , Just p <- primitiveType tc ->
             trCaseLit env scrut b resTy alts p
+        | Just (inner@(Core.Var v), innerBinder, innerResult) <- ordinaryFailureCase expr
+        , Just (_, BVar bound) <- bndOf v env
+        , idType bound `eqType` idType v
+        , isNothing (indexOf innerBinder env)
+        , not (innerBinder `elemVarSet` tyCoVarsOfType innerResult)
+        , isLiftedTypeKind (typeKind innerResult)
+        , any isRetainedCaseEvidence env -> do
+            checked <- tryM (trCaseWithApartness RetainedFailureDefault env inner innerBinder innerResult [])
+            either (const (trCase env scrut b resTy alts)) pure checked
         | let alts' = map stripDeadNonVanillaProof alts ->
             if any retainedAlt alts'
                 then trCaseR env scrut b resTy alts'
@@ -11231,6 +11244,7 @@ the failure as a value or relax the demand on either scrutinee.
 data CaseApartness
     = InferApartness
     | FailureDefault [Var]
+    | RetainedFailureDefault
     | FailureJoin [(DataCon, Int)] [(DataCon, (Var, Core.CoreExpr, Id, Core.CoreAlt))]
     | FailureJoinInner Var [(DataCon, Int)]
     | NominalFailurePath Id [(Ty, Ty, Co)]
@@ -11513,12 +11527,16 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                 native <- liveCaseConstructors tc d
                 unless (map fst slots == native) $
                     failM "failure join requires a complete live constructor table"
+        let checkLiveDefault constructor i = do
+                unless (null originalAlts) $ failM "certified default must omit every alternative"
+                _ <- liveCaseConstructors constructor i
+                pure ()
         case apartness of
             InferApartness -> pure ()
-            FailureDefault _ -> do
-                unless (null originalAlts) $ failM "certified default must omit every alternative"
-                _ <- liveCaseConstructors tc d
-                pure ()
+            FailureDefault _ -> checkLiveDefault tc d
+            RetainedFailureDefault -> do
+                checkLiveDefault tc d
+                mapM_ checkRetainedCaseTable (nub [(owner, i) | BRetainedCase owner i _ _ _ <- env])
             FailureJoin slots _ -> checkLiveJoin slots
             FailureJoinInner _ slots -> checkLiveJoin slots
             NominalFailurePath{} -> pure ()
@@ -11549,7 +11567,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                             coVars <-
                                 maybe (failM ("wrong nominal CoVars in failure alternative: " ++ pp dc)) pure $
                                     zipWithM (\pos spec -> exactNominalCaseCo b dc pos spec bs) [0 ..] specs
-                            local <- envEqsFrom (Just coVars) scope
+                            local <- envEqsFrom (namedCaseEvidence coVars) scope
                             unless (length local == length slots) $ failM "failure-join arm lost a nominal equation"
                             trNominalFailure join (local ++ shiftPathEqs slots outer) scope resTy rhs
                         | FailureJoin slots arms <- apartness
@@ -11780,7 +11798,7 @@ coercion. A non-dependent 'SField' slot shifts @b@ under 'ELam', because
 absurdAlt :: CaseApartness -> [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
 absurdAlt (FailureJoinInner v positions) env dc slots ty = do
     pos <- maybe refuse pure (lookup dc positions)
-    eqs <- envEqsFrom (Just [v]) env
+    eqs <- envEqsFrom (namedCaseEvidence [v]) env
     case eqs of
         [(lhs, rhs, co)] -> go pos lhs rhs co slots ty
         _ -> refuse
@@ -11800,13 +11818,13 @@ absurdAlt (FailureJoinInner v positions) env dc slots ty = do
     go _ _ _ _ _ _ = refuse
 absurdAlt FailureJoin{} _ dc _ _ = failM ("failure join omitted an outer constructor: " ++ pp dc)
 absurdAlt apartness env0 dc slots ty = do
-    eqs0 <- envEqsFrom allowed env0
+    eqs0 <- case apartness of
+        RetainedFailureDefault -> envEqsFrom isRetainedCaseEvidence env0
+        FailureDefault vs -> envEqsFrom (namedCaseEvidence vs) env0
+        _ -> envEqs env0
     sig <- currentSig
     go sig env0 eqs0 slots ty
   where
-    allowed = case apartness of
-        FailureDefault vs -> Just vs
-        _ -> Nothing
     findApart sig scope eqs =
         findApartCo eqs <|> case apartness of
             InferApartness -> findApartCallCo sig scope eqs
@@ -11831,22 +11849,34 @@ absurdAlt apartness env0 dc slots ty = do
 
 -- | Collect nominal equality coercions bound in @env@.
 envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
-envEqs = envEqsFrom Nothing
+envEqs = envEqsFrom (const True)
+
+-- | Select exact named coercions from ordinary constructor alternatives.
+namedCaseEvidence :: [Var] -> Bnd -> Bool
+namedCaseEvidence vs (BVar v) = any (\w -> v == w && varType v `eqType` varType w) vs
+namedCaseEvidence _ _ = False
+
+-- | Select only retained constructor facts with a native case origin.
+isRetainedCaseEvidence :: Bnd -> Bool
+isRetainedCaseEvidence BRetainedCase{} = True
+isRetainedCaseEvidence _ = False
 
 -- | Collect the allowed nominal coercions from their exact lexical binders.
-envEqsFrom :: Maybe [Var] -> [Bnd] -> M [(Ty, Ty, Co)]
+envEqsFrom :: (Bnd -> Bool) -> [Bnd] -> M [(Ty, Ty, Co)]
 envEqsFrom allowed env = go 0 env
   where
-    matches v w = v == w && varType v `eqType` varType w
+    addRefinement i l r rest = do
+        more <- go (i + 1) rest
+        let liftSide t = iterate (shiftTy Zero) t !! (i + 1)
+        pure ((liftSide l, liftSide r, CoVar (nat i)) : more)
     go _ [] = pure []
-    go i (BRefinement l r : rest)
-        | isNothing allowed = do
-            more <- go (i + 1) rest
-            let liftSide t = iterate (shiftTy Zero) t !! (i + 1)
-            pure ((liftSide l, liftSide r, CoVar (nat i)) : more)
-    go i (BVar v : rest)
+    go i (fact@(BRefinement l r) : rest)
+        | allowed fact = addRefinement i l r rest
+    go i (fact@(BRetainedCase _ _ _ l r) : rest)
+        | allowed fact = addRefinement i l r rest
+    go i (fact@(BVar v) : rest)
         | isCoVar v
-        , maybe True (any (matches v)) allowed
+        , allowed fact
         , Just (l, r) <- eqSides (varType v) = do
             res <- tryM ((,) <$> trTy env l <*> trTy env r)
             more <- go (i + 1) rest
@@ -12110,6 +12140,62 @@ findAlt dc = find is
     is (Core.Alt (Core.DataAlt dc') _ _) = dc == dc'
     is _ = False
 
+{- Note [Failure defaults below retained constructor cases]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained case can supply a nominal equation for its exact scrutinee.
+A later ordinary case can have only the wired failure default. Use the
+retained case equations and the omitted ordinary constructor slots to
+check every omitted alternative. Keep all original scrutinees.
+
+Only complete retained cases with exact constructor fields supply these
+equations. An explicit native coercion must name the same scrutinee,
+constructor and fields as its alternative. If Core lacks that binder,
+trCaseR constructs the equation from the alternative. Check the full
+telescope against GHC when using a linked declaration for the equation.
+-}
+
+-- | Verify the retained fields against the instantiated native source telescope.
+exactRetainedCaseFields :: R.Type -> [R.Type] -> DataCon -> [Var] -> Bool
+exactRetainedCaseFields demand args dc vs =
+    length univ == length args
+        && dataConRepFieldCounts dc == replicate (length fields) 1
+        && length fields == length worker
+        && length fields == length vs
+        && and (zipWith3 exact vs fields worker)
+  where
+    univ = dataConUnivTyVars dc
+    fields = dataConOrigArgTys dc
+    worker = dataConRepArgTys dc
+    inst = TySubst.substTyWith univ args
+    exact v field rep =
+        ordinaryCaseValue v
+            && R.scaledThing field `eqType` R.scaledThing rep
+            && R.scaledMult field `eqType` R.scaledMult rep
+            && idType v `eqType` inst (R.scaledThing field)
+            && Var.idMult v `eqType` mkMultMul demand (inst (R.scaledMult field))
+
+-- | Verify the two endpoints of a native retained match coercion.
+exactRetainedCaseCo :: Id -> [R.Type] -> DataCon -> [Var] -> Var -> Bool
+exactRetainedCaseCo v args dc fields cv = isJust $ do
+    (lhs, rhs) <- eqSides (varType cv)
+    guard (lhs `eqType` R.TermVarTy v)
+    (promoted, fromCo) <- splitTyConApp_maybe rhs
+    guard (isPromotedDataCon_maybe promoted == Just dc)
+    let expected = args ++ map R.TermVarTy fields
+    guard (length fromCo == length expected && and (zipWith eqType fromCo expected))
+
+-- | Check the unmasked retained constructor table before using its equations.
+checkRetainedCaseTable :: (TyCon, Int) -> M ()
+checkRetainedCaseTable (tc, i) = do
+    st <- M (\s -> Right (s, s))
+    let mismatch = failM ("retained case table disagrees with live GHC: " ++ pp tc)
+    case Map.lookup i (stDecls st) of
+        Just cached@MkDecl{} ->
+            unless (IntMap.lookup i (stLiveCaseDecls st) == Just tc) $ do
+                live <- trDeclMasked tc (replicate (length (tyConTyVars tc)) Nothing) []
+                unless (cached == live) mismatch
+        _ -> mismatch
+
 {- | Translate a retained match. Each alternative is a retained function of
 its fields and then a function of the coercion @scrut ~# C fields@. See
 Note [Retained matches] in "DHCore.Dep.Typing". A @DEFAULT@ alternative is
@@ -12146,6 +12232,32 @@ trCaseR env scrut b resTy alts = do
     eqs0 <- envEqs env
     let scrutRef = reflect scrut'
         dcs = tyConDataCons tc
+        retainedCaseScrut
+            | Just MkDecl{} <- decl
+            , isAlgTyCon tc
+            , not (isBoxedEqTyCon tc || isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
+            , Core.Var v <- scrut
+            , Just (i, BVar bound) <- bndOf v env
+            , scrutRef == TVar (nat i)
+            , idType bound `eqType` idType v
+            , idType v `eqType` idType b
+            , all ordinaryCaseValue [v, b]
+            , isNothing (indexOf b env)
+            , not (b `elemVarSet` tyCoVarsOfType resTy)
+            , all isNothing mask
+            , null declSlots
+            , [tag | Core.Alt (Core.DataAlt tag) _ _ <- alts] == dcs
+            , length dcs == length alts = Just v
+            | otherwise = Nothing
+        caseFact dc fields cv l r fallback
+            | Just v <- retainedCaseScrut
+            , let bs = maybe fields (: fields) cv
+            , length bs == length (nub bs)
+            , all (\w -> w /= b && isNothing (indexOf w env)) bs
+            , exactRetainedCaseFields (Var.idMult b) tyArgs dc fields
+            , maybe True (exactRetainedCaseCo v tyArgs dc fields) cv =
+                BRetainedCase tc d cv l r
+            | otherwise = fallback
         knownTag =
             listToMaybe
                 [ natToInt tag
@@ -12183,7 +12295,9 @@ trCaseR env scrut b resTy alts = do
                                     Just apartCo ->
                                         let rShifted = iterate (shiftTy 0) r !! (k + 1)
                                          in pure (ECoLam t1' t2' (EAbsurd rShifted apartCo))
-                                    Nothing -> ECoLam t1' t2' . delayResult <$> trExprAt (BVar co : env') resTy rhs
+                                    Nothing -> do
+                                        let fact = caseFact dc (reverse rfields) (Just co) t1' t2' (BVar co)
+                                        ECoLam t1' t2' . delayResult <$> trExprAt (fact : env') resTy rhs
                             _
                                 | length bs == length (dataConOrigArgTys dc)
                                 , not (any (\v -> isTyVar v || isCoVar v) bs) ->
@@ -12197,7 +12311,9 @@ trCaseR env scrut b resTy alts = do
                                             Just apartCo ->
                                                 let rShifted = iterate (shiftTy 0) r !! (k + 1)
                                                  in pure (ECoLam lhs target (EAbsurd rShifted apartCo))
-                                            Nothing -> ECoLam lhs target . delayResult <$> trExprAt (BRefinement lhs target : env') resTy rhs
+                                            Nothing -> do
+                                                let fact = caseFact dc bs Nothing lhs target (BRefinement lhs target)
+                                                ECoLam lhs target . delayResult <$> trExprAt (fact : env') resTy rhs
                             _ -> failM ("alternative of a retained match without a coercion: " ++ pp dc)
                         Nothing -> do
                             let valSubst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs

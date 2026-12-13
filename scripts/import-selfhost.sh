@@ -433,8 +433,7 @@ run_pool() {
   if [[ "$typing_cached" -eq 0 ]]; then
     spawn_job run_typing
   fi
-  spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 52 "$ROOT/src/DHCore/Dep/Roles.hs" \
-    --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1
+  spawn_job run_roles
   spawn_job run_step
 
   # Base, math, containers, and transformers modules at -O1.
@@ -473,6 +472,22 @@ run_pool() {
   done
   exec {sem_fd}>&-
   return "$rc"
+}
+
+run_roles() {
+  run_check_module 69 "DHCore.Dep.Roles" 0 55 "$ROOT/src/DHCore/Dep/Roles.hs" \
+    --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
+    paramCtxAccLen belowNominal inferLeastRoles2
+  local log="$build_dir/import-selfhost/logs/069.log"
+  local root='(bumpKind|bumpKindMono)@[0-9]+'
+  if [[ ! -e "$WORK/failed/069" ]] && {
+    ! grep -Fq 'OK   bumpKindsMono ::' "$log" ||
+    ! grep -Fxq 'OK   bumpKindsMono: the kernel rejects the changed binding' "$log" ||
+    ! grep -Eq "^LOCAL ASSUMPTIONS bumpKindsMono: (none|$root(, $root)*)$" "$log"
+  }; then
+    echo "FAIL DHCore.Dep.Roles (-O0): missing checked bumpKindsMono proof or unexpected local assumptions" >"$WORK/logs/069.log"
+    echo "DHCore.Dep.Roles" >"$WORK/failed/069"
+  fi
 }
 
 run_step() {
