@@ -114,6 +114,7 @@ vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
 avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
 nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
+nat_properties_proof="$WORK/nat-properties-proofs/Data.Nat.Dependent.Properties.ohs"
 
 # Stage each prerequisite at its consumer's optimization level. Only the
 # numbered rows contribute to the self-host counts.
@@ -155,7 +156,6 @@ require_provider_mutations() {
 }
 
 # run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
-# A NAME=ROOT pair of identifiers also permits the local assumption ROOT.
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
@@ -213,28 +213,18 @@ run_check_module() {
     return 0
   fi
   # Preserve the named binding regressions at this row.
-  local guard_failure require_mutation=1 guard allowed_root roots
-  for guard in "$@"; do
-    if [[ "$guard" == --check-only ]]; then
+  local guard_failure require_mutation=1
+  for name in "$@"; do
+    if [[ "$name" == --check-only ]]; then
       require_mutation=0
       continue
-    fi
-    name=$guard
-    allowed_root=
-    if [[ "$guard" =~ ^([[:alpha:]_][[:alnum:]_]*)=([[:alpha:]_][[:alnum:]_]*)$ ]]; then
-      name=${BASH_REMATCH[1]}
-      allowed_root=${BASH_REMATCH[2]}
     fi
     if ! grep -Fq "OK   $name ::" <<<"$out"; then
       guard_failure="missing checked binding"
     elif [[ "$require_mutation" -eq 1 ]] && ! grep -Fxq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
       guard_failure="missing rejected mutation"
     elif [[ ${#proof_flags[@]} -gt 0 ]] && ! grep -Fxq "LOCAL ASSUMPTIONS $name: none" <<<"$out"; then
-      roots=$(grep -F "LOCAL ASSUMPTIONS $name: " <<<"$out" || true)
-      if [[ -n "$allowed_root" && "$roots" =~ ^"LOCAL ASSUMPTIONS $name: $allowed_root@"[0-9]+$ ]]; then
-        continue
-      fi
-      guard_failure="missing unconditional check or permitted local assumption"
+      guard_failure="missing unconditional check"
     else
       continue
     fi
@@ -433,11 +423,11 @@ run_pool() {
   spawn_job run_check_module 78 "Data.Sigma.Dependent" 1 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 79 "Data.Iso.Dependent" 1 53 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   spawn_job run_check_module 80 "Data.Relation.Dependent" 1 24 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
-  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 36 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
-    --dep "$nat_proof" natIsSemiring1 natMulCommMonoid1 natPlusCommMonoid1 natPlusIsMonoid1 \
-    --check-only natMulCommMonoid=natMulIsCommMonoid natMulMonoid=natMulIsMonoid natMulSemigroup=natMulIsSemigroup \
-    natPlusCommMonoid=natPlusIsCommMonoid natPlusMonoid=natPlusIsMonoid natPlusSemigroup=natPlusIsSemigroup \
-    natSemiring=natIsSemiring
+  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 43 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
+    --dep "$nat_proof" --dep "$nat_properties_proof" \
+    natIsSemiring1 natMulCommMonoid1 natPlusCommMonoid1 natPlusIsMonoid1 natIsSemiring natPlusIsMonoid natMulIsMonoid \
+    --check-only natPlusIsSemigroup natPlusIsCommMonoid natMulIsSemigroup natMulIsCommMonoid \
+    natMulCommMonoid natMulMonoid natMulSemigroup natPlusCommMonoid natPlusMonoid natPlusSemigroup natSemiring
   spawn_job run_check_module 82 "Data.Heap.Dependent" 1 25 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
     --dep "$nat_proof" rankLeftist rankHeap '$wmakeT' sizeLeftist sizeHeap
   spawn_job run_check_module 83 "Data.List.Sorted.Dependent" 1 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
@@ -473,8 +463,12 @@ require_provider_mutations avl singletonAVLMap
 stage_provider 0 map-standalone "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" ""
 require_provider_mutations map-standalone singleton
 stage_provider 0 map "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" "$map_proof" --dep "$avl_proof" -I "${avl_proof%/*}"
+# Issue Nat and its laws again for these O1 clients in a private proof directory.
 stage_provider 1 nat "$DEPENDENT_BASE/Data/Nat/Dependent.hs" "$nat_proof"
 require_provider_mutations nat plus mul
+stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" "$nat_properties_proof" \
+  --dep "$nat_proof" -I "${nat_proof%/*}"
+require_provider_mutations nat-properties plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero
 
 rc_ctx_both=0
 rc_ctx_omit=0
