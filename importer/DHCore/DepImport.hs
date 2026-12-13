@@ -4564,7 +4564,8 @@ This slice uses the real Sigma declaration and its lazy Pair worker. Fix
 the closed witness domain and the checked codomain family. A captured
 Type argument becomes one parameter at KType. The declaration uses the
 formal binder from that family. Each application translates its actual
-argument in scope. A captured term of a closed algebraic datatype can
+argument in scope. The payload can put the witness before or after
+the captured Type argument. A captured term of a closed algebraic datatype can
 also index an equality between that term and the constructor applied to
 the returned witness. The open form admits the ordered parameters
 @obj, hom, a, b, x@ with @x :: OpCat hom a b@ and witness @hom b a@.
@@ -4668,7 +4669,8 @@ checkedSumEquation family = do
     eligibleArgs [w] [R.TyVarTy v] = v == w
     eligibleArgs [w] [fixed, R.TyVarTy v] = v == w && isJust (Fam.monomorphicDatatype fixed)
     eligibleArgs [a, w] [R.TyVarTy first, R.TyVarTy second] =
-        a == first && w == second && tcIsLiftedTypeKind (tyVarKind a)
+        tcIsLiftedTypeKind (tyVarKind a)
+            && ((first == a && second == w) || (first == w && second == a))
     eligibleArgs [x, w] [carrier, R.TyVarTy first, R.TyVarTy second]
         | first == w && second == x =
             isJust (Fam.monomorphicDatatype carrier)
