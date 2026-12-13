@@ -117,6 +117,7 @@ nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
 nat_properties_proof="$WORK/nat-properties-proofs/Data.Nat.Dependent.Properties.ohs"
 thinning_proof="$WORK/thinning-proofs/Data.List.Thinning.Dependent.ohs"
 syntax_proof="$WORK/syntax-proofs/DHCore.Dep.Syntax.ohs"
+debruijn_proof="$WORK/debruijn-proofs/Data.Syntax.DeBruijn.Dependent.ohs"
 
 # Stage each prerequisite at its consumer's optimization level. Only the
 # numbered rows contribute to the self-host counts.
@@ -288,6 +289,29 @@ run_typing() {
   run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
 }
 
+run_untyped() {
+  local name log="$build_dir/import-selfhost/debruijn-provider.log"
+  if ! stage_provider 0 debruijn "$DEPENDENT_MATH/Data/Syntax/DeBruijn/Dependent.hs" "$debruijn_proof" \
+      --publish-native-equation shiftTm --publish-native-equation nthTm1; then
+    echo "FAIL DHCore.Dep.Untyped (-O0): DeBruijn prerequisite failed" >"$WORK/logs/064.log"
+    return 1
+  fi
+  for name in shiftArg shiftArgs shiftTm shiftTms shiftArg+shiftArgs+shiftTm+shiftTms nthTm1; do
+    if ! awk -v name="$name" '
+        $1 == "CHECKED" && $2 == "NATIVE" && $3 == "EQUATION" && $4 == name &&
+          NF == 5 && length($5) == 32 && $5 ~ /^[0-9a-f]+$/ { count++ }
+        END { exit(count != 1) }
+      ' "$log"; then
+      echo "FAIL DHCore.Dep.Untyped (-O0): missing checked equation for $name" >"$WORK/logs/064.log"
+      return 1
+    fi
+  done
+  run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
+    --dep "$debruijn_proof" toShiftU toShiftUs toShiftU+toShiftUs toNthU \
+    '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/=' \
+    '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
+}
+
 # Run the other 88 checks in the worker pool. When there are at least
 # three workers, two workers check the Context profiles separately.
 run_pool() {
@@ -404,9 +428,7 @@ run_pool() {
     '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec'
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK \
     '$fShowRole_$cshowsPrec' '$fEqSlot_$c==' '$fEqSlot_$c==1' '$fEqDecl_$c=='
-  spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
-    '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/=' \
-    '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
+  spawn_job run_untyped
   spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
   if [[ "$typing_cached" -eq 0 ]]; then
     spawn_job run_typing
