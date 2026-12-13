@@ -475,19 +475,31 @@ run_pool() {
 }
 
 run_roles() {
-  run_check_module 69 "DHCore.Dep.Roles" 0 55 "$ROOT/src/DHCore/Dep/Roles.hs" \
+  run_check_module 69 "DHCore.Dep.Roles" 0 83 "$ROOT/src/DHCore/Dep/Roles.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
-    paramCtxAccLen belowNominal inferLeastRoles2
-  local log="$build_dir/import-selfhost/logs/069.log"
-  local root='(bumpKind|bumpKindMono)@[0-9]+'
-  if [[ ! -e "$WORK/failed/069" ]] && {
-    ! grep -Fq 'OK   bumpKindsMono ::' "$log" ||
-    ! grep -Fxq 'OK   bumpKindsMono: the kernel rejects the changed binding' "$log" ||
-    ! grep -Eq "^LOCAL ASSUMPTIONS bumpKindsMono: (none|$root(, $root)*)$" "$log"
-  }; then
-    echo "FAIL DHCore.Dep.Roles (-O0): missing checked bumpKindsMono proof or unexpected local assumptions" >"$WORK/logs/069.log"
-    echo "DHCore.Dep.Roles" >"$WORK/failed/069"
-  fi
+    paramCtxAccLen belowNominal inferLeastRoles2 \
+    bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpKind+bumpTys+bumpExpr+bumpExprs+bumpAppStep' \
+    bumpTy bumpTyAct bumpApp bumpKind bumpTys bumpExpr bumpExprs bumpAppStep \
+    bumpAtMono bumpVarMono lookupBumpAt lookupBumpVar \
+    'bumpTyMono+bumpTyActMono+bumpKindMono+bumpTysMono+bumpExprMono+bumpExprsMono' \
+    bumpTyMono bumpTyActMono bumpKindMono bumpTysMono bumpExprMono bumpExprsMono \
+    bumpAtLe bumpVarLe stepDeclsMono \
+    bumpCon bumpCons bumpConsMono bumpKinds bumpKindsMono bumpSlots stepDecl stepDecls
+  [[ ! -e "$WORK/failed/069" ]] || return 0
+  local log="$build_dir/import-selfhost/logs/069.log" name allowed
+  for name in bumpSlotsLe bumpConsLe bumpTyActOk; do
+    case "$name" in
+      bumpSlotsLe|bumpConsLe) allowed='bumpKindLe@[0-9]+(, bumpTyLe@[0-9]+)?|bumpTyLe@[0-9]+' ;;
+      bumpTyActOk) allowed='bumpAppOk@[0-9]+' ;;
+    esac
+    if ! grep -Fq "OK   $name ::" "$log" ||
+      ! grep -Fxq "OK   $name: the kernel rejects the changed binding" "$log" ||
+      ! grep -Eq "^LOCAL ASSUMPTIONS $name: (none|$allowed)$" "$log"; then
+      echo "FAIL DHCore.Dep.Roles (-O0): missing checked $name proof or unexpected local assumptions" >"$WORK/logs/069.log"
+      echo "DHCore.Dep.Roles" >"$WORK/failed/069"
+      return 0
+    fi
+  done
 }
 
 run_step() {
