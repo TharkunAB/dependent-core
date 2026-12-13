@@ -2369,6 +2369,21 @@ of the upstream modules again. The increments, in the order of the work:
   closed carrier. Verify the live equation and the payload declaration.
   Test the reversed order, a different carrier, and a declaration change.
   Check the Heap and Sequence callers by name in the self-import suite.
+- **Repeated constructor matches.** Check both Trie balance methods
+  against the native constructors. Inside a default arm require each
+  later case to scrutinize the exact binder and cover the complement
+  of the first match. Test a different scrutinee and lazy fields.
+- **Checked collection providers.** Issue the ordinary AVL artifact
+  before checking Map. Check Set with both AVL and Map. Verify the
+  original Map mutation in a separate run. A linked alias can refer
+  directly to the checked provider slot. Keep the provider runs out
+  of the 90 numbered results.
+- **Optimized arithmetic clients.** Issue Nat at the same optimization
+  level as the linked clients. Verify `plus` and `mul` without
+  assumptions. Check the Algebra, Heap and All modules at `-O1`.
+  Preserve the provider's distinction between values and equations.
+  An algebraic structure can still depend on a separate proof of
+  its laws. Report the assumptions separately.
 - **ASCII list prefixes.** Check the native type and the known key of
   each unpacker. Translate ASCII bytes into list and character
   constructors. Both forms can use a direct literal or a named address.

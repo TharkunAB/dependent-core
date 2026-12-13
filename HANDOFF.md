@@ -219,13 +219,30 @@ runs and report totality separately. Each numbered log under
 assumptions and exclusions for that run. Compare mutation rejections
 by name. Omit runs do not test mutations.
 
-The full comparison on `fce8e1b` checked 2,870 of 4,198 entries
+The full comparison on `7f7f625` checked 2,880 of 4,198 entries
 across 90 runs. It retained every check and mutation rejection from
-`37328ca`. The kernel checked eight more Nat strings without local
-assumptions and rejected all eight mutations. The totals are 235
-conditional checks and 2,635 checks without local assumptions. Another
-355 declarations have checked types and assumed bodies. The remaining
-973 entries are outside the subset.
+`fce8e1b`. The kernel checked ten additional entries without local
+assumptions and rejected all ten mutations. Nine earlier checks lost
+their last local assumption. The totals are 226 conditional checks,
+2,654 checks without local assumptions, 347 assumed declarations
+and 971 skipped entries.
+
+The Trie balance methods scrutinize a case binder again after a
+second dispatch. The first match excludes constructors in the default
+arm. Check the exact remaining constructors. Preserve the order of
+both matches and the demand on their fields.
+
+The Map client checks the AVL definitions. Set uses both providers.
+The linked `Map.singleton` refers directly to a checked slot.
+The mutator cannot change a bare variable. Keep its original standalone
+mutation and the provider mutation of `singletonAVLMap` as required
+checks. Read the separate logs in `import-selfhost`. Only numbered
+runs contribute to the aggregate.
+
+Use an optimized Nat provider for the corresponding Algebra, Heap
+and All clients. Check the exact `plus` and `mul` definitions at `-O1`.
+Some Algebra records depend on separate law proofs. Count these
+assumptions explicitly. Keep the existing rewrite rule settings.
 
 The Queue and Deque clients use the same checked Vec artifact.
 The provider runs separately before the client checks. Read
