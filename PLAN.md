@@ -1298,6 +1298,16 @@ outside the supported subset. See the [coverage counts](README.md).
     endpoints in the kernel. Do not infer the original family table
     from the resulting dictionary type.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
+  * For a closed enumeration, compare two tags only when both operations
+    are the wired `dataToTagSmall#` at the same lifted type. Check the
+    nullary constructor table against the target's tag limit and the
+    kernel declaration. Translate the comparisons `==#` and `/=#` followed
+    by `tagToEnum# @Bool` to nested constructor cases. The outer case
+    forces the left operand, then the inner case forces the right.
+    Derived inequality can also invert the Bool or select False for
+    the integer result `1#` of equality and True for the default.
+    Keep comparisons of constructors with fields and large tag
+    operations outside this rule. Preserve a reachable match failure.
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
 * **Slice 9f: Linear Core and graded multiplicities (`-XLinearTypes`, GraD).**

@@ -1,4 +1,4 @@
-# Handoff (2026-12-12)
+# Handoff (2026-12-13)
 
 ## Current priorities
 
@@ -213,8 +213,19 @@ tree languages with path equalities. Use `decideAccepts` to decide
 membership and `enumerate` for the list with its proofs. The model
 does not include recursion, weights or solver guards.
 
-Report self-import coverage and totality separately. Compare the same
-modules and optimization levels.
+Prioritize the bindings outside the self-import. Compare the same 90
+runs and report totality separately. Each numbered log under
+`import-selfhost/logs` in the build directory gives the checked bodies,
+assumptions and exclusions for that run. Compare mutation rejections
+by name. Omit runs do not test mutations.
+
+The first focused comparison uses the `Eq` methods in
+`DHCore.Dep.Syntax`, `DHCore.Dep.Untyped` and `Data.Trie.Dependent`.
+The kernel checked 18 additional methods and rejected their mutations.
+Nine dictionaries no longer needed the method assumptions. Check
+the whole sample before updating the aggregate. The two tag cases
+preserve operand order. A payload-bearing constructor still needs a
+separate check for field demand.
 
 ## Earlier state on 2026-12-09
 
