@@ -422,7 +422,8 @@ run_pool() {
   spawn_job run_check_module 77 "Data.Function.Dependent" 1 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
   spawn_job run_check_module 78 "Data.Sigma.Dependent" 1 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 79 "Data.Iso.Dependent" 1 53 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
-  spawn_job run_check_module 80 "Data.Relation.Dependent" 1 24 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
+  spawn_job run_check_module 80 "Data.Relation.Dependent" 1 29 "$DEPENDENT_MATH/Data/Relation/Dependent.hs" \
+    --dep "$nat_proof" compareNatRefl compareNatEq natTotalOrder1
   spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 43 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
     --dep "$nat_proof" --dep "$nat_properties_proof" \
     natIsSemiring1 natMulCommMonoid1 natPlusCommMonoid1 natPlusIsMonoid1 natIsSemiring natPlusIsMonoid natMulIsMonoid \
@@ -465,7 +466,7 @@ require_provider_mutations map-standalone singleton
 stage_provider 0 map "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" "$map_proof" --dep "$avl_proof" -I "${avl_proof%/*}"
 # Issue Nat and its laws again for these O1 clients in a private proof directory.
 stage_provider 1 nat "$DEPENDENT_BASE/Data/Nat/Dependent.hs" "$nat_proof"
-require_provider_mutations nat plus mul
+require_provider_mutations nat plus mul compareNat
 stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" "$nat_properties_proof" \
   --dep "$nat_proof" -I "${nat_proof%/*}"
 require_provider_mutations nat-properties plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero
