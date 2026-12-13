@@ -77,7 +77,7 @@ import qualified GHC.Builtin.WiredIn.Size as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
+import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
@@ -93,7 +93,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
@@ -3108,15 +3108,26 @@ unfoldTransparentHead sig env e = case splitAppSpine e of
 the step chain and resulting expression.
 -}
 whnfCo :: Sig -> Int -> Expr -> (Maybe Co, Expr)
-whnfCo sig = go Nothing
+whnfCo sig fuel expr =
+    let (steps, result, _) = whnfCoWith (const Nothing) sig fuel expr
+     in (steps, result)
+
+{- | Return the ordinary weak head and the first proof at a head-step prefix.
+See Note [Result casts on an application].
+-}
+whnfCoWith :: (Expr -> Maybe Co) -> Sig -> Int -> Expr -> (Maybe Co, Expr, Maybe Co)
+whnfCoWith prove sig = go Nothing
   where
-    go acc 0 e = (acc, e)
-    go acc n e = case stepExpr sig e of
-        Nothing -> (acc, e)
-        Just e' ->
-            let stepC = CoStep e e'
-                acc' = Just (maybe stepC (`CoTrans` stepC) acc)
-             in go acc' (n - 1) e'
+    go steps fuel expr =
+        let here = append steps <$> prove expr
+         in case if fuel > 0 then stepExpr sig expr else Nothing of
+                Nothing -> (steps, expr, here)
+                Just next ->
+                    let acc = Just (append steps (CoStep expr next))
+                        (final, result, later) = go acc (fuel - 1) next
+                     in (final, result, here <|> later)
+    append Nothing co = co
+    append (Just before) co = CoTrans before co
 
 {- Note [Joining axioms across inlined transparent helpers]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3147,21 +3158,23 @@ joinWithHelpers sig env = go
         | Just c <- joinWithGroupMembers sig env joinCall l r = Just c
         | fuel <= 0 = Nothing
         | otherwise = do
-            let (cL, l1) = whnfTy l
-                (cR, r1) = whnfTy r
-            cMid <-
-                if l1 == r1
-                    then Just (CoRefl l1)
-                    else
+            let (cL, l1, prefixL) = whnfTy l r
+                (cR, r1, prefixR) = whnfTy r l
+                joined = (\c -> wrapBoth cL c cR) <$> terminal
+                terminal
+                    | l1 == r1 = Just (CoRefl l1)
+                    | otherwise =
                         joinWithGroupMembers sig env joinCall l1 r1
                             <|> tryStructural fuel l1 r1
+                            <|> checkedCodomainApplication l1 r1
+                            <|> (CoSym <$> checkedCodomainApplication r1 l1)
                             <|> tryUnfoldRight fuel l1 r1
                             <|> tryUnfoldLeft fuel l1 r1
-            pure (wrapBoth cL cMid cR)
-    whnfTy (TTm e) =
-        let (mc, e') = whnfCo sig 12 e
-         in (mc, reflect e')
-    whnfTy t = (Nothing, t)
+            joined <|> prefixL <|> (CoSym <$> prefixR)
+    whnfTy (TTm e) rhs =
+        let (mc, result, early) = whnfCoWith (\at -> checkedCodomainApplication (reflect at) rhs) sig 12 e
+         in (mc, reflect result, early)
+    whnfTy t _ = (Nothing, t, Nothing)
     wrapBoth mcL cMid mcR =
         let withL = case mcL of
                 Nothing -> cMid
@@ -3208,6 +3221,49 @@ joinWithHelpers sig env = go
     canonArg e@ETy{} = TTm e
     canonArg e@ECon{} = let t = reflect e in if unreflect t == e then t else TTm e
     canonArg e = reflect e
+
+{- Note [Result casts on an application]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A source equation can cast a callback's result at its arrow, then apply
+the callback. Its checked endpoint can instead apply the callback and
+cast the result. Require the exact callback, argument and result cast.
+The arrow's domain and multiplicity must be reflexive.
+
+Instantiate a reflexive dependent telescope with the result-type proof
+and the callback cast. Project the equality of applications from its
+coercion-arrow result. The ordinary kernel checks every step.
+
+Weak-head reduction can move an arrow cast through a lambda and insert
+representational casts. Try the same nominal proof on the earlier
+head-step prefixes and the original opposite endpoint. Use the existing
+head-step bound and keep its ordinary result for all other comparisons.
+-}
+
+-- | Compare the same application through a nominal result-only arrow cast.
+checkedCodomainApplication :: Ty -> Ty -> Maybe Co
+checkedCodomainApplication
+    (TTm (EApp (ECast f arrowCo) x))
+    (TTm (ECast (EApp g y) resultCo))
+        | f == g
+        , x == y
+        , unreflect (reflect f) == f = do
+            (tm, flag, mult, domain) <- case arrowCo of
+                CoArr tm flag (CoRefl mult) (CoRefl domain) c
+                    | c == resultCo -> Just (tm, flag, mult, domain)
+                CoSym (CoArr tm flag (CoRefl mult) (CoRefl domain) (CoSym c))
+                    | c == resultCo -> Just (tm, flag, mult, domain)
+                _ -> Nothing
+            -- The type and retained argument binders put h at 0 and r at 1.
+            -- The coercion-arrow payload adds one more binder.
+            let functionType = TArr tm (shiftTy Zero flag) (shiftTy Zero mult) (shiftTy Zero domain) (TVar Zero)
+                applied = TTm (EApp (EVar Zero) (shiftEN 2 x))
+                marker = TCoArr applied applied (TVar (Succ (Succ Zero)))
+                witness = TAll ModeP unmatchableTy KType (TPi ModeP Specified TMultMany functionType marker)
+                result = CoInst (CoRefl witness) resultCo
+                fArg = CoGRefl (reflect f) arrowCo
+                appCo = CoCoArrL (RCoSub (CoInstR result fArg))
+            pure (CoTrans (CoSym appCo) (CoGRefl (reflect (EApp f x)) resultCo))
+checkedCodomainApplication _ _ = Nothing
 
 -- | Unfold a source-table equation using a pre-proved 'BSharedApplied', 'BSharedUnfold', or 'BTransparent' equality binder in scope.
 unfoldSharedAxiom :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
@@ -5437,7 +5493,11 @@ the binders of 'TAll', because 'TArr' binds no variable in 'Ty'. See
 Note [Type-level lambdas].
 -}
 lambdaHead :: [Bnd] -> TyCon -> Fam.LambdaFamily -> M (Expr, Ty)
-lambdaHead env tc lf = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders tc]
+lambdaHead env tc = lambdaHeadAt env tc (tyConKind tc) [v | Bndr v _ <- tyConBinders tc]
+
+-- | Reuse the closure translation with an authenticated instantiated prefix.
+lambdaHeadAt :: [Bnd] -> TyCon -> R.Type -> [Var] -> Fam.LambdaFamily -> M (Expr, Ty)
+lambdaHeadAt env tc kind binders lf = go env env kind binders
   where
     go envE envT k vs
         | Just k' <- coreView k = go envE envT k' vs
@@ -5483,8 +5543,87 @@ lambdaHead env tc lf = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders t
 -- | A type lambda applied to some of its arguments. See Note [Type-level lambdas].
 lambdaApp :: [Bnd] -> TyCon -> Fam.LambdaFamily -> [R.Type] -> M Expr
 lambdaApp env tc lf args = do
-    (l, lTy) <- lambdaHead env tc lf
-    applyCallArgsKernelTy env lTy l args
+    generic <- tryM (withSeen (tyConName tc) (lambdaHead env tc lf))
+    case generic of
+        Right (l, lTy) -> applyCallArgsKernelTy env lTy l args
+        Left err -> do
+            specialized <- tryM (specializeLambdaApp env tc lf args)
+            either (const (failM err)) pure specialized
+
+{- Note [Specializing a scoped closure]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A scoped lambda can bind a carrier at type level and use a family on
+that carrier in its body. The generic body stays open. If the caller
+supplies a rigid carrier, first compare the native closure with the
+live nominal branch. Substitute the exact type arguments into that
+branch and refresh the remaining binders with the same substitution.
+
+Translate the lambda body under the name guard. Apply its ordinary
+arguments outside that guard. This permits a smaller caller argument
+to use the same head and still rejects cycles through the body.
+-}
+
+-- | Translate a concrete carrier closure while retaining its term binders.
+specializeLambdaApp :: [Bnd] -> TyCon -> Fam.LambdaFamily -> [R.Type] -> M Expr
+specializeLambdaApp env tc lf@(Fam.LambdaBody vars rhs) args = do
+    families <- M (\st -> Right (stFamily st, st))
+    unless (Fam.exactLambdaBody families tc lf) $
+        failM "specialized lambda has no exact live nominal variable-only branch"
+    let (typeBinders, res) = splitForAllTyCoVars (tyConKind tc)
+        typePrefix = length typeBinders
+        (typeArgs, valueArgs) = splitAt typePrefix args
+        (captured, remaining) = splitAt typePrefix vars
+        declared = map snd typeBinders
+    unless
+        ( not (null remaining)
+            && length args <= length vars
+            && length typeArgs == typePrefix
+            && all (\v -> isTyVar v && isTypeRetGhcKind (tyVarKind v)) declared
+        )
+        $ failM "specialized lambda does not retain an explicit value suffix"
+    unless (all isTyVar remaining && all (\v -> all (not . elemVarSet v . tyCoVarsOfType) args) vars) $
+        failM "specialized lambda capture overlaps the local branch telescope"
+    either failM pure (Fam.checkArgumentKinds (take (length args) vars) args)
+    carrierArg <- case coreFullView rhs of
+        R.TyConApp family (R.TyVarTy carrierVar : _)
+            | isTypeFamilyTyCon family
+            , Just column <- elemIndex carrierVar captured
+            , [actual] <- take 1 (drop column typeArgs)
+            , rigidCarrier actual ->
+                pure actual
+        _ -> failM "specialized lambda has no exact rigid carrier capture"
+    let usePrefix = TySubst.zipTvSubst captured typeArgs
+        (fullSubst, remaining') = TySubst.substTyVarBndrs usePrefix remaining
+        rhs' = TySubst.substTy fullSubst rhs
+        res' = TySubst.substTy (TySubst.zipTvSubst declared typeArgs) res
+    either failM pure (Fam.checkArgumentKinds (take (length valueArgs) remaining') valueArgs)
+    unless
+        ( suffixMatches remaining' res' (typeKind rhs')
+            && eqType (typeKind rhs') (TySubst.substTy fullSubst (typeKind rhs))
+        )
+        $ failM "specialized lambda changed its branch result kind"
+    case (coreFullView rhs, coreFullView rhs') of
+        (R.TyConApp original _, R.TyConApp specialized (actual : _))
+            | tyConName original == tyConName specialized
+            , sameCarrier actual carrierArg ->
+                pure ()
+        _ -> failM "specialized lambda changed its branch or carrier capture"
+    (l, lTy) <- withSeen (tyConName tc) $ lambdaHeadAt env tc res' remaining' (Fam.LambdaBody remaining' rhs')
+    applyCallArgsKernelTy env lTy l valueArgs
+  where
+    suffixMatches [] k result = eqType k result
+    suffixMatches (v : vs) k result = case coreFullView k of
+        R.FunTy R.FTF_T_T _ m domain rest
+            | isManyTy m && eqType domain (tyVarKind v) -> suffixMatches vs rest result
+        _ -> False
+    sameCarrier x y = eqType x y && eqType (typeKind x) (typeKind y)
+    rigidCarrier t = case splitTyConApp_maybe (coreFullView t) of
+        Just (carrier, parameters) ->
+            isAlgTyCon carrier
+                && not (isNewTyCon carrier || isCoinductiveTyCon carrier)
+                && length parameters + 1 == tyConArity carrier
+        Nothing -> False
+specializeLambdaApp _ _ _ _ = failM "specialization requires a single variable-only closure"
 
 {- | The body of a type lambda that matches on the binder at column @col@. It
 has one alternative for each constructor of the datatype, in order, from the
@@ -5860,7 +5999,7 @@ trDeclMasked tc mask declSlots
         unless (and [isJust (I.elaborateK Zero depth k) | (depth, k) <- zip (iterate Succ Zero) slotKs]) $
             failM ("family slot kind is outside its preceding slots: " ++ pp tc)
         (valKs, _) <- trParamKindsIn slotEnv (maskSubst mask tvs) (unmasked mask tvs)
-        allRules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
+        allRules <- mapM (fmap snd . trFamilyRule tc declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         rules <- case Fam.closedCoveringBranch decl of
             Nothing -> pure allRules
             Just _ -> case allRules of
@@ -7288,7 +7427,9 @@ trKnownCarrierBind :: [Bnd] -> TyCon -> [R.Type] -> M Expr
 trKnownCarrierBind env tc args = do
     families <- M (\st -> Right (stFamily st, st))
     use <- either failM pure (Fam.knownCarrierBindUse families tc args)
-    withSeen (tyConName tc) $ case coreFullView (Fam.useRhs use) of
+    let guarded :: M a -> M a
+        guarded action = withSeen (tyConName tc) action
+    (table, actual, cast, owner) <- guarded $ case coreFullView (Fam.useRhs use) of
         R.CastTy bare co
             | coercionRole co == R.Nominal
             , Just (table, actual) <- splitTyConApp_maybe (coreFullView bare) -> do
@@ -7296,13 +7437,93 @@ trKnownCarrierBind env tc args = do
                 unless (eqType domain (typeKind bare) && eqType result (typeKind (Fam.useRhs use))) $
                     failM "different helper and family result kinds"
                 either failM pure (Fam.checkArgumentKinds (tyConTyVars table) actual)
-                checkKnownCarrierSource env (Fam.useAxiom use) table
-                recordFamilyNormalization tc use
-                tyExpr env (Fam.useRhs use)
+                owner <- checkKnownCarrierSource env (Fam.useAxiom use) table
+                pure (table, actual, co, owner)
         _ -> failM "known-carrier family has no exact nominal helper RHS"
+    let (forallArgs, body) = splitForAllTyCoVars (idType owner)
+        params = map snd forallArgs
+        position = length params
+        (prefix, rest) = splitAt position actual
+        exactOperand col idx =
+            strictBindOperand use args table actual col idx
+    result <- case (prefix, rest, exactOperand 3 position, exactOperand 4 (position + 1)) of
+        (_ : _, [first, second], child, continuation)
+            | isJust child || isJust continuation -> do
+                unless (all isTyVar params) $
+                    failM "the checked helper has a non-type quantifier"
+                preparedFirst <- traverse translateChild child
+                preparedSecond <- traverse translateChild continuation
+                guarded $ do
+                    f <- varRef env owner
+                    f' <- applyCallArgs env (idType owner) f prefix
+                    let inst = TySubst.substTy (TySubst.zipTvSubst params prefix) body
+                    case coreFullView inst of
+                        R.FunTy af _ _ domain codomain
+                            | isKernelArrFlag af domain
+                            , eqType domain (typeKind first)
+                            , R.FunTy bf _ _ contDomain _ <- coreFullView codomain
+                            , isKernelArrFlag bf contDomain
+                            , eqType contDomain (typeKind second) -> do
+                                first' <- fromPrepared first preparedFirst
+                                second' <- fromPrepared second preparedSecond
+                                ECast (EApp (EApp f' first') second') <$> trCo env cast
+                        _ -> failM "unexpected checked helper type for the nested bind operands"
+        _ -> guarded (tyExpr env (Fam.useRhs use))
+    recordFamilyNormalization tc use
+    pure result
+  where
+    translateChild (child, backcast) = do
+        expression <- tyExpr env child
+        pure (expression, backcast)
+    fromPrepared t Nothing = tyExpr env t
+    fromPrepared _ (Just (e, backcast)) = ECast e <$> trCo env backcast
+
+{- Note [Strict known-carrier operands]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An authenticated helper can forward a strict subterm of the incoming
+family application. Translate that child before entering the helper
+body's cycle guard. Match the live branch column and exact helper
+operand, including the inverse of the nominal capture cast.
+Expressions introduced by the helper body stay inside the guard.
+-}
+
+{- | Identify a direct caller child passed unchanged through the selected
+branch, apart from the inverse of its nominal LHS cast.
+-}
+strictBindOperand :: Fam.FamilyUse -> [R.Type] -> TyCon -> [R.Type] -> Int -> Int -> Maybe (R.Type, R.Coercion)
+strictBindOperand use incoming table actual col position = do
+    [child] <- pure (take 1 (drop col incoming))
+    R.TyConApp childHead _ <- pure child
+    guard
+        ( (col == 3 && tyConName childHead == tyConName (Fam.familyTyCon (Fam.useDecl use)))
+            || (col == 4 && maybe False (Fam.isLambdaFamily . fst) (splitTyConApp_maybe (coreFullView child)))
+        )
+    [(origin, branch)] <- pure (take 1 (drop (Fam.useBranch use) (Fam.familyBranches (Fam.useDecl use))))
+    guard (origin == Fam.useAxiom use)
+    [lhs] <- pure (take 1 (drop col (coAxBranchLHS branch)))
+    R.CastTy (R.TyVarTy capture) co <- pure (coreFullView lhs)
+    guard (coercionRole co == R.Nominal)
+    let vars = coAxBranchTyVars branch
+        captures = Fam.useArguments use
+    captured <- lookup capture (zip vars captures)
+    let substitution = TySubst.zipTvSubst vars captures
+        cast = TySubst.substCo substitution co
+        Pair from to = coercionKind cast
+        backcast = mkSymCo cast
+        expected = mkCastTy child backcast
+    guard (eqType to (typeKind child) && eqType from (typeKind expected))
+    guard (eqType captured expected && eqType (typeKind captured) from)
+    R.CastTy bare rhsCo <- pure (coreFullView (coAxBranchRHS branch))
+    guard (coercionRole rhsCo == R.Nominal)
+    (rawTable, rawArgs) <- splitTyConApp_maybe (coreFullView bare)
+    guard (tyConName rawTable == tyConName table && length rawArgs == length actual)
+    guard ([i | (i, R.TyVarTy v) <- zip [0 ..] rawArgs, v == capture] == [position])
+    [arg] <- pure (take 1 (drop position actual))
+    guard (eqType arg expected && eqType (typeKind arg) from)
+    pure (child, backcast)
 
 -- | Require the current nominal source owner and a checked equation or live body.
-checkKnownCarrierSource :: [Bnd] -> Name -> TyCon -> M ()
+checkKnownCarrierSource :: [Bnd] -> Name -> TyCon -> M Id
 checkKnownCarrierSource env origin table = do
     st <- M (\s -> Right (s, s))
     ax <- maybe (failM "native helper has no source-table axiom") pure (closedFamilyTyConCoAxiom_maybe table)
@@ -7331,8 +7552,8 @@ checkKnownCarrierSource env origin table = do
             && nameModule_maybe tableName == nameModule_maybe (idName owner)
             && maybe False (sameOwner owner) candidate
             && not (isWithheldOrUninterp ext owner)
-        ) $
-        failM "known-carrier helper owner, table or nominal origin differs"
+        )
+        $ failM "known-carrier helper owner, table or nominal origin differs"
     nativeBody <- case Map.lookup (idName owner) (stLocalDefs st) of
         Just (live, rhs, False) | sameOwner owner live -> pure rhs
         Nothing
@@ -7356,11 +7577,13 @@ checkKnownCarrierSource env origin table = do
             , isJust local
             , i > 0
             , BTransparent (Just checkedName) storedTy storedBody <- env !! (i - 1)
-            , checkedName == idName owner && storedTy == ty && storedBody == body -> pure ()
+            , checkedName == idName owner && storedTy == ty && storedBody == body ->
+                pure ()
         Just (_, BDef actual _ False)
             | sameOwner owner actual && isJust local -> checkBody owner body
         Nothing | isNothing local -> checkBody owner body
         _ -> failM "known-carrier helper is opaque or differs from the checked live body"
+    pure owner
   where
     checkBody owner body = do
         used <- varRef env owner
@@ -7561,7 +7784,7 @@ trLiftedFamilyAxiom env use = do
     case Fam.closedCoveringBranch decl of
         Just b -> do
             (f, declSlots) <- tyConInfoMasked tc mask
-            (_, cover) <- trFamilyRule [] [] mask b
+            (_, cover) <- trFamilyRule tc [] [] mask b
             let MkFamilyRule _ candidates rhs = cover
             lhs <- mapM (trTy env) (Fam.useLhs use)
             result <- trTy env (Fam.useRhs use)
@@ -7584,18 +7807,68 @@ trLiftedFamilyAxiom env use = do
                 Left selected -> trNormalizedFamilyAxiom env use selected
                 Right (f, declSlots) -> do
                     (slotKs, _) <- trDeclSlotKinds declSlots
-                    (vars, _) <- trFamilyRule declSlots slotKs mask b
+                    (captures, MkFamilyRule _ pats rhs) <- trFamilyRule tc declSlots slotKs mask b
                     slotArgs <- mapM (slotArgIn env) declSlots
-                    let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
-                    args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
-                    lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
-                    pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
+                    let tvs = coAxBranchTyVars b
+                        nativeArgs = Fam.useArguments use
+                        inst = zip tvs nativeArgs
+                        subst = TySubst.zipTvSubst tvs nativeArgs
+                    args <- forM captures $ \(v, mco) -> do
+                        raw <- maybe (failM "family substitution omits captured variable") pure (lookup v inst)
+                        case mco of
+                            Nothing -> trTy env raw
+                            Just co -> case reverse (Fam.useLhs use) of
+                                expected : _ -> do
+                                    let cast = TySubst.substCo subst co
+                                        Pair from to = coercionKind cast
+                                        native = mkCastTy raw cast
+                                    unless
+                                        ( coercionRole cast == R.Nominal
+                                            && eqType from (typeKind raw)
+                                            && eqType to (typeKind expected)
+                                            && eqType (typeKind native) to
+                                            && eqType native expected
+                                        )
+                                        $ failM "cast family capture differs from the native LHS"
+                                    trTy env native
+                                [] -> failM "cast family has no last operand"
+                    lhs <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask (Fam.useLhs use))
+                    let instArgs = slotArgs ++ args
+                        proof = CoFamily (nat f) (nat i) instArgs lhs
+                    if all (isNothing . snd) captures
+                        then pure proof
+                        else do
+                            let params = revTys instArgs
+                                inferredLhs = substParamsList params (patternArgs Zero pats)
+                                inferredRhs = substParams params rhs
+                            unless (inferredLhs == lhs) $
+                                failM "cast family capture has a different translated LHS"
+                            expected <- trTy env (Fam.useRhs use)
+                            if inferredRhs == expected
+                                then pure proof
+                                else do
+                                    bridge <- maybe (failM "cast family capture has a different translated RHS") pure (bridgeCastTy inferredRhs expected)
+                                    pure (CoTrans proof bridge)
+
+{- Note [Final cast capture]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A native family branch can cast a final capture from a concrete value
+kind to the family's index kind. Bind that slot at its formal domain.
+Use the inverse of the branch's nominal cast at every occurrence of
+the original variable in the RHS. Keep every other pattern generative.
+
+At use sites, instantiate the same native cast. GHC's smart constructor
+cancels any opposite casts already on the argument. Compare the
+result to the actual native operand and compare the entire translated
+LHS with the instantiated pattern. Require the translated RHS or its
+existing nominal cast bridge before emitting the axiom.
+-}
 
 {- | Represent every branch using a fresh variable at each first-order pattern leaf.
-See Note [Form A family slot ordering].
+See Note [Form A family slot ordering] and Note [Final cast capture].
 -}
-trFamilyRule :: [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([Var], FamilyRule)
-trFamilyRule declSlots slotKs mask branch = do
+trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, Maybe R.Coercion)], FamilyRule)
+trFamilyRule tc declSlots slotKs mask branch = do
     let lhs = coAxBranchLHS branch
         tvs = coAxBranchTyVars branch
         p = length declSlots
@@ -7607,18 +7880,52 @@ trFamilyRule declSlots slotKs mask branch = do
             | hasDatatypeClassifier mask = foldl refreshKind fixedSubst free
             | otherwise = fixedSubst
         patternEnv = map BVar free
-    pairs <- forM (unmasked mask lhs) $ \field -> do
+        finalCapture = do
+            guard (null declSlots && all isNothing mask)
+            (lastPat : earlier) <- pure (reverse lhs)
+            R.CastTy (R.TyVarTy v) co <- pure (coreFullView lastPat)
+            guard (all (not . elemVarSet v . tyCoVarsOfType . tyVarKind) (filter (/= v) free))
+            guard (v `elem` free && not (v `elemVarSet` tyCoVarsOfCo co))
+            (formal : prev) <- pure (reverse (tyConTyVars tc))
+            guard (length earlier == length prev)
+            let domain = TySubst.substTy (TySubst.zipTvSubst (reverse prev) (reverse earlier)) (tyVarKind formal)
+                Pair from to = coercionKind co
+            guard (coercionRole co == R.Nominal && eqType from (tyVarKind v) && eqType to domain)
+            guard
+                ( case co of
+                    R.AxiomCo{} -> True
+                    R.SymCo R.AxiomCo{} -> True
+                    _ -> False
+                )
+            guard (not (isTypeRetGhcKind domain))
+            pure (v, co, domain)
+    pairs <- forM [(index, field) | (index, (Nothing, field)) <- zip [0 :: Int ..] (zip mask lhs)] $ \(index, field) -> do
         let pat = TySubst.substTy ksub field
         checkPromotedPattern pat
-        trTy patternEnv pat >>= patternOf free
+        t <- trTy patternEnv pat
+        case finalCapture of
+            Just (v, _, _) | index == length lhs - 1 -> case t of
+                TTm ECast{} -> pure (Capture, [v])
+                _ -> failM "native final capture did not translate as a nominal value cast"
+            _ -> patternOf free t
     let captures = concatMap snd pairs
     unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
     let slotEnv = reverse (map declSlotBnd declSlots)
-    (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub captures
+    (adjusted, captureEvidence, rhsSubst) <- case finalCapture of
+        Nothing -> pure (captures, zip captures (repeat Nothing), ksub)
+        Just (v, co, domain) -> do
+            unless (listToMaybe (reverse captures) == Just v) $
+                failM "native cast capture is outside the final telescope position"
+            let v' = Var.setVarType v domain
+                adjust w = if w == v then v' else w
+                evidence w = (w, if w == v then Just co else Nothing)
+                inverse = R.CastTy (R.TyVarTy v') (R.SymCo co)
+            pure (map adjust captures, map evidence captures, TySubst.zipTvSubst [v] [inverse])
+    (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub adjusted
     let allBinds = slotKs ++ captureKinds
         allPats = replicate p Capture ++ map fst pairs
-    rhs <- trLiftedTy rhsEnv (TySubst.substTy ksub (coAxBranchRHS branch))
-    pure (captures, MkFamilyRule allBinds allPats rhs)
+    rhs <- trLiftedTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
+    pure (captureEvidence, MkFamilyRule allBinds allPats rhs)
   where
     -- Substitute classifier arguments in each surviving variable's kind in
     -- declaration order. Preserve identity for the native axiom's captures.

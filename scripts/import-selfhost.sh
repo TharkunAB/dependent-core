@@ -416,7 +416,7 @@ run_pool() {
     --dep "$avl_proof" --dep "$map_proof" fromList insert singleton toAscList --check-only empty null size member
   spawn_job run_check_module 52 "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
   spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs" \
-    --show-assumptions '$cmBindCongL' '$cmBindCongL1'
+    --show-assumptions '$cmBindCongL' '$cmBindCongL1' '$fLawfulMonadEither1' '$fLawfulMonadMaybe1' '$cmAssoc' '$cmAssoc1'
   spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
   spawn_job run_check_module 55 "Control.Monad.Trans.Except.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs"
   spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"

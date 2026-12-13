@@ -28,6 +28,7 @@ module DHCore.DepImport.Family (
     isLambdaFamily,
     lambdaBranches,
     lambdaFamily,
+    exactLambdaBody,
     retainedSigmaHead,
     retainedSigmaCon,
     scopedSumHead,
@@ -47,11 +48,11 @@ import GHC.Core.Coercion.Axiom
 import GHC.Core.DataCon (DataCon, dataConExTyCoVars, dataConFullSig, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArity, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, isLazyDataConRep, isVanillaDataCon)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
-import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType)
+import GHC.Core.TyCo.FVs (localIdVarsOfType, tyCoVarsOfCo, tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type (TermVarTy), scaledMult, scaledThing)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, closedFamilyScope_maybe, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (coreFullView, getTyVar_maybe, isConstraintKind, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkCastTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
@@ -59,7 +60,7 @@ import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT, hsc_units)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe, stableNameCmp)
 import GHC.Types.TypeEnv (TypeEnv, typeEnvCoAxioms, typeEnvIds, typeEnvTyCons)
-import GHC.Types.Var (TyVar, isId, tyVarKind, varType)
+import GHC.Types.Var (TyVar, isId, isTyVar, tyVarKind, varType)
 import GHC.Types.Var.Set (isEmptyVarSet, minusVarSet, mkVarSet, sizeVarSet)
 import GHC.Unit.External (eps_PTE, eps_fam_inst_env)
 import GHC.Unit.Home.ModInfo (hm_details)
@@ -717,6 +718,55 @@ lambdaFamily families claimed = shape <$> scopedBranches tc
     distinctVars ts = do
         vs <- mapM getTyVar_maybe ts
         if sizeVarSet (mkVarSet vs) == length vs then Just vs else Nothing
+
+{- | Match a variable-only closure to the live nominal declaration.
+GHC can alpha-rename the applied branch. Align its variables by LHS
+column and compare the kinds and both endpoints under that alignment.
+-}
+exactLambdaBody :: FamilyEnv -> TyCon -> LambdaFamily -> Bool
+exactLambdaBody (FamilyEnv declarations _ _ _) tc (LambdaBody vars rhs) = isJust $ do
+    live <- Map.lookup (tyConName tc) declarations
+    guard (eqType (tyConKind live) (tyConKind tc))
+    scope@(owner, False) <- closedFamilyScope_maybe tc
+    guard (closedFamilyScope_maybe live == Just scope)
+    ax <- closedFamilyTyConCoAxiom_maybe tc
+    actual <- closedFamilyTyConCoAxiom_maybe live
+    let origin = coAxiomName actual
+        modu = nameModule_maybe (tyConName tc)
+    guard (isJust modu && all ((== modu) . nameModule_maybe) [owner, origin])
+    guard (coAxiomName ax == origin && all ((== Nominal) . coAxiomRole) [ax, actual])
+    guard (all ((== tyConName tc) . tyConName . coAxiomTyCon) [ax, actual])
+    [declared] <- scopedBranches live
+    [claimed] <- scopedBranches tc
+    let claimedVars = coAxBranchTyVars claimed
+        pairs = zip claimedVars vars
+        subst ps = Subst.zipTvSubst (map fst ps) (map (mkTyVarTy . snd) ps)
+        aligned = subst pairs
+        alignedRhs = Subst.substTy aligned (coAxBranchRHS claimed)
+        sameRhs t = eqType t rhs && eqType (typeKind t) (typeKind rhs)
+    guard (coAxBranchTyVars declared == vars && plain declared vars && sameRhs (coAxBranchRHS declared))
+    guard (plain claimed claimedVars && and [from == to || from `notElem` vars | (from, to) <- pairs])
+    guard
+        ( and
+            [ eqType (Subst.substTy (subst (take i pairs)) (tyVarKind from)) (tyVarKind to)
+            | (i, (from, to)) <- zip [0 ..] pairs
+            ]
+        )
+    guard (eqTypes (Subst.substTys aligned (coAxBranchLHS claimed)) (coAxBranchLHS declared))
+    guard (closedTo vars alignedRhs && sameRhs alignedRhs)
+  where
+    closedTo vs t = all (isEmptyVarSet . (`minusVarSet` mkVarSet vs)) [tyCoVarsOfType t, localIdVarsOfType t]
+    plain branch vs =
+        traverse getTyVar_maybe (coAxBranchLHS branch) == Just vs
+            && length vs == tyConArity tc
+            && length vs == sizeVarSet (mkVarSet vs)
+            && all isTyVar vs
+            && null (cab_eta_tvs branch)
+            && null (coAxBranchCoVars branch)
+            && coAxBranchRoles branch == replicate (length vs) Nominal
+            && and (zipWith (\i v -> closedTo (take i vs) (tyVarKind v)) [0 ..] vs)
+            && all (closedTo vs) (typeKind (coAxBranchRHS branch) : coAxBranchRHS branch : coAxBranchLHS branch)
+exactLambdaBody _ _ _ = False
 
 -- | Recognize the nominal spelling before looking up its package identity.
 retainedSigmaHead :: TyCon -> Bool
