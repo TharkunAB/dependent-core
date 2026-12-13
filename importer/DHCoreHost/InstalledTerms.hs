@@ -50,10 +50,17 @@ import GHC.Driver.Env (HscEnv (hsc_dflags), hsc_all_home_unit_ids, lookupIfaceBy
 import GHC.Fingerprint (Fingerprint, getFileHash)
 import GHC.Iface.Load (findAndReadIface)
 import GHC.Iface.Syntax (
-    IfaceBindingX (IfaceRec),
+    IfaceAlt (IfaceAlt),
+    IfaceBindingX (IfaceNonRec, IfaceRec),
+    IfaceExpr (..),
+    IfaceInfoItem (HsUnfold),
+    IfaceLetBndr (IfLetBndr),
     IfaceMaybeRhs (IfRhs, IfUseUnfoldingRhs),
-    IfaceTopBndrInfo (IfGblTopBndr),
+    IfaceTickish (IfaceBreakpoint),
+    IfaceTopBndrInfo (IfGblTopBndr, IfLclTopBndr),
+    IfaceUnfolding (IfCoreUnfold, IfDFunUnfold),
  )
+import GHC.Iface.Type (IfLclName, IfaceBndr (IfaceIdBndr, IfaceTvBndr), mkIfLclName)
 import GHC.IfaceToCore (tcTopIfaceBindings)
 import GHC.Tc.Utils.Monad (initIfaceLcl, initIfaceLoad, withIfaceTrackLogical)
 import GHC.Types.Basic (SourceTableOrigin (FinalCoreSourceTable, NominalSourceTable))
@@ -70,7 +77,7 @@ import GHC.Types.Id (
  )
 import GHC.Types.Id.Info (IdDetails (SourceTableId, VanillaId))
 import GHC.Types.Name (Name, getOccName, getOccString, nameModule_maybe)
-import GHC.Types.Name.Occurrence (OccName)
+import GHC.Types.Name.Occurrence (OccName, occNameFS)
 import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TypeEnv (emptyTypeEnv)
 import GHC.Types.Var (setIdDetails)
@@ -390,8 +397,13 @@ recoverGroups env owner saved wanted = fmap concat $ mapM hydrate groups
         | core <- maybe [] pure (mi_simplified_core saved)
         , group@(IfaceRec pairs) <- mi_sc_extra_decls core
         , any (\case IfGblTopBndr n -> Map.member n wanted; _ -> False) (toList group)
-        , all (\case (_, IfRhs _) -> True; (_, IfUseUnfoldingRhs) -> False) pairs
+        , let scope = Set.fromList (map (topBinderName . fst) pairs)
+        , all (closedRhs scope . snd) pairs
         ]
+    topBinderName (IfGblTopBndr n) = mkIfLclName (occNameFS (getOccName n))
+    topBinderName (IfLclTopBndr n _ _ _) = n
+    closedRhs scope (IfRhs rhs) = ifaceLocalTermsInScope scope rhs
+    closedRhs _ IfUseUnfoldingRhs = False
     hydrate raw = do
         types <- newIORef emptyTypeEnv
         decoded <-
@@ -409,6 +421,56 @@ recoverGroups env owner saved wanted = fmap concat $ mapM hydrate groups
             , idType v `eqType` idType requested
             , exprType rhs `eqType` idType requested
             ]
+
+{- Note [Local scope of stored groups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC stores the whole module's local binders with its simplified Core.
+It can use an IfaceLcl in one group to refer to a private binder in
+another group. The compiler normally decodes those groups together.
+Here we pass just one group to tcTopIfaceBindings. Reject a term reference
+outside its scope before decoding it. This includes references in nested
+unfoldings and breakpoint payloads. Keep the original groups and RHSs.
+GHC still checks types and other interface conditions during decoding.
+-}
+
+-- | Check local term names in a raw RHS before decoding one stored group.
+ifaceLocalTermsInScope :: Set.Set IfLclName -> IfaceExpr -> Bool
+ifaceLocalTermsInScope scope expr = case expr of
+    IfaceLcl n -> Set.member n scope
+    IfaceExt{} -> True
+    IfaceType{} -> True
+    IfaceCo{} -> True
+    IfaceTuple _ args -> all go args
+    IfaceLam (binder, _, _) body -> ifaceLocalTermsInScope (withBinder scope binder) body
+    IfaceApp f a -> go f && go a
+    IfaceCase scrut n alts -> go scrut && all (inAlt (Set.insert n scope)) alts
+    IfaceECase scrut _ -> go scrut
+    IfaceLet (IfaceNonRec (IfLetBndr n _ info _) rhs) body ->
+        all (inInfo scope) info && go rhs && ifaceLocalTermsInScope (Set.insert n scope) body
+    IfaceLet (IfaceRec pairs) body ->
+        let local = foldr (\(IfLetBndr n _ _ _, _) -> Set.insert n) scope pairs
+            check (IfLetBndr _ _ info _, rhs) = all (inInfo local) info && ifaceLocalTermsInScope local rhs
+         in all check pairs && ifaceLocalTermsInScope local body
+    IfaceCast body _ -> go body
+    IfaceLit{} -> True
+    IfaceLitRubbish{} -> True
+    IfaceFCall{} -> True
+    IfaceTick (IfaceBreakpoint _ ids) body -> all go ids && go body
+    IfaceTick _ body -> go body
+    IfacePack _ _ payload -> go payload
+    IfaceUnpack _ (_, n, _) package body -> go package && ifaceLocalTermsInScope (Set.insert n scope) body
+    IfaceIndexedConArg _ body -> go body
+    IfaceRetainedCharArg body -> go body
+    IfaceRetainedNaturalArg body -> go body
+    IfaceDictApp f n -> go f && Set.member n scope
+  where
+    go = ifaceLocalTermsInScope scope
+    withBinder local (IfaceIdBndr (_, n, _)) = Set.insert n local
+    withBinder local IfaceTvBndr{} = local
+    inAlt local (IfaceAlt _ names body) = ifaceLocalTermsInScope (foldr Set.insert local names) body
+    inInfo local (HsUnfold _ (IfCoreUnfold _ _ _ rhs)) = ifaceLocalTermsInScope local rhs
+    inInfo local (HsUnfold _ (IfDFunUnfold bs rhss)) = all (ifaceLocalTermsInScope (foldl withBinder local bs)) rhss
+    inInfo _ _ = True
 
 {- | Use an ordinary binder for the isolated proof of a saved table owner.
 See Note [Installed term proofs].
