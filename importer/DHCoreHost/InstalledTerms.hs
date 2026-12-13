@@ -8,7 +8,7 @@ module DHCoreHost.InstalledTerms (
 ) where
 
 import Control.Exception (bracket_)
-import Control.Monad (foldM, guard, unless)
+import Control.Monad (foldM, forM, guard, unless)
 import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
@@ -69,18 +69,20 @@ import GHC.Types.Id (
     uninterpTableId_maybe,
  )
 import GHC.Types.Id.Info (IdDetails (SourceTableId, VanillaId))
-import GHC.Types.Name (Name, getOccString, nameModule_maybe)
+import GHC.Types.Name (Name, getOccName, getOccString, nameModule_maybe)
+import GHC.Types.Name.Occurrence (OccName)
 import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TypeEnv (emptyTypeEnv)
 import GHC.Types.Var (setIdDetails)
 import GHC.Unit.Finder (InstalledFindResult (InstalledFound), findExactModule, runFinderM)
 import GHC.Unit.Module (Module, getModuleInstantiation, moduleName, moduleNameString, moduleStableString, moduleUnit)
-import GHC.Unit.Module.Deps (Usage (UsagePackageModule, usg_mod, usg_mod_hash))
+import GHC.Unit.Module.Deps (Usage (UsageHomeModule, UsageHomeModuleBytecode, UsageHomeModuleInterface, UsageMergedRequirement, UsagePackageModule, usg_entities, usg_mod, usg_mod_hash, usg_mod_name, usg_unit_id))
 import GHC.Unit.Module.Location (ml_hi_file)
 import GHC.Unit.Module.ModIface (
     IfaceSimplifiedCore (mi_sc_extra_decls),
     ModIface,
     mi_has_logical_constructs,
+    mi_hash_fn,
     mi_hsc_src,
     mi_iface_hash,
     mi_mod_hash,
@@ -101,6 +103,7 @@ Try an installed payload when the normal Ids supply no unfolding. Require
 an exact package usage and a single loaded unit for the module name. Read
 only that interface. The package interface table discards the saved Core.
 Compare the loaded interface identity and hash with the file GHC finds.
+See Note [Installed value usages] for a second route to an opaque term.
 
 Hydrate the actual saved group. Use the importer's dependency analysis
 to select a self-recursive singleton. Require its exact compiler type
@@ -187,15 +190,24 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
             , installedProofModule m `notElem` explicitModules
             , Map.lookup label knownModules == Just (Set.singleton m)
             ]
-    recover (owner, wanted) = do
-        let usages = [abi | UsagePackageModule{usg_mod = m, usg_mod_hash = abi} <- maybe [] id (mi_usages client), m == owner]
-        loaded <- lookupIfaceByModuleHsc env owner
-        case loaded of
-            Just iface | usages == [mi_mod_hash iface] -> do
-                raw <- readInstalled env owner iface
-                case raw of
+    usages = interfaceUsages client
+    recover (owner, wanted) =
+        lookupIfaceByModuleHsc env owner >>= \case
+            Just iface
+                | [abi | UsagePackageModule{usg_mod = m, usg_mod_hash = abi} <- usages, m == owner] == [mi_mod_hash iface] ->
+                    recoverAuthorized True iface wanted
+                | not (any (usageNamesModule owner) usages) -> do
+                    evidence <- intermediateUsages env iface usages
+                    let opaqueTerms = Map.filterWithKey (\name _ -> Set.member name termNames && attestsTerm iface evidence (getOccName name)) wanted
+                    recoverAuthorized False iface opaqueTerms
+            _ -> pure []
+      where
+        recoverAuthorized withEquations iface authorized
+            | Map.null authorized = pure []
+            | otherwise =
+                readInstalled env owner iface >>= \case
                     Just (saved, digest) -> do
-                        cores <- recoverGroups env owner saved wanted
+                        cores <- recoverGroups env owner saved authorized
                         let label = installedProofModule owner
                             check = checkedProof env label opt OhsVerified
                             independent = filter (maybe False (const True) . check . pure) (mapMaybe asTerm cores)
@@ -206,9 +218,8 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
                                     | (v, _) <- Core.flattenBinds independent
                                     ]
                             terms = maybeToList ((\proof -> InstalledTermProof proof pin slots Map.empty) <$> check independent)
-                        pure (terms ++ mapMaybe (asEquation owner pin) cores)
+                        pure (terms ++ if withEquations then mapMaybe (asEquation owner pin) cores else [])
                     Nothing -> pure []
-            _ -> pure []
     asTerm (Core.Rec [(v, rhs)]) = do
         guard (Set.member (idName v) termNames)
         opaque <- opaqueStoredBinder v rhs
@@ -272,6 +283,79 @@ eligible v =
         Just _ -> case idDetails v of
             SourceTableId{} -> True
             _ -> False
+
+{- Note [Installed value usages]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Core can name a value from a module that a source client uses through an
+installed interface. For example, an imported Show class method can expose
+an ordinary call to (++) from a module in the same unit as that interface.
+
+If the client has no usage for the owner's module name, consider one
+intermediate module in the same installed unit. Use only its interface
+from this compiler session and the client's exact package usage for it.
+Read that installed interface again and compare the owner records.
+Require a home-module usage for the exact owner, with current module and
+entity fingerprints. At least one such usage must list the value. Refuse
+conflicting records. A usage for another unit cannot attest to the owner.
+
+This path only authorizes opaque value slots. It runs the same file,
+body and kernel checks as a direct usage. Keep the owner file pin the same
+for both paths so they can publish the same proof. Source equations still
+require direct usage and explicit dependencies retain priority.
+-}
+
+-- | Get the compiler's recorded interface usages.
+interfaceUsages :: ModIface -> [Usage]
+interfaceUsages = maybe [] id . mi_usages
+
+-- | Detect a recorded module name even if the record gives a different unit.
+usageNamesModule :: Module -> Usage -> Bool
+usageNamesModule owner = \case
+    UsagePackageModule{usg_mod = m} -> moduleName m == moduleName owner
+    UsageHomeModule{usg_mod_name = name} -> name == moduleName owner
+    UsageHomeModuleBytecode{usg_mod_name = name} -> name == moduleName owner
+    UsageHomeModuleInterface{usg_mod = m} -> moduleName m == moduleName owner
+    UsageMergedRequirement{usg_mod = m} -> moduleName m == moduleName owner
+    _ -> False
+
+-- | Check the owner records in directly used interfaces in its installed unit.
+intermediateUsages :: HscEnv -> ModIface -> [Usage] -> IO [Maybe Usage]
+intermediateUsages env ownerIface usages = fmap concat $ forM (Map.toList bridges) $ \(bridge, recorded) ->
+    lookupIfaceByModuleHsc env bridge >>= \case
+        Just iface -> case ownerEdges iface of
+            [] -> pure []
+            [edge]
+                | mi_module iface == bridge
+                , recorded == [mi_mod_hash iface] -> do
+                    saved <- readInstalled env bridge iface
+                    pure [edge <$ guard (maybe False ((== [edge]) . ownerEdges . fst) saved)]
+            _ -> pure [Nothing]
+        Nothing -> pure []
+  where
+    owner = mi_module ownerIface
+    ownerEdges = filter (usageNamesModule owner) . interfaceUsages
+    bridges =
+        Map.fromListWith
+            (++)
+            [ (bridge, [abi])
+            | UsagePackageModule{usg_mod = bridge, usg_mod_hash = abi} <- usages
+            , bridge /= owner
+            , moduleUnit bridge == moduleUnit owner
+            ]
+
+-- | Require a live entity fingerprint and agreement between all owner records.
+attestsTerm :: ModIface -> [Maybe Usage] -> OccName -> Bool
+attestsTerm iface evidence occ = maybe False or (traverse check evidence)
+  where
+    owner = mi_module iface
+    check (Just UsageHomeModule{usg_mod_name = name, usg_unit_id = unit, usg_mod_hash = abi, usg_entities = entries})
+        | name == moduleName owner
+        , unit == moduleUnitId owner
+        , abi == mi_mod_hash iface = case [fingerprint | (entry, fingerprint) <- entries, entry == occ] of
+            [] -> Just False
+            [fingerprint] | mi_hash_fn iface occ == Just (occ, fingerprint) -> Just True
+            _ -> Nothing
+    check _ = Nothing
 
 -- | Read the exact installed interface and fingerprint its body-bearing file.
 readInstalled :: HscEnv -> Module -> ModIface -> IO (Maybe (ModIface, Fingerprint))
