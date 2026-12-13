@@ -113,27 +113,28 @@ include_flags=(-I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINE
 vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
 avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
+nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
 
-# Stage ordinary O0 prerequisites before the workers start. Only the
+# Stage each prerequisite at its consumer's optimization level. Only the
 # numbered rows contribute to the self-host counts.
 stage_provider() {
-  local name=$1 source=$2 proof=$3
-  shift 3
+  local opt=$1 name=$2 source=$3 proof=$4
+  shift 4
   local native="$WORK/$name-native" proofs="$WORK/$name-proofs"
   local log="$build_dir/import-selfhost/$name-provider.log"
   local emit=()
   if [[ -n "$proof" ]]; then
     emit=(--emit-ohs "$proof")
   fi
-  seed_job_cache 0 "$native"
+  seed_job_cache "$opt" "$native"
   mkdir -p "$proofs"
   if ! "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
       --show-assumptions --installed-proof-dir "$proofs" "${emit[@]}" \
-      "${include_flags[@]}" "$@" "$libdir" "$native" 0 "$source" both >"$log" 2>&1 \
+      "${include_flags[@]}" "$@" "$libdir" "$native" "$opt" "$source" both >"$log" 2>&1 \
     || { [[ -n "$proof" ]] && [[ ! -s "$proof" ]]; } \
     || ! grep -Eq '^[1-9][0-9]* checked, 0 failed, [0-9]+ outside the subset$' "$log" \
     || ! grep -Eq '^[0-9]+ changed bindings rejected, 0 accepted, [0-9]+ not changed$' "$log"; then
-    echo "FAIL selfhost: $name ordinary O0 prerequisite"
+    echo "FAIL selfhost: $name ordinary O$opt prerequisite"
     cat "$log"
     return 1
   fi
@@ -154,6 +155,7 @@ require_provider_mutations() {
 }
 
 # run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
+# A NAME=ROOT pair of identifiers also permits the local assumption ROOT.
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
@@ -211,18 +213,28 @@ run_check_module() {
     return 0
   fi
   # Preserve the named binding regressions at this row.
-  local guard_failure require_mutation=1
-  for name in "$@"; do
-    if [[ "$name" == --check-only ]]; then
+  local guard_failure require_mutation=1 guard allowed_root roots
+  for guard in "$@"; do
+    if [[ "$guard" == --check-only ]]; then
       require_mutation=0
       continue
+    fi
+    name=$guard
+    allowed_root=
+    if [[ "$guard" =~ ^([[:alpha:]_][[:alnum:]_]*)=([[:alpha:]_][[:alnum:]_]*)$ ]]; then
+      name=${BASH_REMATCH[1]}
+      allowed_root=${BASH_REMATCH[2]}
     fi
     if ! grep -Fq "OK   $name ::" <<<"$out"; then
       guard_failure="missing checked binding"
     elif [[ "$require_mutation" -eq 1 ]] && ! grep -Fxq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
       guard_failure="missing rejected mutation"
     elif [[ ${#proof_flags[@]} -gt 0 ]] && ! grep -Fxq "LOCAL ASSUMPTIONS $name: none" <<<"$out"; then
-      guard_failure="missing unconditional check"
+      roots=$(grep -F "LOCAL ASSUMPTIONS $name: " <<<"$out" || true)
+      if [[ -n "$allowed_root" && "$roots" =~ ^"LOCAL ASSUMPTIONS $name: $allowed_root@"[0-9]+$ ]]; then
+        continue
+      fi
+      guard_failure="missing unconditional check or permitted local assumption"
     else
       continue
     fi
@@ -421,11 +433,16 @@ run_pool() {
   spawn_job run_check_module 78 "Data.Sigma.Dependent" 1 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 79 "Data.Iso.Dependent" 1 53 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   spawn_job run_check_module 80 "Data.Relation.Dependent" 1 24 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
-  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 24 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
-  spawn_job run_check_module 82 "Data.Heap.Dependent" 1 24 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
-    rankLeftist rankHeap '$wmakeT'
+  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 36 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
+    --dep "$nat_proof" natIsSemiring1 natMulCommMonoid1 natPlusCommMonoid1 natPlusIsMonoid1 \
+    --check-only natMulCommMonoid=natMulIsCommMonoid natMulMonoid=natMulIsMonoid natMulSemigroup=natMulIsSemigroup \
+    natPlusCommMonoid=natPlusIsCommMonoid natPlusMonoid=natPlusIsMonoid natPlusSemigroup=natPlusIsSemigroup \
+    natSemiring=natIsSemiring
+  spawn_job run_check_module 82 "Data.Heap.Dependent" 1 25 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
+    --dep "$nat_proof" rankLeftist rankHeap '$wmakeT' sizeLeftist sizeHeap
   spawn_job run_check_module 83 "Data.List.Sorted.Dependent" 1 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
-  spawn_job run_check_module 84 "Data.List.Dependent.All" 1 20 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
+  spawn_job run_check_module 84 "Data.List.Dependent.All" 1 28 "$DEPENDENT_BASE/Data/List/Dependent/All.hs" \
+    --dep "$nat_proof" dropLookup
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   spawn_job run_check_module 86 "Data.Relation.Rewriting.Dependent" 1 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   spawn_job run_check_module 87 "Data.Relation.WellFounded.Dependent" 1 4 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
@@ -448,14 +465,16 @@ run_ctx_omit() {
   run_check_module_omit 68 "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs"
 }
 
-stage_provider vec "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_proof"
+stage_provider 0 vec "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_proof"
 require_provider_mutations vec appendVec mapVec packListVec reverseVec1
-stage_provider avl "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs" "$avl_proof"
+stage_provider 0 avl "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs" "$avl_proof"
 require_provider_mutations avl singletonAVLMap
 # Keep the original constructor mutation before Map's linked alias uses the checked AVL slot.
-stage_provider map-standalone "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" ""
+stage_provider 0 map-standalone "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" ""
 require_provider_mutations map-standalone singleton
-stage_provider map "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" "$map_proof" --dep "$avl_proof" -I "${avl_proof%/*}"
+stage_provider 0 map "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs" "$map_proof" --dep "$avl_proof" -I "${avl_proof%/*}"
+stage_provider 1 nat "$DEPENDENT_BASE/Data/Nat/Dependent.hs" "$nat_proof"
+require_provider_mutations nat plus mul
 
 rc_ctx_both=0
 rc_ctx_omit=0
