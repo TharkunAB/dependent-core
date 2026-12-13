@@ -44,7 +44,7 @@ fi
   -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1" \
-  "$build_dir/import-selfhost/.tmp-O0" "$build_dir/import-selfhost/.tmp-O1"
+  "$build_dir/import-selfhost/.tmp-O0" "$build_dir/import-selfhost/.tmp-O1" "$build_dir/import-selfhost/logs"
 
 WORK=$(mktemp -d)
 mkdir -p "$WORK/logs" "$WORK/stats" "$WORK/failed"
@@ -105,14 +105,16 @@ publish_job_cache() {
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
-  local tag jdir out rc checked failed outside rejected accepted name
+  local tag jdir full_log out rc checked failed outside rejected accepted name
   tag=$(printf '%03d' "$idx")
   jdir="$WORK/out-$tag"
+  full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache "$opt" "$jdir"
   rc=0
-  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
-    "$libdir" "$jdir" "$opt" "$file" both 2>&1) || rc=$?
+    "$libdir" "$jdir" "$opt" "$file" both >"$full_log" 2>&1 || rc=$?
+  out=$(<"$full_log")
   if [[ "$rc" -eq 0 ]]; then
     publish_job_cache "$opt" "$jdir"
   fi
@@ -165,14 +167,16 @@ run_check_module() {
 # run_check_module_omit IDX LABEL MIN_CHECKED FILE
 run_check_module_omit() {
   local idx=$1 label=$2 min_checked=$3 file=$4
-  local tag jdir out rc checked failed outside
+  local tag jdir full_log out rc checked failed outside
   tag=$(printf '%03d' "$idx")
   jdir="$WORK/out-$tag"
+  full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache 0 "$jdir"
   rc=0
-  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
-    "$libdir" "$jdir" 0 "$file" omit 2>&1) || rc=$?
+    "$libdir" "$jdir" 0 "$file" omit >"$full_log" 2>&1 || rc=$?
+  out=$(<"$full_log")
   if [[ "$rc" -eq 0 ]]; then
     publish_job_cache 0 "$jdir"
   fi
