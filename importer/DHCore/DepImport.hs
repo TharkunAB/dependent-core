@@ -48,7 +48,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -77,7 +77,7 @@ import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Make (mkCharExpr, mkConsExpr, mkNilExpr)
 import GHC.Core.Opt.Arity (pushCoArgs)
@@ -109,7 +109,7 @@ import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, i
 import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
-import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleStableString, moduleUnit)
+import GHC.Unit.Module (Module, moduleIsDefinite, moduleName, moduleNameString, moduleStableString, moduleUnit)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
 {- Note [The dependent Core subset of the importer]
@@ -252,6 +252,7 @@ data UpstreamBinding = UpstreamBinding
 data UpstreamEnv = UpstreamEnv
     { ueSig :: !Sig
     , ueDeclKeys :: !(IntMap.IntMap DeclKey)
+    , ueExplicitDeclKeys :: !(Set.Set DeclKey)
     , ueBindings :: ![UpstreamBinding]
     , ueInstalledTermSlots :: !(Map.Map Name GlobalKey)
     , ueInstalledEquationIds :: !(Map.Map GlobalKey Id)
@@ -259,7 +260,7 @@ data UpstreamEnv = UpstreamEnv
 
 -- | Empty upstream @.ohs@ environment.
 emptyUpstreamEnv :: UpstreamEnv
-emptyUpstreamEnv = UpstreamEnv [] IntMap.empty [] Map.empty Map.empty
+emptyUpstreamEnv = UpstreamEnv [] IntMap.empty Set.empty [] Map.empty Map.empty
 
 -- | Artifact namespace for equation proofs tied to an installed GHC Id.
 installedEquationPrefix :: String
@@ -291,6 +292,7 @@ data St = St
     { stModuleName :: !ModuleName
     , stIndex :: Map.Map DeclKey Int
     , stDeclKeys :: IntMap.IntMap DeclKey
+    , stExplicitDeclKeys :: !(Set.Set DeclKey)
     , stDecls :: Map.Map Int Decl
     , stNext :: Int
     , stCurrentOwner :: !String
@@ -3563,13 +3565,26 @@ rigid mismatch. Masked coercion arguments must still be reflexive.
 
 -- | Substitute the eligible closed arguments into a specialized declaration.
 maskOf :: TyCon -> [R.Type] -> [Maybe R.Type]
-maskOf tc args
+maskOf = kindMask True
+
+-- | Compute a mask, optionally recognizing a closed promoted head.
+kindMask :: Bool -> TyCon -> [R.Type] -> [Maybe R.Type]
+kindMask allowPromoted tc args
     | [a, p] <- args
     , Just _ <- retainedSigmaMask tc a p =
         [Just a, Just p]
     | [tag, carrier, _] <- args
     , fixedRecordColumns tc tag carrier =
         [Just tag, Just carrier, Nothing]
+    | allowPromoted
+    , carrier : headTy : rest <- args
+    , let vs = tyConTyVars tc
+    , length args == length vs
+    , Just _ <- closedPromotedMaskHead tc carrier headTy
+    , let fixed = [Just carrier, Just headTy]
+          tailMask = go (maskSubst fixed vs) (drop 2 vs) rest
+    , all isNothing tailMask =
+        fixed ++ tailMask
     | otherwise = go TySubst.emptySubst (tyConTyVars tc) args
   where
     go _ [] _ = []
@@ -3586,6 +3601,74 @@ maskOf tc args
     kindColumn v vs = case famTyConFlav_maybe tc of
         Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
+
+{- Note [Closed promoted constructor arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A declaration such as FieldsReady can use a closed promoted constructor
+as a higher-kinded argument. Fix the carrier in the first position and
+the constructor in the second. Substitute both into the declaration
+before translating its remaining parameter and constructor telescopes.
+An application of the fixed constructor in a field type then translates
+as an ordinary saturated promotion.
+
+Keep each checked specialization under a separate declaration key.
+The key includes the native identities, constructor ordinal, arrow
+metadata and declaration arity. Check the full live telescope before
+reusing a seeded declaration. Require nominal reflexivity for both
+fixed columns in a coercion.
+
+Specialize only when the explicit proof input contains declarations
+for the carrier and argument type. This limits declaration expansion.
+Installed terms and declarations discovered during import do not
+satisfy this condition. The live checks still apply to the emitted
+specialization.
+-}
+
+-- | Check the native columns before specializing the declaration.
+closedPromotedMaskHead :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, DataCon, TyCon, R.Type, R.Type)
+closedPromotedMaskHead tc carrier headTy = do
+    guard (isAlgTyCon tc && not (isClassTyCon tc || isNewTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc))
+    guard (take 2 (tyConRoles tc) == [R.Nominal, R.Nominal])
+    carrierV : headV : _ <- pure (tyConTyVars tc)
+    guard (isLiftedTypeKind (tyVarKind carrierV))
+    R.FunTy R.FTF_T_T _ _ arg result <- pure (coreFullView (tyVarKind headV))
+    guard (result `eqType` R.TyVarTy carrierV)
+    guard (all (isEmptyVarSet . tyCoVarsOfType) [carrier, headTy, arg])
+    domainTc <- Fam.monomorphicDatatype arg
+    carrierTc <- Fam.monomorphicDatatype carrier
+    guard (not (isClassTyCon carrierTc || isNewTyCon carrierTc || isCoinductiveTyCon carrierTc || isTypeDataTyCon carrierTc))
+    (promoted, []) <- splitTyConApp_maybe (coreFullView headTy)
+    dc <- isPromotedDataCon_maybe promoted
+    guard (dataConTyCon dc == carrierTc && isVanillaDataCon dc && not (retainedTele dc))
+    guard (null (dataConUnivTyVars dc))
+    guard (all hasDefiniteOwner [tyConName tc, dataConName dc, tyConName carrierTc, tyConName domainTc])
+    guard (elemIndex dc (tyConDataCons carrierTc) == Just (dataConTag dc - 1))
+    guard (dataConRepArity dc == 1)
+    [field] <- pure (dataConOrigArgTys dc)
+    guard (R.scaledThing field `eqType` arg)
+    let expected = TySubst.substTy (TySubst.zipTvSubst [carrierV] [carrier]) (tyVarKind headV)
+    guard (isEmptyVarSet (tyCoVarsOfType expected) && typeKind headTy `eqType` expected)
+    R.FunTy R.FTF_T_T m grade _ _ <- pure (coreFullView expected)
+    pure (carrierTc, dc, domainTc, m, grade)
+  where
+    hasDefiniteOwner = maybe False moduleIsDefinite . nameModule_maybe
+
+-- | Recover a specialization from its full mask.
+closedPromotedMask :: TyCon -> [Maybe R.Type] -> Maybe (TyCon, DataCon, TyCon, R.Type, R.Type)
+closedPromotedMask tc mask@(Just carrier : Just headTy : rest)
+    | length mask == length (tyConTyVars tc)
+    , all isNothing rest =
+        closedPromotedMaskHead tc carrier headTy
+closedPromotedMask _ _ = Nothing
+
+-- | Check that both fixed classifiers occur in the explicit proof signature.
+explicitPromotedClassifiers :: St -> TyCon -> TyCon -> Bool
+explicitPromotedClassifiers st carrier domain = present carrier && present domain
+  where
+    present tc =
+        let name = tyConName tc
+            key = DKTyCon (nameModOf (stModuleName st) name) (getOccString name) []
+         in Set.member key (stExplicitDeclKeys st)
 
 -- | Recognize the supported closed and dependent witness telescopes.
 retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, [R.Type])
@@ -3743,7 +3826,7 @@ maskOfCos tc cos = do
         _ -> pure ()
     let masked = [c | (Just _, c) <- zip maskL cos]
         reflexive
-            | isFixedRecordMask tc maskL = isStrictReflNomCo
+            | isFixedRecordMask tc maskL || isJust (closedPromotedMask tc maskL) = isStrictReflNomCo
             | otherwise = isReflCo
     unless (all reflexive masked) $
         failM ("non-reflexive Type argument in coercion for " ++ pp tc)
@@ -4275,7 +4358,14 @@ computeDeclSlots rootTc rootMask = do
             Just idx -> [DSWUpTy (idx + 1) ty]
             Nothing -> []
         slotWork (DeclSlotType v _) = [DSWType (tyVarKind v)]
+        discoveryMask tc args =
+            let mask = maskOf tc args
+             in case closedPromotedMask tc mask of
+                    Just (carrier, _, domain, _, _)
+                        | not (explicitPromotedClassifiers st carrier domain) -> kindMask False tc args
+                    _ -> mask
         keyOfTcMask tc mask
+            | isJust (closedPromotedMask tc mask) = either (const Nothing) Just <$> tryM (kindMaskedDeclKey tc mask)
             | all isNothing mask =
                 pure (Just (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) (replicate (length mask) Nothing)))
             | otherwise = do
@@ -4307,10 +4397,10 @@ computeDeclSlots rootTc rootMask = do
             go _ _ _ found [] = pure found
             go visTcs visInl visUp found (work : rest) = case work of
                 DSWDecl tc mask
-                    | tyConName tc `Set.member` visTcs -> go visTcs visInl visUp found rest
+                    | visitKey tc mask `Set.member` visTcs -> go visTcs visInl visUp found rest
                     | otherwise ->
                         let ts = declTypesFor families tc mask
-                         in go (Set.insert (tyConName tc) visTcs) visInl visUp found (map DSWType ts ++ rest)
+                         in go (Set.insert (visitKey tc mask) visTcs) visInl visUp found (map DSWType ts ++ rest)
                 DSWUpExpr baseOff body ->
                     go visTcs visInl visUp found (DSWUpTy baseOff (TTm body) : rest)
                 DSWUpTy baseOff ty ->
@@ -4394,16 +4484,18 @@ computeDeclSlots rootTc rootMask = do
                     Nothing -> case isPromotedDataCon_maybe tc of
                         Just dc ->
                             let dtc = dataConTyCon dc
-                                mask' = maskOf dtc (take (length (tyConTyVars dtc)) args)
+                                mask' = discoveryMask dtc (take (length (tyConTyVars dtc)) args)
                              in visitDecl visTcs visInl visUp found dtc mask' more rest
                         Nothing
                             | isBoxedEqTyCon tc || tc == matchabilityTyCon || isJust (primitiveType tc) ->
                                 stepTcApps visTcs visInl visUp found more rest
                             | isAlgTyCon tc || isTypeFamilyTyCon tc ->
-                                visitDecl visTcs visInl visUp found tc (maskOf tc args) more rest
+                                visitDecl visTcs visInl visUp found tc (discoveryMask tc args) more rest
                             | otherwise -> stepTcApps visTcs visInl visUp found more rest
+            visitKey tc mask =
+                (tyConName tc, (\(_, dc, _, _, _) -> dataConName dc) <$> closedPromotedMask tc mask)
             visitDecl visTcs visInl visUp found tc' mask' more rest
-                | tyConName tc' `Set.member` visTcs = stepTcApps visTcs visInl visUp found more rest
+                | visitKey tc' mask' `Set.member` visTcs = stepTcApps visTcs visInl visUp found more rest
                 | otherwise = do
                     mKey <- keyOfTcMask tc' mask'
                     case mKey >>= (`Map.lookup` stIndex st) of
@@ -4565,6 +4657,31 @@ tyConInfoMasked tc mask = do
 
 -- | The key for an ordinary declaration with its native kind mask.
 kindMaskedDeclKey :: TyCon -> [Maybe R.Type] -> M DeclKey
+kindMaskedDeclKey tc mask
+    | Just (carrier, dc, domain, m, grade) <- closedPromotedMask tc mask
+    , _ : Just headTy : _ <- mask = do
+        st <- M (\s -> Right (s, s))
+        unless (explicitPromotedClassifiers st carrier domain) $
+            failM ("unsaturated promoted constructor: " ++ pp headTy)
+        identities <- concat <$> mapM nativeParts [tyConName tc, tyConName carrier, dataConName dc, tyConName domain]
+        match <-
+            trMatchFlag [] m >>= \case
+                t | t == matchableTy -> pure "matchable"
+                t | t == unmatchableTy -> pure "unmatchable"
+                _ -> failM "specialized promoted constructor requires a closed arrow matchability"
+        mult <-
+            trMultTy [] grade >>= \case
+                TMultOne -> pure "one"
+                TMultMany -> pure "many"
+                _ -> failM "specialized promoted constructor requires a closed arrow multiplicity"
+        curMod <- M (\s -> Right (stModuleName s, s))
+        let parts = identities ++ [show (dataConTag dc - 1), show (length mask), match, mult]
+            frame p = show (length p) ++ ":" ++ p
+        pure (DKSynth (nameModOf curMod (tyConName tc)) ("closed-promoted-head:" ++ concatMap frame parts))
+  where
+    nativeParts name = do
+        owner <- maybe (failM "specialized promoted constructor needs a native declaration name") pure (nameModule_maybe name)
+        pure [moduleStableString owner, getOccString name]
 kindMaskedDeclKey tc mask = do
     mkey <-
         mapM
@@ -5670,11 +5787,16 @@ A failed comparison discards changes to the importer state.
 -- | Check a seeded declaration against the live specialized telescope.
 checkCachedDeclaration :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
 checkCachedDeclaration tc mask slots cached
-    | isFixedRecordMask tc mask = do
+    | isClosedPromoted || isFixedRecordMask tc mask = do
         live <- trDeclMasked tc mask slots
         unless (live == cached) $
-            failM ("upstream .ohs fixed record telescope disagrees with live GHC: " ++ pp tc)
+            failM ("upstream .ohs " ++ telescope ++ " disagrees with live GHC: " ++ pp tc)
     | otherwise = checkCachedFamily tc mask slots cached
+  where
+    isClosedPromoted = isJust (closedPromotedMask tc mask)
+    telescope
+        | isClosedPromoted = "specialized promoted constructor telescope"
+        | otherwise = "fixed record telescope"
 
 -- | Compare a seeded family to its live declaration. See Note [Seeded family tables].
 checkCachedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
@@ -12071,6 +12193,7 @@ importBindsForCheckWithUpstreamNamed mMod platform families ext up binds
                 initial0
                     { stIndex = upIndex
                     , stDeclKeys = upKeys
+                    , stExplicitDeclKeys = ueExplicitDeclKeys up
                     , stDecls = Map.fromList (zip [0 ..] upSig)
                     , stNext = upLen
                     , stProxyDecl = Map.lookup DKProxy upIndex
@@ -12264,6 +12387,7 @@ prepareImport mMod bounds families ext binds =
         modName
         Map.empty
         IntMap.empty
+        Set.empty
         Map.empty
         0
         ""

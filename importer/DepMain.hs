@@ -73,6 +73,7 @@ import DHCoreHost.InstalledTerms (InstalledTermProof (..))
 import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
 import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
+import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
@@ -286,10 +287,11 @@ main = do
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
         termSlots = Map.unions (map itpSlots installed)
         equationIds = Map.unions (map itpEquationIds installed)
+        explicitDeclKeys = maybe Set.empty (Set.fromList . IntMap.elems . luDeclKeys) explicitUp
         keepOhs = isJust (moEmitOhs opts)
         imported
             | Just lu <- linkedUp =
-                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueInstalledTermSlots = termSlots, ueInstalledEquationIds = equationIds}) binds
+                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) ((toUpstreamEnv lu){ueExplicitDeclKeys = explicitDeclKeys, ueInstalledTermSlots = termSlots, ueInstalledEquationIds = equationIds}) binds
             | moEval opts =
                 importBindsForFamiliesNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
             | otherwise =

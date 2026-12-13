@@ -29,6 +29,7 @@ import DHCoreHost.InstalledTerms (InstalledTermProof, installedTermProofs, write
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
 import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), globalKeyModule)
 import Data.Data (Data, gmapT)
+import qualified Data.IntMap.Strict as IntMap
 import Data.List (find)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -335,6 +336,7 @@ toUpstreamEnv lu =
     UpstreamEnv
         { ueSig = luSig lu
         , ueDeclKeys = luDeclKeys lu
+        , ueExplicitDeclKeys = Set.fromList (IntMap.elems (luDeclKeys lu))
         , ueInstalledTermSlots = Map.empty
         , ueInstalledEquationIds = Map.empty
         , ueBindings =
