@@ -91,7 +91,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
@@ -99,8 +99,8 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
 import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
-import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv)
-import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idDetails, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv, isOneShotInfo)
+import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idDetails, idJoinArity, idName, idOccInfo, idOneShotInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Id.Info (IdDetails (VanillaId))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
@@ -9764,15 +9764,24 @@ trNonRecLet env join fun@(Core.Lam token rhs) body rest
             then ELet TMultMany <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env)
             else do
                 jumps <- maybe (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument") pure (stripUnitJumps join (exprType rhs) body)
-                case specialiseUnitJoin join rhs body of
-                    Just chosen -> trExpr env chosen
-                    Nothing -> do
-                        shared <- tryM (ELet TMultMany <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env))
-                        case shared of
-                            Right e -> pure e
-                            Left _ -> do
-                                let scope = mkInScopeSet (exprsFreeVars [rhs, jumps])
-                                trExpr env (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(setIdType (zapJoinId join) (exprType rhs), rhs)]) jumps)
+                let runOrdinary = case specialiseUnitJoin join rhs body of
+                        Just chosen -> trExpr env chosen
+                        Nothing -> do
+                            shared <- tryM (ELet TMultMany <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env))
+                            case shared of
+                                Right e -> pure e
+                                Left _ -> do
+                                    let scope = mkInScopeSet (exprsFreeVars [rhs, jumps])
+                                    trExpr env (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(setIdType (zapJoinId join) (exprType rhs), rhs)]) jumps)
+                case body of
+                    Core.Case x b result alts
+                        | isOneShotInfo (idOneShotInfo token)
+                        , isDeadOcc (idOccInfo token)
+                        , isWiredCaseFailure result rhs
+                        , Just plan <- indexedFailureJoin join x b result alts -> do
+                            checked <- tryM (trCaseWithApartness plan env x b result alts)
+                            either (const runOrdinary) pure checked
+                    _ -> runOrdinary
 trNonRecLet env b rhs source rest = do
     let binder
             | not (isJoinId b), Just _ <- caseLambda rhs = BCaseDef b rhs
@@ -11175,21 +11184,133 @@ It does not use a lifted equality field or a call equation.
 
 -- | Recognize the direct default used by a programmatic empty case.
 ordinaryFailureCase :: Core.CoreExpr -> Maybe (Core.CoreExpr, Id, R.Type)
-ordinaryFailureCase
-    (Core.Case scrut@(Core.Var v) b result [Core.Alt Core.DEFAULT [] (Core.Case failure marker result' [])])
-        | all (\w -> Var.isNonCoVarId w && not (isJoinId w)) [v, b, marker]
-        , idType v `eqType` idType b
-        , isLiftedTypeKind (typeKind (idType v))
-        , result `eqType` result'
-        , idType marker `eqType` unitTy
-        , (Core.Var err, [Core.Type rep, Core.Type ty, Core.Lit (LitString _)]) <- Core.collectArgs failure
-        , err == pAT_ERROR_ID
-        , idType err `eqType` idType pAT_ERROR_ID
-        , rep `eqType` liftedRepTy
-        , ty `eqType` unitTy
-        , exprType failure `eqType` unitTy =
-            Just (scrut, b, result)
+ordinaryFailureCase (Core.Case scrut@(Core.Var v) b result [Core.Alt Core.DEFAULT [] rhs])
+    | all ordinaryCaseValue [v, b]
+    , idType v `eqType` idType b
+    , isLiftedTypeKind (typeKind (idType v))
+    , isWiredCaseFailure result rhs =
+        Just (scrut, b, result)
 ordinaryFailureCase _ = Nothing
+
+-- | An ordinary value binder or occurrence in a case.
+ordinaryCaseValue :: Id -> Bool
+ordinaryCaseValue v = Var.isNonCoVarId v && not (isJoinId v)
+
+-- | A wired match failure with the native unit argument and result kind.
+isWiredCaseFailure :: R.Type -> Core.CoreExpr -> Bool
+isWiredCaseFailure result (Core.Case failure marker result' [])
+    | ordinaryCaseValue marker
+    , result `eqType` result'
+    , idType marker `eqType` unitTy
+    , (Core.Var err, [Core.Type rep, Core.Type ty, Core.Lit (LitString _)]) <- Core.collectArgs failure =
+        err == pAT_ERROR_ID
+            && idType err `eqType` idType pAT_ERROR_ID
+            && rep `eqType` liftedRepTy
+            && ty `eqType` unitTy
+            && exprType failure `eqType` unitTy
+isWiredCaseFailure _ _ = False
+
+{- Note [Failure joins over a shared index]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A one-shot unit join can share the pattern failure for two strict
+constructor cases. Require a complete outer case and the same second
+scrutinee in every arm. Its explicit constructor must match the outer
+constructor. Only its default can jump to the exact failure join.
+
+Require one shared nominal index column. The live EqSpec at that
+column must name a different promoted constructor for every arm.
+Verify the actual coercion binders of both selected arms against
+their instantiated EqSpecs. The importer keeps both cases and uses
+the selected outer coercion with the slot of each omitted inner arm.
+Both constructor tables must be live. This rule does not translate
+the failure as a value or relax the demand on either scrutinee.
+-}
+
+-- | The evidence permitted for omitted ordinary constructor alternatives.
+data CaseApartness
+    = InferApartness
+    | FailureDefault [Var]
+    | FailureJoin [(DataCon, Int)] [(DataCon, (Var, Core.CoreExpr, Id, Core.CoreAlt))]
+    | FailureJoinInner Var [(DataCon, Int)]
+
+-- | Recognize the exact two-case matrix and its shared nominal index.
+indexedFailureJoin :: Id -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> Maybe CaseApartness
+indexedFailureJoin join (Core.Var x) binder result alts = do
+    (tc, args) <- splitTyConApp_maybe (idType x)
+    guard (all ordinaryCaseValue [x, binder] && idType x `eqType` idType binder)
+    guard (isLiftedTypeKind (typeKind result))
+    let native = tyConDataCons tc
+    guard ([dc | Core.Alt (Core.DataAlt dc) _ _ <- alts] == native && length alts == length native)
+    case catMaybes [atColumn native col v | (col, R.TyVarTy v) <- zip [0 ..] args] of
+        [plan] -> pure plan
+        _ -> Nothing
+  where
+    atColumn native col v = do
+        specs <- mapM (nominalSlot col v) native
+        let heads = [headCon | (_, _, headCon) <- specs]
+        guard (length heads > 1 && length (nub heads) == length heads)
+        verified@((y, _) : _) <- zipWithM (armEvidence v) alts specs
+        guard (all (\(y', _) -> y == y' && idType y `eqType` idType y') verified)
+        pure (FailureJoin (zip native [pos | (pos, _, _) <- specs]) (map snd verified))
+
+    armEvidence
+        v
+        ( Core.Alt
+                (Core.DataAlt dc)
+                bs
+                rhs@( Core.Case
+                            scrut@(Core.Var y)
+                            inner
+                            innerResult
+                            [ Core.Alt Core.DEFAULT [] jump@(Core.App (Core.Var f) arg)
+                                , selected@(Core.Alt (Core.DataAlt dc') bs' success)
+                                ]
+                        )
+            )
+        (pos, eq, _) = do
+            let bound = binder : inner : bs ++ bs'
+            guard (length bound == length (nub bound) && all (`notElem` bound) [join, x, y, v])
+            guard (all ordinaryCaseValue [y, inner] && x /= y && idType y `eqType` idType inner)
+            guard (innerResult `eqType` result && exprType jump `eqType` result && exprType success `eqType` result)
+            guard (f == join && idType f `eqType` idType join && isUnitToken arg && dc == dc')
+            guard (not (join `elemVarSet` exprFreeVars (Core.mkLams bs' success)))
+            guard (not (binder `elemVarSet` exprFreeVars (Core.mkLams bs rhs)))
+            co <- exactCaseCo x v dc pos eq bs
+            _ <- exactCaseCo y v dc pos eq bs'
+            pure (y, (dc, (co, scrut, inner, selected)))
+    armEvidence _ _ _ = Nothing
+indexedFailureJoin _ _ _ _ _ = Nothing
+
+-- | Locate a native EqSpec slot at the given universal index column.
+nominalSlot :: Int -> Var -> DataCon -> Maybe (Int, EqSpec, DataCon)
+nominalSlot col idx dc = do
+    let (univ, _, specs, _, _, _) = dataConFullSig dc
+        exs = dataConExTyCoVars dc
+    Nothing <- pure (dataConGadtProof_maybe dc)
+    guard (not (retainedTele dc) && all isTyVar exs)
+    u <- listToMaybe (drop col univ)
+    [(slot, eq)] <- pure [(i, s) | (i, s) <- zip [0 ..] specs, eqSpecTyVar s == u]
+    (tc, args) <- splitTyConApp_maybe (eqSpecType eq)
+    headCon <- isPromotedDataCon_maybe tc
+    (carrier, []) <- splitTyConApp_maybe (tyVarKind idx)
+    guard (dataConTyCon headCon == carrier && length args == tyConArity tc)
+    guard (isAlgTyCon carrier && not (isNewTyCon carrier || isClassTyCon carrier || isCoinductiveTyCon carrier))
+    pure (length exs + slot, eq, headCon)
+
+-- | Check the actual lexical coercion against its instantiated live EqSpec.
+exactCaseCo :: Id -> Var -> DataCon -> Int -> EqSpec -> [Var] -> Maybe Var
+exactCaseCo scrut idx dc pos spec bs = do
+    (tc, params) <- splitTyConApp_maybe (idType scrut)
+    let univ = dataConUnivTyVars dc
+        exs = dataConExTyCoVars dc
+        actualExs = take (length exs) bs
+    guard (tc == dataConTyCon dc && length univ == length params && length actualExs == length exs && all isTyVar actualExs)
+    v <- listToMaybe (drop pos bs)
+    guard (isCoVar v)
+    (lhs, rhs) <- eqSides (varType v)
+    let inst = TySubst.substTyWith (univ ++ exs) (params ++ map R.TyVarTy actualExs)
+    guard (lhs `eqType` R.TyVarTy idx && lhs `eqType` inst (R.TyVarTy (eqSpecTyVar spec)) && rhs `eqType` inst (eqSpecType spec))
+    pure v
 
 -- | Require a fresh ordinary declaration and all of its native constructors.
 liveCaseConstructors :: TyCon -> Int -> M [DataCon]
@@ -11212,11 +11333,11 @@ liveCaseConstructors tc d = do
 
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
-trCase = trCaseWithApartness Nothing
+trCase = trCaseWithApartness InferApartness
 
 -- | Select the allowed enclosing coercions for a checked failure default.
-trCaseWithApartness :: Maybe [Var] -> [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
-trCaseWithApartness Nothing env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
+trCaseWithApartness :: CaseApartness -> [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trCaseWithApartness InferApartness env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
     | isCoVar b
     , Just (tc, _) <- splitTyConApp_maybe (idType innerWild)
     , not (isNewTyCon tc)
@@ -11226,7 +11347,7 @@ trCaseWithApartness Nothing env (Core.Case dict innerWild _ [Core.Alt (Core.Data
             subst = CoreSubst.extendCvSubst (CoreSubst.extendSubstInScopeList (CoreSubst.mkEmptySubst scope) (b : bs)) b rhsCo
             rhs' = CoreSubst.substExpr subst rhs
          in trCase env dict innerWild resTy [Core.Alt (Core.DataAlt dc) bs rhs']
-trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collectArgs scrut of
+trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collectArgs scrut of
     (Core.Var sel, args)
         | Just cls <- isClassOpId_maybe sel
         , isCoVar b
@@ -11282,10 +11403,18 @@ trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collect
         when (any (not . null . unpackedLiftedFields mask) (tyConDataCons tc)) $
             checkUnpackedWorkerAlts tc mask tyArgs alts
         (d, declSlots) <- tyConInfoMasked tc mask
-        forM_ apartVars $ \_ -> do
-            unless (null originalAlts) $ failM "certified default must omit every alternative"
-            _ <- liveCaseConstructors tc d
-            pure ()
+        let checkLiveJoin slots = do
+                native <- liveCaseConstructors tc d
+                unless (map fst slots == native) $
+                    failM "failure join requires a complete live constructor table"
+        case apartness of
+            InferApartness -> pure ()
+            FailureDefault _ -> do
+                unless (null originalAlts) $ failM "certified default must omit every alternative"
+                _ <- liveCaseConstructors tc d
+                pure ()
+            FailureJoin slots _ -> checkLiveJoin slots
+            FailureJoinInner _ slots -> checkLiveJoin slots
         q <- trMultTy env (Var.idMult b)
         scrut' <- trExpr env scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
@@ -11304,7 +11433,10 @@ trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collect
                         else pure Nothing
                 let boxResult = maybe id boxIntResult resultBox
                     trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
-                    trDataArm bs scope rhs
+                    trDataArm dc bs scope rhs
+                        | FailureJoin slots arms <- apartness
+                        , Just (co, inner, innerBinder, selected) <- lookup dc arms =
+                            trCaseWithApartness (FailureJoinInner co slots) scope inner innerBinder resTy [selected]
                         | Just (inner, innerBinder, innerResult) <- ordinaryFailureCase rhs
                         , innerResult `eqType` resTy
                         , isLiftedTypeKind (typeKind resTy)
@@ -11314,7 +11446,7 @@ trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collect
                                 native <- liveCaseConstructors tc d
                                 unless ([dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts] == native && length originalAlts == length native) $
                                     failM "failure default requires a complete enclosing constructor table"
-                                trCaseWithApartness (Just nominal) scope inner innerBinder innerResult []
+                                trCaseWithApartness (FailureDefault nominal) scope inner innerBinder innerResult []
                             either (const (trArm scope rhs)) pure checked
                         | otherwise = trArm scope rhs
                     resultType scope = maybe (trTy scope resTy) (pure . TCon) resultBox
@@ -11372,12 +11504,12 @@ trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collect
                                                 conExpr = Core.mkConApp dc (map Core.Type tyArgs ++ map Core.varToCoreExpr bs)
                                              in Core.Let (Core.NonRec bLocal conExpr) rhs
                                         | otherwise = rhs
-                                 in altLams env dc qEff argEnv slots bs (trDataArm bs) rhs' liftedRes
+                                 in altLams env dc qEff argEnv slots bs (trDataArm dc bs) rhs' liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis qEff slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt env dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt apartVars env dc slots ty
+                                        _ -> absurdAlt apartness env dc slots ty
                         pure (unbox (ECase qEff scrut' r alts'))
                     else do
                         bTy <- trTy env (idType b)
@@ -11388,12 +11520,12 @@ trCaseWithApartness apartVars env scrut b resTy originalAlts = case Core.collect
                         ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs (trDataArm bs) rhs liftedRes
+                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs (trDataArm dc bs) rhs liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis q1 slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt inner dc slots ty (`trArm` rhs)
-                                        _ -> absurdAlt apartVars inner dc slots ty
+                                        _ -> absurdAlt apartness inner dc slots ty
                         pure (ELet q bTy scrut' (unbox (ECase q1 (EVar 0) r alts')))
         case decl of
             Just (MkNewDecl _ _) -> case alts of
@@ -11520,16 +11652,40 @@ promoted constructors with different indices, then 'EAbsurd' at that
 coercion. A non-dependent 'SField' slot shifts @b@ under 'ELam', because
 'TArr' does not bind a variable in 'Ty'.
 -}
-absurdAlt :: Maybe [Var] -> [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
-absurdAlt apartVars env0 dc slots ty = do
-    eqs0 <- envEqsFrom apartVars env0
+absurdAlt :: CaseApartness -> [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
+absurdAlt (FailureJoinInner v positions) env dc slots ty = do
+    pos <- maybe refuse pure (lookup dc positions)
+    eqs <- envEqsFrom (Just [v]) env
+    case eqs of
+        [(lhs, rhs, co)] -> go pos lhs rhs co slots ty
+        _ -> refuse
+  where
+    refuse :: M a
+    refuse = failM ("no exact shared-index contradiction for the omitted constructor: " ++ pp dc)
+    go 0 lhs rhs co (SEq _ : _) (TCoArr t1 t2 b)
+        | lhs == t1
+        , TPro d i _ _ <- rhs
+        , TPro d' j _ _ <- t2
+        , d == d' && i /= j =
+            pure (ECoLam t1 t2 (EAbsurd b (CoTrans (CoSym (shiftCo Zero co)) (CoVar Zero))))
+    go n lhs rhs co (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) k b)
+        | n > 0 = ETLam ModeP k <$> go (n - 1) (shiftTy Zero lhs) (shiftTy Zero rhs) (shiftCo Zero co) ss b
+    go n lhs rhs co (SEq _ : ss) (TCoArr t1 t2 b)
+        | n > 0 = ECoLam t1 t2 <$> go (n - 1) (shiftTy Zero lhs) (shiftTy Zero rhs) (shiftCo Zero co) ss b
+    go _ _ _ _ _ _ = refuse
+absurdAlt FailureJoin{} _ dc _ _ = failM ("failure join omitted an outer constructor: " ++ pp dc)
+absurdAlt apartness env0 dc slots ty = do
+    eqs0 <- envEqsFrom allowed env0
     sig <- currentSig
     go sig env0 eqs0 slots ty
   where
+    allowed = case apartness of
+        FailureDefault vs -> Just vs
+        _ -> Nothing
     findApart sig scope eqs =
-        findApartCo eqs <|> case apartVars of
-            Nothing -> findApartCallCo sig scope eqs
-            Just _ -> Nothing
+        findApartCo eqs <|> case apartness of
+            InferApartness -> findApartCallCo sig scope eqs
+            _ -> Nothing
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
     go sig curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
