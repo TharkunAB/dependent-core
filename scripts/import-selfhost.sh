@@ -340,8 +340,8 @@ run_pool() {
   spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs" \
     '$fEqNatSet_$c==1'
   spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs" '$fEqTree_$c=='
-  spawn_job run_check_module 40 "Data.Trie.Dependent" 0 33 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" \
-    '$fEqBal_$c==' '$fEqBal_$c/='
+  spawn_job run_check_module 40 "Data.Trie.Dependent" 0 49 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" \
+    '$fEqBal_$c==' '$fEqBal_$c/=' balLeft balRight
   spawn_job run_check_module 41 "Data.Tree.BST.Dependent" 0 30 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
   spawn_job run_check_module 42 "Data.Tree.AVL.Dependent" 0 21 "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs"
   # dependent-libraries@606589f (ef42e6e) indexed RNode/BNode directly (22 -> 15; 0 failed).
