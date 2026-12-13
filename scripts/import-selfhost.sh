@@ -47,6 +47,12 @@ libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1" \
   "$build_dir/import-selfhost/.tmp-O0" "$build_dir/import-selfhost/.tmp-O1" "$build_dir/import-selfhost/logs"
 
+# Capture the cache state before any worker publishes its outputs.
+typing_cached=0
+if [[ -f "$build_dir/import-selfhost/O0/DHCore/Dep/Typing.hi" ]]; then
+  typing_cached=1
+fi
+
 WORK=$(mktemp -d)
 mkdir -p "$WORK/logs" "$WORK/stats" "$WORK/failed"
 trap 'rm -rf -- "$WORK"' EXIT
@@ -209,6 +215,10 @@ run_check_module_omit() {
 
 echo "=== real-world self-hosting milestones (second kernel, jobs=$SELFHOST_JOBS) ==="
 
+run_typing() {
+  run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
+}
+
 # Run the 88 lighter modules (79 library runs + 9 non-Context kernel runs)
 # across MAX_WORKERS parallel slots while the two heavy DHCore.Dep.Context
 # runs execute from T=0 in their own dedicated lanes.
@@ -234,6 +244,11 @@ run_pool() {
     ) &
     pids+=("$!")
   }
+
+  # Start Typing early when its interface is cached.
+  if [[ "$typing_cached" -eq 1 ]]; then
+    spawn_job run_typing
+  fi
 
   # Base, math, containers, transformers, and mtl modules at -O0 (upstream-first).
   spawn_job run_check_module 0 "Data.Ord.Dependent" 0 1 "$DEPENDENT_BASE/Data/Ord/Dependent.hs"
@@ -315,7 +330,9 @@ run_pool() {
   spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/='
   spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
-  spawn_job run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
+  if [[ "$typing_cached" -eq 0 ]]; then
+    spawn_job run_typing
+  fi
   spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs"
   spawn_job run_check_module 70 "DHCore.Dep.Step" 0 1 "$ROOT/src/DHCore/Dep/Step.hs"
 
