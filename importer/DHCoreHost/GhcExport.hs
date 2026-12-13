@@ -53,7 +53,7 @@ import GHC.Driver.DynFlags (
     gopt_unset,
     xopt,
  )
-import GHC.Driver.Env (hscEPS, hscSetActiveUnitId, hscSetFlags, hsc_HPT, hsc_hooks)
+import GHC.Driver.Env (hscEPS, hscSetActiveUnitId, hscSetFlags, hsc_HPT, hsc_dflags, hsc_hooks)
 import GHC.Driver.Main (initModDetails)
 import GHC.Driver.Pipeline (MonadUse (use), TPhase (T_Hsc, T_HscPostTc), runPipeline)
 import GHC.Driver.Session (updOptLevel)
@@ -162,7 +162,7 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
                 , ccBinds = cm_binds cm
                 , ccExtEnv = ExtEnv idMap srcMap
                 , ccFamilies = families
-                , ccPlatform = targetPlatform dflags'
+                , ccPlatform = targetPlatform (hsc_dflags hscEnv)
                 , ccExportedIds = Map.fromListWith Set.union [(m, Set.singleton n) | (m, n) <- exported]
                 }
   where

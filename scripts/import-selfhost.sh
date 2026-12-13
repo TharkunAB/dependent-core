@@ -301,9 +301,11 @@ run_pool() {
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs"
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
-  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs"
+  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
+    '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/='
   spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
-  spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
+  spawn_job run_check_module 64 "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs" \
+    '$fEqVisibilityClass_$c==' '$fEqVisibilityClass_$c/='
   spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
   spawn_job run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
   spawn_job run_check_module 69 "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs"

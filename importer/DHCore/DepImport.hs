@@ -64,9 +64,9 @@ import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
-import GHC.Builtin.PrimOps (PrimOp (IntAddOp))
+import GHC.Builtin.PrimOps (PrimOp (DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
@@ -81,13 +81,14 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
-import GHC.Platform (Platform, PlatformWordSize (..), platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
+import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
+import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
 import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv)
 import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
@@ -450,12 +451,13 @@ data SharedEqRecipe
         , eqMemClosed :: Expr
         }
 
--- | Ranges of machine literals on the target.
+-- | Target bounds for primitives used during import.
 data LiteralBounds = LiteralBounds
     { minSigned :: Integer
     , maxSigned :: Integer
     , maxUnsigned :: Integer
     , nativeIntWidth :: Maybe IntWidth
+    , maxSmallTag :: Maybe Int
     }
 
 -- | Extract a module name from a GHC 'Name', falling back to the current module.
@@ -8543,6 +8545,8 @@ trExpr env expr = case expr of
         ELet TMultMany a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
+        | Just (tc, same, left, right) <- closedEnumTagComparison expr ->
+            trClosedEnumTagComparison env tc same left right
         | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
         | idType b `eqType` unboxedUnitTy
         , [Core.Alt tag [] arm] <- alts
@@ -8935,6 +8939,80 @@ checkBreakpointId env v = do
     bndVar _ (BDefGroup w _ _ _ _ _) = Just w
     bndVar target (BGroup _ members) = fst <$> find ((== target) . fst) members
     bndVar _ _ = Nothing
+
+{- Note [Closed enum tag comparisons]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Derived Eq evaluates two dataToTagSmall# scrutinees from left to right.
+The comparison uses the resulting Int# binders, and tagToEnum# converts
+its result to Bool. Translate the whole spine to two constructor cases.
+Each case forces its original operand. No other use of a tag binder or
+continuation is part of this rule.
+
+Check the full native constructor table against the kernel declaration.
+Require nullary constructors with tags that fit this target's pointer tag
+bits. Each row emits the Bool constructor for its actual pair of tags.
+The kernel checks both case tables. No primitive operations or signature
+axioms are needed.
+-}
+
+-- | Recognize the exact simplified Core for the Bool comparison of two tags.
+closedEnumTagComparison :: Core.CoreExpr -> Maybe (TyCon, Bool, Core.CoreExpr, Core.CoreExpr)
+closedEnumTagComparison expr = do
+    (leftCase, leftTag, inner) <- tagCase expr
+    (rightCase, rightTag, result) <- tagCase inner
+    guard (leftTag /= rightTag)
+    (tc, left) <- operand leftCase
+    (tc', right) <- operand rightCase
+    guard (tc == tc')
+    (Core.Var toEnum, [Core.Type t, cmp]) <- pure (Core.collectArgs result)
+    guard (wired TagToEnumOp toEnum && t `eqType` boolTy)
+    (Core.Var op, [Core.Var lhs, Core.Var rhs]) <- pure (Core.collectArgs cmp)
+    guard (lhs == leftTag && rhs == rightTag && all validTagBinder [lhs, rhs])
+    let same = wired IntEqOp op
+    guard (same || wired IntNeOp op)
+    guard (not (leftTag `elemVarSet` exprFreeVars right))
+    pure (tc, same, left, right)
+  where
+    tagCase (Core.Case scrut binder ty [Core.Alt Core.DEFAULT [] rhs])
+        | ty `eqType` boolTy && validTagBinder binder = Just (scrut, binder, rhs)
+    tagCase _ = Nothing
+
+    validTagBinder v = Var.isNonCoVarId v && not (isJoinId v) && idType v `eqType` intPrimTy
+
+    operand e = do
+        (Core.Var tag, [Core.Type levity, Core.Type t, value]) <- pure (Core.collectArgs e)
+        guard (wired DataToTagSmallOp tag && levity `eqType` liftedDataConTy)
+        (tc, []) <- splitTyConApp_maybe t
+        guard (isEnumerationTyCon tc && not (isTypeDataTyCon tc) && isLiftedTypeKind (typeKind t))
+        guard (not (Core.isTyCoArg value) && exprType value `eqType` t)
+        pure (tc, value)
+
+    wired op v = v == primOpId op && idType v `eqType` idType (primOpId op)
+
+-- | Translate the native observation using complete, typed constructor cases.
+trClosedEnumTagComparison :: [Bnd] -> TyCon -> Bool -> Core.CoreExpr -> Core.CoreExpr -> M Expr
+trClosedEnumTagComparison env tc same left right = do
+    let constructors = tyConDataCons tc
+        tags = map dataConTag constructors
+    limit <- M (\s -> Right (maxSmallTag (stLiteralBounds s), s))
+    unless
+        ( not (null constructors)
+            && all (\dc -> isVanillaDataCon dc && null (dataConOrigArgTys dc)) constructors
+            && tags == [1 .. length constructors]
+            && maybe False (length constructors <=) limit
+        )
+        $ failM ("unsupported closed enum tag table: " ++ pp tc)
+    (d, declSlots) <- tyConInfoMasked tc []
+    decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
+    unless (null declSlots && decl == Just (MkDecl [] (map (const (MkCon [])) tags))) $
+        failM ("closed enum tag table differs from the kernel declaration: " ++ pp tc)
+    a <- trExpr env left
+    b <- trExpr env right
+    r <- trTy env boolTy
+    yes <- workerApp env trueDataCon [] []
+    no <- workerApp env falseDataCon [] []
+    let row i = ECase TMultMany b r [if (i == j) == same then yes else no | j <- tags]
+    pure (ECase TMultMany a r (map row tags))
 
 -- | Substitute the selected literal for the whole-case binder in each arm.
 trCaseMatch :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
@@ -11291,7 +11369,7 @@ importBinds = importBindsWithExt emptyExtEnv
 recursive groups with closed types are encoded via a tuple fixed point.
 -}
 importBindsWithExt :: ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word)) Nothing) Fam.emptyFamilyEnv
+importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word)) Nothing Nothing) Fam.emptyFamilyEnv
 
 -- | Import Core for the target selected by the GHC driver.
 importBindsFor :: Platform -> ExtEnv -> [Core.CoreBind] -> Either String Imported
@@ -11547,9 +11625,15 @@ targetIntWidth platform = case platformWordSize platform of
     PW4 -> Int32Bits
     PW8 -> Int64Bits
 
--- | Target widths for Core literals.
+-- | Target bounds from the imported Core's native platform.
 targetBounds :: Platform -> LiteralBounds
-targetBounds platform = LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform) (Just (targetIntWidth platform))
+targetBounds platform =
+    LiteralBounds
+        (platformMinInt platform)
+        (platformMaxInt platform)
+        (platformMaxWord platform)
+        (Just (targetIntWidth platform))
+        (fmap (const (fromDynTag (mAX_PTR_TAG platform))) (platform_constants platform))
 
 -- | Use the target ranges for raw Int# and Word# literals.
 importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
