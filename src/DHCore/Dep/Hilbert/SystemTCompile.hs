@@ -74,6 +74,9 @@ module DHCore.Dep.Hilbert.SystemTCompile (
     embedLayer1ToExt,
 
     -- * Compiler, runtime adequacy, strong normalization, and verified end-to-end lowering
+    EnvOk (..),
+    CompiledOpen (..),
+    compileOpen,
     CompiledSysT (..),
     compileSystemT,
     compileSystemTExt,
