@@ -66,6 +66,31 @@ readyNoFieldStep no (ReadyPrim d) (FieldPastPrim s) = readyNoFieldStep no d s
 readyNoFieldStep _ (ReadyPrim _) (FieldPastLazy l _) = case l of {}
 readyNoFieldStep _ (ReadyPrim _) (FieldPastErased e _) = case e of {}
 
+-- | Left-to-right selection preserves determinism across two compatible field reductions.
+fieldStepUnique2 ::
+    (forall l x r. red1 (lit l) x -> r) ->
+    (forall l x r. red2 (lit l) x -> r) ->
+    (forall x a b. red1 x a -> red2 x b -> a :~: b) ->
+    FieldStep lit red1 ord xs ys ->
+    FieldStep lit red2 ord xs zs ->
+    ys :~: zs
+fieldStepUnique2 _ _ uniq (FieldHere s) (FieldHere t) = case uniq s t of Refl -> Refl
+fieldStepUnique2 no1 _ _ (FieldHere s) (FieldPastPrim _) = no1 s
+fieldStepUnique2 _ no2 _ (FieldPastPrim _) (FieldHere t) = no2 t
+fieldStepUnique2 no1 no2 u (FieldPastPrim s) (FieldPastPrim t) = case fieldStepUnique2 no1 no2 u s t of Refl -> Refl
+fieldStepUnique2 no1 no2 u (FieldPastLazy _ s) (FieldPastLazy _ t) = case fieldStepUnique2 no1 no2 u s t of Refl -> Refl
+fieldStepUnique2 no1 no2 u (FieldPastErased _ s) (FieldPastErased _ t) = fieldStepUnique2 no1 no2 u s t
+fieldStepUnique2 _ _ _ (FieldPastLazy l _) (FieldPastErased e _) = disjointFields e l
+fieldStepUnique2 _ _ _ (FieldPastErased e _) (FieldPastLazy l _) = disjointFields e l
+fieldStepUnique2 _ _ _ (FieldHere _) (FieldPastLazy l _) = case l of {}
+fieldStepUnique2 _ _ _ (FieldHere _) (FieldPastErased e _) = case e of {}
+fieldStepUnique2 _ _ _ (FieldPastPrim _) (FieldPastLazy l _) = case l of {}
+fieldStepUnique2 _ _ _ (FieldPastPrim _) (FieldPastErased e _) = case e of {}
+fieldStepUnique2 _ _ _ (FieldPastLazy l _) (FieldHere _) = case l of {}
+fieldStepUnique2 _ _ _ (FieldPastErased e _) (FieldHere _) = case e of {}
+fieldStepUnique2 _ _ _ (FieldPastLazy l _) (FieldPastPrim _) = case l of {}
+fieldStepUnique2 _ _ _ (FieldPastErased e _) (FieldPastPrim _) = case e of {}
+
 -- | Left-to-right selection preserves determinism of the field reduction.
 fieldStepUnique ::
     (forall l x r. red (lit l) x -> r) ->
@@ -73,22 +98,7 @@ fieldStepUnique ::
     FieldStep lit red ord xs ys ->
     FieldStep lit red ord xs zs ->
     ys :~: zs
-fieldStepUnique _ uniq (FieldHere s) (FieldHere t) = case uniq s t of Refl -> Refl
-fieldStepUnique no _ (FieldHere s) (FieldPastPrim _) = no s
-fieldStepUnique no _ (FieldPastPrim _) (FieldHere t) = no t
-fieldStepUnique no u (FieldPastPrim s) (FieldPastPrim t) = case fieldStepUnique no u s t of Refl -> Refl
-fieldStepUnique no u (FieldPastLazy _ s) (FieldPastLazy _ t) = case fieldStepUnique no u s t of Refl -> Refl
-fieldStepUnique no u (FieldPastErased _ s) (FieldPastErased _ t) = fieldStepUnique no u s t
-fieldStepUnique _ _ (FieldPastLazy l _) (FieldPastErased e _) = disjointFields e l
-fieldStepUnique _ _ (FieldPastErased e _) (FieldPastLazy l _) = disjointFields e l
-fieldStepUnique _ _ (FieldHere _) (FieldPastLazy l _) = case l of {}
-fieldStepUnique _ _ (FieldHere _) (FieldPastErased e _) = case e of {}
-fieldStepUnique _ _ (FieldPastPrim _) (FieldPastLazy l _) = case l of {}
-fieldStepUnique _ _ (FieldPastPrim _) (FieldPastErased e _) = case e of {}
-fieldStepUnique _ _ (FieldPastLazy l _) (FieldHere _) = case l of {}
-fieldStepUnique _ _ (FieldPastErased e _) (FieldHere _) = case e of {}
-fieldStepUnique _ _ (FieldPastLazy l _) (FieldPastPrim _) = case l of {}
-fieldStepUnique _ _ (FieldPastErased e _) (FieldPastPrim _) = case e of {}
+fieldStepUnique no = fieldStepUnique2 no no
 
 -- | The field either contains an observed literal or takes a step.
 type Observation :: forall a. (PrimLit -> a) -> (a -> a -> Type) -> a -> Type

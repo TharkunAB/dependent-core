@@ -10,6 +10,8 @@
 See Note [Weakenings as one type] in "DHCore.Dep.Logical.Wk", decision 3.
 -}
 module DHCore.Dep.Logical.WkStep (
+    stepWkChain,
+    stepWkOk,
     stepsWkChain,
     stepsWkOk,
     nonCastWk,
@@ -27,11 +29,32 @@ import DHCore.Dep.Step (stepTarget)
 import DHCore.Dep.StepLemmas (readyShift)
 import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (Expr (..), shiftE (..))
-import DHCore.Dep.Typing (Entry, NonCastSteps (..), StepsTo, Value, isCastShift)
+import DHCore.Dep.Typing (Entry, NonCastSteps (..), Step, StepsTo, Value, isCastShift)
 import DHCore.Dep.Weaken (stepWk, traceWk, valueWk)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
+
+-- | 'stepWk' along a 'WkChain'.
+stepWkChain ::
+    forall {g'} {g} {v}.
+    foreach (sig :: Sig) (c :: Nat) (w :: Wk) (e :: Expr) ->
+    WkChain c w g' g ->
+    Step sig g e v ->
+    Step sig g' (wkEAt w c e) (wkEAt w c v)
+stepWkChain _ _ WkId _ WkChainId st = st
+stepWkChain sig c (WkStep w) e (WkChainStep g1 wo ins) st =
+    stepWk sig c g1 (wkEAt w c e) ins (stepWkChain sig c w e wo st)
+stepWkChain sig c (WkLift w) e (WkChainLift wo) st = stepWkChain sig (Succ c) w e wo st
+
+-- | 'stepWk' along a 'WkOk'.
+stepWkOk ::
+    forall {g'} {v}.
+    foreach (sig :: Sig) (w :: Wk) (g :: List Entry) (e :: Expr) ->
+    WkOk w g' g ->
+    Step sig g e v ->
+    Step sig g' (wkEAt w Zero e) (wkEAt w Zero v)
+stepWkOk sig w g e wo = stepWkChain sig Zero w e (wkOkChain w g wo)
 
 -- | 'traceWk' along a 'WkChain'.
 stepsWkChain ::

@@ -100,15 +100,17 @@ implements:
 
 Audited line-count measurement (at branch base @52486ea@):
 
-  1. "DHCore.Dep.Weaken" (2,510 lines total):
+  1. "DHCore.Dep.Weaken" (2,510 lines at @52486ea@; end-weakening block removed
+     at @b6682ae@, 2,557 -> 1,938 lines):
      * Single-insert kind weakening ('wfKindWk' + 'kindWk', lines 132-252):
        121 lines. Droppable: 0 lines. 'wfKindWk' and 'kindWk' are mutually
        recursive with 'kcoWk', 'coWk', 'rcoWk', and 'tyWk' (lines 253-1904),
        and 'WkChain' / 'wfKindWkOk' / 'kindWkOk' fold those single-insert
        lemmas rather than replacing them.
      * End-weakening block ('ScopedCtx', 'snocCtx', 'insertAtEnd',
-       'snocStep', lines 1905-2510): 606 lines. Droppable: up to ~606 lines
-       if all callers of 'snocCtx' / 'snocStep' migrate to 'WkOk' / 'WkExt'.
+       'snocStep', 619 lines at @b6682ae@): replaced by 'WkOk' / 'WkExt' +
+       'stepWkOk' + 'stepUniqueAgree' in "DHCore.Dep.Indexed.Reduce.Lift" and
+       "DHCore.Dep.Step".
   2. "DHCore.Dep.Subst" (2,882 lines total):
      * Single-variable kind substitution ('wfKindSubst' + 'kindSubst' +
        'kargsSubst', lines 325-583): 259 lines. Droppable: 0 lines. These are
