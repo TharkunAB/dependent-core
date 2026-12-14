@@ -4310,7 +4310,8 @@ declTypesFor families tc mask =
                             []
                         | otherwise ->
                             concat
-                                [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
+                                [ let bsub = branchSub br
+                                   in map bsub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
                                 | (_, (_, br)) <- Fam.specializedBranches mask decl
                                 ]
                     Left _ -> map sub (lambdaDeclTypes families tc)
@@ -4321,18 +4322,27 @@ declTypesFor families tc mask =
                              in [newTyConInstRhs tc allTys]
                         else
                             if isAlgTyCon tc
-                                then concatMap (conDeclTypes kSubst) (tyConDataCons tc)
+                                then concatMap conDeclTypes (tyConDataCons tc)
                                 else []
   where
+    branchSub br =
+        let btvs = coAxBranchTyVars br
+            pairs =
+                [ (v, k)
+                | (p, Just k) <- zip (coAxBranchLHS br) mask
+                , R.TyVarTy v <- [coreFullView p]
+                , v `elem` btvs
+                ]
+         in TySubst.substTy (TySubst.zipTvSubst (map fst pairs) (map snd pairs))
     hasTypeOrConstraintPat t
         | Just t' <- coreView t = hasTypeOrConstraintPat t'
         | isTYPEorCONSTRAINT t = True
         | R.TyConApp _ args <- t = any hasTypeOrConstraintPat args
         | R.AppTy f x <- t = hasTypeOrConstraintPat f || hasTypeOrConstraintPat x
         | otherwise = False
-    conDeclTypes kSubst dc =
-        let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
-            sub = TySubst.substTy kSubst
+    conDeclTypes dc =
+        let (univs, _, eqSpec, theta, args, _) = dataConFullSig dc
+            sub = TySubst.substTy (maskSubst mask univs)
             proofTys = maybe (map (sub . eqSpecType) eqSpec) (map sub . snd) (dataConGadtProof_maybe dc)
          in map (sub . varType) (dataConExTyCoVars dc)
                 ++ proofTys
