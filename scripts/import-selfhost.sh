@@ -384,25 +384,27 @@ run_pool() {
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' '$fCategorykDiscrete' \
     '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
     haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 137 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
-    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 140 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask evalHaskSpec genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
     idGenNT vCompGenNT natIsoRefl natIsoSym natIsoTrans \
     '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \
     evalFunSpec '$fGenCatTYPEFunCat' '$fGenCatTYPEFunCat_$ccompCong' '$fGenCatTYPEFunCat_$cidLeftE' '$fGenCatTYPEFunCat_$cidRightE' '$fGenCatTYPEFunCat_$ccompAssocE' '$fPropagatesObjTYPEFunCat' \
     '$fGenFunctorTYPETYPEHaskMaybeFHaskCatHaskCat' '$fGenFunctorTYPETYPEHaskListFHaskCatHaskCat' '$fGenFunctorTYPETYPEHaskPairFHaskCatHaskCat' '$fGenFunctorTYPETYPEHaskEitherFHaskCatHaskCat' \
-    maybeMapId listMapComp pairMapId eitherMapId funHComp plusLESpec
-  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 55 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
+    maybeMapId listMapComp pairMapId eitherMapId funHComp plusLESpec succPreSpec '$fGenFunctorNatNatNatPlusFPreorderMorPreorderMor1'
+  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 57 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
     leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidFstOp setoidSndEval setoidSndOp \
     initialUnique terminalUnique productUnique pullbackPasting limitUnique homAdjNatRFrom \
     '$fIsSetoidPbSetoid' '$fIsSetoidEqSetoid' \
-    minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec
-  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 85 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
+    minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec \
+    eqElemSProof pbElemSProof
+  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 89 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
     unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec \
     '$fGenCatTYPESetoidHom' '$fGenCatTYPEPSh' \
     '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom' '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom1' '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom3' \
-    '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom' \
+    '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom' '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom1' '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom2' \
     '$fGenFunctorobjCTYPEYonedaObjOpCatSetoidHom' '$fGenFunctorobjCTYPEYonedaEmbhomCPSh' '$fGenFunctorobjCTYPEYonedaEmbhomCPSh_$cfMapComp' \
-    '$cfMapId1' '$cfMapId3' \
+    applySFSpec applySHSpec evalPShActSpecWith pshRespectsWith pshNaturalityWith \
+    '$cfMapId' '$cfMapId1' '$cfMapId3' \
     yonedaToSpec yonedaFrom yonedaToFrom yonedaFromTo yonedaNatObj yonedaNatPresheaf \
     yonedaFull yonedaFaithful yonedaFullAndFaithful
   spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 81 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
