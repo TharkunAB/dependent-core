@@ -130,7 +130,7 @@ Audited line-count measurement (at branch base @52486ea@):
      * Droppable in 'VecSubst.hs': 0 lines for kind-only substitution alone;
        up to ~400-600 lines only if all seven Appendix C judgments migrate to
        an ambient-tail variant of 'KernelSubOk'.
-  4. Size of this trial module: ~190 lines (including documentation).
+  4. Size of this trial module: 366 lines (with imports and documentation).
 
 Recommendation (QUESTION for Slice 13d):
   * Keep single-insert "DHCore.Dep.Weaken" (lines 1-1904) and single-variable
