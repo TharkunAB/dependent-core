@@ -21,8 +21,9 @@ kernel:
     regularity, and unconditional proposition regularity (C.44, C.89).
   * "DHCore.Dep.AppendixC.Strengthen": unconditional structural strengthening
     across all seven judgments (C.11).
-  * "DHCore.Dep.AppendixC.Scoping": erased scoping extraction, raw signature
-    scoping, and the pre-11c raw coercion counterexample (C.12).
+  * "DHCore.Dep.AppendixC.Scoping": erased scoping extraction, full raw
+    scoping across all seven judgments ("DHCore.Dep.AppendixC.Scoping.Raw"),
+    and raw signature scoping (C.12).
   * "DHCore.Dep.AppendixC.Determinacy": unconditional syntactic determinacy
     of kinding, typing, and nominal and representational coercions (C.20).
   * "DHCore.Dep.AppendixC.KindComplete": type constant kinds shape (C.60),

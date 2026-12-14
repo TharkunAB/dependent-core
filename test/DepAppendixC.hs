@@ -410,9 +410,79 @@ testScoping =
                 CtxScopedCons (SEType sk) CtxScopedNil -> scopedUSize sk > 0
         sigOk = case wfSig [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)] of
             Nothing -> False
-            Just ws -> case (sigDeclScoped ws LHere, sigDeclScoped ws (LThere LHere)) of
-                (DeclScopedData KINil (CICons SINil (CICons (SIField _ _ SINil) CINil)), DeclScopedNew KINil _) -> True
-     in rtOk && uOk && ctxOk && sigOk
+            Just ws ->
+                let sigDeclOk = case (sigDeclScoped ws LHere, sigDeclScoped ws (LThere LHere)) of
+                        (DeclScopedData KINil (CICons SINil (CICons (SIField _ _ SINil) CINil)), DeclScopedNew KINil _) -> True
+                    rawCtxOk = case wfCtxRawScoped [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)] [EType KType] wg of
+                        WCRExtend (WERType (I.ImageK (Is k') Refl)) WCREmpty -> case k' of
+                            I.KType -> True
+                            _ -> False
+                        _ -> False
+                    rawKindOk =
+                        case hasKindBothRawScoped
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            [EType KType]
+                            (TVar Zero)
+                            KType
+                            ws
+                            wg
+                            (KVarT EHere) of
+                            HasKindBothRawScoped (I.ImageTy (Is t') Refl) (I.ImageK (Is k') Refl) -> case (t', k') of
+                                (I.TVar FZ, I.KType) -> True
+                                _ -> False
+                    rawTypeOk =
+                        case hasTypeRawScoped
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            [EType KType]
+                            (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
+                            wg
+                            dOpen of
+                            HasTypeRawScoped (I.ImageE (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
+                    rawKCoOk =
+                        case kcoBothRawScoped
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            [EType KType]
+                            (KCoTy (CoRefl (TVar Zero)))
+                            ws
+                            wg
+                            (KCTy (WfKTy (KVarT EHere)) (WfKTy (KVarT EHere)) (CRefl (KVarT EHere))) of
+                            KCoBothRawScoped (I.ImageKCo (Is _) Refl) (I.ImageK (Is _) Refl) (I.ImageK (Is _) Refl) -> True
+                    rawCoOk =
+                        case coBothRawScoped
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            [EType KType]
+                            (CoRefl (TVar Zero))
+                            ws
+                            wg
+                            (CRefl (KVarT EHere)) of
+                            CoBothRawScoped (I.ImageCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
+                    rawRCoOk =
+                        case rcoBothRawScoped
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            []
+                            (RCoNew (Succ Zero) [])
+                            ws
+                            EmptyCtx
+                            (RCNew (LThere LHere) KArgsNil) of
+                            RCoBothRawScoped (I.ImageRCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
+                 in sigDeclOk && rawCtxOk && rawKindOk && rawTypeOk && rawKCoOk && rawCoOk && rawRCoOk
+        rawFieldCoOk =
+            case coBothRawScoped
+                testBoxSig
+                []
+                ( CoFieldR
+                    Zero
+                    (Succ Zero)
+                    []
+                    [RANom (CoRefl (TTm (ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) [])))))]
+                    [ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) []))]
+                    (RCoCon (Succ (Succ Zero)) [RARep (RCoNew (Succ Zero) [])])
+                )
+                c62BoxWfSig
+                EmptyCtx
+                c62BoxCo of
+                CoBothRawScoped (I.ImageCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
+     in rtOk && uOk && ctxOk && sigOk && rawFieldCoOk
 
 -- | Test C.20 parts 1 and 2 unconditional syntactic determinacy.
 testDeterminacy :: Bool
@@ -1996,7 +2066,7 @@ appendixCTests =
     , ("Appendix C.7/C.8 subcontext-returning variable and coercion lookup lemmas", testSubcontextLookup)
     , ("Appendix C.51/C.52/C.57 two-sided vector/multi-step Par substitution and lambda reduction", testParExt)
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
-    , ("Appendix C.12 erased/signature scoping", testScoping)
+    , ("Appendix C.12 full raw scoping across all seven judgments and erased scoping", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)
     , ("Appendix C.21-C.23/C.27/C.28 snoc-ordered Cev vectors, Vec/Cev equivalence, and lengths", testCevAndLengths)
     , ("Appendix C.24-C.26/C.32/C.39 identity telescopes, vector snoc, and telescope instantiation", testTelescopes)

@@ -37,10 +37,14 @@ module DHCore.Dep.AppendixC.Scoping (
     FamilyRulesImage (..),
     DeclScoped (..),
     sigDeclScoped (..),
+
+    -- * Full raw scoping across all seven judgments (Lemma C.12 parts 1 to 6)
+    module DHCore.Dep.AppendixC.Scoping.Raw,
 ) where
 
 import DHCore.Arith (LE (..), LTNat, ltZeroSucc)
-import DHCore.Dep.Context (Is (..), Is2 (..), coEnds, conPartsKArgs, rcoEnds, sizeSubEnds, subMultEnds, typeOfD)
+import DHCore.Dep.AppendixC.Scoping.Raw
+import DHCore.Dep.Context (Is (..), Is2 (..), coEnds, rcoEnds, sizeSubEnds, subMultEnds, typeOfD)
 import DHCore.Dep.Erase (
     addR (..),
     addRSucc,
@@ -70,10 +74,9 @@ import DHCore.Dep.Erase (
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Indexed (ImageCo (..), ImageE (..))
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.LocalContext (LookedUpWf (..), WfCtx (..), WfEntry (..), lookupEntryWfWith)
-import DHCore.Dep.Retained (FunView (..), RetFunView (..), mkRetFun (..), retFunView)
+import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), LookupAlg (..), Slot (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step (PackedWitness (..), witnessOfPack)
 import DHCore.Dep.Syntax (
@@ -85,19 +88,13 @@ import DHCore.Dep.Syntax (
     MatchFlag (..),
     RArg (..),
     RCo (RCoPackPush),
-    SizeOrdEv,
     SizeSubEv (..),
-    SlotTag (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
     appendTys (..),
     applyTyArgs (..),
     closeCoInftyTy (..),
-    instCo (..),
-    instRCo (..),
-    instTm (..),
-    instTy (..),
     lowerTy (..),
     revTys (..),
     shiftTy (..),
@@ -111,7 +108,6 @@ import DHCore.Dep.Typing (
     AltsROk,
     AltsROkM (..),
     CloseCoTargetOk (..),
-    CoHas (..),
     Entry (..),
     HasKind (..),
     HasType,
@@ -152,14 +148,15 @@ import GHC.List (List)
 {- Note [Raw coercion leaves and erased scoping]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Slice 11c added kinding premises to every coercion leaf that carries raw
-syntax. Before it, 'CRefl' did not kind its type. So an empty-context
+syntax. Before it, 'CRefl' did not kind its type, so an empty-context
 derivation could contain an unbound @TVar Zero@ in a 'CoRefl'. That
-derivation cannot be built now. This module does not prove raw 'I.ImageCo'
-and 'I.ImageE' scoping of typed coercions. The kinding premises are the
-basis for such a proof.
+derivation cannot be built now, and "DHCore.Dep.AppendixC.Scoping.Raw"
+(re-exported here) proves full raw 'I.ImageK', 'I.ImageTy', 'I.ImageE',
+'I.ImageKCo', 'I.ImageCo', and 'I.ImageRCo' scoping across all seven
+judgments (Lemma C.12 parts 1 to 6).
 
-All erased scoping properties and signature raw scoping hold
-unconditionally right now:
+This module also keeps the unconditional erased scoping proofs and
+signature raw scoping:
 
   * 'eraseTermScoped' proves that the runtime erasure @eraseTerm e@ of any
     well-typed expression has every free variable strictly below @lenCtx g@
