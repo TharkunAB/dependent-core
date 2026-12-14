@@ -122,8 +122,8 @@ import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varName, varType)
 import GHC.Types.Var qualified as Var
-import GHC.Types.Var.Env (mkInScopeSet)
-import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
+import GHC.Types.Var.Env (extendInScopeSet, mkInScopeSet, uniqAway)
+import GHC.Types.Var.Set (VarSet, delVarSet, elemVarSet, emptyVarSet, extendVarSet, intersectsVarSet, isEmptyVarSet, mkVarSet, unionVarSet)
 import GHC.Unit.Module (Module, moduleIsDefinite, moduleName, moduleNameString, moduleStableString, moduleUnit)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
@@ -6318,7 +6318,7 @@ trDeclMasked tc mask declSlots
             if isLiftedRes
                 then pure Nothing
                 else Just <$> trLiftedTy paramEnv resGhcKind
-        allRules <- mapM (fmap snd . trFamilyRule tc declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
+        allRules <- mapM (fmap (\(_, _, r) -> r) . trFamilyRule tc declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         rules <- case Fam.closedCoveringBranch decl of
             Nothing -> pure allRules
             Just _ -> case allRules of
@@ -8143,7 +8143,9 @@ trLiftedFamilyAxiom env use = do
         Just b -> do
             (f, declSlots) <- tyConInfoMasked tc mask
             rejectRegisteredNeutral f
-            (_, cover) <- trFamilyRule tc [] [] mask b
+            (fixedMatch, _, cover) <- trFamilyRule tc [] [] mask b
+            unless (null fixedMatch) $
+                failM "closed family covering equation has fixed matchability specialization"
             let MkFamilyRule _ candidates rhs = cover
             lhs <- mapM (trTy env) (Fam.useLhs use)
             result <- trTy env (Fam.useRhs use)
@@ -8167,12 +8169,14 @@ trLiftedFamilyAxiom env use = do
                 Right (f, declSlots) -> do
                     rejectRegisteredNeutral f
                     (slotKs, _) <- trDeclSlotKinds declSlots
-                    (captures, MkFamilyRule _ pats rhs) <- trFamilyRule tc declSlots slotKs mask b
+                    (fixedMatch, captures, MkFamilyRule _ pats rhs) <- trFamilyRule tc declSlots slotKs mask b
                     slotArgs <- mapM (slotArgIn env) declSlots
                     let tvs = coAxBranchTyVars b
                         nativeArgs = Fam.useArguments use
                         inst = zip tvs nativeArgs
                         subst = TySubst.zipTvSubst tvs nativeArgs
+                    unless (all (\(v, expected) -> maybe False (`eqType` expected) (lookup v inst)) fixedMatch) $
+                        failM "family instantiation uses unsupported promoted constructor matchability"
                     args <- forM captures $ \(v, mco) -> do
                         raw <- maybe (failM "family substitution omits captured variable") pure (lookup v inst)
                         case mco of
@@ -8245,38 +8249,64 @@ translated LHS with the instantiated pattern. Require the translated RHS or its
 existing nominal cast bridge before emitting the axiom.
 -}
 
-{- | Represent every branch using a fresh variable at each first-order pattern leaf.
-See Note [Form A family slot ordering] and Note [Nominal cast captures].
+{- Note [Promoted constructor matchability in family patterns]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When GHC promotes a constructor with a function-typed field (such as
+@HaskFn :: (a -> b) -> HaskCat a b@), it generalizes the field's matchability
+into a leading invisible @Matchability@ binder on the promoted constructor.
+A type-family branch matching that promoted constructor then quantifies a
+branch variable @ma :: Matchability@ in the leading matchability position and
+in the kind of the captured field variable.
+
+In the kernel, promoted constructors inhabit only @Unmatchable@ function
+fields. When a branch variable @ma :: Matchability@ appears only in leading
+matchability positions of promoted constructors on the LHS (and nowhere else
+in the LHS patterns outside captured variable kinds), 'trFamilyRule' fixes
+@ma := Unmatchable@ across the branch patterns, captured variable kinds, and
+RHS. This specializes the universally quantified GHC branch without narrowing
+its kernel-expressible coverage, so closed-family apartness stays sound. At
+every use site, 'trLiftedFamilyAxiom' verifies that the native instantiation
+supplies @Unmatchable@ for each fixed matchability variable.
 -}
-trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, Maybe (Int, R.Coercion))], FamilyRule)
+
+{- | Represent every branch using a fresh variable at each first-order pattern leaf.
+See Note [Form A family slot ordering], Note [Nominal cast captures], and
+Note [Promoted constructor matchability in family patterns].
+-}
+trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, R.Type)], [(Var, Maybe (Int, R.Coercion))], FamilyRule)
 trFamilyRule tc declSlots slotKs mask branch = do
     let lhs = coAxBranchLHS branch
         tvs = coAxBranchTyVars branch
         tcVars = tyConTyVars tc
         p = length declSlots
     unless (length mask == length lhs && null (cab_eta_tvs branch) && null (coAxBranchCoVars branch) && coAxBranchRoles branch == replicate (length tvs) R.Nominal) (failM "unsupported family branch telescope")
-    fixed <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
-    let fixedSubst = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
+    fixedKind <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
+    let fixedKindSubst = TySubst.zipTvSubst (map fst fixedKind) (map snd fixedKind)
+        free0 = filter (\v -> isNothing (lookup v fixedKind)) tvs
+        fixedMatch = collectMatchVars free0 [TySubst.substTy fixedKindSubst field | (Nothing, field) <- zip mask lhs]
+        fixed = fixedKind ++ fixedMatch
+        fixedSubst = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
         free = filter (\v -> isNothing (lookup v fixed)) tvs
         ksub
-            | hasDatatypeClassifier mask = foldl refreshKind fixedSubst free
+            | hasDatatypeClassifier mask || not (null fixedMatch) = foldl refreshKind fixedSubst free
             | otherwise = fixedSubst
+        lhsK = map (TySubst.substTy ksub) lhs
         patternEnv = map BVar free
         rawCastCaptures =
             [ (index, v, co, domain)
             | all isNothing mask
-            , length tcVars == length lhs
-            , (index, pat, formal) <- zip3 [0 :: Int ..] lhs tcVars
+            , length tcVars == length lhsK
+            , (index, pat, formal) <- zip3 [0 :: Int ..] lhsK tcVars
             , R.CastTy (R.TyVarTy v) co <- [coreFullView pat]
             , v `elem` free
             , not (v `elemVarSet` tyCoVarsOfCo co)
             , all (not . elemVarSet v . tyCoVarsOfType . tyVarKind) (filter (/= v) free)
-            , let earlier = take index lhs
+            , let earlier = take index lhsK
                   prev = take index tcVars
                   domain = TySubst.substTy (TySubst.zipTvSubst prev earlier) (tyVarKind formal)
                   Pair from to = coercionKind co
             , coercionRole co == R.Nominal
-            , eqType from (tyVarKind v)
+            , eqType from (TySubst.substTy ksub (tyVarKind v))
             , eqType to domain
             , not (isTypeRetGhcKind domain)
             ]
@@ -8310,12 +8340,11 @@ trFamilyRule tc declSlots slotKs mask branch = do
     let slotEnv = reverse (map declSlotBnd declSlots)
         adjust w = maybe w (\(_, _, dom) -> Var.setVarType w dom) (lookup w castByVar)
         evidence w = (w, fmap (\(idx, co, _) -> (idx, co)) (lookup w castByVar))
-        rhsSubst
-            | null castByVar = ksub
-            | otherwise =
-                TySubst.zipTvSubst
-                    [v | (v, _) <- castByVar]
-                    [R.CastTy (R.TyVarTy (Var.setVarType v dom)) (R.SymCo co) | (v, (_, co, dom)) <- castByVar]
+        rhsSubst =
+            foldl
+                (\s (v, (_, co, dom)) -> TySubst.extendTvSubstAndInScope s v (R.CastTy (R.TyVarTy (Var.setVarType v dom)) (R.SymCo co)))
+                ksub
+                castByVar
         adjusted = map adjust captures
         captureEvidence = map evidence captures
     (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub adjusted
@@ -8347,8 +8376,49 @@ trFamilyRule tc declSlots slotKs mask branch = do
         if isLiftedTypeKind (TySubst.substTy (maskSubst mask (tyConTyVars tc)) (tyConResKind tc))
             then trLiftedTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
             else trTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
-    pure (captureEvidence, MkFamilyRule allBinds allPats rhs)
+    pure (fixedMatch, captureEvidence, MkFamilyRule allBinds allPats rhs)
   where
+    -- See Note [Promoted constructor matchability in family patterns].
+    collectMatchVars :: [Var] -> [R.Type] -> [(Var, R.Type)]
+    collectMatchVars freeVars pats =
+        [ (v, unmatchableDataConTy)
+        | v <- nub candidates
+        , not (v `elemVarSet` otherVars)
+        ]
+      where
+        (candidates, otherVars) = foldl go ([], emptyVarSet) pats
+        go :: ([Var], VarSet) -> R.Type -> ([Var], VarSet)
+        go acc t = case coreFullView t of
+            R.TyConApp ptc args
+                | Just dc <- isPromotedDataCon_maybe ptc
+                , let nMa = promotedDataConMatchabilityArity dc
+                , length args >= nMa ->
+                    let (maArgs, restArgs) = splitAt nMa args
+                        acc1 = foldl goMa acc maArgs
+                     in foldl go acc1 restArgs
+                | otherwise -> foldl go acc args
+            R.AppTy f a -> go (go acc f) a
+            R.TermAppTy f a -> go (fst acc, extendVarSet (snd acc) f) a
+            R.TermVarTy v -> (fst acc, extendVarSet (snd acc) v)
+            R.CastTy inner co ->
+                let (cs, os) = go acc inner
+                 in (cs, os `unionVarSet` tyCoVarsOfCo co)
+            R.FunTy _ mf mp a r ->
+                foldl go acc [mf, mp, a, r]
+            R.ForAllTy m (Bndr v _) body ->
+                let (cs, os) = go (go acc m) body
+                 in (cs, delVarSet (os `unionVarSet` tyCoVarsOfType (tyVarKind v)) v)
+            R.TyVarTy v -> (fst acc, extendVarSet (snd acc) v)
+            R.LitTy _ -> acc
+            R.CoercionTy co -> (fst acc, snd acc `unionVarSet` tyCoVarsOfCo co)
+            other -> (fst acc, snd acc `unionVarSet` tyCoVarsOfType other)
+        goMa :: ([Var], VarSet) -> R.Type -> ([Var], VarSet)
+        goMa (cs, os) a = case coreFullView a of
+            R.TyVarTy v
+                | v `elem` freeVars
+                , tyVarKind v `eqType` matchabilityTy ->
+                    (v : cs, os)
+            _ -> (cs, os `unionVarSet` tyCoVarsOfType a)
     -- Substitute classifier arguments in each surviving variable's kind in
     -- declaration order. Preserve identity for the native axiom's captures.
     refreshKind subst v =
