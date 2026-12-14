@@ -29,6 +29,12 @@ import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), ch
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
 import DHCore.Dep.Linear.TypedNeed (CheckedMultAppTree (..), CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), MultLitArms (..), MultOrdArms (..), MultRetainedArms (..), MultSlots (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkMultAppTree, checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, preserveCheckedNeedMultBeta, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSlots, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftConField, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveNeedTApp, preserveNeedTAppBeta, preserveSpentNeedBodyBeta, recoverCheckedMultAppTree, recoverMultAppTree, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeedRetained (
+    preserveNeedCase,
+    preserveNeedCaseMatch,
+    preserveNeedCaseR,
+    preserveNeedRetainedBetaPacked,
+ )
 import DHCore.Dep.Linear.TypedNeedSubst (
     checkUnshiftUsageCtxId,
     preserveNeedCaseLitTree,
@@ -5691,6 +5697,131 @@ testNeedCaseLitTrees =
                              in hitOk && defOk
                         _ -> False
 
+-- | Retained call-by-need beta allocates ELet across visibilities and refuses genuinely dependent codomains.
+testNeedRetainedBeta :: Bool
+testNeedRetainedBeta =
+    let reqOk :: Bool
+        reqOk =
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
+                (Is g, Is body, Is arg) ->
+                    case Is (EApp (ELamR ModeP Required TMultOne TMatchability body) arg) of
+                        Is app ->
+                            case TyApp (TyLamR KMultOne KMatchability KMatchability (TyApp (TyVar (EThere EHere)) (TyVarR EHere))) (TyVar (EThere EHere)) of
+                                appTy ->
+                                    case (checkMultAppTree [] g app appTy, letIndexDec TMultOne body) of
+                                        (Just (CheckedMultAppTree [UMult MOne, UMult MOne] tree), Just idx) ->
+                                            case preserveNeedRetainedBetaPacked [] g ModeP Required TMultOne TMatchability body arg appTy tree idx of
+                                                Just (LiveNeedStep (TyLet KMultOne KMatchability (TyVar (EThere EHere)) (TyApp (TyVar (EThere EHere)) (TyVar EHere)) _ _) (TUOLet (Is MOne) MOOne _ _ _ _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NBeta, MultAppLet _ _ _ _ _ _ _ _ _ _) -> True
+                                                _ -> False
+                                        _ -> False
+        specOk :: Bool
+        specOk =
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
+                (Is g, Is body, Is arg) ->
+                    case Is (EApp (ELamR ModeP Specified TMultOne TMatchability body) arg) of
+                        Is app ->
+                            case TyAppR (TyLamR KMultOne KMatchability KMatchability (TyApp (TyVar (EThere EHere)) (TyVarR EHere))) (TyVar (EThere EHere)) of
+                                appTy ->
+                                    case (checkMultAppTree [] g app appTy, letIndexDec TMultOne body) of
+                                        (Just (CheckedMultAppTree [UMult MOne, UMult MOne] tree), Just idx) ->
+                                            case preserveNeedRetainedBetaPacked [] g ModeP Specified TMultOne TMatchability body arg appTy tree idx of
+                                                Just (LiveNeedStep (TyLet KMultOne KMatchability (TyVar (EThere EHere)) (TyApp (TyVar (EThere EHere)) (TyVar EHere)) _ _) (TUOLet (Is MOne) MOOne _ _ _ _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NBeta, MultAppLet _ _ _ _ _ _ _ _ _ _) -> True
+                                                _ -> False
+                                        _ -> False
+        depRefuseOk :: Bool
+        depRefuseOk =
+            case (Is [ETerm TMatchability], Is (ECoLam (TVar Zero) (TVar Zero) (EVar (Succ Zero))), Is (EVar Zero)) of
+                (Is g, Is body, Is arg) ->
+                    case Is (EApp (ELamR ModeP Required TMultMany TMatchability body) arg) of
+                        Is app ->
+                            let appTy = TyAppR (TyLamR KMultMany KMatchability (KCoArr (KVarR EHere) (KVarR EHere) KMatchability) (TyCoLam (KVarR EHere) (KVarR EHere) KMatchability (TyVarR (EThere EHere)))) (TyVar EHere)
+                             in case checkMultAppTree [] g app appTy of
+                                    Just (CheckedMultAppTree [UMult MMany] tree) ->
+                                        isNothing (preserveNeedRetainedBetaPacked [] g ModeP Required TMultMany TMatchability body arg appTy tree LetIndexMany)
+                                    _ -> False
+     in reqOk && specOk && depRefuseOk
+
+-- | Direct packed wrappers contract ordinary mixed-slot cases, retained cases, and matchability cases.
+testNeedDirectCaseWrappers :: Bool
+testNeedDirectCaseWrappers =
+    let ordOk :: Bool
+        ordOk =
+            case (Is [MkDecl [] [MkCon [SEx KType, SEq (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]], Is [ETerm TMatchability]) of
+                (Is sig, Is g) ->
+                    let decl :: LookupAlg [MkDecl [] [MkCon [SEx KType, SEq (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]] Zero [] [MkCon [SEx KType, SEq (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]
+                        decl = LookupAlg LHere AlgInd
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar EHere) SlotsNil)))
+                        armTy =
+                            TyTLam
+                                WfKType
+                                (KCoArr (KVarT EHere) KMatchability (KArr (KTm TyMatch Refl) KMultOne (KVarT (EThere EHere)) KMatchability))
+                                ( TyCoLam
+                                    (KVarT EHere)
+                                    KMatchability
+                                    (KArr (KTm TyMatch Refl) KMultOne (KVarT (EThere EHere)) KMatchability)
+                                    ( TyLam
+                                        KMultOne
+                                        (KVarT (EThere EHere))
+                                        (TyCast (TyVar EHere) (CVar (EThere EHere)) KMatchability)
+                                        (freshShiftedTy Zero TMatchability)
+                                    )
+                                )
+                        grades = SlotMultsEx (SlotMultsEq (SlotMultsField MPOneL SlotMultsNil))
+                        caseTy = TyCase KMultOne scrutTy decl KArgsNil (LiftedResult KMatchability) (AltsCons grades armTy AltsNil)
+                     in case (Is [TMatchability], Is [RANom (CoRefl TMatchability)], Is [EVar Zero], Is [ETLam ModeP KType (ECoLam (TVar Zero) TMatchability (ELam ModeP TMultOne (TVar (Succ Zero)) (ECast (EVar Zero) (CoVar (Succ Zero)))))]) of
+                            (Is xs, Is kos, Is es, Is alts) ->
+                                case checkMultAppTree sig g (ECase TMultOne (ECon Zero Zero [] [TagTy, TagCo, TagTm] xs kos es) TMatchability alts) caseTy of
+                                    Just (CheckedMultAppTree [UMult MOne] tree) ->
+                                        case preserveNeedCase sig g TMultOne Zero Zero [] [TagTy, TagCo, TagTm] xs kos es TMatchability alts caseTy tree (ReadyErased EraseTy (ReadyErased EraseCo (ReadyLazy LazyTm ReadyEnd))) LHere of
+                                            LiveNeedStep (TyApp (TyCoApp (TyTApp _ KMatchability) (CRefl KMatchability)) (TyVar EHere)) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil) (NCase _ LHere) -> True
+                                            _ -> False
+                                    _ -> False
+        retOk :: Bool
+        retOk =
+            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability, SField TMultMany TMatchability]]], Is [ETerm TMatchability, ETerm TMatchability]) of
+                (Is sig, Is g) ->
+                    let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability, SField TMultMany TMatchability]]] Zero [] [MkCon [SField TMultOne TMatchability, SField TMultMany TMatchability]]
+                        decl = LookupAlg LHere AlgInd
+                        fields = FieldsOfCons (FieldsOfCons FieldsOfNil)
+                        grades = FieldMultsCons MPOneL (FieldMultsCons MPOneL FieldMultsNil)
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsField (TyVar EHere) (SlotsField (TyVar (EThere EHere)) SlotsNil))
+                        idxKind = KPro decl KArgsNil LHere fields (KFieldsCons (KVarO EHere) (KFieldsCons (KVarO (EThere EHere)) KFieldsNil))
+                        armIdx = KPro decl KArgsNil LHere fields (KFieldsCons (KVarO (EThere (EThere EHere))) (KFieldsCons (KVarO (EThere (EThere (EThere EHere)))) KFieldsNil))
+                        matchIdx = KPro decl KArgsNil LHere fields (KFieldsCons (KVarR (EThere EHere)) (KFieldsCons (KVarR EHere) KFieldsNil))
+                        armKind = KCoArr armIdx matchIdx KMatchability
+                        armTy =
+                            TyLamR
+                                KMultOne
+                                KMatchability
+                                (KPi Refl KMultMany KMatchability armKind)
+                                ( TyLamR
+                                    KMultMany
+                                    KMatchability
+                                    armKind
+                                    (TyCoLam armIdx matchIdx KMatchability (TyVarR (EThere (EThere EHere))))
+                                )
+                        caseTy = TyCaseR KMultOne scrutTy idxKind (CRefl idxKind) decl KArgsNil KMatchability (AltsRCons fields grades armTy AltsRNil)
+                     in case (Is (TPro Zero Zero [] [TVar Zero, TVar (Succ Zero)]), Is [EVar Zero, EVar (Succ Zero)], Is [ELamR ModeP Required TMultOne TMatchability (ELamR ModeP Required TMultMany TMatchability (ECoLam (TPro Zero Zero [] [TVar (Succ (Succ Zero)), TVar (Succ (Succ (Succ Zero)))]) (TPro Zero Zero [] [TVar (Succ Zero), TVar Zero]) (EVar (Succ (Succ Zero)))))]) of
+                            (Is idx, Is es, Is alts) ->
+                                case checkMultAppTree sig g (ECaseR TMultOne idx (ECon Zero Zero [] [TagTm, TagTm] [] [] es) (CoRefl idx) TMatchability alts) caseTy of
+                                    Just (CheckedMultAppTree [UMult MOne, UMult MMany] tree) ->
+                                        case preserveNeedCaseR sig g TMultOne idx Zero Zero [] [TagTm, TagTm] [] [] es (CoRefl idx) TMatchability alts caseTy tree LHere of
+                                            LiveNeedStep (TyCoApp (TyAppR (TyAppR _ (TyVar EHere)) (TyVar (EThere EHere))) (CRefl _)) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)) (NCaseR _ LHere) -> True
+                                            _ -> False
+                                    _ -> False
+        matchOk :: Bool
+        matchOk =
+            case (Is [ETerm TMatchability], Is (EVar Zero)) of
+                (Is g, Is v) ->
+                    let mTy = TyCaseMatch TyMatch (LiftedResult KMatchability) (TyVar EHere) (TyVar EHere)
+                        uTy = TyCaseMatch TyMatch (LiftedResult KMatchability) (TyVar EHere) (TyVar EHere)
+                        mUse = TUOCaseMatch (Is MOne) (TUOMatch (Is g)) (TUOVar (Is g) (Is Zero) EHere) (TUOVar (Is g) (Is Zero) EHere)
+                        uUse = TUOCaseMatch (Is MOne) (TUOMatch (Is g)) (TUOVar (Is g) (Is Zero) EHere) (TUOVar (Is g) (Is Zero) EHere)
+                     in case (preserveNeedCaseMatch [] g Matchable v v mTy mUse, preserveNeedCaseMatch [] g Unmatchable v v uTy uUse) of
+                            (LiveNeedStep (TyVar EHere) (TUOVar _ _ EHere) _ (NCase _ LHere), LiveNeedStep (TyVar EHere) (TUOVar _ _ EHere) _ (NCase _ (LThere LHere))) -> True
+                            _ -> False
+     in ordOk && retOk && matchOk
+
 -- | All Slice 9f Phase 1, Phase 2a, and Phase 2b runtime and proof-forcing tests.
 linearTests :: List (Tuple2 String Bool)
 linearTests =
@@ -5829,6 +5960,8 @@ linearTests =
     , ("linear preservation: level-downshifting fixes levels up to cutoff and decrements higher levels", testUnshiftUsageControl)
     , ("linear preservation: generalized erased beta rules contract arbitrary MultAppTree bodies", testNeedErasedBetaTrees)
     , ("linear preservation: generalized literal case substitutes arbitrary MultAppTree arms", testNeedCaseLitTrees)
+    , ("linear preservation: retained call-by-need beta allocates ELet across visibilities and guards dependent codomains", testNeedRetainedBeta)
+    , ("linear preservation: direct packed case wrappers handle mixed-slot, retained, and matchability cases", testNeedDirectCaseWrappers)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
