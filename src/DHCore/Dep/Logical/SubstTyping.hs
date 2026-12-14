@@ -97,7 +97,7 @@ import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
 import DHCore.Dep.Logical.FixNatRTransport (substNatFixR, substRetIhTy)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), RetIhTy, lamsLen (..), natFixR (..), retSuccCtx (..), retZeroCtx (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), isLevelHT, logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..), shiftRArgN (..))
-import qualified DHCore.Dep.Logical.NbE as Closed
+import DHCore.Dep.Logical.NbE qualified as Closed
 import DHCore.Dep.Logical.SubAction (actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.Typing
@@ -113,7 +113,7 @@ import DHCore.Dep.Sig (LookupAlg (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
 import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSizeSubDelay, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
-import DHCore.Dep.Subst (Hit (..), LookupSub (..), SubstAt (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), thickOf (..), tySubst (..), under (..), wfKindSubst (..))
+import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), thickOf (..), tySubst (..), under (..), wfKindSubst (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken

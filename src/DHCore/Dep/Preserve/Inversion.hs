@@ -16,7 +16,7 @@ module DHCore.Dep.Preserve.Inversion (
 
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), applyTyArgs (..), substKind (..), typeRepl (..))
-import DHCore.Dep.Typing (CoHas, Entry (..), HasKind (..), HasType (..), RCoHas, TypeRetKind)
+import DHCore.Dep.Typing (CoHas, Entry (..), HasKind (..), HasType, HasTypeM (..), RCoHas, TypeRetKind)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)

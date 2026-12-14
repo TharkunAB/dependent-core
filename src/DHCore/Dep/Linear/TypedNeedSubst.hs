@@ -138,9 +138,11 @@ import DHCore.Dep.Retained (substRetFun)
 import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is2), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupVal)
 import DHCore.Dep.StepLemmas (shiftCohEvidence, substApplyTyArgs, substCohRepl, substFieldMultsOk, substReflect, substRevTys, substSlotMultsOk)
 import DHCore.Dep.Subst (
-    Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType),
+    Hit,
+    HitM (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType),
     LookupSub (LSHit, LSMiss),
-    SubstAt (SS, SZ),
+    SubstAt,
+    SubstAtM (SS, SZ),
     Thick (ThS0, ThSS, ThZ),
     apartSubst,
     coSubst,
@@ -153,7 +155,7 @@ import DHCore.Dep.Subst (
  )
 import qualified DHCore.Dep.Subst as DepSubst
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
-import DHCore.Dep.Typing (CoHas, Entry (..), HasKind, HasType (TyLit), LitBranches (LBCons, LBNil), LookupEntry (EHere), RCoHas, SizeOrdHas, SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (CoHas, Entry (..), HasKind, HasType, HasTypeM (TyLit), LitBranches, LitBranchesM (LBCons, LBNil), LookupEntry (EHere), RCoHas, SizeOrdHas, SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))

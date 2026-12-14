@@ -47,7 +47,8 @@ accepts sig e = case checkClosed sig e of
     Nothing -> False
 
 -- | Force a typing derivation and return its rule count.
-derivSize :: HasType sig g e a -> Int
+derivSize :: HasTypeM m sig g e a -> Int
+derivSize (TyIdxFamily l ka kr) = 1 + lookupSize l + kargsSize ka + kindSize kr
 derivSize TyMatch = 1
 derivSize TyMultOne = 1
 derivSize TyMultMany = 1
@@ -120,6 +121,12 @@ wfDeclsSize (WfDeclsFamily wk formation wr ds) =
         RegisteredFamilyFormation Refl -> size
   where
     size = 1 + wfKindsSize wk + wfRulesSize wr + wfDeclsSize ds
+wfDeclsSize (WfDeclsIdxFamily wk kres scres formation wr ds) =
+    case formation of
+        OrdinaryFamilyFormation Refl -> size
+        RegisteredFamilyFormation Refl -> size
+  where
+    size = 1 + wfKindsSize wk + kindSize kres + scopedTySize scres + wfIdxRulesSize wr + wfDeclsSize ds
 wfDeclsSize (WfDeclsNew nw ds) = 1 + wfNewSize nw + wfDeclsSize ds
 
 wfNewSize :: WfNew sig ks rep -> Int
@@ -151,7 +158,7 @@ runtimeTypeSize (LiftedResult kr) = 1 + kindSize kr
 runtimeTypeSize (SoloResult kf) = 1 + kindSize kf
 runtimeTypeSize PrimitiveResult = 1
 
-litBranchesSize :: LitBranches sig g ks es t -> Int
+litBranchesSize :: LitBranchesM m sig g ks es t -> Int
 litBranchesSize LBNil = 1
 litBranchesSize (LBCons de ds) = 1 + derivSize de + litBranchesSize ds
 
@@ -185,6 +192,7 @@ kindSize (KCoArr k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KCoArrR k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KHidden trk p) = trkSize trk + 1 + derivSize p
 kindSize (KFamily l ka) = 1 + lookupSize l + kargsSize ka
+kindSize (KIdxFamily l ka kr) = 1 + lookupSize l + kargsSize ka + kindSize kr
 kindSize (KCon l) = 1 + lookupSize l
 kindSize KPrim = 1
 kindSize (KSolo ka) = 1 + kindSize ka
@@ -237,8 +245,11 @@ coSize (CTrans d1 d2) = 1 + coSize d1 + coSize d2
 coSize (CVar l) = 1 + entrySize l
 coSize (CFamily l li ka chosen) = 1 + lookupSize l + lookupSize li + kargsSize ka + selectSize chosen
 coSize (CFamilyCong l ds ka kb) = 1 + lookupSize l + coArgsSize ds + kargsSize ka + kargsSize kb
+coSize (CFamilyIdx l li ka chosen) = 1 + lookupSize l + lookupSize li + kargsSize ka + selectSize chosen
+coSize (CFamilyIdxCong l ds ka kb kra krb) = 1 + lookupSize l + coArgsSize ds + kargsSize ka + kargsSize kb + kindSize kra + kindSize krb
 coSize (CCon args k1 k2) = 1 + coArgsSize args + kindSize k1 + kindSize k2
 coSize (CApp c1 c2 k1 k2) = 1 + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
+coSize (CAppE c1 c2 d1 d2) = 1 + coSize c1 + coSize c2 + derivSize d1 + derivSize d2
 coSize (CCApp d0 k1 k2) = 1 + coSize d0 + kindSize k1 + kindSize k2
 coSize (CAppL h1 h2 c) = 1 + matchHeadSize h1 + matchHeadSize h2 + coSize c
 coSize (CAppR h1 h2 c) = 1 + matchHeadSize h1 + matchHeadSize h2 + coSize c
@@ -358,7 +369,7 @@ rcoArgsSize (RCoArgsNom c rest) = 1 + coSize c + rcoArgsSize rest
 rcoArgsSize (RCoArgsRep r rest) = 1 + rcoSize r + rcoArgsSize rest
 rcoArgsSize (RCoArgsPhant rest) = 1 + rcoArgsSize rest
 
-slotsOkSize :: SlotsOk sig g slots xs kos es env -> Int
+slotsOkSize :: SlotsOkM m sig g slots xs kos es env -> Int
 slotsOkSize SlotsNil = 1
 slotsOkSize (SlotsEx k rest) = 1 + kindSize k + slotsOkSize rest
 slotsOkSize (SlotsEq c rest) = 1 + coSize c + slotsOkSize rest
@@ -440,11 +451,11 @@ fieldMultsSize :: FieldMultsOk q mpis env pis -> Int
 fieldMultsSize FieldMultsNil = 1
 fieldMultsSize (FieldMultsCons mp rest) = 1 + multProdSize mp + fieldMultsSize rest
 
-altsOkSize :: AltsOk sig g q alts cs ts r -> Int
+altsOkSize :: AltsOkM m sig g q alts cs ts r -> Int
 altsOkSize AltsNil = 1
 altsOkSize (AltsCons sm d rest) = 1 + slotMultsSize sm + derivSize d + altsOkSize rest
 
-altsROkSize :: AltsROk sig g q alts cs ts i d j r -> Int
+altsROkSize :: AltsROkM m sig g q alts cs ts i d j r -> Int
 altsROkSize AltsRNil = 1
 altsROkSize (AltsRCons fo fm d rest) = 1 + fieldsOfSize fo + fieldMultsSize fm + derivSize d + altsROkSize rest
 
@@ -460,6 +471,7 @@ rolesOkSize RolesNil = 1
 rolesOkSize (RolesDecl rks rc rest) = 1 + roleKindsSize rks + roleConsSize rc + rolesOkSize rest
 rolesOkSize (RolesCoDecl rks rc rest) = 1 + roleKindsSize rks + roleConsSize rc + rolesOkSize rest
 rolesOkSize (RolesFamily rest) = 1 + rolesOkSize rest
+rolesOkSize (RolesIdxFamily rest) = 1 + rolesOkSize rest
 rolesOkSize (RolesNew rks rty rest) = 1 + roleKindsSize rks + roleTySize rty + rolesOkSize rest
 
 roleKindsSize :: RoleKinds rt rs ks rsRev -> Int
@@ -1000,6 +1012,11 @@ wfRulesSize :: WfFamilyRules sig ks rules -> Int
 wfRulesSize WfRulesNil = 1
 wfRulesSize (WfRulesCons wk Refl lhs rhs sc rs) = 1 + wfKindsSize wk + kargsSize lhs + kindSize rhs + scopedTySize sc + wfRulesSize rs
 
+-- | Force the kind and scope evidence of every declared index-valued family equation.
+wfIdxRulesSize :: WfIdxFamilyRules sig ks res rules -> Int
+wfIdxRulesSize WfIdxRulesNil = 1
+wfIdxRulesSize (WfIdxRulesCons wk Refl lhs rhs sc rs) = 1 + wfKindsSize wk + kargsSize lhs + kindSize rhs + scopedTySize sc + wfIdxRulesSize rs
+
 -- | Force the match and all earlier rigid mismatches of the requested equation.
 selectSize :: SelectedAt rs i us rhs env -> Int
 selectSize (AtFirst m) = 1 + matchesSize m
@@ -1041,6 +1058,7 @@ devoidCoSize (DCCon ds) = 1 + devoidCosSize ds
 devoidCoSize DCFamily = 1
 devoidCoSize (DCFamilyCong ds) = 1 + devoidCosSize ds
 devoidCoSize (DCApp d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCAppE d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCCApp d0 d1 d2) = 1 + devoidCoSize d0 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCAppL d) = 1 + devoidCoSize d
 devoidCoSize (DCAppR d) = 1 + devoidCoSize d

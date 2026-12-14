@@ -16,7 +16,7 @@ import DHCore.Dep.ScopedSelector.Closing (closeFrames (..), closeStep)
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..), Nested (..))
 import DHCore.Dep.Step (Step (..), Value, applyOrd (..))
 import DHCore.Dep.StrictFields (FieldsReady)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst)
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), tySubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

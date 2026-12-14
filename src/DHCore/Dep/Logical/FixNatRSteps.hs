@@ -25,7 +25,7 @@ import DHCore.Dep.Sig (AlgEq (..), Lookup (..), Sig, lookupAlgInd, lookupAlgUniq
 import DHCore.Dep.Step (stepTarget)
 import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RetVis, SlotTag (..), TermMode (..), Ty (..), coerRepl (..), reflect (..), shiftRepl (..), shiftTy (..), substE (..), termRepl (..))
-import DHCore.Dep.Typing (CoHas, Entry, HasType (..), KArgs (..), NonCastSteps (..), SlotsOk (..), Star (..), Step (..), StepsTo, WfSig)
+import DHCore.Dep.Typing (CoHas, Entry, HasType, HasTypeM (..), KArgs (..), NonCastSteps (..), SlotsOk, SlotsOkM (..), Star (..), Step (..), StepsTo, WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

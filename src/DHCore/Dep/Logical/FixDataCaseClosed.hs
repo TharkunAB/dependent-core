@@ -20,7 +20,7 @@ import DHCore.Dep.Logical.Skeleton (PosCode, SkelTy (SKCon), declBases (..), dec
 import DHCore.Dep.Logical.SubAction (actEAt (..), lenSL (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup, RoleTable, Sig, Slot, lookupUnique, lookupVal)
 import DHCore.Dep.Syntax (Expr (..), RArg, SlotTag, Ty, revTys (..), tConApp (..), tyArgs (..))
-import DHCore.Dep.Typing (AlgEq (..), HasType (..), SlotsOk, WfSig, lookupAlgInd, lookupAlgUnique)
+import DHCore.Dep.Typing (AlgEq (..), HasType, HasTypeM (..), SlotsOk, WfSig, lookupAlgInd, lookupAlgUnique)
 import Data.List.Dependent.All (All2)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

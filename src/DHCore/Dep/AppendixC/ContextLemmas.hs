@@ -27,7 +27,7 @@ module DHCore.Dep.AppendixC.ContextLemmas (
 import DHCore.Dep.Context (Insert (..), Is2 (..), Relax (..), relaxAll, relaxRel)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), indexRuntime)
 import DHCore.Dep.Rel (rxKind)
-import DHCore.Dep.Subst (SubstAt (..), hitKE, hitOf, kindSubst, runtimeSubst, wfKindSubst)
+import DHCore.Dep.Subst (SubstAt, SubstAtM (..), hitKE, hitOf, kindSubst, runtimeSubst, wfKindSubst)
 import DHCore.Dep.Syntax (Expr, RArg, Ty (..), cohEvidence (..))
 import DHCore.Dep.Typing (Entry (..), RuntimeType (..), Sig, WfKind (..), isSizeOrdPredShift, isSizeOrdPredSubst, relCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)

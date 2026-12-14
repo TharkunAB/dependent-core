@@ -33,13 +33,13 @@ import DHCore.Dep.Check (CheckRoles, InferredIn (..), checkRuntimeTypeIn, synthI
 import DHCore.Dep.Context (Insert (InsZ))
 import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Force (derivSize, runtimeTypeSize)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (reflectKind)
 import DHCore.Dep.Sig (Is (..), Sig)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst, under)
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), tySubst, under)
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
@@ -57,7 +57,7 @@ import DHCore.Dep.Syntax (
     substTy (..),
     unitBody (..),
  )
-import DHCore.Dep.Typing (CoHas (..), Entry (..), HasKind (..), HasType (..), LookupEntry (..), RuntimeType, lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (CoHas (..), Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), RuntimeType, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (kindWk)
 import Data.Fin.Dependent (Fin (..))
 import Data.Kind (Type)

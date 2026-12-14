@@ -55,7 +55,7 @@ module DHCore.Dep.Logical.SortedKernel (
 
 import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), mapTVar (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
 import DHCore.Dep.Family.Pattern (FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Logical.SortedComb
@@ -242,6 +242,15 @@ familyPatsS ::
     SortedTms Zero cs (toDescTys (substParamsList captures (patternArgs n ps)))
 familyPatsS cs captures n ps sc = familyPatsFromS cs captures (nextVar n ps) ps sc
 
+-- | Each parameter capture variable of a promoted pattern instantiates to a sorted type.
+familyParamVarsS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (tvs :: List Nat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescTys (substParamsList captures (mapTVar tvs)))
+familyParamVarsS cs _ [] _ = tmsNil cs
+familyParamVarsS cs captures (v : vs) sc =
+    tmsCons (familyCaptureS cs captures v sc) (familyParamVarsS cs captures vs sc)
+
 -- | Each capture in the remaining index range gives a sorted type.
 familyPatsFromS ::
     foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (ps :: List FamilyPat) ->
@@ -254,9 +263,9 @@ familyPatsFromS cs captures n (Capture : ps) sc =
 familyPatsFromS cs captures n (Constructor d xs : ps) sc =
     let st = familyAppS cs captures (TCon d) (patternArgsFrom n xs) (k0 cs) (familyPatsFromS cs captures n xs sc)
      in tmsCons st (familyPatsFromS cs captures (remainingVars n (Constructor d xs)) ps sc)
-familyPatsFromS cs captures n (Promoted d i xs : ps) sc =
-    let st = sCon (aM (tmsNil cs) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
-     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Promoted d i xs)) ps sc)
+familyPatsFromS cs captures n (Promoted d i tvs xs : ps) sc =
+    let st = sCon (aM (familyParamVarsS cs captures tvs sc) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
+     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Promoted d i tvs xs)) ps sc)
 
 -- | The marker type of a package kind is sorted.
 markerS :: foreach (cs :: List Cls) (k :: Kind) -> SortedL Zero cs (toDescK k) -> SortedL Zero cs (toDescTy (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability))
@@ -496,9 +505,21 @@ coS sig g cx (CoFamily _ _ ts _) (CFamily lf lr ka _) =
                  in sCon (aM st (aM (familyPatsS cs (revTys ts) Zero ps sr) (nl g)))
 coS sig g cx (CoFamilyCong _ cs) (CFamilyCong _ d _ _) =
     sCon (aM (coArgsS sig g cx cs d) (nl g))
+coS sig g cx (CoFamily _ _ ts _) (CFamilyIdx lf lr ka _) =
+    case lookupVal sig lf of
+        Is (MkIdxFamilyDecl _ _ mode rules) -> case lookupVal (executableRules mode rules) lr of
+            Is (MkFamilyRule _ ps _) ->
+                let cs = clsList g
+                    st = kargsS sig g cx ts ka
+                    sr = revAppendS ts [] st (tmsNil cs)
+                 in sCon (aM st (aM (familyPatsS cs (revTys ts) Zero ps sr) (nl g)))
+coS sig g cx (CoFamilyCong _ cs) (CFamilyIdxCong _ d _ _ _ _) =
+    sCon (aM (coArgsS sig g cx cs d) (nl g))
 coS sig g cx (CoCon _ cs) (CCon d _ _) =
     sCon (aM (coArgsS sig g cx cs d) (nl g))
 coS sig g cx (CoApp cf ca) (CApp df da _ _) =
+    sCon (aO (coS sig g cx cf df) (aO (coS sig g cx ca da) (nl g)))
+coS sig g cx (CoAppE cf ca) (CAppE df da _ _) =
     sCon (aO (coS sig g cx cf df) (aO (coS sig g cx ca da) (nl g)))
 coS sig g cx (CoCApp cf c1 c2) (CCApp df k1 k2) =
     case k1 of
@@ -680,6 +701,7 @@ hkS _ g _ (TVar x) (KVarR l) = sVar g x l AccTy
 hkS _ g _ (TVar x) (KVarO l) = sVar g x l AccTy
 hkS sig g cx (THidden p) (KHidden _ d) = sCon (aO (relS g (sj (tyS sig (relCtx g) (relSC g cx) p d))) (nl g))
 hkS sig g cx (TFam _ args) (KFamily _ ka) = sCon (aM (kargsS sig g cx args ka) (nl g))
+hkS sig g cx (TFam _ args) (KIdxFamily _ ka _) = sCon (aM (kargsS sig g cx args ka) (nl g))
 hkS sig g cx (TSolo a) (KSolo ka) = soloTyS g (hkS sig g cx a ka)
 hkS sig g cx (TArr _ m mp a (TSolo b)) (KArrSolo dm dmp da db) =
     sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (soloTyS g (hkS sig g cx b db)) (nl g)))))
@@ -747,17 +769,17 @@ rtS sig g cx (TSolo a) (SoloResult ka) = soloTyS g (hkS sig g cx a ka)
 rtS _ g _ (TPrim _) PrimitiveResult = k0 (clsList g)
 
 -- | The alternatives of a literal match are sorted.
-litS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (es :: List Expr) -> LitBranches sig g ks es t -> SortedTms Zero (clsList g) (toDescEs es)
+litS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (es :: List Expr) -> LitBranchesM m sig g ks es t -> SortedTms Zero (clsList g) (toDescEs es)
 litS _ g _ [] LBNil = tmsNil (clsList g)
 litS sig g cx (e : es) (LBCons d r) = tmsCons (sj (tyS sig g cx e d)) (litS sig g cx es r)
 
 -- | The alternatives of an ordinary match are sorted.
-altsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts r -> SortedTms Zero (clsList g) (toDescEs alts)
+altsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsOkM m sig g q alts cs ts r -> SortedTms Zero (clsList g) (toDescEs alts)
 altsS _ g _ [] AltsNil = tmsNil (clsList g)
 altsS sig g cx (alt : alts) (AltsCons _ d r) = tmsCons (sj (tyS sig g cx alt d)) (altsS sig g cx alts r)
 
 -- | The alternatives of a retained match are sorted.
-altsRS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsROk sig g q alts cs ts i d j r -> SortedTms Zero (clsList g) (toDescEs alts)
+altsRS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsROkM m sig g q alts cs ts i d j r -> SortedTms Zero (clsList g) (toDescEs alts)
 altsRS _ g _ [] AltsRNil = tmsNil (clsList g)
 altsRS sig g cx (alt : alts) (AltsRCons _ _ d r) = tmsCons (sj (tyS sig g cx alt d)) (altsRS sig g cx alts r)
 
@@ -773,7 +795,7 @@ slotsS ::
     foreach (sig :: Sig) (g :: List Entry) ->
     SortedCtx g ->
     foreach (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     SlotsSorted g xs kos es
 slotsS _ g _ [] [] [] SlotsNil = SlotsSorted (tmsNil (clsList g)) (tmsNil (clsList g)) (tmsNil (clsList g))
 slotsS sig g cx (x : xs) kos es (SlotsEx d r) = case slotsS sig g cx xs kos es r of
@@ -923,7 +945,7 @@ sizeSubS sig g cx (SubDelay s i k f hh le pw) (SSubDelay di dk df dh dle dpw) =
                     (sCon (aO sk (aO (hkS sig g cx hh dh) (nl g))))
 
 -- | A typing judgment has a sorted expression and a sorted type.
-tyS :: forall res. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasType sig g e res -> TyS g e res
+tyS :: forall m res. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasTypeM m sig g e res -> TyS g e res
 tyS _ g cx (EVar x) (TyVar l) = case lookupSorted g l cx of
     SETerm s -> TyS (sVar g x l AccEx) s
 tyS _ g cx (EVar x) (TyVarR l) = case lookupSorted g l cx of
@@ -1223,6 +1245,9 @@ tyS sig g cx (EForce j ev d) (TyForce dd dj dev) = case tyS sig g cx d dd of
                 (sCon (aO (argOneInv (argsHead (argsTail (sConInv td)))) (aO sjj (nl g))))
 tyS sig g cx (ECoerceSize e sc) (TyCoerceSize de dsc) = case sizeSubS sig g cx sc dsc of
     SizeSubSorted s sb -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO s (nl g)))) sb
+tyS sig g cx (ETy (TFam _ args)) (TyIdxFamily l ka kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ res _ _) ->
+        TyS (sCon (aO (sCon (aM (kargsS sig g cx args ka) (nl g))) (nl g))) (hkS sig g cx (substParams (revTys args) res) kr)
 
 -- | The fold gives the 'KernelSorted' record.
 kernelSorted :: KernelSorted

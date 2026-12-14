@@ -75,7 +75,7 @@ promotedHeadOf (UFix _) = UnknownPromotion
 capturesU :: FamilyPat -> U -> List U -> Maybe (List U)
 capturesU Capture u suf = Just (u : suf)
 capturesU (Constructor d ps) u suf = spineMatch d ps suf (uConSpine u)
-capturesU (Promoted d i ps) u suf = promotedMatch d i ps suf (promotedHead u)
+capturesU (Promoted d i _ ps) u suf = promotedMatch d i ps suf (promotedHead u)
 
 promotedMatch :: Nat -> Nat -> List FamilyPat -> List U -> PromotedHead -> Maybe (List U)
 promotedMatch _ _ _ _ NoPromotedHead = Nothing
@@ -103,7 +103,7 @@ eitherMiss False b = b
 excludesU :: FamilyPat -> U -> Bool
 excludesU Capture _ = False
 excludesU (Constructor d ps) u = spineMiss d ps (uConSpine u)
-excludesU (Promoted d i ps) u = promotedMiss d i ps (promotedHead u)
+excludesU (Promoted d i _ ps) u = promotedMiss d i ps (promotedHead u)
 
 promotedMiss :: Nat -> Nat -> List FamilyPat -> PromotedHead -> Bool
 promotedMiss _ _ _ NoPromotedHead = False
@@ -152,7 +152,7 @@ matchingU (Constructor d ps) u suf = case inspect uConSpine u of
         SameHead -> case matchingUs ps args suf of
             NoCapture -> NoCapture
             HasCapture env m -> HasCapture env (MatchCon (Is args) Refl m)
-matchingU (Promoted d i ps) u suf = case promotedHeadOf u of
+matchingU (Promoted d i _ ps) u suf = case promotedHeadOf u of
     UnknownPromotion -> NoCapture
     KnownPromotion -> case u of
         UCon (Succ e) j args -> case heads d e of
@@ -182,7 +182,7 @@ excludingU (Constructor d ps) u = case inspect uConSpine u of
         SameHead -> case excludingUs ps args of
             NoClash -> NoClash
             HasClash m -> HasClash (MissBelow (Is args) Refl m)
-excludingU (Promoted d i ps) u = case promotedHeadOf u of
+excludingU (Promoted d i _ ps) u = case promotedHeadOf u of
     UnknownPromotion -> NoClash
     KnownPromotion -> case u of
         UCon (Succ e) j args -> case heads d e of
@@ -206,7 +206,7 @@ reflectsMatch :: foreach (p :: FamilyPat) (u :: U) (suf :: List U) -> MatchU p u
 reflectsMatch Capture _ _ MatchCapture = Refl
 reflectsMatch (Constructor d ps) _ suf (MatchCon (Is args) Refl m) = case eqNatRefl d of
     Refl -> reflectsMatches ps args suf m
-reflectsMatch (Promoted d i ps) (UCon (Succ _) _ args) suf (MatchPromoted m) = case eqNatRefl d of
+reflectsMatch (Promoted d i _ ps) (UCon (Succ _) _ args) suf (MatchPromoted m) = case eqNatRefl d of
     Refl -> case eqNatRefl i of
         Refl -> reflectsMatches ps args suf m
 
@@ -231,12 +231,12 @@ reflectsMiss (Constructor d _) u (MissHead _ eq neq) = case inspect uConSpine u 
     Reveal NoUConSpine Refl -> case eq of {}
 reflectsMiss (Constructor d ps) _ (MissBelow (Is args) Refl m) = case eqNatRefl d of
     Refl -> reflectsMisses ps args m
-reflectsMiss (Promoted d _ _) (UCon (Succ e) _ _) (MissPromotedDecl neq) = case different d e neq of
+reflectsMiss (Promoted d _ _ _) (UCon (Succ e) _ _) (MissPromotedDecl neq) = case different d e neq of
     Refl -> Refl
-reflectsMiss (Promoted d i _) (UCon (Succ _) j _) (MissPromotedTag neq) = case eqNatRefl d of
+reflectsMiss (Promoted d i _ _) (UCon (Succ _) j _) (MissPromotedTag neq) = case eqNatRefl d of
     Refl -> case different i j neq of
         Refl -> Refl
-reflectsMiss (Promoted d i ps) (UCon (Succ _) _ args) (MissPromotedBelow m) = case eqNatRefl d of
+reflectsMiss (Promoted d i _ ps) (UCon (Succ _) _ args) (MissPromotedBelow m) = case eqNatRefl d of
     Refl -> case eqNatRefl i of
         Refl -> reflectsMisses ps args m
 
@@ -252,7 +252,7 @@ noMiss :: foreach (p :: FamilyPat) (u :: U) -> MatchU p u suf env -> excludesU p
 noMiss Capture _ MatchCapture = Refl
 noMiss (Constructor d ps) _ (MatchCon (Is args) Refl m) = case eqNatRefl d of
     Refl -> matchExcludesNone ps args m
-noMiss (Promoted d i ps) (UCon (Succ _) _ args) (MatchPromoted m) = case eqNatRefl d of
+noMiss (Promoted d i _ ps) (UCon (Succ _) _ args) (MatchPromoted m) = case eqNatRefl d of
     Refl -> case eqNatRefl i of
         Refl -> matchExcludesNone ps args m
 

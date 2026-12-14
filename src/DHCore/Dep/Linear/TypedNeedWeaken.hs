@@ -193,7 +193,7 @@ import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoTrans), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), TermMode (ModeP), Ty (..), instTm (..), lowerTy (..), reflect (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftKind (..), shiftRArgs (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tyArgs (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), HasKind (KArr, KMultMany, KMultOne, KTm), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RuntimeType, SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas (CTrans), Entry (..), HasKind (KArr, KMultMany, KMultOne, KTm), HasType, HasTypeM (..), KArgs, LitBranches, LitBranchesM (..), LookupEntry (EHere, EThere), RuntimeType, SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
 import DHCore.Dep.Weaken (algConsVal, apartShift, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, subMultWk, tyWk)
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)

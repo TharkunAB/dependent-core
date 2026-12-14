@@ -608,7 +608,7 @@ sizeSubEndsAt g l = case entryAt g l of
 {- | The type of an expression, from its derivation. See Note [Type
 reconstruction].
 -}
-typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> Is a
+typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasTypeM m sig g e a -> Is a
 typeOfD _ _ (EMatch _) TyMatch = Is TMatchability
 typeOfD _ _ EMultOne TyMultOne = Is TMultiplicity
 typeOfD _ _ EMultMany TyMultMany = Is TMultiplicity
@@ -688,6 +688,8 @@ typeOfD sig g (EForce j _ d) (TyForce dd _ _) = case delayedParts (typeOfD sig g
     DelayedParts _ _ f -> Is (TApp f j)
 typeOfD sig g (ECoerceSize _ sc) (TyCoerceSize _ dsc) = case sizeSubEnds sig g sc dsc of
     Is2 _ b -> Is b
+typeOfD sig _ (ETy (TFam _ args)) (TyIdxFamily l _ _) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ res _ _) -> Is (substParams (revTys args) res)
 typeOfD _ _ (ETy _) d = case d of {}
 
 -- | The kind of a type, from its kinding derivation.
@@ -728,6 +730,8 @@ kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
 kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
 kindOfD sig g (THidden p) (KHidden _ dp) = case typeOfD sig (relCtx g) p dp of Is (TExists _ k _) -> Is k
 kindOfD _ _ (TFam _ _) (KFamily _ _) = Is KType
+kindOfD sig _ (TFam _ args) (KIdxFamily l _ _) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ res _ _) -> Is (KTy (substParams (revTys args) res))
 kindOfD _ _ (TPrim p) KPrim = Is (KUnboxed (primRep p))
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
     Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
@@ -826,11 +830,19 @@ coEnds sig _ (CoFamily f _ ts _) (CFamily l li _ _) = case lookupVal sig l of
         Is (MkFamilyRule _ ps rhs) -> Is2 (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
 coEnds sig g (CoFamilyCong f cs) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> Is2 (TFam f as) (TFam f bs)
+coEnds sig _ (CoFamily f _ ts _) (CFamilyIdx l li _ _) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ _ mode rules) -> case lookupVal (executableRules mode rules) li of
+        Is (MkFamilyRule _ ps rhs) -> Is2 (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
+coEnds sig g (CoFamilyCong f cs) (CFamilyIdxCong _ ds _ _ _ _) = case coEndsArgs sig g cs ds of
+    Is2 as bs -> Is2 (TFam f as) (TFam f bs)
 coEnds sig g (CoCon d kos) (CCon cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
         Is2 a1 a2 -> Is2 (TApp f1 a1) (TApp f2 a2)
+coEnds sig g (CoAppE c1 c2) (CAppE d1 d2 _ _) = case coEnds sig g c1 d1 of
+    Is2 f1 f2 -> case coEnds sig g c2 d2 of
+        Is2 a1 a2 -> Is2 (TTm (EApp (unreflect f1) (unreflect a1))) (TTm (EApp (unreflect f2) (unreflect a2)))
 coEnds sig g (CoCApp c0 c1 c2) (CCApp d0 _ _) = case coEnds sig g c0 d0 of
     Is2 f1 f2 -> Is2 (TCApp f1 c1) (TCApp f2 c2)
 coEnds sig g (CoAppL co) (CAppL _ _ d) = case coEnds sig g co d of
@@ -1484,6 +1496,7 @@ wfDeclAt wd (LThere l) = case wd of
     WfDeclsCoCons _ _ wd' -> wfDeclAt wd' l
     WfDeclsNew _ wd' -> wfDeclAt wd' l
     WfDeclsFamily _ _ _ wd' -> wfDeclAt wd' l
+    WfDeclsIdxFamily _ _ _ _ _ wd' -> wfDeclAt wd' l
 
 -- | The well-formedness of an algebraic (inductive or coinductive) declaration.
 wfAlgAt :: WfDecls sig ds -> LookupAlg ds d ks cs -> WfCons sig ks cs
@@ -1497,6 +1510,7 @@ wfAlgAt wd (LookupAlg (LThere l) alg) = case wd of
     WfDeclsCoCons _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
     WfDeclsNew _ wd' -> wfAlgAt wd' (LookupAlg l alg)
     WfDeclsFamily _ _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
+    WfDeclsIdxFamily _ _ _ _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
@@ -1516,6 +1530,8 @@ rolesDeclAt r (LThere l) = case r of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
     RolesFamily rest -> case rolesDeclAt rest l of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesIdxFamily rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Extract role evidence for an algebraic (inductive or coinductive) declaration.
 rolesAlgAt :: RolesOk sig rt ds rts -> LookupAlg ds d ks cs -> RolesDeclAt rt rts d ks cs
@@ -1532,6 +1548,8 @@ rolesAlgAt r (LookupAlg (LThere l) alg) = case r of
     RolesNew _ _ rest -> case rolesAlgAt rest (LookupAlg l alg) of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
     RolesFamily rest -> case rolesAlgAt rest (LookupAlg l alg) of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesIdxFamily rest -> case rolesAlgAt rest (LookupAlg l alg) of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
@@ -1551,6 +1569,8 @@ rolesNewAt r (LThere l) = case r of
     RolesNew _ _ rest -> case rolesNewAt rest l of
         RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
     RolesFamily rest -> case rolesNewAt rest l of
+        RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+    RolesIdxFamily rest -> case rolesNewAt rest l of
         RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
 
 -- | The well-formedness of the fields of a constructor.

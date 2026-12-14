@@ -101,8 +101,10 @@ import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Params (addNatSuccR, addNatZeroR, shiftReplNCoh)
 import DHCore.Dep.Step (Step)
 import DHCore.Dep.Subst (
-    Hit (..),
-    SubstAt (..),
+    Hit,
+    HitM (..),
+    SubstAt,
+    SubstAtM (..),
     coSubst,
     kindSubst,
     rcoSubst,

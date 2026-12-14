@@ -27,7 +27,7 @@ import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), actTyShift, lenS
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), instTm (..), reflect (..), shiftRepl (..), shiftTy (..), substE (..), termRepl (..))
 import DHCore.Dep.Typing (Entry (..), HasType)
 import Data.Nat.Dependent (Nat (..))

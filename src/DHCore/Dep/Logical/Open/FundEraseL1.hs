@@ -109,7 +109,7 @@ import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView)
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..), SubstAt (..))
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..))
 import DHCore.Dep.Syntax hiding (RCoApp, shiftEN)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

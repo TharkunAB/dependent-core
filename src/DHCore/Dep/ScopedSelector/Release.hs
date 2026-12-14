@@ -65,7 +65,7 @@ import DHCore.Dep.ScopedSelector.Nesting (CloseRTerm, Frames (..), Nested (..))
 import DHCore.Dep.ScopedSelector.Observation (WitnessAt (..), observeHead)
 import DHCore.Dep.ScopedSelector.Origin (FieldFrame (..))
 import DHCore.Dep.Step (PackedWitness (..), Step (..), StepsTo, stepTarget)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst, under)
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), tySubst, under)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Trace (traceSubst)
 import DHCore.Dep.Typing

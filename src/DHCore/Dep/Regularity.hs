@@ -10,7 +10,7 @@ import DHCore.Dep.Fresh (FreshTy, freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Rel (relWkWfKind)
 import DHCore.Dep.Retained (RetFunView (..), mkRetFun (..), retFunView)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst, runtimeSubst, wfKindSubst)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst, runtimeSubst, wfKindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -40,7 +40,7 @@ therefore use 'lowerFreshTerm', which supplies the constant-size dummy witness
 -- | Remove a fresh ordinary binder with an actual typed argument.
 lowerTermResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) ->
-    FreshTy Zero b -> HasType sig g e a -> RuntimeType sig (ETerm a : g) b -> RuntimeType sig g (lowerTy b)
+    FreshTy Zero b -> HasTypeM m sig g e a -> RuntimeType sig (ETerm a : g) b -> RuntimeType sig g (lowerTy b)
 lowerTermResult sig g a b e fresh de kb = case freshIndepTy @(termRepl e) @Lower fresh of
     Refl -> runtimeSubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e b (SZ (Is (ETerm a)) (HitTerm (Is e) de)) kb
 
@@ -122,7 +122,7 @@ appResult (LiftedResult (KArrPrim _ _ _)) = PrimitiveResult
 -- | Instantiate a retained function body by its checked argument.
 appRetResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) ->
-    HasType sig g e a -> RuntimeType sig g (TPi tm vis mp a b) -> HasKind sig g (instTm b e) KType
+    HasTypeM m sig g e a -> RuntimeType sig g (TPi tm vis mp a b) -> HasKind sig g (instTm b e) KType
 appRetResult sig g a b e de (LiftedResult (KPi _ _ _ kb)) =
     kindSubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e b (SZ (Is (ERet a)) (HitRet (Is e) de)) kb
 

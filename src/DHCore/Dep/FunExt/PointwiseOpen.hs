@@ -33,9 +33,9 @@ import DHCore.Dep.Logical.Wk (Wk (WkId))
 import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Step (SCase, SCoBeta), StepsTo)
-import DHCore.Dep.Subst (Hit (HitRet))
+import DHCore.Dep.Subst (Hit, HitM (HitRet))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (CoHas, Entry (ERet), HasType (TyCon), SlotsOk (SlotsEq, SlotsNil), WfSig)
+import DHCore.Dep.Typing (CoHas, Entry (ERet), HasType, HasTypeM (TyCon), SlotsOk, SlotsOkM (SlotsEq, SlotsNil), WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), starTrans)

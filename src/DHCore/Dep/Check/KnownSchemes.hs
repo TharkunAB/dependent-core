@@ -34,6 +34,7 @@ candidates (MkDecl _ _ : sig) = candidates sig
 candidates (MkCoDecl _ _ : sig) = candidates sig
 candidates (MkNewDecl ks t : sig) = Candidate ks t : candidates sig
 candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn (executableRules mode rules) (candidates sig)
+candidates (MkIdxFamilyDecl ks res _ _ : sig) = Candidate ks res : candidates sig
 
 candidatesIn :: List FamilyRule -> List Candidate -> List Candidate
 candidatesIn [] rest = rest

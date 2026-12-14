@@ -132,7 +132,7 @@ import DHCore.Dep.Syntax (
     typeRepl (..),
     unreflect (..),
  )
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), Entry (..), HasKind, HasType (..), KArgs (..), LookupEntry (..), WfSig)
+import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), Entry (..), HasKind, HasType, HasTypeM (..), KArgs (..), LookupEntry (..), WfSig)
 import Data.Kind (Type)
 import Data.Lambda.Substitution.Dependent
 import Data.List.Dependent.All (Lookup (..))
@@ -717,6 +717,7 @@ lookupDeclConCount (MkDecl _ _ : _) Zero (LookupAlg LHere AlgInd) = Refl
 lookupDeclConCount (MkCoDecl _ _ : _) Zero (LookupAlg LHere AlgCo) = Refl
 lookupDeclConCount (MkNewDecl _ _ : _) Zero (LookupAlg LHere alg) = case alg of {}
 lookupDeclConCount (MkFamilyDecl _ _ _ : _) Zero (LookupAlg LHere alg) = case alg of {}
+lookupDeclConCount (MkIdxFamilyDecl _ _ _ _ : _) Zero (LookupAlg LHere alg) = case alg of {}
 lookupDeclConCount (_ : ds) (Succ d) (LookupAlg (LThere hit) alg) = lookupDeclConCount ds d (LookupAlg hit alg)
 
 altsOkLen ::

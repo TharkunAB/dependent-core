@@ -17,7 +17,7 @@ import DHCore.Dep.Meta (unreflectTyping)
 import DHCore.Dep.Prim (primRep (..))
 import DHCore.Dep.Rel (relWkCo, relWkKind)
 import DHCore.Dep.Sig (instSlotAt (..), lookupVal, slotOrder (..))
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -99,18 +99,19 @@ data Projection sig g where
 type Project sig g slots = forall f. foreach (idx :: Nat) (r :: Role) -> SlotAt slots idx f r -> Maybe (Projection sig g)
 
 -- | The supplied witnesses before the requested field, in application order.
-data Inputs sig g where
-    EndInputs :: Inputs sig g
-    TypeInput :: foreach (x :: Ty) (k :: Kind) -> HasKind sig g x k -> Maybe (Projection sig g) -> Inputs sig g -> Inputs sig g
-    CoInput :: foreach (c :: Co) (l :: Ty) (r :: Ty) -> CoHas sig g c l r -> Maybe (Projection sig g) -> Maybe (Projection sig g) -> Inputs sig g -> Inputs sig g
-    TermInput :: foreach (e :: Expr) (a :: Ty) -> HasType sig g e a -> Maybe (Projection sig g) -> Inputs sig g -> Inputs sig g
+data Inputs (m :: EvalMode) sig g where
+    EndInputs :: Inputs m sig g
+    TypeInput :: foreach (x :: Ty) (k :: Kind) -> HasKind sig g x k -> Maybe (Projection sig g) -> Inputs m sig g -> Inputs m sig g
+    CoInput :: foreach (c :: Co) (l :: Ty) (r :: Ty) -> CoHas sig g c l r -> Maybe (Projection sig g) -> Maybe (Projection sig g) -> Inputs m sig g -> Inputs m sig g
+    TermInput :: foreach (e :: Expr) (a :: Ty) -> HasTypeM m sig g e a -> Maybe (Projection sig g) -> Inputs m sig g -> Inputs m sig g
 
 prefix ::
+    forall m k f r.
     foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    SlotAt slots k f r -> SlotsOk sig g slots xs kos es env -> Project sig g slots -> Inputs sig g
+    SlotAt slots k f r -> SlotsOkM m sig g slots xs kos es env -> Project sig g slots -> Inputs m sig g
 prefix _ _ [] _ _ _ _ sa _ _ = case sa of {}
 prefix sig g (SEx _ : slots) env (x : xs) kos es sa (SlotsEx kx rest) at =
-    let more :: forall pos field demand. SlotAt slots pos field demand -> Maybe (Projection sig g) -> Project sig g slots -> Inputs sig g
+    let more :: forall pos field demand. SlotAt slots pos field demand -> Maybe (Projection sig g) -> Project sig g slots -> Inputs m sig g
         more s cast below = case kindOfD sig g x kx of Is k -> TypeInput x k kx cast (prefix sig g slots (ArgTy x : env) xs kos es s rest below)
      in case sa of
             SAExKHere -> EndInputs
@@ -149,8 +150,8 @@ data Witness sig g k where
     Witness :: foreach (x :: Ty) -> HasKind sig g x k -> Witness sig g k
 
 -- | A term after transport to its destination field type.
-data ValueAt sig g a where
-    ValueAt :: foreach (e :: Expr) -> HasType sig g e a -> ValueAt sig g a
+data ValueAt (m :: EvalMode) sig g a where
+    ValueAt :: foreach (e :: Expr) -> HasTypeM m sig g e a -> ValueAt m sig g a
 
 -- | Check both runtime representations of an inserted term-index cast.
 indexSort :: foreach (a :: Ty) -> WfKind sig g (KTy a) -> Kind
@@ -200,7 +201,7 @@ castWitness g k j x wa wb kx cast = case cast of
         _ -> Nothing
     Just (RepProjection _ _ _) -> Nothing
 
-castValue :: foreach (a :: Ty) (b :: Ty) (e :: Expr) -> HasType sig g e a -> HasKind sig g b KType -> Maybe (Projection sig g) -> Maybe (ValueAt sig g b)
+castValue :: foreach (a :: Ty) (b :: Ty) (e :: Expr) -> HasTypeM m sig g e a -> HasKind sig g b KType -> Maybe (Projection sig g) -> Maybe (ValueAt m sig g b)
 castValue a b e de _ Nothing = eqTy a b >>=? \Refl -> Just (ValueAt e de)
 castValue a b e de kb (Just (NomProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECast e c) (TyCast de d kb))
 castValue a b e de kb (Just (RepProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECastR e c) (TyCastR de d kb))
@@ -231,11 +232,11 @@ openType sig g k b x kb kx = kindSubst sig Zero (EType k : g) g (RANom (replCo (
 openCoer :: foreach (sig :: Sig) (g :: List Entry) (l :: Ty) (r :: Ty) (b :: Ty) (c :: Co) -> HasKind sig (ECoer l r : g) b KType -> CoHas sig g c l r -> HasKind sig g (instCo b c) KType
 openCoer sig g l r b c kb dc = kindSubst sig Zero (ECoer l r : g) g (RANom c) (ETy unitBody) b (SZ (Is (ECoer l r)) (HitCoer (Is c) dc)) kb
 
-openTerm :: foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) -> HasKind sig (ERet a : g) b KType -> HasType sig g e a -> HasKind sig g (instTm b e) KType
+openTerm :: foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) -> HasKind sig (ERet a : g) b KType -> HasTypeM m sig g e a -> HasKind sig g (instTm b e) KType
 openTerm sig g a b e kb de = kindSubst sig Zero (ERet a : g) g (RANom (replCo (termRepl e))) e b (SZ (Is (ERet a)) (HitRet (Is e) de)) kb
 
 -- | Open the source and destination schemas in lockstep. Each cast uses the proof of its own earlier slot.
-pushPrefix :: foreach (sig :: Sig) (g :: List Entry) (source :: Ty) (dest :: Ty) (want :: Ty) -> HasKind sig g source KType -> HasKind sig g dest KType -> Inputs sig g -> Maybe (FieldKind sig g want)
+pushPrefix :: foreach (sig :: Sig) (g :: List Entry) (source :: Ty) (dest :: Ty) (want :: Ty) -> HasKind sig g source KType -> HasKind sig g dest KType -> Inputs m sig g -> Maybe (FieldKind sig g want)
 pushPrefix _ _ _ (TCoArr t _ _) want _ (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
 pushPrefix sig g (TAll _ _ s a) (TAll _ _ d b) want (KAll _ ws hsa) (KAll _ wd hdb) (TypeInput x k kx cast rest) =
     eqKind s k >>=? \Refl ->
@@ -252,7 +253,7 @@ pushPrefix sig g (TPi _ _ _ s a) (TPi _ _ _ d b) want (KPi _ _ _ hsa) (KPi _ _ k
             pushPrefix sig g (instTm a e) (instTm b f) want (openTerm sig g s a e hsa de) (openTerm sig g d b f hdb df) rest
 pushPrefix _ _ _ _ _ _ _ _ = Nothing
 
-applyPrefix :: foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (want :: Ty) -> HasKind sig g schema KType -> Inputs sig g -> Maybe (FieldKind sig g want)
+applyPrefix :: foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (want :: Ty) -> HasKind sig g schema KType -> Inputs m sig g -> Maybe (FieldKind sig g want)
 applyPrefix _ _ (TCoArr t _ _) want (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
 applyPrefix sig g (TAll _ _ dom b) want (KAll _ _ kb) (TypeInput x k kx _ rest) =
     eqKind dom k >>=? \Refl ->
@@ -277,6 +278,7 @@ paramKinds wd (LookupAlg (LThere l) alg) = case wd of
     WfDeclsCoCons _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
     WfDeclsNew _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
     WfDeclsFamily _ _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
+    WfDeclsIdxFamily _ _ _ _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
 
 algParts :: foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is2 ks cs
 algParts sig (LookupAlg ld alg) = case lookupVal sig ld of
@@ -294,7 +296,7 @@ fieldKind ::
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
     KArgs sig g ts ks [] ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     Maybe (FieldKind sig g want)
 fieldKind sig g ts env xs kos es want ws ld lc sa ka checked = case algParts sig ld of
     Is2 ks cs -> case lookupVal cs lc of
@@ -305,7 +307,7 @@ fieldKind sig g ts env xs kos es want ws ld lc sa ka checked = case algParts sig
                         applyPrefix sig g (substParams (revTys ts) generic) want hk (prefix sig g slots env xs kos es sa checked (\_ _ _ -> Nothing))
 
 -- | Specialize the same declaration at both parameter environments before pushing its prefix.
-rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) -> WfSig sig -> LookupAlg sig d ks cs -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOk sig g slots xs kos es (tyArgs (revTys as)) -> Project sig g slots -> Maybe (FieldKind sig g want)
+rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) -> WfSig sig -> LookupAlg sig d ks cs -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOkM m sig g slots xs kos es (tyArgs (revTys as)) -> Project sig g slots -> Maybe (FieldKind sig g want)
 rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case algParts sig ld of
     Is2 ks cs -> case lookupVal cs lc of
         Is (MkCon slots) -> case wfConAt (wfAlgAt ws ld) lc of
@@ -322,7 +324,7 @@ rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case al
                                     )
 
 -- | Project an earlier slot at its required role from a representational coercion.
-repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> LookupAlg sig d ps cs -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
+repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> LookupAlg sig d ps cs -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOkM Irrel sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
 repProjection slots j c as bs xs ks es dc le re ld lc sl ok n roleTag sa =
     let ord = slotOrder slots
      in case Is (instSlotAt slots n (tyArgs (revTys as)) xs ks es) of

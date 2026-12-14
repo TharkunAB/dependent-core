@@ -154,7 +154,7 @@ import DHCore.Dep.Sig
 import DHCore.Dep.Step (FunSubMult (..), LamValue (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (FieldMultsOk (..), SlotMultsOk (..), SlotsOk (..))
+import DHCore.Dep.Typing (FieldMultsOk (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..))
 import DHCore.Type (thick)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

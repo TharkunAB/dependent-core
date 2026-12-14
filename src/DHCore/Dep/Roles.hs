@@ -247,6 +247,7 @@ initParams (_ : ks) = RPhant : initParams ks
 -- | Initial all-phantom role list for one declaration.
 initDecl :: Decl -> List Role
 initDecl (MkFamilyDecl ks _ _) = nominalParams ks
+initDecl (MkIdxFamilyDecl ks _ _ _) = nominalParams ks
 initDecl (MkDecl ks _) = initParams ks
 initDecl (MkCoDecl ks _) = initParams ks
 initDecl (MkNewDecl ks _) = initParams ks
@@ -440,6 +441,7 @@ bumpCons rt (c : cs) rs = bumpCons rt cs (bumpCon rt c rs)
 -- | One demand pass for one declaration (in source parameter order).
 stepDecl :: RoleTable -> Decl -> List Role -> List Role
 stepDecl _ (MkFamilyDecl ks _ _) _ = nominalParams ks
+stepDecl _ (MkIdxFamilyDecl ks _ _ _) _ = nominalParams ks
 stepDecl rt (MkDecl ks cs) rs = revRoles (bumpCons rt cs (bumpKinds rt ks rs []))
 stepDecl rt (MkCoDecl ks cs) rs = revRoles (bumpCons rt cs (bumpKinds rt ks rs []))
 stepDecl rt (MkNewDecl ks rep) rs = revRoles (bumpTy rt Zero rep RRep (bumpKinds rt ks rs []))
@@ -496,6 +498,7 @@ data ShapeDecls ds rt where
     SDDecl :: RoleLen ks rs -> ShapeDecls ds rts -> ShapeDecls (MkDecl ks cs : ds) (rs : rts)
     SDCoDecl :: RoleLen ks rs -> ShapeDecls ds rts -> ShapeDecls (MkCoDecl ks cs : ds) (rs : rts)
     SDFamily :: RoleLen ks rs -> ShapeDecls ds rts -> ShapeDecls (MkFamilyDecl ks mode rules : ds) (rs : rts)
+    SDIdxFamily :: RoleLen ks rs -> ShapeDecls ds rts -> ShapeDecls (MkIdxFamilyDecl ks res mode rules : ds) (rs : rts)
     SDNew :: RoleLen ks rs -> ShapeDecls ds rts -> ShapeDecls (MkNewDecl ks rep : ds) (rs : rts)
 
 -- | A role list lookup together with its length match.
@@ -517,6 +520,8 @@ shapeLookupDecl sd (LThere l) = case sd of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDFamily _ rest -> case shapeLookupDecl rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDIdxFamily _ rest -> case shapeLookupDecl rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDNew _ rest -> case shapeLookupDecl rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
@@ -534,6 +539,8 @@ shapeLookupNew sd (LThere l) = case sd of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDFamily _ rest -> case shapeLookupNew rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDIdxFamily _ rest -> case shapeLookupNew rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDNew _ rest -> case shapeLookupNew rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
@@ -546,6 +553,7 @@ shapeLookupAny sd LHere = case sd of
     SDDecl rl _ -> ShapeLookup LHere rl
     SDCoDecl rl _ -> ShapeLookup LHere rl
     SDFamily rl _ -> ShapeLookup LHere rl
+    SDIdxFamily rl _ -> ShapeLookup LHere rl
     SDNew rl _ -> ShapeLookup LHere rl
 shapeLookupAny sd (LThere l) = case sd of
     SDDecl _ rest -> case shapeLookupAny rest l of
@@ -553,6 +561,8 @@ shapeLookupAny sd (LThere l) = case sd of
     SDCoDecl _ rest -> case shapeLookupAny rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDFamily _ rest -> case shapeLookupAny rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDIdxFamily _ rest -> case shapeLookupAny rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
     SDNew _ rest -> case shapeLookupAny rest l of
         ShapeLookup l' rl -> ShapeLookup (LThere l') rl
@@ -568,6 +578,7 @@ shapeLe SDNil ListLENil = SDNil
 shapeLe (SDDecl rl rest) (ListLECons le rtle) = SDDecl (roleLenLe rl le) (shapeLe rest rtle)
 shapeLe (SDCoDecl rl rest) (ListLECons le rtle) = SDCoDecl (roleLenLe rl le) (shapeLe rest rtle)
 shapeLe (SDFamily rl rest) (ListLECons le rtle) = SDFamily (roleLenLe rl le) (shapeLe rest rtle)
+shapeLe (SDIdxFamily rl rest) (ListLECons le rtle) = SDIdxFamily (roleLenLe rl le) (shapeLe rest rtle)
 shapeLe (SDNew rl rest) (ListLECons le rtle) = SDNew (roleLenLe rl le) (shapeLe rest rtle)
 
 -- | 'initParams' matches parameter kinds.
@@ -581,6 +592,7 @@ initRolesShape [] = SDNil
 initRolesShape (MkDecl ks _ : ds) = SDDecl (initParamsLen ks) (initRolesShape ds)
 initRolesShape (MkCoDecl ks _ : ds) = SDCoDecl (initParamsLen ks) (initRolesShape ds)
 initRolesShape (MkFamilyDecl ks _ _ : ds) = SDFamily (nominalLen ks) (initRolesShape ds)
+initRolesShape (MkIdxFamilyDecl ks _ _ _ : ds) = SDIdxFamily (nominalLen ks) (initRolesShape ds)
 initRolesShape (MkNewDecl ks _ : ds) = SDNew (initParamsLen ks) (initRolesShape ds)
 
 -- | 'initParams' is at most any role list of the same length.
@@ -594,6 +606,7 @@ initRolesLe [] RolesNil = ListLENil
 initRolesLe (MkDecl ks _ : ds) (RolesDecl rk _ rest) = ListLECons (initParamsLe ks (roleKindsLen rk)) (initRolesLe ds rest)
 initRolesLe (MkCoDecl ks _ : ds) (RolesCoDecl rk _ rest) = ListLECons (initParamsLe ks (roleKindsLen rk)) (initRolesLe ds rest)
 initRolesLe (MkFamilyDecl ks _ _ : ds) (RolesFamily rest) = ListLECons (rolesLeRefl (nominalParams ks)) (initRolesLe ds rest)
+initRolesLe (MkIdxFamilyDecl ks _ _ _ : ds) (RolesIdxFamily rest) = ListLECons (rolesLeRefl (nominalParams ks)) (initRolesLe ds rest)
 initRolesLe (MkNewDecl ks _ : ds) (RolesNew rk _ rest) = ListLECons (initParamsLe ks (roleKindsLen rk)) (initRolesLe ds rest)
 
 -- | Monotonicity of 'bumpAt'.
@@ -875,6 +888,7 @@ stepDeclsMono rt (MkCoDecl ks cs : ds) (rs : rts) (SDCoDecl rl rest) =
      in case revRolesInvol rs of
             Refl -> ListLECons (revRolesLe le) (stepDeclsMono rt ds rts rest)
 stepDeclsMono rt (MkFamilyDecl ks _ _ : ds) (rs : rts) (SDFamily rl rest) = ListLECons (belowNominal ks rs rl) (stepDeclsMono rt ds rts rest)
+stepDeclsMono rt (MkIdxFamilyDecl ks _ _ _ : ds) (rs : rts) (SDIdxFamily rl rest) = ListLECons (belowNominal ks rs rl) (stepDeclsMono rt ds rts rest)
 stepDeclsMono rt (MkNewDecl ks rep : ds) (rs : rts) (SDNew rl rest) =
     let rs1 = bumpKinds rt ks rs []
         le = rolesLeTrans (bumpKindsMono rt ks rs [] [] rl ListLENil) (bumpTyMono rt Zero rep RRep rs1)
@@ -1333,6 +1347,7 @@ stepDeclsLe rt (MkCoDecl ks cs : ds) (rs : rts) rtle (ListLECons le restLe) (Rol
      in case revRolesInvolR le of
             Refl -> ListLECons (revRolesLe le2) (stepDeclsLe rt ds rts rtle restLe restOk)
 stepDeclsLe rt (MkFamilyDecl ks _ _ : ds) (_ : rts) rtle (ListLECons _ restLe) (RolesFamily ok) = ListLECons (rolesLeRefl (nominalParams ks)) (stepDeclsLe rt ds rts rtle restLe ok)
+stepDeclsLe rt (MkIdxFamilyDecl ks _ _ _ : ds) (_ : rts) rtle (ListLECons _ restLe) (RolesIdxFamily ok) = ListLECons (rolesLeRefl (nominalParams ks)) (stepDeclsLe rt ds rts rtle restLe ok)
 stepDeclsLe rt (MkNewDecl ks rep : ds) (rs : rts) rtle (ListLECons le restLe) (RolesNew rk rrep restOk) =
     let le1 = bumpKindsLe rt ks rs [] rtle le ListLENil rk
         le2 = bumpTyLe rt Zero rep RRep (bumpKinds rt ks rs []) rtle le1 RGRep rrep
@@ -1679,6 +1694,7 @@ bumpAppOk rt d (TCApp f _) req rs sh cl (KCApp hf _ _) le =
 bumpAppOk rt d (TCast t _) req rs sh cl (KCast _ ht _) le =
     BARPlain (RTCast (bumpTyOk rt d t req rs sh cl ht le))
 bumpAppOk rt d (TFam _ args) _ rs sh cl (KFamily _ ka) le = BARPlain (RTFamily (bumpKArgsTysOk rt d args RNom rs sh cl ka le))
+bumpAppOk rt d (TFam _ args) _ rs sh cl (KIdxFamily _ ka _) le = BARPlain (RTFamily (bumpKArgsTysOk rt d args RNom rs sh cl ka le))
 bumpAppOk rt d (TPro _ _ ts fs) _ rs sh cl (KPro _ kts _ _ kfields) le =
     let rs1 = bumpTys rt d ts RNom rs
         le1 = rolesLeTrans (bumpTysMono rt d fs RNom rs1) le
@@ -1738,7 +1754,7 @@ bumpExprOk ::
     foreach (rt :: RoleTable) (d :: Nat) (e :: Expr) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    HasType sig g e a ->
+    HasTypeM m sig g e a ->
     RolesLe (bumpExpr rt d e rs) rsFin ->
     RoleExpr rt (prependNom d rsFin) e
 bumpExprOk _ _ (EMatch _) _ _ _ TyMatch _ = REMatch
@@ -1892,6 +1908,8 @@ bumpExprOk rt d (ELet _ _ a b) rs sh cl (TyLet _ _ ha hb _ _) le =
             (bumpExprOk rt (Succ d) b rs1 sh (CLCons cl) hb le)
 bumpExprOk rt d (EFix _ e) rs sh cl (TyFix _ he) le =
     REFix (bumpExprOk rt (Succ d) e rs sh (CLCons cl) he le)
+bumpExprOk rt d (ETy (TFam _ args)) rs sh cl (TyIdxFamily _ ka _) le =
+    RETy (RTFamily (bumpKArgsTysOk rt d args RNom rs sh cl ka le))
 bumpExprOk _ _ (ETy _) _ _ _ he _ = case he of {}
 bumpExprOk _ _ (ELit _) _ _ _ TyLit _ = RELit
 bumpExprOk _ _ (EAbsurd _ _) _ _ _ (TyAbsurd _ _ _) _ = REAbsurd
@@ -1917,7 +1935,7 @@ bumpSlotsOkXs ::
     foreach (rt :: RoleTable) (d :: Nat) (xs :: List Ty) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     RolesLe (bumpTys rt d xs RNom rs) rsFin ->
     RoleTys rt (prependNom d rsFin) xs RNom
 bumpSlotsOkXs _ _ [] _ _ _ SlotsNil _ = RTysNil
@@ -1938,7 +1956,7 @@ bumpSlotsOkEs ::
     foreach (rt :: RoleTable) (d :: Nat) (es :: List Expr) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     RolesLe (bumpExprs rt d es rs) rsFin ->
     RoleExprs rt (prependNom d rsFin) es
 bumpSlotsOkEs _ _ [] _ _ _ SlotsNil _ = REsNil
@@ -1964,7 +1982,7 @@ bumpAltsOk ::
     foreach (rt :: RoleTable) (d :: Nat) (alts :: List Expr) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOkM m sig g q alts cs ts r ->
     RolesLe (bumpExprs rt d alts rs) rsFin ->
     RoleExprs rt (prependNom d rsFin) alts
 bumpAltsOk _ _ [] _ _ _ AltsNil _ = REsNil
@@ -1980,7 +1998,7 @@ bumpAltsROk ::
     foreach (rt :: RoleTable) (d :: Nat) (alts :: List Expr) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    AltsROk sig g q alts cs ts i dc j r ->
+    AltsROkM m sig g q alts cs ts i dc j r ->
     RolesLe (bumpExprs rt d alts rs) rsFin ->
     RoleExprs rt (prependNom d rsFin) alts
 bumpAltsROk _ _ [] _ _ _ AltsRNil _ = REsNil
@@ -2113,6 +2131,8 @@ stepDeclsOk rt (MkCoDecl ks cs : ds) (rs : rts) sh (SDCoDecl rl shRest) (WfDecls
                         (stepDeclsOk rt ds rts sh shRest wds restLe)
 stepDeclsOk rt (MkFamilyDecl ks _ _ : ds) (rs : rts) sh (SDFamily _ shRest) (WfDeclsFamily _ _ _ wds) (ListLECons le restLe) =
     case aboveNominal ks rs le of Refl -> RolesFamily (stepDeclsOk rt ds rts sh shRest wds restLe)
+stepDeclsOk rt (MkIdxFamilyDecl ks _ _ _ : ds) (rs : rts) sh (SDIdxFamily _ shRest) (WfDeclsIdxFamily _ _ _ _ _ wds) (ListLECons le restLe) =
+    case aboveNominal ks rs le of Refl -> RolesIdxFamily (stepDeclsOk rt ds rts sh shRest wds restLe)
 stepDeclsOk rt (MkNewDecl ks rep : ds) (rs : rts) sh (SDNew rl shRest) (WfDeclsNew (WfNew wks hrep _) wds) (ListLECons le restLe) =
     let rs1 = bumpKinds rt ks rs []
         resRev = bumpTy rt Zero rep RRep rs1
@@ -2210,7 +2230,7 @@ bumpLitBranches ::
     foreach (rt :: RoleTable) (d :: Nat) (alts :: List Expr) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    LitBranches sig g ks alts r ->
+    LitBranchesM m sig g ks alts r ->
     RolesLe (bumpExprs rt d alts rs) rsFin ->
     RoleExprs rt (prependNom d rsFin) alts
 bumpLitBranches _ _ [] _ _ _ LBNil _ = REsNil

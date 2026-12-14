@@ -211,6 +211,7 @@ data SynTag
     | SCoFamily Nat Nat
     | SCoFamilyCong Nat
     | SCoApp
+    | SCoAppE
     | SCoCApp
     | SCoAppL
     | SCoAppR
@@ -500,6 +501,7 @@ eqSynTag (SCoFamilyCong x0) (SCoFamilyCong y0) =
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SCoApp SCoApp = Just Refl
+eqSynTag SCoAppE SCoAppE = Just Refl
 eqSynTag SCoCApp SCoCApp = Just Refl
 eqSynTag SCoAppL SCoAppL = Just Refl
 eqSynTag SCoAppR SCoAppR = Just Refl
@@ -923,6 +925,7 @@ toDescCo (CoCon a0 a1) = DCon (SCoCon a0) [AMany (toDescCos a1)]
 toDescCo (CoFamily a0 a1 a2 a3) = DCon (SCoFamily a0 a1) [AMany (toDescTys a2), AMany (toDescTys a3)]
 toDescCo (CoFamilyCong a0 a1) = DCon (SCoFamilyCong a0) [AMany (toDescCos a1)]
 toDescCo (CoApp a0 a1) = DCon SCoApp [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoAppE a0 a1) = DCon SCoAppE [AOne (toDescCo a0), AOne (toDescCo a1)]
 toDescCo (CoCApp a0 a1 a2) = DCon SCoCApp [AOne (toDescCo a0), AOne (toDescCo a1), AOne (toDescCo a2)]
 toDescCo (CoAppL a0) = DCon SCoAppL [AOne (toDescCo a0)]
 toDescCo (CoAppR a0) = DCon SCoAppR [AOne (toDescCo a0)]
@@ -1253,6 +1256,7 @@ fromDescCo (DCon (SCoCon a0) [AMany a1]) = CoCon a0 (fromDescCos a1)
 fromDescCo (DCon (SCoFamily a0 a1) [AMany a2, AMany a3]) = CoFamily a0 a1 (fromDescTys a2) (fromDescTys a3)
 fromDescCo (DCon (SCoFamilyCong a0) [AMany a1]) = CoFamilyCong a0 (fromDescCos a1)
 fromDescCo (DCon SCoApp [AOne a0, AOne a1]) = CoApp (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoAppE [AOne a0, AOne a1]) = CoAppE (fromDescCo a0) (fromDescCo a1)
 fromDescCo (DCon SCoCApp [AOne a0, AOne a1, AOne a2]) = CoCApp (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo (DCon SCoAppL [AOne a0]) = CoAppL (fromDescCo a0)
 fromDescCo (DCon SCoAppR [AOne a0]) = CoAppR (fromDescCo a0)
@@ -1564,6 +1568,7 @@ fromToCo (CoCon _ a1) = case fromToCos a1 of Refl -> Refl
 fromToCo (CoFamily _ _ a2 a3) = case fromToTys a2 of Refl -> case fromToTys a3 of Refl -> Refl
 fromToCo (CoFamilyCong _ a1) = case fromToCos a1 of Refl -> Refl
 fromToCo (CoApp a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoAppE a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToCo (CoCApp a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoAppL a0) = case fromToCo a0 of Refl -> Refl
 fromToCo (CoAppR a0) = case fromToCo a0 of Refl -> Refl

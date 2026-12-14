@@ -7,6 +7,11 @@ type variables of index kinds in their relevant form ('relCtx'). See Note
 -}
 module DHCore.Dep.Rel (
     relWk (..),
+    toIrrel (..),
+    toIrrelSlots (..),
+    toIrrelAlts (..),
+    toIrrelAltsR (..),
+    toIrrelLitBranches (..),
     relWkWfKind (..),
     relWkKind (..),
     relWkKArgs (..),
@@ -46,9 +51,94 @@ import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
--- | A typing derivation holds in @Rel(Γ)@.
-relWk :: foreach (g :: List Entry) -> HasType sig g e a -> HasType sig (relCtx g) e a
-relWk g d = rxTy (relaxAll g) d
+-- | A typing derivation holds in @Rel(Γ)@ at the erased evaluation mode.
+relWk :: foreach (g :: List Entry) -> HasTypeM m sig g e a -> HasTypeM Irrel sig (relCtx g) e a
+relWk g d = toIrrel (rxTy (relaxAll g) d)
+
+-- | Lift an arbitrary typing derivation into the erased evaluation mode.
+toIrrel :: HasTypeM m sig g e a -> HasTypeM Irrel sig g e a
+toIrrel (TyVar l) = TyVar l
+toIrrel (TyVarR l) = TyVarR l
+toIrrel (TyVarTR l) = TyVarTR l
+toIrrel (TyIdxFamily l ka kr) = TyIdxFamily l ka kr
+toIrrel TyMatch = TyMatch
+toIrrel TyMultOne = TyMultOne
+toIrrel TyMultMany = TyMultMany
+toIrrel (TyMultMul dp dq) = TyMultMul (toIrrel dp) (toIrrel dq)
+toIrrel TySize0 = TySize0
+toIrrel (TySizeUp di) = TySizeUp (toIrrel di)
+toIrrel (TySizeMax di dj) = TySizeMax (toIrrel di) (toIrrel dj)
+toIrrel (TySizeFin di) = TySizeFin (toIrrel di)
+toIrrel TySizeInfty = TySizeInfty
+toIrrel TyLit = TyLit
+toIrrel (TyLam kpi ka de fr) = TyLam kpi ka (toIrrel de) fr
+toIrrel (TyLamR kpi ka kb de) = TyLamR kpi ka kb (toIrrel de)
+toIrrel (TyApp df de) = TyApp (toIrrel df) (toIrrel de)
+toIrrel (TyAppR df de) = TyAppR (toIrrel df) (toIrrel de)
+toIrrel (TyTLam wk kb de) = TyTLam wk kb (toIrrel de)
+toIrrel (TyTApp de kt) = TyTApp (toIrrel de) kt
+toIrrel (TyCoLam k1 k2 kb de) = TyCoLam k1 k2 kb (toIrrel de)
+toIrrel (TyCoLamR k1 k2 kb de) = TyCoLamR k1 k2 kb (toIrrel de)
+toIrrel (TyPack ks kw de) = TyPack ks kw (toIrrel de)
+toIrrel (TyUnpack kpi trk k p b) = TyUnpack kpi trk k (toIrrel p) (toIrrel b)
+toIrrel (TyPrivateField trk k orig cur tr) = TyPrivateField trk k (toIrrel orig) (toIrrel cur) tr
+toIrrel (TyObservedField obs q z tr) = TyObservedField obs (toIrrel q) (toIrrel z) tr
+toIrrel (TyObservedCase d ts ks p q tr l ka kr da) = TyObservedCase d ts ks (toIrrel p) (toIrrel q) tr l ka kr (toIrrelAlts da)
+toIrrel (TyUnpackNested d ts k p l ka kr arms) = TyUnpackNested d ts k (toIrrel p) l ka kr (toIrrelAlts arms)
+toIrrel (TyUnpackCase d ts k p l ka kr arms) = TyUnpackCase d ts k (toIrrel p) l ka kr (toIrrelAlts arms)
+toIrrel (TyUnpackPack kpi r dp db) = TyUnpackPack kpi r (toIrrel dp) (toIrrel db)
+toIrrel (TyCoApp df dco) = TyCoApp (toIrrel df) dco
+toIrrel (TyCoAppR df dco) = TyCoAppR (toIrrel df) dco
+toIrrel (TyCastPrim de d) = TyCastPrim (toIrrel de) d
+toIrrel (TyCast de c kt) = TyCast (toIrrel de) c kt
+toIrrel (TyCastSolo de d kf) = TyCastSolo (toIrrel de) d kf
+toIrrel (TyCastRSolo de d kf) = TyCastRSolo (toIrrel de) d kf
+toIrrel (TyCastRPrim de d) = TyCastRPrim (toIrrel de) d
+toIrrel (TyCastR de d kt) = TyCastR (toIrrel de) d kt
+toIrrel (TySubMult de sc) = TySubMult (toIrrel de) sc
+toIrrel (TyCon ld lc kts slotsOk) = TyCon ld lc kts (toIrrelSlots slotsOk)
+toIrrel (TyCaseMatch de kr dm du) = TyCaseMatch (toIrrel de) kr (toIrrel dm) (toIrrel du)
+toIrrel (TySolo ka de) = TySolo ka (toIrrel de)
+toIrrel (TyCaseSolo mult de da kr) = TyCaseSolo mult (toIrrel de) (toIrrel da) kr
+toIrrel (TyIntAdd da db) = TyIntAdd (toIrrel da) (toIrrel db)
+toIrrel (TyCaseLit de result valid ds df) = TyCaseLit (toIrrel de) result valid (toIrrelLitBranches ds) (toIrrel df)
+toIrrel (TyCase kq de ld kts kr alts) = TyCase kq (toIrrel de) ld kts kr (toIrrelAlts alts)
+toIrrel (TyCaseR kq de ki co ld kts kr alts) = TyCaseR kq (toIrrel de) ki co ld kts kr (toIrrelAltsR alts)
+toIrrel (TyLet kpi ka de db fr li) = TyLet kpi ka (toIrrel de) (toIrrel db) fr li
+toIrrel (TyFix ka de) = TyFix ka (toIrrel de)
+toIrrel (TyAbsurd c ap kr) = TyAbsurd c ap kr
+toIrrel (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop kp ir kr (toIrrel de)
+toIrrel (TySizeSubLam ka kb ir kr de) = TySizeSubLam ka kb ir kr (toIrrel de)
+toIrrel (TySizeOrdApp df dev) = TySizeOrdApp (toIrrel df) dev
+toIrrel (TySizeSubApp df dsc) = TySizeSubApp (toIrrel df) dsc
+toIrrel (TyDelay ki kf dg) = TyDelay ki kf (toIrrel dg)
+toIrrel (TyForce dd kj dev) = TyForce (toIrrel dd) kj dev
+toIrrel (TyCoerceSize de dsc) = TyCoerceSize (toIrrel de) dsc
+
+-- | Lift constructor-slot typing into the erased evaluation mode.
+toIrrelSlots :: SlotsOkM m sig g slots xs kos es env -> SlotsOkM Irrel sig g slots xs kos es env
+toIrrelSlots SlotsNil = SlotsNil
+toIrrelSlots (SlotsEx kx rest) = SlotsEx kx (toIrrelSlots rest)
+toIrrelSlots (SlotsEq dk rest) = SlotsEq dk (toIrrelSlots rest)
+toIrrelSlots (SlotsEqR dk rest) = SlotsEqR dk (toIrrelSlots rest)
+toIrrelSlots (SlotsPrim de rest) = SlotsPrim (toIrrel de) (toIrrelSlots rest)
+toIrrelSlots (SlotsSizeOrd dev rest) = SlotsSizeOrd dev (toIrrelSlots rest)
+toIrrelSlots (SlotsField de rest) = SlotsField (toIrrel de) (toIrrelSlots rest)
+
+-- | Lift ordinary match alternatives into the erased evaluation mode.
+toIrrelAlts :: AltsOkM m sig g q alts cs ts res -> AltsOkM Irrel sig g q alts cs ts res
+toIrrelAlts AltsNil = AltsNil
+toIrrelAlts (AltsCons sm dx dxs) = AltsCons sm (toIrrel dx) (toIrrelAlts dxs)
+
+-- | Lift retained-match alternatives into the erased evaluation mode.
+toIrrelAltsR :: AltsROkM m sig g q alts cs ts i d j res -> AltsROkM Irrel sig g q alts cs ts i d j res
+toIrrelAltsR AltsRNil = AltsRNil
+toIrrelAltsR (AltsRCons fo fm dx dxs) = AltsRCons fo fm (toIrrel dx) (toIrrelAltsR dxs)
+
+-- | Lift literal branches into the erased evaluation mode.
+toIrrelLitBranches :: LitBranchesM m sig g ks es t -> LitBranchesM Irrel sig g ks es t
+toIrrelLitBranches LBNil = LBNil
+toIrrelLitBranches (LBCons de ds) = LBCons (toIrrel de) (toIrrelLitBranches ds)
 
 -- | A kind well-formedness derivation holds in @Rel(Γ)@.
 relWkWfKind :: foreach (g :: List Entry) -> WfKind sig g k -> WfKind sig (relCtx g) k
@@ -158,6 +248,7 @@ rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r
 rxKind r (KCoArrR k1 k2 kb) = KCoArrR (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KHidden trk dp) = case relaxRel r of Refl -> KHidden trk dp
 rxKind r (KFamily l ka) = KFamily l (rxKArgs r ka)
+rxKind r (KIdxFamily l ka kr) = KIdxFamily l (rxKArgs r ka) (rxKind r kr)
 rxKind _ (KCon ld) = KCon ld
 rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
 rxKind r (KCApp hf dco trk) = case relaxRel r of Refl -> KCApp (rxKind r hf) dco trk
@@ -226,8 +317,12 @@ rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
 rxCo r (CFamily l i ka sel) = CFamily l i (rxKArgs r ka) sel
 rxCo r (CFamilyCong l ds ka kb) = CFamilyCong l (rxCoArgs r ds) (rxKArgs r ka) (rxKArgs r kb)
+rxCo r (CFamilyIdx l i ka sel) = CFamilyIdx l i (rxKArgs r ka) sel
+rxCo r (CFamilyIdxCong l ds ka kb kra krb) = CFamilyIdxCong l (rxCoArgs r ds) (rxKArgs r ka) (rxKArgs r kb) (rxKind r kra) (rxKind r krb)
 rxCo r (CCon cs k1 k2) = CCon (rxCoArgs r cs) (rxKind r k1) (rxKind r k2)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
+rxCo r (CAppE d1 d2 de1 de2) = case relaxRel r of
+    Refl -> CAppE (rxCo r d1) (rxCo r d2) de1 de2
 rxCo r (CCApp d0 k1 k2) = CCApp (rxCo r d0) (rxKind r k1) (rxKind r k2)
 rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
@@ -385,7 +480,7 @@ rxRCoArgs r (RCoArgsRep d rest) = RCoArgsRep (rxRCo r d) (rxRCoArgs r rest)
 rxRCoArgs r (RCoArgsPhant rest) = RCoArgsPhant (rxRCoArgs r rest)
 
 -- | The arguments of a construction in a relaxed context.
-rxSlotsOk :: Relax g g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env
+rxSlotsOk :: Relax g g' -> SlotsOkM m sig g slots xs kos es env -> SlotsOkM m sig g' slots xs kos es env
 rxSlotsOk _ SlotsNil = SlotsNil
 rxSlotsOk r (SlotsEx kx rest) = SlotsEx (rxKind r kx) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
@@ -453,7 +548,8 @@ rxSizeSub r (SSubDelay ki kk kf kh dle dpw) =
     SSubDelay (rxKind r ki) (rxKind r kk) (rxKind r kf) (rxKind r kh) (rxSizeOrd r dle) (rxSizeSub (RSame (RSame r)) dpw)
 
 -- | Typing in a relaxed context.
-rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a
+rxTy :: Relax g g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
+rxTy r (TyIdxFamily l ka kr) = TyIdxFamily l (rxKArgs r ka) (rxKind r kr)
 rxTy _ TyMatch = TyMatch
 rxTy _ TyMultOne = TyMultOne
 rxTy _ TyMultMany = TyMultMany
@@ -515,12 +611,12 @@ rxTy r (TyForce dd kj dev) = TyForce (rxTy r dd) (rxKind r kj) (rxSizeOrd r dev)
 rxTy r (TyCoerceSize de dsc) = TyCoerceSize (rxTy r de) (rxSizeSub r dsc)
 
 -- | 'rxTy' on the alternatives of an ordinary match.
-rxAlts :: Relax g g' -> AltsOk sig g q alts cs ts res -> AltsOk sig g' q alts cs ts res
+rxAlts :: Relax g g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
 rxAlts _ AltsNil = AltsNil
 rxAlts r (AltsCons sm dx dxs) = AltsCons sm (rxTy r dx) (rxAlts r dxs)
 
 -- | 'rxTy' on the alternatives of a retained match.
-rxAltsR :: Relax g g' -> AltsROk sig g q alts cs ts i d j res -> AltsROk sig g' q alts cs ts i d j res
+rxAltsR :: Relax g g' -> AltsROkM m sig g q alts cs ts i d j res -> AltsROkM m sig g' q alts cs ts i d j res
 rxAltsR _ AltsRNil = AltsRNil
 rxAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (rxTy r dx) (rxAltsR r dxs)
 
@@ -531,7 +627,7 @@ rxRuntime r (SoloResult ka) = SoloResult (rxKind r ka)
 rxRuntime _ PrimitiveResult = PrimitiveResult
 
 -- | Relax the context for each literal branch.
-rxLitBranches :: Relax g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
+rxLitBranches :: Relax g g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks es t
 rxLitBranches _ LBNil = LBNil
 rxLitBranches r (LBCons de ds) = LBCons (rxTy r de) (rxLitBranches r ds)
 

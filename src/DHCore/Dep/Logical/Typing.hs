@@ -98,21 +98,26 @@ import DHCore.Dep.Syntax (
     tyArgs (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Apart,
     CoHas,
     Entry (..),
     FieldMultsOk,
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
-    LitBranches (..),
+    LitBranches,
+    LitBranchesM (..),
     LookupEntry,
     RCoHas,
     RuntimeType (..),
     SlotMultsOk,
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfKind (..),
     WfSig,
  )
@@ -247,6 +252,7 @@ logicalDecl (MkDecl _ _) = True
 logicalDecl (MkNewDecl _ _) = True
 logicalDecl (MkCoDecl _ _) = False
 logicalDecl (MkFamilyDecl _ _ _) = False
+logicalDecl (MkIdxFamilyDecl _ _ _ _) = False
 
 -- | Stratified logical kinding judgment. See Note [Universe stratification and Godel's incompleteness boundary].
 type LogicalKind :: Sig -> List Entry -> Level -> Ty -> Kind -> Type
@@ -693,6 +699,7 @@ logicalDeclRigid (MkDecl _ _) Refl = Refl
 logicalDeclRigid (MkNewDecl _ _) Refl = Refl
 logicalDeclRigid (MkCoDecl _ _) eq = case eq of {}
 logicalDeclRigid (MkFamilyDecl _ _ _) eq = case eq of {}
+logicalDeclRigid (MkIdxFamilyDecl _ _ _ _) eq = case eq of {}
 
 -- | Embed stratified logical kinding into kernel 'HasKind'.
 logicalToHasKind ::

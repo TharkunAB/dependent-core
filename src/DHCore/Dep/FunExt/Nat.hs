@@ -15,7 +15,7 @@ import DHCore.Dep.FunExt.Tree (ConstructorTree (..))
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Sig (FieldsOf (..), Lookup (..), lookupAlgInd)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), Ty (..), reflect (..))
-import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), KFields (..), SlotsOk (..))
+import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), KArgs (..), KFields (..), SlotsOk, SlotsOkM (..))
 import Data.List.Dependent.All (All (..))
 import Data.Nat.Dependent (Nat (..))
 

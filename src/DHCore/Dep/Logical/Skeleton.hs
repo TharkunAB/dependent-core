@@ -309,7 +309,8 @@ import DHCore.Dep.Typing (
     RoleSlots (..),
     RoleTy (..),
     RolesSig,
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
@@ -547,6 +548,7 @@ skelUDeclNew (Succ fuel') sig rt d args ks rep =
 skelUDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List SkelTy -> Maybe Decl -> SkelTy
 skelUDeclCase _ _ _ _ _ Nothing = SKMatch
 skelUDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = SKMatch
+skelUDeclCase _ _ _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) = SKMatch
 skelUDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = SKMatch
 skelUDeclCase _ rt _ d args (Just (MkDecl ks _)) = SKCon d (keepParamList ks (rolesOf rt d) args)
 skelUDeclCase sig rt fuel d args (Just (MkNewDecl ks rep)) = skelUDeclNew fuel sig rt d args ks rep
@@ -705,6 +707,7 @@ openSkelUDeclNew (Succ fuel') sig rt d args ks rep =
 openSkelUDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List OpenSkel -> Maybe Decl -> OpenSkel
 openSkelUDeclCase _ _ _ _ _ Nothing = OSMatch
 openSkelUDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = OSMatch
+openSkelUDeclCase _ _ _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) = OSMatch
 openSkelUDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = OSMatch
 openSkelUDeclCase _ rt _ d args (Just (MkDecl ks _)) = OSCon d (keepParamList ks (rolesOf rt d) args)
 openSkelUDeclCase sig rt fuel d args (Just (MkNewDecl ks rep)) = openSkelUDeclNew fuel sig rt d args ks rep
@@ -1056,6 +1059,7 @@ uHeightDeclNew (Succ fuel') sig rt d argHeights ks rep =
 uHeightDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List Nat -> Maybe Decl -> Nat
 uHeightDeclCase _ _ _ _ _ Nothing = Zero
 uHeightDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = Zero
+uHeightDeclCase _ _ _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) = Zero
 uHeightDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = Zero
 uHeightDeclCase _ rt _ d argHeights (Just (MkDecl ks _)) = maxListNat (keepParamList ks (rolesOf rt d) argHeights)
 uHeightDeclCase sig rt fuel d argHeights (Just (MkNewDecl ks rep)) = uHeightDeclNew fuel sig rt d argHeights ks rep
@@ -1335,6 +1339,7 @@ wfNewAt (WfDeclsNew _ wd) (LThere l) = wfNewAt wd l
 wfNewAt (WfDeclsCons _ _ wd) (LThere l) = wfNewAt wd l
 wfNewAt (WfDeclsCoCons _ _ wd) (LThere l) = wfNewAt wd l
 wfNewAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfNewAt wd l
+wfNewAt (WfDeclsIdxFamily _ _ _ _ _ wd) (LThere l) = wfNewAt wd l
 
 -- | Look up a 'WfCon' list from 'WfSig' for an algebraic datatype.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
@@ -1344,6 +1349,7 @@ wfDeclAt (WfDeclsCons _ _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsCoCons _ _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfDeclAt wd l
+wfDeclAt (WfDeclsIdxFamily _ _ _ _ _ wd) (LThere l) = wfDeclAt wd l
 
 -- | 'RoleKinds' fixes the lengths of the role list and parameter kind list to agree.
 sameLenRoleKinds ::
@@ -1544,6 +1550,7 @@ skelUDeclFuelIndep sig rt ls d args f1 f2 lt1 lt2 = case lookupDeclAtWitness sig
                             (invLTSucc' lt2)
                             drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkIdxFamilyDecl _ _ _ _) -> case strictPosDeclAt d ls ld of {}
         Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Fuel independence of 'uHeightWith' on erased declaration-bounded types.
@@ -1689,6 +1696,7 @@ uHeightDeclFuelIndep sig rt ls d args f1 f2 lt1 lt2 = case lookupDeclAtWitness s
                             drep of
                             Refl -> Refl
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkIdxFamilyDecl _ _ _ _) -> case strictPosDeclAt d ls ld of {}
         Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 --------------------------------------------------------------------------------
@@ -2228,6 +2236,7 @@ logicalKindToValidU sig rt rsig _ ntv (LKConApp (Is d) (Is ts) ld lka) =
                     Refl ->
                         VUNew (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
             Is (MkFamilyDecl _ _ _) -> case (Refl :: False :~: True) of {}
+            Is (MkIdxFamilyDecl _ _ _ _) -> case (Refl :: False :~: True) of {}
             Is (MkCoDecl _ _) -> case (Refl :: False :~: True) of {}
 
 -- | Shifting an 'L0' type in a 'NoTypeVarCtx' preserves 'skel0'.
@@ -4588,6 +4597,7 @@ skelUDeclBounded sig rt ls fuel d bOut args ltF ltO dargs = case lookupDeclAtWit
                         (revAppendBoundedSkel (maskParamList SKMatch ks (rolesOf rt d) args) [] (maskParamBoundedSkel ks (rolesOf rt d) args dargs) DBSKNil)
                         drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkIdxFamilyDecl _ _ _ _) -> case strictPosDeclAt d ls ld of {}
         Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Convert @LTNat m n@ to @LE m n@.
@@ -5196,6 +5206,7 @@ openSkelUDeclBounded sig rt ls fuel d bOut args ltF ltO dargs = case lookupDeclA
                         (revAppendBoundedOpen (maskParamList OSMatch ks (rolesOf rt d) args) [] (maskParamBoundedOpen ks (rolesOf rt d) args dargs) DBOSNil)
                         drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkIdxFamilyDecl _ _ _ _) -> case strictPosDeclAt d ls ld of {}
         Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Looking up an appended element at @lenOpenSkels xs@ succeeds.
@@ -5833,6 +5844,7 @@ instOpenSkelDeclCommuteCase ::
         :~: skelUDeclApp sig rt f d (instOpenSkels args dargs)
 instOpenSkelDeclCommuteCase _ _ _ _ _ _ Nothing Refl = Refl
 instOpenSkelDeclCommuteCase _ _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) Refl = Refl
+instOpenSkelDeclCommuteCase _ _ _ _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) Refl = Refl
 instOpenSkelDeclCommuteCase _ _ _ _ _ _ (Just (MkCoDecl _ _)) Refl = Refl
 instOpenSkelDeclCommuteCase _ rt _ args d dargs (Just (MkDecl ks _)) Refl =
     case instOpenKeepParam args ks (rolesOf rt d) dargs of Refl -> Refl

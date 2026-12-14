@@ -17,7 +17,7 @@ import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), LookupAlg (..), galtTy (..), lo
 import DHCore.Dep.Step (Step (..), StepsTo, Value (..), applyOrd (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder)
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst)
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), tySubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (tyWk)

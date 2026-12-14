@@ -22,7 +22,7 @@ import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (..), Lookup (..), LookupA
 import DHCore.Dep.Step (Star (..), Step (SAppL, SBeta, SCase))
 import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (HasType (TyApp))
+import DHCore.Dep.Typing (HasType, HasTypeM (TyApp))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)

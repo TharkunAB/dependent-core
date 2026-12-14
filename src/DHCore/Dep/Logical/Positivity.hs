@@ -825,6 +825,7 @@ checkStrictPosDecl d (MkNewDecl ks rep) = case checkLogicalParamKinds d ks of
         Just drep -> Just (SPDeclNew lks drep)
 checkStrictPosDecl _ (MkCoDecl _ _) = Nothing
 checkStrictPosDecl _ (MkFamilyDecl _ _ _) = Nothing
+checkStrictPosDecl _ (MkIdxFamilyDecl _ _ _ _) = Nothing
 
 -- | Decide 'StrictPosDecls'.
 checkStrictPosDecls ::

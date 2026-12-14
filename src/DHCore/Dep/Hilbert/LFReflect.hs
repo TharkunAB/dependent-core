@@ -190,6 +190,7 @@ import DHCore.Dep.Hilbert.LFReflectMeta (reflectMetaRule, reflectSynRule)
 import DHCore.Dep.Hilbert.LFReflectSig (JudgeRule (..), judgeRuleFam (..))
 import DHCore.Dep.Hilbert.LFReflectSyntax (CoreFam (..), CoreJudgment (..), encodeDecl (..), encodeJudgment (..), encodeNat (..), famSigLookup (..))
 import DHCore.Dep.Hilbert.LFSyntax (lookupFam (..), sigObjDecls (..))
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (
     Con (..),
     Decl (..),
@@ -217,22 +218,26 @@ import DHCore.Dep.Syntax (
     shiftArgs (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Apart (..),
     CoArgs (..),
     CoHas (..),
     Entry (..),
     FieldMultsOk (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfKind (..),
  )
 import Data.Kind (Type)
@@ -903,7 +908,7 @@ reflectJudgeRule _ _ _ JKTm _ _ _ cur0 =
                                                         PopPremOk _ _ p2 cur7 ->
                                                             case p0 of
                                                                 Refl ->
-                                                                    finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TTm x2) (KTy x3) s0 (supTTm s2) (supKTy s3) (KTm p1 p2)))
+                                                                    finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TTm x2) (KTy x3) s0 (supTTm s2) (supKTy s3) (KTm (toIrrel p1) p2)))
 reflectJudgeRule _ _ _ JKArgsNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res

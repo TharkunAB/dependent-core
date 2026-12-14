@@ -65,7 +65,7 @@ import DHCore.Dep.ScopedSelector.OpenReflect (OpenProgress (..), progressOpen)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (CastRValue (..), Eq2 (..), LamValue (..), Star (..), Step (..), StepsTo, Value (..), rcoUnique, valueNoStep)
 import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (..))
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Kind (Type)

@@ -43,7 +43,7 @@ import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), actTyShift, lenS
 import DHCore.Dep.Logical.SubActionCon (actEAtLam)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), RoleTable, Sig, Slot (..), lookupVal, rolesOf (..), slotOrder (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Entry, HasType (..), SlotsOk (..), WfSig)
+import DHCore.Dep.Typing (Entry, HasType, HasTypeM (..), SlotsOk, SlotsOkM (..), WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Nat.Dependent.Properties (eqNatMaybe)

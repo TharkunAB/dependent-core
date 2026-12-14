@@ -153,7 +153,7 @@ import Data.List.Thinning.Dependent (
  )
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Nat.Order.Dependent (Neq (..), invNeqSucc, ltZeroSucc, neqDec)
-import qualified Data.Nat.Order.Dependent as Ord
+import Data.Nat.Order.Dependent qualified as Ord
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -919,6 +919,7 @@ freshFlagCo x (CoCon _ a1) = freshFlagCos x a1
 freshFlagCo x (CoFamily _ _ a2 a3) = freshBoth (freshFlagTys x a2) (freshFlagTys x a3)
 freshFlagCo x (CoFamilyCong _ a1) = freshFlagCos x a1
 freshFlagCo x (CoApp a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
+freshFlagCo x (CoAppE a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
 freshFlagCo x (CoCApp a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo x a2))
 freshFlagCo x (CoAppL a0) = freshFlagCo x a0
 freshFlagCo x (CoAppR a0) = freshFlagCo x a0
@@ -1219,6 +1220,7 @@ freshFlagToDescCo x (CoCon _ a1) = case freshFlagToDescCos x a1 of Refl -> case 
 freshFlagToDescCo x (CoFamily _ _ a2 a3) = case freshFlagToDescTys x a2 of Refl -> case freshFlagToDescTys x a3 of Refl -> case freshBoth4True (freshFlagList4 x (toDescTys a3)) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys a2)) (freshFlagList4 x (toDescTys a3)) of Refl -> Refl
 freshFlagToDescCo x (CoFamilyCong _ a1) = case freshFlagToDescCos x a1 of Refl -> case freshBoth4True (freshFlagList4 x (toDescCos a1)) of Refl -> Refl
 freshFlagToDescCo x (CoApp a0 a1) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
+freshFlagToDescCo x (CoAppE a0 a1) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
 freshFlagToDescCo x (CoCApp a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo x a2 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 x (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 x (toDescCo a2))) of Refl -> Refl
 freshFlagToDescCo x (CoAppL a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl
 freshFlagToDescCo x (CoAppR a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl

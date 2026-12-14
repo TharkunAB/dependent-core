@@ -103,7 +103,7 @@ import DHCore.Dep.Params (shiftUnreflect (..), substUnreflect (..))
 import DHCore.Dep.Reflect (shiftReflect (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.StepLemmas (substReflect (..))
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), coSubst (..), kindSubst (..), rcoSubst (..), tySubst (..), under (..))
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), coSubst (..), kindSubst (..), rcoSubst (..), tySubst (..), under (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (coWk (..), kindWk (..), rcoWk (..), tyWk (..))

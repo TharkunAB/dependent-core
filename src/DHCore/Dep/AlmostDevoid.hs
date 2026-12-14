@@ -177,6 +177,7 @@ data DevoidCo m co where
     DCFamily :: DevoidCo m (CoFamily f i ts as)
     DCFamilyCong :: DevoidCos m cs -> DevoidCo m (CoFamilyCong f cs)
     DCApp :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoApp c1 c2)
+    DCAppE :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoAppE c1 c2)
     DCCApp :: DevoidCo m c0 -> DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoCApp c0 c1 c2)
     DCAppL :: DevoidCo m co -> DevoidCo m (CoAppL co)
     DCAppR :: DevoidCo m co -> DevoidCo m (CoAppR co)
@@ -324,6 +325,7 @@ devoidAllFalse m (CoCon _ cs) af = DCCon (devoidCosAllFalse m cs af)
 devoidAllFalse _ (CoFamily _ _ _ _) _ = DCFamily
 devoidAllFalse m (CoFamilyCong _ cs) af = DCFamilyCong (devoidCosAllFalse m cs af)
 devoidAllFalse m (CoApp c1 c2) af = DCApp (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoAppE c1 c2) af = DCAppE (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
 devoidAllFalse m (CoCApp c0 c1 c2) af = DCCApp (devoidAllFalse m c0 af) (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
 devoidAllFalse m (CoAppL co) af = DCAppL (devoidAllFalse m co af)
 devoidAllFalse m (CoAppR co) af = DCAppR (devoidAllFalse m co af)
@@ -498,6 +500,8 @@ devoidUnion _ _ (CoFamily _ _ _ _) DCFamily DCFamily = DCFamily
 devoidUnion m1 m2 (CoFamilyCong _ cs) (DCFamilyCong d1) (DCFamilyCong d2) = DCFamilyCong (devoidCosUnion m1 m2 cs d1 d2)
 devoidUnion m1 m2 (CoApp c1 c2) (DCApp d1a d1b) (DCApp d2a d2b) =
     DCApp (devoidUnion m1 m2 c1 d1a d2a) (devoidUnion m1 m2 c2 d1b d2b)
+devoidUnion m1 m2 (CoAppE c1 c2) (DCAppE d1a d1b) (DCAppE d2a d2b) =
+    DCAppE (devoidUnion m1 m2 c1 d1a d2a) (devoidUnion m1 m2 c2 d1b d2b)
 devoidUnion m1 m2 (CoCApp c0 c1 c2) (DCCApp d10 d11 d12) (DCCApp d20 d21 d22) =
     DCCApp (devoidUnion m1 m2 c0 d10 d20) (devoidUnion m1 m2 c1 d11 d21) (devoidUnion m1 m2 c2 d12 d22)
 devoidUnion m1 m2 (CoAppL co) (DCAppL d1) (DCAppL d2) = DCAppL (devoidUnion m1 m2 co d1 d2)
@@ -690,6 +694,7 @@ devoidShift c m (CoCon _ cs) (DCCon d) = DCCon (devoidCosShift c m cs d)
 devoidShift _ _ (CoFamily _ _ _ _) DCFamily = DCFamily
 devoidShift c m (CoFamilyCong _ cs) (DCFamilyCong d) = DCFamilyCong (devoidCosShift c m cs d)
 devoidShift c m (CoApp c1 c2) (DCApp d1 d2) = DCApp (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoAppE c1 c2) (DCAppE d1 d2) = DCAppE (devoidShift c m c1 d1) (devoidShift c m c2 d2)
 devoidShift c m (CoCApp c0 c1 c2) (DCCApp d0 d1 d2) = DCCApp (devoidShift c m c0 d0) (devoidShift c m c1 d1) (devoidShift c m c2 d2)
 devoidShift c m (CoAppL co) (DCAppL d) = DCAppL (devoidShift c m co d)
 devoidShift c m (CoAppR co) (DCAppR d) = DCAppR (devoidShift c m co d)
@@ -859,6 +864,7 @@ devoidShiftWith b c m (CoCon _ cs) (DCCon d) = DCCon (devoidCosShiftWith b c m c
 devoidShiftWith _ _ _ (CoFamily _ _ _ _) DCFamily = DCFamily
 devoidShiftWith b c m (CoFamilyCong _ cs) (DCFamilyCong d) = DCFamilyCong (devoidCosShiftWith b c m cs d)
 devoidShiftWith b c m (CoApp c1 c2) (DCApp d1 d2) = DCApp (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoAppE c1 c2) (DCAppE d1 d2) = DCAppE (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
 devoidShiftWith b c m (CoCApp c0 c1 c2) (DCCApp d0 d1 d2) =
     DCCApp (devoidShiftWith b c m c0 d0) (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
 devoidShiftWith b c m (CoAppL co) (DCAppL d) = DCAppL (devoidShiftWith b c m co d)
@@ -1034,6 +1040,7 @@ devoidUnshift c m (CoCon _ cs) (DCCon d) = DCCon (devoidCosUnshift c m cs d)
 devoidUnshift _ _ (CoFamily _ _ _ _) DCFamily = DCFamily
 devoidUnshift c m (CoFamilyCong _ cs) (DCFamilyCong d) = DCFamilyCong (devoidCosUnshift c m cs d)
 devoidUnshift c m (CoApp c1 c2) (DCApp d1 d2) = DCApp (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoAppE c1 c2) (DCAppE d1 d2) = DCAppE (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
 devoidUnshift c m (CoCApp c0 c1 c2) (DCCApp d0 d1 d2) =
     DCCApp (devoidUnshift c m c0 d0) (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
 devoidUnshift c m (CoAppL co) (DCAppL d) = DCAppL (devoidUnshift c m co d)
@@ -1280,6 +1287,8 @@ devoidSubst _ _ _ (CoFamily _ _ _ _) _ DCFamily = DCFamily
 devoidSubst c m s (CoFamilyCong _ cs) replacement (DCFamilyCong d) = DCFamilyCong (devoidCosSubst c m s cs replacement d)
 devoidSubst c m s (CoApp c1 c2) replacement (DCApp d1 d2) =
     DCApp (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoAppE c1 c2) replacement (DCAppE d1 d2) =
+    DCAppE (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
 devoidSubst c m s (CoCApp c0 c1 c2) replacement (DCCApp d0 d1 d2) =
     DCCApp (devoidSubst c m s c0 replacement d0) (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
 devoidSubst c m s (CoAppL co) replacement (DCAppL d) = DCAppL (devoidSubst c m s co replacement d)
@@ -1648,6 +1657,7 @@ devoidDec m (CoCon _ cs) = devoidCosDec m cs >>=? \d -> Just (DCCon d)
 devoidDec _ (CoFamily _ _ _ _) = Just DCFamily
 devoidDec m (CoFamilyCong _ cs) = devoidCosDec m cs >>=? \d -> Just (DCFamilyCong d)
 devoidDec m (CoApp c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCApp d1 d2)
+devoidDec m (CoAppE c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCAppE d1 d2)
 devoidDec m (CoCApp c0 c1 c2) =
     devoidDec m c0 >>=? \d0 -> devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCCApp d0 d1 d2)
 devoidDec m (CoAppL co) = devoidDec m co >>=? \d -> Just (DCAppL d)

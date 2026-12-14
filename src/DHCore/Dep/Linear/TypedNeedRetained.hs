@@ -248,6 +248,7 @@ demoteKind r (KCoArr k1 k2 kb) = KCoArr (demoteKind r k1) (demoteKind r k2) (dem
 demoteKind r (KCoArrR k1 k2 kb) = KCoArrR (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb)
 demoteKind r (KHidden trk dp) = KHidden trk (demoteTy (demoteRel r) dp)
 demoteKind r (KFamily l ka) = KFamily l (demoteKArgs r ka)
+demoteKind r (KIdxFamily l ka kr) = KIdxFamily l (demoteKArgs r ka) (demoteKind r kr)
 demoteKind _ (KCon ld) = KCon ld
 demoteKind r (KApp hf ha trk) = KApp (demoteKind r hf) (demoteKind r ha) trk
 demoteKind r (KCApp hf dco trk) = KCApp (demoteKind r hf) (demoteCo (demoteRel r) dco) trk
@@ -315,8 +316,11 @@ demoteCo r (CVar l) = case lookupDemote r l of
     DLSame l' -> CVar l'
 demoteCo r (CFamily l i ka sel) = CFamily l i (demoteKArgs r ka) sel
 demoteCo r (CFamilyCong l ds ka kb) = CFamilyCong l (demoteCoArgs r ds) (demoteKArgs r ka) (demoteKArgs r kb)
+demoteCo r (CFamilyIdx l i ka sel) = CFamilyIdx l i (demoteKArgs r ka) sel
+demoteCo r (CFamilyIdxCong l ds ka kb kra krb) = CFamilyIdxCong l (demoteCoArgs r ds) (demoteKArgs r ka) (demoteKArgs r kb) (demoteKind r kra) (demoteKind r krb)
 demoteCo r (CCon cs k1 k2) = CCon (demoteCoArgs r cs) (demoteKind r k1) (demoteKind r k2)
 demoteCo r (CApp d1 d2 k1 k2) = CApp (demoteCo r d1) (demoteCo r d2) (demoteKind r k1) (demoteKind r k2)
+demoteCo r (CAppE d1 d2 de1 de2) = CAppE (demoteCo r d1) (demoteCo r d2) (demoteTy (demoteRel r) de1) (demoteTy (demoteRel r) de2)
 demoteCo r (CCApp d0 k1 k2) = CCApp (demoteCo r d0) (demoteKind r k1) (demoteKind r k2)
 demoteCo r (CAppL h1 h2 d) = CAppL (demoteMatchHead r h1) (demoteMatchHead r h2) (demoteCo r d)
 demoteCo r (CAppR h1 h2 d) = CAppR (demoteMatchHead r h1) (demoteMatchHead r h2) (demoteCo r d)
@@ -533,7 +537,7 @@ demoteRCoArgs r (RCoArgsRep d rest) = RCoArgsRep (demoteRCo r d) (demoteRCoArgs 
 demoteRCoArgs r (RCoArgsPhant rest) = RCoArgsPhant (demoteRCoArgs r rest)
 
 -- | Transport constructor slot typing across 'DemoteRet'.
-demoteSlotsOk :: DemoteRet g g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env
+demoteSlotsOk :: DemoteRet g g' -> SlotsOkM m sig g slots xs kos es env -> SlotsOkM m sig g' slots xs kos es env
 demoteSlotsOk _ SlotsNil = SlotsNil
 demoteSlotsOk r (SlotsEx kx rest) = SlotsEx (demoteKind r kx) (demoteSlotsOk r rest)
 demoteSlotsOk r (SlotsEq dk rest) = SlotsEq (demoteCo r dk) (demoteSlotsOk r rest)
@@ -601,7 +605,7 @@ demoteSizeSub r (SSubDelay ki kk kf kh dle dpw) =
     SSubDelay (demoteKind r ki) (demoteKind r kk) (demoteKind r kf) (demoteKind r kh) (demoteSizeOrd r dle) (demoteSizeSub (DRSame (DRSame r)) dpw)
 
 -- | Transport typing derivations across 'DemoteRet'.
-demoteTy :: DemoteRet g g' -> HasType sig g e a -> HasType sig g' e a
+demoteTy :: DemoteRet g g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
 demoteTy _ TyMatch = TyMatch
 demoteTy _ TyMultOne = TyMultOne
 demoteTy _ TyMultMany = TyMultMany
@@ -665,14 +669,15 @@ demoteTy r (TySizeSubApp df dsc) = TySizeSubApp (demoteTy r df) (demoteSizeSub r
 demoteTy r (TyDelay ki kf dg) = TyDelay (demoteKind r ki) (demoteKind r kf) (demoteTy r dg)
 demoteTy r (TyForce dd kj dev) = TyForce (demoteTy r dd) (demoteKind r kj) (demoteSizeOrd r dev)
 demoteTy r (TyCoerceSize de dsc) = TyCoerceSize (demoteTy r de) (demoteSizeSub r dsc)
+demoteTy r (TyIdxFamily l ka kr) = TyIdxFamily l (demoteKArgs r ka) (demoteKind r kr)
 
 -- | Transport ordinary case alternatives across 'DemoteRet'.
-demoteAlts :: DemoteRet g g' -> AltsOk sig g q alts cs ts res -> AltsOk sig g' q alts cs ts res
+demoteAlts :: DemoteRet g g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
 demoteAlts _ AltsNil = AltsNil
 demoteAlts r (AltsCons sm dx dxs) = AltsCons sm (demoteTy r dx) (demoteAlts r dxs)
 
 -- | Transport retained case alternatives across 'DemoteRet'.
-demoteAltsR :: DemoteRet g g' -> AltsROk sig g q alts cs ts i d j res -> AltsROk sig g' q alts cs ts i d j res
+demoteAltsR :: DemoteRet g g' -> AltsROkM m sig g q alts cs ts i d j res -> AltsROkM m sig g' q alts cs ts i d j res
 demoteAltsR _ AltsRNil = AltsRNil
 demoteAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (demoteTy r dx) (demoteAltsR r dxs)
 
@@ -683,7 +688,7 @@ demoteRuntime r (SoloResult ka) = SoloResult (demoteKind r ka)
 demoteRuntime _ PrimitiveResult = PrimitiveResult
 
 -- | Transport literal case branches across 'DemoteRet'.
-demoteLitBranches :: DemoteRet g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
+demoteLitBranches :: DemoteRet g g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks es t
 demoteLitBranches _ LBNil = LBNil
 demoteLitBranches r (LBCons de ds) = LBCons (demoteTy r de) (demoteLitBranches r ds)
 

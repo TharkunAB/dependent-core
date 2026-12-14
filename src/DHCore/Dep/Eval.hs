@@ -81,6 +81,7 @@ import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), FieldsOf (..), LookupAlg (..), RoleTable, lookupAlgUnique, lookupUnique, slotOrder (..))
@@ -1681,7 +1682,7 @@ observePackage _ _ _ _ _ _ _ _ (VPack v) TyPack{} = VisiblePackage (BareWitness 
 observePackage sig rt ws lr _ k2 _ (ECastR pkg co) (VCastR (CRVPack v)) (TyCastR dp@TyPack{} dc kt) = case pkg of
     EPack (TExists _ k1 _) _ _ ->
         let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-            tags = rClosedAllSameKind sig rt marker ws lr (RCPackKind v dp kt dc)
+            tags = rClosedAllSameKind sig rt marker ws lr (RCPackKind v (toIrrel dp) kt dc)
          in VisiblePackage (CastWitness v tags)
 observePackage _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 observePackage sig _ _ _ _ _ _ (ELamR tm vis mp a body) VLamR dt = case retainedLambdaHead sig tm vis mp a body dt of {}

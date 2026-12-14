@@ -185,7 +185,7 @@ import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..), all2Refl)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), joinTransR, starSingle, starTrans, triangleToConfluentR)
-import qualified Data.Relation.Rewriting.Dependent as Rew
+import Data.Relation.Rewriting.Dependent qualified as Rew
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
 
@@ -545,7 +545,7 @@ stepFamilyMatch Capture u suffix MatchCapture uv tailStep = case parNomTarget u 
 stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv tailStep = case nominalSpine u eq uv of
     NominalSpine bs target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchCon (Is bs) target match) step
-stepFamilyMatch (Promoted _ _ ps) (UCon (Succ _) _ args) suffix (MatchPromoted matches) (PNCon psStep) tailStep =
+stepFamilyMatch (Promoted _ _ _ ps) (UCon (Succ _) _ args) suffix (MatchPromoted matches) (PNCon psStep) tailStep =
     case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchPromoted match) step
 
@@ -564,9 +564,9 @@ stepFamilyMiss (Constructor _ _) u (MissHead _ eq neq) uv = case nominalSpine u 
     NominalSpine args next _ -> MissHead (Is args) next neq
 stepFamilyMiss (Constructor _ ps) u (MissBelow (Is args) eq miss) uv = case nominalSpine u eq uv of
     NominalSpine nextArgs next rest -> MissBelow (Is nextArgs) next (stepFamilyMisses ps args miss rest)
-stepFamilyMiss (Promoted _ _ _) _ (MissPromotedDecl neq) (PNCon _) = MissPromotedDecl neq
-stepFamilyMiss (Promoted _ _ _) _ (MissPromotedTag neq) (PNCon _) = MissPromotedTag neq
-stepFamilyMiss (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) (PNCon psStep) =
+stepFamilyMiss (Promoted _ _ _ _) _ (MissPromotedDecl neq) (PNCon _) = MissPromotedDecl neq
+stepFamilyMiss (Promoted _ _ _ _) _ (MissPromotedTag neq) (PNCon _) = MissPromotedTag neq
+stepFamilyMiss (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) (PNCon psStep) =
     MissPromotedBelow (stepFamilyMisses ps args miss psStep)
 
 stepFamilyMisses :: foreach (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> ParsNom sig us vs -> MissesU ps vs
@@ -578,7 +578,7 @@ shiftFamilyMatch :: foreach (c :: Nat) (p :: FamilyPat) (u :: U) -> MatchU p u s
 shiftFamilyMatch c Capture _ MatchCapture = MatchCapture
 shiftFamilyMatch c (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMatches c ps as mp)
-shiftFamilyMatch c (Promoted _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
+shiftFamilyMatch c (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
     MatchPromoted (shiftFamilyMatches c ps args matches)
 
 shiftFamilyMatches :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (shiftUs c us) (shiftUs c suf) (shiftUs c env)
@@ -591,9 +591,9 @@ shiftFamilyMiss c (Constructor _ _) u (MissHead (Is as) eq neq) =
     MissHead (Is (shiftUs c as)) (shiftUConSpine c u eq) neq
 shiftFamilyMiss c (Constructor _ ps) u (MissBelow (Is as) eq miss) =
     MissBelow (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMisses c ps as miss)
-shiftFamilyMiss _ (Promoted _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
-shiftFamilyMiss _ (Promoted _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
-shiftFamilyMiss c (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
+shiftFamilyMiss _ (Promoted _ _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
+shiftFamilyMiss _ (Promoted _ _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
+shiftFamilyMiss c (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
     MissPromotedBelow (shiftFamilyMisses c ps args miss)
 
 shiftFamilyMisses :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (shiftUs c us)
@@ -605,7 +605,7 @@ substFamilyMatch :: foreach (c :: Nat) (s :: U) (p :: FamilyPat) (u :: U) -> Mat
 substFamilyMatch c s Capture _ MatchCapture = MatchCapture
 substFamilyMatch c s (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMatches c s ps as mp)
-substFamilyMatch c s (Promoted _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
+substFamilyMatch c s (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
     MatchPromoted (substFamilyMatches c s ps args matches)
 
 substFamilyMatches :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (substUs c s us) (substUs c s suf) (substUs c s env)
@@ -618,9 +618,9 @@ substFamilyMiss c s (Constructor _ _) u (MissHead (Is as) eq neq) =
     MissHead (Is (substUs c s as)) (substUConSpine c s u eq) neq
 substFamilyMiss c s (Constructor _ ps) u (MissBelow (Is as) eq miss) =
     MissBelow (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMisses c s ps as miss)
-substFamilyMiss _ _ (Promoted _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
-substFamilyMiss _ _ (Promoted _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
-substFamilyMiss c s (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
+substFamilyMiss _ _ (Promoted _ _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
+substFamilyMiss _ _ (Promoted _ _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
+substFamilyMiss c s (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
     MissPromotedBelow (substFamilyMisses c s ps args miss)
 
 substFamilyMisses :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (substUs c s us)
@@ -1471,9 +1471,10 @@ joinNomIntAdd ::
     JoinNom sig (UIntAdd w a1 b1) (UIntAdd w a2 b2)
 joinNomIntAdd a1 _ b1 b2 (Rew.MkJoin pa1 pa2) (Rew.MkJoin pb1 pb2) =
     case starNomTarget a1 pa1 of
-        Is a -> Rew.MkJoin
-            (starTrans (intAddNomLeft b1 pa1) (intAddNomRight a pb1))
-            (starTrans (intAddNomLeft b2 pa2) (intAddNomRight a pb2))
+        Is a ->
+            Rew.MkJoin
+                (starTrans (intAddNomLeft b1 pa1) (intAddNomRight a pb1))
+                (starTrans (intAddNomLeft b2 pa2) (intAddNomRight a pb2))
 
 -- | Lift a sequence of scrutinee steps through a literal case.
 caseLitNomScrut ::
@@ -3739,6 +3740,7 @@ devRepNode d revArgs Nothing = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkDecl _ _)) = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkCoDecl _ _)) = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkFamilyDecl _ _ _)) = uConApp d (revUs revArgs)
+devRepNode d revArgs (Just (MkIdxFamilyDecl _ _ _ _)) = uConApp d (revUs revArgs)
 devRepNode _ revArgs (Just (MkNewDecl _ rep)) = substParamsU revArgs (eraseTy rep)
 
 -- | Step a developed spine through one curried type application.
@@ -3815,6 +3817,7 @@ devRepSpineOfConPrefix _ _ _ (_ : _) _ [] _ sl = case sl of {}
 type SigAt :: Sig -> Nat -> Type
 data SigAt sig d where
     SigFamily :: nthMay sig d :~: Just (MkFamilyDecl ks mode rules) -> SigAt sig d
+    SigIdxFamily :: nthMay sig d :~: Just (MkIdxFamilyDecl ks res mode rules) -> SigAt sig d
     SigNone :: nthMay sig d :~: Nothing -> SigAt sig d
     SigData :: Lookup sig d (MkDecl ks cs) -> nthMay sig d :~: Just (MkDecl ks cs) -> SigAt sig d
     SigCoData :: Lookup sig d (MkCoDecl ks cs) -> nthMay sig d :~: Just (MkCoDecl ks cs) -> SigAt sig d
@@ -3824,12 +3827,14 @@ data SigAt sig d where
 sigAt :: foreach (sig :: Sig) (d :: Nat) -> SigAt sig d
 sigAt [] _ = SigNone Refl
 sigAt (MkFamilyDecl _ _ _ : _) Zero = SigFamily Refl
+sigAt (MkIdxFamilyDecl _ _ _ _ : _) Zero = SigIdxFamily Refl
 sigAt (MkDecl _ _ : _) Zero = SigData LHere Refl
 sigAt (MkCoDecl _ _ : _) Zero = SigCoData LHere Refl
 sigAt (MkNewDecl _ rep : _) Zero = SigNew (Is rep) LHere Refl
 sigAt (_ : sig) (Succ d) = case sigAt sig d of
     SigNone eq -> SigNone eq
     SigFamily eq -> SigFamily eq
+    SigIdxFamily eq -> SigIdxFamily eq
     SigData l eq -> SigData (LThere l) eq
     SigCoData l eq -> SigCoData (LThere l) eq
     SigNew irep l eq -> SigNew irep (LThere l) eq
@@ -3864,6 +3869,7 @@ triSpineFinish sig _ (DevSpineCon d drsRest revArgs) (TSCon (Is drsUsed) _ eqB e
             Refl -> case sigAt sig d of
                 SigNone Refl -> PRCon eqB pras
                 SigFamily Refl -> PRCon eqB pras
+                SigIdxFamily Refl -> PRCon eqB pras
                 SigData _ Refl -> PRCon eqB pras
                 SigCoData _ Refl -> PRCon eqB pras
                 SigNew _ ld Refl -> case revUsRevUs revArgs of

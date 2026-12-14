@@ -14,7 +14,7 @@ import DHCore.Dep.EraseThm.Step (RStep (..), RTerm (RApp, RLam), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
 import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Linear.TypedUsage (checkTypedUsageClosed)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
@@ -24,7 +24,7 @@ import DHCore.Dep.ScopedSelector.OpenReflect (ReflectOpen (..), reflectOpenStep)
 import DHCore.Dep.Sig (FieldsOf (..), lookupAlgInd)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Subst (Hit (..), SubstAt (..))
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..))
 import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
@@ -47,7 +47,8 @@ import DHCore.Dep.Typing (
     Entry (..),
     FieldsOf (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
     Lookup (..),
@@ -56,7 +57,8 @@ import DHCore.Dep.Typing (
     RuntimeType (..),
     Sig,
     Slot (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     TypeRetKind (..),
     WfKind (..),
     WfKinds (..),

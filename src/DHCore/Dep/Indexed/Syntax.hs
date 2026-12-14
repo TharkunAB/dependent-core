@@ -13,7 +13,7 @@ their transitive closure.
 module DHCore.Dep.Indexed.Syntax where
 
 import DHCore.Dep.Sig (Is (..))
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
@@ -106,6 +106,7 @@ data Co s where
     CoFamily :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Co (Bounds d n)
     CoFamilyCong :: Nat -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoApp :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoAppE :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoCApp :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoAppL :: Co (Bounds d n) -> Co (Bounds d n)
     CoAppR :: Co (Bounds d n) -> Co (Bounds d n)
@@ -383,6 +384,7 @@ forgetCo (CoCon x0 x1) = R.CoCon x0 (forgetCos x1)
 forgetCo (CoFamily x0 x1 x2 x3) = R.CoFamily x0 x1 (forgetTys x2) (forgetTys x3)
 forgetCo (CoFamilyCong x0 x1) = R.CoFamilyCong x0 (forgetCos x1)
 forgetCo (CoApp x0 x1) = R.CoApp (forgetCo x0) (forgetCo x1)
+forgetCo (CoAppE x0 x1) = R.CoAppE (forgetCo x0) (forgetCo x1)
 forgetCo (CoCApp x0 x1 x2) = R.CoCApp (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoAppL x0) = R.CoAppL (forgetCo x0)
 forgetCo (CoAppR x0) = R.CoAppR (forgetCo x0)

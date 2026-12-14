@@ -116,7 +116,8 @@ import DHCore.Dep.Syntax (
 import DHCore.Dep.Typing (
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     Lookup (..),
     LookupEntry (..),

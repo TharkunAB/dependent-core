@@ -26,7 +26,7 @@ import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Wk (Wk (WkId))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (HitRet))
+import DHCore.Dep.Subst (Hit, HitM (HitRet))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing hiding (Sig)
 import Data.Nat.Dependent (Nat (..))

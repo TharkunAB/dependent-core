@@ -130,7 +130,7 @@ import DHCore.Dep.Realizability.Syntax (openToComb (..), substOpen (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), TermMode (..), Ty (TAll, TMultMany, TTm, TVar))
 import qualified DHCore.Dep.Syntax as S
-import DHCore.Dep.Typing (Entry, HasKind (..), HasType (..), LookupEntry (..))
+import DHCore.Dep.Typing (Entry, HasKind (..), HasType, HasTypeM (..), LookupEntry (..))
 import Data.Algebra.Combinatory.Lowering.Dependent (SKEq, skIsCombinatoryAlgebra)
 import Data.Algebra.Combinatory.Morphism.Dependent (CompRel)
 import Data.Combinator.Dependent (CombOp (..), CombTerm (..), lowerToSK (..))

@@ -134,8 +134,10 @@ import DHCore.Dep.StrictFields (
     LazySlot (..),
  )
 import DHCore.Dep.Subst (
-    Hit (..),
-    SubstAt (..),
+    Hit,
+    HitM (..),
+    SubstAt,
+    SubstAtM (..),
  )
 import DHCore.Dep.Syntax (
     Arg (..),
@@ -166,7 +168,8 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (
     Entry (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     WfSig,
  )
 import Data.Nat.Dependent (Nat (..), plus (..))

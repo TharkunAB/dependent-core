@@ -63,7 +63,7 @@ import DHCore.Dep.Logical.SubstTyping (LogicalSubHit (..), LogicalTermHit (..), 
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Params (shiftUnreflect (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (coWk (..), kindWk (..), rcoWk (..), tyWk (..))

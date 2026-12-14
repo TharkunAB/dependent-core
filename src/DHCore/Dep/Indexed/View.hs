@@ -66,7 +66,7 @@ import DHCore.Dep.Indexed.Syntax (
  )
 import DHCore.Dep.Prim
 import DHCore.Dep.Sig (Is (..))
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Syntax.Desc (
     SynTag (..),
     toDescCo (..),
@@ -145,6 +145,7 @@ toSDescCo (CoCon x0 x1) = SDCon (SCoCon x0) (SAMany (toSDescCos x1) : [])
 toSDescCo (CoFamily x0 x1 x2 x3) = SDCon (SCoFamily x0 x1) (SAMany (toSDescTys x2) : SAMany (toSDescTys x3) : [])
 toSDescCo (CoFamilyCong x0 x1) = SDCon (SCoFamilyCong x0) (SAMany (toSDescCos x1) : [])
 toSDescCo (CoApp x0 x1) = SDCon SCoApp (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : [])
+toSDescCo (CoAppE x0 x1) = SDCon SCoAppE (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : [])
 toSDescCo (CoCApp x0 x1 x2) = SDCon SCoCApp (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAOne (toSDescCo x2) : [])
 toSDescCo (CoAppL x0) = SDCon SCoAppL (SAOne (toSDescCo x0) : [])
 toSDescCo (CoAppR x0) = SDCon SCoAppR (SAOne (toSDescCo x0) : [])
@@ -435,6 +436,7 @@ forgetToSDescCo (CoCon _ x1) = case forgetToSDescCos x1 of Refl -> Refl
 forgetToSDescCo (CoFamily _ _ x2 x3) = case forgetToSDescTys x2 of Refl -> case forgetToSDescTys x3 of Refl -> Refl
 forgetToSDescCo (CoFamilyCong _ x1) = case forgetToSDescCos x1 of Refl -> Refl
 forgetToSDescCo (CoApp x0 x1) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
+forgetToSDescCo (CoAppE x0 x1) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
 forgetToSDescCo (CoCApp x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescCo x2 of Refl -> Refl
 forgetToSDescCo (CoAppL x0) = case forgetToSDescCo x0 of Refl -> Refl
 forgetToSDescCo (CoAppR x0) = case forgetToSDescCo x0 of Refl -> Refl
@@ -1564,6 +1566,7 @@ fromSDescTag (SCoCon s0) as = SNCo (CoCon s0 (pCos (atArg0 as)))
 fromSDescTag (SCoFamily s0 s1) as = SNCo (CoFamily s0 s1 (pTys (atArg0 as)) (pTys (atArg1 as)))
 fromSDescTag (SCoFamilyCong s0) as = SNCo (CoFamilyCong s0 (pCos (atArg0 as)))
 fromSDescTag SCoApp as = SNCo (CoApp (pCo (atArg0 as)) (pCo (atArg1 as)))
+fromSDescTag SCoAppE as = SNCo (CoAppE (pCo (atArg0 as)) (pCo (atArg1 as)))
 fromSDescTag SCoCApp as = SNCo (CoCApp (pCo (atArg0 as)) (pCo (atArg1 as)) (pCo (atArg2 as)))
 fromSDescTag SCoAppL as = SNCo (CoAppL (pCo (atArg0 as)))
 fromSDescTag SCoAppR as = SNCo (CoAppR (pCo (atArg0 as)))
@@ -1801,6 +1804,7 @@ fromDescTag (SCoCon s0) as = NCo (R.CoCon s0 (rawPCos (rawAtArg0 as)))
 fromDescTag (SCoFamily s0 s1) as = NCo (R.CoFamily s0 s1 (rawPTys (rawAtArg0 as)) (rawPTys (rawAtArg1 as)))
 fromDescTag (SCoFamilyCong s0) as = NCo (R.CoFamilyCong s0 (rawPCos (rawAtArg0 as)))
 fromDescTag SCoApp as = NCo (R.CoApp (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)))
+fromDescTag SCoAppE as = NCo (R.CoAppE (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)))
 fromDescTag SCoCApp as = NCo (R.CoCApp (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPCo (rawAtArg2 as)))
 fromDescTag SCoAppL as = NCo (R.CoAppL (rawPCo (rawAtArg0 as)))
 fromDescTag SCoAppR as = NCo (R.CoAppR (rawPCo (rawAtArg0 as)))
@@ -2038,6 +2042,7 @@ forgetFromSDescTag (SCoCon _) as = case forgetAtArg0 as of Refl -> case forgetPC
 forgetFromSDescTag (SCoFamily _ _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (SCoFamilyCong _) as = case forgetAtArg0 as of Refl -> case forgetPCos (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SCoApp as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SCoAppE as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> Refl
 forgetFromSDescTag SCoCApp as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCo (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SCoAppL as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SCoAppR as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> Refl
@@ -2468,6 +2473,7 @@ fromDescNodeToCo (R.CoCon _ x1) = case fromDescNodeToCos x1 of Refl -> Refl
 fromDescNodeToCo (R.CoFamily _ _ x2 x3) = case fromDescNodeToTys x2 of Refl -> case fromDescNodeToTys x3 of Refl -> Refl
 fromDescNodeToCo (R.CoFamilyCong _ x1) = case fromDescNodeToCos x1 of Refl -> Refl
 fromDescNodeToCo (R.CoApp x0 x1) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
+fromDescNodeToCo (R.CoAppE x0 x1) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
 fromDescNodeToCo (R.CoCApp x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToCo x2 of Refl -> Refl
 fromDescNodeToCo (R.CoAppL x0) = case fromDescNodeToCo x0 of Refl -> Refl
 fromDescNodeToCo (R.CoAppR x0) = case fromDescNodeToCo x0 of Refl -> Refl

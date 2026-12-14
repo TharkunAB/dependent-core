@@ -16,12 +16,12 @@ import DHCore.Dep.Logical.FixNatSyntax (LamB (..), shiftLamBs (..), telCtx (..))
 import DHCore.Dep.Logical.NbE (CloseSub (..), LogicalTypeHit (..), Red1 (..), SemHit (..), SubList (..), closeEntryAtTerm, closeLogicalRuntime, lenEntries (..))
 import DHCore.Dep.Logical.Open.FixNatN (dropTyF)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList)
-import qualified DHCore.Dep.Logical.Open.Relation as O
+import DHCore.Dep.Logical.Open.Relation qualified as O
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubToSubOk)
 import DHCore.Dep.Logical.SubAction (actTyAt (..), closeTAtEq, lenSL (..))
 import DHCore.Dep.Logical.Typing (FieldKinds (..), Level (L0), LogicalRuntimeType)
 import DHCore.Dep.Sig (Is (..), RoleTable, Sig)
-import DHCore.Dep.Subst (Hit (HitTerm))
+import DHCore.Dep.Subst (Hit, HitM (HitTerm))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Entry (..))
 import Data.Kind (Type)

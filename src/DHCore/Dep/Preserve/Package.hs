@@ -12,10 +12,10 @@ import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy (..))
 import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
-import DHCore.Dep.Rel (relWkKind, relWkRCo)
+import DHCore.Dep.Rel (relWkKind, relWkRCo, toIrrel)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Step (Value, pushedParts)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (rcoWk)
@@ -247,11 +247,11 @@ pushedPackageTypingOpen ::
 pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) target@(KExists wk kb) dc =
     let pkg = EPack (TExists f k1 b1) w e
         marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-        dm = RCPackKind v dp target dc
+        dm = RCPackKind v (toIrrel dp) target dc
         w2 = adjustPackWitness k2 w marker
         kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
         kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
-     in (kw2, TyCastR de (RCPackField v dp target dc) kr)
+     in (kw2, TyCastR de (RCPackField v (toIrrel dp) target dc) kr)
 
 -- | Recover the precise witness and payload produced by a closed package cast step.
 pushedPackageTyping ::
@@ -265,7 +265,7 @@ pushedPackageTyping ::
 pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc =
     let pkg = EPack (TExists f k1 b1) w e
         marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-        dm = RCPackKind v dp target dc
+        dm = RCPackKind v (toIrrel dp) target dc
      in case inferLeastRoles sig ws of
             HasLeastRoles rt lr ->
                 let tags = rClosedAllSameKind sig rt marker ws lr dm

@@ -1113,6 +1113,7 @@ viewCoReflMultMany (CoCoLam _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoFix _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoLet _ _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoAbsurd _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoAppE _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeUp _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeUpDom _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeMax _ _) _ = CRMMVUnsup Refl
@@ -1539,6 +1540,7 @@ decodeEncodeCoOnly (CoCoLam _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoFix _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoLet _ _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoAbsurd _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoAppE _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeUp _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeUpDom _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeMax _ _) _ eq = case eq of {}
@@ -2420,6 +2422,7 @@ decodeEncodeDeclOnly (MkNewDecl ks rep) _ eq =
                                         Refl ->
                                             case decodeEncodeTyOnly rep rep1 eq2 of Refl -> Refl
 decodeEncodeDeclOnly (MkFamilyDecl _ _ _) _ eq = case eq of {}
+decodeEncodeDeclOnly (MkIdxFamilyDecl _ _ _ _) _ eq = case eq of {}
 decodeEncodeDeclOnly (MkCoDecl _ _) _ eq = case eq of {}
 
 --------------------------------------------------------------------------------

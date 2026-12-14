@@ -25,7 +25,7 @@ import DHCore.Dep.Logical.Typing (Level (L0), LogicalHasType (LTyAppR), LogicalW
 import DHCore.Dep.Par (joinNomSym)
 import DHCore.Dep.Sig (AlgEq (..), Con (MkCon), Decl (MkDecl), Eqn (MkEqn), Lookup (..), Sig, Slot (SEq), lookupAlgInd, lookupAlgUnique)
 import DHCore.Dep.Syntax (Co (CoCon, CoSym), Expr (..), Kind (..), RArg (RANom), RCo (RCoSub), SlotTag (TagCo), TermMode (ModeL), Ty (..), coerRepl (..), instTm (..), substE (..), tConApp (..))
-import DHCore.Dep.Typing (CoArgs (..), CoHas (CCon, CSym), HasKind, HasType (TyCastR, TyCon), RCoHas (RCSub), SlotsOk (SlotsEq, SlotsNil), Step (SCase, SCoBeta))
+import DHCore.Dep.Typing (CoArgs (..), CoHas (CCon, CSym), HasKind, HasType, HasTypeM (TyCastR, TyCon), RCoHas (RCSub), SlotsOk, SlotsOkM (SlotsEq, SlotsNil), Step (SCase, SCoBeta))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), starTrans)

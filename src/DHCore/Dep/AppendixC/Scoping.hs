@@ -60,7 +60,7 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..
 import DHCore.Dep.EraseThm.Step (eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Indexed (ImageCo (..), ImageE (..))
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.LocalContext (LookedUpWf (..), WfCtx (..), WfEntry (..), lookupEntryWfWith)
 import DHCore.Dep.Retained (FunView (..), RetFunView (..), mkRetFun (..), retFunView)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), LookupAlg (..), Slot (..), lookupVal, slotOrder (..))
@@ -84,31 +84,39 @@ import DHCore.Dep.Syntax (
     instTm (..),
     instTy (..),
     lowerTy (..),
+    revTys (..),
     shiftTy (..),
+    substParams (..),
     tConApp (..),
     unitBody (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     CoHas (..),
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
-    LitBranches (..),
+    LitBranches,
+    LitBranchesM (..),
     Lookup (..),
     LookupEntry (..),
     RuntimeType (..),
     Sig,
     SizeSubHas (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     SubMultHas (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
     WfFamilyRules (..),
+    WfIdxFamilyRules (..),
     WfKind (..),
     WfKinds (..),
     WfNew (..),
@@ -676,6 +684,7 @@ kindTyScopedU _ _ (TVar _) (KVarO l) = SUVar (lookupEntryLtLen l)
 kindTyScopedU sig g (THidden p) (KHidden _ dp) = case lenRelCtx g of
     Refl -> SUOpen (tyExprScopedU sig (relCtx g) p dp) (SUVar (LESucc ltZeroSucc))
 kindTyScopedU sig g (TFam _ args) (KFamily _ ka) = SUFam (kargsScopedU sig g args ka)
+kindTyScopedU sig g (TFam _ args) (KIdxFamily _ ka _) = SUFam (kargsScopedU sig g args ka)
 kindTyScopedU sig g (TSolo a) (KSolo ka) = SUNode (SUsCons (kindTyScopedU sig g a ka) SUsNil)
 kindTyScopedU sig g (TArr _ m mp a (TSolo b)) (KArrSolo km kmp ka kb) =
     SUNode
@@ -788,7 +797,7 @@ kfieldsScopedU sig g (f : fs) (KFieldsCons hk kf) = SUsCons (kindTyScopedU sig g
 -- | Coercion-erased scoping on constructor telescope arguments ('conArgsUOrd').
 slotsScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     ScopedUs (lenCtx g) (conArgsUOrd (slotOrder slots) xs kos es)
 slotsScopedU _ _ [] [] [] [] SlotsNil = SUsNil
 slotsScopedU sig g (SEx k : slots) (x : xs) kos es (SlotsEx kx rest) = case k of
@@ -811,7 +820,7 @@ slotsScopedU sig g (SField _ _ : slots) xs kos (e : es) (SlotsField de rest) =
 -- | Coercion-erased scoping on ordinary case alternatives.
 altsExprScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOkM m sig g q alts cs ts r ->
     ScopedUs (lenCtx g) (eraseEs alts)
 altsExprScopedU _ _ [] AltsNil = SUsNil
 altsExprScopedU sig g (alt : alts) (AltsCons _ d ds) = SUsCons (tyExprScopedU sig g alt d) (altsExprScopedU sig g alts ds)
@@ -819,7 +828,7 @@ altsExprScopedU sig g (alt : alts) (AltsCons _ d ds) = SUsCons (tyExprScopedU si
 -- | Coercion-erased scoping on retained case alternatives.
 altsRExprScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsROk sig g q alts cs ts i d j r ->
+    AltsROkM m sig g q alts cs ts i d j r ->
     ScopedUs (lenCtx g) (eraseEs alts)
 altsRExprScopedU _ _ [] AltsRNil = SUsNil
 altsRExprScopedU sig g (alt : alts) (AltsRCons _ _ d ds) = SUsCons (tyExprScopedU sig g alt d) (altsRExprScopedU sig g alts ds)
@@ -827,7 +836,7 @@ altsRExprScopedU sig g (alt : alts) (AltsRCons _ _ d ds) = SUsCons (tyExprScoped
 -- | Coercion-erased scoping on literal case branches.
 litBranchesExprScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) ->
-    LitBranches sig g ks es t ->
+    LitBranchesM m sig g ks es t ->
     ScopedUs (lenCtx g) (eraseEs es)
 litBranchesExprScopedU _ _ [] LBNil = SUsNil
 litBranchesExprScopedU sig g (e : es) (LBCons de ds) = SUsCons (tyExprScopedU sig g e de) (litBranchesExprScopedU sig g es ds)
@@ -835,7 +844,7 @@ litBranchesExprScopedU sig g (e : es) (LBCons de ds) = SUsCons (tyExprScopedU si
 -- | Lemma C.12 part 1 (typing subject, coercion-erased): @eraseE e@ is scoped in @lenCtx g@.
 tyExprScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
-    HasType sig g e a ->
+    HasTypeM m sig g e a ->
     ScopedU (lenCtx g) (eraseE e)
 tyExprScopedU _ _ (EVar _) (TyVar l) = SUVar (lookupEntryLtLen l)
 tyExprScopedU _ _ (EVar _) (TyVarR l) = SUVar (lookupEntryLtLen l)
@@ -939,6 +948,7 @@ tyExprScopedU sig g (ESizeSubApp f _) (TySizeSubApp df _) = SUApp (tyExprScopedU
 tyExprScopedU sig g (EDelay _ _ _ body) (TyDelay _ _ db) = tyExprScopedU sig g body db
 tyExprScopedU sig g (EForce j _ d) (TyForce dd kj _) = SUApp (SUApp (tyExprScopedU sig g d dd) (kindTyScopedU sig g j kj)) scopedUBullet
 tyExprScopedU sig g (ECoerceSize e _) (TyCoerceSize de _) = tyExprScopedU sig g e de
+tyExprScopedU sig g (ETy (TFam _ args)) (TyIdxFamily _ ka _) = SUFam (kargsScopedU sig g args ka)
 tyExprScopedU _ _ (ETy _) d = case d of {}
 
 -- | Coercion-erased scoping of the target type of a directional sub-multiplicity coercion.
@@ -1001,7 +1011,7 @@ subMultTargetScopedU sig g (SMCoTrans c1 c2) (SMTrans d1 d2) st1 =
 witnessScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (terminal :: Expr) (schema :: Ty) ->
     PackedWitness sig g terminal schema w ->
-    HasType sig g terminal schema ->
+    HasTypeM m sig g terminal schema ->
     ScopedU (lenCtx g) (eraseTy w)
 witnessScopedU sig g (EPack _ w _) _ (BareWitness _) (TyPack _ kw _) = kindTyScopedU sig g w kw
 witnessScopedU sig g (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 _) (CastWitness _ _) (TyCastR (TyPack _ kw _) _ _) =
@@ -1010,10 +1020,10 @@ witnessScopedU sig g (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 _) 
 
 -- | Lemma C.12 part 1 (typing result, coercion-erased): @eraseTy a@ is scoped in @lenCtx g@ under 'WfCtx'.
 tyTypeScopedU ::
-    forall a.
+    forall a m.
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     WfCtx sig g ->
-    HasType sig g e a ->
+    HasTypeM m sig g e a ->
     ScopedU (lenCtx g) (eraseTy a)
 tyTypeScopedU sig g (EVar _) wg (TyVar l) = case lookupEntryWfWith sig g wg l of
     LookedUpWf (Is (ETerm a)) (TermEntry r) -> runtimeScopedU sig g a r
@@ -1161,6 +1171,8 @@ tyTypeScopedU sig g (EDelay _ i f _) _ (TyDelay ki kf _) =
 tyTypeScopedU sig g (EForce j _ d) wg (TyForce dd kj _) = case tyTypeScopedU sig g d wg dd of
     SUNode (SUsCons _ (SUsCons (SUNom sf) SUsNil)) -> SUTyApp sf (kindTyScopedU sig g j kj)
 tyTypeScopedU sig g (ECoerceSize _ sc) wg (TyCoerceSize _ dsc) = sizeSubTargetScopedU sig g sc wg dsc
+tyTypeScopedU sig g (ETy (TFam _ args)) _ (TyIdxFamily l _ kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ res _ _) -> kindTyScopedU sig g (substParams (revTys args) res) kr
 tyTypeScopedU _ _ (ETy _) _ d = case d of {}
 
 sizeSubTargetScopedU ::
@@ -1263,6 +1275,11 @@ data DeclScoped decl where
     DeclScopedCoData :: KindsImage [] ks -> ConsImage ks cs -> DeclScoped (MkCoDecl ks cs)
     DeclScopedNew :: KindsImage [] ks -> I.ImageTy (I.Bounds Zero (lenCtx (paramCtx ks))) rep -> DeclScoped (MkNewDecl ks rep)
     DeclScopedFamily :: KindsImage [] ks -> FamilyRulesImage rules -> DeclScoped (MkFamilyDecl ks mode rules)
+    DeclScopedIdxFamily ::
+        KindsImage [] ks ->
+        I.ImageTy (I.Bounds Zero (lenCtx (paramCtx ks))) res ->
+        FamilyRulesImage rules ->
+        DeclScoped (MkIdxFamilyDecl ks res mode rules)
 
 extractKindsImage :: WfKinds sig ps ks -> KindsImage ps ks
 extractKindsImage WfKindsNil = KINil
@@ -1285,6 +1302,10 @@ extractFamilyRulesImage :: WfFamilyRules sig ks rules -> FamilyRulesImage rules
 extractFamilyRulesImage WfRulesNil = FRINil
 extractFamilyRulesImage (WfRulesCons wk _ _ _ img rest) = FRICons (extractKindsImage wk) img (extractFamilyRulesImage rest)
 
+extractIdxFamilyRulesImage :: WfIdxFamilyRules sig ks res rules -> FamilyRulesImage rules
+extractIdxFamilyRulesImage WfIdxRulesNil = FRINil
+extractIdxFamilyRulesImage (WfIdxRulesCons wk _ _ _ img rest) = FRICons (extractKindsImage wk) img (extractIdxFamilyRulesImage rest)
+
 declsScoped :: WfDecls sig ds -> Lookup ds d decl -> DeclScoped decl
 declsScoped WfDeclsNil l = case l of {}
 declsScoped (WfDeclsCons wk wcs _) LHere = DeclScopedData (extractKindsImage wk) (extractConsImage wcs)
@@ -1295,6 +1316,8 @@ declsScoped (WfDeclsNew (WfNew wk _ img) _) LHere = DeclScopedNew (extractKindsI
 declsScoped (WfDeclsNew _ rest) (LThere l) = declsScoped rest l
 declsScoped (WfDeclsFamily wk _ wr _) LHere = DeclScopedFamily (extractKindsImage wk) (extractFamilyRulesImage wr)
 declsScoped (WfDeclsFamily _ _ _ rest) (LThere l) = declsScoped rest l
+declsScoped (WfDeclsIdxFamily wk _ sc _ wr _) LHere = DeclScopedIdxFamily (extractKindsImage wk) sc (extractIdxFamilyRulesImage wr)
+declsScoped (WfDeclsIdxFamily _ _ _ _ _ rest) (LThere l) = declsScoped rest l
 
 -- | Lemma C.12 part 7: every declaration in a well-formed signature is strictly scoped.
 sigDeclScoped :: WfSig sig -> Lookup sig d decl -> DeclScoped decl

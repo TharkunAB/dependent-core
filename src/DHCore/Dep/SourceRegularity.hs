@@ -40,7 +40,7 @@ A reduction-only observed cast can rely on an inconsistent local given.
 -}
 sourceRuntime ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
-    WfCtx sig g -> sourceResultForm e :~: True -> HasType sig g e a -> RuntimeType sig g a
+    WfCtx sig g -> sourceResultForm e :~: True -> HasTypeM m sig g e a -> RuntimeType sig g a
 sourceRuntime sig g (EVar _) wg _ (TyVar l) = case lookupEntryWf sig g wg l of TermEntry r -> r
 sourceRuntime sig g (EVar _) wg _ (TyVarR l) = case lookupEntryWf sig g wg l of RetEntry r -> r
 sourceRuntime sig g (EVar _) wg _ (TyVarTR l) = case lookupEntryWf sig g wg l of RelevantEntry r -> r
@@ -119,6 +119,7 @@ sourceRuntime _ _ (EDelay _ _ _ _) _ _ (TyDelay ki kf _) = LiftedResult (KDelaye
 sourceRuntime sig g (EForce _ _ d) wg ok (TyForce dd kj _) = case sourceRuntime sig g d wg ok dd of
     LiftedResult (KDelayed _ kf) -> LiftedResult (KApp kf kj TRKType)
 sourceRuntime sig g (ECoerceSize _ sc) wg _ (TyCoerceSize _ dsc) = LiftedResult (sizeSubTargetKind sig g wg sc dsc)
+sourceRuntime _ _ (ETy (TFam _ _)) _ _ (TyIdxFamily _ _ kr) = LiftedResult kr
 sourceRuntime _ _ (ETy _) _ _ d = case d of {}
 
 -- | Extract the target kind of a directed size subtyping witness in a checked context.

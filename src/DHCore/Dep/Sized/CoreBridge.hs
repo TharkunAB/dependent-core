@@ -735,6 +735,7 @@ declSizeVariances (MkDecl ks cs) = paramVariances ks (lenKinds ks) cs
 declSizeVariances (MkCoDecl ks cs) = paramVariances ks (lenKinds ks) cs
 declSizeVariances (MkNewDecl ks _) = unusedFor ks
 declSizeVariances (MkFamilyDecl ks _ _) = unusedFor ks
+declSizeVariances (MkIdxFamilyDecl ks _ _ _) = unusedFor ks
 
 lenKinds :: List Kind -> Nat
 lenKinds [] = Zero

@@ -273,6 +273,7 @@ wfKindsAtDecl (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtDecl wd l
 wfKindsAtDecl (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtDecl wd l
 wfKindsAtDecl (WfDeclsNew _ wd) (LThere l) = wfKindsAtDecl wd l
 wfKindsAtDecl (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtDecl wd l
+wfKindsAtDecl (WfDeclsIdxFamily _ _ _ _ _ wd) (LThere l) = wfKindsAtDecl wd l
 
 -- | Extract the parameter-kind well-formedness of a newtype declaration from 'WfSig'.
 wfKindsAtNew :: WfDecls sig ds -> Lookup ds d (MkNewDecl ks rep) -> WfKinds sig [] ks
@@ -282,6 +283,7 @@ wfKindsAtNew (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtNew wd l
 wfKindsAtNew (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtNew wd l
 wfKindsAtNew (WfDeclsNew _ wd) (LThere l) = wfKindsAtNew wd l
 wfKindsAtNew (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtNew wd l
+wfKindsAtNew (WfDeclsIdxFamily _ _ _ _ _ wd) (LThere l) = wfKindsAtNew wd l
 
 -- | Extract the parameter-kind well-formedness of a type family declaration from 'WfSig'.
 wfKindsAtFamily :: WfDecls sig ds -> Lookup ds f (MkFamilyDecl ks mode rules) -> WfKinds sig [] ks
@@ -291,6 +293,7 @@ wfKindsAtFamily (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtFamily wd l
 wfKindsAtFamily (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtFamily wd l
 wfKindsAtFamily (WfDeclsNew _ wd) (LThere l) = wfKindsAtFamily wd l
 wfKindsAtFamily (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtFamily wd l
+wfKindsAtFamily (WfDeclsIdxFamily _ _ _ _ _ wd) (LThere l) = wfKindsAtFamily wd l
 
 -- | Corollary of C.39: an algebraic datatype applied to @dom(ks)@ has kind 'KType'.
 idDeclAppKind ::

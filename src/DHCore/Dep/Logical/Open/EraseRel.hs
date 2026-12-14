@@ -121,7 +121,7 @@ import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Subst (Hit (..), SubstAt (..))
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..))
 import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
 import Data.Kind (Type)

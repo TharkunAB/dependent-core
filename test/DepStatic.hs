@@ -278,7 +278,7 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (LetIndexOk (..), Neq (..), fEEMatch, fKKType, fTyTCon, fTyTMultMany, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
-import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
+import DHCore.Dep.Hilbert.BetaSyntax qualified as BS
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
 import DHCore.Dep.Hilbert.LF (HasLFType)
 import DHCore.Dep.Hilbert.LFDag (checkLFDagToLF, lfDagBitsRoundTrip)
@@ -320,7 +320,7 @@ import DHCore.Dep.Hilbert.SystemTCompile (
     sysTStronglyNormalizes,
     whnfStepToFullSteps,
  )
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Linear (
     EraseUsageResult (..),
     ForEachLinearExpr,
@@ -395,10 +395,10 @@ import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
-import qualified DHCore.Dep.Sized as Sz
+import DHCore.Dep.Sized qualified as Sz
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo, Value, applyOrd (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Superopt (
     CoreWhnfEquiv,
     HasApartEqSlot,
@@ -475,7 +475,7 @@ import DHCore.Dep.SystemDE (
     typeInTypeAllowedP,
     typeInTypeModeSeparation,
  )
-import qualified DHCore.Dep.SystemDE as SDE
+import DHCore.Dep.SystemDE qualified as SDE
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))

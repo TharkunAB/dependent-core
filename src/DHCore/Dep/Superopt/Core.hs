@@ -118,7 +118,7 @@ import DHCore.Dep.Eq (eqTy, eqTys)
 import DHCore.Dep.EraseThm.Step (RTerm, eraseTerm (..))
 import DHCore.Dep.Eval (Picked (..), pickAlt, pickAltR)
 import DHCore.Dep.Fresh (FreshTy, letIndexDec)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Logical.Fundamental (logicalNormalize)
 import DHCore.Dep.Logical.NbE (NormalizesTo (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalWfSig (..))
@@ -126,6 +126,7 @@ import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Params (shiftTyArgs)
 import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Regularity (lambdaResult, retainedResult)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, retFunView)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -201,13 +202,16 @@ import DHCore.Dep.Syntax (
     tyArgs (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     CoHas (..),
     Entry (..),
     FieldMultsOk (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
     LookupEntry (..),
@@ -216,7 +220,8 @@ import DHCore.Dep.Typing (
     RolesSig,
     RuntimeType (..),
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
@@ -1332,11 +1337,11 @@ keepBotCaseTyped =
     let natK = KCon LHere
         boolK = KCon (LThere LHere)
         trueD = TyCon (lookupAlgInd (LThere LHere)) (LThere LHere) KArgsNil SlotsNil
-        loopK = KTm keepBotLoopTyped Refl
+        loopK = KTm (toIrrel keepBotLoopTyped) Refl
         zProK = KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil
         sProK = KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)
         alt0 = TyCoLam loopK zProK boolK trueD
-        alt1 = TyLamR KMultMany natK (KCoArr (KTm (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped) Refl) sProK boolK) (TyCoLam (KTm (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped) Refl) sProK boolK trueD)
+        alt1 = TyLamR KMultMany natK (KCoArr (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK) (TyCoLam (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK trueD)
      in TyCaseR
             KMultMany
             keepBotLoopTyped

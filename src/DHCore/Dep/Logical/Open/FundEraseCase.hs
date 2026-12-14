@@ -49,7 +49,7 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (RCoApp, shiftEN)
 import DHCore.Dep.Typing
 import Data.Kind (Type)

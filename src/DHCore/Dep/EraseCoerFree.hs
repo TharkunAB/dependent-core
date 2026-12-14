@@ -28,16 +28,16 @@ import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), LookupAlg (..), Sig, Slot (..), slotOrder (..))
 import DHCore.Dep.Syntax (Kind (..), Ty)
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOkM (..),
+    AltsROkM (..),
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
-    LitBranches (..),
+    LitBranchesM (..),
     LookupEntry (..),
-    SlotsOk (..),
+    SlotsOkM (..),
     WfKind (..),
     relCtx (..),
     shiftEntry (..),
@@ -359,6 +359,7 @@ coerNoVarKind _ _ ca (KVarO l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NC
 coerNoVarKind sig c ca (KHidden _ dp) =
     NVOpen (coerNoVarTy sig c (relCoerAt ca) dp) (NVVar (Is (Succ Zero)) (NeqGt (LESucc ltZeroSucc)))
 coerNoVarKind sig c ca (KFamily _ kargs) = NVFam (coerNoVarKArgs sig c ca kargs)
+coerNoVarKind sig c ca (KIdxFamily _ kargs _) = NVFam (coerNoVarKArgs sig c ca kargs)
 coerNoVarKind sig c ca (KSolo ka) = NVNode (NVCons (coerNoVarKind sig c ca ka) NVNil)
 coerNoVarKind sig c ca (KArrSolo km kmp ka kb) =
     NVNode
@@ -465,7 +466,8 @@ coerNoVarKFields _ _ _ KFieldsNil = NVNil
 coerNoVarKFields sig c ca (KFieldsCons kt rest) = NVCons (coerNoVarKind sig c ca kt) (coerNoVarKFields sig c ca rest)
 
 -- | The erasure of any well-typed expression does not mention a coercion variable.
-coerNoVarTy :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> HasType sig g e a -> NoVarU c (eraseE e)
+coerNoVarTy :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> HasTypeM m sig g e a -> NoVarU c (eraseE e)
+coerNoVarTy sig c ca (TyIdxFamily _ kargs _) = NVFam (coerNoVarKArgs sig c ca kargs)
 coerNoVarTy _ _ ca (TyVar l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETerm)
 coerNoVarTy _ _ ca (TyVarR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCERet)
 coerNoVarTy _ _ ca (TyVarTR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETypeR)
@@ -575,7 +577,7 @@ coerNoVarTy sig c ca (TyCoerceSize de _) = coerNoVarTy sig c ca de
 coerNoVarSlots ::
     foreach (sig :: Sig) (c :: Nat) (slots :: List Slot) ->
     CoerAt g c ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM m sig g slots xs kos es env ->
     NoVarUs c (conArgsUOrd (slotOrder slots) xs kos es)
 coerNoVarSlots _ _ [] _ SlotsNil = NVNil
 coerNoVarSlots sig c (SEx k : slots) ca (SlotsEx kx rest) = case k of
@@ -592,17 +594,17 @@ coerNoVarSlots sig c (SSizeOrd _ _ _ _ : slots) ca (SlotsSizeOrd _ rest) = NVCon
 coerNoVarSlots sig c (SField _ _ : slots) ca (SlotsField de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarSlots sig c slots ca rest)
 
 -- | 'coerNoVarTy' on ordinary case alternatives.
-coerNoVarAlts :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsOk sig g q alts cs ts r -> NoVarUs c (eraseEs alts)
+coerNoVarAlts :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsOkM m sig g q alts cs ts r -> NoVarUs c (eraseEs alts)
 coerNoVarAlts _ _ _ AltsNil = NVNil
 coerNoVarAlts sig c ca (AltsCons _ dalt rest) = NVCons (coerNoVarTy sig c ca dalt) (coerNoVarAlts sig c ca rest)
 
 -- | 'coerNoVarTy' on retained case alternatives.
-coerNoVarAltsR :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsROk sig g q alts cs ts i d j r -> NoVarUs c (eraseEs alts)
+coerNoVarAltsR :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsROkM m sig g q alts cs ts i d j r -> NoVarUs c (eraseEs alts)
 coerNoVarAltsR _ _ _ AltsRNil = NVNil
 coerNoVarAltsR sig c ca (AltsRCons _ _ dalt rest) = NVCons (coerNoVarTy sig c ca dalt) (coerNoVarAltsR sig c ca rest)
 
 -- | 'coerNoVarTy' on literal case branches.
-coerNoVarLitBranches :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> LitBranches sig g ks es t -> NoVarUs c (eraseEs es)
+coerNoVarLitBranches :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> LitBranchesM m sig g ks es t -> NoVarUs c (eraseEs es)
 coerNoVarLitBranches _ _ _ LBNil = NVNil
 coerNoVarLitBranches sig c ca (LBCons de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarLitBranches sig c ca rest)
 
@@ -632,9 +634,9 @@ coerUnusedKind sig c ca hk = substShiftSuccNoVar @u c (coerNoVarKind sig c ca hk
 well-typed expression shifted at @Succ c@ leaves the erasure unchanged.
 -}
 coerUnusedTy ::
-    forall g e a u.
+    forall m g e a u.
     foreach (sig :: Sig) (c :: Nat) ->
     CoerAt g c ->
-    HasType sig g e a ->
+    HasTypeM m sig g e a ->
     substU c u (shiftU (Succ c) (eraseE e)) :~: eraseE e
 coerUnusedTy sig c ca de = substShiftSuccNoVar @u c (coerNoVarTy sig c ca de)

@@ -41,7 +41,7 @@ module DHCore.Dep.Logical.Consistency (
 
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Logical.Fundamental (logicalCanonicalData (..))
 import DHCore.Dep.Logical.NbE (CanonicalData (..))
 import DHCore.Dep.Logical.Typing (
@@ -68,16 +68,19 @@ import DHCore.Dep.Syntax (
     tConApp (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
+    AltsOk,
+    AltsOkM (..),
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),

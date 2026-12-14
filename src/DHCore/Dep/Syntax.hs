@@ -639,6 +639,8 @@ data Co
       CoFamilyCong Nat (List Co)
     | -- | Curried type-application congruence.
       CoApp Co Co
+    | -- | Non-reflexive term-application congruence (Pico @Co_AppRel@).
+      CoAppE Co Co
     | -- | Coercion-application congruence (Pico @Co_CApp@).
       CoCApp Co Co Co
     | -- | Left decomposition of a type-application coercion.
@@ -1464,6 +1466,7 @@ shiftCo c (CoFamily f i ts as) = CoFamily f i (shiftTys c ts) (shiftTys c as)
 shiftCo c (CoFamilyCong f cs) = CoFamilyCong f (shiftCos c cs)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoApp c1 c2) = CoApp (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoAppE c1 c2) = CoAppE (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoCApp c0 c1 c2) = CoCApp (shiftCo c c0) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAppL co) = CoAppL (shiftCo c co)
 shiftCo c (CoAppR co) = CoAppR (shiftCo c co)
@@ -1542,6 +1545,7 @@ substCo c s (CoFamily f i ts as) = CoFamily f i (substTys c s ts) (substTys c s 
 substCo c s (CoFamilyCong f cs) = CoFamilyCong f (substCos c s cs)
 substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
 substCo c s (CoApp c1 c2) = CoApp (substCo c s c1) (substCo c s c2)
+substCo c s (CoAppE c1 c2) = CoAppE (substCo c s c1) (substCo c s c2)
 substCo c s (CoCApp c0 c1 c2) = CoCApp (substCo c s c0) (substCo c s c1) (substCo c s c2)
 substCo c s (CoAppL co) = CoAppL (substCo c s co)
 substCo c s (CoAppR co) = CoAppR (substCo c s co)
@@ -2355,6 +2359,7 @@ substParamsCoD d ts (CoFamily f i args lhs) = CoFamily f i (substParamsListD d t
 substParamsCoD d ts (CoFamilyCong f cs) = CoFamilyCong f (substParamsCosD d ts cs)
 substParamsCoD d ts (CoCon d0 ks) = CoCon d0 (substParamsCosD d ts ks)
 substParamsCoD d ts (CoApp c1 c2) = CoApp (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoAppE c1 c2) = CoAppE (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoCApp c0 c1 c2) = CoCApp (substParamsCoD d ts c0) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoAppL co) = CoAppL (substParamsCoD d ts co)
 substParamsCoD d ts (CoAppR co) = CoAppR (substParamsCoD d ts co)

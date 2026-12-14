@@ -243,18 +243,22 @@ import DHCore.Dep.Syntax (
     tConSpine (..),
     tyArgs (..),
  )
-import qualified DHCore.Dep.Syntax as S
+import DHCore.Dep.Syntax qualified as S
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     LookupEntry (..),
     RolesSig,
     RuntimeType (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
@@ -717,6 +721,7 @@ unWrapDecl (MkDecl _ cs) Refl = case unconsList cs Refl of
     Is2 c0 _ -> unMkCon c0 Refl
 unWrapDecl (MkNewDecl _ _) eq = case eq of {}
 unWrapDecl (MkFamilyDecl _ _ _) eq = case eq of {}
+unWrapDecl (MkIdxFamilyDecl _ _ _ _) eq = case eq of {}
 
 unSDWrap :: foreach (shape :: SysTDeclDesc) -> shape :~: SDWrap ord inner -> Is inner
 unSDWrap (SDWrap _ inner) Refl = Is inner
@@ -3271,6 +3276,7 @@ recognizeLogicalKind0At (Succ fuel) sig g t hk =
                                             Just lkar -> Just (LKConApp (Is d) (Is ts) ld lkar)
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
+                        MkIdxFamilyDecl _ _ _ _ -> Nothing
         Reveal IsCastSpine _ -> Nothing
         Reveal NoConSpine _ -> Nothing
 
@@ -3815,6 +3821,7 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                         MkNewDecl _ _ -> Nothing
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
+                        MkIdxFamilyDecl _ _ _ _ -> Nothing
 
 -- | Recheck the canonical form and every branch premise of an ordinary fixed point.
 recognizeFixData ::
@@ -3933,6 +3940,7 @@ recognizeFixNatR sig cr g e ty cko ka d = case natFixPartsR e of
                         MkNewDecl _ _ -> Nothing
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
+                        MkIdxFamilyDecl _ _ _ _ -> Nothing
 
 -- | 'CtxKindOk' of a context, from the kernel kind checker.
 ctxKindOk :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> Maybe (CtxKindOk sig g)
@@ -4129,6 +4137,13 @@ buildSysTSigFrom sig rt d pref (MkNewDecl _ _ : rest) rsig eqLen sl (WfDeclsNew 
                     case appendSnocAssoc pref Nothing sufRest of
                         Refl -> MkBuiltSigSuffix (Nothing : sufRest) (STSOkSkip okRest)
 buildSysTSigFrom sig rt d pref (MkFamilyDecl _ _ _ : rest) rsig eqLen sl (WfDeclsFamily _ _ _ wdRest) =
+    case lenAppendSnoc pref Nothing of
+        Refl -> case eqLen of
+            Refl -> case buildSysTSigFrom sig rt (Succ d) (appendTbl pref [Nothing]) rest rsig Refl (stepSuffix d sl) wdRest of
+                MkBuiltSigSuffix sufRest okRest ->
+                    case appendSnocAssoc pref Nothing sufRest of
+                        Refl -> MkBuiltSigSuffix (Nothing : sufRest) (STSOkSkip okRest)
+buildSysTSigFrom sig rt d pref (MkIdxFamilyDecl _ _ _ _ : rest) rsig eqLen sl (WfDeclsIdxFamily _ _ _ _ _ wdRest) =
     case lenAppendSnoc pref Nothing of
         Refl -> case eqLen of
             Refl -> case buildSysTSigFrom sig rt (Succ d) (appendTbl pref [Nothing]) rest rsig Refl (stepSuffix d sl) wdRest of

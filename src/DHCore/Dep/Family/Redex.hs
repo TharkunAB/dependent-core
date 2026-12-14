@@ -22,6 +22,7 @@ atIndex (MkDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkCoDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkNewDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkFamilyDecl _ mode rules : _) Zero args full f = developWith (executableRules mode rules) args full f
+atIndex (MkIdxFamilyDecl _ _ mode rules : _) Zero args full f = developWith (executableRules mode rules) args full f
 atIndex (_ : rest) (Succ i) args full f = atIndex rest i args full f
 
 -- | The structural dispatch uses the declaration at exactly the requested index.
@@ -33,10 +34,12 @@ atIndexLaw (MkDecl _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkCoDecl _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkNewDecl _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkFamilyDecl _ _ _ : _) Zero _ _ _ = Refl
+atIndexLaw (MkIdxFamilyDecl _ _ _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 atIndexLaw (MkCoDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 atIndexLaw (MkNewDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 atIndexLaw (MkFamilyDecl _ _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
+atIndexLaw (MkIdxFamilyDecl _ _ _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 
 developAtLaw ::
     foreach (sig :: Sig) (f :: Nat) (args :: List U) (full :: List U) ->

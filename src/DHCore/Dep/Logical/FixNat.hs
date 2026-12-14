@@ -235,10 +235,12 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (
     Entry (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     NonCastSteps (..),
     RCoHas (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfSig,
  )
 import Data.Kind (Type)

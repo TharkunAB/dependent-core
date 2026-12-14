@@ -78,6 +78,7 @@ declConCount (MkDecl _ cs) = conListLen cs
 declConCount (MkCoDecl _ cs) = conListLen cs
 declConCount (MkNewDecl _ _) = Zero
 declConCount (MkFamilyDecl _ _ _) = Zero
+declConCount (MkIdxFamilyDecl _ _ _ _) = Zero
 
 -- | Constructor count of an erased datatype index ('Zero' is 'MatchFlag' with 2 constructors).
 conCount :: Sig -> Nat -> Nat

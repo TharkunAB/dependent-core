@@ -217,11 +217,23 @@ coUnique (CVar l1) (CVar l2) = case lookupEntryUnique l1 l2 of
 coUnique (CFamily lf1 li1 _ _) (CFamily lf2 li2 _ _) = case lookupUnique lf1 lf2 of
     Refl -> case lookupUnique li1 li2 of
         Refl -> Eq2 Refl Refl
+coUnique (CFamily lf1 _ _ _) (CFamilyIdx lf2 _ _ _) = case lookupUnique lf1 lf2 of {}
+coUnique (CFamilyIdx lf1 _ _ _) (CFamily lf2 _ _ _) = case lookupUnique lf1 lf2 of {}
+coUnique (CFamilyIdx lf1 li1 _ _) (CFamilyIdx lf2 li2 _ _) = case lookupUnique lf1 lf2 of
+    Refl -> case lookupUnique li1 li2 of
+        Refl -> Eq2 Refl Refl
 coUnique (CFamilyCong _ ds1 _ _) (CFamilyCong _ ds2 _ _) = case coArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CFamilyCong lf1 _ _ _) (CFamilyIdxCong lf2 _ _ _ _ _) = case lookupUnique lf1 lf2 of {}
+coUnique (CFamilyIdxCong lf1 _ _ _ _ _) (CFamilyCong lf2 _ _ _) = case lookupUnique lf1 lf2 of {}
+coUnique (CFamilyIdxCong _ ds1 _ _ _ _) (CFamilyIdxCong _ ds2 _ _ _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CCon ds1 _ _) (CCon ds2 _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CApp f1 a1 _ _) (CApp f2 a2 _ _) = case coUnique f1 f2 of
+    Eq2 Refl Refl -> case coUnique a1 a2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAppE f1 a1 _ _) (CAppE f2 a2 _ _) = case coUnique f1 f2 of
     Eq2 Refl Refl -> case coUnique a1 a2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CCApp f1 _ _) (CCApp f2 _ _) = case coUnique f1 f2 of

@@ -28,6 +28,7 @@ module DHCore.Dep.Sig (
     rigidDecl (..),
     familyRules (..),
     familyRulesAt (..),
+    idxFamilyRulesAt (..),
     nominalParams (..),
     declKind (..),
     envTysFrom (..),
@@ -219,6 +220,8 @@ data Decl
       MkNewDecl (List Kind) Ty
     | -- | A saturated lifted family with its complete declaration-order rule list.
       MkFamilyDecl (List Kind) FamilyMode (List FamilyRule)
+    | -- | A saturated index-valued family returning a lifted index type over its parameters.
+      MkIdxFamilyDecl (List Kind) Ty FamilyMode (List FamilyRule)
     deriving (Eq, Show)
 
 -- | Witness that a declaration is an algebraic datatype ('MkDecl' or 'MkCoDecl') with parameters and constructors.
@@ -270,6 +273,7 @@ declParams (MkDecl ks _) = ks
 declParams (MkCoDecl ks _) = ks
 declParams (MkNewDecl ks _) = ks
 declParams (MkFamilyDecl ks _ _) = ks
+declParams (MkIdxFamilyDecl ks _ _ _) = ks
 
 -- | A bare constructor application can only refer to an algebraic datatype, coinductive datatype, or newtype.
 rigidDecl :: Decl -> Bool
@@ -277,6 +281,7 @@ rigidDecl (MkDecl _ _) = True
 rigidDecl (MkCoDecl _ _) = True
 rigidDecl (MkNewDecl _ _) = True
 rigidDecl (MkFamilyDecl _ _ _) = False
+rigidDecl (MkIdxFamilyDecl _ _ _ _) = False
 
 -- | The nominal family table. Algebraic, coinductive, and newtype entries have no family equations.
 familyRules :: Sig -> Nat -> List FamilyRule
@@ -285,6 +290,7 @@ familyRules (MkDecl _ _ : _) Zero = []
 familyRules (MkCoDecl _ _ : _) Zero = []
 familyRules (MkNewDecl _ _ : _) Zero = []
 familyRules (MkFamilyDecl _ mode rules : _) Zero = executableRules mode rules
+familyRules (MkIdxFamilyDecl _ _ mode rules : _) Zero = executableRules mode rules
 familyRules (_ : ds) (Succ i) = familyRules ds i
 
 -- | A family requires nominal evidence for each argument.
@@ -634,3 +640,13 @@ familyRulesAt (MkDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkCoDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkNewDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkFamilyDecl _ _ _ : rest) (LThere l) = familyRulesAt rest l
+familyRulesAt (MkIdxFamilyDecl _ _ _ _ : rest) (LThere l) = familyRulesAt rest l
+
+-- | A signature lookup identifies the ordered equations of an index-valued family.
+idxFamilyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkIdxFamilyDecl ks res mode rules) -> familyRules sig f :~: executableRules mode rules
+idxFamilyRulesAt (MkIdxFamilyDecl _ _ _ _ : _) LHere = Refl
+idxFamilyRulesAt (MkDecl _ _ : rest) (LThere l) = idxFamilyRulesAt rest l
+idxFamilyRulesAt (MkCoDecl _ _ : rest) (LThere l) = idxFamilyRulesAt rest l
+idxFamilyRulesAt (MkNewDecl _ _ : rest) (LThere l) = idxFamilyRulesAt rest l
+idxFamilyRulesAt (MkFamilyDecl _ _ _ : rest) (LThere l) = idxFamilyRulesAt rest l
+idxFamilyRulesAt (MkIdxFamilyDecl _ _ _ _ : rest) (LThere l) = idxFamilyRulesAt rest l

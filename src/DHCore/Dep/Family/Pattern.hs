@@ -11,7 +11,7 @@ import GHC.List (List)
 data FamilyPat
     = Capture
     | Constructor Nat (List FamilyPat)
-    | Promoted Nat Nat (List FamilyPat)
+    | Promoted Nat Nat (List Nat) (List FamilyPat)
     deriving (Eq, Show)
 
 -- | Open equations are disjoint. Closed equations use declaration order.

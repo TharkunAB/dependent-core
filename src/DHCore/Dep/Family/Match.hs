@@ -24,7 +24,7 @@ type MatchU :: FamilyPat -> U -> List U -> List U -> Type
 data MatchU p u suf env where
     MatchCapture :: MatchU Capture u suf (u : suf)
     MatchCon :: Is args -> uConSpine u :~: IsUConSpine d args -> MatchesU ps args suf env -> MatchU (Constructor d ps) u suf env
-    MatchPromoted :: MatchesU ps args suf env -> MatchU (Promoted d i ps) (UCon (Succ d) i args) suf env
+    MatchPromoted :: MatchesU ps args suf env -> MatchU (Promoted d i tvs ps) (UCon (Succ d) i args) suf env
 
 -- | Match equally long lists and prepend each pattern's captures in turn.
 type MatchesU :: List FamilyPat -> List U -> List U -> List U -> Type
@@ -37,9 +37,9 @@ type MissU :: FamilyPat -> U -> Type
 data MissU p u where
     MissHead :: Is args -> uConSpine u :~: IsUConSpine e args -> Neq d e -> MissU (Constructor d ps) u
     MissBelow :: Is args -> uConSpine u :~: IsUConSpine d args -> MissesU ps args -> MissU (Constructor d ps) u
-    MissPromotedDecl :: Neq d e -> MissU (Promoted d i ps) (UCon (Succ e) j args)
-    MissPromotedTag :: Neq i j -> MissU (Promoted d i ps) (UCon (Succ d) j args)
-    MissPromotedBelow :: MissesU ps args -> MissU (Promoted d i ps) (UCon (Succ d) i args)
+    MissPromotedDecl :: Neq d e -> MissU (Promoted d i tvs ps) (UCon (Succ e) j args)
+    MissPromotedTag :: Neq i j -> MissU (Promoted d i tvs ps) (UCon (Succ d) j args)
+    MissPromotedBelow :: MissesU ps args -> MissU (Promoted d i tvs ps) (UCon (Succ d) i args)
 
 -- | A rigid mismatch in a vector of known arguments.
 type MissesU :: List FamilyPat -> List U -> Type

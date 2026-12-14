@@ -113,7 +113,7 @@ import DHCore.Dep.Realizability.Logical (
 import DHCore.Dep.Realizability.Syntax (substOpen (..))
 import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), RoleTable, Sig, Slot (..))
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (HitM (..))
 import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (TCon, TMultMany, TTm))
 import qualified DHCore.Dep.Syntax as S
 import DHCore.Dep.Typing (Entry (..), LookupEntry (..), WfSig)

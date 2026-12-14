@@ -32,7 +32,7 @@ import DHCore.Dep.EraseThm.Step (
  )
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), TermMode (..), Ty (..))
-import DHCore.Dep.Typing (HasType (..), LookupEntry (..))
+import DHCore.Dep.Typing (HasType, HasTypeM (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))

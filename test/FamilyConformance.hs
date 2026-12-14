@@ -17,7 +17,7 @@ import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (CastRValue (..), Value (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Entry (EType))
+import DHCore.Dep.Typing (Entry (ERet, EType))
 import DHCore.Dep.Untyped (U (..))
 import Data.Maybe (isNothing)
 
@@ -66,6 +66,7 @@ checkFamilyKernel = do
     checkFamilyCaptureOrder
     checkPromotedFamilyPatterns
     checkRegisteredNeutralFamily
+    checkIdxFamily
 
 -- | Scope capture kinds in source order and check the exact axiom substitution.
 checkFamilyCaptureOrder :: IO ()
@@ -127,9 +128,9 @@ checkPromotedFamilyPatterns = do
         formKind = KTy form
         args = [matchKind, formKind]
         branch pat rhs = MkFamilyRule [matchKind] [Capture, pat] rhs
-        branch2 tag rhs = MkFamilyRule [matchKind, formKind, formKind] [Capture, Promoted 1 tag [Capture, Capture]] rhs
-        yesPattern = Promoted 1 0 [Promoted 0 0 []]
-        noPattern = Promoted 1 0 [Promoted 0 1 []]
+        branch2 tag rhs = MkFamilyRule [matchKind, formKind, formKind] [Capture, Promoted 1 tag [] [Capture, Capture]] rhs
+        yesPattern = Promoted 1 0 [] [Promoted 0 0 [] []]
+        noPattern = Promoted 1 0 [] [Promoted 0 1 [] []]
         first = branch yesPattern unit
         second = branch noPattern void
         both = branch2 1 (pair (holds flag (TVar 1)) (holds flag (TVar 0)))
@@ -169,7 +170,7 @@ checkPromotedFamilyPatterns = do
     reject sig [] "wrong promoted constructor arity accepted" (CoFamily 7 0 [flag] (argsOf (ctor 1 0 [])))
     reject sig [] "captures were accepted in reverse order" (CoFamily 7 2 [flag, noForm, yesForm] (argsOf (binary 1)))
     noWf (decls ++ [MkFamilyDecl args OpenEquations [first, first]]) "overlapping promoted equations accepted"
-    noWf (decls ++ [MkFamilyDecl [KTy (tConApp 6 [bit])] ClosedEquations [MkFamilyRule [] [Promoted 6 0 []] unit]]) "parameterized promotion accepted without parameters"
+    noWf (decls ++ [MkFamilyDecl [KTy (tConApp 6 [bit])] ClosedEquations [MkFamilyRule [] [Promoted 6 0 [] []] unit]]) "parameterized promotion accepted without parameters"
     let rawArgs = [eraseTy flag, eraseTy (ctor 2 0 [])]
     unless (isNothing (findBranch [first] rawArgs)) (fail "same constructor tag matched a different declaration")
     case findBranch [first, fallback] rawArgs of
@@ -234,3 +235,212 @@ checkRegisteredNeutralFamily = do
     unless (developAt [unitDecl, MkFamilyDecl params (RegisteredNeutral token) [dummyRule]] 1 erasedArgs erasedArgs == UFam 1 erasedArgs) $
         fail "developAt reduced a RegisteredNeutral family"
     putStrLn "PASS RegisteredNeutral kernel formation, congruence, newtype wrapping, and 9 rejection controls"
+
+-- | Check index-valued type families ('MkIdxFamilyDecl'), irrelevant-mode 'ETy', and rejection controls.
+checkIdxFamily :: IO ()
+checkIdxFamily = do
+    let kF = KFun (TTm (EMatch Matchable)) KType KType
+        -- 0: newtype IdentityT (m :: Type -> Type) (a :: Type) = MkIdentityT (m a)
+        identityTDecl = MkNewDecl [kF, KType] (TApp (TVar 1) (TVar 0))
+        -- 1: type family MonadSpec (m :: Type -> Type) (a :: Type) :: Type
+        --    MonadSpec (IdentityT m) a = IdentityTSpec m a
+        monadSpecDecl =
+            MkFamilyDecl
+                [kF, KType]
+                OpenEquations
+                [MkFamilyRule [kF, KType] [Constructor 0 [Capture], Capture] (tConApp 2 [TVar 1, TVar 0])]
+        -- 2: data IdentityTSpec (m :: Type -> Type) (a :: Type) = MkIdentityTSpec (MonadSpec m a)
+        identityTSpecDecl =
+            MkDecl [kF, KType] [MkCon [SField TMultMany (TFam 1 [TVar 1, TVar 0])]]
+        -- 3: type family PureOp (m :: Type -> Type) (a :: Type) (x :: a) :: MonadSpec m a
+        --    PureOp (IdentityT m) a x = MkIdentityTSpec (PureOp m a x) |> sym (MonadSpec (IdentityT m) a)
+        pureOpParams = [kF, KType, KTy (TVar 0)]
+        pureOpRes = TFam 1 [TVar 2, TVar 1]
+        pureOpRhs =
+            TTm
+                ( ECast
+                    (ECon 2 0 [TVar 2, TVar 1] [TagTm] [] [] [ETy (TFam 3 [TVar 2, TVar 1, TVar 0])])
+                    (CoSym (CoFamily 1 0 [TVar 2, TVar 1] [tConApp 0 [TVar 2], TVar 1]))
+                )
+        pureOpRule = MkFamilyRule pureOpParams [Constructor 0 [Capture], Capture, Capture] pureOpRhs
+        pureOpDecl = MkIdxFamilyDecl pureOpParams pureOpRes OpenEquations [pureOpRule]
+        -- 4: data IdentityTWitness (m :: Type -> Type) (a :: Type) (mx :: IdentityTSpec m a) where
+        --      IdentityTW :: forall (inner :: MonadSpec m a). (mx ~ MkIdentityTSpec inner) => MonadWitness m a inner -> IdentityTWitness m a mx
+        identityTWitDecl =
+            MkDecl
+                [kF, KType, KTy (tConApp 2 [TVar 1, TVar 0])]
+                [ MkCon
+                    [ SEx (KTy (TFam 1 [TVar 2, TVar 1]))
+                    , SEq (MkEqn (TVar 1) (TPro 2 0 [TVar 3, TVar 2] [TVar 0]))
+                    , SField TMultMany (TFam 5 [TVar 4, TVar 3, TVar 1])
+                    ]
+                ]
+        -- 5: type family MonadWitness (m :: Type -> Type) (a :: Type) (mx :: MonadSpec m a) :: Type
+        monadWitDecl = MkFamilyDecl [kF, KType, KTy (TFam 1 [TVar 1, TVar 0])] OpenEquations []
+        -- 6: data LawfulMonad (m :: Type -> Type) = C:LawfulMonad (forall a. foreach (x :: a) -> MonadWitness m a (PureOp m a x))
+        mPureWMethodTy =
+            TAll
+                ModeP
+                unmatchableTy
+                KType
+                (TPi ModeP Required TMultMany (TVar 0) (TFam 5 [TVar 2, TVar 1, TFam 3 [TVar 2, TVar 1, TVar 0]]))
+        lawfulMonadDecl = MkDecl [kF] [MkCon [SField TMultMany mPureWMethodTy]]
+        sig = [identityTDecl, monadSpecDecl, identityTSpecDecl, pureOpDecl, identityTWitDecl, monadWitDecl, lawfulMonadDecl]
+        ctx = [EType (KTy (TVar 0)), EType KType, EType kF]
+        mVar = TVar 2
+        aVar = TVar 1
+        xVar = TVar 0
+    -- 1. Self-recursive MkIdxFamilyDecl signature validation.
+    case wfSig sig of
+        Just wf | wfSigSize wf > 0 -> pure ()
+        _ -> fail "well-formed self-recursive MkIdxFamilyDecl signature rejected"
+    -- 2. KIdxFamily kinding in open context.
+    case checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) (KTy (TFam 1 [mVar, aVar])) of
+        Just _ -> pure ()
+        Nothing -> fail "KIdxFamily failed on PureOp m a x"
+    -- 3. CFamilyIdx reduction axiom and CFamilyIdxCong congruence.
+    let expectedRhs =
+            TTm
+                ( ECast
+                    (ECon 2 0 [mVar, aVar] [TagTm] [] [] [ETy (TFam 3 [mVar, aVar, xVar])])
+                    (CoSym (CoFamily 1 0 [mVar, aVar] [tConApp 0 [mVar], aVar]))
+                )
+    case coSynth sig NoRoles ctx (CoFamily 3 0 [mVar, aVar, xVar] [tConApp 0 [mVar], aVar, xVar]) of
+        Just (CoSynth l r pf) | l == TFam 3 [tConApp 0 [mVar], aVar, xVar] && r == expectedRhs && coSize pf > 0 -> pure ()
+        _ -> fail "CFamilyIdx failed on PureOp (IdentityT m) a x"
+    case coSynth sig NoRoles ctx (CoFamilyCong 3 [CoRefl mVar, CoRefl aVar, CoRefl xVar]) of
+        Just (CoSynth l r pf) | l == TFam 3 [mVar, aVar, xVar] && r == TFam 3 [mVar, aVar, xVar] && coSize pf > 0 -> pure ()
+        _ -> fail "CFamilyIdxCong failed on PureOp m a x"
+    -- 4. End-to-end $fLawfulMonadIdentityT2-shaped term (dictionary projection + PureOp neutral index + IdentityTW).
+    let mPureWIdentityT =
+            ETLam
+                ModeP
+                kF
+                ( ELam
+                    ModeP
+                    TMultMany
+                    (tConApp 6 [TVar 0])
+                    ( ETLam
+                        ModeP
+                        KType
+                        ( ELamR
+                            ModeP
+                            Required
+                            TMultMany
+                            (TVar 0)
+                            ( ECase
+                                TMultMany
+                                (EVar 2)
+                                (tConApp 4 [TVar 3, TVar 1, TPro 2 0 [TVar 3, TVar 1] [TFam 3 [TVar 3, TVar 1, TVar 0]]])
+                                [ ELam
+                                    ModeP
+                                    TMultMany
+                                    ( TAll
+                                        ModeP
+                                        unmatchableTy
+                                        KType
+                                        (TPi ModeP Required TMultMany (TVar 0) (TFam 5 [TVar 5, TVar 1, TFam 3 [TVar 5, TVar 1, TVar 0]]))
+                                    )
+                                    ( ECon
+                                        4
+                                        0
+                                        [TVar 4, TVar 2, TPro 2 0 [TVar 4, TVar 2] [TFam 3 [TVar 4, TVar 2, TVar 1]]]
+                                        [TagTyK, TagCo, TagTm]
+                                        [TFam 3 [TVar 4, TVar 2, TVar 1]]
+                                        [RANom (CoRefl (TPro 2 0 [TVar 4, TVar 2] [TFam 3 [TVar 4, TVar 2, TVar 1]]))]
+                                        [EApp (ETApp (EVar 0) (TVar 2)) (EVar 1)]
+                                    )
+                                ]
+                            )
+                        )
+                    )
+                )
+        expectedMPureWType =
+            TAll
+                ModeP
+                unmatchableTy
+                kF
+                ( TArr
+                    ModeP
+                    unmatchableTy
+                    TMultMany
+                    (tConApp 6 [TVar 0])
+                    ( TAll
+                        ModeP
+                        unmatchableTy
+                        KType
+                        ( TPi
+                            ModeP
+                            Required
+                            TMultMany
+                            (TVar 0)
+                            (tConApp 4 [TVar 2, TVar 1, TPro 2 0 [TVar 2, TVar 1] [TFam 3 [TVar 2, TVar 1, TVar 0]]])
+                        )
+                    )
+                )
+    case checkClosed sig mPureWIdentityT of
+        Just (Checked _ ty pf) | ty == expectedMPureWType && derivSize pf > 0 -> pure ()
+        _ -> fail "mPureWIdentityT with dictionary projection and neutral PureOp index rejected"
+    -- 5. Type-level lambda with ETy (TFam ...) inside KTm + CStep (SBeta).
+    let pureFun = ELam ModeP TMultMany aVar (ETy (TFam 3 [TVar 3, TVar 2, TVar 0]))
+        appRedex = EApp pureFun (EVar 0)
+        appReduct = ETy (TFam 3 [mVar, aVar, xVar])
+    case checkKind sig NoRoles ctx (TTm pureFun) (KTy (TArr ModeP unmatchableTy TMultMany aVar (TFam 1 [mVar, aVar]))) of
+        Just _ -> pure ()
+        Nothing -> fail "KTm failed on type-level lambda returning ETy (TFam PureOp ...)"
+    case coSynth sig NoRoles ctx (CoStep appRedex appReduct) of
+        Just (CoSynth l r pf) | l == TTm appRedex && r == TFam 3 [mVar, aVar, xVar] && coSize pf > 0 -> pure ()
+        _ -> fail "CStep SBeta failed on type-level lambda with ETy (TFam PureOp ...)"
+    -- 5b. Non-reflexive term-application congruence (CoAppE):
+    --     (k |> (a -> MonadSpec (IdentityT m) b ~ IdentityTSpec m b)) x
+    --       ~ (k x |> (MonadSpec (IdentityT m) b ~ IdentityTSpec m b)).
+    -- Extend with b :: Type, k :: a -> MonadSpec (IdentityT m) b, x :: a.
+    let appECtx =
+            [ ERet (TVar 2) -- x :: a
+            , ERet (TArr ModeP unmatchableTy TMultMany (TVar 1) (TFam 1 [tConApp 0 [TVar 2], TVar 0])) -- k :: a -> MonadSpec (IdentityT m) b
+            , EType KType -- b :: Type
+            , EType KType -- a :: Type
+            , EType kF -- m :: Type -> Type
+            ]
+        mE = TVar 4
+        aE = TVar 3
+        bE = TVar 2
+        kE = EVar 1
+        xE = EVar 0
+        cSpec = CoFamily 1 0 [mE, bE] [tConApp 0 [mE], bE]
+        cArr = CoArr ModeP unmatchableTy (CoRefl TMultMany) (CoRefl aE) cSpec
+        castApp = TTm (EApp (ECast kE cArr) xE)
+        appCast = TTm (ECast (EApp kE xE) cSpec)
+        coAppEBridge = CoTrans (CoAppE (CoSym (CoGRefl (TVar 1) cArr)) (CoRefl (TVar 0))) (CoGRefl (TTm (EApp kE xE)) cSpec)
+    case coSynth sig NoRoles appECtx coAppEBridge of
+        Just (CoSynth l r pf) | l == castApp && r == appCast && coSize pf > 0 -> pure ()
+        _ -> fail "CoAppE failed to bridge (k |> (a -> cSpec)) x ~ (k x |> cSpec)"
+    -- Negative control: CoAppE rejects applying a non-function term.
+    let badCoAppE = CoAppE (CoRefl (TVar 0)) (CoRefl (TVar 0))
+    unless (isNothing (coSynth sig NoRoles appECtx badCoAppE)) $
+        fail "CoAppE accepted non-function head application"
+    -- 6. Negative controls (9 rejections).
+    let badRuntimeETy = ETLam ModeP kF (ETLam ModeP KType (ELam ModeP TMultMany (TVar 0) (ETy (TFam 3 [TVar 2, TVar 1, TVar 0]))))
+    unless (isNothing (checkClosed sig badRuntimeETy)) $
+        fail "Runtime checkClosed accepted ETy (TFam ...)"
+    unless (isNothing (checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) KType)) $
+        fail "KFamily accepted MkIdxFamilyDecl at KType"
+    let badResSig = [identityTDecl, monadSpecDecl, identityTSpecDecl, MkIdxFamilyDecl pureOpParams (TCon 0) OpenEquations []]
+    unless (isNothing (wfSig badResSig)) $
+        fail "wfSig accepted MkIdxFamilyDecl with non-KType result"
+    let badRhsRule = MkFamilyRule pureOpParams [Constructor 0 [Capture], Capture, Capture] (TTm (EMatch Matchable))
+        badRhsSig = [identityTDecl, monadSpecDecl, identityTSpecDecl, MkIdxFamilyDecl pureOpParams pureOpRes OpenEquations [badRhsRule]]
+    unless (isNothing (wfSig badRhsSig)) $
+        fail "wfSig accepted MkIdxFamilyDecl with ill-kinded rule RHS"
+    let overlapSig = [identityTDecl, monadSpecDecl, identityTSpecDecl, MkIdxFamilyDecl pureOpParams pureOpRes OpenEquations [pureOpRule, pureOpRule]]
+    unless (isNothing (wfSig overlapSig)) $
+        fail "wfSig accepted overlapping OpenEquations MkIdxFamilyDecl"
+    tok <- maybe (fail "valid token rejected") pure (linkRegistryToken (RegistryToken [7] pureOpParams) (RegistryToken [7] pureOpParams))
+    let badRegSig = [identityTDecl, monadSpecDecl, identityTSpecDecl, MkIdxFamilyDecl pureOpParams pureOpRes (RegisteredNeutral tok) [pureOpRule]]
+    unless (isNothing (wfSig badRegSig)) $
+        fail "wfSig accepted MkIdxFamilyDecl RegisteredNeutral with executable rules"
+    unless (isNothing (coSynth sig NoRoles ctx (CoFamily 3 0 [mVar, aVar, xVar] [mVar, aVar, xVar]))) $
+        fail "CFamilyIdx accepted forged LHS"
+    unless (isNothing (coSynth sig NoRoles ctx (CoFamily 3 1 [mVar, aVar, xVar] [tConApp 0 [mVar], aVar, xVar]))) $
+        fail "CFamilyIdx accepted out-of-range branch index"
+    putStrLn "PASS MkIdxFamilyDecl self-recursive rules, KIdxFamily, CFamilyIdx, CStep lambda, mPureWIdentityT, CoAppE, and 9 rejection controls"

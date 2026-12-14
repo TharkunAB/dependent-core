@@ -137,6 +137,8 @@ declarationLayers (MkNewDecl ks _ : sig) step lower =
     maskLayers ks step (declarationLayers sig step lower)
 declarationLayers (MkFamilyDecl _ mode rs : sig) step lower =
     ruleLayers (executableRules mode rs) step (declarationLayers sig step lower)
+declarationLayers (MkIdxFamilyDecl _ _ mode rs : sig) step lower =
+    ruleLayers (executableRules mode rs) step (declarationLayers sig step lower)
 
 -- | Inspect the preceding layer only when its permission is actually requested.
 extend :: FactStore sig -> CheckMember sig -> Layer sig -> Layer sig

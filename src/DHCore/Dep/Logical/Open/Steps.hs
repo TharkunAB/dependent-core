@@ -53,7 +53,7 @@ module DHCore.Dep.Logical.Open.Steps (
 ) where
 
 import DHCore.Dep.Preserve (preserveOpen, stepReflect)
-import DHCore.Dep.Rel (relWk, relWkStep)
+import DHCore.Dep.Rel (relWk, relWkStep, toIrrel)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..))
@@ -217,7 +217,7 @@ stepsCaseRScrut sig g q i e v co r alts ws de hco (StarStep st rest) =
                         alts
                         ws
                         de1
-                        (CTrans hco (CStep (relWkStep g st) (relWk g de1) (relWk g de)))
+                        (CTrans hco (CStep (relWkStep g st) (toIrrel (relWk g de1)) (toIrrel (relWk g de))))
                         rest of
                         CaseRScrutSteps co' hco' stepsRest ->
                             CaseRScrutSteps co' hco' (NCSStep Refl (SCaseRScrut st) stepsRest)

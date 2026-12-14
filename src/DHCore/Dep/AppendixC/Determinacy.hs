@@ -30,13 +30,13 @@ import DHCore.Dep.AppendixC.Strengthen.Syntax (shiftTyInj)
 import DHCore.Dep.Context (Is (..), lookupEntryUnique)
 import DHCore.Dep.Sig (lookupUnique)
 import DHCore.Dep.Step (Eq2 (..), PackedWitness (..))
-import qualified DHCore.Dep.Step as Step
+import DHCore.Dep.Step qualified as Step
 import DHCore.Dep.Syntax (shiftTy (..))
 import DHCore.Dep.Typing (
     CoArgs,
     CoHas,
     HasKind (..),
-    HasType (..),
+    HasTypeM (..),
     KCoHas,
     RCoArgs,
     RCoHas,
@@ -81,6 +81,9 @@ kindUnique (KVarO l1) (KVarR l2) = case lookupEntryUnique l1 l2 of {}
 kindUnique (KVarO l1) (KVarO l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 kindUnique (KHidden _ d1) (KHidden _ d2) = case tyUnique d1 d2 of Refl -> Refl
 kindUnique (KFamily _ _) (KFamily _ _) = Refl
+kindUnique (KIdxFamily l1 _ _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
+kindUnique (KFamily l1 _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of {}
+kindUnique (KIdxFamily l1 _ _) (KFamily l2 _) = case lookupUnique l1 l2 of {}
 kindUnique KPrim KPrim = Refl
 kindUnique (KArrPrim _ _ _) (KArrPrim _ _ _) = Refl
 kindUnique (KArrPrim _ _ _) (KArr _ _ _ _) = Refl
@@ -119,8 +122,8 @@ kindUnique (KCast _ _ hk1) (KCast _ _ hk2) = case Step.kcoUnique hk1 hk2 of Eq2 
 kindUnique (KPro _ _ _ _ _) (KPro _ _ _ _ _) = Refl
 kindUnique (KTm d1 _) (KTm d2 _) = case tyUnique d1 d2 of Refl -> Refl
 
--- | Lemma C.20 part 1 (typing): @HasType sig g e a1@ and @HasType sig g e a2@ imply @a1 :~: a2@.
-tyUnique :: HasType sig g e a1 -> HasType sig g e a2 -> a1 :~: a2
+-- | Lemma C.20 part 1 (typing): @HasTypeM m sig g e a1@ and @HasTypeM m sig g e a2@ imply @a1 :~: a2@.
+tyUnique :: HasTypeM m sig g e a1 -> HasTypeM m sig g e a2 -> a1 :~: a2
 tyUnique TyIntAdd{} TyIntAdd{} = Refl
 tyUnique (TySolo _ d1) (TySolo _ d2) = case tyUnique d1 d2 of Refl -> Refl
 tyUnique (TyCaseSolo _ _ da1 _) (TyCaseSolo _ _ da2 _) = case tyUnique da1 da2 of Refl -> Refl
@@ -200,6 +203,7 @@ tyUnique (TyCaseR _ _ _ _ _ _ _ _) (TyCaseR _ _ _ _ _ _ _ _) = Refl
 tyUnique (TyLet _ _ _ db1 _ _) (TyLet _ _ _ db2 _ _) = case tyUnique db1 db2 of Refl -> Refl
 tyUnique (TyFix _ _) (TyFix _ _) = Refl
 tyUnique (TyAbsurd _ _ _) (TyAbsurd _ _ _) = Refl
+tyUnique (TyIdxFamily l1 _ _) (TyIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
 
 -- | Lemma C.20 part 2 (nominal coercions): @CoHas@ determines both endpoints uniquely.
 coUnique :: CoHas sig g co l1 r1 -> CoHas sig g co l2 r2 -> CoEndsEq l1 r1 l2 r2

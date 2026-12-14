@@ -45,7 +45,7 @@ import DHCore.Dep.Logical.WkInst (skelWkOk)
 import DHCore.Dep.Logical.WkTyping (logicalKindWkOk)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..), SubstAt (..))
+import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

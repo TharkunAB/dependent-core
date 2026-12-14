@@ -8,7 +8,7 @@ module DHCore.Dep.Check.RetainedKinds (retainedKind, castBodyKind, castCoArrBody
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Retained (FunView (..), RetFunView (..), lowerFresh, mkRetFun (..), retFunView)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (coWk, kindWk)

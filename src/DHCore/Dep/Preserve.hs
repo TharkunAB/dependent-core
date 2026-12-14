@@ -24,7 +24,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
 import DHCore.Dep.Indexed (indexTypeScope)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Fixed (fixedBoundK, fixedK, fixedTy, recoverK)
 import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy, substShiftTys)
 import DHCore.Dep.Meta (applyAlt, applyFunction, applyGAlt, fieldsOfAllTagTm, kindedCanon, reflectKind, typedCanon, unreflectTyping)
@@ -38,7 +38,7 @@ import DHCore.Dep.Params (
     substParamsInstDK,
     substShiftArgs,
  )
-import qualified DHCore.Dep.Params as Params
+import DHCore.Dep.Params qualified as Params
 import DHCore.Dep.Preserve.Inversion (
     AppChain (..),
     SplitAppKind (..),
@@ -49,7 +49,7 @@ import DHCore.Dep.Preserve.Package (pushedPackageTypingOpen)
 import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness, openNestedAtWitness, openObserved)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Reflect (shiftCohRepl)
-import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo, relWkStep)
+import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo, relWkStep, toIrrel, toIrrelSlots)
 import DHCore.Dep.Retained (RetFunView (..), retFunView, retFunction)
 import DHCore.Dep.Sig (
     AlgDecl (..),
@@ -119,6 +119,7 @@ wfKindsAt wd (LookupAlg (LThere l) alg) = case wd of
     WfDeclsCoCons _ _ wd' -> wfKindsAt wd' (LookupAlg l alg)
     WfDeclsNew _ wd' -> wfKindsAt wd' (LookupAlg l alg)
     WfDeclsFamily _ _ _ wd' -> wfKindsAt wd' (LookupAlg l alg)
+    WfDeclsIdxFamily _ _ _ _ _ wd' -> wfKindsAt wd' (LookupAlg l alg)
 
 -- | Well-kinded/well-typed parameter and slot environment against a reversed telescope context.
 type EnvOk :: Sig -> List Entry -> List Entry -> List Arg -> Type
@@ -1126,7 +1127,7 @@ pushSlotsOk sig g (SField mp f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2
 pushSlotsOkR ::
     forall d ks cs.
     foreach (sig :: Sig) (g :: List Entry) (allSlots :: List Slot) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (env2 :: List Arg) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig g allSlots xsAll kosAll esAll (tyArgs (revTys ts)) ->
+    SlotsOkM Irrel sig g allSlots xsAll kosAll esAll (tyArgs (revTys ts)) ->
     RCoHas sig g rco (tConApp d ts) (tConApp d ts2) ->
     tConSpine (tConApp d ts) :~: IsConSpine d ts ->
     tConSpine (tConApp d ts2) :~: IsConSpine d ts2 ->
@@ -1957,12 +1958,12 @@ preserveOpen sig g ws (EPrivateField _ _ cur) (TyPrivateField trk ks dp dq tr) (
 preserveOpen sig g _ (EPrivateField (TExists _ k b) orig _) (TyPrivateField trk (KExists _ kb) dp dq@(TyPack _ kw de) tr) (SSuspendPack _ v) =
     let token = THidden orig
         kr = kindSubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType k)) (HitType (Is token) (KHidden trk (relWk g dp)))) kb
-     in TyCastR de (RCReplay trk (BareWitness v) dp dq kw tr) kr
+     in TyCastR de (RCReplay trk (BareWitness v) (toIrrel dp) (toIrrel dq) kw tr) kr
 preserveOpen sig g _ (EPrivateField (TExists _ k b) orig (ECastR (EPack (TExists f k1 b1) w e) gamma)) (TyPrivateField trk target@(KExists _ kb) dp dq@(TyCastR src@TyPack{} dc _) tr) (SSuspendCast _ v tags) =
     let token = THidden orig
         kr = kindSubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType k)) (HitType (Is token) (KHidden trk (relWk g dp)))) kb
      in case pushedPackageTypingOpen sig g f k1 b1 k b w e gamma v tags src target dc of
-            (kw, de) -> TyCastR de (RCReplay trk (CastWitness v tags) dp dq kw tr) kr
+            (kw, de) -> TyCastR de (RCReplay trk (CastWitness v tags) (toIrrel dp) (toIrrel dq) kw tr) kr
 preserveOpen sig g ws (EObservedCase _ _ p _ _) (TyObservedCase d ts ks orig dp tr l ka kr da) (SObservedScrut st) =
     TyObservedCase d ts ks orig (preserveOpen sig g ws p dp st) (starTrans tr (starSingle st)) l ka kr da
 preserveOpen sig g _ (EObservedCase schema@(TExists _ k _) orig cur@(EPack _ w e) r arms) (TyObservedCase (Is d) (Is ts) _ dorig dp@(TyPack _ kw df) tr l ka kr da) (SObservedPack v) =
@@ -2112,7 +2113,7 @@ preserveOpen sig g ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l
                                                                                 ts2
                                                                                 rco
                                                                                 j
-                                                                                slotsOk
+                                                                                (toIrrelSlots slotsOk)
                                                                                 drco
                                                                                 (tConSpineConApp d ts)
                                                                                 (tConSpineConApp d ts2)
@@ -2363,7 +2364,7 @@ pushFunction src rco e source target ka df dc de result =
     let argument = ECastR e (RCoSym (RCoFunDom rco))
         darg = TyCastR de (RCSym (RCFunDom source target dc)) ka
         applied = applyFunction src argument source df darg
-        codomain = RCFunInst source target dc de
+        codomain = RCFunInst source target dc (toIrrel de)
      in case result of
             LiftedResult kb -> TyCastR applied codomain kb
             SoloResult kb -> TyCastRSolo applied codomain kb

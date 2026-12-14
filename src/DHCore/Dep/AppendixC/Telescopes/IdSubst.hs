@@ -16,7 +16,7 @@ module DHCore.Dep.AppendixC.Telescopes.IdSubst (
 
 import DHCore.Dep.AppendixC.SubcontextLookup (shiftKindN (..))
 import DHCore.Dep.Context (Is (..))
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Params (shiftArgTyAt, shiftParamsKindU, shiftTyArgs)
 import DHCore.Dep.Syntax (
     Arg (..),
@@ -218,6 +218,9 @@ substParamsIdCo d p (I.CoFamily _ _ x2 x3) = case substParamsIdTys d p x2 of
 substParamsIdCo d p (I.CoFamilyCong _ x1) = case substParamsIdCos d p x1 of
     Refl -> Refl
 substParamsIdCo d p (I.CoApp x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoAppE x0 x1) = case substParamsIdCo d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> Refl
 substParamsIdCo d p (I.CoCApp x0 x1 x2) = case substParamsIdCo d p x0 of

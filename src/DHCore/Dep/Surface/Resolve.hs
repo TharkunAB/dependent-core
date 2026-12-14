@@ -2022,7 +2022,7 @@ resolveFamilyPat raw@(MkRawSigTable _ cms) (SFPromoted nm sps) = case lookupConM
         True -> case resolveFamilyPats raw sps of
             ElabErr err -> ElabErr err
             -- The kernel checks the promoted pattern with an empty parameter telescope.
-            ElabOk ps -> ElabOk (Promoted d j ps)
+            ElabOk ps -> ElabOk (Promoted d j [] ps)
         False -> ElabErr (ErrNotVanillaCon nm)
     Just _ -> ElabErr (ErrNotDatatype nm)
 

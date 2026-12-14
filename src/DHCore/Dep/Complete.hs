@@ -1748,9 +1748,9 @@ joinRoleSubstParams sig rt rs env1 env2 f req sl ja rty = case eraseSubstParamsD
 
 -- | Representational push preserves erased existential types for a well-typed constructor telescope.
 erasePushXsR ::
-    forall sig g env.
+    forall em sig g env.
     foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (m :: Nat) (xs0 :: List Ty) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM em sig g slots xs kos es env ->
     eraseTys xs :~: eraseTys (pushXsOrdR (slotOrder slots) j rco xs m xs0 kos0 es0)
 erasePushXsR [] _ _ [] _ _ [] [] _ _ SlotsNil = Refl
 erasePushXsR (SEx KType : slots) j rco (_ : xs) m xs0 kos es kos0 es0 (SlotsEx _ rest) =
@@ -1782,9 +1782,9 @@ erasePushXsR (SSizeOrd _ _ _ _ : slots) j rco xs m xs0 (_ : kos) es kos0 es0 (Sl
 
 -- | Representational push preserves erased field expressions for a well-typed constructor telescope.
 erasePushEsR ::
-    forall sig g env.
+    forall em sig g env.
     foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (m :: Nat) (xs0 :: List Ty) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOkM em sig g slots xs kos es env ->
     eraseEs es :~: eraseEs (pushEsOrdR (slotOrder slots) j rco xs0 m kos es kos0 es0)
 erasePushEsR [] _ _ [] _ _ [] [] _ _ SlotsNil = Refl
 erasePushEsR (SEx KType : slots) j rco (_ : xs) m xs0 kos es kos0 es0 (SlotsEx _ rest) =
@@ -1974,6 +1974,13 @@ completeNDevoid sig _ _ (CoFamily _ _ ts _) _ _ _ (CFamily l li _ sel) = case lo
                 Refl -> joinNomStep (PNFamilyBeta (Is (executableRules mode rules)) (Is rhs) (Is (eraseTys (revTys ts))) (forgetIndex sel) (parNomRefls (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps)))) (forgetIndex sel))
 completeNDevoid sig rt g (CoFamilyCong f cs) ws lr (DCFamilyCong ads) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> joinNomFamily f (eraseTys as) (eraseTys bs) (completeNArgsDevoid sig rt g cs ws lr ads ds)
+completeNDevoid sig _ _ (CoFamily _ _ ts _) _ _ _ (CFamilyIdx l li _ sel) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ _ mode rules) -> case lookupVal (executableRules mode rules) li of
+        Is (MkFamilyRule _ ps rhs) -> case idxFamilyRulesAt sig l of
+            Refl -> case eraseSubstParams (revTys ts) rhs of
+                Refl -> joinNomStep (PNFamilyBeta (Is (executableRules mode rules)) (Is rhs) (Is (eraseTys (revTys ts))) (forgetIndex sel) (parNomRefls (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps)))) (forgetIndex sel))
+completeNDevoid sig rt g (CoFamilyCong f cs) ws lr (DCFamilyCong ads) (CFamilyIdxCong _ ds _ _ _ _) = case coEndsArgs sig g cs ds of
+    Is2 as bs -> joinNomFamily f (eraseTys as) (eraseTys bs) (completeNArgsDevoid sig rt g cs ws lr ads ds)
 completeNDevoid sig rt g (CoCon d kos) ws lr (DCCon ads) (CCon cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> case eraseTConApp d ts1 of
         Refl -> case eraseTConApp d ts2 of
@@ -1988,6 +1995,20 @@ completeNDevoid sig rt g (CoApp c1 c2) ws lr (DCApp ad1 ad2) (CApp d1 d2 _ _) = 
                 (eraseTy a2)
                 (completeNDevoid sig rt g c1 ws lr ad1 d1)
                 (completeNDevoid sig rt g c2 ws lr ad2 d2)
+completeNDevoid sig rt g (CoAppE c1 c2) ws lr (DCAppE ad1 ad2) (CAppE d1 d2 _ _) = case coEnds sig g c1 d1 of
+    Is2 f1 f2 -> case coEnds sig g c2 d2 of
+        Is2 a1 a2 -> case eraseUnreflect f1 of
+            Refl -> case eraseUnreflect f2 of
+                Refl -> case eraseUnreflect a1 of
+                    Refl -> case eraseUnreflect a2 of
+                        Refl ->
+                            joinNomApp
+                                (eraseTy f1)
+                                (eraseTy f2)
+                                (eraseTy a1)
+                                (eraseTy a2)
+                                (completeNDevoid sig rt g c1 ws lr ad1 d1)
+                                (completeNDevoid sig rt g c2 ws lr ad2 d2)
 completeNDevoid sig rt g (CoCApp c0 _ _) ws lr (DCCApp ad0 _ _) (CCApp d0 _ _) = case coEnds sig g c0 d0 of
     Is2 f1 f2 ->
         joinNomTyApp
@@ -2296,7 +2317,7 @@ completeNDevoid sig rt g (CoCoLam e1 e2 cb) ws lr (DCCoLam _ _ adb) (CCoLam _ _ 
                     adb' = devoidUnion (True : []) (False : coerMask g) cb adZero adb
                  in case eraseInstCoE (shiftE (Succ Zero) (unreflect u2)) eta of
                         Refl -> case eraseShiftE (Succ Zero) (unreflect u2) of
-                            Refl -> case coerUnusedTy @_ @_ @_ @(nthU [] Zero) sig Zero CAHere du2 of
+                            Refl -> case coerUnusedTy @_ @_ @_ @_ @(nthU [] Zero) sig Zero CAHere du2 of
                                 Refl -> case eraseUnreflect u1 of
                                     Refl -> case eraseUnreflect u2 of
                                         Refl -> joinNomLam (completeNDevoid sig rt (ECoer t1 s1 : g) cb ws lr adb' db)
@@ -2609,7 +2630,7 @@ completeFieldNomDevoid ::
     Lookup cs j (MkCon slots) ->
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f RNom ->
-    SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
+    SlotsOkM Irrel sig g slots xs kos es (tyArgs (revTys ts1)) ->
     instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
     instSlotAt
         slots
@@ -2687,7 +2708,7 @@ completeFieldRepDevoid ::
     Lookup cs j (MkCon slots) ->
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f r ->
-    SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
+    SlotsOkM Irrel sig g slots xs kos es (tyArgs (revTys ts1)) ->
     instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
     instSlotAt
         slots

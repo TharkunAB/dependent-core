@@ -275,6 +275,7 @@ eraseConSpine fuel sig depth d args = case lookupAt sig d of
         Zero -> Nothing
         Succ fuel' -> eraseMultTy fuel' sig depth (substParams args rep)
     Just (Found (MkFamilyDecl _ _ _) _) -> Just LBase
+    Just (Found (MkIdxFamilyDecl _ _ _ _) _) -> Just LBase
     Nothing -> Nothing
 
 -- | Erase the runtime fields of a constructor telescope to 'LinField's.
@@ -317,6 +318,7 @@ eraseLinearDecl fuel sig (MkDecl ks cs) = eraseLinearCons fuel sig (lenList ks) 
 eraseLinearDecl fuel sig (MkCoDecl ks cs) = eraseLinearCons fuel sig (lenList ks) cs
 eraseLinearDecl _ _ (MkNewDecl _ _) = Just []
 eraseLinearDecl _ _ (MkFamilyDecl _ _ _) = Just []
+eraseLinearDecl _ _ (MkIdxFamilyDecl _ _ _ _) = Just []
 
 -- | Erase a list of declarations against the full signature @sig@.
 eraseLinearDecls :: Nat -> Sig -> List Decl -> Maybe LinSig

@@ -361,7 +361,7 @@ type NestedBody = ECaseMatch (EVar N2) TMatchability (EVar N0) (EMatch Unmatchab
 nestedOuterDemand :: Nested [] [] TMatchability [InnerM, OuterM] NestedBody
 nestedOuterDemand =
     let kSchema = KExists (WfKTy KMatchability) KMatchability
-        dOuter = TyPack kSchema (KTm (TyMatch :: HasType [] [] (EMatch Matchable) TMatchability) Refl) TyMatch
+        dOuter = TyPack kSchema (KTm (TyMatch :: HasTypeM Irrel [] [] (EMatch Matchable) TMatchability) Refl) TyMatch
         dInner = TyPack kSchema (KVarT (EThere EHere)) (TyVar EHere)
         frames = Push dInner (Push dOuter Base)
         de = TyCaseMatch (TyVar (EThere (EThere EHere))) (LiftedResult KMatchability) (TyVar EHere) TyMatch
@@ -442,7 +442,7 @@ type DemandInnerBody = ECaseMatch (EVar N0) TMatchability (EMatch Unmatchable) (
 nestedInnerHead :: Nested [] [] TMatchability [InnerM, OuterM] DemandInnerBody
 nestedInnerHead =
     let kSchema = KExists (WfKTy KMatchability) KMatchability
-        dOuter = TyPack kSchema (KTm (TyMatch :: HasType [] [] (EMatch Matchable) TMatchability) Refl) TyMatch
+        dOuter = TyPack kSchema (KTm (TyMatch :: HasTypeM Irrel [] [] (EMatch Matchable) TMatchability) Refl) TyMatch
         dInner = TyPack kSchema (KVarT (EThere EHere)) (TyVar EHere)
         frames = Push dInner (Push dOuter Base)
         de = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) TyMatch TyMatch
@@ -482,7 +482,7 @@ nestedChain =
                 KMultMany
                 KMatchability
                 TyMatch
-                (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
+                (TyPack kSchema (KTm (TyMatch :: HasTypeM Irrel [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
                 (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
                 LetIndexMany
         dInner =
@@ -533,7 +533,7 @@ nestedCallback =
                 KMultMany
                 KMatchability
                 TyMatch
-                (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
+                (TyPack kSchema (KTm (TyMatch :: HasTypeM Irrel [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
                 (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
                 LetIndexMany
         dLam =

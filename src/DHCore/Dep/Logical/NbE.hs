@@ -390,6 +390,7 @@ import DHCore.Dep.Preserve.Inversion (NominalCastTyping (..), RepCastTyping (..)
 import DHCore.Dep.Prim (PrimLit, PrimTy (..), litType (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Reflect (shiftCohEvidence, shiftReflect)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView, retFunction, shiftRetFun, substRetFun)
 import DHCore.Dep.Sig (
     AlgDecl (..),
@@ -442,9 +443,11 @@ import DHCore.Dep.StrictFields (
     LazySlot (..),
  )
 import DHCore.Dep.Subst (
-    Hit (..),
+    Hit,
+    HitM (..),
     LookupSub (..),
-    SubstAt (..),
+    SubstAt,
+    SubstAtM (..),
     coSubst,
     hitOf,
     kindSubst,
@@ -514,13 +517,15 @@ import DHCore.Dep.Typing (
     Entry (..),
     FieldMultsOk (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     LookupEntry (..),
     NonCastSteps (..),
     RCoHas (..),
     RolesSig,
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfSig,
     castView (..),
     isCast (..),
@@ -784,7 +789,7 @@ stepsCaseRScrut sig q i e v co r alts ws de hco (StarStep st rest) =
                         alts
                         ws
                         de1
-                        (CTrans hco (CStep st de1 de))
+                        (CTrans hco (CStep st (toIrrel de1) (toIrrel de)))
                         rest of
                         CaseRScrutSteps co' hco' stepsRest ->
                             CaseRScrutSteps co' hco' (NCSStep Refl (SCaseRScrut st) stepsRest)
@@ -2617,6 +2622,7 @@ skelUDeclAppBounded sig rt fuel d args dArgs = case lookupDeclView sig d of
                         (revSkelsBounded (maskParamList SKMatch ks (rolesOf rt d) args) (maskParamListBounded ks (rolesOf rt d) args dArgs))
             Is (MkCoDecl _ _) -> DBSKMatch
             Is (MkFamilyDecl _ _ _) -> DBSKMatch
+            Is (MkIdxFamilyDecl _ _ _ _) -> DBSKMatch
 
 -- | Walk a 'UTyApp' spine in 'skelUSpine' preserving 'DeclBoundSkel' (lexicographic on @(fuel, fn)@).
 skelUSpineBounded ::

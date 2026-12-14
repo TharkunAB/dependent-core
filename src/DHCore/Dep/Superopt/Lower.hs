@@ -219,14 +219,18 @@ import DHCore.Dep.Syntax (
     unreflect (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Apart (..),
     CoHas,
     Entry (..),
     HasKind,
-    HasType (..),
-    SlotsOk (..),
+    HasType,
+    HasTypeM (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfSig,
  )
 import DHCore.Dep.Weaken (algConsVal)

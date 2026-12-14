@@ -73,6 +73,7 @@ import DHCore.Dep.Preserve.Package (pushedPackageTypingOpen)
 import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (FunView (..), retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..))
@@ -81,7 +82,7 @@ import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), LookupAlg (..), RoleTable, look
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
-import qualified DHCore.Dep.Syntax as Syn
+import DHCore.Dep.Syntax qualified as Syn
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -172,7 +173,7 @@ observePackageOpen _ _ _ _ _ _ _ _ _ _ (VPack v) TyPack{} = VisiblePackageOpen (
 observePackageOpen sig rt g ws lr nc _ k2 _ (ECastR pkg co) (VCastR (CRVPack v)) (TyCastR dp@TyPack{} dc kt) = case pkg of
     EPack (TExists _ k1 _) _ _ ->
         let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-            tags = rOpenAllSameKind sig rt g marker ws lr nc (RCPackKind v dp kt dc)
+            tags = rOpenAllSameKind sig rt g marker ws lr nc (RCPackKind v (toIrrel dp) kt dc)
          in VisiblePackageOpen (CastWitness v tags)
 observePackageOpen _ _ _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 observePackageOpen sig _ g _ _ _ _ _ _ (ELamR tm vis mp a body) VLamR dt = case retainedLambdaHeadOpen sig g tm vis mp a body dt of {}
@@ -1369,7 +1370,9 @@ data OpenIntOperand sig g e where
 -- | Observe an Int operand in a coercion-free context.
 observeIntOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
-    WfSig sig -> LeastRoles sig rt -> NoCoer g ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
     foreach (e :: Expr) ->
     Value sig g e -> HasType sig g e (TPrim PInt) -> OpenIntOperand sig g e
 observeIntOpen sig rt g ws lr nc e v d = case primitiveObservationOpen sig rt g ws lr nc e v d of

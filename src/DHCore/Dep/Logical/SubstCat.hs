@@ -164,7 +164,7 @@ import DHCore.Dep.Logical.WkCommute (
     wkEntryAtTypeR,
  )
 import DHCore.Dep.Sig (Is (..), Sig)
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (HitM (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),

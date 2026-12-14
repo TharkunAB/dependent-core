@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check constructor arguments in declaration order.
-module DHCore.Dep.Check.Slots (TypeChecks (..), TermChecks (..), CoArgChecks (..), checkSlots) where
+module DHCore.Dep.Check.Slots (TypeChecks (..), TermChecksM (..), TermChecks, CoArgChecks (..), checkSlots) where
 
 import Control.Monad.Chain.Dependent (bindMaybeDep2)
 import DHCore.Dep.Syntax
@@ -21,9 +21,11 @@ data TypeChecks sig g ts where
         TypeChecks sig g (t : ts)
 
 -- | Store the field or alternative and its expected-type check.
-data TermChecks sig g es where
-    NoTermChecks :: TermChecks sig g []
-    CheckTerm :: Is e -> (foreach (t :: Ty) -> Maybe (HasType sig g e t)) -> TermChecks sig g es -> TermChecks sig g (e : es)
+data TermChecksM (m :: EvalMode) sig g es where
+    NoTermChecks :: TermChecksM m sig g []
+    CheckTerm :: Is e -> (foreach (t :: Ty) -> Maybe (HasTypeM m sig g e t)) -> TermChecksM m sig g es -> TermChecksM m sig g (e : es)
+
+type TermChecks = TermChecksM Runtime
 
 -- | A constructor equation requires a nominal or representational argument.
 data CoArgChecks sig g args where
@@ -39,8 +41,8 @@ checkSlots ::
     foreach (slots :: List Slot) ->
     TypeChecks sig g xs ->
     CoArgChecks sig g kos ->
-    TermChecks sig g es ->
-    foreach (env :: List Arg) -> Maybe (SlotsOk sig g slots xs kos es env)
+    TermChecksM m sig g es ->
+    foreach (env :: List Arg) -> Maybe (SlotsOkM m sig g slots xs kos es env)
 checkSlots [] NoTypeChecks NoCoArgChecks NoTermChecks _ = Just SlotsNil
 checkSlots (SEx k : slots) (CheckType (Is x) atKind xs) kos es env =
     bindMaybeDep2 (atKind (substParamsKindD Zero env k)) (checkSlots slots xs kos es (ArgTy x : env)) (\d ds -> Just (SlotsEx d ds))

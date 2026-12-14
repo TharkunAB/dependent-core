@@ -285,19 +285,20 @@ import DHCore.Dep.Syntax (
     unreflects (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOkM (..),
+    AltsROkM (..),
     CoArgs (..),
     CoHas (..),
     Entry (..),
+    EvalMode,
     FieldMultsOk (..),
     HasKind (..),
-    HasType (..),
+    HasTypeM (..),
     IsSizeOrdPred (..),
     KArgs (..),
     KCoHas (..),
     KFields (..),
-    LitBranches (..),
+    LitBranchesM (..),
     MatchHead (..),
     RCoArgs (..),
     RCoHas (..),
@@ -307,7 +308,7 @@ import DHCore.Dep.Typing (
     SizeOrdHas (..),
     SizeSubHas (..),
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOkM (..),
     SoloArmMult (..),
     SubMultHas (..),
     WfKind (..),
@@ -463,13 +464,13 @@ expectKSizeSort c SortSize k eq = case shiftKindInj c (KTy TSize) k eq of Refl -
 expectKSizeSort c SortExtSize k eq = case shiftKindInj c (KTy TExtSize) k eq of Refl -> Refl
 
 -- | Outcome of strengthening a typing derivation for @shiftE c e@.
-type StrengthenTy :: Sig -> Nat -> List Entry -> Expr -> Ty -> Type
-data StrengthenTy sig c g e a' where
+type StrengthenTy :: EvalMode -> Sig -> Nat -> List Entry -> Expr -> Ty -> Type
+data StrengthenTy m sig c g e a' where
     StrengthenTy ::
         Is a ->
         a' :~: shiftTy c a ->
-        HasType sig g e a ->
-        StrengthenTy sig c g e a'
+        HasTypeM m sig g e a ->
+        StrengthenTy m sig c g e a'
 
 -- | Lemma C.11 (shifted kind well-formedness): strengthen 'WfKind' past 'Insert'.
 wfKindStrengthenShift ::
@@ -1065,6 +1066,12 @@ kindStrengthenShift sig c g (THidden p) ins (KHidden trk dp) =
         StrengthenTy (Is (TTm _)) eq _ -> case eq of {}
 kindStrengthenShift sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> StrengthenKind (Is KType) Refl (KFamily l (kargsStrengthenShift sig c g args ks [] ins ka))
+kindStrengthenShift sig c g (TFam _ args) ins (KIdxFamily l ka kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
+        Refl -> case shiftParamsU c (revTys args) res of
+            Refl -> case kindStrengthenShift sig c g (substParams (revTys args) res) ins kr of
+                StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
+                    Refl -> StrengthenKind (Is (KTy (substParams (revTys args) res))) Refl (KIdxFamily l (kargsStrengthenShift sig c g args ks [] ins ka) kr0)
 kindStrengthenShift sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) =
     case algKinds sig l of
         Is ks -> case algConsVal sig l of
@@ -1269,6 +1276,45 @@ coStrengthenShift sig c g (CoFamilyCong f cs) ins (CFamilyCong l ds ka kb) =
                     Refl
                     Refl
                     (CFamilyCong l ds0 (kargsStrengthenShift sig c g as ks [] ins ka) (kargsStrengthenShift sig c g bs ks [] ins kb))
+coStrengthenShift sig c g (CoFamily f _ ts pats) ins (CFamilyIdx l li ka chosen) =
+    case lookupVal sig l of
+        Is (MkIdxFamilyDecl _ _ mode rules) -> case lookupVal (executableRules mode rules) li of
+            Is (MkFamilyRule binds ps rhs) -> case shiftRevTys c ts of
+                Refl -> case shiftParamsListU c (revTys ts) (patternArgs Zero ps) of
+                    Refl -> case shiftParamsU c (revTys ts) rhs of
+                        Refl -> case shiftTysInj c pats (substParamsList (revTys ts) (patternArgs Zero ps)) Refl of
+                            Refl -> case eraseShiftTys c (substParamsList (revTys ts) (patternArgs Zero ps)) of
+                                Refl -> case eraseShiftTys c (revTys ts) of
+                                    Refl ->
+                                        StrengthenCo
+                                            (Is (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))))
+                                            (Is (substParams (revTys ts) rhs))
+                                            Refl
+                                            Refl
+                                            ( CFamilyIdx
+                                                l
+                                                li
+                                                (kargsStrengthenShift sig c g ts binds [] ins ka)
+                                                (selectedStrengthen c (executableRules mode rules) (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) (eraseTys (revTys ts)) chosen)
+                                            )
+coStrengthenShift sig c g (CoFamilyCong f cs) ins (CFamilyIdxCong l ds ka kb kra krb) =
+    case lookupVal sig l of
+        Is (MkIdxFamilyDecl ks res _ _) -> case coArgsStrengthenShift sig c g cs ins ds of
+            StrengthenCoArgs (Is as) (Is bs) Refl Refl ds0 -> case shiftRevTys c as of
+                Refl -> case shiftRevTys c bs of
+                    Refl -> case shiftParamsU c (revTys as) res of
+                        Refl -> case shiftParamsU c (revTys bs) res of
+                            Refl -> case kindStrengthenShift sig c g (substParams (revTys as) res) ins kra of
+                                StrengthenKind (Is kka) eqa kra0 -> case expectKType c kka eqa of
+                                    Refl -> case kindStrengthenShift sig c g (substParams (revTys bs) res) ins krb of
+                                        StrengthenKind (Is kkb) eqb krb0 -> case expectKType c kkb eqb of
+                                            Refl ->
+                                                StrengthenCo
+                                                    (Is (TFam f as))
+                                                    (Is (TFam f bs))
+                                                    Refl
+                                                    Refl
+                                                    (CFamilyIdxCong l ds0 (kargsStrengthenShift sig c g as ks [] ins ka) (kargsStrengthenShift sig c g bs ks [] ins kb) kra0 krb0)
 coStrengthenShift sig c g (CoCon d kos) ins (CCon ks k1 k2) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is ts1) (Is ts2) Refl Refl ks0 ->
@@ -1286,6 +1332,24 @@ coStrengthenShift sig c g (CoApp c1 c2) ins (CApp d1 d2 k1 k2) =
                         StrengthenKind _ Refl k10 ->
                             case kindStrengthenShift sig c g (TApp f2 a2) ins k2 of
                                 StrengthenKind _ Refl k20 -> StrengthenCo (Is (TApp f1 a1)) (Is (TApp f2 a2)) Refl Refl (CApp d10 d20 k10 k20)
+coStrengthenShift sig c g (CoAppE c1 c2) ins (CAppE d1 d2 de1 de2) =
+    case coStrengthenShift sig c g c1 ins d1 of
+        StrengthenCo (Is f1) (Is f2) Refl Refl d10 ->
+            case coStrengthenShift sig c g c2 ins d2 of
+                StrengthenCo (Is a1) (Is a2) Refl Refl d20 ->
+                    case shiftUnreflect c f1 of
+                        Refl -> case shiftUnreflect c f2 of
+                            Refl -> case shiftUnreflect c a1 of
+                                Refl -> case shiftUnreflect c a2 of
+                                    Refl -> case tyStrengthenShift sig c (relCtx g) (EApp (unreflect f1) (unreflect a1)) (insertRel g ins) de1 of
+                                        StrengthenTy _ _ de10 -> case tyStrengthenShift sig c (relCtx g) (EApp (unreflect f2) (unreflect a2)) (insertRel g ins) de2 of
+                                            StrengthenTy _ _ de20 ->
+                                                StrengthenCo
+                                                    (Is (TTm (EApp (unreflect f1) (unreflect a1))))
+                                                    (Is (TTm (EApp (unreflect f2) (unreflect a2))))
+                                                    Refl
+                                                    Refl
+                                                    (CAppE d10 d20 de10 de20)
 coStrengthenShift sig c g (CoCApp c0 c1 c2) ins (CCApp d0 k1 k2) =
     case coStrengthenShift sig c g c0 ins d0 of
         StrengthenCo (Is f1) (Is f2) Refl Refl d00 ->
@@ -3122,11 +3186,11 @@ sizeSubStrengthenShiftEq sig c g sc a b ins d = case sizeSubStrengthenShift sig 
 
 -- | Lemma C.11 part 1 (typing, shifted form): strengthen 'HasType' past 'Insert'.
 tyStrengthenShift ::
-    forall en g' a'.
+    forall m en g' a'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
     Insert c en g g' ->
-    HasType sig g' (shiftE c e) a' ->
-    StrengthenTy sig c g e a'
+    HasTypeM m sig g' (shiftE c e) a' ->
+    StrengthenTy m sig c g e a'
 tyStrengthenShift _ _ _ (EMatch _) _ TyMatch = StrengthenTy (Is TMatchability) Refl TyMatch
 tyStrengthenShift _ _ _ EMultOne _ TyMultOne = StrengthenTy (Is TMultiplicity) Refl TyMultOne
 tyStrengthenShift _ _ _ EMultMany _ TyMultMany = StrengthenTy (Is TMultiplicity) Refl TyMultMany
@@ -3601,7 +3665,13 @@ tyStrengthenShift sig c g (EAbsurd r co) ins (TyAbsurd dco ap kr) =
             case kindStrengthenShift sig c g r ins kr of
                 StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
                     Refl -> StrengthenTy (Is r) Refl (TyAbsurd dco0 (apartStrengthen c t1 t2 ap) kr0)
-tyStrengthenShift _ _ _ (ETy _) _ d = case d of {}
+tyStrengthenShift sig c g (ETy t) ins (TyIdxFamily l ka kr) = case t of
+    TFam _ args -> case lookupVal sig l of
+        Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
+            Refl -> case shiftParamsU c (revTys args) res of
+                Refl -> case kindStrengthenShift sig c g (substParams (revTys args) res) ins kr of
+                    StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
+                        Refl -> StrengthenTy (Is (substParams (revTys args) res)) Refl (TyIdxFamily l (kargsStrengthenShift sig c g args ks [] ins ka) kr0)
 tyStrengthenShift sig c g (ESizeOrdLam p body) ins (TySizeOrdLam sp kp (Is r) kr db) =
     case kindStrengthenShift sig c g p ins kp of
         StrengthenKind (Is kpk) eqp kp0 -> case shiftKindInj c (KUnboxed ZeroBitRep) kpk eqp of
@@ -3665,11 +3735,11 @@ tyStrengthenShift sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
 
 -- | Strengthen 'AltsOk' past 'Insert'.
 altsStrengthenShift ::
-    forall en g'.
+    forall m en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     Insert c en g g' ->
-    AltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r) ->
-    AltsOk sig g q alts cs ts r
+    AltsOkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r) ->
+    AltsOkM m sig g q alts cs ts r
 altsStrengthenShift _ _ _ _ [] [] _ _ _ AltsNil = AltsNil
 altsStrengthenShift sig c g q (alt : alts) (MkCon slots : cs) ts r ins (AltsCons smOk d ds) =
     case shiftRevTys c ts of
@@ -3684,11 +3754,11 @@ altsStrengthenShift _ _ _ _ [] (_ : _) _ _ _ ok = case ok of {}
 
 -- | Strengthen 'AltsROk' past 'Insert'.
 altsRStrengthenShift ::
-    forall en g'.
+    forall m en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) ->
     Insert c en g g' ->
-    AltsROk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c i) d j (shiftTy c r) ->
-    AltsROk sig g q alts cs ts i d j r
+    AltsROkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c i) d j (shiftTy c r) ->
+    AltsROkM m sig g q alts cs ts i d j r
 altsRStrengthenShift _ _ _ _ [] [] _ _ _ _ _ _ AltsRNil = AltsRNil
 altsRStrengthenShift sig c g q (alt : alts) (MkCon slots : cs) ts i d j r ins ok = case ok of
     AltsRCons fo fmOk dAlt ds -> case fieldsMultsVal slots fo of
@@ -3704,11 +3774,11 @@ altsRStrengthenShift _ _ _ _ [] (_ : _) _ _ _ _ _ _ ok = case ok of {}
 
 -- | Strengthen 'SlotsOk' past 'Insert' in an arbitrary argument environment.
 slotsOkStrengthenShiftEnv ::
-    forall en g'.
+    forall m en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
     Insert c en g g' ->
-    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftArgs c env) ->
-    SlotsOk sig g slots xs kos es env
+    SlotsOkM m sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftArgs c env) ->
+    SlotsOkM m sig g slots xs kos es env
 slotsOkStrengthenShiftEnv _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
 slotsOkStrengthenShiftEnv sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
     case shiftParamsDK Zero c env k of
@@ -3770,11 +3840,11 @@ slotsOkStrengthenShiftEnv _ _ _ (SPrimField _ : _) _ _ [] _ _ ok = case ok of {}
 
 -- | Strengthen 'SlotsOk' past 'Insert' at a parameter type list.
 slotsOkStrengthenShift ::
-    forall en g'.
+    forall m en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) ->
     Insert c en g g' ->
-    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tyArgs (shiftTys c env)) ->
-    SlotsOk sig g slots xs kos es (tyArgs env)
+    SlotsOkM m sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tyArgs (shiftTys c env)) ->
+    SlotsOkM m sig g slots xs kos es (tyArgs env)
 slotsOkStrengthenShift sig c g slots xs kos es env ins ok = case shiftTyArgs c env of
     Refl -> slotsOkStrengthenShiftEnv sig c g slots xs kos es (tyArgs env) ins ok
 
@@ -3795,11 +3865,11 @@ runtimeStrengthenShift _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 
 -- | Strengthen 'LitBranches' past 'Insert'.
 litBranchesStrengthenShift ::
-    forall en g' ks.
+    forall m en g' ks.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) (t :: Ty) ->
     Insert c en g g' ->
-    LitBranches sig g' ks (shiftEs c es) (shiftTy c t) ->
-    LitBranches sig g ks es t
+    LitBranchesM m sig g' ks (shiftEs c es) (shiftTy c t) ->
+    LitBranchesM m sig g ks es t
 litBranchesStrengthenShift _ _ _ [] _ _ LBNil = LBNil
 litBranchesStrengthenShift sig c g (e : es) t ins (LBCons de ds) =
     case tyStrengthenShift sig c g e ins de of
@@ -3843,11 +3913,11 @@ rcoStrengthenShiftEq sig c g rco t1 t2 ins d = case rcoStrengthenShift sig c g r
 
 -- | Exact shifted-type corollary of 'tyStrengthenShift'.
 tyStrengthenShiftEq ::
-    forall en g'.
+    forall m en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) (a :: Ty) ->
     Insert c en g g' ->
-    HasType sig g' (shiftE c e) (shiftTy c a) ->
-    HasType sig g e a
+    HasTypeM m sig g' (shiftE c e) (shiftTy c a) ->
+    HasTypeM m sig g e a
 tyStrengthenShiftEq sig c g e a ins d = case tyStrengthenShift sig c g e ins d of
     StrengthenTy (Is a0) eq d0 -> case shiftTyInj c a a0 eq of
         Refl -> d0
@@ -3933,15 +4003,15 @@ data StrengthenedRCo sig c g rco t1 t2 where
         StrengthenedRCo sig c g rco t1 t2
 
 -- | Outcome of freshness-based strengthening of 'HasType'.
-type StrengthenedTy :: Sig -> Nat -> List Entry -> Expr -> Ty -> Type
-data StrengthenedTy sig c g e a where
+type StrengthenedTy :: EvalMode -> Sig -> Nat -> List Entry -> Expr -> Ty -> Type
+data StrengthenedTy m sig c g e a where
     StrengthenedTy ::
         Is e0 ->
         Is a0 ->
         e :~: shiftE c e0 ->
         a :~: shiftTy c a0 ->
-        HasType sig g e0 a0 ->
-        StrengthenedTy sig c g e a
+        HasTypeM m sig g e0 a0 ->
+        StrengthenedTy m sig c g e a
 
 -- | Outcome of freshness-based strengthening of 'Step'.
 type StrengthenedStep :: Sig -> Nat -> List Entry -> Expr -> Expr -> Type
@@ -4843,12 +4913,12 @@ rcoStrengthen sig c g rco ins fr d =
 
 -- | Lemma C.11 part 1 (freshness form) for 'HasType'.
 tyStrengthen ::
-    forall en g' a.
+    forall m en g' a.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
     Insert c en g g' ->
     FreshE c e ->
-    HasType sig g' e a ->
-    StrengthenedTy sig c g e a
+    HasTypeM m sig g' e a ->
+    StrengthenedTy m sig c g e a
 tyStrengthen sig c g e ins fr d =
     case shiftSubstFreshE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e fr of
         Refl -> case tyStrengthenShift sig c g (substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e) ins d of

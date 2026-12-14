@@ -206,6 +206,10 @@ kindWk sig c g (TCast t kco) ins (KCast shk ht hkco) =
 kindWk sig c g (THidden p) ins (KHidden trk d) = KHidden (shiftKindTRK @c trk) (tyWk sig c (relCtx g) p (insertRel g ins) d)
 kindWk sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> KFamily l (kargsWk sig c g args ks [] ins ka)
+kindWk sig c g (TFam _ args) ins (KIdxFamily l ka kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
+        Refl -> case shiftParamsU c (revTys args) res of
+            Refl -> KIdxFamily l (kargsWk sig c g args ks [] ins ka) (kindWk sig c g (substParams (revTys args) res) ins kr)
 kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case algKinds sig l of
     Is ks -> case algConsVal sig l of
         Is cs -> case lookupVal cs lc of
@@ -321,6 +325,28 @@ coWk sig c g (CoFamily _ _ ts _) ins (CFamily l li ka chosen) = case lookupVal s
 coWk sig c g (CoFamilyCong _ cs) ins (CFamilyCong l ds ka kb) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
         Is2 as bs -> CFamilyCong l (coArgsWk sig c g cs ins ds) (kargsWk sig c g as ks [] ins ka) (kargsWk sig c g bs ks [] ins kb)
+coWk sig c g (CoFamily _ _ ts _) ins (CFamilyIdx l li ka chosen) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ _ mode rules) -> case lookupVal (executableRules mode rules) li of
+        Is (MkFamilyRule binds ps rhs) -> case shiftRevTys c ts of
+            Refl -> case shiftParamsListU c (revTys ts) (patternArgs Zero ps) of
+                Refl -> case shiftParamsU c (revTys ts) rhs of
+                    Refl -> case eraseShiftTys c (substParamsList (revTys ts) (patternArgs Zero ps)) of
+                        Refl -> case eraseShiftTys c (revTys ts) of
+                            Refl -> CFamilyIdx l li (kargsWk sig c g ts binds [] ins ka) (shiftSelected c (executableRules mode rules) (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
+coWk sig c g (CoFamilyCong _ cs) ins (CFamilyIdxCong l ds ka kb kra krb) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl ks res _ _) -> case coEndsArgs sig g cs ds of
+        Is2 as bs -> case shiftRevTys c as of
+            Refl -> case shiftRevTys c bs of
+                Refl -> case shiftParamsU c (revTys as) res of
+                    Refl -> case shiftParamsU c (revTys bs) res of
+                        Refl ->
+                            CFamilyIdxCong
+                                l
+                                (coArgsWk sig c g cs ins ds)
+                                (kargsWk sig c g as ks [] ins ka)
+                                (kargsWk sig c g bs ks [] ins kb)
+                                (kindWk sig c g (substParams (revTys as) res) ins kra)
+                                (kindWk sig c g (substParams (revTys bs) res) ins krb)
 coWk sig c g (CoCon d kos) ins (CCon ks k1 k2) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
@@ -333,6 +359,18 @@ coWk sig c g (CoApp c1 c2) ins (CApp d1 d2 k1 k2) = case coEnds sig g c1 d1 of
                 (coWk sig c g c2 ins d2)
                 (kindWk sig c g (TApp f1 a1) ins k1)
                 (kindWk sig c g (TApp f2 a2) ins k2)
+coWk sig c g (CoAppE c1 c2) ins (CAppE d1 d2 de1 de2) = case coEnds sig g c1 d1 of
+    Is2 f1 f2 -> case coEnds sig g c2 d2 of
+        Is2 a1 a2 -> case shiftUnreflect c f1 of
+            Refl -> case shiftUnreflect c f2 of
+                Refl -> case shiftUnreflect c a1 of
+                    Refl -> case shiftUnreflect c a2 of
+                        Refl ->
+                            CAppE
+                                (coWk sig c g c1 ins d1)
+                                (coWk sig c g c2 ins d2)
+                                (tyWk sig c (relCtx g) (EApp (unreflect f1) (unreflect a1)) (insertRel g ins) de1)
+                                (tyWk sig c (relCtx g) (EApp (unreflect f2) (unreflect a2)) (insertRel g ins) de2)
 coWk sig c g (CoCApp c0 c1 c2) ins (CCApp d0 k1 k2) = case coEnds sig g c0 d0 of
     Is2 f1 f2 ->
         CCApp
@@ -1059,11 +1097,11 @@ sizeSubWk sig c g (SubDelay s i k f h le pw) ins (SSubDelay ki kk kf kh dle dpw)
 
 -- | Weakening for typing.
 tyWk ::
-    forall en g' r.
+    forall en g' r m.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
     Insert c en g g' ->
-    HasType sig g e r ->
-    HasType sig g' (shiftE c e) (shiftTy c r)
+    HasTypeM m sig g e r ->
+    HasTypeM m sig g' (shiftE c e) (shiftTy c r)
 tyWk _ _ _ (EMatch _) _ TyMatch = TyMatch
 tyWk _ _ _ EMultOne _ TyMultOne = TyMultOne
 tyWk _ _ _ EMultMany _ TyMultMany = TyMultMany
@@ -1303,15 +1341,19 @@ tyWk sig c g (EForce j ev d) ins (TyForce dd kj dev) =
     TyForce (tyWk sig c g d ins dd) (kindWk sig c g j ins kj) (sizeOrdWk sig c g ev ins dev)
 tyWk sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
     TyCoerceSize (tyWk sig c g e ins de) (sizeSubWk sig c g sc ins dsc)
+tyWk sig c g (ETy (TFam _ args)) ins (TyIdxFamily l ka kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
+        Refl -> case shiftParamsU c (revTys args) res of
+            Refl -> TyIdxFamily l (kargsWk sig c g args ks [] ins ka) (kindWk sig c g (substParams (revTys args) res) ins kr)
 tyWk _ _ _ (ETy _) _ der = case der of {}
 
 -- | 'tyWk' on the alternatives of an ordinary match.
 altsWk ::
-    forall en g'.
+    forall en g' m.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     Insert c en g g' ->
-    AltsOk sig g q alts cs ts r ->
-    AltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r)
+    AltsOkM m sig g q alts cs ts r ->
+    AltsOkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r)
 altsWk _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
 altsWk sig c g q (alt : alts) (MkCon slots : cs) ts r ins (AltsCons sm d ds) =
     case slotMultsPis q slots (tyArgs (revTys ts)) sm of
@@ -1323,11 +1365,11 @@ altsWk _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
 -- | 'tyWk' on the alternatives of a retained match.
 altsRWk ::
-    forall en g' d j.
+    forall en g' d j m.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (r :: Ty) ->
     Insert c en g g' ->
-    AltsROk sig g q alts cs ts i d j r ->
-    AltsROk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c i) d j (shiftTy c r)
+    AltsROkM m sig g q alts cs ts i d j r ->
+    AltsROkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c i) d j (shiftTy c r)
 altsRWk _ _ _ _ [] [] _ _ _ _ AltsRNil = AltsRNil
 altsRWk sig c g q (alt : alts) (MkCon slots : cs) ts i r ins (AltsRCons fo fm d ds) =
     case fieldsMultsVal slots fo of
@@ -1341,11 +1383,11 @@ altsRWk _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
 -- | Weakening on the arguments of a construction.
 slotsOkWkEnv ::
-    forall en g'.
+    forall en g' m.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
     Insert c en g g' ->
-    SlotsOk sig g slots xs kos es env ->
-    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftArgs c env)
+    SlotsOkM m sig g slots xs kos es env ->
+    SlotsOkM m sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftArgs c env)
 slotsOkWkEnv _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
 slotsOkWkEnv sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
     case shiftParamsDK Zero c env k of
@@ -1372,11 +1414,11 @@ slotsOkWkEnv sig c g (SSizeOrd rel s l rt : slots) xs (RASizeOrd ev : kos) es en
 
 -- | 'slotsOkWkEnv' at an environment of type entries.
 slotsOkWk ::
-    forall en g'.
+    forall en g' m.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) ->
     Insert c en g g' ->
-    SlotsOk sig g slots xs kos es (tyArgs env) ->
-    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tyArgs (shiftTys c env))
+    SlotsOkM m sig g slots xs kos es (tyArgs env) ->
+    SlotsOkM m sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tyArgs (shiftTys c env))
 slotsOkWk sig c g slots xs kos es env ins ok = case shiftTyArgs c env of
     Refl -> slotsOkWkEnv sig c g slots xs kos es (tyArgs env) ins ok
 
@@ -1503,7 +1545,7 @@ runtimeWk sig c g (TSolo a) ins (SoloResult ka) = SoloResult (kindWk sig c g a i
 runtimeWk _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 
 -- | Weaken each literal branch at the same depth.
-litBranchesWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) -> Insert c en g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks (shiftEs c es) (shiftTy c t)
+litBranchesWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) -> Insert c en g g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks (shiftEs c es) (shiftTy c t)
 litBranchesWk _ _ _ [] _ LBNil = LBNil
 litBranchesWk sig c g (e : es) ins (LBCons de ds) = LBCons (tyWk sig c g e ins de) (litBranchesWk sig c g es ins ds)
 
@@ -1979,6 +2021,7 @@ snocKind r (KCoArr k1 k2 kb) = KCoArr (snocKind r k1) (snocKind r k2) (snocKind 
 snocKind r (KCoArrR k1 k2 kb) = KCoArrR (snocKind r k1) (snocKind r k2) (snocKind (SnocCons r) kb)
 snocKind r (KHidden trk dp) = KHidden trk (snocTy (snocRel r) dp)
 snocKind r (KFamily l ka) = KFamily l (snocKArgs r ka)
+snocKind r (KIdxFamily l ka kr) = KIdxFamily l (snocKArgs r ka) (snocKind r kr)
 snocKind _ (KCon l) = KCon l
 snocKind r (KApp hf ha trk) = KApp (snocKind r hf) (snocKind r ha) trk
 snocKind r (KCApp hf dco trk) = KCApp (snocKind r hf) (snocCo (snocRel r) dco) trk
@@ -2040,8 +2083,11 @@ snocCo r (CTrans c1 c2) = CTrans (snocCo r c1) (snocCo r c2)
 snocCo r (CVar l) = CVar (snocLookup r l)
 snocCo r (CFamily l i ka sel) = CFamily l i (snocKArgs r ka) sel
 snocCo r (CFamilyCong l ds ka kb) = CFamilyCong l (snocCoArgs r ds) (snocKArgs r ka) (snocKArgs r kb)
+snocCo r (CFamilyIdx l i ka sel) = CFamilyIdx l i (snocKArgs r ka) sel
+snocCo r (CFamilyIdxCong l ds ka kb kra krb) = CFamilyIdxCong l (snocCoArgs r ds) (snocKArgs r ka) (snocKArgs r kb) (snocKind r kra) (snocKind r krb)
 snocCo r (CCon cs k1 k2) = CCon (snocCoArgs r cs) (snocKind r k1) (snocKind r k2)
 snocCo r (CApp d1 d2 k1 k2) = CApp (snocCo r d1) (snocCo r d2) (snocKind r k1) (snocKind r k2)
+snocCo r (CAppE d1 d2 de1 de2) = CAppE (snocCo r d1) (snocCo r d2) (snocTy (snocRel r) de1) (snocTy (snocRel r) de2)
 snocCo r (CCApp d0 k1 k2) = CCApp (snocCo r d0) (snocKind r k1) (snocKind r k2)
 snocCo r (CAppL h1 h2 d) = CAppL (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
 snocCo r (CAppR h1 h2 d) = CAppR (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
@@ -2190,7 +2236,7 @@ snocRCoArgs r (RCoArgsNom d rest) = RCoArgsNom (snocCo r d) (snocRCoArgs r rest)
 snocRCoArgs r (RCoArgsRep d rest) = RCoArgsRep (snocRCo r d) (snocRCoArgs r rest)
 snocRCoArgs r (RCoArgsPhant rest) = RCoArgsPhant (snocRCoArgs r rest)
 
-snocSlotsOk :: Snoc g b g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env
+snocSlotsOk :: Snoc g b g' -> SlotsOkM m sig g slots xs kos es env -> SlotsOkM m sig g' slots xs kos es env
 snocSlotsOk _ SlotsNil = SlotsNil
 snocSlotsOk r (SlotsEx kx rest) = SlotsEx (snocKind r kx) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsEq dk rest) = SlotsEq (snocCo r dk) (snocSlotsOk r rest)
@@ -2252,7 +2298,8 @@ snocSizeSub r (SSubFun kmf kmp ka1 ka2 kb1 kb2 d1 d2) =
 snocSizeSub r (SSubDelay ki kk kf kh dle dpw) =
     SSubDelay (snocKind r ki) (snocKind r kk) (snocKind r kf) (snocKind r kh) (snocSizeOrd r dle) (snocSizeSub (SnocCons (SnocCons r)) dpw)
 
-snocTy :: Snoc g b g' -> HasType sig g e a -> HasType sig g' e a
+snocTy :: Snoc g b g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
+snocTy r (TyIdxFamily l ka kr) = TyIdxFamily l (snocKArgs r ka) (snocKind r kr)
 snocTy _ TyMatch = TyMatch
 snocTy _ TyMultOne = TyMultOne
 snocTy _ TyMultMany = TyMultMany
@@ -2310,11 +2357,11 @@ snocTy r (TyDelay ki kf dbody) = TyDelay (snocKind r ki) (snocKind r kf) (snocTy
 snocTy r (TyForce dd kj dev) = TyForce (snocTy r dd) (snocKind r kj) (snocSizeOrd r dev)
 snocTy r (TyCoerceSize de dsc) = TyCoerceSize (snocTy r de) (snocSizeSub r dsc)
 
-snocAlts :: Snoc g b g' -> AltsOk sig g q alts cs ts res -> AltsOk sig g' q alts cs ts res
+snocAlts :: Snoc g b g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
 snocAlts _ AltsNil = AltsNil
 snocAlts r (AltsCons sm dx dxs) = AltsCons sm (snocTy r dx) (snocAlts r dxs)
 
-snocAltsR :: Snoc g b g' -> AltsROk sig g q alts cs ts i d j res -> AltsROk sig g' q alts cs ts i d j res
+snocAltsR :: Snoc g b g' -> AltsROkM m sig g q alts cs ts i d j res -> AltsROkM m sig g' q alts cs ts i d j res
 snocAltsR _ AltsRNil = AltsRNil
 snocAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (snocTy r dx) (snocAltsR r dxs)
 
@@ -2323,7 +2370,7 @@ snocRuntime r (LiftedResult d) = LiftedResult (snocKind r d)
 snocRuntime r (SoloResult ka) = SoloResult (snocKind r ka)
 snocRuntime _ PrimitiveResult = PrimitiveResult
 
-snocLitBranches :: Snoc g b g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
+snocLitBranches :: Snoc g b g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks es t
 snocLitBranches _ LBNil = LBNil
 snocLitBranches r (LBCons de ds) = LBCons (snocTy r de) (snocLitBranches r ds)
 

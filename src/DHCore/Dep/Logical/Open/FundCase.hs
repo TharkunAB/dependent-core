@@ -37,7 +37,7 @@ import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

@@ -28,7 +28,7 @@ import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), typedUsag
 import DHCore.Dep.Linear.Usage
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.StepLemmas (shiftCohEvidence)
-import DHCore.Dep.Subst (Hit (..), LookupSub (..), SubstAt (..), Thick (..), lookupSubst, thickOf, under)
+import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), Thick (..), lookupSubst, thickOf, under)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Entry (..), HasType)
 import DHCore.Type (shiftVar (..), thick (..))

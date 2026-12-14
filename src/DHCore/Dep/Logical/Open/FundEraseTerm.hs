@@ -115,7 +115,7 @@ import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..))
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (RCoApp, shiftEN)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

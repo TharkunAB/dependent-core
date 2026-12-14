@@ -34,14 +34,15 @@ import DHCore.Dep.FunExt.GroundArrow (GroundArrowObservations, GroundDatatype (.
 import DHCore.Dep.FunExt.Nat (natValue (..), natValueHasKind, natValueHasType, natValueTree)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
 import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Logical.Positivity (DeclBoundTy (..), LogicalParamKinds (..), LogicalSig, StrictPosCon (..), StrictPosCons (..), StrictPosDecl (..), StrictPosDecls (..), StrictPosSlots (..), StrictPosTy (..), UniformSelfArgs (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), conJoinNom, confluenceNom, fromConNom, parNomRefl)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..), shiftCo (..), substCo (..), termRepl (..))
-import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..))
+import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotsOk, SlotsOkM (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..))
 import DHCore.Dep.Untyped (U (..))
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
@@ -168,7 +169,7 @@ closedNatValueKind n = natValueHasKind n LHere
 
 -- | The reflected application has the same index kind as its argument.
 logicalNatApplicationKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (logicalNatApplication n)) (KTy (TCon Zero))
-logicalNatApplicationKind n = KTm (logicalNatApplicationType n) Refl
+logicalNatApplicationKind n = KTm (toIrrel (logicalNatApplicationType n)) Refl
 
 -- | After reflection, the application and its numeral agree at every depth.
 logicalNatApplicationObservations ::

@@ -127,7 +127,7 @@ import DHCore.Dep.Sig (AlgEq (..), Con, Decl (..), LookupAlg (..), RoleTable, lo
 import DHCore.Dep.Step (CastRValue (..), Eq2 (..), FunSubMult (..), LamValue (..), Step, StepsTo, Value (..), rcoUnique, stepTarget)
 import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (ConSpine (..), ExistsFlag, Expr (..), Kind, RCo (..), RetVis, SizeSubEv (..), SubMultCo (..), TermMode (..), Ty (..), tConApp (..))
-import DHCore.Dep.Typing (Entry (..), HasType (..), Lookup, LookupEntry (..), RCoHas (..), Sig, SizeSubHas (..), SubMultHas (..), WfSig)
+import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), Lookup, LookupEntry (..), RCoHas (..), Sig, SizeSubHas (..), SubMultHas (..), WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat)
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starTrans)

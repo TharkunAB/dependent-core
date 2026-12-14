@@ -44,7 +44,7 @@ import DHCore.Dep.Logical.Typing (Level (..), LogicalKind (..), LogicalWfCtx (..
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), wkEAt (..), wkEntryAt (..), wkExtOk, wkKindAt (..), wkOkWk (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk)
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)

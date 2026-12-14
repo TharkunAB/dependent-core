@@ -32,7 +32,7 @@ import DHCore.Dep.Fresh (fTyTPrim)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (shiftCohRepl, shiftSubstArgs, shiftUR, substParamsDUK, substParamsDUTy, substParamsInstDK, substShiftArgs, substTyArgs)
 import DHCore.Dep.Reflect (shiftCohEvidence)
-import DHCore.Dep.Rel (relWk, relWkKArgs)
+import DHCore.Dep.Rel (relWk, relWkKArgs, relWkKind, toIrrel)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (LookupAlg (..), galtTy (..), lookupUnique, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applySlots (..))
@@ -56,7 +56,7 @@ data AllTagTmSlots sig g slots es env where
 -- | Extract 'FieldsOf' and 'KFields' when every tag of a constructor is 'TagTm'.
 allTagTmSlots ::
     foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (es :: List Expr) (env :: List Arg) ->
-    SlotsOk sig g slots [] [] es env ->
+    SlotsOkM m sig g slots [] [] es env ->
     allTagTmLen (slotOrder slots) es :~: True ->
     AllTagTmSlots sig g slots es env
 allTagTmSlots _ _ [] [] _ SlotsNil Refl = AllTagTmSlots FieldsOfNil KFieldsNil
@@ -74,13 +74,13 @@ allTagTmSlots _ _ (SPrimField _ : _) [] _ ok _ = case ok of {}
 
 -- | Dispatch 'reflectKind' on a constructor with no existential types or coercions.
 reflectKindConFlag ::
-    forall ks cs slots.
+    forall ks cs slots m.
     foreach (sig :: Sig) (g :: List Entry) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (es :: List Expr) ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
     Lookup cs i (MkCon slots) ->
-    SlotsOk sig g slots [] [] es (tyArgs (revTys ts)) ->
-    HasType sig g (ECon d i ts (slotOrder slots) [] [] es) (tConApp d ts) ->
+    SlotsOkM m sig g slots [] [] es (tyArgs (revTys ts)) ->
+    HasTypeM m sig g (ECon d i ts (slotOrder slots) [] [] es) (tConApp d ts) ->
     allTagTmLen (slotOrder slots) es :~: b ->
     HasKind sig g (reflectConFlag b d i ts (slotOrder slots) es) (KTy (tConApp d ts))
 reflectKindConFlag sig g True _ _ ts es ld kts lc slotsOk _ eq = case algConsVal sig ld of
@@ -88,15 +88,15 @@ reflectKindConFlag sig g True _ _ ts es ld kts lc slotsOk _ eq = case algConsVal
         Is (MkCon slots) -> case allTagTmSlots sig g slots es (tyArgs (revTys ts)) slotsOk eq of
             AllTagTmSlots fo kfs -> KPro ld kts lc fo kfs
 reflectKindConFlag _ g False _ _ _ _ _ _ _ _ de eq = case eq of
-    Refl -> KTm (relWk g de) Refl
+    Refl -> KTm (toIrrel (relWk g de)) Refl
 
 {- | The type form of any well-typed expression is well kinded at @KTy a@.
 See Note [Expressions in types and their kinds] in "DHCore.Dep.Typing".
 -}
 reflectKind ::
-    forall a.
+    forall a m.
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
-    HasType sig g e a ->
+    HasTypeM m sig g e a ->
     HasKind sig g (reflect e) (KTy a)
 reflectKind _ _ (EMatch _) TyMatch = KTm TyMatch Refl
 reflectKind _ _ EMultOne TyMultOne = KMultOne
@@ -112,46 +112,47 @@ reflectKind _ _ (EVar _) (TyVarR l) = KVarR l
 reflectKind _ _ (EVar _) (TyVarTR l) = KVarTR l
 reflectKind sig g (ECon d i ts ord [] [] es) de@(TyCon ld lc kts slotsOk) =
     reflectKindConFlag sig g (allTagTmLen ord es) d i ts es ld kts lc slotsOk de Refl
-reflectKind _ g (ECon _ _ _ _ (_ : _) _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECon _ _ _ _ [] (_ : _) _) de = KTm (relWk g de) Refl
-reflectKind _ g (EAbsurd _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELam _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELit _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELamR _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESolo _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECaseSolo _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EIntAdd _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EApp _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ETLam _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ETApp _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECoLam _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECoLamR _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EPack _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpack _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EPrivateField _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EObservedCase _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EObservedField _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpackNested _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpackCase _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpackPack _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECoApp _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECoAppR _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECast _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECastR _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESubMult _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESizeOrdLam _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESizeSubLam _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESizeOrdApp _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ESizeSubApp _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EDelay _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EForce _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECoerceSize _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECaseMatch _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECaseLit _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECase _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECaseR _ _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELet _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EFix _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ECon _ _ _ _ (_ : _) _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECon _ _ _ _ [] (_ : _) _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EAbsurd _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ELam _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ELit _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ELamR _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESolo _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECaseSolo _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EIntAdd _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EApp _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ETLam _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ETApp _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECoLam _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECoLamR _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EPack _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EUnpack _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EPrivateField _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EObservedCase _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EObservedField _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EUnpackNested _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EUnpackCase _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EUnpackPack _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECoApp _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECoAppR _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECast _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECastR _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESubMult _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESizeOrdLam _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESizeSubLam _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESizeOrdApp _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ESizeSubApp _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EDelay _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EForce _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECoerceSize _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECaseMatch _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECaseLit _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECase _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ECaseR _ _ _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (ELet _ _ _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ g (EFix _ _) de = KTm (toIrrel (relWk g de)) Refl
+reflectKind _ _ (ETy (TFam _ _)) (TyIdxFamily l ka kr) = KIdxFamily l ka kr
 reflectKind _ _ (ETy _) de = case de of {}
 
 -- | 'allTagTmLen' holds on the tags and unreflected fields of a list of types.
@@ -226,7 +227,7 @@ fieldsOfTagsT (FieldsOfCons fo) (KFieldsCons _ kfs) =
 -- | An all-fields telescope has all 'TagTm' tags matching the length of its fields.
 fieldsOfAllTagTm ::
     FieldsOf slots mpis fts ->
-    SlotsOk sig g slots [] [] es env ->
+    SlotsOkM m sig g slots [] [] es env ->
     allTagTmLen (slotOrder slots) es :~: True
 fieldsOfAllTagTm FieldsOfNil SlotsNil = Refl
 fieldsOfAllTagTm (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfAllTagTm fo rest
@@ -235,7 +236,7 @@ fieldsOfAllTagTm (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfAllTagTm fo res
 @Rel(Γ)@: a type variable is then relevant. See Note [Relevance in types]
 in "DHCore.Dep.Typing".
 -}
-unreflectTyping :: foreach (g :: List Entry) (t :: Ty) -> HasKind sig g t (KTy a) -> HasType sig (relCtx g) (unreflect t) a
+unreflectTyping :: foreach (g :: List Entry) (t :: Ty) -> HasKind sig g t (KTy a) -> HasTypeM Irrel sig (relCtx g) (unreflect t) a
 unreflectTyping _ TMultOne KMultOne = TyMultOne
 unreflectTyping _ TMultMany KMultMany = TyMultMany
 unreflectTyping g (TMultMul p q) (KMultMul hp hq) = TyMultMul (unreflectTyping g p hp) (unreflectTyping g q hq)
@@ -250,6 +251,7 @@ unreflectTyping g (TVar _) (KVarR l) = TyVarR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarO l) = TyVar (lookupRel g l)
 unreflectTyping g (TPro _ _ ts fs) (KPro ld kts lc fo kfs) = case fieldsOfTagsT fo kfs of
     Refl -> TyCon ld lc (relWkKArgs g kts) (unreflectsTyping g fs (tyArgs (revTys ts)) fo kfs)
+unreflectTyping g (TFam _ _) (KIdxFamily l ka kr) = TyIdxFamily l (relWkKArgs g ka) (relWkKind g kr)
 unreflectTyping _ (THidden _) (KHidden trk _) = case trk of {}
 unreflectTyping _ (TTm _) (KTm de _) = de
 unreflectTyping _ (TApp _ _) (KApp _ _ trk) = case trk of {}
@@ -262,7 +264,7 @@ unreflectsTyping ::
     foreach (g :: List Entry) (fs :: List Ty) (env :: List Arg) ->
     FieldsOf slots mpis fts ->
     KFields sig g fs fts env ->
-    SlotsOk sig (relCtx g) slots [] [] (unreflects fs) env
+    SlotsOkM Irrel sig (relCtx g) slots [] [] (unreflects fs) env
 unreflectsTyping _ [] _ FieldsOfNil KFieldsNil = SlotsNil
 unreflectsTyping g (f : fs) env (FieldsOfCons fo) (KFieldsCons k ks) =
     case kindedCanon f k of
@@ -271,7 +273,7 @@ unreflectsTyping g (f : fs) env (FieldsOfCons fo) (KFieldsCons k ks) =
 {- | A typed expression is the canonical expression of its type form: it is
 not 'ETy', and neither is a field of a vanilla constructor.
 -}
-typedCanon :: foreach (sig :: Sig) (e :: Expr) -> HasType sig g e a -> unreflect (reflect e) :~: e
+typedCanon :: foreach (sig :: Sig) (e :: Expr) -> HasTypeM m sig g e a -> unreflect (reflect e) :~: e
 typedCanon _ (EMatch _) _ = Refl
 typedCanon _ EMultOne _ = Refl
 typedCanon _ EMultMany _ = Refl
@@ -323,6 +325,7 @@ typedCanon _ (ECase _ _ _ _) _ = Refl
 typedCanon _ (ECaseR _ _ _ _ _ _) _ = Refl
 typedCanon _ (ELet _ _ _ _) _ = Refl
 typedCanon _ (EFix _ _) _ = Refl
+typedCanon _ (ETy (TFam _ _)) (TyIdxFamily _ _ _) = Refl
 typedCanon _ (ETy _) d = case d of {}
 typedCanon _ (EAbsurd _ _) _ = Refl
 
@@ -344,11 +347,11 @@ allTagTmTags (TagPrim : _) _ eq = case eq of {}
 
 -- | Dispatch 'typedCanonCon' on 'allTagTmLen'.
 typedCanonConFlag ::
-    forall slots g.
+    forall slots g m.
     foreach (sig :: Sig) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
     ord :~: slotOrder slots ->
     allTagTmLen ord es :~: b ->
-    SlotsOk sig g slots [] [] es (tyArgs (revTys ts)) ->
+    SlotsOkM m sig g slots [] [] es (tyArgs (revTys ts)) ->
     unreflect (reflectConFlag b d i ts ord es) :~: ECon d i ts ord [] [] es
 typedCanonConFlag sig True _ _ _ ord es _ eq slotsOk = case slotsCanons sig es slotsOk of
     Refl -> case allTagTmTags ord es eq of
@@ -357,9 +360,9 @@ typedCanonConFlag _ False _ _ _ _ _ _ _ _ = Refl
 
 -- | 'typedCanon' for a constructor.
 typedCanonCon ::
-    forall slots g.
+    forall slots g m.
     foreach (sig :: Sig) (d :: Nat) (i :: Nat) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
+    SlotsOkM m sig g slots xs kos es (tyArgs (revTys ts)) ->
     unreflect (reflectCon d i ts (slotOrder slots) xs kos es) :~: ECon d i ts (slotOrder slots) xs kos es
 typedCanonCon sig d i ts [] [] es slotsOk = case slotsOkOrder slotsOk of
     Is ord -> typedCanonConFlag sig (allTagTmLen ord es) d i ts ord es Refl Refl slotsOk
@@ -367,7 +370,7 @@ typedCanonCon _ _ _ _ (_ : _) _ _ _ = Refl
 typedCanonCon _ _ _ _ [] (_ : _) _ _ = Refl
 
 -- | Reconstruct @slotOrder slots@ from 'SlotsOk' with no existentials or equations.
-slotsOkOrder :: SlotsOk sig g slots [] [] es env -> Is (slotOrder slots)
+slotsOkOrder :: SlotsOkM m sig g slots [] [] es env -> Is (slotOrder slots)
 slotsOkOrder SlotsNil = Is []
 slotsOkOrder (SlotsField _ rest) = case slotsOkOrder rest of
     Is ord -> Is (TagTm : ord)
@@ -375,7 +378,7 @@ slotsOkOrder (SlotsPrim _ rest) = case slotsOkOrder rest of
     Is ord -> Is (TagPrim : ord)
 
 -- | 'typedCanon' on the fields of a vanilla constructor.
-slotsCanons :: foreach (sig :: Sig) (es :: List Expr) -> SlotsOk sig g slots [] [] es env -> unreflects (reflects es) :~: es
+slotsCanons :: foreach (sig :: Sig) (es :: List Expr) -> SlotsOkM m sig g slots [] [] es env -> unreflects (reflects es) :~: es
 slotsCanons _ [] SlotsNil = Refl
 slotsCanons sig (e : es) (SlotsField d ds) = case typedCanon sig e d of
     Refl -> case slotsCanons sig es ds of
@@ -424,14 +427,14 @@ constructor, has the type of a function of the refinement coercion. The
 retained match step uses this lemma with an empty @acc@.
 -}
 applyAlt ::
-    forall g slots.
+    forall g slots m.
     foreach (sig :: Sig) (q :: Ty) (mpis :: List Ty) (pis :: List Ty) (fts :: List Ty) ->
     FieldsOf slots mpis fts ->
     foreach (alt :: Expr) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (es :: List Expr) ->
     FieldMultsOk q mpis env pis ->
-    HasType sig g alt (altTy pis fts env i d j ts r acc) ->
-    SlotsOk sig g slots [] [] es env ->
-    HasType sig g (applyArgs alt es) (TCoArr i (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r))
+    HasTypeM m sig g alt (altTy pis fts env i d j ts r acc) ->
+    SlotsOkM m sig g slots [] [] es env ->
+    HasTypeM m sig g (applyArgs alt es) (TCoArr i (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r))
 applyAlt _ _ [] [] [] FieldsOfNil _ _ _ _ _ _ _ _ [] FieldMultsNil dalt SlotsNil = dalt
 applyAlt sig q (_ : mpis) (_ : pis) (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) (FieldMultsCons _ fmRest) dalt (SlotsField de des) =
     case substAltTy @d @j
@@ -571,9 +574,9 @@ Note [Constructor telescopes] in "DHCore.Dep.Sig".
 -}
 applyGAlt ::
     foreach (sig :: Sig) (g :: List Entry) (alt :: Expr) (slots :: List Slot) (pis :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) ->
-    HasType sig g alt (galtTy slots pis env r) ->
-    SlotsOk sig g slots xs kos es env ->
-    HasType sig g (applySlots slots alt xs kos es) r
+    HasTypeM m sig g alt (galtTy slots pis env r) ->
+    SlotsOkM m sig g slots xs kos es env ->
+    HasTypeM m sig g (applySlots slots alt xs kos es) r
 applyGAlt _ _ _ [] _ [] [] [] _ _ dalt SlotsNil = dalt
 applyGAlt sig g alt (SEx _ : slots) pis (x : xs) kos es env r dalt (SlotsEx kx rest) = case kindedCanon x kx of
     Refl ->
@@ -812,6 +815,6 @@ kindToKArgs u eqKs iks ld hk eqSp =
             _ : _ -> case eqK of {}
 
 -- | Apply either endpoint representation at its instantiated scoped codomain.
-applyFunction :: foreach (t :: Ty) (e :: Expr) -> FunView t tm mp a b -> HasType sig g f t -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
+applyFunction :: foreach (t :: Ty) (e :: Expr) -> FunView t tm mp a b -> HasTypeM m sig g f t -> HasTypeM m sig g e a -> HasTypeM m sig g (EApp f e) (instTm b e)
 applyFunction (TArr _ _ _ _ b) e OrdinaryFun df de = case substShiftTy Zero (termRepl e) b of Refl -> TyApp df de
 applyFunction (TPi _ _ _ _ _) _ RetainedFun df de = TyAppR df de

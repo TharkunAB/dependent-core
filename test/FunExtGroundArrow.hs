@@ -38,10 +38,11 @@ import DHCore.Dep.Logical.NbE (ClosedSteps, ClosedValue)
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), LogicalWfSig, logicalToHasType, mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, conJoinNom, confluenceNom, fromConNom, parNomRefl)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Step (stepUnique, valueNoStep)
 import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (..), MatchFlag (..), RArg (RANom), RetVis (Required), SlotTag (TagCo), TermMode (..), Ty (..), reflect (..), tConApp (..))
-import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk (..), Step (..), WfSig)
+import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..), Step (..), WfSig)
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
@@ -305,7 +306,7 @@ logicalProjection ::
         )
         (TCon Zero)
 logicalProjection typedProof =
-    let idx = KTm (logicalToHasType groundSig logicalBoolInput) Refl
+    let idx = KTm (toIrrel (logicalToHasType groundSig logicalBoolInput)) Refl
         arm = LTyCoLam idx idx logicalBoolKind (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
      in LTyCase
             KMultMany

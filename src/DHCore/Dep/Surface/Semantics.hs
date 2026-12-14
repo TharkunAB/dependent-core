@@ -181,8 +181,8 @@ import DHCore.Dep.EraseThm (
 import DHCore.Dep.EraseThm.Runtime (eraseNativeSolo (..))
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftSubstRTerm, substShiftRTerm, substSubstRTerm, substSubstRTerms)
 import DHCore.Dep.Fresh (freshFlagTy (..))
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit)
 import DHCore.Dep.Retained (mkRetFun (..))
@@ -681,6 +681,7 @@ runtimeResolveCaseDecl :: SigEnv -> NameScope -> RTerm -> Maybe Decl -> Maybe Ty
 runtimeResolveCaseDecl _ _ _ Nothing _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkNewDecl _ _)) _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkFamilyDecl _ _ _)) _ _ = Nothing
+runtimeResolveCaseDecl _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkCoDecl _ _)) _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkDecl _ _)) Nothing _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclNew _)) _ = Nothing
@@ -704,6 +705,7 @@ runtimeResolveCaseRDecl :: SigEnv -> NameScope -> RTerm -> Maybe Decl -> Maybe T
 runtimeResolveCaseRDecl _ _ _ Nothing _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkNewDecl _ _)) _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkFamilyDecl _ _ _)) _ _ = Nothing
+runtimeResolveCaseRDecl _ _ _ (Just (MkIdxFamilyDecl _ _ _ _)) _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkCoDecl _ _)) _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkDecl _ _)) Nothing _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclNew _)) _ = Nothing
@@ -2101,6 +2103,7 @@ runtimeResolveClosed sigEnv sc (SECase _ sscrut sscrutTy _ salts) _ eq =
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -2126,6 +2129,7 @@ runtimeResolveClosed sigEnv sc (SECaseR _ sscrut sscrutTy _ salts) _ eq =
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -2492,6 +2496,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECase _ sscrut sscrutTy _ salts) _ eq
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -2514,6 +2519,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseR _ sscrut sscrutTy _ salts) _ e
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -3384,6 +3390,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECase _ sscrut sscrutTy _ salts) 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -3407,6 +3414,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECaseR _ sscrut sscrutTy _ salts)
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -3885,6 +3893,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECase _ sscrut sscrutTy _ salts) _ n
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -3908,6 +3917,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECaseR _ sscrut sscrutTy _ salts) _ 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -4793,6 +4803,7 @@ surfaceStepToRSteps sigEnv (SECase _ (SECon cname _ args) scrutTy _ salts) _ _ e
                         Reveal Nothing Refl -> case eqDecl of {}
                         Reveal (Just (MkNewDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eqDecl of {}
+                        Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkCoDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkDecl _ cs)) Refl -> case eqDecl of
                             Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
@@ -4836,6 +4847,7 @@ surfaceStepToRSteps sigEnv (SECaseR _ (SECon cname _ args) scrutTy _ salts) _ _ 
                         Reveal Nothing Refl -> case eqDecl of {}
                         Reveal (Just (MkNewDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eqDecl of {}
+                        Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkCoDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkDecl _ cs)) Refl -> case eqDecl of
                             Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
@@ -4926,6 +4938,7 @@ surfaceStepToRSteps sigEnv (SECase _ e scrutTy _ salts) (SECase _ e' _ _ _) _ eq
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
@@ -4948,6 +4961,7 @@ surfaceStepToRSteps sigEnv (SECaseR _ e scrutTy _ salts) (SECaseR _ e' _ _ _) _ 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkIdxFamilyDecl _ _ _ _)) Refl -> case eq of {}
                 Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}

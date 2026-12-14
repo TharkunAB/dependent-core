@@ -7,7 +7,7 @@ module DHCore.Dep.Preserve.Open (openVisible (..)) where
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy)
 import DHCore.Dep.Reflect (shiftCohRepl)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst, under)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), tySubst, under)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Entry (..), HasKind, HasType, Is (..), Sig)
 import Data.Nat.Dependent (Nat (..))

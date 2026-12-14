@@ -9,7 +9,7 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Lemmas (shiftSubstTy, shiftSubstTys, substShiftTy (..), substShiftTys)
 import DHCore.Dep.Reflect (shiftCohEvidence, shiftCohRepl)
 import DHCore.Dep.StepLemmas (substApplyTyArgs (..))
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), altsSubst (..), kargsSubst (..), kindSubst, under)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), altsSubst (..), kargsSubst (..), kindSubst, under)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))

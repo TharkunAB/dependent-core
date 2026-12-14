@@ -54,7 +54,7 @@ import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Logical.WkCommute (wkEntryAtTerm)
 import DHCore.Dep.Logical.WkTyping (logicalRuntimeWkOk)
 import DHCore.Dep.Sig
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)

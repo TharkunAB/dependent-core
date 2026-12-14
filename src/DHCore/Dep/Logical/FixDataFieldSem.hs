@@ -7,11 +7,11 @@ module DHCore.Dep.Logical.FixDataFieldSem (OrdinarySlots (..), SlotValues (..), 
 
 import DHCore.Dep.Logical.FixDataFields (FieldChoice (..))
 import DHCore.Dep.Logical.NbE (InterpFields (..), Red0, Red0List, fromInterpPos)
-import qualified DHCore.Dep.Logical.Open.Relation as O
+import DHCore.Dep.Logical.Open.Relation qualified as O
 import DHCore.Dep.Logical.Skeleton (SkelTy (..), SlotsCodeMatch (..), declBases (..), instOpenSkels (..), skel0 (..))
 import DHCore.Dep.Sig (RoleTable, Sig, Slot (..))
 import DHCore.Dep.Syntax (Arg (..), Expr, Ty, reflect (..), substParamsD (..))
-import DHCore.Dep.Typing (HasType, SlotsOk (..))
+import DHCore.Dep.Typing (HasType, SlotsOk, SlotsOkM (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

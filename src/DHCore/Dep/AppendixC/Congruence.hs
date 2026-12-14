@@ -55,11 +55,14 @@ import DHCore.Dep.Lemmas (shiftShiftTy, shiftSubstTy, substShiftTy)
 import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftUnreflect, substUnreflect, substUnreflects)
 import DHCore.Dep.Reflect (shiftReflect)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (SameRetVis (..), mkRetFun (..), substRetFun)
 import DHCore.Dep.StepLemmas (substApplyTyArgs, substCall, substCallE)
 import DHCore.Dep.Subst (
-    Hit (..),
-    SubstAt (..),
+    Hit,
+    HitM (..),
+    SubstAt,
+    SubstAtM (..),
     apartSubst,
     coSubst,
     kargsSubst,
@@ -105,7 +108,8 @@ import DHCore.Dep.Typing (
     Decl (..),
     Entry (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs,
     KCoHas (..),
     Lookup,
@@ -751,8 +755,8 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCall (Is f) (
                             LiftedCos (Is etas) dcs -> case substCallE c dummyCoArg (unreflect s1) Refl f args of
                                 Refl -> case substCallE c dummyCoArg (unreflect s2) Refl f args of
                                     Refl ->
-                                        let dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (applyArgs f (unreflects args)) (relSub g g' sub1) dcall
-                                            dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (applyArgs f (unreflects args)) (relSub g g' sub2) dcall
+                                        let dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (applyArgs f (unreflects args)) (relSub g g' sub1) (toIrrel dcall)
+                                            dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (applyArgs f (unreflects args)) (relSub g g' sub2) (toIrrel dcall)
                                          in LiftedCo (Is (CoCall (substE c (typeRepl s1) f) etas)) (CCall dcs dc1 dc2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCase (Is q) (Is r) (Is scrut) (Is alts) frQ dcase lr lscrut lalts) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) q frQ of
@@ -767,8 +771,8 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCase (Is q) (
                                         LiftedCo (Is es) ds -> case liftCos sig c g g' s1 s2 gamma alts env lalts of
                                             LiftedCos (Is ea) da ->
                                                 let q' = substTy c (typeRepl s1) q
-                                                    dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (caseTerm q r scrut alts) (relSub g g' sub1) dcase
-                                                    dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (caseTerm q r scrut alts) (relSub g g' sub2) dcase
+                                                    dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (caseTerm q r scrut alts) (relSub g g' sub1) (toIrrel dcase)
+                                                    dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (caseTerm q r scrut alts) (relSub g g' sub2) (toIrrel dcase)
                                                  in LiftedCo (Is (CoCase q' er es ea)) (CCase dr ds da dc1 dc2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCaseR (Is q) (Is i) (Is k) (Is r) (Is scrut) (Is alts) frQ dcase li lr lscrut lalts) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) q frQ of
@@ -786,8 +790,8 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCaseR (Is q) 
                                                     let q' = substTy c (typeRepl s1) q
                                                         k1 = substCo c (typeRepl s1) k
                                                         k2 = substCo c (typeRepl s2) k
-                                                        dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub1) dcase
-                                                        dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub2) dcase
+                                                        dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub1) (toIrrel dcase)
+                                                        dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub2) (toIrrel dcase)
                                                      in LiftedCo (Is (CoCaseR q' ei k1 k2 er es ea)) (CCaseR di dr ds da dc1 dc2)
 liftCo sig c g g' s1 s2 gamma (TTm (ETLam tm _ _)) env@(LiftEnv _ _ sub1 sub2 _) (LTTLam (Is k) (Is body) (Is r) wk frK kr dbody lbody) =
     case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
@@ -816,9 +820,9 @@ liftCo sig c g g' s1 s2 gamma (TTm (ETLam tm _ _)) env@(LiftEnv _ _ sub1 sub2 _)
                                                         let k' = substKind c (typeRepl s1) k
                                                             wk' = wfKindSubst sig c g g' dummyCoArg (unreflect s1) k sub1 wk
                                                             kr1 = kindSubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s1)) r (under sig c (relCtx g') (relSub g g' sub1)) kr
-                                                            du1 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s1)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub1)) dbody
+                                                            du1 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s1)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub1)) (toIrrel dbody)
                                                             kr2 = kindSubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) r (under sig c (relCtx g') (relSub g g' sub2)) kr
-                                                            du2 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub2)) dbody
+                                                            du2 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub2)) (toIrrel dbody)
                                                          in LiftedCo
                                                                 (Is (CoTLam tm (KCoRefl k') eb))
                                                                 (CTLam (sameKindTagRefl k') (KCRefl wk') wk' wk' db kr1 du1 kr2 du2)

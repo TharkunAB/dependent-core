@@ -66,7 +66,7 @@ import DHCore.Dep.Logical.Subst (
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), WkOk (..), wkExtOk, wkKindAt (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkTyping (kindWkOk, wfKindWkOk)
 import DHCore.Dep.Sig (Is (..), Sig)
-import DHCore.Dep.Subst (Hit (..), kindSubst, wfKindSubst)
+import DHCore.Dep.Subst (Hit, kindSubst, wfKindSubst)
 import DHCore.Dep.Syntax (Expr, Kind, RArg, Ty)
 import DHCore.Dep.Typing (Entry (..), HasKind, WfKind)
 import DHCore.Dep.Weaken (kindWk, wfKindWk)

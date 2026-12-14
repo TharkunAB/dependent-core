@@ -103,15 +103,20 @@ import DHCore.Dep.Syntax (
     unreflect (..),
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Entry (..),
-    HasType (..),
-    LitBranches (..),
+    HasType,
+    HasTypeM (..),
+    LitBranches,
+    LitBranchesM (..),
     Lookup (..),
     LookupEntry (..),
     Sig,
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
  )
 import DHCore.Type (maybeSucc (..), thick (..))
 import Data.Kind (Type)
