@@ -4702,11 +4702,15 @@ tyConInfoMasked tc mask = do
                             ordinary <- tryM (allocFreshDecl tc mask key)
                             case ordinary of
                                 Right res -> pure res
-                                Left ordinaryErr -> do
-                                    regRes <- tryM (allocFreshRegistered tc)
-                                    case regRes of
-                                        Right res -> pure res
-                                        Left _ -> failM ordinaryErr
+                                -- Overlapping ordinary open family rules must fail rather than register as neutral.
+                                Left ordinaryErr
+                                    | ordinaryErr == "family equations overlap after kind specialization" ->
+                                        failM ordinaryErr
+                                    | otherwise -> do
+                                        regRes <- tryM (allocFreshRegistered tc)
+                                        case regRes of
+                                            Right res -> pure res
+                                            Left _ -> failM ordinaryErr
         else do
             key <- kindMaskedDeclKey tc mask
             known <- M (\s -> Right (Map.lookup key (stIndex s), s))
