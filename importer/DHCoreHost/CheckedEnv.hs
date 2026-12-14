@@ -662,7 +662,7 @@ localAssumptions ty mBody past
             SubTrans e1 e2 -> goSizeSubEv d e2 (goSizeSubEv d e1 st)
             SubFun _ mf mp e1 e2 -> goSizeSubEv d e2 (goSizeSubEv d e1 (goTy d mp (goTy d mf st)))
             SubDelay _ i j fn1 fn2 ordEv subEv ->
-                goSizeSubEv d subEv (goSizeOrdEv d ordEv (goTy d fn2 (goTy d fn1 (goTy d j (goTy d i st)))))
+                goSizeSubEv (d + 2) subEv (goSizeOrdEv d ordEv (goTy d fn2 (goTy d fn1 (goTy d j (goTy d i st)))))
 
     goSubMultCo !d sc st
         | IntMap.null (fst st) = st

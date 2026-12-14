@@ -73,6 +73,7 @@ import DHCoreHost.CheckedEnv (
     extendAssumedInEnv,
     inferInCheckedEnv,
     initCheckedEnv,
+    localAssumptions,
  )
 import DHCoreHost.FamilyRegistry qualified as R
 import DHCoreHost.FamilyRegistry.Code (registryCode)
@@ -1092,6 +1093,123 @@ testOldFormat = do
     v10Rt <- expectRight (decodeOhs v10Bytes) "v10 round-trip decode"
     expect (v10Rt == v10Mod) "v10 round-trip mismatch"
     _ <- expectRight (checkLinkedOhs True True False [] v10Rt) "v10 kernel check"
+    -- SubDelay binds 2 variables in its pointwise subtyping proof (m and ev).
+    -- With SNat2 :: Size -> Size -> Type, the outer size binder i is TVar 5 inside
+    -- SubDelay's body (depth 4 + 2 = 6). At buggy depth 4, localAssumptions would
+    -- falsely blame outer1@2 (5 - 4 = 1), and Link's traverseVarsSizeSubEv would
+    -- shift TVar 5 as if it were an upstream slot.
+    let n3 = Succ n2
+        n5 = Succ (Succ n3)
+        n6 = Succ n5
+        snat2Decl = MkDecl [KTy TSize, KTy TSize] [MkCon []]
+        tySubDelay2 =
+            TAll
+                ModeP
+                uFlag
+                (KTy TSize)
+                ( TAll
+                    ModeP
+                    uFlag
+                    (KTy TSize)
+                    ( TSizeArr
+                        (TSizeLe SortSize (TVar n0) (TVar n1))
+                        ( TArr
+                            ModeP
+                            uFlag
+                            TMultMany
+                            (TDelayed SortSize (TVar n1) (TApp (TCon n0) (TVar n1)))
+                            (TDelayed SortSize (TVar n0) (TApp (TCon n0) (TVar n1)))
+                        )
+                    )
+                )
+        subDelay2Expr =
+            ETLam
+                ModeP
+                (KTy TSize)
+                ( ETLam
+                    ModeP
+                    (KTy TSize)
+                    ( ESizeOrdLam
+                        (TSizeLe SortSize (TVar n0) (TVar n1))
+                        ( ELam
+                            ModeP
+                            TMultMany
+                            (TDelayed SortSize (TVar n2) (TApp (TCon n0) (TVar n2)))
+                            ( ECoerceSize
+                                (EVar n0)
+                                ( SubDelay
+                                    SortSize
+                                    (TVar n3)
+                                    (TVar n2)
+                                    (TApp (TCon n0) (TVar n3))
+                                    (TApp (TCon n0) (TVar n3))
+                                    (SOrdVar n1)
+                                    (SubRefl (TApp (TApp (TCon n0) (TVar n5)) (TVar n1)))
+                                )
+                            )
+                        )
+                    )
+                )
+        outerPast = [Set.singleton ("outer0", 1), Set.singleton ("outer1", 2)]
+        subDelayAssumpFalse = localAssumptions tySubDelay2 (Just subDelay2Expr) outerPast
+    expect
+        (Set.null subDelayAssumpFalse)
+        ("SubDelay must not blame outer assumed slots for bound variable i (TVar 5), got " ++ show subDelayAssumpFalse)
+    let subDelayUsingOuter =
+            ETLam
+                ModeP
+                (KTy TSize)
+                ( ETLam
+                    ModeP
+                    (KTy TSize)
+                    ( ESizeOrdLam
+                        (TSizeLe SortSize (TVar n0) (TVar n1))
+                        ( ELam
+                            ModeP
+                            TMultMany
+                            (TDelayed SortSize (TVar n2) (TApp (TCon n0) (TVar n2)))
+                            ( ECoerceSize
+                                (EVar n0)
+                                ( SubDelay
+                                    SortSize
+                                    (TVar n3)
+                                    (TVar n2)
+                                    (TApp (TCon n0) (TVar n3))
+                                    (TApp (TCon n0) (TVar n3))
+                                    (SOrdVar n1)
+                                    (SubRefl (TApp (TApp (TCon n0) (TVar n6)) (TVar n1)))
+                                )
+                            )
+                        )
+                    )
+                )
+        subDelayAssumpTrue = localAssumptions tySubDelay2 (Just subDelayUsingOuter) outerPast
+    expect
+        (subDelayAssumpTrue == Set.singleton ("outer0", 1))
+        ("SubDelay must report outer0@1 referenced at depth 4 + 2 = 6, got " ++ show subDelayAssumpTrue)
+    upPadMod <-
+        mkMod
+            "V10Pad"
+            []
+            [ mkDef (DKTyCon "V10Pad" "SNat2" []) snat2Decl
+            , mkDef (DKTyCon "V10Pad" "Pad" []) (MkDecl [] [MkCon []])
+            ]
+            []
+            [ mkBind "V10Pad" "pad0" OhsVerified (Just (TCon n1)) (Just (ECon n1 0 [] [] [] [] []))
+            , mkBind "V10Pad" "pad1" OhsVerified (Just (TCon n1)) (Just (ECon n1 0 [] [] [] [] []))
+            ]
+    impSNat2 <- declImportFrom upPadMod (DKTyCon "V10Pad" "SNat2" [])
+    impPadDecl <- declImportFrom upPadMod (DKTyCon "V10Pad" "Pad" [])
+    impPad1 <- globalImportFrom upPadMod "pad1" SlotVal
+    v10WithUp <-
+        mkMod
+            "V10WithUp"
+            ["V10Pad"]
+            [impSNat2, impPadDecl]
+            [impPad1]
+            [ mkBind "V10WithUp" "subDelayUp" OhsVerified (Just tySubDelay2) (Just subDelay2Expr)
+            ]
+    _ <- expectRight (checkLinkedOhs True True False [upPadMod] v10WithUp) "v10 SubDelay cross-module link check"
     expectLeftWith "Merge #25b" (renderOhsToDhs Nothing v10Rt) "v10 .dhs renderer must fail closed on %L/Size"
     let modName = "V11Nodes"
         decls = [mkDef (DKTyCon modName "Equality" []) (MkDecl [] [MkCon []])]

@@ -13,13 +13,17 @@ import DHCore.DepStep (stepExpr)
 import Data.List (isInfixOf)
 import Data.Maybe (isJust)
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Builtin.WiredIn.Ids (boxId)
 import GHC.Builtin.WiredIn.Prim (intPrimTy)
-import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, liftedTypeKind, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy, unitDataCon, unitTy)
-import qualified GHC.Core as Core
+import GHC.Builtin.WiredIn.Size qualified as Size
+import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, liftedRepTy, liftedTypeKind, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy, unitDataCon, unitTy)
+import GHC.Core qualified as Core
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
 import GHC.Core.Predicate (mkNomEqPred)
-import GHC.Core.TyCo.Rep (Type (TermVarTy), mkVisFunTyManyU)
+import GHC.Core.TyCo.Rep (Type (TermVarTy, TyVarTy), mkVisFunTyManyU)
+import GHC.Core.TyCo.Rep qualified as R
+import GHC.Core.Type (mkAppTy)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
@@ -30,7 +34,7 @@ import GHC.Types.Literal (mkLitIntUnchecked)
 import GHC.Types.Name (mkSysTvName, mkSystemVarName, nameModule_maybe)
 import GHC.Types.Tickish (BreakpointId (..), GenTickish (..))
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import qualified GHC.Types.Var as Var
+import GHC.Types.Var qualified as Var
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
 import Language.Haskell.Syntax.Extension (noExtField)
 import System.Environment (getArgs)
@@ -248,6 +252,62 @@ checkTicks flags = do
     reject "coVarBreakpoint" "not a term Id:" (Core.Lam cv (Core.Lam x (Core.Tick (bp [cv]) (Core.Var x))))
     reject "deadBreakpoint" "dead Id in breakpoint tick:" (Core.Lam x (Core.Tick (bp [setIdOccInfo x IAmDead]) (Core.Var x)))
     reject "wrongTypeBreakpoint" "type differs from binder:" (Core.Lam x (Core.Tick (bp [setIdType x unitTy]) (Core.Var x)))
+    reject "boxIdBreakpoint" "undesugared box/unbox Id in breakpoint tick:" (Core.Lam x (Core.Tick (bp [boxId]) (Core.Var x)))
+    -- Ticks inside zero-bit size ordering, size subtyping, and sizeSubDelay# evidence must also be validated.
+    [ufn, ui, um, ult, udel, usev, udead] <- take 7 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'z'
+    let fnVar = Var.mkTyVar (mkSysTvName ufn (fsLit "f")) (mkVisFunTyManyU Size.sizeTy liftedTypeKind)
+        iVar = Var.mkTyVar (mkSysTvName ui (fsLit "i")) Size.sizeTy
+        mVar = Var.mkTyVar (mkSysTvName um (fsLit "m")) Size.sizeTy
+        tfn = R.TyVarTy fnVar
+        ti = R.TyVarTy iVar
+        tm = R.TyVarTy mVar
+        ltEv = local "ltEv" ult (Size.mkSizeLtPred Size.sizeTy tm ti)
+        delTy = Size.mkDelayedTy Size.sizeTy ti tfn
+        delX = local "dx" udel delTy
+        ordRefl = Core.mkApps (Core.Var Size.sizeReflLeId) [Core.Type Size.sizeTy, Core.Type ti]
+        subReflM = Core.mkApps (Core.Var Size.sizeSubReflId) [Core.Type liftedRepTy, Core.Type (mkAppTy tfn tm)]
+        mkCoerceDelay ordE pwE subWrap =
+            foldr
+                Core.Lam
+                ( Core.mkApps
+                    (Core.Var Size.coerceSizePrimId)
+                    [ Core.Type liftedRepTy
+                    , Core.Type delTy
+                    , Core.Type delTy
+                    , subWrap
+                        ( Core.mkApps
+                            (Core.Var Size.sizeSubDelayId)
+                            [ Core.Type Size.sizeTy
+                            , Core.Type ti
+                            , Core.Type ti
+                            , Core.Type tfn
+                            , Core.Type tfn
+                            , ordE
+                            , pwE
+                            ]
+                        )
+                    , Core.Var delX
+                    ]
+                )
+                [fnVar, iVar, delX]
+        validPw = Core.Lam mVar (Core.Lam ltEv subReflM)
+        deadEvB = local "deadEv" udead (Size.mkSizeLePred Size.sizeTy ti ti)
+        subEvB = local "subEv" usev (Size.mkSizeSubPred liftedRepTy boolTy boolTy)
+    accept "sizeOrdTickValid" (mkCoerceDelay (Core.Tick (bp [delX]) ordRefl) validPw id)
+    accept "sizeDelayTickValid" (mkCoerceDelay ordRefl (Core.Tick (bp [delX]) validPw) id)
+    accept "sizeSubTickValid" (mkCoerceDelay ordRefl validPw (Core.Tick (bp [delX])))
+    reject "sizeOrdTickOutOfScope" "out-of-scope breakpoint Id:" (mkCoerceDelay (Core.Tick (bp [freeVar]) ordRefl) validPw id)
+    reject "sizeDelayTickOutOfScope" "out-of-scope breakpoint Id:" (mkCoerceDelay ordRefl (Core.Tick (bp [freeVar]) validPw) id)
+    reject "sizeSubTickOutOfScope" "out-of-scope breakpoint Id:" (mkCoerceDelay ordRefl validPw (Core.Tick (bp [freeVar])))
+    -- Dead zero-bit size-evidence let bindings must still validate their RHS.
+    reject
+        "deadSizeOrdLetBadTick"
+        "out-of-scope breakpoint Id:"
+        (Core.Lam iVar (Core.Lam x (Core.Let (Core.NonRec deadEvB (Core.Tick (bp [freeVar]) ordRefl)) (Core.Var x))))
+    reject
+        "deadSizeSubLetWrongType"
+        "size evidence let binder differs from its RHS type:"
+        (Core.Lam iVar (Core.Lam x (Core.Let (Core.NonRec subEvB ordRefl) (Core.Var x))))
     reject
         "nonzeroJoinBreakpoint"
         "invalid join Id in breakpoint tick:"
@@ -354,4 +414,21 @@ checkDeadJoins flags = do
             Nothing -> pure ()
             Just _ -> fail "deadIllTyped: the kernel accepted an ill-typed dead join RHS"
         _ -> fail ("deadIllTyped: expected ELet to reach the kernel, got " ++ show outBad)
+    -- Even when a dead join's RHS is a Core.Var and its Id appears in Breakpoint metadata,
+    -- trNonRecLet must keep ELet so the kernel rejects the type mismatch.
+    let tickMod = maybe (error "checkDeadJoins: missing module") id (nameModule_maybe (idName (dataConWorkId trueDataCon)))
+        bp ids = Breakpoint noExtField (BreakpointId tickMod 0) ids
+        illTypedDeadVar =
+            Core.Lam
+                x
+                ( Core.Let
+                    (Core.NonRec deadZero unitVal)
+                    (Core.Tick (bp [deadZero]) (Core.Var x))
+                )
+    (sigBadVar, _, outBadVar) <- translate illTypedDeadVar
+    case outBadVar of
+        Right e@(ELam _ _ _ (ELet _ _ _ _)) -> case checkClosed sigBadVar e of
+            Nothing -> pure ()
+            Just _ -> fail "deadIllTypedVarBreakpoint: the kernel accepted an ill-typed dead join Var RHS"
+        _ -> fail ("deadIllTypedVarBreakpoint: expected ELet to reach the kernel, got " ++ show outBadVar)
     putStrLn "PASS dead join points (checked ELet preservation and ill-typed/unsupported/unlifted rejections)"

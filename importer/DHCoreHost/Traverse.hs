@@ -877,7 +877,7 @@ traverseVarsSizeSubEv f c (SubDelay s i j fn1 fn2 ordEv subEv) =
         <*> traverseVarsTy f c fn1
         <*> traverseVarsTy f c fn2
         <*> traverseVarsSizeOrdEv f c ordEv
-        <*> traverseVarsSizeSubEv f c subEv
+        <*> traverseVarsSizeSubEv f (c + 2) subEv
 
 -- | Traverse de Bruijn variables inside a directed sub-multiplicity coercion with the current binder depth.
 traverseVarsSubMultCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SubMultCo -> f SubMultCo

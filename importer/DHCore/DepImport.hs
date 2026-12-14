@@ -34,7 +34,7 @@ module DHCore.DepImport (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWithM_)
+import Control.Monad (foldM, forM, forM_, guard, unless, void, when, zipWithM, zipWithM_)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Check qualified as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
@@ -76,7 +76,7 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Set qualified as Set
 import GHC.Arr (Array, listArray, (!))
-import GHC.Builtin.KnownKeys (multMulTyConKey, unpackCStringAppendIdKey, unpackCStringIdKey)
+import GHC.Builtin.KnownKeys (boxIdKey, multMulTyConKey, unboxIdKey, unpackCStringAppendIdKey, unpackCStringIdKey)
 import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
@@ -84,7 +84,7 @@ import GHC.Builtin.WiredIn.Size qualified as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, unmatchableDataConTy, wordDataCon, wordRepDataConTy, wordTy)
 import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
+import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
@@ -3925,15 +3925,14 @@ maskOfCos tc cos = do
                     ( l == r
                         && eqTypes ls rs
                         && isStrictReflNomCo domainCo
-                        && isReflCo payloadCo
-                        && coercionRole payloadCo `elem` [R.Nominal, R.Representational]
+                        && isStrictReflRepOrNomCo payloadCo
                     )
                     $ failM "retained Sigma parameters require the same codomain and reflexive evidence"
         _ -> pure ()
     let masked = [c | (Just _, c) <- zip maskL cos]
         reflexive
             | isFixedRecordMask tc maskL || isJust (closedPromotedMask tc maskL) = isStrictReflNomCo
-            | otherwise = isReflCo
+            | otherwise = isStrictReflAnyRoleCo
     unless (all reflexive masked) $
         failM ("non-reflexive Type argument in coercion for " ++ pp tc)
     pure maskL
@@ -4088,7 +4087,7 @@ trCallCoKernelTy :: [Bnd] -> R.Coercion -> Expr -> Ty -> [R.Coercion] -> M Co
 trCallCoKernelTy env whole = go
   where
     go acc (TAll _ _ _ body) (c : rest) = do
-        unless (isReflCo c) $
+        unless (isStrictReflNomCo c) $
             failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
         let Pair l _ = coercionKind c
         t' <- trTy env l
@@ -7010,8 +7009,15 @@ trKindCo' env co = do
 trReducibleKindCo :: [Bnd] -> R.Coercion -> R.Coercion -> M KCo
 trReducibleKindCo env whole inner = case inner of
     R.Refl t -> KCoRefl <$> trKind env (typeKind t)
-    R.GRefl _ t R.MRefl -> KCoRefl <$> trKind env (typeKind t)
-    R.GRefl _ _ (R.MCo kco) -> trKindCo env kco
+    R.GRefl role t R.MRefl
+        | role == R.Nominal || role == R.Representational ->
+            KCoRefl <$> trKind env (typeKind t)
+    R.GRefl role t (R.MCo kco)
+        | role == R.Nominal || role == R.Representational -> do
+            let Pair kl _ = coercionKind kco
+            unless (kl `eqType` typeKind t) $
+                failM ("mismatched kind coercion in GRefl: " ++ pp whole)
+            trKindCo env kco
     R.SymCo c -> KCoSym <$> trReducibleKindCo env whole c
     R.TransCo c1 c2 -> trTransKCo env (R.KindCo c1) (R.KindCo c2)
     R.SubCo c -> trReducibleKindCo env whole c
@@ -7023,7 +7029,7 @@ trReducibleKindCo env whole inner = case inner of
             R.Representational -> do
                 _ <- trRCo env inner
                 pure ()
-            R.Phantom -> pure ()
+            R.Phantom -> failM ("phantom coercion in KindCo: " ++ pp whole)
         let Pair l r = coercionKind whole
         kl <- trKind env l
         kr <- trKind env r
@@ -7110,6 +7116,7 @@ trCo' env co = case co of
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , Size.isSizePredTy (let Pair l _ = coercionKind cArg in l) -> do
+            checkFunCoFlags af1 af2 cArg cRes
             _ <- trMultCo env mult
             flag <- trMatchFlagCo env ma
             unless (flag == unmatchableTy) $ failM ("matchable size constraint arrow coercion: " ++ pp co)
@@ -7121,6 +7128,7 @@ trCo' env co = case co of
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , isJust (eqSides (let Pair l _ = coercionKind cArg in l)) -> do
+            checkFunCoFlags af1 af2 cArg cRes
             _ <- trMultCo env mult
             flag <- trMatchFlagCo env ma
             unless (flag == unmatchableTy) $ failM ("matchable constraint arrow coercion: " ++ pp co)
@@ -7147,10 +7155,13 @@ trCo' env co = case co of
                 CoNth (nat k') <$> trCo env cNom
         | R.TyConAppCo R.Representational _ cos <- c
         , k < length cos
-        , coercionRole (cos !! k) == R.Nominal ->
+        , coercionRole (cos !! k) == R.Nominal -> do
+            _ <- trRCo env c
             trCo env (cos !! k)
     R.SelCo (R.SelFun sel) c
-        | Just c' <- selFunNomCo sel c -> trCo env c'
+        | Just c' <- selFunNomCo sel c -> do
+            validateSelFunParent env sel c
+            trCo env c'
     R.SelCo (R.SelFun R.SelArg) c
         | isSizeArrTy (let Pair l _ = coercionKind c in l) ->
             CoSizeArrDom <$> trRCo env c
@@ -7315,7 +7326,7 @@ trCo' env co = case co of
                     | Fam.scopedSumHead tc -> trScopedSumAxiom env tc co rule cos
                     | Just getB <- lambdaFamily tc -> getB >> trReducingAxiom env co cos
                     | otherwise -> trRegisteredAxiom env rule cos
-    R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
+    R.AxiomCo _ cos | all isStrictReflNomCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
         if isStrictReflNomCo c
             then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
@@ -7423,16 +7434,16 @@ trCo' env co = case co of
         mf <- sourceFun env tc
         case mf of
             Just f ->
-                if all isReflCo cos
+                if all isStrictReflNomCo cos
                     then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                     else trCallCo env co f cos
             Nothing
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
-                    if all isReflCo cos
+                    if all isStrictReflNomCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else trCallCoKernelTy env co (EVar (nat i)) upTy cos
                 | Just getB <- lambdaFamily tc ->
-                    if all isReflCo cos
+                    if all isStrictReflNomCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else do
                             b <- getB
@@ -7461,7 +7472,7 @@ trCo' env co = case co of
                     requireSourceFields mask dc
                     let tyGhcArgs = [l | c <- unmasked mask paramCos, let Pair l _ = coercionKind c]
                     (d, declSlots) <- tyConInfoMasked dtc mask
-                    if all isReflCo paramCos
+                    if all isStrictReflNomCo paramCos
                         then do
                             slotArgs <- mapM (slotArgIn env) declSlots
                             ts' <- (slotArgs ++) <$> mapM (trTy env) tyGhcArgs
@@ -7610,7 +7621,7 @@ trPromotedCallCong env tc dc co cos = do
                     let Pair l r = coercionKind c
                         bKind = TySubst.substTy subst (tyVarKind b)
                         needsAbs =
-                            not (isReflCo c)
+                            not (isStrictReflNomCo c)
                                 || not (eqType l r)
                                 || intersectsVarSet absSet (tyCoVarsOfType (tyVarKind b))
                     if not needsAbs
@@ -7675,7 +7686,7 @@ trPromotedCallCong env tc dc co cos = do
 -- | The source-table and built-in cases retain their existing reduction proof.
 trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
 trReducingAxiom env co cos = do
-    unless (all isReflCo cos) (failM "non-reflexive reduction axiom")
+    unless (all isStrictReflNomCo cos) (failM "non-reflexive reduction axiom")
     let Pair l r = coercionKind co
     shared <- tryM (unfoldSharedAxiom env l r)
     case shared of
@@ -8832,10 +8843,69 @@ unSubNomCo c
     | coercionRole c == R.Nominal = Just c
 unSubNomCo (R.SubCo c) = Just c
 unSubNomCo (R.Refl t) = Just (R.Refl t)
-unSubNomCo (R.GRefl _ t R.MRefl) = Just (R.Refl t)
+unSubNomCo (R.GRefl role t R.MRefl)
+    | role == R.Nominal || role == R.Representational = Just (R.Refl t)
 unSubNomCo (R.SymCo c) = R.SymCo <$> unSubNomCo c
 unSubNomCo (R.TransCo c1 c2) = R.TransCo <$> unSubNomCo c1 <*> unSubNomCo c2
 unSubNomCo _ = Nothing
+
+{- | Validate every sub-coercion of the parent of a simplified @SelCo:Fun@
+projection so no malformed sibling sub-coercion is dropped (Slice 11h).
+-}
+validateSelFunParent :: [Bnd] -> R.FunSel -> R.Coercion -> M ()
+validateSelFunParent env sel = go
+  where
+    go c = case c of
+        R.Refl t -> validateFunTy t
+        R.GRefl R.Nominal t R.MRefl -> validateFunTy t
+        R.GRefl R.Representational t R.MRefl
+            | sel == R.SelMatch || sel == R.SelMult -> validateFunTy t
+        R.SubCo c1
+            | sel == R.SelMatch || sel == R.SelMult -> go c1
+        R.SymCo c1 -> go c1
+        R.TransCo c1 c2 -> go c1 >> go c2
+        R.FunCo R.Nominal af1 af2 ma mult cArg cRes -> do
+            checkFunCoFlags af1 af2 cArg cRes
+            _ <- trCo env ma
+            _ <- trMultCo env mult
+            validateComponent R.Nominal cArg
+            validateComponent R.Nominal cRes
+        R.FunCo R.Representational af1 af2 ma mult cArg cRes
+            | sel == R.SelMatch || sel == R.SelMult -> do
+                checkFunCoFlags af1 af2 cArg cRes
+                _ <- trCo env ma
+                _ <- trMultCo env mult
+                validateComponent R.Representational cArg
+                validateComponent R.Representational cRes
+        _ -> failM ("unsupported FunCo parent in SelFun coercion: " ++ pp c)
+    validateFunTy t = case coreView t of
+        Just t' -> validateFunTy t'
+        Nothing -> case t of
+            R.FunTy _ ma mult a r -> do
+                _ <- trMatchFlag env ma
+                _ <- trMultTy env mult
+                validateTyOrKind a
+                validateTyOrKind r
+            _ -> failM ("non-function type in SelFun coercion: " ++ pp t)
+    validateTyOrKind t
+        | Just (l, r) <- eqSides t = do
+            _ <- trKind env (typeKind l)
+            _ <- trKind env (typeKind r)
+            _ <- trTy env l
+            void (trTy env r)
+        | isTypeRetGhcKind t = void (trKind env t)
+        | otherwise = void (trTy env t)
+    validateComponent role sub =
+        let Pair l _ = coercionKind sub
+         in case eqSides l of
+                Just _
+                    | role == R.Nominal -> void (splitNomEqPredCo env sub)
+                    | otherwise -> failM ("non-nominal equality constraint in FunCo parent: " ++ pp sub)
+                Nothing
+                    | Size.isSizePredTy l -> void (trSizePredNomCo env sub)
+                    | role == R.Nominal && isTypeRetGhcKind l -> void (trKindCo env sub)
+                    | role == R.Nominal -> void (trCo env sub)
+                    | otherwise -> void (trRCo env sub)
 
 {- | Simplify a nominal @SelCo:Fun@ over a reflexive, symmetric, transitive, or 'R.FunCo' coercion.
 Matchability selection ('R.SelMatch') is nominal even over representational function coercions.
@@ -9193,6 +9263,25 @@ isStrictReflNomCo (R.Refl _) = True
 isStrictReflNomCo (R.GRefl R.Nominal _ R.MRefl) = True
 isStrictReflNomCo _ = False
 
+-- | Syntactically reflexive nominal or representational coercion with no nested kind coercion.
+isStrictReflRepOrNomCo :: R.Coercion -> Bool
+isStrictReflRepOrNomCo (R.Refl _) = True
+isStrictReflRepOrNomCo (R.GRefl R.Nominal _ R.MRefl) = True
+isStrictReflRepOrNomCo (R.GRefl R.Representational _ R.MRefl) = True
+isStrictReflRepOrNomCo _ = False
+
+-- | Syntactically reflexive coercion at any role with no nested kind coercion.
+isStrictReflAnyRoleCo :: R.Coercion -> Bool
+isStrictReflAnyRoleCo (R.Refl _) = True
+isStrictReflAnyRoleCo (R.GRefl _ _ R.MRefl) = True
+isStrictReflAnyRoleCo _ = False
+
+-- | Syntactically reflexive coercion compatible with the given expected GHC role.
+isStrictReflAtRole :: R.Role -> R.Coercion -> Bool
+isStrictReflAtRole R.Nominal = isStrictReflNomCo
+isStrictReflAtRole R.Representational = isStrictReflRepOrNomCo
+isStrictReflAtRole R.Phantom = isStrictReflAnyRoleCo
+
 -- | Check that a multiplicity type is well-kinded, well-scoped, and cast-free.
 isValidMultTy :: [Bnd] -> R.Type -> Bool
 isValidMultTy env w = case coreFullView w of
@@ -9257,7 +9346,9 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
   where
     go curEnv p c = case c of
         R.Refl t -> SMCoRefl <$> trTy curEnv t
-        R.GRefl _ t R.MRefl -> SMCoRefl <$> trTy curEnv t
+        R.GRefl role t R.MRefl
+            | role == R.Nominal || role == R.Representational ->
+                SMCoRefl <$> trTy curEnv t
         R.SubCo inner -> go curEnv p inner
         R.SymCo inner -> go curEnv (not p) inner
         R.TransCo c1 c2 ->
@@ -9273,8 +9364,9 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
             , laf == raf
             , laf == R.FTF_T_T || laf == R.FTF_Logical ->
                 SMCoOne (trTermMode (Var.funTyTermMode laf)) <$> trMatchFlag curEnv lm <*> trMultTy curEnv rmult <*> trLiftedTy curEnv la <*> trTy curEnv lb
-        R.FunCo _ af1 af2 ma mult cArg cRes
-            | isKernelArrCo af1 af2 cArg -> do
+        R.FunCo role af1 af2 ma mult cArg cRes
+            | role == R.Nominal || role == R.Representational
+            , isKernelArrCo af1 af2 cArg -> do
                 checkFunCoFlags af1 af2 cArg cRes
                 let tm = trTermMode (Var.funTyTermMode af1)
                 flag <- trMatchFlagCo curEnv ma
@@ -9297,6 +9389,7 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                             _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
         R.ForAllCo tv fl1 fl2 ma R.MRefl bodyCo
             | not (isCoVar tv)
+            , coercionRole bodyCo /= R.Phantom
             , Var.forAllTermMode fl1 == Var.forAllTermMode fl2 -> do
                 cm <- trCo curEnv ma
                 case cm of
@@ -9305,7 +9398,8 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                         SMCoAll (trTermMode (Var.forAllTermMode fl1)) flag k <$> go (BVar tv : curEnv) p bodyCo
                     _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
         R.DepFunCo vl vr b R.MRefl bodyCo
-            | Var.eqDepFunVis vl vr && Var.depFunTermMode vl == Var.depFunTermMode vr -> do
+            | coercionRole bodyCo /= R.Phantom
+            , Var.eqDepFunVis vl vr && Var.depFunTermMode vl == Var.depFunTermMode vr -> do
                 checkRetBinder b bodyCo
                 mp <- trMultTy curEnv (Var.idMult b)
                 a <- trLiftedTy curEnv (idType b)
@@ -9498,7 +9592,8 @@ trRCo env co = inTypeContext (trRCo' env co)
 
 trRCo' :: [Bnd] -> R.Coercion -> M RCo
 trRCo' env (R.Refl t) = RCoRefl <$> trTy env t
-trRCo' env (R.GRefl _ t R.MRefl) = RCoRefl <$> trTy env t
+trRCo' env (R.GRefl role t R.MRefl)
+    | role == R.Nominal || role == R.Representational = RCoRefl <$> trTy env t
 trRCo' env (R.GRefl R.Representational t (R.MCo kco))
     | coercionRole kco == R.Nominal = RCoSub <$> trCo env (R.GRefl R.Nominal t (R.MCo kco))
 trRCo' env co
@@ -9527,6 +9622,7 @@ trRCo' env co = case co of
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , Size.isSizePredTy (let Pair l _ = coercionKind cArg in l) -> do
+            checkFunCoFlags af1 af2 cArg cRes
             _ <- trMultCo env mult
             flag <- trMatchFlagCo env ma
             unless (flag == unmatchableTy) $ failM ("matchable size constraint arrow coercion: " ++ pp co)
@@ -9706,7 +9802,7 @@ trNewAx env whole isSym tc args = do
     slotTys <- mapM (slotArgIn env) declSlots
     let rhsGhcArgs = map ((\(Pair _ r) -> r) . coercionKind) args
     rco <-
-        if all isReflCo valArgs
+        if and (zipWith isStrictReflAtRole roles valArgs)
             then do
                 ls <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) valArgs
                 let instTys = slotTys ++ ls
@@ -9782,7 +9878,7 @@ trCallCo env whole f cos = do
     go fTy acc (c : rest)
         | Just fTy' <- coreView fTy = go fTy' acc (c : rest)
         | R.ForAllTy _ (Bndr tv _) body <- fTy = do
-            unless (isReflCo c) $
+            unless (isStrictReflNomCo c) $
                 failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
             let Pair l _ = coercionKind c
             t' <- trTy env l
@@ -9794,7 +9890,7 @@ trCallCo env whole f cos = do
 
 -- | A reflexive coercion at kind @Type@: no kernel coercion argument form.
 isReflTypeArg :: R.Coercion -> Bool
-isReflTypeArg c = isReflCo c && isLiftedTypeKind (typeKind (let Pair l _ = coercionKind c in l))
+isReflTypeArg c = isStrictReflNomCo c && isLiftedTypeKind (typeKind (let Pair l _ = coercionKind c in l))
 
 {- | Whether a lambda binder is retained: GHC gives the lambda a
 'R.DepFunTy' type exactly when the binder occurs in the type of the body
@@ -9927,7 +10023,9 @@ trExprAt env expected rhs = do
 trSizePredNomCo :: [Bnd] -> R.Coercion -> M Co
 trSizePredNomCo env co = case co of
     R.Refl t -> CoRefl <$> trTy env t
-    R.GRefl _ t R.MRefl -> CoRefl <$> trTy env t
+    R.GRefl role t R.MRefl
+        | role == R.Nominal || role == R.Representational ->
+            CoRefl <$> trTy env t
     R.SubCo c -> trCo env c
     R.SymCo c -> CoSym <$> trSizePredNomCo env c
     R.TransCo c1 c2 -> CoTrans <$> trSizePredNomCo env c1 <*> trSizePredNomCo env c2
@@ -9954,10 +10052,22 @@ unfoldSizeEvidenceHelper v args = do
             body' = Core.mkLams remBndrs body
         Just (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope (zip usedBndrs args)) body')
 
+-- | Validate a zero-bit size-evidence let binding before inlining it into its body.
+checkSizeEvidenceLet :: [Bnd] -> Id -> Core.CoreExpr -> Core.CoreExpr -> M ()
+checkSizeEvidenceLet env b rhs body = do
+    unless (exprType rhs `eqType` idType b) $
+        failM ("size evidence let binder differs from its RHS type: " ++ pp b)
+    unless (b `elemVarSet` exprFreeVars body) $
+        if Size.isSizeOrdPredTy (idType b)
+            then void (trSizeOrdEv env rhs)
+            else void (trSizeSubEv env rhs)
+
 -- | Translate a zero-bit size ordering evidence expression (@i <# j@ or @i <=# j@).
 trSizeOrdEv :: [Bnd] -> Core.CoreExpr -> M SizeOrdEv
 trSizeOrdEv env expr = case expr of
-    Core.Tick _ e -> trSizeOrdEv env e
+    Core.Tick tickish e -> do
+        checkTickish env tickish e
+        trSizeOrdEv env e
     Core.Cast e co -> do
         ev' <- trSizeOrdEv env e
         co' <- trSizePredNomCo env co
@@ -9965,10 +10075,11 @@ trSizeOrdEv env expr = case expr of
     Core.Let (Core.NonRec b rhs) body
         | Var.isNonCoVarId b
         , not (isJoinId b)
-        , Size.isSizeEvidencePredTy (idType b) ->
+        , Size.isSizeEvidencePredTy (idType b) -> do
+            checkSizeEvidenceLet env b rhs body
             let scope = mkInScopeSet (exprsFreeVars [rhs, body])
                 body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
-             in trSizeOrdEv env body'
+            trSizeOrdEv env body'
     _ -> case Core.collectArgs expr of
         (Core.Var v, [])
             | Just i <- indexOf v env -> pure (SOrdVar (nat i))
@@ -10016,26 +10127,60 @@ trSizeOrdEv env expr = case expr of
         _ -> failM ("unsupported size ordering evidence: " ++ pp expr)
 
 -- | Peel the pointwise body @\\@m (ev :: m <# j) -> subEv@ of @sizeSubDelay#@, pushing casts inward.
-peelSizeSubDelayLam :: Core.CoreExpr -> M (Var, Id, Core.CoreExpr)
-peelSizeSubDelayLam expr = case expr of
-    Core.Tick _ e -> peelSizeSubDelayLam e
+peelSizeSubDelayLam :: [Bnd] -> Core.CoreExpr -> M (Var, Id, Core.CoreExpr)
+peelSizeSubDelayLam env expr = case expr of
+    Core.Tick tickish e -> do
+        checkTickish env tickish e
+        peelSizeSubDelayLam env e
     Core.Let (Core.NonRec b rhs) body
         | Var.isNonCoVarId b
         , not (isJoinId b)
-        , Size.isSizeEvidencePredTy (idType b) ->
+        , Size.isSizeEvidencePredTy (idType b) -> do
+            checkSizeEvidenceLet env b rhs body
             let scope = mkInScopeSet (exprsFreeVars [rhs, body])
                 body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
-             in peelSizeSubDelayLam body'
+            peelSizeSubDelayLam env body'
     Core.Cast inner co -> do
-        (mVar, ltVar, body) <- peelSizeSubDelayLam inner
+        when (coercionRole co == R.Phantom) $
+            failM ("phantom cast on sizeSubDelay# body: " ++ pp co)
+        let Pair from _ = coercionKind co
+        unless (exprType inner `eqTypeIgnoringMultiplicity` from) $
+            failM ("cast operand differs from coercion source in sizeSubDelay# body: " ++ pp expr)
+        (mVar, ltVar, body) <- peelSizeSubDelayLam env inner
         let stripSub (R.SubCo c) = stripSub c
             stripSub c = c
         case stripSub co of
             R.Refl _ -> pure (mVar, ltVar, body)
-            R.GRefl _ _ R.MRefl -> pure (mVar, ltVar, body)
-            R.ForAllCo coTv _ _ _ _ (R.FunCo _ _ _ _ _ _ resCo) ->
-                let resCo' = TySubst.substCo (TySubst.extendTvSubst TySubst.emptySubst coTv (R.TyVarTy mVar)) resCo
-                 in pure (mVar, ltVar, Core.Cast body resCo')
+            R.GRefl role _ R.MRefl
+                | role == R.Nominal || role == R.Representational ->
+                    pure (mVar, ltVar, body)
+            R.ForAllCo coTv fl1 fl2 ma kindCo (R.FunCo role af1 af2 fma mult argCo resCo)
+                | role == R.Nominal || role == R.Representational -> do
+                    unless (Var.forAllTermMode fl1 == Var.forAllTermMode fl2) $
+                        failM ("incompatible termination modes in sizeSubDelay# cast: " ++ pp co)
+                    _ <- trMatchFlagCo env ma
+                    case kindCo of
+                        R.MRefl -> pure ()
+                        R.MCo kc -> do
+                            unless (isStrictReflNomCo kc) $
+                                failM ("non-reflexive kind coercion in sizeSubDelay# cast: " ++ pp co)
+                            let Pair kl _ = coercionKind kc
+                            unless (kl `eqType` tyVarKind coTv) $
+                                failM ("mismatched kind coercion in sizeSubDelay# cast: " ++ pp co)
+                    let coEnv = BVar coTv : env
+                    checkFunCoFlags af1 af2 argCo resCo
+                    _ <- trMatchFlagCo coEnv fma
+                    _ <- trMultCo coEnv mult
+                    argNom <- trSizePredNomCo coEnv argCo
+                    _ <- trSizePredNomCo coEnv resCo
+                    case argNom of
+                        CoRefl _ ->
+                            let resCo' =
+                                    if coTv == mVar
+                                        then resCo
+                                        else TySubst.substCo (TySubst.extendTvSubst TySubst.emptySubst coTv (R.TyVarTy mVar)) resCo
+                             in pure (mVar, ltVar, Core.Cast body resCo')
+                        _ -> failM ("non-reflexive size-ordering cast on sizeSubDelay# body: " ++ pp co)
             _ -> failM ("unsupported cast on sizeSubDelay# body: " ++ pp co)
     Core.Lam mVar (Core.Lam ltVar body)
         | isTyVar mVar && Var.isNonCoVarId ltVar && Size.isSizeOrdPredTy (idType ltVar) ->
@@ -10044,7 +10189,7 @@ peelSizeSubDelayLam expr = case expr of
         (Core.Var v, args) -> do
             mUnf <- unfoldSizeEvidenceHelper v args
             case mUnf of
-                Just e' -> withSeen (idName v) (peelSizeSubDelayLam e')
+                Just e' -> withSeen (idName v) (peelSizeSubDelayLam env e')
                 Nothing -> failM ("unsupported sizeSubDelay# pointwise body: " ++ pp expr)
         _ -> failM ("unsupported sizeSubDelay# pointwise body: " ++ pp expr)
 
@@ -10053,15 +10198,18 @@ Fails closed on Phase-2 @sizeSubCov#@ and @sizeSubContra#@ (Merge #25b).
 -}
 trSizeSubEv :: [Bnd] -> Core.CoreExpr -> M SizeSubEv
 trSizeSubEv env expr = case expr of
-    Core.Tick _ e -> trSizeSubEv env e
+    Core.Tick tickish e -> do
+        checkTickish env tickish e
+        trSizeSubEv env e
     Core.Cast e co -> SubCast <$> trSizeSubEv env e <*> trSizePredNomCo env co
     Core.Let (Core.NonRec b rhs) body
         | Var.isNonCoVarId b
         , not (isJoinId b)
-        , Size.isSizeEvidencePredTy (idType b) ->
+        , Size.isSizeEvidencePredTy (idType b) -> do
+            checkSizeEvidenceLet env b rhs body
             let scope = mkInScopeSet (exprsFreeVars [rhs, body])
                 body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
-             in trSizeSubEv env body'
+            trSizeSubEv env body'
     _ -> case Core.collectArgs expr of
         (Core.Var v, _)
             | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
@@ -10089,7 +10237,7 @@ trSizeSubEv env expr = case expr of
                 fn1' <- trTy env fn1
                 fn2' <- trTy env fn2
                 ordEv' <- trSizeOrdEv env ordEv
-                (mVar, ltVar, body) <- peelSizeSubDelayLam pwFn
+                (mVar, ltVar, body) <- peelSizeSubDelayLam env pwFn
                 pwEv <- trSizeSubEv (BVar ltVar : BVar mVar : env) body
                 pure (SubDelay s i' j' fn1' fn2' ordEv' pwEv)
         (Core.Var v, args)
@@ -10146,10 +10294,11 @@ trExpr env expr = case expr of
     Core.Let (Core.NonRec b rhs) body
         | Var.isNonCoVarId b
         , not (isJoinId b)
-        , Size.isSizeEvidencePredTy (idType b) ->
+        , Size.isSizeEvidencePredTy (idType b) -> do
+            checkSizeEvidenceLet env b rhs body
             let scope = mkInScopeSet (exprsFreeVars [rhs, body])
                 body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
-             in trExpr env body'
+            trExpr env body'
     -- GHC names a visible package before opening it. Inline the alias when
     -- its only occurrence is the scrutinee. Check the binder types too.
     Core.Let (Core.NonRec b pkg@(Core.Pack declared _ _)) (Core.Unpack w p (Core.Var scrut) body)
@@ -10551,25 +10700,23 @@ checkBreakpointId :: [Bnd] -> Id -> M ()
 checkBreakpointId env v = do
     unless (Var.isNonCoVarId v) $
         failM ("breakpoint free variable is not a term Id: " ++ pp v)
+    when (v `hasKey` boxIdKey || v `hasKey` unboxIdKey) $
+        failM ("undesugared box/unbox Id in breakpoint tick: " ++ pp v)
     when (isDeadOcc (idOccInfo v)) $
         failM ("dead Id in breakpoint tick: " ++ pp v)
     when (maybe False (isTypeDataTyCon . dataConTyCon) (isDataConId_maybe v)) $
         failM ("type data constructor in breakpoint tick: " ++ pp v)
     case bndOf v env of
-        Just (_, bnd) -> case bnd of
-            BPackage _ ->
-                when (isJoinId v) $
-                    failM ("join Id in breakpoint tick: " ++ pp v)
-            _ -> case bndVar v bnd of
-                Just w -> do
-                    when (isGlobalId v && isLocalId w && not (isWiredIn v)) $
-                        failM ("global breakpoint Id shadowed by local binder: " ++ pp v)
-                    when (isJoinId v || isJoinId w)
-                        $ unless (isJoinId v && isJoinId w && idJoinArity v == idJoinArity w && idJoinArity v == 0)
-                        $ failM ("invalid join Id in breakpoint tick: " ++ pp v)
-                    unless (idType v `eqType` idType w) $
-                        failM ("breakpoint Id type differs from binder: " ++ pp v)
-                Nothing -> failM ("out-of-scope breakpoint Id: " ++ pp v)
+        Just (_, bnd) -> case bndVar v bnd of
+            Just w -> do
+                when (isGlobalId v && isLocalId w && not (isWiredIn v)) $
+                    failM ("global breakpoint Id shadowed by local binder: " ++ pp v)
+                when (isJoinId v || isJoinId w)
+                    $ unless (isJoinId v && isJoinId w && idJoinArity v == idJoinArity w && idJoinArity v == 0)
+                    $ failM ("invalid join Id in breakpoint tick: " ++ pp v)
+                unless (idType v `eqType` idType w) $
+                    failM ("breakpoint Id type differs from binder: " ++ pp v)
+            Nothing -> failM ("out-of-scope breakpoint Id: " ++ pp v)
         Nothing -> do
             when (isJoinId v) $
                 failM ("invalid join Id in breakpoint tick: " ++ pp v)
@@ -10578,6 +10725,7 @@ checkBreakpointId env v = do
   where
     bndVar _ (BVar w) = Just w
     bndVar _ (BPrimVar w) = Just w
+    bndVar _ (BPackage w) = Just w
     bndVar _ (BCaseDef w _) = Just w
     bndVar _ (BUnitJoin w) = Just w
     bndVar _ (BDef w _ _) = Just w
@@ -11142,7 +11290,13 @@ trNonRecLet env b rhs source rest = do
     value <- trBinderRhs env b rhs
     body <- rest (binder : env)
     pure $ case rhs of
-        Core.Var _ | b `elemVarSet` exprFreeVars source, freshFlagEs Zero [body] -> substE Zero (termRepl value) body
+        Core.Var _
+            | not (isJoinId b)
+            , isManyTy (Var.idMult b)
+            , idType b `eqType` exprType rhs
+            , b `elemVarSet` exprFreeVars source
+            , freshFlagEs Zero [body] ->
+                substE Zero (termRepl value) body
         _ -> ELet mp ty value body
 
 {- Note [Direct ASCII string literals]

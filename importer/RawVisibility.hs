@@ -12,22 +12,24 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchableDataConTy, multiplicityTy, oneDataConTy, trueDataCon, unitTy, unmatchableDataConTy)
-import qualified GHC.Core as Core
+import GHC.Builtin.WiredIn.Size qualified as Size
+import GHC.Builtin.WiredIn.Types (boolTy, liftedRepTy, liftedTypeKind, manyDataConTy, matchableDataConTy, multiplicityTy, oneDataConTy, trueDataCon, tupleTyCon, unitTy, unmatchableDataConTy)
+import GHC.Core qualified as Core
 import GHC.Core.Coercion (mkReflCo, mkUnivCo)
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
 import GHC.Core.Predicate (mkNomEqPred)
-import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.Type (mkAppTy)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Session (DynFlags)
+import GHC.Types.Basic (Boxity (Boxed))
 import GHC.Types.Id (mkSysLocal)
 import GHC.Types.Name (mkSysTvName, mkSystemVarName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import qualified GHC.Types.Var as Var
+import GHC.Types.Var qualified as Var
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
 import System.Environment (getArgs)
 
@@ -358,4 +360,119 @@ checkReflexiveShortcuts flags = do
              in foldr Core.Lam (Core.Cast (Core.Var z) (R.SubCo (R.AppCo (R.Refl tp) termCo))) [p, fn, x, z]
     reject "termAppCoBogusArg" termAppCoBogus
     reject "gReflBogusKind" (Core.Lam x (Core.Cast (Core.Var x) (R.SubCo (R.GRefl R.Nominal boolTy (R.MCo (bogusNom liftedTypeKind))))))
-    putStrLn "PASS reflexive shortcut validation for ForAllCo, FunCo, AppCo, and GRefl"
+    -- SelCo (SelFun ...) and SelCo (SelTyCon ... Nominal) over FunCo/TyConAppCo must validate sibling sub-coercions.
+    let selResBogusSibling =
+            let co =
+                    R.SelCo
+                        (R.SelFun R.SelRes)
+                        (R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T (R.Refl unmatchableDataConTy) (R.Refl manyDataConTy) (bogusNom boolTy) (R.Refl boolTy))
+             in Core.Lam x (Core.Cast (Core.Var x) (R.SubCo co))
+        selMatchBogusSibling =
+            let co =
+                    R.SelCo
+                        (R.SelFun R.SelMatch)
+                        (R.FunCo R.Representational R.FTF_T_T R.FTF_T_T (R.Refl unmatchableDataConTy) (R.Refl manyDataConTy) (bogusRep boolTy) (mkReflCo R.Representational boolTy))
+                coEq = R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T co (R.Refl manyDataConTy) (R.Refl boolTy) (R.Refl boolTy)
+             in castArr (R.SubCo coEq)
+        selTyConBogusSibling =
+            let pairTc = tupleTyCon Boxed 2
+                co =
+                    R.SelCo
+                        (R.SelTyCon 1 R.Nominal)
+                        (R.TyConAppCo R.Representational pairTc [bogusRep boolTy, R.Refl boolTy])
+             in Core.Lam x (Core.Cast (Core.Var x) (R.SubCo co))
+    reject "selFunResBogusSibling" selResBogusSibling
+    reject "selFunMatchBogusSibling" selMatchBogusSibling
+    reject "selTyConNomBogusSibling" selTyConBogusSibling
+    -- Phantom GRefl and Phantom FunCo must be rejected in trRCo, trSubMultCo, and KindCo.
+    reject "gReflPhantomRep" (Core.Lam x (Core.Cast (Core.Var x) (R.GRefl R.Phantom boolTy R.MRefl)))
+    reject
+        "subMultFunCoPhantom"
+        ( castArr
+            ( R.FunCo
+                R.Phantom
+                R.FTF_T_T
+                R.FTF_T_T
+                (R.Refl unmatchableDataConTy)
+                (mkUnivCo R.SubMultProv [] R.Nominal oneDataConTy manyDataConTy)
+                (R.GRefl R.Phantom boolTy R.MRefl)
+                (R.GRefl R.Phantom boolTy R.MRefl)
+            )
+        )
+    let bogusPhantom = R.UnivCo{R.uco_prov = R.PluginProv "bogus phantom", R.uco_role = R.Phantom, R.uco_lty = boolTy, R.uco_rty = unitTy, R.uco_deps = R.NoUnivCoDeps}
+    reject
+        "kindCoOverBogusPhantom"
+        (castPoly (R.SubCo (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) (R.MCo (R.KindCo bogusPhantom)) (R.Refl (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    -- Constraint-arrow FunCo with mismatched result flag (FTF_C_C on Type result) must fail closed.
+    let eqPred = mkNomEqPred boolTy boolTy
+        eqArrBadFlag =
+            let z = local ueq "zEqBad" (R.FunTy R.FTF_C_T unmatchableDataConTy manyDataConTy eqPred boolTy)
+             in Core.Lam
+                    z
+                    ( Core.Cast
+                        (Core.Var z)
+                        ( R.SubCo
+                            ( R.FunCo
+                                R.Nominal
+                                R.FTF_C_C
+                                R.FTF_C_C
+                                (R.Refl unmatchableDataConTy)
+                                (R.Refl manyDataConTy)
+                                (R.Refl eqPred)
+                                (R.Refl boolTy)
+                            )
+                        )
+                    )
+    reject "funCoEqBadArrowFlag" eqArrBadFlag
+    -- Casts on sizeSubDelay# pointwise lambdas must validate all ForAllCo/FunCo sub-coercions.
+    [ufnS, uiS, umS, ultS, udelS] <- take 5 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'd'
+    let fnS = tv ufnS "fS" (R.mkVisFunTyManyU Size.sizeTy liftedTypeKind)
+        iS = tv uiS "iS" Size.sizeTy
+        mS = tv umS "mS" Size.sizeTy
+        tfnS = R.TyVarTy fnS
+        tiS = R.TyVarTy iS
+        tmS = R.TyVarTy mS
+        ltPred = Size.mkSizeLtPred Size.sizeTy tmS tiS
+        subPred = Size.mkSizeSubPred liftedRepTy (mkAppTy tfnS tmS) (mkAppTy tfnS tmS)
+        ltEv = local ultS "ltEv" ltPred
+        delTy = Size.mkDelayedTy Size.sizeTy tiS tfnS
+        delX = local udelS "dx" delTy
+        ordRefl = Core.mkApps (Core.Var Size.sizeReflLeId) [Core.Type Size.sizeTy, Core.Type tiS]
+        subReflM = Core.mkApps (Core.Var Size.sizeSubReflId) [Core.Type liftedRepTy, Core.Type (mkAppTy tfnS tmS)]
+        pwLam = Core.Lam mS (Core.Lam ltEv subReflM)
+        mkCastDelay pwCo =
+            foldr
+                Core.Lam
+                ( Core.mkApps
+                    (Core.Var Size.coerceSizePrimId)
+                    [ Core.Type liftedRepTy
+                    , Core.Type delTy
+                    , Core.Type delTy
+                    , Core.mkApps
+                        (Core.Var Size.sizeSubDelayId)
+                        [ Core.Type Size.sizeTy
+                        , Core.Type tiS
+                        , Core.Type tiS
+                        , Core.Type tfnS
+                        , Core.Type tfnS
+                        , ordRefl
+                        , Core.Cast pwLam pwCo
+                        ]
+                    , Core.Var delX
+                    ]
+                )
+                [fnS, iS, delX]
+        pwForAllCo maCo kMCo fmaCo multCo argCo resCo =
+            R.ForAllCo mS specVis specVis maCo kMCo (R.FunCo R.Representational R.FTF_C_C R.FTF_C_C fmaCo multCo argCo resCo)
+        reflMa = R.Refl unmatchableDataConTy
+        reflMult = R.Refl manyDataConTy
+        reflLt = mkReflCo R.Representational ltPred
+        reflSub = mkReflCo R.Representational subPred
+    accept "sizeSubDelayValidCast" (mkCastDelay (pwForAllCo reflMa R.MRefl reflMa reflMult reflLt reflSub))
+    reject "sizeSubDelayBogusMa" (mkCastDelay (pwForAllCo (bogusNom unmatchableDataConTy) R.MRefl reflMa reflMult reflLt reflSub))
+    reject "sizeSubDelayBogusKind" (mkCastDelay (pwForAllCo reflMa (R.MCo (bogusNom Size.sizeTy)) reflMa reflMult reflLt reflSub))
+    reject "sizeSubDelayBogusFunMa" (mkCastDelay (pwForAllCo reflMa R.MRefl (bogusNom unmatchableDataConTy) reflMult reflLt reflSub))
+    reject "sizeSubDelayBogusArg" (mkCastDelay (pwForAllCo reflMa R.MRefl reflMa reflMult (bogusRep ltPred) reflSub))
+    reject "sizeSubDelayBogusRes" (mkCastDelay (pwForAllCo reflMa R.MRefl reflMa reflMult reflLt (bogusRep subPred)))
+    reject "sizeSubDelayPhantomGRefl" (mkCastDelay (R.GRefl R.Phantom (exprType pwLam) R.MRefl))
+    putStrLn "PASS reflexive shortcut validation for ForAllCo, FunCo, AppCo, SelCo, KindCo, sizeSubDelay#, and GRefl"
