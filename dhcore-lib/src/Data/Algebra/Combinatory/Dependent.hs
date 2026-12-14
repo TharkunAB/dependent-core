@@ -94,6 +94,12 @@ We expect these to move upstream:
     finite-limit-preserving functors @Asm(gamma) : Asm(A) -> Asm(B)@,
     natural transformations from @AMLe@, adjunction units and counits,
     and concrete compiler instances for @{S, K}@ lowering and Iota.
+  * @Data.Realizability.Assembly.LCCC.Dependent@: locally cartesian closed
+    structure of @Asm(A)@ over any 'IsCombinatoryAlgebra': slice categories
+    @Asm(A) / I@, pullbacks and reindexing @f*@, left adjoint @Sigma_f -| f*@,
+    unrestricted right adjoint @f* -| Pi_f@ (unit, counit, naturality,
+    triangle identities), Beck-Chevalley isomorphisms for @Sigma@ and @Pi@,
+    and the packaged LCCC record ('AsmLCCC') aligned with 'SliceLCCC'.
   * @Data.Realizability.Assembly.Modest.Dependent@ (14d): modest sets,
     partial equivalence relations, the object-level equivalence
     @Mod(A) ≃ PER(A)@, PER morphisms, and impredicative System F PER
@@ -102,6 +108,14 @@ We expect these to move upstream:
     assembly over the combinator term model and the @{S, K}@ algebra,
     tracked successor, modesty of Scott numerals, and non-modesty of the
     degenerate @CI@ successor.
+  * @Data.Realizability.Assembly.RegSub.Dependent@: subobject Heyting
+    hyperdoctrine @Sub_(Asm(A))(X)@ (sub-assemblies tracked by
+    @P(A)@-valued predicates modulo realizability bi-entailment), regular
+    monomorphism (equalizer) sub-doctrine, Heyting prealgebra structure,
+    reindexing @f*@, regular image factorization and @Exists_f -| f*@,
+    @f* -| Forall_f@ directly via LCCC @Pi_f@ ('asmPiSubIso'), Frobenius
+    reciprocity, Beck-Chevalley, and the equivalence
+    @Sub_(Asm(A))(nabla(I)) =~= P_A(I)@ over codiscrete assemblies.
   * @Data.Realizability.Topos.Limits.Dependent@,
     @Data.Realizability.Topos.Dependent@,
     @Data.Realizability.Topos.Embed.Dependent@ (14f),
