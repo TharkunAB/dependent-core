@@ -426,6 +426,7 @@ toUpstreamEnv lu =
         { ueSig = luSig lu
         , ueDeclKeys = luDeclKeys lu
         , ueExplicitDeclKeys = Set.fromList (IntMap.elems (luDeclKeys lu))
+        , ueRegisteredDecls = luRegisteredDecls lu
         , ueInstalledTermSlots = Map.empty
         , ueInstalledEquationIds = Map.empty
         , ueBindings =

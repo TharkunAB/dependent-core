@@ -11,23 +11,33 @@ translator from the standalone @dhcore-check@ kernel verifier.
 -}
 module Main (main) where
 
+import Control.Monad (forM_)
 import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
     importBindsForCheckNamed,
-    targetIntWidth,
     importBindsForCheckWithUpstreamNamed,
+    targetIntWidth,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth)
+import DHCoreHost.Link (
+    checkUpstreamTarget,
+    discoverOhsUpstreamRoots,
+    linkUpstreamOhsWithRefs,
+    loadRegistryRefs,
+    packOhsModuleAtWidthWithRegistered,
+    registryRefFileName,
+ )
 import DHCoreHost.OHS (
     GlobalKey,
     OhsBinding (..),
+    OhsDeclEntry (DeclRegistered),
     OhsModule (..),
     OhsStatus (..),
     writeOhsFile,
     zeroFingerprint,
  )
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -36,11 +46,14 @@ data ExportOpts = ExportOpts
     , eoPkgDbs :: ![FilePath]
     , eoPkgs :: ![String]
     , eoDepPaths :: ![FilePath]
+    , eoRegistryRefs :: ![FilePath]
+    , eoRegistryRefDirs :: ![FilePath]
+    , eoEmitRegistryRefs :: !(Maybe FilePath)
     , eoOmit :: !Bool
     }
 
 parseFlags :: [String] -> (ExportOpts, [String])
-parseFlags = go (ExportOpts [] [] [] [] False)
+parseFlags = go (ExportOpts [] [] [] [] [] [] Nothing False)
   where
     go o ("-I" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
     go o ("-i" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
@@ -51,6 +64,9 @@ parseFlags = go (ExportOpts [] [] [] [] False)
     go o ("-package" : pkg : rest) = go o{eoPkgs = pkg : eoPkgs o} rest
     go o ("--package" : pkg : rest) = go o{eoPkgs = pkg : eoPkgs o} rest
     go o ("--dep" : path : rest) = go o{eoDepPaths = path : eoDepPaths o} rest
+    go o ("--registry-ref" : path : rest) = go o{eoRegistryRefs = path : eoRegistryRefs o} rest
+    go o ("--registry-ref-dir" : dir : rest) = go o{eoRegistryRefDirs = dir : eoRegistryRefDirs o} rest
+    go o ("--emit-registry-refs" : dir : rest) = go o{eoEmitRegistryRefs = Just dir} rest
     go o ("--omit" : rest) = go o{eoOmit = True} rest
     go o pos =
         ( o
@@ -58,6 +74,8 @@ parseFlags = go (ExportOpts [] [] [] [] False)
             , eoPkgDbs = reverse (eoPkgDbs o)
             , eoPkgs = reverse (eoPkgs o)
             , eoDepPaths = reverse (eoDepPaths o)
+            , eoRegistryRefs = reverse (eoRegistryRefs o)
+            , eoRegistryRefDirs = reverse (eoRegistryRefDirs o)
             }
         , pos
         )
@@ -110,10 +128,13 @@ main = do
     depMods <-
         discoverOhsUpstreamRoots (eoIncDirs opts) (eoDepPaths opts)
             >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
+    regRefs <-
+        loadRegistryRefs (eoRegistryRefs opts) (eoRegistryRefDirs opts) depMods
+            >>= either (\err -> putStrLn ("failed to load canonical registry references: " ++ err) >> exitFailure) pure
     linkedUp <-
         if null depMods
             then pure Nothing
-            else case linkUpstreamOhs depMods of
+            else case linkUpstreamOhsWithRefs regRefs depMods of
                 Left err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure
                 Right lu -> pure (Just lu)
     let ghcOpts = GhcCompileOpts (eoPkgDbs opts) (eoPkgs opts)
@@ -132,10 +153,17 @@ main = do
         Left err -> putStrLn ("exporter failed during replay: " ++ err) >> exitFailure
         Right bs -> pure (map bindingToOhs bs)
     ohs <-
-        case packOhsModuleAtWidth (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) False linkedUp (cirSig res) (cirDeclKeys res) ohsBinds of
+        case packOhsModuleAtWidthWithRegistered (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) False linkedUp (cirSig res) (cirDeclKeys res) (cirRegisteredDecls res) ohsBinds of
             Left err -> putStrLn ("exporter failed during packing: " ++ err) >> exitFailure
             Right m -> pure m
     writeOhsFile outOhs ohs
+    forM_ (eoEmitRegistryRefs opts) $ \refDir -> do
+        let emittedRegs = [(dk, reg) | DeclRegistered dk reg _ <- ohsDecls ohs]
+        createDirectoryIfMissing True refDir
+        forM_ emittedRegs $ \(dk, reg) ->
+            case registryRefFileName dk of
+                Nothing -> putStrLn ("cannot name registry reference for " ++ show dk) >> exitFailure
+                Just rel -> writeFile (refDir ++ "/" ++ rel) (show reg ++ "\n")
     let nVer = length [() | b <- ohsBinds, ohbStatus b == OhsVerified || ohbStatus b == OhsTransparent]
         nAssumed = length [() | b <- ohsBinds, ohbStatus b == OhsAssumed]
         nSkip = length [() | b <- ohsBinds, ohbStatus b == OhsSkipped]

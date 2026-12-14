@@ -52,7 +52,7 @@ See Note [Installed term proofs] in
 -}
 module Main (main) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, forM_, unless, when)
 import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
@@ -78,15 +78,25 @@ import DHCoreHost.CheckedEnv (
  )
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, compileWithRequestedEquations, omitBind, toUpstreamEnv)
 import DHCoreHost.InstalledTerms (InstalledTermProof (..))
-import DHCoreHost.Link (LinkedUpstream (..), checkUpstreamTarget, discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModuleAtWidth, verifyUpstreamModules)
+import DHCoreHost.Link (
+    LinkedUpstream (..),
+    checkUpstreamTarget,
+    discoverOhsUpstreamRoots,
+    linkUpstreamOhsWithRefs,
+    loadRegistryRefs,
+    packOhsModuleAtWidthWithRegistered,
+    registryRefFileName,
+    verifyUpstreamModules,
+ )
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
-import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsModule (ohsBindings), OhsStatus (..), writeOhsFile, zeroFingerprint)
+import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsDeclEntry (DeclRegistered), OhsModule (ohsBindings, ohsDecls), OhsStatus (..), writeOhsFile, zeroFingerprint)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (intercalate, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import GHC.Types.Name (getOccString)
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -111,13 +121,16 @@ data MainOpts = MainOpts
     , moExplain :: !Bool
     , moEmitOhs :: !(Maybe FilePath)
     , moDeps :: ![FilePath]
+    , moRegistryRefs :: ![FilePath]
+    , moRegistryRefDirs :: ![FilePath]
+    , moEmitRegistryRefs :: !(Maybe FilePath)
     , moInstalledProofs :: !(Maybe FilePath)
     , moRequestedEquations :: ![String]
     }
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing [])
+parseFlags = go (MainOpts [] [] [] True False False False Nothing [] [] [] Nothing Nothing [])
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
@@ -128,6 +141,9 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing [])
     go o ("-package" : pkg : rest) = go o{moPkgs = pkg : moPkgs o} rest
     go o ("--package" : pkg : rest) = go o{moPkgs = pkg : moPkgs o} rest
     go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
+    go o ("--registry-ref" : path : rest) = go o{moRegistryRefs = path : moRegistryRefs o} rest
+    go o ("--registry-ref-dir" : dir : rest) = go o{moRegistryRefDirs = dir : moRegistryRefDirs o} rest
+    go o ("--emit-registry-refs" : dir : rest) = go o{moEmitRegistryRefs = Just dir} rest
     go o ("--installed-proof-dir" : dir : rest) = go o{moInstalledProofs = Just dir} rest
     go o ("--publish-native-equation" : name : rest) = go o{moRequestedEquations = name : moRequestedEquations o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
@@ -141,6 +157,8 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [] Nothing [])
             , moPkgDbs = reverse (moPkgDbs o)
             , moPkgs = reverse (moPkgs o)
             , moDeps = reverse (moDeps o)
+            , moRegistryRefs = reverse (moRegistryRefs o)
+            , moRegistryRefDirs = reverse (moRegistryRefDirs o)
             , moRequestedEquations = reverse (moRequestedEquations o)
             }
         , pos
@@ -288,8 +306,11 @@ main = do
         discoverOhsUpstreamRoots (moIncDirs opts) (moDeps opts)
             >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
     let linkProofs [] = pure Nothing
-        linkProofs deps =
-            either (\err -> putStrLn ("failed to link upstream .ohs files: " ++ err) >> exitFailure) (pure . Just) (linkUpstreamOhs deps)
+        linkProofs deps = do
+            regRefs <-
+                loadRegistryRefs (moRegistryRefs opts) (moRegistryRefDirs opts) deps
+                    >>= either (\err -> putStrLn ("failed to load canonical registry references: " ++ err) >> exitFailure) pure
+            either (\err -> putStrLn ("failed to link upstream .ohs files: " ++ err) >> exitFailure) (pure . Just) (linkUpstreamOhsWithRefs regRefs deps)
         requireCompile result = either (\errs -> mapM_ putStrLn errs >> exitFailure) pure result
         ghcOpts = GhcCompileOpts (moPkgDbs opts) (moPkgs opts)
     explicitUp <- linkProofs depMods
@@ -370,7 +391,7 @@ main = do
         Nothing -> pure ()
         Just outPath -> do
             checkedOhs <-
-                case packOhsModuleAtWidth (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (reverse ohsRev) of
+                case packOhsModuleAtWidthWithRegistered (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (cirRegisteredDecls res) (reverse ohsRev) of
                     Left err -> putStrLn ("failed to pack .ohs: " ++ err) >> exitFailure
                     Right m -> pure m
             let published =
@@ -385,6 +406,13 @@ main = do
                 putStrLn ("missing requested checked native equations: " ++ show (Set.toAscList missing))
                 exitFailure
             writeOhsFile outPath checkedOhs
+            forM_ (moEmitRegistryRefs opts) $ \refDir -> do
+                let emittedRegs = [(dk, reg) | DeclRegistered dk reg _ <- ohsDecls checkedOhs]
+                createDirectoryIfMissing True refDir
+                forM_ emittedRegs $ \(dk, reg) ->
+                    case registryRefFileName dk of
+                        Nothing -> putStrLn ("cannot name registry reference for " ++ show dk) >> exitFailure
+                        Just rel -> writeFile (refDir ++ "/" ++ rel) (show reg ++ "\n")
             mapM_ (\(key, fingerprint) -> putStrLn ("CHECKED NATIVE EQUATION " ++ equationName key ++ " " ++ show fingerprint)) (Map.toAscList published)
             putStrLn ("WROTE checked .ohs -> " ++ outPath)
   where

@@ -39,6 +39,7 @@ import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import qualified DHCore.Dep.Check as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (..), UnliftedRep (..))
@@ -56,12 +57,18 @@ import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHe
 import qualified DHCore.Dep.Typing as D
 import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
+import qualified DHCoreHost.FamilyRegistry as Reg
+import DHCoreHost.FamilyRegistry.GhcCapture (portableName, portableRegistry)
+import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistry)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCoreHost.Traverse (kindRefs, tyRefs)
 import qualified Data.ByteString as BS
 import Data.Char (chr)
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
+import qualified Data.IntSet as IntSet
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, sort, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
@@ -78,12 +85,16 @@ import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDat
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
-import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxiomName, coAxiomRole, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
+import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
-import GHC.Core.Make (pAT_ERROR_ID)
+import GHC.Core.Make (
+    mkCharExpr,
+    mkConsExpr,
+    mkNilExpr,
+    pAT_ERROR_ID,
+ )
 import GHC.Core.Multiplicity (mkMultMul)
-import GHC.Core.Make (mkCharExpr, mkConsExpr, mkNilExpr)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
@@ -98,7 +109,7 @@ import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
-import GHC.Platform (Platform, PlatformWordSize (..), platform_constants, platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
+import GHC.Platform (Platform, PlatformWordSize (..), platformMaxInt, platformMaxWord, platformMinInt, platformWordSize, platform_constants)
 import GHC.Platform.Tag (fromDynTag, mAX_PTR_TAG)
 import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), SourceTableOrigin (NominalSourceTable), isDeadOcc, isMarkedCbv, isOneShotInfo)
 import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idDetails, idJoinArity, idName, idOccInfo, idOneShotInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isPrimOpId_maybe, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
@@ -257,6 +268,7 @@ data UpstreamEnv = UpstreamEnv
     { ueSig :: !Sig
     , ueDeclKeys :: !(IntMap.IntMap DeclKey)
     , ueExplicitDeclKeys :: !(Set.Set DeclKey)
+    , ueRegisteredDecls :: !(IntMap.IntMap Reg.Registry)
     , ueBindings :: ![UpstreamBinding]
     , ueInstalledTermSlots :: !(Map.Map Name GlobalKey)
     , ueInstalledEquationIds :: !(Map.Map GlobalKey Id)
@@ -264,7 +276,7 @@ data UpstreamEnv = UpstreamEnv
 
 -- | Empty upstream @.ohs@ environment.
 emptyUpstreamEnv :: UpstreamEnv
-emptyUpstreamEnv = UpstreamEnv [] IntMap.empty Set.empty [] Map.empty Map.empty
+emptyUpstreamEnv = UpstreamEnv [] IntMap.empty Set.empty IntMap.empty [] Map.empty Map.empty
 
 -- | Artifact namespace for equation proofs tied to an installed GHC Id.
 installedEquationPrefix :: String
@@ -343,6 +355,10 @@ data St = St
     , stDeclSlots :: IntMap.IntMap [DeclSlot]
     {- ^ Leading 'KTy' value-slot parameters of each translated or seeded
     declaration index. See Note [Form A declarations over slots].
+    -}
+    , stRegisteredDecls :: IntMap.IntMap Reg.Registry
+    {- ^ Complete portable registries for allocated or seeded 'RegisteredNeutral'
+    declarations.
     -}
     }
 
@@ -516,6 +532,7 @@ allocDeclWithKey key0 decl = M $ \s ->
                     DKSynth _ tag -> tag
                     DKGroup m occs -> "group:" ++ m ++ ":" ++ intercalate "+" occs
                     DKTyCon m occ _ -> "tycon:" ++ m ++ ":" ++ occ
+                    DKRegisteredFamily u m occ -> "regfam:" ++ u ++ ":" ++ m ++ ":" ++ occ
                     DKProxy -> "proxy"
              in head
                     [ cand
@@ -4671,57 +4688,164 @@ tyConInfoMasked tc mask
 tyConInfoMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
-    key <- kindMaskedDeclKey tc mask
-    known <- M (\s -> Right (Map.lookup key (stIndex s), s))
-    case known of
-        Just i -> do
-            cached <- M (\s -> Right (IntMap.lookup i (stDeclSlots s), s))
-            case cached of
-                Just slots -> pure (i, slots)
+    if isTypeFamilyTyCon tc && all isNothing mask
+        then do
+            cachedReg <- lookupCachedRegistered tc
+            case cachedReg of
+                Just i -> pure (i, [])
                 Nothing -> do
-                    mDecl <- M (\s -> Right (Map.lookup i (stDecls s), s))
-                    decl <- maybe (failM ("declaration in progress without slot info: " ++ pp tc)) pure mDecl
-                    checkCachedWorkerLayout tc mask decl
-                    let declKs = declParamKinds decl
-                        nValParams = length (filter isNothing mask)
-                        extra = length declKs - nValParams
-                    when (extra < 0) $
-                        failM ("upstream declaration has fewer parameters than expected: " ++ pp tc)
-                    if extra == 0
-                        then do
-                            M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
-                            checkCachedDeclaration tc mask [] decl
-                            pure (i, [])
-                        else do
-                            slots <- computeDeclSlots tc mask
-                            unless (length slots == extra) $
-                                failM ("upstream declaration slot count mismatch for " ++ pp tc)
-                            M (\s -> Right ((), s{stDeclSlots = IntMap.insert i slots (stDeclSlots s)}))
-                            (slotKs, _) <- trDeclSlotKinds slots
-                            unless (take extra declKs == slotKs) $
-                                failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc)
-                            checkCachedDeclaration tc mask slots decl
-                            pure (i, slots)
-        Nothing -> do
-            slots <- if isBoxedEqTyCon tc then pure [] else computeDeclSlots tc mask
-            i <- M $ \s ->
-                let i = stNext s
-                 in Right
-                        ( i
-                        , s
-                            { stIndex = Map.insert key i (stIndex s)
-                            , stDeclKeys = IntMap.insert i key (stDeclKeys s)
-                            , stDeclSlots = IntMap.insert i slots (stDeclSlots s)
-                            , stNext = i + 1
-                            }
-                        )
-            decl <- trDeclMasked tc mask slots
-            M $ \s ->
-                let live = case decl of
-                        MkDecl{} -> IntMap.insert i tc (stLiveCaseDecls s)
-                        _ -> stLiveCaseDecls s
-                 in Right ((), s{stDecls = Map.insert i decl (stDecls s), stLiveCaseDecls = live})
-            pure (i, slots)
+                    key <- kindMaskedDeclKey tc mask
+                    known <- M (\s -> Right (Map.lookup key (stIndex s), s))
+                    case known of
+                        Just i -> loadCachedDecl tc mask i
+                        Nothing -> do
+                            ordinary <- tryM (allocFreshDecl tc mask key)
+                            case ordinary of
+                                Right res -> pure res
+                                Left ordinaryErr -> do
+                                    regRes <- tryM (allocFreshRegistered tc)
+                                    case regRes of
+                                        Right res -> pure res
+                                        Left _ -> failM ordinaryErr
+        else do
+            key <- kindMaskedDeclKey tc mask
+            known <- M (\s -> Right (Map.lookup key (stIndex s), s))
+            case known of
+                Just i -> loadCachedDecl tc mask i
+                Nothing -> allocFreshDecl tc mask key
+  where
+    loadCachedDecl tc' mask' i = do
+        cached <- M (\s -> Right (IntMap.lookup i (stDeclSlots s), s))
+        case cached of
+            Just slots -> pure (i, slots)
+            Nothing -> do
+                mDecl <- M (\s -> Right (Map.lookup i (stDecls s), s))
+                decl <- maybe (failM ("declaration in progress without slot info: " ++ pp tc')) pure mDecl
+                checkCachedWorkerLayout tc' mask' decl
+                let declKs = declParamKinds decl
+                    nValParams = length (filter isNothing mask')
+                    extra = length declKs - nValParams
+                when (extra < 0) $
+                    failM ("upstream declaration has fewer parameters than expected: " ++ pp tc')
+                if extra == 0
+                    then do
+                        M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
+                        checkCachedDeclaration tc' mask' [] decl
+                        pure (i, [])
+                    else do
+                        slots <- computeDeclSlots tc' mask'
+                        unless (length slots == extra) $
+                            failM ("upstream declaration slot count mismatch for " ++ pp tc')
+                        M (\s -> Right ((), s{stDeclSlots = IntMap.insert i slots (stDeclSlots s)}))
+                        (slotKs, _) <- trDeclSlotKinds slots
+                        unless (take extra declKs == slotKs) $
+                            failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc')
+                        checkCachedDeclaration tc' mask' slots decl
+                        pure (i, slots)
+
+    allocFreshDecl tc' mask' key = do
+        case key of
+            DKTyCon modNm occ m | all isNothing m -> do
+                dks <- M (\s -> Right (stDeclKeys s, s))
+                let conflict = any (\case DKRegisteredFamily _ dm docc -> dm == modNm && docc == occ; _ -> False) (IntMap.elems dks)
+                when conflict $
+                    failM ("duplicate head conflicts with registered family: " ++ modNm ++ "." ++ occ)
+            _ -> pure ()
+        slots <- if isBoxedEqTyCon tc' then pure [] else computeDeclSlots tc' mask'
+        i <- M $ \s ->
+            let i = stNext s
+             in Right
+                    ( i
+                    , s
+                        { stIndex = Map.insert key i (stIndex s)
+                        , stDeclKeys = IntMap.insert i key (stDeclKeys s)
+                        , stDeclSlots = IntMap.insert i slots (stDeclSlots s)
+                        , stNext = i + 1
+                        }
+                    )
+        decl <- trDeclMasked tc' mask' slots
+        M $ \s ->
+            let live = case decl of
+                    MkDecl{} -> IntMap.insert i tc' (stLiveCaseDecls s)
+                    _ -> stLiveCaseDecls s
+             in Right ((), s{stDecls = Map.insert i decl (stDecls s), stLiveCaseDecls = live})
+        pure (i, slots)
+
+    lookupCachedRegistered tc' = case portableName (tyConName tc') of
+        Right (Reg.NameKey Reg.TypeName unit modNm occ)
+            | not (null unit) -> do
+                let regKey = DKRegisteredFamily unit modNm occ
+                known <- M (\s -> Right (Map.lookup regKey (stIndex s), s))
+                case known of
+                    Nothing -> pure Nothing
+                    Just i -> do
+                        cached <- M (\s -> Right (IntMap.lookup i (stDeclSlots s), s))
+                        case cached of
+                            Just [] -> pure (Just i)
+                            Just _ -> failM ("registered family has unexpected Form A slots: " ++ pp tc')
+                            Nothing -> do
+                                mDecl <- M (\s -> Right (Map.lookup i (stDecls s), s))
+                                mCachedReg <- M (\s -> Right (IntMap.lookup i (stRegisteredDecls s), s))
+                                (liveKey, liveReg, liveDecl) <- trRegisteredNeutralFamily tc'
+                                unless (liveKey == regKey && mCachedReg == Just liveReg && mDecl == Just liveDecl) $
+                                    failM ("upstream .ohs registered family disagrees with live GHC: " ++ pp tc')
+                                M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
+                                pure (Just i)
+        _ -> pure Nothing
+
+    allocFreshRegistered tc' = do
+        (regKey, reg, decl) <- trRegisteredNeutralFamily tc'
+        case regKey of
+            DKRegisteredFamily _ modNm occ -> do
+                dks <- M (\s -> Right (stDeclKeys s, s))
+                let conflicts = \case
+                        DKRegisteredFamily _ dm docc -> dm == modNm && docc == occ
+                        DKTyCon dm docc m -> dm == modNm && docc == occ && all isNothing m
+                        _ -> False
+                when (any conflicts (IntMap.elems dks)) $
+                    failM ("duplicate head for registered family: " ++ modNm ++ "." ++ occ)
+            _ -> failM ("registered family lacks DKRegisteredFamily key: " ++ show regKey)
+        i <- M $ \s ->
+            let i = stNext s
+             in Right
+                    ( i
+                    , s
+                        { stIndex = Map.insert regKey i (stIndex s)
+                        , stDeclKeys = IntMap.insert i regKey (stDeclKeys s)
+                        , stDeclSlots = IntMap.insert i [] (stDeclSlots s)
+                        , stDecls = Map.insert i decl (stDecls s)
+                        , stRegisteredDecls = IntMap.insert i reg (stRegisteredDecls s)
+                        , stNext = i + 1
+                        }
+                    )
+        pure (i, [])
+
+{- | Capture and validate an unspecialized open type family as a non-reducing
+'RegisteredNeutral' declaration. Requires a lifted @Type@ result, nominal roles,
+closed intrinsic parameter kinds, and exact agreement with the live GHC telescope.
+-}
+trRegisteredNeutralFamily :: TyCon -> M (DeclKey, Reg.Registry, Decl)
+trRegisteredNeutralFamily tc = do
+    families <- M (\st -> Right (stFamily st, st))
+    famDecl <- either failM pure (Fam.lookupFamily families tc)
+    unless (Fam.familyFlavour famDecl == Fam.OpenFamily) $
+        failM ("registered neutral family must be open: " ++ pp tc)
+    unless (isLiftedTypeKind (tyConResKind tc)) $
+        failM ("registered neutral family does not return Type: " ++ pp tc)
+    reg <- either failM pure (portableRegistry famDecl)
+    validated <- either failM pure (validateRegisteredRegistry defaultHeaderPrimitives reg)
+    regKey <- case Reg.registryName reg of
+        Reg.NameKey Reg.TypeName unit modNm occ
+            | not (null unit) -> pure (DKRegisteredFamily unit modNm occ)
+        _ -> failM ("registered neutral family lacks external unit and type name: " ++ pp tc)
+    (ks, _) <- trParamKinds TySubst.emptySubst (tyConTyVars tc)
+    unless (registeredParameters validated == ks && all (IntSet.null . kindRefs) ks) $
+        failM ("registered neutral family header disagrees with live telescope: " ++ pp tc)
+    decl <- either failM pure (linkRegisteredRegistry defaultHeaderPrimitives reg reg)
+    case decl of
+        MkFamilyDecl ps (RegisteredNeutral token) []
+            | ps == ks && linkedParameters token == ks -> pure (regKey, reg, decl)
+        _ -> failM ("registered neutral family token disagrees with live telescope: " ++ pp tc)
 
 -- | The key for an ordinary declaration with its native kind mask.
 kindMaskedDeclKey :: TyCon -> [Maybe R.Type] -> M DeclKey
@@ -7677,7 +7801,8 @@ trAppliedPromotedFamilyCong env tc cos lhs rhs = do
                 pat : _
                     | R.TyVarTy v <- coreFullView pat
                     , v `elem` coAxBranchTyVars branch
-                    , not (v `elemVarSet` tyCoVarsOfType (coAxBranchRHS branch)) -> pure ()
+                    , not (v `elemVarSet` tyCoVarsOfType (coAxBranchRHS branch)) ->
+                        pure ()
                 _ -> failM "applied promoted family congruence requires a single ignored operand"
             let domain = typeKind l
             case (splitTyConApp_maybe (coreFullView domain), splitTyConApp_maybe (coreFullView (typeKind lResult))) of
@@ -7685,7 +7810,8 @@ trAppliedPromotedFamilyCong env tc cos lhs rhs = do
                     | operandHead == carrierHead
                     , length operandArgs == length carrierArgs
                     , eqType domain (typeKind r)
-                    , not (eqType l r) -> pure ()
+                    , not (eqType l r) ->
+                        pure ()
                 _ -> failM "applied promoted family congruence has mismatched operand endpoints"
             domain' <- trLiftedTy env domain
             l' <- trTy env l
@@ -7784,6 +7910,7 @@ trLiftedFamilyAxiom env use = do
     case Fam.closedCoveringBranch decl of
         Just b -> do
             (f, declSlots) <- tyConInfoMasked tc mask
+            rejectRegisteredNeutral f
             (_, cover) <- trFamilyRule tc [] [] mask b
             let MkFamilyRule _ candidates rhs = cover
             lhs <- mapM (trTy env) (Fam.useLhs use)
@@ -7806,6 +7933,7 @@ trLiftedFamilyAxiom env use = do
             case resolved of
                 Left selected -> trNormalizedFamilyAxiom env use selected
                 Right (f, declSlots) -> do
+                    rejectRegisteredNeutral f
                     (slotKs, _) <- trDeclSlotKinds declSlots
                     (captures, MkFamilyRule _ pats rhs) <- trFamilyRule tc declSlots slotKs mask b
                     slotArgs <- mapM (slotArgIn env) declSlots
@@ -7849,6 +7977,13 @@ trLiftedFamilyAxiom env use = do
                                 else do
                                     bridge <- maybe (failM "cast family capture has a different translated RHS") pure (bridgeCastTy inferredRhs expected)
                                     pure (CoTrans proof bridge)
+  where
+    rejectRegisteredNeutral f = do
+        mDecl <- M (\st -> Right (Map.lookup f (stDecls st), st))
+        case mDecl of
+            Just (MkFamilyDecl _ RegisteredNeutral{} _) ->
+                failM "registered neutral declaration supplies no executable equation"
+            _ -> pure ()
 
 {- Note [Final cast capture]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8782,7 +8917,8 @@ trRCo' env co = case co of
     R.SelCo (R.SelTyCon 1 R.Representational) c
         | Pair l r <- coercionKind c
         , Just _ <- liftedSoloField l
-        , Just _ <- liftedSoloField r -> RCoSoloField <$> trRCo env c
+        , Just _ <- liftedSoloField r ->
+            RCoSoloField <$> trRCo env c
     R.SelCo (R.SelFun R.SelArg) c -> RCoFunDom <$> trRCo env c
     R.SelCo (R.SelFun R.SelRes) c
         | isSizeArrTy (let Pair l _ = coercionKind c in l) -> RCoSizeArrCod <$> trRCo env c
@@ -8836,17 +8972,40 @@ trNewAx env whole isSym tc args = do
         failM ("unsaturated newtype axiom: " ++ pp whole)
     (d, declSlots) <- tyConInfoMasked tc mask
     slotTys <- mapM (slotArgIn env) declSlots
+    let rhsGhcArgs = map ((\(Pair _ r) -> r) . coercionKind) args
     rco <-
         if all isReflCo valArgs
             then do
                 ls <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) valArgs
-                pure (RCoNew (nat d) (slotTys ++ ls))
+                let instTys = slotTys ++ ls
+                checkNewtypeRhsCoherence env tc d rhsGhcArgs instTys
+                pure (RCoNew (nat d) instTys)
             else do
                 slotRArgs <- reflSlotRArgs env d declSlots
                 rargs <- zipWithM (trRArg env) roles valArgs
                 rs <- mapM (trTy env . (\(Pair _ r) -> r) . coercionKind) valArgs
-                pure (RCoTrans (RCoCon (nat d) (slotRArgs ++ rargs)) (RCoNew (nat d) (slotTys ++ rs)))
+                let instTys = slotTys ++ rs
+                checkNewtypeRhsCoherence env tc d rhsGhcArgs instTys
+                pure (RCoTrans (RCoCon (nat d) (slotRArgs ++ rargs)) (RCoNew (nat d) instTys))
     pure (if isSym then RCoSym rco else rco)
+
+{- | Verify that instantiating a newtype whose representation references a
+'RegisteredNeutral' family produces the same translated RHS as GHC Core.
+Refuses composing an unspecialized 'RegisteredNeutral' 'RCoNew' endpoint with
+a kind-specialized ordinary 'CoFamily' endpoint.
+-}
+checkNewtypeRhsCoherence :: [Bnd] -> TyCon -> Int -> [R.Type] -> [Ty] -> M ()
+checkNewtypeRhsCoherence env tc d rhsGhcArgs instTys = do
+    mDecl <- M (\s -> Right (Map.lookup d (stDecls s), s))
+    regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
+    case mDecl of
+        Just (MkNewDecl _ rep)
+            | not (IntSet.null (IntSet.intersection (tyRefs rep) regIds)) -> do
+                expectedRhs <- trTy env (newTyConInstRhs tc rhsGhcArgs)
+                let actualRhs = substParams (revTys instTys) rep
+                unless (actualRhs == expectedRhs || isJust (bridgeCastTy actualRhs expectedRhs)) $
+                    failM ("newtype representation disagrees with specialized family application: " ++ pp tc)
+        _ -> pure ()
 
 -- | Split a curried coercion over a 'R.TermAppCo', a reflexive 'R.TermAppTy', or a reflexive term-level function variable.
 collectTermAppCo :: R.Coercion -> [R.Coercion] -> Maybe (Either Id R.Type, [R.Coercion])
@@ -10518,8 +10677,10 @@ soloWorkerParams v rhs = do
     guard (all (\p -> isLocalId p && Var.isNonCoVarId p && not (isJoinId p)) params)
     guard (length marks <= length params)
     case [p | (mark, p) <- zip marks params, isMarkedCbv mark] of
-        [p] | Core.Case (Core.Var forced) _ _ (_ : _) <- body
-            , forced == p && idType forced `eqType` idType p -> pure params
+        [p]
+            | Core.Case (Core.Var forced) _ _ (_ : _) <- body
+            , forced == p && idType forced `eqType` idType p ->
+                pure params
         _ -> Nothing
 
 -- | Keep a marked call only when the exact local worker supplies its demand.
@@ -10585,8 +10746,11 @@ fixedUnitWorker v
     , R.FunTy f _ p a rest <- coreFullView (idType v)
     , R.FunTy g _ q b result <- coreFullView rest =
         all (\flag -> trTermMode (Var.funTyTermMode flag) == ModeP) [f, g]
-            && isManyTy p && isManyTy q
-            && a `eqType` boolTy && b `eqType` boolTy && result `eqType` unboxedUnitTy
+            && isManyTy p
+            && isManyTy q
+            && a `eqType` boolTy
+            && b `eqType` boolTy
+            && result `eqType` unboxedUnitTy
 fixedUnitWorker _ = False
 
 -- | Force the Bool before evaluating the unit branch at its selected constructor.
@@ -10968,7 +11132,8 @@ workerApp env dc tyArgs args
     | dc == tupleDataCon Unboxed 1 = case (tyArgs, args) of
         ([rep, field], [payload])
             | rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field)
-            , not (Core.isTyCoArg payload) && exprType payload `eqType` field -> ESolo <$> trExprAt env field payload
+            , not (Core.isTyCoArg payload) && exprType payload `eqType` field ->
+                ESolo <$> trExprAt env field payload
         _ -> failM "Solo# constructor requires one lifted component with its exact type"
     | Just flag <- matchLiteral dc =
         if null tyArgs && null args then pure (EMatch flag) else failM ("applied Matchability constructor: " ++ pp dc)
@@ -11032,9 +11197,10 @@ particular, the translation does not move a Core case, an arbitrary
 unlifted computation, or a programmatic thunk to that position.
 -}
 
--- | Check exact arity and argument types. Return the slots whose addition must
--- be evaluated before the worker gets its primitive argument.
--- See Note [Computed Int worker fields].
+{- | Check exact arity and argument types. Return the slots whose addition must
+be evaluated before the worker gets its primitive argument.
+See Note [Computed Int worker fields].
+-}
 checkUnpackedWorkerArgs :: [Bnd] -> DataCon -> [(Int, ScalarBox)] -> [R.Type] -> [Core.CoreExpr] -> M [Int]
 checkUnpackedWorkerArgs env dc layout tyArgs args = do
     inType <- M (\st -> Right (stInType st, st))
@@ -11060,8 +11226,9 @@ checkUnpackedWorkerArgs env dc layout tyArgs args = do
         Core.Var v | Just (_, BPrimVar bound) <- bndOf v env -> idType v `eqType` idType bound && idType v `eqType` intPrimTy
         _ -> isReadyAddition e
 
--- | Make the Core argument evaluation explicit. Its branch binds a ready
--- primitive result. The subsequent lifted worker-field demands keep their order.
+{- | Make the Core argument evaluation explicit. Its branch binds a ready
+primitive result. The subsequent lifted worker-field demands keep their order.
+-}
 observeComputedWorkerArgs :: [Bnd] -> DataCon -> Int -> [Ty] -> [Slot] -> [Core.CoreExpr] -> [Expr] -> [Int] -> M Expr
 observeComputedWorkerArgs env dc decl params slots args fields computed =
     case computed of
@@ -11142,9 +11309,11 @@ newtypeConApp env dc tyArgs args = do
         tsShifted = map (shiftTyN nMissing) tsFull ++ [TVar (nat i) | i <- reverse [0 .. nMissing - 1]]
     body <- case args of
         [a] -> do
+            checkNewtypeRhsCoherence env tc d allGhcTys tsFull
             e <- trExpr env a
             pure (ECastR e (RCoSym (RCoNew (nat d) tsFull)))
         [] -> do
+            checkNewtypeRhsCoherence tyEnv tc d allGhcTys tsShifted
             repTy <- trTy tyEnv (newTyConInstRhs tc allGhcTys)
             mp <- case dataConOrigArgTys dc of
                 [scaled] -> trMultTy tyEnv (TySubst.substTy (TySubst.zipTvSubst tvs allGhcTys) (R.scaledMult scaled))
@@ -12678,7 +12847,8 @@ trCaseR env scrut b resTy alts = do
             , all isNothing mask
             , null declSlots
             , [tag | Core.Alt (Core.DataAlt tag) _ _ <- alts] == dcs
-            , length dcs == length alts = Just v
+            , length dcs == length alts =
+                Just v
             | otherwise = Nothing
         caseFact dc fields cv l r fallback
             | Just v <- retainedCaseScrut
@@ -12876,6 +13046,7 @@ data Imported = Imported
 data CheckImportResult = CheckImportResult
     { cirSig :: !Sig
     , cirDeclKeys :: !(IntMap.IntMap DeclKey)
+    , cirRegisteredDecls :: !(IntMap.IntMap Reg.Registry)
     , cirFamilyNormalizations :: Set.Set String
     , cirBindings :: ![Either String (GlobalKey, Binding)]
     }
@@ -13068,6 +13239,7 @@ importBindsForFamiliesNamed mMod platform families ext binds = do
             bs <- go [] groups
             sig <- currentSig
             dks <- M (\s -> Right (stDeclKeys s, s))
+            regDecls <- M (\s -> Right (stRegisteredDecls s, s))
             norms <- M (\s -> Right (stFamilyNormalizations s, s))
             let missing = [i | i <- [0 .. length sig - 1], not (IntMap.member i dks)]
             unless (null missing) $
@@ -13076,6 +13248,7 @@ importBindsForFamiliesNamed mMod platform families ext binds = do
                 CheckImportResult
                     { cirSig = sig
                     , cirDeclKeys = dks
+                    , cirRegisteredDecls = regDecls
                     , cirFamilyNormalizations = norms
                     , cirBindings = map Right bs
                     }
@@ -13153,6 +13326,7 @@ importBindsForCheckWithEquations requested mMod platform families ext up binds
                     , stDeclKeys = upKeys
                     , stExplicitDeclKeys = ueExplicitDeclKeys up
                     , stDecls = Map.fromList (zip [0 ..] upSig)
+                    , stRegisteredDecls = ueRegisteredDecls up
                     , stNext = upLen
                     , stProxyDecl = Map.lookup DKProxy upIndex
                     }
@@ -13169,6 +13343,7 @@ collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M CheckImportRes
 collectForCheck plans _ [] = do
     sig <- currentSig
     dks <- M (\s -> Right (stDeclKeys s, s))
+    regDecls <- M (\s -> Right (stRegisteredDecls s, s))
     norms <- M (\s -> Right (stFamilyNormalizations s, s))
     let missing = [i | i <- [0 .. length sig - 1], not (IntMap.member i dks)]
     unless (null missing) $
@@ -13177,6 +13352,7 @@ collectForCheck plans _ [] = do
         CheckImportResult
             { cirSig = sig
             , cirDeclKeys = dks
+            , cirRegisteredDecls = regDecls
             , cirFamilyNormalizations = norms
             , cirBindings = concatMap replay (reverse plans)
             }
@@ -13377,6 +13553,7 @@ prepareImport mMod bounds families ext binds =
         Map.empty
         []
         Nothing
+        IntMap.empty
         IntMap.empty
     , orderedBinds
     )

@@ -30,7 +30,8 @@ import DHCoreHost.Link (
     LinkedOhs (..),
     bundleLinkedOhs,
     discoverOhsDeps,
-    linkOhsModules,
+    linkOhsModulesWithRefs,
+    loadRegistryRefs,
     verifyLinkedUpstreams,
  )
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
@@ -59,6 +60,8 @@ data Mode = Plain | Mutate | Both
 data CheckOpts = CheckOpts
     { optDeps :: ![FilePath]
     , optIncDirs :: ![FilePath]
+    , optRegistryRefs :: ![FilePath]
+    , optRegistryRefDirs :: ![FilePath]
     , optEval :: !Bool
     , optCheckLinear :: !Bool
     , optCheckPremises :: !Bool
@@ -71,16 +74,18 @@ data CheckOpts = CheckOpts
 
 usage :: String
 usage =
-    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--check-declared-premises] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
+    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--registry-ref FILE ...] [--registry-ref-dir DIR ...] [--no-eval] [--check-linear] [--check-declared-premises] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
 
 parseFlags :: [String] -> Either String (CheckOpts, [String])
-parseFlags = go (CheckOpts [] [] True False False False False Nothing Nothing []) []
+parseFlags = go (CheckOpts [] [] [] [] True False False False False Nothing Nothing []) []
   where
     go o posRev [] =
         Right
             ( o
                 { optDeps = reverse (optDeps o)
                 , optIncDirs = reverse (optIncDirs o)
+                , optRegistryRefs = reverse (optRegistryRefs o)
+                , optRegistryRefDirs = reverse (optRegistryRefDirs o)
                 , optEntries = reverse (optEntries o)
                 }
             , reverse posRev
@@ -93,6 +98,10 @@ parseFlags = go (CheckOpts [] [] True False False False False Nothing Nothing []
     go _ _ ["-i"] = Left "missing argument for -i"
     go o posRev (('-' : 'I' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
     go o posRev (('-' : 'i' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
+    go o posRev ("--registry-ref" : path : rest) = go o{optRegistryRefs = path : optRegistryRefs o} posRev rest
+    go _ _ ["--registry-ref"] = Left "missing argument for --registry-ref"
+    go o posRev ("--registry-ref-dir" : dir : rest) = go o{optRegistryRefDirs = dir : optRegistryRefDirs o} posRev rest
+    go _ _ ["--registry-ref-dir"] = Left "missing argument for --registry-ref-dir"
     go o posRev ("--no-eval" : rest) = go o{optEval = False} posRev rest
     go o posRev ("--check-linear" : rest) = go o{optCheckLinear = True} posRev rest
     go o posRev ("--check-declared-premises" : rest) = go o{optCheckPremises = True} posRev rest
@@ -246,12 +255,17 @@ main = do
                             ++ " bytes, "
                             ++ show (stNodeCount st)
                             ++ " DAG nodes, "
-                            ++ show (stDeclImportCount st + stDeclDefCount st)
+                            ++ show (stDeclImportCount st + stDeclDefCount st + stDeclRegisteredCount st)
                             ++ " decls ("
                             ++ show (stDeclImportCount st)
                             ++ " imports, "
                             ++ show (stDeclDefCount st)
-                            ++ " defs), "
+                            ++ " defs"
+                            ++ ( if stDeclRegisteredCount st == 0
+                                    then ""
+                                    else ", " ++ show (stDeclRegisteredCount st) ++ " registered"
+                               )
+                            ++ "), "
                             ++ show (stGlobalImportCount st)
                             ++ " global imports"
                         )
@@ -274,7 +288,10 @@ main = do
             depMods <-
                 discoverOhsDeps (optIncDirs opts) (optDeps opts) ohs
                     >>= either (\err -> putStrLn ("linking failed: " ++ err) >> exitFailure) pure
-            linked <- case linkOhsModules depMods ohs of
+            regRefs <-
+                loadRegistryRefs (optRegistryRefs opts) (optRegistryRefDirs opts) (depMods ++ [ohs])
+                    >>= either (\err -> putStrLn ("linking failed: " ++ err) >> exitFailure) pure
+            linked <- case linkOhsModulesWithRefs regRefs depMods ohs of
                 Left err -> putStrLn ("linking failed: " ++ err) >> exitFailure
                 Right l -> pure l
             env0 <- case verifyLinkedUpstreams keepBodies (optEval opts) trackAssump linked of

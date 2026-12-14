@@ -380,13 +380,15 @@ run_pool() {
   spawn_job run_check_module 29 "Data.Algebra.Dependent" 0 54 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
   spawn_job run_check_module 30 "Data.Lattice.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Lattice/Order/Dependent.hs"
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
-  spawn_job run_check_module 32 "Data.Category.Dependent" 0 33 "$DEPENDENT_MATH/Data/Category/Dependent.hs"
-  # dependent-libraries@502e2ad inlined private revealPreId in Functor (18 -> 17; 0 failed).
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 17 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
-  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs"
+  spawn_job run_check_module 32 "Data.Category.Dependent" 0 47 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' haskCatIsoToIso isoToHaskCatIso unHaskCatIso
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 39 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2'
+  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 10 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
+    leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidSndEval
   spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
-  # dependent-libraries@606589f (f5f56c9) dropped sndSpec from Topos (5 -> 4).
-  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 4 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" '$fGenCatUnitUnitCat_$ccompSpec'
+  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 28 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
+    '$fGenCatUnitUnitCat_$ccompSpec' '$ceqRefl' '$ceqSym' '$ceqTrans' bDecide boolDoubleNegElim boolExcludedMiddle
   spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
   # GHC gives the PosSet equality method a NatSet name with a generated suffix.
   # Check the raw row log for this method after a compiler update.
@@ -465,9 +467,9 @@ run_pool() {
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   spawn_job run_check_module 86 "Data.Relation.Rewriting.Dependent" 1 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   spawn_job run_check_module 87 "Data.Relation.WellFounded.Dependent" 1 4 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
-  spawn_job run_check_module 88 "Data.Category.Dependent" 1 38 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+  spawn_job run_check_module 88 "Data.Category.Dependent" 1 41 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
     --dep "$nat_proof" --dep "$nat_properties_proof" compPreorder '$fCategoryNatPreorderMor1' '$fCategoryNatPreorderMor2' \
-    --check-only '$fCategoryOpsNatPreorderMor'
+    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' --check-only '$fCategoryOpsNatPreorderMor'
   spawn_job run_check_module 89 "Control.Monad.Chain.Dependent" 1 21 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
 
   local pid rc=0
