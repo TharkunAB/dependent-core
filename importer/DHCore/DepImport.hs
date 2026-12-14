@@ -37,6 +37,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM, forM_, guard, unless, void, when, zipWithM, zipWithM_)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Check qualified as Kernel
+import DHCore.Dep.Ends (conPushTy, kpushEs, kpushKos, kpushParams, kpushXs)
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
 import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
@@ -50,9 +51,9 @@ import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
-import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
+import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtRTy, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
 import DHCore.Dep.Step (pushEsOrdR, pushKosOrdR, pushXsOrdR)
-import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftReplN, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRArgs, shiftRCo, shiftReplN, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsKindD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.Dep.Typing qualified as D
@@ -86,8 +87,8 @@ import GHC.Builtin.WiredIn.Size qualified as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, unmatchableDataConTy, wordDataCon, wordRepDataConTy, wordTy)
 import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarRole, coVarTypes, coercionKind, coercionRole, existsCoRule, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
-import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
+import GHC.Core.Coercion (classAppCongRule, coVarRole, coVarTypes, coercionKind, coercionLKind, coercionRKind, coercionRole, existsCoRule, liftCoSubstWith, matchableAppProjectionRule, mkReflCo, mkSymCo, mkTyConAppCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
+import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomBranches, coAxiomName, coAxiomNthBranch, coAxiomRole, coAxiomSingleBranch, matchableProjectionDirection, numBranches)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Make (
@@ -9037,9 +9038,67 @@ trRegisteredAxiom env rule cos = do
                     let tc = Fam.familyTyCon (Fam.useDecl use)
                     left <- inTypeContext (reflect <$> trKnownCarrierBind env tc (Fam.useLhs use))
                     right <- trTy env (Fam.useRhs use)
-                    maybe (failM "known-carrier family endpoints differ") pure (bridgeCastTy left right)
+                    mBr <- bridgeCastTyM left right
+                    maybe (failM "known-carrier family endpoints differ") pure mBr
                 either (const (failM err)) pure checked
+            | all (\c -> coercionRole c == R.Nominal) cos
+            , any (not . isStrictReflNomCo) cos ->
+                trNonReflRegisteredAxiom env rule cos err
             | otherwise -> failM err
+
+{- | Decompose a nominal family axiom applied to non-reflexive nominal
+arguments into a reflexive axiom step plus a lifted congruence step on the
+branch RHS (or LHS fallback). Both halves are checked independently by the
+kernel.
+-}
+trNonReflRegisteredAxiom :: [Bnd] -> CoAxiomRule -> [R.Coercion] -> String -> M Co
+trNonReflRegisteredAxiom env rule cos origErr = case extractBranch rule of
+    Just (tc, b)
+        | null (coAxBranchCoVars b)
+        , let tvs = coAxBranchTyVars b
+        , length tvs == length cos -> do
+            let reflL = map (mkReflCo R.Nominal . coercionLKind) cos
+                rhsCo = liftCoSubstWith R.Nominal tvs cos (coAxBranchRHS b)
+            resB <- tryM $ do
+                axCo <- trRegisteredAxiom env rule reflL
+                if isStrictReflNomCo rhsCo
+                    then pure axCo
+                    else do
+                        rhsCo' <- trCo env rhsCo
+                        let mid1 = TySubst.substTy (TySubst.zipTvSubst tvs (map coercionLKind cos)) (coAxBranchRHS b)
+                            mid2 = coercionLKind rhsCo
+                        br <- trCastBridge env mid1 mid2
+                        pure $ case br of
+                            Just c -> CoTrans (CoTrans axCo c) rhsCo'
+                            Nothing -> CoTrans axCo rhsCo'
+            case resB of
+                Right c -> pure c
+                Left _ -> do
+                    let reflR = map (mkReflCo R.Nominal . coercionRKind) cos
+                        lhsCo = mkTyConAppCo R.Nominal tc (map (liftCoSubstWith R.Nominal tvs cos) (coAxBranchLHS b))
+                    resA <- tryM $ do
+                        axCo <- trRegisteredAxiom env rule reflR
+                        if isStrictReflNomCo lhsCo
+                            then pure axCo
+                            else do
+                                lhsCo' <- trCo env lhsCo
+                                let mid1 = coercionRKind lhsCo
+                                    mid2 = mkTyConApp tc (map (TySubst.substTy (TySubst.zipTvSubst tvs (map coercionRKind cos))) (coAxBranchLHS b))
+                                br <- trCastBridge env mid1 mid2
+                                pure $ case br of
+                                    Just c -> CoTrans (CoTrans lhsCo' c) axCo
+                                    Nothing -> CoTrans lhsCo' axCo
+                    either (const (failM origErr)) pure resA
+    _ -> failM origErr
+  where
+    extractBranch (UnbranchedAxiom ax)
+        | coAxiomRole ax == R.Nominal = Just (co_ax_tc ax, coAxiomSingleBranch ax)
+    extractBranch (BranchedAxiom ax i)
+        | coAxiomRole ax == R.Nominal
+        , i >= 0
+        , i < numBranches (coAxiomBranches ax) =
+            Just (co_ax_tc ax, coAxiomNthBranch ax i)
+    extractBranch _ = Nothing
 
 -- | Translate the ordinary lifted or promoted family forms.
 trRegisteredFamilyUse :: [Bnd] -> Fam.FamilyUse -> M Co
@@ -9134,9 +9193,9 @@ trLiftedFamilyAxiom env use = do
                             mExp <- tryM (trTy env (Fam.useRhs use))
                             case mExp of
                                 Right expected
-                                    | inferredRhs /= expected
-                                    , Just bridge <- bridgeCastTy inferredRhs expected ->
-                                        pure (CoTrans proof bridge)
+                                    | inferredRhs /= expected -> do
+                                        mBr <- bridgeCastTyM inferredRhs expected
+                                        pure (maybe proof (CoTrans proof) mBr)
                                 _ -> pure proof
                         else do
                             unless (inferredLhs == lhs) $
@@ -9145,7 +9204,8 @@ trLiftedFamilyAxiom env use = do
                             if inferredRhs == expected
                                 then pure proof
                                 else do
-                                    bridge <- maybe (failM "cast family capture has a different translated RHS") pure (bridgeCastTy inferredRhs expected)
+                                    mBr <- bridgeCastTyM inferredRhs expected
+                                    bridge <- maybe (failM "cast family capture has a different translated RHS") pure mBr
                                     pure (CoTrans proof bridge)
   where
     rejectRegisteredNeutral f = do
@@ -9646,112 +9706,149 @@ rejects the mismatched endpoints (fail closed).
 See Note [Cast-proof bridging].
 -}
 bridgeCastTy :: Ty -> Ty -> Maybe Co
-bridgeCastTy t1 t2
-    | t1 == t2 = Just (CoRefl t1)
-bridgeCastTy t1 t2
-    | not (null cs1) || not (null cs2) = do
-        baseCo <- bridgeCastTy base1 base2
-        let g1 = chainGRefl base1 cs1
-            g2 = chainGRefl base2 cs2
-        pure (composeBridges (null cs1) (null cs2) (base1 == base2) g1 baseCo g2)
+bridgeCastTy = bridgeCastTyWith Map.empty
+
+-- | Bridge two translated types using the current declaration table for constructor telescopes.
+bridgeCastTyM :: Ty -> Ty -> M (Maybe Co)
+bridgeCastTyM t1 t2 = M (\st -> Right (bridgeCastTyWith (stDecls st) t1 t2, st))
+
+-- | Bridge two translated types with an explicit declaration table for promoted GADT constructors.
+bridgeCastTyWith :: Map.Map Int Decl -> Ty -> Ty -> Maybe Co
+bridgeCastTyWith decls = go
   where
-    (base1, cs1) = stripCastTys t1
-    (base2, cs2) = stripCastTys t2
-bridgeCastTy t1 t2
-    | not (null ss1) || not (null ss2) = do
-        baseCo <- bridgeCastTy base1 base2
-        let g1 = chainGReflFun base1 ss1
-            g2 = chainGReflFun base2 ss2
-        pure (composeBridges (null ss1) (null ss2) (base1 == base2) g1 baseCo g2)
-  where
-    (base1, ss1) = stripFunCastTys t1
-    (base2, ss2) = stripFunCastTys t2
-bridgeCastTy (TMultMul p1 q1) (TMultMul p2 q2) =
-    CoMultMul <$> bridgeCastTy p1 p2 <*> bridgeCastTy q1 q2
-bridgeCastTy (TArr ModeP m1 mp1 a1 b1) (TArr ModeP m2 mp2 a2 b2)
-    | m1 == m2 = CoArr ModeP m1 <$> bridgeCastTy mp1 mp2 <*> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
-bridgeCastTy (TPi ModeP vl mp1 a1 b1) (TPi ModeP vr mp2 a2 b2)
-    | isJust (sameRetVis vl vr) =
-        if mp1 == mp2 && a1 == a2
-            then CoPi ModeP vl vr mp1 a1 <$> bridgeCastTy b1 b2
-            else do
-                cpi <- bridgeCastTy mp1 mp2
-                ca <- bridgeCastTy a1 a2
-                let b2At1 = instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (shiftCo Zero ca))
-                cb <- bridgeCastTy b1 b2At1
-                let cPiD = CoPiD ModeP vl vr cpi ca cb
-                    b2After = instTm (shiftTy (Succ Zero) b2At1) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
-                cFix <- bridgeCastTy b2After b2
-                pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi ModeP vr vr mp2 a2 cFix))
-bridgeCastTy (TAll ModeP m1 k1 b1) (TAll ModeP m2 k2 b2)
-    | m1 == m2 && k1 == k2 = CoAll ModeP m1 k1 <$> bridgeCastTy b1 b2
-    | otherwise = do
-        cm <- bridgeCastTy m1 m2
-        kco <- bridgeCastKind k1 k2
-        let b2At1 = case kco of
-                KCoRefl _ -> b2
-                _ -> instTy (shiftTy (Succ Zero) b2) (castKindVar k2 (KCoSym kco))
-        cb <- bridgeCastTy b1 b2At1
-        let cAll = CoAllD ModeP cm kco cb
-            b2After = adjustAllBody k1 kco b2At1
-        cFix <- bridgeCastTy b2After b2
-        pure (if b2After == b2 then cAll else CoTrans cAll (CoAll ModeP m2 k2 cFix))
-bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
-    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll ModeP unmatchableTy k1 <$> bridgeCastTy b1 b2
-bridgeCastTy (TFam f1 as1) (TFam f2 as2)
-    | f1 == f2 && length as1 == length as2 =
-        CoFamilyCong f1 <$> zipWithM bridgeCastTy as1 as2
-bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
-    | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
-        CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
-bridgeCastTy (TCApp f1 c1) (TCApp f2 c2) =
-    CoCApp <$> bridgeCastTy f1 f2 <*> pure c1 <*> pure c2
-bridgeCastTy t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2) of
-    (IsConSpine d1 ts1, IsConSpine d2 ts2)
-        | d1 == d2 && length ts1 == length ts2 ->
-            CoCon d1 <$> zipWithM bridgeCastTy ts1 ts2
-    _ -> CoApp <$> bridgeCastTy f1 f2 <*> bridgeCastTy a1 a2
-bridgeCastTy (TTm (ECase q1 s1 r1 alts1)) (TTm (ECase q2 s2 r2 alts2))
-    | q1 == q2 && length alts1 == length alts2 = do
-        let s1t = reflect s1
-            s2t = reflect s2
-            a1ts = map reflect alts1
-            a2ts = map reflect alts2
-        guard
-            ( unreflect s1t == s1
-                && unreflect s2t == s2
-                && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
-                && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
-            )
-        CoCase q1 <$> bridgeCastTy r1 r2 <*> bridgeCastTy s1t s2t <*> zipWithM bridgeCastTy a1ts a2ts
-bridgeCastTy (TTm (ECaseR q1 i1 s1 k1 r1 alts1)) (TTm (ECaseR q2 i2 s2 k2 r2 alts2))
-    | q1 == q2 && length alts1 == length alts2 = do
-        let s1t = reflect s1
-            s2t = reflect s2
-            a1ts = map reflect alts1
-            a2ts = map reflect alts2
-        guard
-            ( unreflect s1t == s1
-                && unreflect s2t == s2
-                && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
-                && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
-            )
-        CoCaseR q1 <$> bridgeCastTy i1 i2 <*> pure k1 <*> pure k2 <*> bridgeCastTy r1 r2 <*> bridgeCastTy s1t s2t <*> zipWithM bridgeCastTy a1ts a2ts
-bridgeCastTy (TTm e1) (TTm e2)
-    | (h1, as1) <- splitCallArgs e1
-    , (h2, as2) <- splitCallArgs e2
-    , h1 == h2
-    , not (null as1)
-    , length as1 == length as2 =
-        CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
-bridgeCastTy (TTm (EApp f1 a1)) (TTm (EApp f2 a2)) = do
-    let f1t = reflect f1
-        f2t = reflect f2
-        a1t = reflect a1
-        a2t = reflect a2
-    guard (unreflect f1t == f1 && unreflect f2t == f2 && unreflect a1t == a1 && unreflect a2t == a2)
-    CoAppE <$> bridgeCastTy f1t f2t <*> bridgeCastTy a1t a2t
-bridgeCastTy _ _ = Nothing
+    go t1 t2
+        | t1 == t2 = Just (CoRefl t1)
+    go t1 t2
+        | not (null cs1) || not (null cs2) = do
+            baseCo <- go base1 base2
+            let g1 = chainGRefl base1 cs1
+                g2 = chainGRefl base2 cs2
+            pure (composeBridges (null cs1) (null cs2) (base1 == base2) g1 baseCo g2)
+      where
+        (base1, cs1) = stripCastTys t1
+        (base2, cs2) = stripCastTys t2
+    go t1 t2
+        | not (null ss1) || not (null ss2) = do
+            baseCo <- go base1 base2
+            let g1 = chainGReflFun base1 ss1
+                g2 = chainGReflFun base2 ss2
+            pure (composeBridges (null ss1) (null ss2) (base1 == base2) g1 baseCo g2)
+      where
+        (base1, ss1) = stripFunCastTys t1
+        (base2, ss2) = stripFunCastTys t2
+    go (TMultMul p1 q1) (TMultMul p2 q2) =
+        CoMultMul <$> go p1 p2 <*> go q1 q2
+    go (TArr ModeP m1 mp1 a1 b1) (TArr ModeP m2 mp2 a2 b2)
+        | m1 == m2 = CoArr ModeP m1 <$> go mp1 mp2 <*> go a1 a2 <*> go b1 b2
+    go (TPi ModeP vl mp1 a1 b1) (TPi ModeP vr mp2 a2 b2)
+        | isJust (sameRetVis vl vr) =
+            if mp1 == mp2 && a1 == a2
+                then CoPi ModeP vl vr mp1 a1 <$> go b1 b2
+                else do
+                    cpi <- go mp1 mp2
+                    ca <- go a1 a2
+                    let b2At1 = instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (shiftCo Zero ca))
+                    cb <- go b1 b2At1
+                    let cPiD = CoPiD ModeP vl vr cpi ca cb
+                        b2After = instTm (shiftTy (Succ Zero) b2At1) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
+                    cFix <- go b2After b2
+                    pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi ModeP vr vr mp2 a2 cFix))
+    go (TAll ModeP m1 k1 b1) (TAll ModeP m2 k2 b2)
+        | m1 == m2 && k1 == k2 = CoAll ModeP m1 k1 <$> go b1 b2
+        | otherwise = do
+            cm <- go m1 m2
+            kco <- bridgeCastKindWith decls k1 k2
+            let b2At1 = case kco of
+                    KCoRefl _ -> b2
+                    _ -> instTy (shiftTy (Succ Zero) b2) (castKindVar k2 (KCoSym kco))
+            cb <- go b1 b2At1
+            let cAll = CoAllD ModeP cm kco cb
+                b2After = adjustAllBody k1 kco b2At1
+            cFix <- go b2After b2
+            pure (if b2After == b2 then cAll else CoTrans cAll (CoAll ModeP m2 k2 cFix))
+    go (TExists f1 k1 b1) (TExists f2 k2 b2)
+        | f1 == f2 && k1 == k2 = CoExists f1 . CoAll ModeP unmatchableTy k1 <$> go b1 b2
+    go (TFam f1 as1) (TFam f2 as2)
+        | f1 == f2 && length as1 == length as2 =
+            CoFamilyCong f1 <$> zipWithM go as1 as2
+    go (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
+        | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
+            CoPro d1 i1 ts1 <$> zipWithM go fs1 fs2
+        | d1 == d2 && i1 == i2 && length ts1 == length ts2 && length fs1 == length fs2 = do
+            let dIdx = natToInt d1
+                jIdx = natToInt i1
+                es1 = map unreflect fs1
+                es2 = map unreflect fs2
+            guard (map reflect es1 == fs1 && map reflect es2 == fs2)
+            (ks, slots) <- lookupConDecl decls dIdx jIdx
+            guard (all (\case SField _ _ -> True; _ -> False) slots)
+            bridgeConParamsAndArgsWith go ks dIdx jIdx slots ts1 [] [] es1 ts2 [] [] es2
+    go (TCApp f1 c1) (TCApp f2 c2) =
+        CoCApp <$> go f1 f2 <*> pure c1 <*> pure c2
+    go t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2) of
+        (IsConSpine d1 ts1, IsConSpine d2 ts2)
+            | d1 == d2 && length ts1 == length ts2 ->
+                CoCon d1 <$> zipWithM go ts1 ts2
+        _ -> CoApp <$> go f1 f2 <*> go a1 a2
+    go (TTm (ECon d1 j1 ts1 ord1 xs1 kos1 es1)) (TTm (ECon d2 j2 ts2 ord2 xs2 kos2 es2))
+        | d1 == d2 && j1 == j2 && ord1 == ord2 && length ts1 == length ts2 = do
+            let dIdx = natToInt d1
+                jIdx = natToInt j1
+            (ks, slots) <- lookupConDecl decls dIdx jIdx
+            guard (slotOrder slots == ord1 && length ts1 == length ks)
+            if ts1 == ts2
+                then bridgeConArgsWith go dIdx jIdx ts1 slots xs1 kos1 es1 xs2 kos2 es2
+                else bridgeConParamsAndArgsWith go ks dIdx jIdx slots ts1 xs1 kos1 es1 ts2 xs2 kos2 es2
+    go (TTm (ECase q1 s1 r1 alts1)) (TTm (ECase q2 s2 r2 alts2))
+        | q1 == q2 && length alts1 == length alts2 = do
+            let s1t = reflect s1
+                s2t = reflect s2
+                a1ts = map reflect alts1
+                a2ts = map reflect alts2
+            guard
+                ( unreflect s1t == s1
+                    && unreflect s2t == s2
+                    && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
+                    && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
+                )
+            CoCase q1 <$> go r1 r2 <*> go s1t s2t <*> zipWithM go a1ts a2ts
+    go (TTm (ECaseR q1 i1 s1 k1 r1 alts1)) (TTm (ECaseR q2 i2 s2 k2 r2 alts2))
+        | q1 == q2 && length alts1 == length alts2 = do
+            let s1t = reflect s1
+                s2t = reflect s2
+                a1ts = map reflect alts1
+                a2ts = map reflect alts2
+            guard
+                ( unreflect s1t == s1
+                    && unreflect s2t == s2
+                    && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
+                    && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
+                )
+            CoCaseR q1 <$> go i1 i2 <*> pure k1 <*> pure k2 <*> go r1 r2 <*> go s1t s2t <*> zipWithM go a1ts a2ts
+    go (TTm e1) (TTm e2)
+        | (h1, as1) <- splitCallArgs e1
+        , (h2, as2) <- splitCallArgs e2
+        , h1 == h2
+        , not (null as1)
+        , length as1 == length as2 =
+            CoCall h1 <$> zipWithM (\x y -> go (reflect x) (reflect y)) as1 as2
+    go (TTm (EApp f1 a1)) (TTm (EApp f2 a2)) = do
+        let f1t = reflect f1
+            f2t = reflect f2
+            a1t = reflect a1
+            a2t = reflect a2
+        guard (unreflect f1t == f1 && unreflect f2t == f2 && unreflect a1t == a1 && unreflect a2t == a2)
+        CoAppE <$> go f1t f2t <*> go a1t a2t
+    go _ _ = Nothing
+
+lookupConDecl :: Map.Map Int Decl -> Int -> Int -> Maybe ([Kind], [Slot])
+lookupConDecl decls d j = do
+    (ks, cs) <- case Map.lookup d decls of
+        Just (MkDecl ks cs) -> Just (ks, cs)
+        Just (MkCoDecl ks cs) -> Just (ks, cs)
+        _ -> Nothing
+    MkCon slots <- listToMaybe (drop j cs)
+    pure (ks, slots)
 
 -- | Compose stripped prefix, base, and suffix coercions without redundant 'CoRefl' steps.
 composeBridges :: Bool -> Bool -> Bool -> Co -> Co -> Co -> Co
@@ -9765,22 +9862,28 @@ composeBridges True True _ _ baseCo _ = baseCo
 
 -- | Bridge two translated kinds that differ only by cast-proof irrelevance.
 bridgeCastKind :: Kind -> Kind -> Maybe KCo
-bridgeCastKind k1 k2
-    | k1 == k2 = Just (KCoRefl k1)
-bridgeCastKind (KTy a1) (KTy a2) = KCoTy <$> bridgeCastTy a1 a2
-bridgeCastKind (KFun m1 a1 b1) (KFun m2 a2 b2) = do
-    cm <- bridgeCastTy m1 m2
-    ka <- bridgeCastKind a1 a2
-    if a1 == a2
-        then KCoFunK cm (KCoRefl a1) <$> bridgeCastKind b1 b2
-        else do
-            let b2At1 = instKind (shiftKind (Succ Zero) b2) (castKindVar a2 (KCoSym ka))
-            kb <- bridgeCastKind b1 b2At1
-            let kFun = KCoFunK cm ka kb
-                b2After = adjustFunBody a1 ka b2At1
-            kFix <- bridgeCastKind b2After b2
-            pure (if b2After == b2 then kFun else KCoTrans kFun (KCoFunK (CoRefl m2) (KCoRefl a2) kFix))
-bridgeCastKind _ _ = Nothing
+bridgeCastKind = bridgeCastKindWith Map.empty
+
+-- | Bridge two translated kinds using a declaration table for embedded constructor terms.
+bridgeCastKindWith :: Map.Map Int Decl -> Kind -> Kind -> Maybe KCo
+bridgeCastKindWith decls = go
+  where
+    go k1 k2
+        | k1 == k2 = Just (KCoRefl k1)
+    go (KTy a1) (KTy a2) = KCoTy <$> bridgeCastTyWith decls a1 a2
+    go (KFun m1 a1 b1) (KFun m2 a2 b2) = do
+        cm <- bridgeCastTyWith decls m1 m2
+        ka <- go a1 a2
+        if a1 == a2
+            then KCoFunK cm (KCoRefl a1) <$> go b1 b2
+            else do
+                let b2At1 = instKind (shiftKind (Succ Zero) b2) (castKindVar a2 (KCoSym ka))
+                kb <- go b1 b2At1
+                let kFun = KCoFunK cm ka kb
+                    b2After = adjustFunBody a1 ka b2At1
+                kFix <- go b2After b2
+                pure (if b2After == b2 then kFun else KCoTrans kFun (KCoFunK (CoRefl m2) (KCoRefl a2) kFix))
+    go _ _ = Nothing
 
 -- | Strip nested higher-kinded 'TCast' layers, returning base and inner-to-outer kind coercions.
 stripFunCastTys :: Ty -> (Ty, [KCo])
@@ -9824,10 +9927,9 @@ trCastBridge env t1 t2
         res <- tryM $ do
             k1 <- trTy env t1
             k2 <- trTy env t2
-            pure $
-                if k1 == k2
-                    then Nothing
-                    else bridgeCastTy k1 k2
+            if k1 == k2
+                then pure Nothing
+                else bridgeCastTyM k1 k2
         pure (either (const Nothing) id res)
 
 -- | Translate a nominal 'R.TransCo', bridging cast-proof differences at the shared endpoint.
@@ -10729,7 +10831,7 @@ trExprAt env expected rhs = do
             bridge <- tryM $ do
                 source <- trTy env actual
                 target <- trTy env expected
-                pure (if source == target then Nothing else bridgeCastTy source target)
+                if source == target then pure Nothing else bridgeCastTyM source target
             pure $ case bridge of
                 Right (Just proof) -> ECast term proof
                 _ -> term
@@ -11670,11 +11772,19 @@ trExpr env expr = case expr of
     unsupportedOpening = failM ("existential unpack: " ++ pp expr)
     defaultWithBndrs (Core.Alt Core.DEFAULT bs _) = not (null bs)
     defaultWithBndrs _ = False
+    retainedAltBaseArity dc =
+        let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
+            nExs = length (dataConExTyCoVars dc)
+            nEqs = case dataConGadtProof_maybe dc of
+                Just (_, fs) -> length fs
+                Nothing -> case dataConRetainedResultProofs dc of
+                    [] -> length eqSpec
+                    rps -> length rps
+         in nExs + nEqs + length theta + length (dataConTeleBndrs dc) + length args
     -- See Note [Dead proof binders on non-vanilla alternatives].
     stripDeadNonVanillaProof alt@(Core.Alt (Core.DataAlt dc) bs rhs)
         | not (isVanillaDataCon dc && not (retainedTele dc))
-        , (_, exs, eqSpec, theta, args, _) <- dataConFullSig dc
-        , length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
+        , length bs == retainedAltBaseArity dc + 1
         , co : rbs <- reverse bs
         , isCoVar co
         , isLocalId co
@@ -11685,16 +11795,9 @@ trExpr env expr = case expr of
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
-        let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
-            nExs = length (dataConExTyCoVars dc)
-            nEqs = case dataConGadtProof_maybe dc of
-                Just (_, fs) -> length fs
-                Nothing -> case dataConRetainedResultProofs dc of
-                    [] -> length eqSpec
-                    rps -> length rps
-         in case reverse bs of
-                co : _ -> isCoVar co && length bs == nExs + nEqs + length theta + length (dataConTeleBndrs dc) + length args + 1
-                [] -> False
+        case reverse bs of
+            co : _ -> isCoVar co && length bs == retainedAltBaseArity dc + 1
+            [] -> False
     retainedAlt _ = False
 
 {- Note [Demand and repack under a lexical existential]
@@ -13509,20 +13612,26 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
                         source <- trTy env (exprType a)
                         if source == target
                             then pure original
-                            else case bridgeCastTy source target of
-                                Just evidence -> pure (ECast original evidence)
-                                Nothing -> failM ("no conversion for constructor field at a casted witness: " ++ pp dc)
+                            else do
+                                mBr <- bridgeCastTyM source target
+                                case mBr of
+                                    Just evidence -> pure (ECast original evidence)
+                                    Nothing -> failM ("no conversion for constructor field at a casted witness: " ++ pp dc)
                     target -> do
                         source <- trTy env (exprType a)
                         if source == target
                             then pure original
-                            else case bridgeSubMultTy source target of
-                                Just smc -> pure (ESubMult original smc)
-                                Nothing -> do
-                                    famIds <- familyDeclIds
-                                    when (tyDiffTouches famIds source target) $
-                                        failM ("constructor field disagrees with specialized family application: " ++ pp dc)
-                                    pure original
+                            else do
+                                mBr <- bridgeCastTyM source target
+                                case mBr of
+                                    Just evidence -> pure (ECast original evidence)
+                                    Nothing -> case bridgeSubMultTy source target of
+                                        Just smc -> pure (ESubMult original smc)
+                                        Nothing -> do
+                                            famIds <- familyDeclIds
+                                            when (tyDiffTouches famIds source target) $
+                                                failM ("constructor field disagrees with specialized family application: " ++ pp dc)
+                                            pure original
             (e, next) <- case slot of
                 SPrimField _ -> pure (original, ts)
                 SField _ t -> do e <- field t; pure (e, ArgTy (reflect e) : ts)
@@ -14908,11 +15017,12 @@ checkRetainedCaseTable (tc, i) = do
                 unless (cached == live) mismatch
         _ -> mismatch
 
-{- | Translate a retained match. Each alternative is a retained function of
-its fields and then a function of the coercion @scrut ~# C fields@. See
-Note [Retained matches] in "DHCore.Dep.Typing". A @DEFAULT@ alternative is
-expanded to each missing constructor, with the coercion that GHC does not
-bind.
+{- | Translate a retained match. Each vanilla alternative is a retained function
+of its fields followed by the refinement coercion @scrut ~# C fields@. Each
+non-vanilla GADT alternative binds its existential, equality, and field slots
+in telescope order followed by @scrut ~# reflect (ECon ...)@. See Note
+[Retained matches] in "DHCore.Dep.Typing". A @DEFAULT@ alternative is expanded
+to each missing constructor, with the coercion that GHC does not bind.
 -}
 trCaseR :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCaseR env scrut b resTy alts = do
@@ -14923,16 +15033,23 @@ trCaseR env scrut b resTy alts = do
     (d, declSlots) <- tyConInfoMasked tc mask
     when (b `elemVarSet` exprsFreeVars [rhs | Core.Alt _ _ rhs <- alts]) $
         failM ("used case binder of a retained match: " ++ pp b)
-    forM_ (tyConDataCons tc) $ \dc ->
-        unless (isVanillaDataCon dc && not (retainedTele dc)) $
-            failM ("retained match on non-vanilla constructor: " ++ pp dc)
     q <- trMultTy env (Var.idMult b)
     decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
-    cons <- case decl of
-        Just (MkDecl _ cs) -> pure cs
-        Just (MkCoDecl _ cs) -> pure cs
+    (ks, cons) <- case decl of
+        Just (MkDecl declKs cs) -> pure (declKs, cs)
+        Just (MkCoDecl declKs cs) -> pure (declKs, cs)
         _ -> failM ("retained match without datatype declaration: " ++ pp tc)
-    scrut' <- trExpr env scrut
+    let isFieldSlot (SField _ _) = True
+        isFieldSlot _ = False
+        isGadtRetSlot (SEx _) = True
+        isGadtRetSlot (SEq _) = True
+        isGadtRetSlot (SEqR _) = True
+        isGadtRetSlot (SField _ _) = True
+        isGadtRetSlot _ = False
+    forM_ (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) ->
+        unless (all isGadtRetSlot slots) $
+            failM ("retained match on constructor with unsupported slot: " ++ pp dc)
+    scrut' <- trExpr env (nominalIndexCast scrut)
     result <- trTy env resTy
     -- The retained branch binders require a lifted result. Delay only the
     -- selected arm and apply its thunk immediately after the match.
@@ -14944,8 +15061,10 @@ trCaseR env scrut b resTy alts = do
     eqs0 <- envEqs env
     let scrutRef = reflect scrut'
         dcs = tyConDataCons tc
+        allVanilla = all (\dc -> isVanillaDataCon dc && not (retainedTele dc)) dcs
         retainedCaseScrut
-            | Just MkDecl{} <- decl
+            | allVanilla
+            , Just MkDecl{} <- decl
             , isAlgTyCon tc
             , not (isBoxedEqTyCon tc || isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
             , Core.Var v <- scrut
@@ -14986,7 +15105,8 @@ trCaseR env scrut b resTy alts = do
     case (knownTag, defaultRhss) of
         (Just tagIdx, [rhs]) | isNothing (findAlt (dcs !! tagIdx) alts) -> trExprAt env resTy rhs
         _ -> do
-            let shiftEqsN n =
+            let shiftEqs = map (\(a, b', c) -> (shiftTy Zero a, shiftTy Zero b', shiftCo Zero c))
+                shiftEqsN n =
                     map
                         ( \(a, b', c) ->
                             (iterate (shiftTy 0) a !! n, iterate (shiftTy 0) b' !! n, iterate (shiftCo 0) c !! n)
@@ -14997,60 +15117,123 @@ trCaseR env scrut b resTy alts = do
                 argEnv = Syn.tyArgs (revTys ts)
             alts' <- forM (zip dcs cons) $ \(dc, MkCon slots) ->
                 let pis = slotFieldPis q slots argEnv
-                 in case findAlt dc alts of
-                        Just (Core.Alt _ bs rhs) -> case reverse bs of
-                            co : rfields | isCoVar co -> retainedLams env pis (reverse rfields) $ \env' -> do
-                                let Pair t1 t2 = coVarTypes co
-                                    k = length rfields
-                                t1' <- trTy env' t1
-                                t2' <- trTy env' t2
-                                case apartInScope k t1' t2' of
-                                    Just apartCo ->
-                                        let rShifted = iterate (shiftTy 0) r !! (k + 1)
-                                         in pure (ECoLam t1' t2' (EAbsurd rShifted apartCo))
-                                    Nothing -> do
-                                        let fact = caseFact dc (reverse rfields) (Just co) t1' t2' (BVar co)
-                                        ECoLam t1' t2' . delayResult <$> trExprAt (fact : env') resTy rhs
-                            _
-                                | length bs == length (dataConOrigArgTys dc)
-                                , not (any (\v -> isTyVar v || isCoVar v) bs) ->
-                                    retainedLams env pis bs $ \env' -> do
-                                        let k = length bs
-                                            fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
-                                            lhs = iterate (shiftTy 0) scrutRef !! k
-                                            tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
-                                            target = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
-                                        case apartInScope k lhs target of
-                                            Just apartCo ->
-                                                let rShifted = iterate (shiftTy 0) r !! (k + 1)
-                                                 in pure (ECoLam lhs target (EAbsurd rShifted apartCo))
-                                            Nothing -> do
-                                                let fact = caseFact dc bs Nothing lhs target (BRefinement lhs target)
-                                                ECoLam lhs target . delayResult <$> trExprAt (fact : env') resTy rhs
-                            _ -> failM ("alternative of a retained match without a coercion: " ++ pp dc)
-                        Nothing -> do
-                            let valSubst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs
-                                fieldTys = map (TySubst.substTy valSubst . R.scaledThing) (dataConOrigArgTys dc)
-                                k = length fieldTys
-                            fs <- zipWithM (\m ft -> trTy (replicate m BAnon ++ env) ft) [0 ..] fieldTys
-                            let anon = replicate k BAnon
-                                fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
-                                lhs = iterate (shiftTy 0) scrutRef !! k
-                                tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
-                                proTy = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
-                                rShifted = iterate (shiftTy 0) r !! (k + 1)
-                                wrapFields body = foldr (\(mp, f) acc -> ELamR ModeP Required mp f acc) body (zip pis fs)
-                            case apartInScope k lhs proTy of
-                                Just apartCo -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted apartCo)))
-                                Nothing -> case defaultRhss of
-                                    [rhs] -> do
-                                        body <- trExprAt (BRefinement lhs proTy : anon ++ env) resTy rhs
-                                        pure (wrapFields (ECoLam lhs proTy (delayResult body)))
-                                    _ -> do
-                                        let eqs' = (shiftTy 0 lhs, shiftTy 0 proTy, CoVar (nat 0)) : shiftEqsN (k + 1) eqs0
-                                        case findApartCo eqs' <|> findApartCallCo sig (BRefinement lhs proTy : anon ++ env) eqs' of
-                                            Just co -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted co)))
-                                            Nothing -> failM ("no alternative for " ++ pp dc)
+                    isVanillaArm = isVanillaDataCon dc && not (retainedTele dc) && all isFieldSlot slots
+                 in if isVanillaArm
+                        then case findAlt dc alts of
+                            Just (Core.Alt _ bs rhs) -> case reverse bs of
+                                co : rfields | isCoVar co -> retainedLams env pis (reverse rfields) $ \env' -> do
+                                    let Pair t1 t2 = coVarTypes co
+                                        k = length rfields
+                                    t1' <- trTy env' t1
+                                    t2' <- trTy env' t2
+                                    case apartInScope k t1' t2' of
+                                        Just apartCo ->
+                                            let rShifted = iterate (shiftTy 0) r !! (k + 1)
+                                             in pure (ECoLam t1' t2' (EAbsurd rShifted apartCo))
+                                        Nothing -> do
+                                            let fact = caseFact dc (reverse rfields) (Just co) t1' t2' (BVar co)
+                                            ECoLam t1' t2' . delayResult <$> trExprAt (fact : env') resTy rhs
+                                _
+                                    | length bs == length (dataConOrigArgTys dc)
+                                    , not (any (\v -> isTyVar v || isCoVar v) bs) ->
+                                        retainedLams env pis bs $ \env' -> do
+                                            let k = length bs
+                                                fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
+                                                lhs = iterate (shiftTy 0) scrutRef !! k
+                                                tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
+                                                target = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
+                                            case apartInScope k lhs target of
+                                                Just apartCo ->
+                                                    let rShifted = iterate (shiftTy 0) r !! (k + 1)
+                                                     in pure (ECoLam lhs target (EAbsurd rShifted apartCo))
+                                                Nothing -> do
+                                                    let fact = caseFact dc bs Nothing lhs target (BRefinement lhs target)
+                                                    ECoLam lhs target . delayResult <$> trExprAt (fact : env') resTy rhs
+                                _ -> failM ("alternative of a retained match without a coercion: " ++ pp dc)
+                            Nothing -> do
+                                let valSubst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs
+                                    fieldTys = map (TySubst.substTy valSubst . R.scaledThing) (dataConOrigArgTys dc)
+                                    k = length fieldTys
+                                fs <- zipWithM (\m ft -> trTy (replicate m BAnon ++ env) ft) [0 ..] fieldTys
+                                let anon = replicate k BAnon
+                                    fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
+                                    lhs = iterate (shiftTy 0) scrutRef !! k
+                                    tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
+                                    proTy = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
+                                    rShifted = iterate (shiftTy 0) r !! (k + 1)
+                                    wrapFields body = foldr (\(mp, f) acc -> ELamR ModeP Required mp f acc) body (zip pis fs)
+                                case apartInScope k lhs proTy of
+                                    Just apartCo -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted apartCo)))
+                                    Nothing -> case defaultRhss of
+                                        [rhs] -> do
+                                            body <- trExprAt (BRefinement lhs proTy : anon ++ env) resTy rhs
+                                            pure (wrapFields (ECoLam lhs proTy (delayResult body)))
+                                        _ -> do
+                                            let eqs' = (shiftTy 0 lhs, shiftTy 0 proTy, CoVar (nat 0)) : shiftEqsN (k + 1) eqs0
+                                            case findApartCo eqs' <|> findApartCallCo sig (BRefinement lhs proTy : anon ++ env) eqs' of
+                                                Just co -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted co)))
+                                                Nothing -> failM ("no alternative for " ++ pp dc)
+                        else
+                            let tagIdx = dataConTag dc - 1
+                                tag = nat tagIdx
+                                ord = slotOrder slots
+                                nSlots = length slots
+                                rShifted = iterate (shiftTy Zero) r !! (nSlots + 1)
+                             in case findAlt dc alts of
+                                    Just (Core.Alt _ bs rhs) -> case reverse bs of
+                                        co : rbs
+                                            | isCoVar co
+                                            , length rbs == nSlots ->
+                                                retainedGadtLams env dc q argEnv scrutRef ts slots (reverse rbs) $ \env' lhsKern tsShifted xsVars kosVars esVars -> do
+                                                    let rhsKern = reflect (ECon (nat d) tag tsShifted ord xsVars kosVars esVars)
+                                                    (t1, t2) <- case eqSides (varType co) of
+                                                        Just sides -> pure sides
+                                                        Nothing -> failM ("non-nominal retained match coercion: " ++ pp co)
+                                                    t1' <- trTy env' t1
+                                                    t2' <- trTy env' t2
+                                                    eqsArm0 <- envEqs env'
+                                                    let eqsArm = (shiftTy Zero lhsKern, shiftTy Zero rhsKern, CoVar Zero) : shiftEqs eqsArm0
+                                                    case findApartCo eqsArm of
+                                                        Just apartCo -> pure (ECoLam lhsKern rhsKern (EAbsurd rShifted apartCo))
+                                                        Nothing
+                                                            | t1' == lhsKern && t2' == rhsKern ->
+                                                                ECoLam lhsKern rhsKern . delayResult <$> trExprAt (BVar co : env') resTy rhs
+                                                            | otherwise -> do
+                                                                decls <- M (\st -> Right (stDecls st, st))
+                                                                t1Bridge <-
+                                                                    maybe
+                                                                        (failM ("cannot bridge retained GADT coercion LHS for " ++ pp dc))
+                                                                        pure
+                                                                        (bridgeCastTyWith decls lhsKern t1')
+                                                                t2Bridge <-
+                                                                    maybe
+                                                                        (failM ("cannot bridge retained GADT coercion RHS for " ++ pp dc))
+                                                                        pure
+                                                                        (bridgeGadtRetRhs decls ks d tagIdx tsShifted slots xsVars kosVars esVars t2' rhsKern)
+                                                                let coArg
+                                                                        | t1' == lhsKern = CoTrans (CoVar Zero) (CoSym (shiftCo Zero t2Bridge))
+                                                                        | t2' == rhsKern = CoTrans (CoSym (shiftCo Zero t1Bridge)) (CoVar Zero)
+                                                                        | otherwise =
+                                                                            CoTrans
+                                                                                (CoSym (shiftCo Zero t1Bridge))
+                                                                                (CoTrans (CoVar Zero) (CoSym (shiftCo Zero t2Bridge)))
+                                                                body' <- delayResult <$> trExprAt (BVar co : BAnon : env') resTy rhs
+                                                                pure (ECoLam lhsKern rhsKern (ECoApp (ECoLam (shiftTy Zero t1') (shiftTy Zero t2') body') coArg))
+                                        _
+                                            | length bs == nSlots ->
+                                                retainedGadtLams env dc q argEnv scrutRef ts slots bs $ \env' lhsKern tsShifted xsVars kosVars esVars -> do
+                                                    let rhsKern = reflect (ECon (nat d) tag tsShifted ord xsVars kosVars esVars)
+                                                    eqsArm0 <- envEqs env'
+                                                    let eqsArm = (shiftTy Zero lhsKern, shiftTy Zero rhsKern, CoVar Zero) : shiftEqs eqsArm0
+                                                    case findApartCo eqsArm of
+                                                        Just apartCo -> pure (ECoLam lhsKern rhsKern (EAbsurd rShifted apartCo))
+                                                        Nothing ->
+                                                            ECoLam lhsKern rhsKern . delayResult
+                                                                <$> trExprAt (BRefinement lhsKern rhsKern : env') resTy rhs
+                                        _ -> failM ("alternative binders of a retained GADT match do not match constructor: " ++ pp dc)
+                                    Nothing ->
+                                        let altTyR = galtRTy slots pis argEnv scrutRef (nat d) tag ts ord r [] [] []
+                                         in gadtRetMissingAlt sig env eqs0 dc slots altTyR defaultRhss resTy delayResult
             pure (finishCase (ECaseR q scrutRef scrut' (CoRefl scrutRef) r alts'))
 
 -- | Retained lambdas over the fields of an alternative of a retained match.
@@ -15058,6 +15241,371 @@ retainedLams :: [Bnd] -> [Ty] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
 retainedLams env _ [] k = k env
 retainedLams env (mp : mps) (x : xs) k = ELamR ModeP Required mp <$> trTy env (varType x) <*> retainedLams (BVar x : env) mps xs k
 retainedLams env [] (x : xs) k = ELamR ModeP Required TMultMany <$> trTy env (varType x) <*> retainedLams (BVar x : env) [] xs k
+
+{- | Telescope lambdas over the existential, equality, and field slots of a
+non-vanilla GADT alternative of a retained match. Every field slot binds a
+retained lambda ('ELamR') so the trailing refinement coercion can refer to all
+bound constructor arguments in 'galtRTy' order.
+-}
+retainedGadtLams ::
+    [Bnd] ->
+    DataCon ->
+    Ty ->
+    [Arg] ->
+    Ty ->
+    [Ty] ->
+    [Slot] ->
+    [Var] ->
+    ([Bnd] -> Ty -> [Ty] -> [Ty] -> [RArg] -> [Expr] -> M Expr) ->
+    M Expr
+retainedGadtLams env0 dc q0 argEnv0 lhs0 ts0 slots0 bs0 cont =
+    go env0 q0 argEnv0 lhs0 ts0 [] [] [] slots0 bs0
+  where
+    go env _ _ lhs tsCur accXs accKos accEs [] [] =
+        cont env lhs tsCur (reverse accXs) (reverse accKos) (reverse accEs)
+    go env q argEnv lhs tsCur accXs accKos accEs (SEx _ : slots) (x : xs)
+        | isTyVar x =
+            ETLam ModeP
+                <$> trKind env (tyVarKind x)
+                <*> go
+                    (BVar x : env)
+                    (shiftTy Zero q)
+                    (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+                    (shiftTy Zero lhs)
+                    (shiftTys Zero tsCur)
+                    (TVar Zero : shiftTys Zero accXs)
+                    (shiftRArgs Zero accKos)
+                    (shiftEs Zero accEs)
+                    slots
+                    xs
+    go env q argEnv lhs tsCur accXs accKos accEs (SEq _ : slots) (x : xs)
+        | isCoVar x
+        , Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType x) =
+            let Pair t1 t2 = coVarTypes x
+             in ECoLam
+                    <$> trTy env t1
+                    <*> trTy env t2
+                    <*> go
+                        (BVar x : env)
+                        (shiftTy Zero q)
+                        (ArgCo (CoVar Zero) : shiftArgs Zero argEnv)
+                        (shiftTy Zero lhs)
+                        (shiftTys Zero tsCur)
+                        (shiftTys Zero accXs)
+                        (RANom (CoVar Zero) : shiftRArgs Zero accKos)
+                        (shiftEs Zero accEs)
+                        slots
+                        xs
+    go env q argEnv lhs tsCur accXs accKos accEs (SEqR _ : slots) (x : xs)
+        | isCoVar x
+        , Just (R.Representational, l, rt) <- getEqPredTys_maybe (varType x) =
+            ECoLamR
+                <$> trLiftedTy env l
+                <*> trLiftedTy env rt
+                <*> go
+                    (BVar x : env)
+                    (shiftTy Zero q)
+                    (shiftArgs Zero argEnv)
+                    (shiftTy Zero lhs)
+                    (shiftTys Zero tsCur)
+                    (shiftTys Zero accXs)
+                    (RARep (RCoVar Zero) : shiftRArgs Zero accKos)
+                    (shiftEs Zero accEs)
+                    slots
+                    xs
+    go env q argEnv lhs tsCur accXs accKos accEs (SField fieldPi fieldTy : slots) (x : xs)
+        | not (isTyVar x || isCoVar x) = do
+            let mp = caseFieldMult q (substParamsD Zero argEnv fieldPi)
+                expectedTy = substParamsD Zero argEnv fieldTy
+            actualTy <- trTy env (varType x)
+            when (actualTy /= expectedTy) $ do
+                famIds <- familyDeclIds
+                when (not (IntSet.null (IntSet.difference (IntSet.intersection (tyRefs expectedTy) famIds) (tyRefs actualTy)))) $
+                    failM ("case binder disagrees with specialized family application: " ++ pp dc)
+            ELamR ModeP Required mp actualTy
+                <$> go
+                    (BVar x : env)
+                    (shiftTy Zero q)
+                    (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+                    (shiftTy Zero lhs)
+                    (shiftTys Zero tsCur)
+                    (shiftTys Zero accXs)
+                    (shiftRArgs Zero accKos)
+                    (EVar Zero : shiftEs Zero accEs)
+                    slots
+                    xs
+    go _ _ _ _ _ _ _ _ _ _ = failM ("alternative binders of a retained GADT match do not match constructor: " ++ pp dc)
+
+{- | Expand a missing non-vanilla GADT constructor in a retained match, using
+either an apartness contradiction from the constructor equations or the
+@DEFAULT@ right-hand side.
+-}
+gadtRetMissingAlt ::
+    Sig ->
+    [Bnd] ->
+    [(Ty, Ty, Co)] ->
+    DataCon ->
+    [Slot] ->
+    Ty ->
+    [Core.CoreExpr] ->
+    R.Type ->
+    (Expr -> Expr) ->
+    M Expr
+gadtRetMissingAlt sig env0 eqs0 dc slots0 ty0 defaultRhss resTy delayResult =
+    go env0 eqs0 slots0 ty0
+  where
+    shiftEqs = map (\(a, b', c) -> (shiftTy Zero a, shiftTy Zero b', shiftCo Zero c))
+    findApart curEnv eqs = findApartCo eqs <|> findApartCallCo sig curEnv eqs
+    go curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) =
+        ETLam ModeP kd <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) =
+        ECoLamR t1 t2 <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
+        let env' = BRefinement t1 t2 : curEnv
+            eqs' = (shiftTy Zero t1, shiftTy Zero t2, CoVar Zero) : shiftEqs eqs
+         in case findApart env' eqs' of
+                Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
+                Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
+    go curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) =
+        ELamR ModeP Required mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs [] (TCoArr lhs rhs r') =
+        let env' = BRefinement lhs rhs : curEnv
+            eqs' = (shiftTy Zero lhs, shiftTy Zero rhs, CoVar Zero) : shiftEqs eqs
+         in case findApart env' eqs' of
+                Just co -> pure (ECoLam lhs rhs (EAbsurd r' co))
+                Nothing -> case defaultRhss of
+                    [defRhs] -> ECoLam lhs rhs . delayResult <$> trExprAt env' resTy defRhs
+                    _ -> failM ("no alternative for " ++ pp dc)
+    go _ _ _ _ = failM ("importer bug: retained GADT alternative type does not match constructor: " ++ pp dc)
+
+{- | Bridge the right-hand side of GHC's trailing retained-match coercion
+@'Con \@userArgs fields |> Sym kind_co@ to the kernel's uncast @galtRTy@ target
+@reflect (ECon d j tsShifted ord xsVars kosVars esVars)@ without new syntax.
+
+First collapse nested casts via 'SCastTrans' and push a remaining cast into the
+constructor via 'SPush' ('CoStep'). Then build a reflexive telescope coercion
+over the constructor slots and instantiate each slot with 'CoInst', 'CoCoInst',
+or 'CoInstR' to align existential, equality, and field arguments via
+'CoCoArrL'.
+-}
+bridgeGadtRetRhs ::
+    Map.Map Int Decl ->
+    [Kind] ->
+    Int ->
+    Int ->
+    [Ty] ->
+    [Slot] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    Ty ->
+    Ty ->
+    Maybe Co
+bridgeGadtRetRhs decls ks d j tsShifted slots xsVars kosVars esVars t2' rhsKern
+    | t2' == rhsKern = Just (CoRefl t2')
+    | otherwise = do
+        (stepCoMay, ePushed) <- peelAndPush t2'
+        case ePushed of
+            ECon d' j' ts' ord' xs1 kos1 es1
+                | d' == nat d
+                , j' == nat j
+                , ts' == tsShifted
+                , ord' == slotOrder slots -> do
+                    argsCo <-
+                        if xs1 == xsVars && kos1 == kosVars && es1 == esVars
+                            then pure (CoRefl (reflect ePushed))
+                            else bridgeConArgsWith (bridgeCastTyWith decls) d j tsShifted slots xs1 kos1 es1 xsVars kosVars esVars
+                    pure $ case stepCoMay of
+                        Nothing -> argsCo
+                        Just sc ->
+                            if reflect ePushed == rhsKern
+                                then sc
+                                else CoTrans sc argsCo
+            _ -> Nothing
+  where
+    ord = slotOrder slots
+
+    peelAndPush (TTm e0) = goPeel Nothing e0
+    peelAndPush _ = Nothing
+
+    goPeel acc (ECast (ECast inner c1) c2) =
+        let next = ECast inner (CoTrans c1 c2)
+            step = CoStep (ECast (ECast inner c1) c2) next
+            acc' = Just (maybe step (`CoTrans` step) acc)
+         in goPeel acc' next
+    goPeel acc e@(ECast (ECon d' j' _ ord' xsGhc kosGhc esGhc) coCast)
+        | d' == nat d
+        , j' == nat j
+        , ord' == ord =
+            let coP = kpushParams ks coCast (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                pushed =
+                    ECon
+                        d'
+                        j'
+                        tsShifted
+                        ord'
+                        (kpushXs slots coP xsGhc kosGhc esGhc)
+                        (kpushKos slots coP xsGhc kosGhc esGhc)
+                        (kpushEs slots coP xsGhc kosGhc esGhc)
+                step = CoStep e pushed
+                acc' = Just (maybe step (`CoTrans` step) acc)
+             in Just (acc', pushed)
+    goPeel acc e@ECon{} = Just (acc, e)
+    goPeel _ _ = Nothing
+
+{- | Bridge two constructor applications at the same universal parameters by
+instantiating a reflexive telescope coercion over the constructor slots.
+-}
+bridgeConArgsWith ::
+    (Ty -> Ty -> Maybe Co) ->
+    Int ->
+    Int ->
+    [Ty] ->
+    [Slot] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    Maybe Co
+bridgeConArgsWith bridgeTy d j ts slots xs1 kos1 es1 xs2 kos2 es2 = do
+    tTele <- buildSlotTele 0 d j (slotOrder slots) slots (Syn.tyArgs (revTys ts)) ts [] [] [] kos1 kos2
+    instSlotTele bridgeTy slots (CoRefl tTele) xs1 kos1 es1 xs2 kos2 es2
+
+{- | Bridge two constructor applications whose universal parameters also differ
+by cast-proof irrelevance, quantifying over parameter kinds before slot binders.
+-}
+bridgeConParamsAndArgsWith ::
+    (Ty -> Ty -> Maybe Co) ->
+    [Kind] ->
+    Int ->
+    Int ->
+    [Slot] ->
+    [Ty] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    [Ty] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    Maybe Co
+bridgeConParamsAndArgsWith bridgeTy ks d j slots ts1 xs1 kos1 es1 ts2 xs2 kos2 es2 = do
+    tTele <- buildParamTele 0 ks [] []
+    cAfterParams <- instParams (CoRefl tTele) ts1 ts2
+    instSlotTele bridgeTy slots cAfterParams xs1 kos1 es1 xs2 kos2 es2
+  where
+    buildParamTele depth [] argEnv accTs =
+        buildSlotTele depth d j (slotOrder slots) slots argEnv (reverse accTs) [] [] [] kos1 kos2
+    buildParamTele depth (k : rest) argEnv accTs =
+        TAll ModeP unmatchableTy (substParamsKindD Zero argEnv k)
+            <$> buildParamTele
+                (depth + 1)
+                rest
+                (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+                (TVar Zero : shiftTys Zero accTs)
+
+    instParams c [] [] = Just c
+    instParams c (t1 : r1) (t2 : r2) = do
+        argCo <- bridgeTy t1 t2
+        instParams (CoInst c argCo) r1 r2
+    instParams _ _ _ = Nothing
+
+buildSlotTele ::
+    Int ->
+    Int ->
+    Int ->
+    [SlotTag] ->
+    [Slot] ->
+    [Arg] ->
+    [Ty] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    [RArg] ->
+    [RArg] ->
+    Maybe Ty
+buildSlotTele _ d j ord [] _ tsT accXs accKos accEs [] [] =
+    let eConTy = reflect (ECon (nat d) (nat j) tsT ord (reverse accXs) (reverse accKos) (reverse accEs))
+     in Just (TCoArr eConTy eConTy TMatchability)
+buildSlotTele depth d j ord (SEx k : ss) argEnv tsT accXs accKos accEs ks1 ks2 =
+    TAll ModeP unmatchableTy (substParamsKindD Zero argEnv k)
+        <$> buildSlotTele
+            (depth + 1)
+            d
+            j
+            ord
+            ss
+            (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+            (shiftTys Zero tsT)
+            (TVar Zero : shiftTys Zero accXs)
+            (shiftRArgs Zero accKos)
+            (shiftEs Zero accEs)
+            ks1
+            ks2
+buildSlotTele depth d j ord (SEq (MkEqn l rt) : ss) argEnv tsT accXs accKos accEs (RANom _ : ks1) (RANom _ : ks2) =
+    TCoArr (substParamsD Zero argEnv l) (substParamsD Zero argEnv rt)
+        <$> buildSlotTele
+            (depth + 1)
+            d
+            j
+            ord
+            ss
+            (ArgCo (CoVar Zero) : shiftArgs Zero argEnv)
+            (shiftTys Zero tsT)
+            (shiftTys Zero accXs)
+            (RANom (CoVar Zero) : shiftRArgs Zero accKos)
+            (shiftEs Zero accEs)
+            ks1
+            ks2
+buildSlotTele depth d j ord (SEqR _ : ss) argEnv tsT accXs accKos accEs (k1@(RARep _) : ks1) (k2@(RARep _) : ks2)
+    | k1 == k2 =
+        let k1Shifted = iterate (shiftRArg Zero) k1 !! depth
+         in buildSlotTele depth d j ord ss argEnv tsT accXs (k1Shifted : accKos) accEs ks1 ks2
+buildSlotTele depth d j ord (SField _ f : ss) argEnv tsT accXs accKos accEs ks1 ks2 =
+    TPi ModeP Required TMultMany (substParamsD Zero argEnv f)
+        <$> buildSlotTele
+            (depth + 1)
+            d
+            j
+            ord
+            ss
+            (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+            (shiftTys Zero tsT)
+            (shiftTys Zero accXs)
+            (shiftRArgs Zero accKos)
+            (EVar Zero : shiftEs Zero accEs)
+            ks1
+            ks2
+buildSlotTele _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
+
+instSlotTele ::
+    (Ty -> Ty -> Maybe Co) ->
+    [Slot] ->
+    Co ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    [Ty] ->
+    [RArg] ->
+    [Expr] ->
+    Maybe Co
+instSlotTele _ [] c [] [] [] [] [] [] = Just (CoCoArrL (RCoSub c))
+instSlotTele bridgeTy (SEx _ : ss) c (x1 : x1s) k1s e1s (x2 : x2s) k2s e2s = do
+    argCo <- bridgeTy x1 x2
+    instSlotTele bridgeTy ss (CoInst c argCo) x1s k1s e1s x2s k2s e2s
+instSlotTele bridgeTy (SEq _ : ss) c x1s (RANom k1 : k1s) e1s x2s (RANom k2 : k2s) e2s =
+    instSlotTele bridgeTy ss (CoCoInst c k1 k2) x1s k1s e1s x2s k2s e2s
+instSlotTele bridgeTy (SEqR _ : ss) c x1s (RARep r1 : k1s) e1s x2s (RARep r2 : k2s) e2s
+    | r1 == r2 = instSlotTele bridgeTy ss c x1s k1s e1s x2s k2s e2s
+instSlotTele bridgeTy (SField _ _ : ss) c x1s k1s (e1 : e1s) x2s k2s (e2 : e2s) = do
+    let t1 = reflect e1
+        t2 = reflect e2
+    guard (unreflect t1 == e1 && unreflect t2 == e2)
+    argCo <- bridgeTy t1 t2
+    instSlotTele bridgeTy ss (CoInstR c argCo) x1s k1s e1s x2s k2s e2s
+instSlotTele _ _ _ _ _ _ _ _ _ = Nothing
 
 {- Note [Native index alias alternatives]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -15089,11 +15637,12 @@ can append a trailing nominal proof 'CoVar' (@isNativeIndexedDataAlt@ or
 @isStrictRetainedRecordDataAlt@ in @GHC.Core.Lint@) even when the alternative
 body does not use that proof.
 
-The kernel's 'ECaseR' currently covers vanilla constructors only. When the
-trailing nominal proof 'CoVar' on a non-vanilla constructor does not occur free
-in the alternative body ('exprFreeVars'), dropping it yields an ordinary GADT
-alternative checked by 'trCase' and 'ECase'. When the proof is live, it stays
-attached and 'trCaseR' fails closed cleanly.
+When the trailing nominal proof 'CoVar' on a non-vanilla constructor does not
+occur free in the alternative body ('exprFreeVars'), dropping it yields an
+ordinary GADT alternative checked by 'trCase' and 'ECase'. When the proof is
+live, it stays attached and 'trCaseR' translates it into 'ECaseR' through
+'AltsRConsGadt', while constructors with unsupported slots ('SPrimField' or
+'SSizeOrd') fail closed.
 -}
 
 {- | Translate a case with a @DEFAULT [cv]@ native index alias alternative.

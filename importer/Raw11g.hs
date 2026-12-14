@@ -293,7 +293,7 @@ checkAliasControls cc = do
     checkLastRejects "alias-wrong-rhs" cc ext (binds ++ [bWrong]) "aliasWrongRhs" "disagrees with scrutinee index"
     checkLastRejects "alias-multi-bndr" cc ext (binds ++ [bMulti]) "aliasMultiBndr" "invalid DEFAULT alternative binders"
     checkLastRejects "alias-escape" cc ext (binds ++ [bEscape]) "aliasEscape" "escapes result type"
-    checkLastRejects "live-non-vanilla-proof" cc ext (binds ++ [bLiveGadt]) "liveNonVanillaProof" "retained match on non-vanilla constructor"
+    checkLastRejects "live-non-vanilla-proof" cc ext (binds ++ [bLiveGadt]) "liveNonVanillaProof" "cannot bridge retained GADT coercion RHS"
   where
     findGHeap = go
       where
