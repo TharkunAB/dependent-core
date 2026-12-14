@@ -380,18 +380,24 @@ run_pool() {
   spawn_job run_check_module 29 "Data.Algebra.Dependent" 0 54 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
   spawn_job run_check_module 30 "Data.Lattice.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Lattice/Order/Dependent.hs"
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
-  spawn_job run_check_module 32 "Data.Category.Dependent" 0 68 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
-    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 86 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
-    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso natIsoSym \
-    '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \
+  spawn_job run_check_module 32 "Data.Category.Dependent" 0 89 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' '$fCategorykDiscrete' \
+    '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
+    haskCatIsoToIso isoToHaskCatIso unHaskCatIso
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 117 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
+    idGenNT vCompGenNT natIsoRefl natIsoSym natIsoTrans \
+    '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' '$fGenCatTYPEFunCat' \
     maybeMapId listMapComp pairMapId eitherMapId funHComp plusLESpec
   spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 52 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
     leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidFstOp setoidSndEval setoidSndOp \
     initialUnique terminalUnique productUnique pullbackPasting limitUnique \
     minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec
-  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 26 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
-    unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec
+  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 75 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
+    unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec \
+    '$fGenCatTYPESetoidHom' '$fGenCatTYPEPSh' \
+    yonedaToSpec yonedaFrom yonedaToFrom yonedaFromTo yonedaNatObj yonedaNatPresheaf \
+    yonedaFull yonedaFaithful yonedaFullAndFaithful
   spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 81 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
     '$fGenCatUnitUnitCat_$ccompSpec' '$ceqRefl' '$ceqSym' '$ceqTrans' bDecide boolDoubleNegElim boolExcludedMiddle \
     exponentialUnique subobjectClassifierUnique toposPowerObj heytingMeetDistributesOverJoin \
@@ -480,9 +486,11 @@ run_pool() {
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   spawn_job run_check_module 86 "Data.Relation.Rewriting.Dependent" 1 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   spawn_job run_check_module 87 "Data.Relation.WellFounded.Dependent" 1 4 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
-  spawn_job run_check_module 88 "Data.Category.Dependent" 1 45 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+  spawn_job run_check_module 88 "Data.Category.Dependent" 1 72 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
     --dep "$nat_proof" --dep "$nat_properties_proof" compPreorder '$fCategoryNatPreorderMor1' '$fCategoryNatPreorderMor2' \
-    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' --check-only '$fCategoryOpsNatPreorderMor'
+    '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' \
+    '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
+    --check-only '$fCategoryOpsNatPreorderMor'
   spawn_job run_check_module 89 "Control.Monad.Chain.Dependent" 1 21 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
 
   local pid rc=0
