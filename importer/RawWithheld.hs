@@ -257,6 +257,24 @@ run libdir outDir upFile unFile unClientFile = do
         "no reduction for the axiom"
         (runNoDep (ccExtEnv ccUnClient) [badUninterpBind])
 
+    -- 1d'. Opaque index-valued U:halfU: identity checks, forged reduction rejects.
+    let uHalfAppZ = mkTyConApp uHalfUTc [zTy]
+        okHalfUBind = mkStuckId 170 "okHalfU" uHalfAppZ
+        badHalfUFamBind = mkBadReduction 172 "badHalfUFam" uHalfAppZ zTy
+        runNoDepUn binds = importBindsForFamilies (ccPlatform ccUn) (ccFamilies ccUn) (ccExtEnv ccUn) binds
+    case runNoDepUn [okHalfUBind] of
+        Right (Imported sig [Binding _ (Right ty) (Right expr) _]) ->
+            case checkClosed sig expr of
+                Just (Checked _ actual _) | actual == ty -> pure ()
+                _ -> fail "okHalfU failed kernel check"
+        Right (Imported _ [Binding _ (Left err) _ _]) -> fail ("okHalfU type error: " ++ err)
+        Right (Imported _ [Binding _ _ (Left err) _]) -> fail ("okHalfU expr error: " ++ err)
+        other -> fail ("okHalfU unexpectedly failed: " ++ show (either id (const "wrong bindings") other))
+    expectReject
+        "no-dep U:halfU forged reduction"
+        "no reduction for the axiom"
+        (runNoDepUn [badHalfUFamBind])
+
     -- 1e. Value-level cache isolation: value-level call to halfW checks and populates caches,
     --     then a subsequent type-level reduction of halfW (and of a source-table wrapper calling halfW)
     --     still rejects!

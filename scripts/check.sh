@@ -2305,9 +2305,10 @@ check_ohs_withheld_opt() {
     "$ROOT/importer/examples/DepWithheldUn.hs" "$wh_dir/DepWithheldUn.ohs"
   wh_un_rows=$("$build_dir/dhcore-check" --inspect "$wh_dir/DepWithheldUn.ohs")
   wh_un=$("$build_dir/dhcore-check" "$wh_dir/DepWithheldUn.ohs" plain) || { echo "$wh_un"; exit 1; }
-  grep -q '^bindings: 5 verified, 1 transparent, 0 assumed,' <<<"$wh_un_rows" &&
+  grep -q '^bindings: 7 verified, 1 transparent, 0 assumed,' <<<"$wh_un_rows" &&
     grep -q '^OK   halfW ' <<<"$wh_un" &&
     grep -q '^OK   halfU ' <<<"$wh_un" &&
+    grep -q '^OK   ownHalfU ' <<<"$wh_un" &&
     grep -q '^OK   ownUninterp ' <<<"$wh_un" || {
     echo "$wh_un_rows"; echo "$wh_un"; echo "FAIL DepWithheldUn.ohs (-O$opt): withheld non-axiom functions must not be transparent"; exit 1;
   }
