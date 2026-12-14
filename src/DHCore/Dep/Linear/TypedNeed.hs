@@ -29,13 +29,42 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCoAppR,
     preserveNeedSizeOrdApp,
     ErasedBetaForm (..),
+    erasedUseType,
     preserveNeedTAppBeta,
     instantiateUsage (..),
     preserveNeedMultAppBeta,
     preserveNeedMultArrowBeta,
     MultAppTree (..),
+    MultLitArms (..),
     MultOrdArms (..),
     MultRetainedArms (..),
+    MultSlots (..),
+    CheckedMultAppTree (..),
+    checkLTNat,
+    checkScopedMult,
+    multTreeUsage,
+    multSlotsUsage,
+    multLitArmsUsage,
+    multOrdArmsUsage,
+    multRetainedArmsUsage,
+    multLevelLt,
+    floatedLetGrade (..),
+    weakenGrade,
+    liftAppIndex,
+    liftAppBudget,
+    liftAppLowerShift,
+    liftLetProduct,
+    liftLetGrades,
+    liftLetBudget,
+    liftLetScrutBudget,
+    finishLiftIntAdd,
+    liftLitCaseIndex,
+    liftMatchCaseIndex,
+    liftOrdCaseIndex,
+    prependFloatBudget,
+    soloArmGradeKind,
+    scaleOneBudget,
+    checkMultAppTree,
     recoverMultAppTree,
     recoverCheckedMultAppTree,
     preserveCheckedNeedMultBeta,
@@ -100,10 +129,10 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, ltSuccR, thickGt, thickLt)
-import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), subMultUnique, tyUnique)
+import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), coUnique, rcoUnique, subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen, tyTypeScopedU)
 import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
-import DHCore.Dep.Context (Insert (InsS, InsZ), conPartsKArgs, entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, slotMultsPis, typeOfD)
+import DHCore.Dep.Context (AllParts (AllParts), ArrParts (ArrParts), CoArrParts (CoArrParts), Insert (InsS, InsZ), PiParts (PiParts), RCoArrParts (RCoArrParts), SizeArrParts (SizeArrParts), allParts, arrParts, coArrParts, coEnds, conPartsKArgs, entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, piParts, rcoArrParts, rcoEnds, sizeArrParts, slotMultsPis, subMultEnds, typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
@@ -136,14 +165,13 @@ import DHCore.Dep.Linear.Mult (
     substUsage (..),
     uAdd (..),
     uAddAssoc,
-    uAddComm,
     uAddZeroL,
     uAddZeroR,
     uScale (..),
  )
 import DHCore.Dep.Linear.Preserve (addCtxRearrange3, removeAtAddCtx, removeAtScaleCtx, sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxRemoveAt, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (CheckedOrdinaryCaseUsage (CheckedOrdinaryCaseUsage), CheckedRetainedCaseUsage (CheckedRetainedCaseUsage), CheckedTypedUsage (CheckedTypedUsage), MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), checkOrdinaryCaseUsage, checkRetainedCaseUsage, checkTypedUsage, letIndexToTermVarOk, parseMultAt, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), ParsedMult (ParsedMult), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk (..), TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, parseMultAt, typedAltsRUsageBF, typedAltsRUsageLen, typedAltsUsageBF, typedAltsUsageLen, typedLitAltsUsageLen, typedSlotsUsageBF, typedSlotsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons, BFCNil),
     LetTermVarOk,
@@ -181,12 +209,13 @@ import DHCore.Dep.Linear.Usage (
     usageAt (..),
     usageAtBF,
     zeroCtx (..),
+    zeroCtxBF,
     zeroCtxLen,
  )
 import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, SizeOrdEntry, TermEntry, TypeEntry))
 import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, substGAltTy, substGAltTyEnv, typedCanon)
-import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substShiftArgs, substTyArgs, substUnreflect)
+import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs, substParamsDUTy, substShiftArgs, substTyArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
@@ -195,10 +224,10 @@ import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), FieldsOf (..), I
 import DHCore.Dep.Step (applyOrd (..), applySlots (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvidence, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst, substApplyTyArgs, substCohRepl, substFieldMultsOk, substReflect, substRevTys, substSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
-import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), hitOf, lookupSubst, thickOf, tySubst, under)
+import DHCore.Dep.Subst (Hit (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt (SS, SZ), Thick (ThS0, ThSS, ThZ), apartSubst, coSubst, hitOf, lookupSubst, rcoSubst, thickOf, tySubst, under)
 import qualified DHCore.Dep.Subst as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substTy (..), substTys (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substRArgs (..), substTy (..), substTys (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), Apart, CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType (..), KArgs, LitBranches (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -1910,13 +1939,53 @@ instantiateDropUsage _ _ _ [] = Refl
 instantiateDropUsage Zero _ _ (_ : _) = Refl
 instantiateDropUsage (Succ c) level m (_ : d) = case instantiateDropUsage c level m d of Refl -> Refl
 
--- | A tree of ordinary and erased applications and ordinary lambdas.
+-- | Decide whether a de Bruijn index lies below the context depth.
+checkLTNat :: foreach (x :: Nat) (n :: Nat) -> Maybe (LTNat x n)
+checkLTNat Zero (Succ _) = Just (LESucc LEZero)
+checkLTNat (Succ x) (Succ n) = case checkLTNat x n of
+    Just lt -> Just (LESucc lt)
+    Nothing -> Nothing
+checkLTNat _ Zero = Nothing
+
+-- | Decide whether every variable in a parsed multiplicity lies within @n@.
+checkScopedMult ::
+    foreach (n :: Nat) (mp :: Ty) ->
+    MultOfTy n mp grade ->
+    Maybe (ScopedU n (eraseTy mp))
+checkScopedMult _ TMultOne MOOne = Just (SUNode SUsNil)
+checkScopedMult _ TMultMany MOMany = Just (SUNode SUsNil)
+checkScopedMult n (TVar x) MOVar = case checkLTNat x n of
+    Just lt -> Just (SUVar lt)
+    Nothing -> Nothing
+checkScopedMult n (TMultMul p q) (MOMul gp gq) =
+    case (checkScopedMult n p gp, checkScopedMult n q gq) of
+        (Just sp, Just sq) -> Just (SUNode (SUsCons (SUNom sp) (SUsCons (SUNom sq) SUsNil)))
+        _ -> Nothing
+
+-- | A tree of scoped graded usage derivations closed under multiplicity beta and weakening.
 type MultAppTree :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
 data MultAppTree sig g e a d where
     MultAppLeaf ::
         ErasedBetaForm e ->
         TypedUsageOk sig g e a d ->
         MultAppTree sig g e a d
+    MultAppMatch ::
+        Is g ->
+        MultAppTree sig g (EMatch m) TMatchability (zeroCtx g)
+    MultAppMultOne ::
+        Is g ->
+        MultAppTree sig g EMultOne TMultiplicity (zeroCtx g)
+    MultAppMultMany ::
+        Is g ->
+        MultAppTree sig g EMultMany TMultiplicity (zeroCtx g)
+    MultAppMultMul ::
+        MultAppTree sig g p TMultiplicity dp ->
+        MultAppTree sig g q TMultiplicity dq ->
+        MultAppTree sig g (EMultMul p q) TMultiplicity (addCtx dp dq)
+    MultAppIntAdd ::
+        MultAppTree sig g a (TPrim PInt) da ->
+        MultAppTree sig g b (TPrim PInt) db ->
+        MultAppTree sig g (EIntAdd w a b) (TPrim PInt) (addCtx (scaleCtx MMany da) (scaleCtx MMany db))
     MultAppNode ::
         forall {sig} {g} {b} {f} {x} {tm} {mf} {a} {df} {dx}.
         foreach (p :: Ty) (grade :: Mult) ->
@@ -1985,6 +2054,22 @@ data MultAppTree sig g e a d where
         MultAppTree sig (ESizeOrd p : g) body (shiftTy Zero r) (u : d) ->
         SubUsage u UZero ->
         MultAppTree sig g (ESizeOrdLam p body) (TSizeArr p r) d
+    MultAppCon ::
+        LookupAlg sig d ks cs ->
+        Lookup cs i (MkCon slots) ->
+        MultSlots sig g slots xs kos es (tyArgs (revTys ts)) delta ->
+        MultAppTree sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts) delta
+    MultAppSolo ::
+        MultAppTree sig g field a d ->
+        MultAppTree sig g (ESolo field) (TSolo a) d
+    MultAppCaseSolo ::
+        forall {sig} {g} {r} {producer} {arm} {a} {dp} {da}.
+        foreach (q :: Ty) (grade :: Mult) ->
+        SoloArmMult q ->
+        MultOfTy (lenCtx g) q grade ->
+        MultAppTree sig g producer (TSolo a) dp ->
+        MultAppTree sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+        MultAppTree sig g (ECaseSolo producer arm) r (addCtx da (scaleCtx grade dp))
     MultAppMatchCase ::
         forall {sig} {g} {r} {scrut} {matched} {unmatched} {ds} {dm} {du}.
         foreach (grade :: Mult) ->
@@ -2026,10 +2111,60 @@ data MultAppTree sig g e a d where
         SubUsage u (UMult grade) ->
         LetIndexOk p body ->
         MultAppTree sig g (ELet p dom rhs body) (lowerTy r) (addCtx db (scaleCtx grade dr))
+    MultAppFix ::
+        forall {sig} {g} {body} {d0} {de}.
+        foreach (a :: Ty) ->
+        MultAppTree sig (ETerm a : g) body (shiftTy Zero a) (d0 : de) ->
+        MultAppTree sig g (EFix a body) a (scaleCtx MMany de)
+    MultAppAbsurd ::
+        CoHas sig g co t1 t2 ->
+        Apart t1 t2 ->
+        BotFreeCtx d ->
+        SameLen g d ->
+        MultAppTree sig g (EAbsurd r co) r d
+    MultAppCast ::
+        CoHas sig g co a b ->
+        MultAppTree sig g body a d ->
+        MultAppTree sig g (ECast body co) b d
+    MultAppCastR ::
+        RCoHas sig g rco a b ->
+        MultAppTree sig g body a d ->
+        MultAppTree sig g (ECastR body rco) b d
     MultAppSubMult ::
         SubMultHas sig g co a b ->
         MultAppTree sig g body a d ->
         MultAppTree sig g (ESubMult body co) b d
+
+-- | Scoped constructor slots aligned with 'TypedSlotsUsageOk'.
+type MultSlots :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Arg -> UsageCtx -> Type
+data MultSlots sig g slots xs kos es env delta where
+    MultSlotsNil ::
+        Is g ->
+        MultSlots sig g [] [] [] [] env (zeroCtx g)
+    MultSlotsEx ::
+        MultSlots sig g slots xs kos es (ArgTy x : env) delta ->
+        MultSlots sig g (SEx k : slots) (x : xs) kos es env delta
+    MultSlotsEq ::
+        MultSlots sig g slots xs kos es (ArgCo ko : env) delta ->
+        MultSlots sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env delta
+    MultSlotsEqR ::
+        MultSlots sig g slots xs kos es env delta ->
+        MultSlots sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env delta
+    MultSlotsSizeOrd ::
+        MultSlots sig g slots xs kos es env delta ->
+        MultSlots sig g (SSizeOrd rel s l rt : slots) xs (RASizeOrd ev : kos) es env delta
+    MultSlotsPrim ::
+        MultAppTree sig g e (TPrim p) de ->
+        MultSlots sig g slots xs kos es env dr ->
+        MultSlots sig g (SPrimField p : slots) xs kos (e : es) env (addCtx (scaleCtx MMany de) dr)
+    MultSlotsField ::
+        forall {sig} {g} {xs} {kos} {env} {slots} {es} {mp} {f} {e} {de} {dr}.
+        foreach (grade :: Mult) ->
+        ScopedU (lenCtx g) (eraseTy (substParamsD Zero env mp)) ->
+        MultOfTy (lenCtx g) (substParamsD Zero env mp) grade ->
+        MultAppTree sig g e (substParamsD Zero env f) de ->
+        MultSlots sig g slots xs kos es (ArgTy (reflect e) : env) dr ->
+        MultSlots sig g (SField mp f : slots) xs kos (e : es) env (addCtx (scaleCtx grade de) dr)
 
 -- | The literal arms and default under their actual primitive binder.
 type MultLitArms :: Sig -> List Entry -> PrimTy -> Mult -> List PrimLit -> List Expr -> Expr -> Ty -> UsageCtx -> Type
@@ -2080,12 +2215,76 @@ data MultRetainedArms sig g q alts cs ts idx d j r da where
         MultRetainedArms sig g q (a2 : alts) (c2 : cs) ts idx d (Succ j) r dr ->
         MultRetainedArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts idx d j r (supCtx da dr)
 
+-- | Project a scoped tree directly to its underlying 'TypedUsageOk' derivation.
+multTreeUsage :: MultAppTree sig g e a d -> TypedUsageOk sig g e a d
+multTreeUsage (MultAppLeaf _ u) = u
+multTreeUsage (MultAppMatch g) = TUOMatch g
+multTreeUsage (MultAppMultOne g) = TUOMultOne g
+multTreeUsage (MultAppMultMany g) = TUOMultMany g
+multTreeUsage (MultAppMultMul p q) = TUOMultMul (multTreeUsage p) (multTreeUsage q)
+multTreeUsage (MultAppIntAdd a b) = TUOIntAdd (multTreeUsage a) (multTreeUsage b)
+multTreeUsage (MultAppNode _ grade _ parsed f x) = TUOApp (Is grade) parsed (multTreeUsage f) (multTreeUsage x)
+multTreeUsage (MultAppRetained _ grade _ _ parsed f x) = TUOAppR (Is grade) parsed (multTreeUsage f) (multTreeUsage x)
+multTreeUsage (MultAppType _ f) = TUOTApp (multTreeUsage f)
+multTreeUsage (MultAppCo _ f) = TUOCoApp (multTreeUsage f)
+multTreeUsage (MultAppRep _ f) = TUOCoAppR (multTreeUsage f)
+multTreeUsage (MultAppOrder f) = TUOSizeOrdApp (multTreeUsage f)
+multTreeUsage (MultAppLam _ grade _ _ _ parsed body sub) = TUOLam (Is grade) parsed (multTreeUsage body) sub
+multTreeUsage (MultAppLamR _ grade _ _ _ parsed body sub) = TUOLamR (Is grade) parsed (multTreeUsage body) sub
+multTreeUsage (MultAppTLam body sub) = TUOTLam (multTreeUsage body) sub
+multTreeUsage (MultAppCoLam body sub) = TUOCoLam (multTreeUsage body) sub
+multTreeUsage (MultAppRepLam body sub) = TUOCoLamR (multTreeUsage body) sub
+multTreeUsage (MultAppOrderLam _ body sub) = TUOSizeOrdLam (multTreeUsage body) sub
+multTreeUsage (MultAppCon decl ctor slots) = TUOCon decl ctor (multSlotsUsage slots)
+multTreeUsage (MultAppSolo field) = TUOSolo (multTreeUsage field)
+multTreeUsage (MultAppCaseSolo _ grade _ parsed prod arm) = TUOCaseSolo (Is grade) parsed (multTreeUsage prod) (multTreeUsage arm)
+multTreeUsage (MultAppMatchCase grade scrut yes no) = TUOCaseMatch (Is grade) (multTreeUsage scrut) (multTreeUsage yes) (multTreeUsage no)
+multTreeUsage (MultAppLitCase _ grade scrut arms) = TUOCaseLit (Is grade) (multTreeUsage scrut) (multLitArmsUsage arms)
+multTreeUsage (MultAppOrdCase _ grade _ _ _ _ parsed decl scrut arms) = TUOCase (Is grade) parsed decl (multTreeUsage scrut) (multOrdArmsUsage arms)
+multTreeUsage (MultAppRetainedCase _ grade _ _ _ _ parsed decl scrut arms) = TUOCaseR (Is grade) parsed decl (multTreeUsage scrut) (multRetainedArmsUsage arms)
+multTreeUsage (MultAppLet _ grade _ _ _ parsed rhs body sub index) =
+    TUOLet (Is grade) parsed (multTreeUsage rhs) (multTreeUsage body) sub (letIndexToTermVarOk parsed index)
+multTreeUsage (MultAppFix _ body) = TUOFix (multTreeUsage body)
+multTreeUsage (MultAppAbsurd co apart bf len) = TUOAbsurd co apart bf len
+multTreeUsage (MultAppCast co body) = TUOCast co (multTreeUsage body)
+multTreeUsage (MultAppCastR rco body) = TUOCastR rco (multTreeUsage body)
+multTreeUsage (MultAppSubMult sm body) = TUOSubMult sm (multTreeUsage body)
+
+-- | Project scoped constructor slots to 'TypedSlotsUsageOk'.
+multSlotsUsage :: MultSlots sig g slots xs kos es env d -> TypedSlotsUsageOk sig g slots xs kos es env d
+multSlotsUsage (MultSlotsNil g) = TSUNil g
+multSlotsUsage (MultSlotsEx rest) = TSUEx (multSlotsUsage rest)
+multSlotsUsage (MultSlotsEq rest) = TSUEq (multSlotsUsage rest)
+multSlotsUsage (MultSlotsEqR rest) = TSUEqR (multSlotsUsage rest)
+multSlotsUsage (MultSlotsSizeOrd rest) = TSUSizeOrd (multSlotsUsage rest)
+multSlotsUsage (MultSlotsPrim e rest) = TSUPrim (multTreeUsage e) (multSlotsUsage rest)
+multSlotsUsage (MultSlotsField grade _ parsed e rest) = TSUField (Is grade) parsed (multTreeUsage e) (multSlotsUsage rest)
+
+-- | Project scoped literal arms to 'TypedLitAltsUsageOk'.
+multLitArmsUsage :: MultLitArms sig g p q ks arms def r d -> TypedLitAltsUsageOk sig g p q ks arms def r d
+multLitArmsUsage (MultLitDefault def sub) = TLUNil (multTreeUsage def) sub
+multLitArmsUsage (MultLitArm arm sub rest) = TLUCons (multTreeUsage arm) sub (multLitArmsUsage rest)
+
+-- | Project scoped ordinary arms to 'TypedAltsUsageOk'.
+multOrdArmsUsage :: MultOrdArms sig g q alts cs ts r d -> TypedAltsUsageOk sig g q alts cs ts r d
+multOrdArmsUsage (MultOrdEmpty bf len) = TAUEmpty bf len
+multOrdArmsUsage (MultOrdOne sm arm) = TAUOne sm (multTreeUsage arm)
+multOrdArmsUsage (MultOrdCons sm arm rest) = TAUCons sm (multTreeUsage arm) (multOrdArmsUsage rest)
+
+-- | Project scoped retained arms to 'TypedAltsRUsageOk'.
+multRetainedArmsUsage :: MultRetainedArms sig g q alts cs ts idx d j r da -> TypedAltsRUsageOk sig g q alts cs ts idx d j r da
+multRetainedArmsUsage (MultRetainedEmpty bf len) = TARUEmpty bf len
+multRetainedArmsUsage (MultRetainedOne fo fm arm) = TARUOne fo fm (multTreeUsage arm)
+multRetainedArmsUsage (MultRetainedCons fo fm arm rest) = TARUCons fo fm (multTreeUsage arm) (multRetainedArmsUsage rest)
+
 {- | Recover a scoped application tree from the kernel and usage derivations.
-This fragment covers literal branches, ordinary and retained functions,
-erased type and coercion binders, all four erased application forms,
-matchability and literal cases, ordinary let and directed submultiplicity. Use the checked variant when
-a size-order lambda has a known result type. Return nothing outside the
-supported rules.
+This fragment covers literal branches, matchability and multiplicity constants,
+integer addition, ordinary and retained functions, erased type and coercion
+binders, all four erased application forms, constructors across all six slot
+kinds, Solo values and cases, matchability and literal cases, ordinary let,
+fixed points, nominal and representational casts, directed submultiplicity,
+and absurd branches. Use 'checkMultAppTree' when checking directly from
+'HasType' with nested cases or size-order lambdas.
 -}
 recoverMultAppTree ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -2102,13 +2301,26 @@ recoverMultAppTree sig g e wf typing use = case e of
         (TyVarTR expected, TUOVarTR _ _ actual) -> case lookupEntryUnique expected actual of
             Refl -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar x)) use)
         _ -> Nothing
+    EMatch _ -> case (typing, use) of
+        (TyMatch, TUOMatch isG) -> Just (Refl, MultAppMatch isG)
+    EMultOne -> case (typing, use) of
+        (TyMultOne, TUOMultOne isG) -> Just (Refl, MultAppMultOne isG)
+    EMultMany -> case (typing, use) of
+        (TyMultMany, TUOMultMany isG) -> Just (Refl, MultAppMultMany isG)
+    EMultMul p q -> case (typing, use) of
+        (TyMultMul pTy qTy, TUOMultMul pUse qUse) ->
+            case (recoverMultAppTree sig g p wf pTy pUse, recoverMultAppTree sig g q wf qTy qUse) of
+                (Just (Refl, pTree), Just (Refl, qTree)) -> Just (Refl, MultAppMultMul pTree qTree)
+                _ -> Nothing
     ELit _ -> case (typing, use) of
         (TyLit, TUOLit _) -> Just (Refl, MultAppLeaf (ErasedBetaBase LitBranchValue) use)
     EIntAdd _ f x -> case (typing, use) of
-        (TyIntAdd _ _, TUOIntAdd _ _) ->
+        (TyIntAdd fTy xTy, TUOIntAdd fUse xUse) ->
             case (literalBranchForm f, literalBranchForm x) of
                 (Just lf, Just lx) -> Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchAdd lf lx)) use)
-                _ -> Nothing
+                _ -> case (recoverMultAppTree sig g f wf fTy fUse, recoverMultAppTree sig g x wf xTy xUse) of
+                    (Just (Refl, fTree), Just (Refl, xTree)) -> Just (Refl, MultAppIntAdd fTree xTree)
+                    _ -> Nothing
     ETApp f _ -> case (typing, use) of
         (TyTApp fnTy _, TUOTApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
             Just (Refl, fn) -> case typeOfD sig g f fnTy of
@@ -2199,6 +2411,45 @@ recoverMultAppTree sig g e wf typing use = case e of
                 (Just (Refl, rhsTree), Just (Refl, bodyTree)) -> case typeOfD sig (ETerm dom : g) body bodyTy of
                     Is r -> Just (Refl, MultAppLet p grade dom r kp parsed rhsTree bodyTree headBound index)
                 _ -> Nothing
+    ECon _ _ ts _ xs kos es -> case (typing, use) of
+        (TyCon decl1 ctor1 _ slotsTy, TUOCon decl2 ctor2 slotsUse) ->
+            case lookupAlgUnique decl1 decl2 of
+                AlgEq Refl Refl -> case lookupUnique ctor1 ctor2 of
+                    Refl -> case algConsVal sig decl1 of
+                        Is cs -> case lookupVal cs ctor1 of
+                            Is (MkCon slots) ->
+                                case recoverMultSlots sig g slots xs kos es (tyArgs (revTys ts)) wf slotsTy slotsUse of
+                                    Just slotsTree -> Just (Refl, MultAppCon decl1 ctor1 slotsTree)
+                                    Nothing -> Nothing
+    ESolo field -> case (typing, use) of
+        (TySolo _ fieldTy, TUOSolo fieldUse) ->
+            case recoverMultAppTree sig g field wf fieldTy fieldUse of
+                Just (Refl, fieldTree) -> Just (Refl, MultAppSolo fieldTree)
+                Nothing -> Nothing
+    ECaseSolo producer arm -> case (typing, use) of
+        (TyCaseSolo solo prodTy armTy _, TUOCaseSolo (Is grade) parsed prodUse armUse) ->
+            case (recoverMultAppTree sig g producer wf prodTy prodUse, recoverMultAppTree sig g arm wf armTy armUse) of
+                (Just (Refl, prodTree), Just (Refl, armTree)) -> case solo of
+                    SoloOne -> Just (Refl, MultAppCaseSolo TMultOne grade SoloOne parsed prodTree armTree)
+                    SoloMany -> Just (Refl, MultAppCaseSolo TMultMany grade SoloMany parsed prodTree armTree)
+                _ -> Nothing
+    EFix a body -> case (typing, use) of
+        (TyFix ka bodyTy, TUOFix bodyUse) ->
+            case recoverMultAppTree sig (ETerm a : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+                Just (Refl, bodyTree) -> Just (Refl, MultAppFix a bodyTree)
+                Nothing -> Nothing
+    EAbsurd _ _ -> case (typing, use) of
+        (TyAbsurd _ _ _, TUOAbsurd co apart bf len) -> Just (Refl, MultAppAbsurd co apart bf len)
+    ECast body _ -> case use of
+        TUOCast co child -> case typing of
+            TyCast bodyTy sourceCo _ -> recoverMultCast sig g body wf bodyTy sourceCo co child
+            TyCastSolo bodyTy sourceCo _ -> recoverMultCast sig g body wf bodyTy sourceCo co child
+            TyCastPrim bodyTy sourceCo -> recoverMultCast sig g body wf bodyTy sourceCo co child
+    ECastR body _ -> case use of
+        TUOCastR rco child -> case typing of
+            TyCastR bodyTy sourceRCo _ -> recoverMultCastR sig g body wf bodyTy sourceRCo rco child
+            TyCastRSolo bodyTy sourceRCo _ -> recoverMultCastR sig g body wf bodyTy sourceRCo rco child
+            TyCastRPrim bodyTy sourceRCo -> recoverMultCastR sig g body wf bodyTy sourceRCo rco child
     ESubMult e0 _ -> case (typing, use) of
         (TySubMult innerTy sourceCo, TUOSubMult usageCo innerUse) ->
             case subMultUnique sourceCo usageCo of
@@ -2206,6 +2457,81 @@ recoverMultAppTree sig g e wf typing use = case e of
                     Just (_, tree) -> Just (Refl, MultAppSubMult usageCo tree)
                     Nothing -> Nothing
     _ -> Nothing
+
+-- | Align nominal cast endpoints by coercion determinacy before recursing on the cast body.
+recoverMultCast ::
+    foreach (sig :: Sig) (g :: List Entry) (body :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g body a ->
+    CoHas sig g co a b ->
+    CoHas sig g co c d ->
+    TypedUsageOk sig g body c u ->
+    Maybe (Tuple2 (b :~: d) (MultAppTree sig g (ECast body co) d u))
+recoverMultCast sig g body wf bodyTy sourceCo usageCo child =
+    case coUnique sourceCo usageCo of
+        CoEndsEq Refl Refl -> case recoverMultAppTree sig g body wf bodyTy child of
+            Just (_, tree) -> Just (Refl, MultAppCast usageCo tree)
+            Nothing -> Nothing
+
+-- | Align representational cast endpoints by coercion determinacy before recursing on the cast body.
+recoverMultCastR ::
+    foreach (sig :: Sig) (g :: List Entry) (body :: Expr) ->
+    WfCtx sig g ->
+    HasType sig g body a ->
+    RCoHas sig g rco a b ->
+    RCoHas sig g rco c d ->
+    TypedUsageOk sig g body c u ->
+    Maybe (Tuple2 (b :~: d) (MultAppTree sig g (ECastR body rco) d u))
+recoverMultCastR sig g body wf bodyTy sourceRCo usageRCo child =
+    case rcoUnique sourceRCo usageRCo of
+        CoEndsEq Refl Refl -> case recoverMultAppTree sig g body wf bodyTy child of
+            Just (_, tree) -> Just (Refl, MultAppCastR usageRCo tree)
+            Nothing -> Nothing
+
+-- | Recover constructor slots across all six slot kinds from typing and usage.
+recoverMultSlots ::
+    foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    WfCtx sig g ->
+    SlotsOk sig g slots xs kos es env ->
+    TypedSlotsUsageOk sig g slots xs kos es env d ->
+    Maybe (MultSlots sig g slots xs kos es env d)
+recoverMultSlots _ _ [] [] [] [] _ _ SlotsNil (TSUNil isG) = Just (MultSlotsNil isG)
+recoverMultSlots sig g (SEx _ : slots) (x : xs) kos es env wf (SlotsEx _ restTy) (TSUEx restUse) =
+    case recoverMultSlots sig g slots xs kos es (ArgTy x : env) wf restTy restUse of
+        Just rest -> Just (MultSlotsEx rest)
+        Nothing -> Nothing
+recoverMultSlots sig g (SEq _ : slots) xs (RANom co : kos) es env wf (SlotsEq _ restTy) (TSUEq restUse) =
+    case recoverMultSlots sig g slots xs kos es (ArgCo co : env) wf restTy restUse of
+        Just rest -> Just (MultSlotsEq rest)
+        Nothing -> Nothing
+recoverMultSlots sig g (SEqR _ : slots) xs (RARep _ : kos) es env wf (SlotsEqR _ restTy) (TSUEqR restUse) =
+    case recoverMultSlots sig g slots xs kos es env wf restTy restUse of
+        Just rest -> Just (MultSlotsEqR rest)
+        Nothing -> Nothing
+recoverMultSlots sig g (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env wf (SlotsSizeOrd _ restTy) (TSUSizeOrd restUse) =
+    case recoverMultSlots sig g slots xs kos es env wf restTy restUse of
+        Just rest -> Just (MultSlotsSizeOrd rest)
+        Nothing -> Nothing
+recoverMultSlots sig g (SPrimField _ : slots) xs kos (e : es) env wf (SlotsPrim eTy restTy) (TSUPrim eUse restUse) =
+    case (recoverMultAppTree sig g e wf eTy eUse, recoverMultSlots sig g slots xs kos es env wf restTy restUse) of
+        (Just (Refl, eTree), Just rest) -> Just (MultSlotsPrim eTree rest)
+        _ -> Nothing
+recoverMultSlots sig g (SField mp _ : slots) xs kos (e : es) env wf (SlotsField eTy restTy) (TSUField (Is grade) parsed eUse restUse) =
+    case ( checkScopedMult (lenCtx g) (substParamsD Zero env mp) parsed
+         , recoverMultAppTree sig g e wf eTy eUse
+         , recoverMultSlots sig g slots xs kos es (ArgTy (reflect e) : env) wf restTy restUse
+         ) of
+        (Just scope, Just (Refl, eTree), Just rest) -> Just (MultSlotsField grade scope parsed eTree rest)
+        _ -> Nothing
+recoverMultSlots _ _ [] (_ : _) _ _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ [] [] (_ : _) _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ [] [] [] (_ : _) _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SEx _ : _) [] _ _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SEq _ : _) _ [] _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SEqR _ : _) _ [] _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SPrimField _ : _) _ _ [] _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SField _ _ : _) _ _ [] _ _ ok _ = case ok of {}
 
 -- | Recover every literal branch from its typed and graded premises.
 recoverMultLitArms ::
@@ -2287,6 +2613,31 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         use
                         (openErasedUseAt c g g' k0 e0 e ErasedType sub (multSubstCanon sub) form use)
                         (subCtxRefl (removeAt c d))
+    MultAppMatch isG ->
+        case (dropZeroUsage sub, instantiateUsageZero (subLevel (lenCtx g) c) m g') of
+            (Refl, Refl) -> InstantiatedAppUse (TUOMatch isG) (TUOMatch (Is g')) (subCtxRefl (zeroCtx g'))
+    MultAppMultOne isG ->
+        case (dropZeroUsage sub, instantiateUsageZero (subLevel (lenCtx g) c) m g') of
+            (Refl, Refl) -> InstantiatedAppUse (TUOMultOne isG) (TUOMultOne (Is g')) (subCtxRefl (zeroCtx g'))
+    MultAppMultMany isG ->
+        case (dropZeroUsage sub, instantiateUsageZero (subLevel (lenCtx g) c) m g') of
+            (Refl, Refl) -> InstantiatedAppUse (TUOMultMany isG) (TUOMultMany (Is g')) (subCtxRefl (zeroCtx g'))
+    MultAppMultMul tp tq -> case e of
+        EMultMul p q ->
+            case (openMultAppTree sig c g g' k0 e0 m p sub mult tp, openMultAppTree sig c g g' k0 e0 m q sub mult tq) of
+                (InstantiatedAppUse oldP newP boundP, InstantiatedAppUse oldQ newQ boundQ) ->
+                    InstantiatedAppUse
+                        (TUOMultMul oldP oldQ)
+                        (TUOMultMul newP newQ)
+                        (instantiateSumBudget c (subLevel (lenCtx g) c) m (typedUsageLen oldP) (typedUsageLen oldQ) boundP boundQ)
+    MultAppIntAdd ta tb -> case e of
+        EIntAdd _ a b ->
+            case (openMultAppTree sig c g g' k0 e0 m a sub mult ta, openMultAppTree sig c g g' k0 e0 m b sub mult tb) of
+                (InstantiatedAppUse oldA newA boundA, InstantiatedAppUse oldB newB boundB) ->
+                    InstantiatedAppUse
+                        (TUOIntAdd oldA oldB)
+                        (TUOIntAdd newA newB)
+                        (instantiateIntAddBudget c (subLevel (lenCtx g) c) m (typedUsageLen oldA) (typedUsageLen oldB) (typedUsageBF oldA) (typedUsageBF newA) (typedUsageBF oldB) (typedUsageBF newB) boundA boundB)
     MultAppNode p grade scope mp tf tx -> case e of
         EApp f x -> case (openMultAppTree sig c g g' k0 e0 m f sub mult tf, openMultAppTree sig c g g' k0 e0 m x sub mult tx) of
             (InstantiatedAppUse oldF newF boundF, InstantiatedAppUse oldX newX boundX) ->
@@ -2391,6 +2742,40 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                 (TUOSizeOrdLam old headBound)
                                 (TUOSizeOrdLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                                 rest
+    MultAppCon decl ctor slotsTree -> case e of
+        ECon d _ ts _ xs kos es ->
+            case algConsVal sig decl of
+                Is cs -> case lookupVal cs ctor of
+                    Is (MkCon slots) ->
+                        case ( substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts
+                             , substRevTys c (cohEvidence k0 e0) ts
+                             , substTyArgs c (cohEvidence k0 e0) (revTys ts)
+                             ) of
+                            (Refl, Refl, Refl) ->
+                                case openMultSlots sig c g g' k0 e0 m slots xs kos es (tyArgs (revTys ts)) sub mult slotsTree of
+                                    InstantiatedMultSlots oldSlots newSlots bound ->
+                                        InstantiatedAppUse (TUOCon decl ctor oldSlots) (TUOCon decl ctor newSlots) bound
+    MultAppSolo fieldTree -> case e of
+        ESolo field -> case openMultAppTree sig c g g' k0 e0 m field sub mult fieldTree of
+            InstantiatedAppUse old new bound -> InstantiatedAppUse (TUOSolo old) (TUOSolo new) bound
+    MultAppCaseSolo _ _ solo parsed prodTree armTree -> case e of
+        ECaseSolo producer arm ->
+            case (openMultAppTree sig c g g' k0 e0 m producer sub mult prodTree, openMultAppTree sig c g g' k0 e0 m arm sub mult armTree) of
+                (InstantiatedAppUse oldP newP boundP, InstantiatedAppUse oldA newA boundA) ->
+                    let level = subLevel (lenCtx g) c
+                     in case solo of
+                            SoloOne -> case parsed of
+                                MOOne ->
+                                    InstantiatedAppUse
+                                        (TUOCaseSolo (Is MOne) MOOne oldP oldA)
+                                        (TUOCaseSolo (Is MOne) MOOne newP newA)
+                                        (instantiateAppBudget c level m MOne (typedUsageLen oldA) (typedUsageLen oldP) (typedUsageBF oldP) (typedUsageBF newP) boundA boundP)
+                            SoloMany -> case parsed of
+                                MOMany ->
+                                    InstantiatedAppUse
+                                        (TUOCaseSolo (Is MMany) MOMany oldP oldA)
+                                        (TUOCaseSolo (Is MMany) MOMany newP newA)
+                                        (instantiateAppBudget c level m MMany (typedUsageLen oldA) (typedUsageLen oldP) (typedUsageBF oldP) (typedUsageBF newP) boundA boundP)
     MultAppMatchCase grade scrutTree yesTree noTree -> case e of
         ECaseMatch scrut _ matched unmatched ->
             case ( openMultAppTree sig c g g' k0 e0 m scrut sub mult scrutTree
@@ -2457,6 +2842,44 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                                             (TUOLet (Is grade) mp oldRhs oldBody headBound (letIndexToTermVarOk mp index))
                                             (TUOLet (Is newGrade) newMult newRhs newBody newHead (letIndexToTermVarOk newMult newIndex))
                                             (instantiateAppBudget c level m grade lenBody (typedUsageLen oldRhs) (typedUsageBF oldRhs) (typedUsageBF newRhs) bodyBound rhsBound)
+    MultAppFix a child -> case e of
+        EFix _ body ->
+            case (shiftCohEvidence Zero k0 e0, shiftSubstTy Zero c LEZero (cohEvidence k0 e0) a) of
+                (Refl, Refl) ->
+                    case openMultAppTreeUnder sig c g g' k0 e0 m (ETerm a) body sub mult child of
+                        InstantiatedAppUse oldBody newBody (SCCons _ _ _ bodyBound) ->
+                            case (typedUsageLen oldBody, typedUsageBF oldBody, typedUsageBF newBody) of
+                                (SameLenCons _ _ lenE, BFCCons _ _ freeE, BFCCons _ _ freeE') ->
+                                    case sameLenR lenE of
+                                        Is de ->
+                                            let level = subLevel (lenCtx g) c
+                                             in case removeAtScaleCtx c MMany de of
+                                                    Refl ->
+                                                        InstantiatedAppUse
+                                                            (TUOFix oldBody)
+                                                            (TUOFix newBody)
+                                                            (subCtxTrans (subCtxScaleBF MMany MMany freeE' SMRefl bodyBound) (instantiateUsageScale level m MMany (removeAtBF c freeE)))
+    MultAppAbsurd co apart bf len -> case e of
+        EAbsurd _ witness ->
+            let newCo = coSubst sig c g g' k0 e0 witness sub co
+                newApart = apartSubst @c @(cohEvidence k0 e0) apart
+             in case instantiateCheckedUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeMultUsageLen g' sub len) of
+                    (newBF, newLen) -> case sameLenR newLen of
+                        Is d -> InstantiatedAppUse (TUOAbsurd co apart bf len) (TUOAbsurd newCo newApart newBF newLen) (subCtxRefl d)
+    MultAppCast co child -> case e of
+        ECast body witness -> case openMultAppTree sig c g g' k0 e0 m body sub mult child of
+            InstantiatedAppUse old new bound ->
+                InstantiatedAppUse
+                    (TUOCast co old)
+                    (TUOCast (coSubst sig c g g' k0 e0 witness sub co) new)
+                    bound
+    MultAppCastR rco child -> case e of
+        ECastR body witness -> case openMultAppTree sig c g g' k0 e0 m body sub mult child of
+            InstantiatedAppUse old new bound ->
+                InstantiatedAppUse
+                    (TUOCastR rco old)
+                    (TUOCastR (rcoSubst sig c g g' k0 e0 witness sub rco) new)
+                    bound
     MultAppSubMult sm child -> case e of
         ESubMult body co -> case openMultAppTree sig c g g' k0 e0 m body sub mult child of
             InstantiatedAppUse old new bound ->
@@ -2464,6 +2887,110 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                     (TUOSubMult sm old)
                     (TUOSubMult (DepSubst.subMultSubst sig c g g' k0 e0 co sub sm) new)
                     bound
+
+-- | Instantiate a direct pointwise sum of two budgets.
+instantiateSumBudget ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) ->
+    SameLen g dp ->
+    SameLen g dq ->
+    SubCtx dp' (instantiateUsage level m (removeAt c dp)) ->
+    SubCtx dq' (instantiateUsage level m (removeAt c dq)) ->
+    SubCtx (addCtx dp' dq') (instantiateUsage level m (removeAt c (addCtx dp dq)))
+instantiateSumBudget c level m lenP lenQ boundP boundQ =
+    case (sameLenR lenP, sameLenR lenQ) of
+        (Is dp, Is dq) -> case removeAtAddCtx c (sameLenTrans (sameLenSym lenP) lenQ) of
+            Refl -> case instantiateUsageAdd level m (removeAt c dp) (removeAt c dq) of
+                Refl -> subCtxAdd boundP boundQ
+
+-- | Instantiate the Many-scaled sum of two machine-integer operands.
+instantiateIntAddBudget ::
+    foreach (c :: Nat) (level :: Nat) (m :: Mult) ->
+    SameLen g da ->
+    SameLen g db ->
+    BotFreeCtx da ->
+    BotFreeCtx da' ->
+    BotFreeCtx db ->
+    BotFreeCtx db' ->
+    SubCtx da' (instantiateUsage level m (removeAt c da)) ->
+    SubCtx db' (instantiateUsage level m (removeAt c db)) ->
+    SubCtx
+        (addCtx (scaleCtx MMany da') (scaleCtx MMany db'))
+        (instantiateUsage level m (removeAt c (addCtx (scaleCtx MMany da) (scaleCtx MMany db))))
+instantiateIntAddBudget c level m lenA lenB freeA freeA' freeB freeB' boundA boundB =
+    case (sameLenR lenA, sameLenR lenB) of
+        (Is da, Is db) ->
+            let lenMA = scaleCtxLen MMany lenA
+                lenMB = scaleCtxLen MMany lenB
+             in case (removeAtAddCtx c (sameLenTrans (sameLenSym lenMA) lenMB), removeAtScaleCtx c MMany da, removeAtScaleCtx c MMany db) of
+                    (Refl, Refl, Refl) ->
+                        case instantiateUsageAdd level m (scaleCtx MMany (removeAt c da)) (scaleCtx MMany (removeAt c db)) of
+                            Refl ->
+                                subCtxAdd
+                                    (subCtxTrans (subCtxScaleBF MMany MMany freeA' SMRefl boundA) (instantiateUsageScale level m MMany (removeAtBF c freeA)))
+                                    (subCtxTrans (subCtxScaleBF MMany MMany freeB' SMRefl boundB) (instantiateUsageScale level m MMany (removeAtBF c freeB)))
+
+-- | Opened constructor slots across all six slot kinds with their substituted budget.
+type InstantiatedMultSlots :: Sig -> Nat -> List Entry -> List Entry -> RArg -> Expr -> Mult -> List Slot -> List Ty -> List RArg -> List Expr -> List Arg -> UsageCtx -> Type
+data InstantiatedMultSlots sig c g g' k0 e0 m slots xs kos es env d where
+    InstantiatedMultSlots ::
+        TypedSlotsUsageOk sig g slots xs kos es env d ->
+        TypedSlotsUsageOk sig g' slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (substArgs c (cohEvidence k0 e0) env) d' ->
+        SubCtx d' (instantiateUsage (subLevel (lenCtx g) c) m (removeAt c d)) ->
+        InstantiatedMultSlots sig c g g' k0 e0 m slots xs kos es env d
+
+-- | Open constructor slot trees at a multiplicity cut while keeping field grades in scope.
+openMultSlots ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (m :: Mult) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    SubstAt sig c g g' k0 e0 (EType (KTy TMultiplicity)) ->
+    MultOfTy (lenCtx g') (reflect e0) m ->
+    MultSlots sig g slots xs kos es env d ->
+    InstantiatedMultSlots sig c g g' k0 e0 m slots xs kos es env d
+openMultSlots sig c g g' k0 e0 m slots xs kos es env sub mult tree = case tree of
+    MultSlotsNil isG ->
+        case (dropZeroUsage sub, instantiateUsageZero (subLevel (lenCtx g) c) m g') of
+            (Refl, Refl) -> InstantiatedMultSlots (TSUNil isG) (TSUNil (Is g')) (subCtxRefl (zeroCtx g'))
+    MultSlotsEx rest -> case slots of
+        SEx _ : more -> case xs of
+            x : moreXs -> case openMultSlots sig c g g' k0 e0 m more moreXs kos es (ArgTy x : env) sub mult rest of
+                InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUEx oldR) (TSUEx newR) bound
+    MultSlotsEq rest -> case slots of
+        SEq _ : more -> case kos of
+            RANom co : moreKos -> case openMultSlots sig c g g' k0 e0 m more xs moreKos es (ArgCo co : env) sub mult rest of
+                InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUEq oldR) (TSUEq newR) bound
+    MultSlotsEqR rest -> case slots of
+        SEqR _ : more -> case kos of
+            RARep _ : moreKos -> case openMultSlots sig c g g' k0 e0 m more xs moreKos es env sub mult rest of
+                InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUEqR oldR) (TSUEqR newR) bound
+    MultSlotsSizeOrd rest -> case slots of
+        SSizeOrd _ _ _ _ : more -> case kos of
+            RASizeOrd _ : moreKos -> case openMultSlots sig c g g' k0 e0 m more xs moreKos es env sub mult rest of
+                InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUSizeOrd oldR) (TSUSizeOrd newR) bound
+    MultSlotsPrim eTree rest -> case slots of
+        SPrimField _ : more -> case es of
+            e : moreEs ->
+                case (openMultAppTree sig c g g' k0 e0 m e sub mult eTree, openMultSlots sig c g g' k0 e0 m more xs kos moreEs env sub mult rest) of
+                    (InstantiatedAppUse oldE newE boundE, InstantiatedMultSlots oldR newR boundR) ->
+                        InstantiatedMultSlots
+                            (TSUPrim oldE oldR)
+                            (TSUPrim newE newR)
+                            (instantiateCaseBudget c (subLevel (lenCtx g) c) m MMany (typedUsageLen oldE) (typedSlotsUsageLen oldR) (typedUsageBF oldE) (typedUsageBF newE) boundE boundR)
+    MultSlotsField grade scope parsed eTree rest -> case slots of
+        SField mp f : more -> case es of
+            e : moreEs ->
+                let canon = multSubstCanon sub
+                    level = subLevel (lenCtx g) c
+                 in case ( substParamsDUTy Zero c k0 e0 canon env mp
+                         , substParamsDUTy Zero c k0 e0 canon env f
+                         , substReflect c k0 e0 e
+                         ) of
+                        (Refl, Refl, Refl) ->
+                            case (openMultAppTree sig c g g' k0 e0 m e sub mult eTree, openMultSlots sig c g g' k0 e0 m more xs kos moreEs (ArgTy (reflect e) : env) sub mult rest) of
+                                (InstantiatedAppUse oldE newE boundE, InstantiatedMultSlots oldR newR boundR) ->
+                                    let newGrade = openScopedGrade c g g' m (substParamsD Zero env mp) sub mult scope parsed
+                                     in InstantiatedMultSlots
+                                            (TSUField (Is grade) parsed oldE oldR)
+                                            (TSUField (Is (substMult level m grade)) newGrade newE newR)
+                                            (instantiateCaseBudget c level m grade (typedUsageLen oldE) (typedSlotsUsageLen oldR) (typedUsageBF oldE) (typedUsageBF newE) boundE boundR)
 
 -- | Instantiate the ordered budget of an ordinary or retained application.
 instantiateAppBudget ::
@@ -2610,27 +3137,27 @@ openMultLitArms sig c g g' k0 e0 m p r arms def sub mult tree =
                                             (instantiateJoinBound c level m armsLen armBound restBound)
 
 -- | Preserve the length relation after removing the substituted entry.
-removeOrdUsageLen ::
+removeMultUsageLen ::
     foreach (g' :: List Entry) ->
     SubstAt sig c g g' k0 e0 h ->
     SameLen g d ->
     SameLen g' (removeAt c d)
-removeOrdUsageLen _ (SZ _ _) (SameLenCons _ _ rest) = rest
-removeOrdUsageLen g' (SS _ _ sub) (SameLenCons _ u rest) = case g' of
-    entry : more -> SameLenCons entry u (removeOrdUsageLen more sub rest)
+removeMultUsageLen _ (SZ _ _) (SameLenCons _ _ rest) = rest
+removeMultUsageLen g' (SS _ _ sub) (SameLenCons _ u rest) = case g' of
+    entry : more -> SameLenCons entry u (removeMultUsageLen more sub rest)
 
--- | Preserve the length and bottom-free premises of an empty case bound.
-instantiateEmptyOrdUsage ::
+-- | Preserve the length and bottom-free premises of a substituted usage vector.
+instantiateCheckedUsage ::
     foreach (level :: Nat) (m :: Mult) ->
     BotFreeCtx d ->
     SameLen g d ->
     Tuple2 (BotFreeCtx (instantiateUsage level m d)) (SameLen g (instantiateUsage level m d))
-instantiateEmptyOrdUsage _ _ BFCNil SameLenNil = (BFCNil, SameLenNil)
-instantiateEmptyOrdUsage level m (BFCCons _ BFZero rest) (SameLenCons entry _ len) =
-    case instantiateEmptyOrdUsage level m rest len of
+instantiateCheckedUsage _ _ BFCNil SameLenNil = (BFCNil, SameLenNil)
+instantiateCheckedUsage level m (BFCCons _ BFZero rest) (SameLenCons entry _ len) =
+    case instantiateCheckedUsage level m rest len of
         (new, newLen) -> (BFCCons UZero BFZero new, SameLenCons entry UZero newLen)
-instantiateEmptyOrdUsage level m (BFCCons _ (BFMult q) rest) (SameLenCons entry _ len) =
-    case instantiateEmptyOrdUsage level m rest len of
+instantiateCheckedUsage level m (BFCCons _ (BFMult q) rest) (SameLenCons entry _ len) =
+    case instantiateCheckedUsage level m rest len of
         (new, newLen) ->
             let charge = substMult level m q
              in (BFCCons (UMult charge) (BFMult charge) new, SameLenCons entry (UMult charge) newLen)
@@ -2681,7 +3208,7 @@ openMultOrdArms ::
     InstantiatedOrdArms sig c g g' k0 e0 m q arms cs ts r da
 openMultOrdArms sig c g g' k0 e0 m q cs ts r arms sub mult tree = case tree of
     MultOrdEmpty bf len ->
-        case instantiateEmptyOrdUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeOrdUsageLen g' sub len) of
+        case instantiateCheckedUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeMultUsageLen g' sub len) of
             (newBF, newLen) -> case sameLenR newLen of
                 Is d -> InstantiatedOrdArms (TAUEmpty bf len) (TAUEmpty newBF newLen) (subCtxRefl d)
     MultOrdOne grades armTree -> case cs of
@@ -2749,7 +3276,7 @@ openMultRetainedArms ::
     InstantiatedRetainedArms sig c g g' k0 e0 m q arms cs ts idx d j r da
 openMultRetainedArms sig c g g' k0 e0 m q cs ts idx r arms sub mult tree = case tree of
     MultRetainedEmpty bf len ->
-        case instantiateEmptyOrdUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeOrdUsageLen g' sub len) of
+        case instantiateCheckedUsage (subLevel (lenCtx g) c) m (removeAtBF c bf) (removeMultUsageLen g' sub len) of
             (newBF, newLen) -> case sameLenR newLen of
                 Is d' -> InstantiatedRetainedArms (TARUEmpty bf len) (TARUEmpty newBF newLen) (subCtxRefl d')
     MultRetainedOne fields grades armTree -> case cs of
@@ -2887,98 +3414,760 @@ data CheckedMultBody sig g body a where
         MultAppTree sig (EType (KTy TMultiplicity) : g) body a (UZero : d) ->
         CheckedMultBody sig g body a
 
--- | Check the body once, keeping the shared constructor arguments for a case.
+-- | First-order witness of an absurd branch for single-pass 'MultAppTree' checking.
+type MultAbsurdBranch :: Sig -> List Entry -> Expr -> Ty -> Type
+data MultAbsurdBranch sig g e a where
+    MABAbsurd ::
+        CoHas sig g co t1 t2 ->
+        Apart t1 t2 ->
+        MultAbsurdBranch sig g (EAbsurd r co) r
+    MABLam ::
+        HasKind sig g mp (KTy TMultiplicity) ->
+        Is pm ->
+        MultOfTy (lenCtx g) mp pm ->
+        MultAbsurdBranch sig (ETerm a : g) body b ->
+        MultAbsurdBranch sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+    MABLamR ::
+        HasKind sig g mp (KTy TMultiplicity) ->
+        Is pm ->
+        MultOfTy (lenCtx g) mp pm ->
+        MultAbsurdBranch sig (ERet a : g) body b ->
+        MultAbsurdBranch sig g (ELamR tm vis mp a body) (mkRetFun tm vis mp a b)
+    MABTLam ::
+        MultAbsurdBranch sig (EType k : g) body b ->
+        MultAbsurdBranch sig g (ETLam tm k body) (TAll tm (TTm (EMatch Unmatchable)) k b)
+    MABCoLam ::
+        MultAbsurdBranch sig (ECoer t1 t2 : g) body b ->
+        MultAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr t1 t2 b)
+    MABCoLamR ::
+        MultAbsurdBranch sig (ECoerR t1 t2 : g) body b ->
+        MultAbsurdBranch sig g (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
+    MABSizeOrdLam ::
+        Is r ->
+        MultAbsurdBranch sig (ESizeOrd p : g) body (shiftTy Zero r) ->
+        MultAbsurdBranch sig g (ESizeOrdLam p body) (TSizeArr p r)
+    MABCast ::
+        CoHas sig g co t1 t2 ->
+        MultAbsurdBranch sig g e t1 ->
+        MultAbsurdBranch sig g (ECast e co) t2
+    MABCastR ::
+        RCoHas sig g rco t1 t2 ->
+        MultAbsurdBranch sig g e t1 ->
+        MultAbsurdBranch sig g (ECastR e rco) t2
+    MABSubMult ::
+        SubMultHas sig g sc t1 t2 ->
+        MultAbsurdBranch sig g e t1 ->
+        MultAbsurdBranch sig g (ESubMult e sc) t2
+
+-- | Instantiate an absurd branch witness at any valid 'BotFreeCtx' usage.
+instantiateAbsurdMultTree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (delta :: UsageCtx) ->
+    MultAbsurdBranch sig g e a ->
+    BotFreeCtx delta ->
+    SameLen g delta ->
+    MultAppTree sig g e a delta
+instantiateAbsurdMultTree _ _ _ _ (MABAbsurd co apart) bf sl = MultAppAbsurd co apart bf sl
+instantiateAbsurdMultTree sig g (ELam _ mp a body) delta (MABLam kmp (Is pm) eq ab) bf sl =
+    case instantiateAbsurdMultTree sig (ETerm a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SameLenCons (ETerm a) (UMult pm) sl) of
+        bodyTree -> case multTreeType sig (ETerm a : g) body bodyTree of
+            Is b -> MultAppLam mp pm a b kmp eq bodyTree (SUMult SMRefl)
+instantiateAbsurdMultTree sig g (ELamR _ _ mp a body) delta (MABLamR kmp (Is pm) eq ab) bf sl =
+    case instantiateAbsurdMultTree sig (ERet a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SameLenCons (ERet a) (UMult pm) sl) of
+        bodyTree -> case multTreeType sig (ERet a : g) body bodyTree of
+            Is b -> MultAppLamR mp pm a b kmp eq bodyTree (SUMult SMRefl)
+instantiateAbsurdMultTree sig g (ETLam _ k body) delta (MABTLam ab) bf sl =
+    MultAppTLam
+        (instantiateAbsurdMultTree sig (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (EType k) UZero sl))
+        SUZero
+instantiateAbsurdMultTree sig g (ECoLam t1 t2 body) delta (MABCoLam ab) bf sl =
+    MultAppCoLam
+        (instantiateAbsurdMultTree sig (ECoer t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoer t1 t2) UZero sl))
+        SUZero
+instantiateAbsurdMultTree sig g (ECoLamR t1 t2 body) delta (MABCoLamR ab) bf sl =
+    MultAppRepLam
+        (instantiateAbsurdMultTree sig (ECoerR t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoerR t1 t2) UZero sl))
+        SUZero
+instantiateAbsurdMultTree sig g (ESizeOrdLam p body) delta (MABSizeOrdLam (Is r) ab) bf sl =
+    MultAppOrderLam
+        r
+        (instantiateAbsurdMultTree sig (ESizeOrd p : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ESizeOrd p) UZero sl))
+        SUZero
+instantiateAbsurdMultTree sig g (ECast e0 _) delta (MABCast c ab) bf sl =
+    MultAppCast c (instantiateAbsurdMultTree sig g e0 delta ab bf sl)
+instantiateAbsurdMultTree sig g (ECastR e0 _) delta (MABCastR r ab) bf sl =
+    MultAppCastR r (instantiateAbsurdMultTree sig g e0 delta ab bf sl)
+instantiateAbsurdMultTree sig g (ESubMult e0 _) delta (MABSubMult s ab) bf sl =
+    MultAppSubMult s (instantiateAbsurdMultTree sig g e0 delta ab bf sl)
+
+-- | Recover the runtime type of a 'MultAppTree' without consulting 'HasType'.
+multTreeType ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    MultAppTree sig g e a d ->
+    Is a
+multTreeType _ g e (MultAppLeaf form use) = erasedUseType g e form use
+multTreeType _ _ _ (MultAppMatch _) = Is TMatchability
+multTreeType _ _ _ (MultAppMultOne _) = Is TMultiplicity
+multTreeType _ _ _ (MultAppMultMany _) = Is TMultiplicity
+multTreeType _ _ _ (MultAppMultMul _ _) = Is TMultiplicity
+multTreeType _ _ _ (MultAppIntAdd _ _) = Is (TPrim PInt)
+multTreeType sig g (EApp f _) (MultAppNode _ _ _ _ fn _) = case multTreeType sig g f fn of
+    Is (TArr _ _ _ _ b) -> Is b
+multTreeType _ _ (EApp _ x) (MultAppRetained _ _ b _ _ _ _) = Is (instTm b x)
+multTreeType _ _ (ETApp _ u) (MultAppType b _) = Is (instTy b u)
+multTreeType _ _ (ECoApp _ co) (MultAppCo b _) = Is (instCo b co)
+multTreeType _ _ (ECoAppR _ co) (MultAppRep b _) = Is (instRCo b co)
+multTreeType sig g (ESizeOrdApp f _) (MultAppOrder fn) = case multTreeType sig g f fn of
+    Is (TSizeArr _ b) -> Is b
+multTreeType _ _ (ELam tm _ _ _) (MultAppLam p _ dom r _ _ _ _) = Is (TArr tm (TTm (EMatch Unmatchable)) p dom (lowerTy r))
+multTreeType _ _ (ELamR tm vis _ _ _) (MultAppLamR p _ dom r _ _ _ _) = Is (mkRetFun tm vis p dom r)
+multTreeType sig g (ETLam tm k body) (MultAppTLam b _) = case multTreeType sig (EType k : g) body b of
+    Is r -> Is (TAll tm (TTm (EMatch Unmatchable)) k r)
+multTreeType sig g (ECoLam l r body) (MultAppCoLam b _) = case multTreeType sig (ECoer l r : g) body b of
+    Is a -> Is (TCoArr l r a)
+multTreeType sig g (ECoLamR l r body) (MultAppRepLam b _) = case multTreeType sig (ECoerR l r : g) body b of
+    Is a -> Is (TCoArrR l r a)
+multTreeType _ _ (ESizeOrdLam p _) (MultAppOrderLam r _ _) = Is (TSizeArr p r)
+multTreeType _ _ (ECon d _ ts _ _ _ _) (MultAppCon _ _ _) = Is (tConApp d ts)
+multTreeType sig g (ESolo field) (MultAppSolo f) = case multTreeType sig g field f of
+    Is a -> Is (TSolo a)
+multTreeType sig g (ECaseSolo _ arm) (MultAppCaseSolo _ _ _ _ _ a) = case multTreeType sig g arm a of
+    Is (TArr _ _ _ _ r) -> Is r
+multTreeType _ _ (ECaseMatch _ r _ _) (MultAppMatchCase _ _ _ _) = Is r
+multTreeType _ _ (ECaseLit _ r _ _ _) (MultAppLitCase _ _ _ _) = Is r
+multTreeType _ _ (ECase _ _ r _) (MultAppOrdCase _ _ _ _ _ _ _ _ _ _) = Is r
+multTreeType _ _ (ECaseR _ _ _ _ r _) (MultAppRetainedCase _ _ _ _ _ _ _ _ _ _) = Is r
+multTreeType _ _ (ELet _ _ _ _) (MultAppLet _ _ _ r _ _ _ _ _ _) = Is (lowerTy r)
+multTreeType _ _ (EFix _ _) (MultAppFix a _) = Is a
+multTreeType _ _ (EAbsurd r _) (MultAppAbsurd _ _ _ _) = Is r
+multTreeType sig g (ECast _ co) (MultAppCast c _) = case coEnds sig g co c of
+    Is2 _ b -> Is b
+multTreeType sig g (ECastR _ rco) (MultAppCastR r _) = case rcoEnds sig g rco r of
+    Is2 _ b -> Is b
+multTreeType sig g (ESubMult _ sc) (MultAppSubMult s _) = case subMultEnds sig g sc s of
+    Is2 _ b -> Is b
+
+-- | Witness that all ordinary case arms in a 'MultAppTree' check are absurd.
+data AllAbsurdMultOrdArms sig g q alts cs ts r where
+    AAMOEmpty :: AllAbsurdMultOrdArms sig g q [] [] ts r
+    AAMOOne ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        MultAbsurdBranch sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        AllAbsurdMultOrdArms sig g q [alt] [MkCon slots] ts r
+    AAMOCons ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        MultAbsurdBranch sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        AllAbsurdMultOrdArms sig g q (a2 : alts) (c2 : cs) ts r ->
+        AllAbsurdMultOrdArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts r
+
+-- | Checked output of ordinary case arms as a 'MultOrdArms'.
+data CheckedMultOrdArms sig g q alts cs ts r where
+    CheckedMultOrdArms ::
+        foreach (delta :: UsageCtx) ->
+        MultOrdArms sig g q alts cs ts r delta ->
+        CheckedMultOrdArms sig g q alts cs ts r
+
+-- | Instantiate all-absurd ordinary arms at a target 'BotFreeCtx' usage.
+instantiateAbsurdMultOrdArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) (delta :: UsageCtx) ->
+    AllAbsurdMultOrdArms sig g q alts cs ts r ->
+    BotFreeCtx delta ->
+    SameLen g delta ->
+    CheckedMultOrdArms sig g q alts cs ts r
+instantiateAbsurdMultOrdArms _ _ [] delta AAMOEmpty bf sl = CheckedMultOrdArms delta (MultOrdEmpty bf sl)
+instantiateAbsurdMultOrdArms sig g [alt] delta (AAMOOne sm ab) bf sl =
+    CheckedMultOrdArms delta (MultOrdOne sm (instantiateAbsurdMultTree sig g alt delta ab bf sl))
+instantiateAbsurdMultOrdArms sig g (alt : a2 : alts) delta (AAMOCons sm ab rest) bf sl =
+    let uAlt = instantiateAbsurdMultTree sig g alt delta ab bf sl
+     in case instantiateAbsurdMultOrdArms sig g (a2 : alts) delta rest bf sl of
+            CheckedMultOrdArms dRest uRest -> CheckedMultOrdArms (supCtx delta dRest) (MultOrdCons sm uAlt uRest)
+
+-- | Witness that all retained case arms in a 'MultAppTree' check are absurd.
+data AllAbsurdMultRetainedArms sig g q alts cs ts idx d j r where
+    AAMREmpty :: AllAbsurdMultRetainedArms sig g q [] [] ts idx d j r
+    AAMROne ::
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        MultAbsurdBranch sig g alt (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) ->
+        AllAbsurdMultRetainedArms sig g q [alt] [MkCon slots] ts idx d j r
+    AAMRCons ::
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        MultAbsurdBranch sig g alt (altTy pis fs (tyArgs (revTys ts)) idx d j ts r []) ->
+        AllAbsurdMultRetainedArms sig g q (a2 : alts) (c2 : cs) ts idx d (Succ j) r ->
+        AllAbsurdMultRetainedArms sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts idx d j r
+
+-- | Checked output of retained case arms as a 'MultRetainedArms'.
+data CheckedMultRetainedArms sig g q alts cs ts idx d j r where
+    CheckedMultRetainedArms ::
+        foreach (delta :: UsageCtx) ->
+        MultRetainedArms sig g q alts cs ts idx d j r delta ->
+        CheckedMultRetainedArms sig g q alts cs ts idx d j r
+
+-- | Instantiate all-absurd retained arms at a target 'BotFreeCtx' usage.
+instantiateAbsurdMultRetainedArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) (delta :: UsageCtx) ->
+    AllAbsurdMultRetainedArms sig g q alts cs ts idx d j r ->
+    BotFreeCtx delta ->
+    SameLen g delta ->
+    CheckedMultRetainedArms sig g q alts cs ts idx d j r
+instantiateAbsurdMultRetainedArms _ _ [] delta AAMREmpty bf sl = CheckedMultRetainedArms delta (MultRetainedEmpty bf sl)
+instantiateAbsurdMultRetainedArms sig g [alt] delta (AAMROne fo fm ab) bf sl =
+    CheckedMultRetainedArms delta (MultRetainedOne fo fm (instantiateAbsurdMultTree sig g alt delta ab bf sl))
+instantiateAbsurdMultRetainedArms sig g (alt : a2 : alts) delta (AAMRCons fo fm ab rest) bf sl =
+    let uAlt = instantiateAbsurdMultTree sig g alt delta ab bf sl
+     in case instantiateAbsurdMultRetainedArms sig g (a2 : alts) delta rest bf sl of
+            CheckedMultRetainedArms dRest uRest -> CheckedMultRetainedArms (supCtx delta dRest) (MultRetainedCons fo fm uAlt uRest)
+
+-- | Intermediate result of single-pass 'MultAppTree' checking.
+data MultTreeRes sig g e a where
+    MTRConcrete ::
+        Is a ->
+        foreach (delta :: UsageCtx) ->
+        MultAppTree sig g e a delta ->
+        MultTreeRes sig g e a
+    MTRAbsurd ::
+        Is a ->
+        MultAbsurdBranch sig g e a ->
+        MultTreeRes sig g e a
+
+-- | Realized concrete 'MultAppTree' with its runtime type.
+data ConcreteMultTree sig g e a where
+    ConcreteMultTree ::
+        Is a ->
+        foreach (delta :: UsageCtx) ->
+        MultAppTree sig g e a delta ->
+        ConcreteMultTree sig g e a
+
+-- | Realize a 'MultTreeRes', defaulting standalone absurd terms to 'zeroCtx'.
+toConcreteMultTree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    MultTreeRes sig g e a ->
+    ConcreteMultTree sig g e a
+toConcreteMultTree _ _ _ (MTRConcrete ia delta t) = ConcreteMultTree ia delta t
+toConcreteMultTree sig g e (MTRAbsurd ia ab) =
+    ConcreteMultTree ia (zeroCtx g) (instantiateAbsurdMultTree sig g e (zeroCtx g) ab (zeroCtxBF g) (zeroCtxLen g))
+
+-- | Intermediate result of checking ordinary case arms into 'MultOrdArms'.
+data MultOrdArmsRes sig g q alts cs ts r where
+    MORConcrete ::
+        foreach (delta :: UsageCtx) ->
+        MultOrdArms sig g q alts cs ts r delta ->
+        MultOrdArmsRes sig g q alts cs ts r
+    MORAllAbsurd ::
+        AllAbsurdMultOrdArms sig g q alts cs ts r ->
+        MultOrdArmsRes sig g q alts cs ts r
+
+-- | Realize 'MultOrdArmsRes' at 'zeroCtx' when every branch is absurd.
+toConcreteMultOrdArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
+    MultOrdArmsRes sig g q alts cs ts r ->
+    CheckedMultOrdArms sig g q alts cs ts r
+toConcreteMultOrdArms _ _ _ (MORConcrete delta u) = CheckedMultOrdArms delta u
+toConcreteMultOrdArms sig g alts (MORAllAbsurd aa) = instantiateAbsurdMultOrdArms sig g alts (zeroCtx g) aa (zeroCtxBF g) (zeroCtxLen g)
+
+-- | Intermediate result of checking retained case arms into 'MultRetainedArms'.
+data MultRetainedArmsRes sig g q alts cs ts idx d j r where
+    MRRConcrete ::
+        foreach (delta :: UsageCtx) ->
+        MultRetainedArms sig g q alts cs ts idx d j r delta ->
+        MultRetainedArmsRes sig g q alts cs ts idx d j r
+    MRRAllAbsurd ::
+        AllAbsurdMultRetainedArms sig g q alts cs ts idx d j r ->
+        MultRetainedArmsRes sig g q alts cs ts idx d j r
+
+-- | Realize 'MultRetainedArmsRes' at 'zeroCtx' when every branch is absurd.
+toConcreteMultRetainedArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
+    MultRetainedArmsRes sig g q alts cs ts idx d j r ->
+    CheckedMultRetainedArms sig g q alts cs ts idx d j r
+toConcreteMultRetainedArms _ _ _ (MRRConcrete delta u) = CheckedMultRetainedArms delta u
+toConcreteMultRetainedArms sig g alts (MRRAllAbsurd aa) = instantiateAbsurdMultRetainedArms sig g alts (zeroCtx g) aa (zeroCtxBF g) (zeroCtxLen g)
+
+-- | Checked output of constructor slots as 'MultSlots'.
+data CheckedMultSlots sig g slots xs kos es env where
+    CheckedMultSlots ::
+        foreach (delta :: UsageCtx) ->
+        MultSlots sig g slots xs kos es env delta ->
+        CheckedMultSlots sig g slots xs kos es env
+
+-- | Checked output of literal arms as 'MultLitArms'.
+data CheckedMultLitArms sig g p q ks arms def r where
+    CheckedMultLitArms ::
+        foreach (delta :: UsageCtx) ->
+        MultLitArms sig g p q ks arms def r delta ->
+        CheckedMultLitArms sig g p q ks arms def r
+
+-- | Public verified output of 'checkMultAppTree'.
+type CheckedMultAppTree :: Sig -> List Entry -> Expr -> Ty -> Type
+data CheckedMultAppTree sig g e a where
+    CheckedMultAppTree ::
+        forall {sig} {g} {e} {a}.
+        foreach (delta :: UsageCtx) ->
+        MultAppTree sig g e a delta ->
+        CheckedMultAppTree sig g e a
+
+-- | Check constructor slots structurally along 'SlotsOk'.
+checkMultSlots ::
+    foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    SlotsOk sig g slots xs kos es env ->
+    Maybe (CheckedMultSlots sig g slots xs kos es env)
+checkMultSlots _ g [] [] [] [] _ SlotsNil = Just (CheckedMultSlots (zeroCtx g) (MultSlotsNil (Is g)))
+checkMultSlots sig g (SEx _ : slots) (x : xs) kos es env (SlotsEx _ rest) =
+    case checkMultSlots sig g slots xs kos es (ArgTy x : env) rest of
+        Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsEx dr))
+        Nothing -> Nothing
+checkMultSlots sig g (SEq _ : slots) xs (RANom ko : kos) es env (SlotsEq _ rest) =
+    case checkMultSlots sig g slots xs kos es (ArgCo ko : env) rest of
+        Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsEq dr))
+        Nothing -> Nothing
+checkMultSlots sig g (SEqR _ : slots) xs (RARep _ : kos) es env (SlotsEqR _ rest) =
+    case checkMultSlots sig g slots xs kos es env rest of
+        Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsEqR dr))
+        Nothing -> Nothing
+checkMultSlots sig g (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env (SlotsSizeOrd _ rest) =
+    case checkMultSlots sig g slots xs kos es env rest of
+        Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsSizeOrd dr))
+        Nothing -> Nothing
+checkMultSlots sig g (SPrimField _ : slots) xs kos (e : es) env (SlotsPrim de rest) =
+    case checkMultAppTreeRes sig g e de of
+        Just res -> case toConcreteMultTree sig g e res of
+            ConcreteMultTree _ dE tE -> case checkMultSlots sig g slots xs kos es env rest of
+                Just (CheckedMultSlots dR tR) -> Just (CheckedMultSlots (addCtx (scaleCtx MMany dE) dR) (MultSlotsPrim tE tR))
+                Nothing -> Nothing
+        Nothing -> Nothing
+checkMultSlots sig g (SField mp _ : slots) xs kos (e : es) env (SlotsField de rest) =
+    case parseMultAt (lenCtx g) (substParamsD Zero env mp) of
+        Just (ParsedMult grade eq) -> case checkScopedMult (lenCtx g) (substParamsD Zero env mp) eq of
+            Just scope -> case checkMultAppTreeRes sig g e de of
+                Just res -> case toConcreteMultTree sig g e res of
+                    ConcreteMultTree _ dE tE -> case checkMultSlots sig g slots xs kos es (ArgTy (reflect e) : env) rest of
+                        Just (CheckedMultSlots dR tR) ->
+                            Just (CheckedMultSlots (addCtx (scaleCtx grade dE) dR) (MultSlotsField grade scope eq tE tR))
+                        Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+checkMultSlots _ _ [] (_ : _) _ _ _ ok = case ok of {}
+checkMultSlots _ _ [] [] (_ : _) _ _ ok = case ok of {}
+checkMultSlots _ _ [] [] [] (_ : _) _ ok = case ok of {}
+checkMultSlots _ _ (SEx _ : _) [] _ _ _ ok = case ok of {}
+checkMultSlots _ _ (SEq _ : _) _ [] _ _ ok = case ok of {}
+checkMultSlots _ _ (SEqR _ : _) _ [] _ _ ok = case ok of {}
+checkMultSlots _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ ok = case ok of {}
+checkMultSlots _ _ (SPrimField _ : _) _ _ [] _ ok = case ok of {}
+checkMultSlots _ _ (SField _ _ : _) _ _ [] _ ok = case ok of {}
+
+-- | Check ordinary case arms structurally along 'AltsOk', aligning absurd branches.
+checkMultOrdArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
+    AltsOk sig g q alts cs ts r ->
+    Maybe (MultOrdArmsRes sig g q alts cs ts r)
+checkMultOrdArms _ _ [] AltsNil = Just (MORAllAbsurd AAMOEmpty)
+checkMultOrdArms sig g (alt : restAlts) (AltsCons sm dAlt restOk) = case restOk of
+    AltsNil -> case restAlts of
+        [] -> case checkMultAppTreeRes sig g alt dAlt of
+            Just (MTRAbsurd _ ab) -> Just (MORAllAbsurd (AAMOOne sm ab))
+            Just (MTRConcrete _ d t) -> Just (MORConcrete d (MultOrdOne sm t))
+            Nothing -> Nothing
+    AltsCons _ _ _ -> case restAlts of
+        a2 : alts2 -> case checkMultAppTreeRes sig g alt dAlt of
+            Nothing -> Nothing
+            Just rAlt -> case checkMultOrdArms sig g (a2 : alts2) restOk of
+                Nothing -> Nothing
+                Just rRest -> case (rAlt, rRest) of
+                    (MTRAbsurd _ ab, MORAllAbsurd aaRest) -> Just (MORAllAbsurd (AAMOCons sm ab aaRest))
+                    (MTRAbsurd _ ab, MORConcrete dRest tRest) ->
+                        let uRest = multOrdArmsUsage tRest
+                            tAlt = instantiateAbsurdMultTree sig g alt dRest ab (typedAltsUsageBF uRest) (typedAltsUsageLen uRest)
+                         in Just (MORConcrete (supCtx dRest dRest) (MultOrdCons sm tAlt tRest))
+                    (MTRConcrete _ dAlt' tAlt, MORAllAbsurd aaRest) ->
+                        let uAlt = multTreeUsage tAlt
+                         in case instantiateAbsurdMultOrdArms sig g (a2 : alts2) dAlt' aaRest (typedUsageBF uAlt) (typedUsageLen uAlt) of
+                                CheckedMultOrdArms dRest tRest -> Just (MORConcrete (supCtx dAlt' dRest) (MultOrdCons sm tAlt tRest))
+                    (MTRConcrete _ dAlt' tAlt, MORConcrete dRest tRest) ->
+                        Just (MORConcrete (supCtx dAlt' dRest) (MultOrdCons sm tAlt tRest))
+
+-- | Check retained case arms structurally along 'AltsROk', aligning absurd branches.
+checkMultRetainedArms ::
+    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
+    AltsROk sig g q alts cs ts idx d j r ->
+    Maybe (MultRetainedArmsRes sig g q alts cs ts idx d j r)
+checkMultRetainedArms _ _ [] AltsRNil = Just (MRRAllAbsurd AAMREmpty)
+checkMultRetainedArms sig g (alt : restAlts) (AltsRCons fo fm dAlt restOk) = case restOk of
+    AltsRNil -> case restAlts of
+        [] -> case checkMultAppTreeRes sig g alt dAlt of
+            Just (MTRAbsurd _ ab) -> Just (MRRAllAbsurd (AAMROne fo fm ab))
+            Just (MTRConcrete _ d t) -> Just (MRRConcrete d (MultRetainedOne fo fm t))
+            Nothing -> Nothing
+    AltsRCons _ _ _ _ -> case restAlts of
+        a2 : alts2 -> case checkMultAppTreeRes sig g alt dAlt of
+            Nothing -> Nothing
+            Just rAlt -> case checkMultRetainedArms sig g (a2 : alts2) restOk of
+                Nothing -> Nothing
+                Just rRest -> case (rAlt, rRest) of
+                    (MTRAbsurd _ ab, MRRAllAbsurd aaRest) -> Just (MRRAllAbsurd (AAMRCons fo fm ab aaRest))
+                    (MTRAbsurd _ ab, MRRConcrete dRest tRest) ->
+                        let uRest = multRetainedArmsUsage tRest
+                            tAlt = instantiateAbsurdMultTree sig g alt dRest ab (typedAltsRUsageBF uRest) (typedAltsRUsageLen uRest)
+                         in Just (MRRConcrete (supCtx dRest dRest) (MultRetainedCons fo fm tAlt tRest))
+                    (MTRConcrete _ dAlt' tAlt, MRRAllAbsurd aaRest) ->
+                        let uAlt = multTreeUsage tAlt
+                         in case instantiateAbsurdMultRetainedArms sig g (a2 : alts2) dAlt' aaRest (typedUsageBF uAlt) (typedUsageLen uAlt) of
+                                CheckedMultRetainedArms dRest tRest -> Just (MRRConcrete (supCtx dAlt' dRest) (MultRetainedCons fo fm tAlt tRest))
+                    (MTRConcrete _ dAlt' tAlt, MRRConcrete dRest tRest) ->
+                        Just (MRRConcrete (supCtx dAlt' dRest) (MultRetainedCons fo fm tAlt tRest))
+
+-- | Check literal case arms and default structurally along 'LitBranches'.
+checkMultLitArms ::
+    foreach (sig :: Sig) (g :: List Entry) (p :: PrimTy) (q :: Mult) (arms :: List Expr) (def :: Expr) ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    Maybe (CheckedMultLitArms sig g p q ks arms def r)
+checkMultLitArms sig g p q [] def LBNil dDef =
+    case checkMultAppTreeRes sig (ETerm (TPrim p) : g) def dDef of
+        Just res -> case toConcreteMultTree sig (ETerm (TPrim p) : g) def res of
+            ConcreteMultTree _ (d0 : dd) tDef -> case checkSubUsage d0 (UMult q) of
+                Just sub -> Just (CheckedMultLitArms dd (MultLitDefault tDef sub))
+                Nothing -> Nothing
+            ConcreteMultTree _ [] tDef -> case typedUsageLen (multTreeUsage tDef) of {}
+        Nothing -> Nothing
+checkMultLitArms sig g p q (arm : arms) def (LBCons dArm rest) dDef =
+    case checkMultAppTreeRes sig (ETerm (TPrim p) : g) arm dArm of
+        Just res -> case toConcreteMultTree sig (ETerm (TPrim p) : g) arm res of
+            ConcreteMultTree _ (d0 : da) tArm -> case checkSubUsage d0 (UMult q) of
+                Just sub -> case checkMultLitArms sig g p q arms def rest dDef of
+                    Just (CheckedMultLitArms dr tRest) -> Just (CheckedMultLitArms (supCtx da dr) (MultLitArm tArm sub tRest))
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            ConcreteMultTree _ [] tArm -> case typedUsageLen (multTreeUsage tArm) of {}
+        Nothing -> Nothing
+
+-- | Single-pass checker building a scoped 'MultAppTree' directly from 'HasType'.
+checkMultAppTreeRes ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    HasType sig g e a ->
+    Maybe (MultTreeRes sig g e a)
+checkMultAppTreeRes sig g e d = case e of
+    EVar x -> case d of
+        TyVar l -> case entryAt g l of
+            Is (ETerm a) -> Just (MTRConcrete (Is a) (singleCtx g x) (MultAppLeaf (ErasedBetaBase (LitBranchVar x)) (TUOVar (Is g) (Is x) l)))
+        TyVarR l -> case entryAt g l of
+            Is (ERet a) -> Just (MTRConcrete (Is a) (singleCtx g x) (MultAppLeaf (ErasedBetaBase (LitBranchVar x)) (TUOVarR (Is g) (Is x) l)))
+        TyVarTR l -> case entryAt g l of
+            Is (ETypeR a) -> Just (MTRConcrete (Is a) (singleCtx g x) (MultAppLeaf (ErasedBetaBase (LitBranchVar x)) (TUOVarTR (Is g) (Is x) l)))
+    EMatch _ -> case d of
+        TyMatch -> Just (MTRConcrete (Is TMatchability) (zeroCtx g) (MultAppMatch (Is g)))
+    EMultOne -> case d of
+        TyMultOne -> Just (MTRConcrete (Is TMultiplicity) (zeroCtx g) (MultAppMultOne (Is g)))
+    EMultMany -> case d of
+        TyMultMany -> Just (MTRConcrete (Is TMultiplicity) (zeroCtx g) (MultAppMultMany (Is g)))
+    EMultMul p q -> case d of
+        TyMultMul dP dQ -> case checkMultAppTreeRes sig g p dP of
+            Just rp -> case toConcreteMultTree sig g p rp of
+                ConcreteMultTree _ dp tP -> case checkMultAppTreeRes sig g q dQ of
+                    Just rq -> case toConcreteMultTree sig g q rq of
+                        ConcreteMultTree _ dq tQ -> Just (MTRConcrete (Is TMultiplicity) (addCtx dp dq) (MultAppMultMul tP tQ))
+                    Nothing -> Nothing
+            Nothing -> Nothing
+    ELit l -> case d of
+        TyLit -> Just (MTRConcrete (Is (TPrim (litType l))) (zeroCtx g) (MultAppLeaf (ErasedBetaBase LitBranchValue) (TUOLit (Is g))))
+    EIntAdd _ a b -> case d of
+        TyIntAdd dA dB -> case (checkMultAppTreeRes sig g a dA, checkMultAppTreeRes sig g b dB) of
+            (Just ra, Just rb) -> case (toConcreteMultTree sig g a ra, toConcreteMultTree sig g b rb) of
+                (ConcreteMultTree _ da tA, ConcreteMultTree _ db tB) ->
+                    Just (MTRConcrete (Is (TPrim PInt)) (addCtx (scaleCtx MMany da) (scaleCtx MMany db)) (MultAppIntAdd tA tB))
+            _ -> Nothing
+    ELam tm mp a body -> case d of
+        TyLam kmp _ db _ -> case parseMultAt (lenCtx g) mp of
+            Just (ParsedMult pm eq) -> case checkMultAppTreeRes sig (ETerm a : g) body db of
+                Just (MTRAbsurd (Is b) ab) ->
+                    Just (MTRAbsurd (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))) (MABLam kmp (Is pm) eq ab))
+                Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 (UMult pm) of
+                    Just sub ->
+                        Just
+                            ( MTRConcrete
+                                (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)))
+                                db'
+                                (MultAppLam mp pm a b kmp eq tB sub)
+                            )
+                    Nothing -> Nothing
+                Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+                Nothing -> Nothing
+            Nothing -> Nothing
+    ELamR tm vis mp a body -> case d of
+        TyLamR kmp _ _ db -> case parseMultAt (lenCtx g) mp of
+            Just (ParsedMult pm eq) -> case checkMultAppTreeRes sig (ERet a : g) body db of
+                Just (MTRAbsurd (Is b) ab) ->
+                    Just (MTRAbsurd (Is (mkRetFun tm vis mp a b)) (MABLamR kmp (Is pm) eq ab))
+                Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 (UMult pm) of
+                    Just sub -> Just (MTRConcrete (Is (mkRetFun tm vis mp a b)) db' (MultAppLamR mp pm a b kmp eq tB sub))
+                    Nothing -> Nothing
+                Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+                Nothing -> Nothing
+            Nothing -> Nothing
+    EApp f arg -> case d of
+        TyApp dF dA -> case checkMultAppTreeRes sig g f dF of
+            Just rf -> case toConcreteMultTree sig g f rf of
+                ConcreteMultTree isF df tF -> case arrParts isF of
+                    ArrParts _ mp _ b -> case parseMultAt (lenCtx g) mp of
+                        Just (ParsedMult pm eq) -> case checkScopedMult (lenCtx g) mp eq of
+                            Just scope -> case checkMultAppTreeRes sig g arg dA of
+                                Just ra -> case toConcreteMultTree sig g arg ra of
+                                    ConcreteMultTree _ da tA ->
+                                        Just (MTRConcrete (Is b) (addCtx df (scaleCtx pm da)) (MultAppNode mp pm scope eq tF tA))
+                                Nothing -> Nothing
+                            Nothing -> Nothing
+                        Nothing -> Nothing
+            Nothing -> Nothing
+        TyAppR dF dA -> case checkMultAppTreeRes sig g f dF of
+            Just rf -> case toConcreteMultTree sig g f rf of
+                ConcreteMultTree isF df tF -> case piParts isF of
+                    PiParts _ mp _ b -> case parseMultAt (lenCtx g) mp of
+                        Just (ParsedMult pm eq) -> case checkScopedMult (lenCtx g) mp eq of
+                            Just scope -> case checkMultAppTreeRes sig g arg dA of
+                                Just ra -> case toConcreteMultTree sig g arg ra of
+                                    ConcreteMultTree _ da tA ->
+                                        Just (MTRConcrete (Is (instTm b arg)) (addCtx df (scaleCtx pm da)) (MultAppRetained mp pm b scope eq tF tA))
+                                Nothing -> Nothing
+                            Nothing -> Nothing
+                        Nothing -> Nothing
+            Nothing -> Nothing
+    ETLam tm k body -> case d of
+        TyTLam _ _ db -> case checkMultAppTreeRes sig (EType k : g) body db of
+            Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TAll tm (TTm (EMatch Unmatchable)) k b)) (MABTLam ab))
+            Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 UZero of
+                Just sub -> Just (MTRConcrete (Is (TAll tm (TTm (EMatch Unmatchable)) k b)) db' (MultAppTLam tB sub))
+                Nothing -> Nothing
+            Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+            Nothing -> Nothing
+    ETApp e0 t -> case d of
+        TyTApp dE _ -> case checkMultAppTreeRes sig g e0 dE of
+            Just re -> case toConcreteMultTree sig g e0 re of
+                ConcreteMultTree isE de tE -> case allParts isE of
+                    AllParts _ _ b -> Just (MTRConcrete (Is (instTy b t)) de (MultAppType b tE))
+            Nothing -> Nothing
+    ECoLam t1 t2 body -> case d of
+        TyCoLam _ _ _ db -> case checkMultAppTreeRes sig (ECoer t1 t2 : g) body db of
+            Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TCoArr t1 t2 b)) (MABCoLam ab))
+            Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 UZero of
+                Just sub -> Just (MTRConcrete (Is (TCoArr t1 t2 b)) db' (MultAppCoLam tB sub))
+                Nothing -> Nothing
+            Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+            Nothing -> Nothing
+    ECoLamR t1 t2 body -> case d of
+        TyCoLamR _ _ _ db -> case checkMultAppTreeRes sig (ECoerR t1 t2 : g) body db of
+            Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TCoArrR t1 t2 b)) (MABCoLamR ab))
+            Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 UZero of
+                Just sub -> Just (MTRConcrete (Is (TCoArrR t1 t2 b)) db' (MultAppRepLam tB sub))
+                Nothing -> Nothing
+            Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+            Nothing -> Nothing
+    ECoApp f co -> case d of
+        TyCoApp dF _ -> case checkMultAppTreeRes sig g f dF of
+            Just rf -> case toConcreteMultTree sig g f rf of
+                ConcreteMultTree isF df tF -> case coArrParts isF of
+                    CoArrParts _ _ b -> Just (MTRConcrete (Is (instCo b co)) df (MultAppCo b tF))
+            Nothing -> Nothing
+    ECoAppR f co -> case d of
+        TyCoAppR dF _ -> case checkMultAppTreeRes sig g f dF of
+            Just rf -> case toConcreteMultTree sig g f rf of
+                ConcreteMultTree isF df tF -> case rcoArrParts isF of
+                    RCoArrParts _ _ b -> Just (MTRConcrete (Is (instRCo b co)) df (MultAppRep b tF))
+            Nothing -> Nothing
+    ESizeOrdLam p body -> case d of
+        TySizeOrdLam _ _ (Is r) _ db -> case checkMultAppTreeRes sig (ESizeOrd p : g) body db of
+            Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is (TSizeArr p r)) (MABSizeOrdLam (Is r) ab))
+            Just (MTRConcrete _ (d0 : db') tB) -> case checkSubUsage d0 UZero of
+                Just sub -> Just (MTRConcrete (Is (TSizeArr p r)) db' (MultAppOrderLam r tB sub))
+                Nothing -> Nothing
+            Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+            Nothing -> Nothing
+    ESizeOrdApp f _ -> case d of
+        TySizeOrdApp dF _ -> case checkMultAppTreeRes sig g f dF of
+            Just rf -> case toConcreteMultTree sig g f rf of
+                ConcreteMultTree isF df tF -> case sizeArrParts isF of
+                    SizeArrParts _ r -> Just (MTRConcrete (Is r) df (MultAppOrder tF))
+            Nothing -> Nothing
+    ECast e0 co -> case d of
+        TyCast dE c _ -> case coEnds sig g co c of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCast c ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCast c tE))
+                Nothing -> Nothing
+        TyCastSolo dE c _ -> case coEnds sig g co c of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCast c ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCast c tE))
+                Nothing -> Nothing
+        TyCastPrim dE c -> case coEnds sig g co c of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCast c ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCast c tE))
+                Nothing -> Nothing
+    ECastR e0 rco -> case d of
+        TyCastR dE r _ -> case rcoEnds sig g rco r of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCastR r ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCastR r tE))
+                Nothing -> Nothing
+        TyCastRSolo dE r _ -> case rcoEnds sig g rco r of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCastR r ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCastR r tE))
+                Nothing -> Nothing
+        TyCastRPrim dE r -> case rcoEnds sig g rco r of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABCastR r ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppCastR r tE))
+                Nothing -> Nothing
+    ESubMult e0 sc -> case d of
+        TySubMult dE dsc -> case subMultEnds sig g sc dsc of
+            Is2 _ t2 -> case checkMultAppTreeRes sig g e0 dE of
+                Just (MTRAbsurd _ ab) -> Just (MTRAbsurd (Is t2) (MABSubMult dsc ab))
+                Just (MTRConcrete _ de tE) -> Just (MTRConcrete (Is t2) de (MultAppSubMult dsc tE))
+                Nothing -> Nothing
+    ECon dc _ ts _ xs kos es -> case d of
+        TyCon ld li _ slotsOk -> case algConsVal sig ld of
+            Is cs -> case lookupVal cs li of
+                Is (MkCon slots) -> case checkMultSlots sig g slots xs kos es (tyArgs (revTys ts)) slotsOk of
+                    Just (CheckedMultSlots delta tSlots) ->
+                        Just (MTRConcrete (Is (tConApp dc ts)) delta (MultAppCon ld li tSlots))
+                    Nothing -> Nothing
+    ESolo field -> case d of
+        TySolo _ dField -> case checkMultAppTreeRes sig g field dField of
+            Just rf -> case toConcreteMultTree sig g field rf of
+                ConcreteMultTree (Is a) delta tField -> Just (MTRConcrete (Is (TSolo a)) delta (MultAppSolo tField))
+            Nothing -> Nothing
+    ECaseSolo producer arm -> case d of
+        TyCaseSolo mult dP dA _ -> case (checkMultAppTreeRes sig g producer dP, checkMultAppTreeRes sig g arm dA) of
+            (Just rp, Just ra) -> case (toConcreteMultTree sig g producer rp, toConcreteMultTree sig g arm ra) of
+                (ConcreteMultTree _ dp tP, ConcreteMultTree iArm da tA) -> case arrParts iArm of
+                    ArrParts _ _ _ r -> case mult of
+                        SoloOne -> Just (MTRConcrete (Is r) (addCtx da (scaleCtx MOne dp)) (MultAppCaseSolo TMultOne MOne SoloOne MOOne tP tA))
+                        SoloMany -> Just (MTRConcrete (Is r) (addCtx da (scaleCtx MMany dp)) (MultAppCaseSolo TMultMany MMany SoloMany MOMany tP tA))
+            _ -> Nothing
+    ECaseMatch scrut r m u -> case d of
+        TyCaseMatch dS _ dM dU -> case checkMultAppTreeRes sig g scrut dS of
+            Just rs -> case toConcreteMultTree sig g scrut rs of
+                ConcreteMultTree _ ds tS -> case (checkMultAppTreeRes sig g m dM, checkMultAppTreeRes sig g u dU) of
+                    (Just (MTRAbsurd _ abM), Just (MTRAbsurd _ abU)) ->
+                        let tM = instantiateAbsurdMultTree sig g m (zeroCtx g) abM (zeroCtxBF g) (zeroCtxLen g)
+                            tU = instantiateAbsurdMultTree sig g u (zeroCtx g) abU (zeroCtxBF g) (zeroCtxLen g)
+                         in Just (MTRConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx (zeroCtx g) (zeroCtx g))) (MultAppMatchCase MOne tS tM tU))
+                    (Just (MTRAbsurd _ abM), Just (MTRConcrete _ du tU)) ->
+                        let uU = multTreeUsage tU
+                            tM = instantiateAbsurdMultTree sig g m du abM (typedUsageBF uU) (typedUsageLen uU)
+                         in Just (MTRConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx du du)) (MultAppMatchCase MOne tS tM tU))
+                    (Just (MTRConcrete _ dm tM), Just (MTRAbsurd _ abU)) ->
+                        let uM = multTreeUsage tM
+                            tU = instantiateAbsurdMultTree sig g u dm abU (typedUsageBF uM) (typedUsageLen uM)
+                         in Just (MTRConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx dm dm)) (MultAppMatchCase MOne tS tM tU))
+                    (Just (MTRConcrete _ dm tM), Just (MTRConcrete _ du tU)) ->
+                        Just (MTRConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx dm du)) (MultAppMatchCase MOne tS tM tU))
+                    _ -> Nothing
+            Nothing -> Nothing
+    ECaseLit scrut r _ arms def -> case d of
+        TyCaseLit dS _ _ lbs dDef -> case checkMultAppTreeRes sig g scrut dS of
+            Just rs -> case toConcreteMultTree sig g scrut rs of
+                ConcreteMultTree (Is (TPrim p)) ds tS ->
+                    case checkMultLitArms sig g p MOne arms def lbs dDef of
+                        Just (CheckedMultLitArms da tA) ->
+                            Just (MTRConcrete (Is r) (addCtx (scaleCtx MOne ds) da) (MultAppLitCase p MOne tS tA))
+                        Nothing -> case checkMultLitArms sig g p MMany arms def lbs dDef of
+                            Just (CheckedMultLitArms da tA) ->
+                                Just (MTRConcrete (Is r) (addCtx (scaleCtx MMany ds) da) (MultAppLitCase p MMany tS tA))
+                            Nothing -> Nothing
+            Nothing -> Nothing
+    ECase q scrut r alts -> case d of
+        TyCase kp dS ld@(LookupAlg ld' _) args _ altsOk ->
+            case conPartsKArgs ld' (typeOfD sig g scrut dS) args of
+                Is2 dCon ts -> case algConsVal sig ld of
+                    Is cs -> case parseMultAt (lenCtx g) q of
+                        Just (ParsedMult qm eq) -> case checkMultAppTreeRes sig g scrut dS of
+                            Just rs -> case toConcreteMultTree sig g scrut rs of
+                                ConcreteMultTree _ ds tS -> case checkMultOrdArms sig g alts altsOk of
+                                    Just rA -> case toConcreteMultOrdArms sig g alts rA of
+                                        CheckedMultOrdArms da tA ->
+                                            Just (MTRConcrete (Is r) (addCtx (scaleCtx qm ds) da) (MultAppOrdCase q qm dCon cs ts kp eq ld tS tA))
+                                    Nothing -> Nothing
+                            Nothing -> Nothing
+                        Nothing -> Nothing
+    ECaseR q _ scrut _ r alts -> case d of
+        TyCaseR kp dS _ _ ld@(LookupAlg ld' _) args _ altsROk ->
+            case conPartsKArgs ld' (typeOfD sig g scrut dS) args of
+                Is2 dCon ts -> case algConsVal sig ld of
+                    Is cs -> case parseMultAt (lenCtx g) q of
+                        Just (ParsedMult qm eq) -> case checkMultAppTreeRes sig g scrut dS of
+                            Just rs -> case toConcreteMultTree sig g scrut rs of
+                                ConcreteMultTree _ ds tS -> case checkMultRetainedArms sig g alts altsROk of
+                                    Just rA -> case toConcreteMultRetainedArms sig g alts rA of
+                                        CheckedMultRetainedArms da tA ->
+                                            Just (MTRConcrete (Is r) (addCtx (scaleCtx qm ds) da) (MultAppRetainedCase q qm dCon cs ts kp eq ld tS tA))
+                                    Nothing -> Nothing
+                            Nothing -> Nothing
+                        Nothing -> Nothing
+    ELet mp a rhs body -> case d of
+        TyLet kmp _ dE dB _ letIdxOk -> case parseMultAt (lenCtx g) mp of
+            Just (ParsedMult pm eq) -> case checkMultAppTreeRes sig g rhs dE of
+                Just re -> case toConcreteMultTree sig g rhs re of
+                    ConcreteMultTree _ de tE -> case checkMultAppTreeRes sig (ETerm a : g) body dB of
+                        Just rb -> case toConcreteMultTree sig (ETerm a : g) body rb of
+                            ConcreteMultTree (Is r) (d0 : db) tB -> case checkSubUsage d0 (UMult pm) of
+                                Just sub ->
+                                    Just (MTRConcrete (Is (lowerTy r)) (addCtx db (scaleCtx pm de)) (MultAppLet mp pm a r kmp eq tE tB sub letIdxOk))
+                                Nothing -> Nothing
+                            ConcreteMultTree _ [] tB -> case typedUsageLen (multTreeUsage tB) of {}
+                        Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+    EFix a body -> case d of
+        TyFix _ dE -> case checkMultAppTreeRes sig (ETerm a : g) body dE of
+            Just re -> case toConcreteMultTree sig (ETerm a : g) body re of
+                ConcreteMultTree _ (_ : de) tE -> Just (MTRConcrete (Is a) (scaleCtx MMany de) (MultAppFix a tE))
+                ConcreteMultTree _ [] tE -> case typedUsageLen (multTreeUsage tE) of {}
+            Nothing -> Nothing
+    EAbsurd r _ -> case d of
+        TyAbsurd c ap _ -> Just (MTRAbsurd (Is r) (MABAbsurd c ap))
+    _ -> Nothing
+
+-- | Check a term directly from 'HasType' into a scoped 'MultAppTree'.
+checkMultAppTree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    HasType sig g e a ->
+    Maybe (CheckedMultAppTree sig g e a)
+checkMultAppTree sig g e d = case checkMultAppTreeRes sig g e d of
+    Just res -> case toConcreteMultTree sig g e res of
+        ConcreteMultTree _ delta tree -> Just (CheckedMultAppTree delta tree)
+    Nothing -> Nothing
+
+-- | Check the body once directly from 'HasType', handling arbitrary nesting.
 checkMultBetaBody ::
     foreach (sig :: Sig) (g :: List Entry) (mode :: TermMode) (body :: Expr) ->
     WfCtx sig g ->
     HasType sig g (ETLam mode (KTy TMultiplicity) body) (TAll mode (TTm (EMatch Unmatchable)) (KTy TMultiplicity) a) ->
     Maybe (CheckedMultBody sig g body a)
-checkMultBetaBody sig g mode body wf fnTy@(TyTLam wk _ bodyTy) =
-    let h = EType (KTy TMultiplicity) : g
-        innerWf = ExtendCtx (TypeEntry wk) wf
-     in case body of
-            ECase q scrut _ arms -> case bodyTy of
-                TyCase kp scrutTy decl@(LookupAlg ld _) args _ armsTy -> case conPartsKArgs ld (typeOfD sig h scrut scrutTy) args of
-                    Is2 d ts -> case algConsVal sig decl of
-                        Is cs -> case checkOrdinaryCaseUsage sig (EType (KTy TMultiplicity) : g) q scrut arms decl scrutTy armsTy of
-                            Just (CheckedOrdinaryCaseUsage grade _ _ parsed scrutUse armsUse) ->
-                                checkMultBetaCase (TUOCase (Is grade) parsed decl scrutUse armsUse) $
-                                    case ( recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse
-                                         , recoverMultOrdArms sig h arms innerWf armsTy armsUse
-                                         ) of
-                                        (Just scrutTree, Just armsTree) -> Just (MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree)
-                                        _ -> Nothing
-                            Nothing -> Nothing
-            ECaseR q _ scrut _ _ arms -> case bodyTy of
-                TyCaseR kp scrutTy _ _ decl@(LookupAlg ld _) args _ armsTy -> case conPartsKArgs ld (typeOfD sig h scrut scrutTy) args of
-                    Is2 d ts -> case algConsVal sig decl of
-                        Is cs -> case checkRetainedCaseUsage sig (EType (KTy TMultiplicity) : g) q scrut arms decl scrutTy armsTy of
-                            Just (CheckedRetainedCaseUsage grade _ _ parsed scrutUse armsUse) ->
-                                checkMultBetaCase (TUOCaseR (Is grade) parsed decl scrutUse armsUse) $
-                                    case ( recoverCheckedMultAppTree sig h scrut innerWf scrutTy scrutUse
-                                         , recoverMultRetainedArms sig h arms innerWf armsTy armsUse
-                                         ) of
-                                        (Just scrutTree, Just armsTree) -> Just (MultAppRetainedCase q grade d cs ts kp parsed decl scrutTree armsTree)
-                                        _ -> Nothing
-                            Nothing -> Nothing
-            _ -> case checkTypedUsage sig g (ETLam mode (KTy TMultiplicity) body) fnTy of
-                Just (CheckedTypedUsage d (TUOTLam bodyUse headBound)) -> case headBound of
-                    SUZero -> case recoverCheckedMultAppTree sig h body innerWf bodyTy bodyUse of
-                        Just tree -> Just (CheckedMultBody d bodyUse tree)
-                        Nothing -> Nothing
-                    SUBot -> case typedUsageBF bodyUse of
+checkMultBetaBody sig g _ body _ (TyTLam _ _ bodyTy) =
+    case checkMultAppTreeRes sig (EType (KTy TMultiplicity) : g) body bodyTy of
+        Just (MTRAbsurd _ ab) ->
+            let tree =
+                    instantiateAbsurdMultTree
+                        sig
+                        (EType (KTy TMultiplicity) : g)
+                        body
+                        (UZero : zeroCtx g)
+                        ab
+                        (BFCCons UZero BFZero (zeroCtxBF g))
+                        (SameLenCons (EType (KTy TMultiplicity)) UZero (zeroCtxLen g))
+             in Just (CheckedMultBody (zeroCtx g) (multTreeUsage tree) tree)
+        Just (MTRConcrete _ (d0 : d) tree) ->
+            let use = multTreeUsage tree
+             in case checkSubUsage d0 UZero of
+                    Just SUZero -> Just (CheckedMultBody d use tree)
+                    Just SUBot -> case typedUsageBF use of
                         BFCCons _ impossible _ -> case impossible of {}
-                Nothing -> Nothing
-
--- | Enforce the erased lambda head bound before recovering the case tree.
-checkMultBetaCase ::
-    TypedUsageOk sig (EType (KTy TMultiplicity) : g) body a du ->
-    Maybe (MultAppTree sig (EType (KTy TMultiplicity) : g) body a du) ->
-    Maybe (CheckedMultBody sig g body a)
-checkMultBetaCase use recovered = case typedUsageLen use of
-    SameLenCons _ headCharge rest -> case checkSubUsage headCharge UZero of
-        Just SUZero -> case (sameLenR rest, recovered) of
-            (Is tailUsage, Just tree) -> Just (CheckedMultBody tailUsage use tree)
-            (_, Nothing) -> Nothing
-        Just SUBot -> case typedUsageBF use of
-            BFCCons _ impossible _ -> case impossible of {}
+                    Nothing -> Nothing
+        Just (MTRConcrete _ [] tree) -> case typedUsageLen (multTreeUsage tree) of {}
         Nothing -> Nothing
-
--- | Recover ordinary arms when typing and usage share their constructor arguments.
-recoverMultOrdArms ::
-    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
-    WfCtx sig g ->
-    AltsOk sig g q arms cs ts r ->
-    TypedAltsUsageOk sig g q arms cs ts r d ->
-    Maybe (MultOrdArms sig g q arms cs ts r d)
-recoverMultOrdArms _ _ [] _ AltsNil (TAUEmpty bf len) = Just (MultOrdEmpty bf len)
-recoverMultOrdArms sig g [arm] wf (AltsCons _ typing AltsNil) (TAUOne grades use) =
-    case recoverMultAppTree sig g arm wf typing use of
-        Just (_, tree) -> Just (MultOrdOne grades tree)
-        Nothing -> Nothing
-recoverMultOrdArms sig g (arm : more@(_ : _)) wf (AltsCons _ typing rest) (TAUCons grades use uses) =
-    case (recoverMultAppTree sig g arm wf typing use, recoverMultOrdArms sig g more wf rest uses) of
-        (Just (_, tree), Just arms) -> Just (MultOrdCons grades tree arms)
-        _ -> Nothing
-
--- | Recover retained alternatives with the original index and constructor order.
-recoverMultRetainedArms ::
-    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
-    WfCtx sig g ->
-    AltsROk sig g q arms cs ts idx d j r ->
-    TypedAltsRUsageOk sig g q arms cs ts idx d j r da ->
-    Maybe (MultRetainedArms sig g q arms cs ts idx d j r da)
-recoverMultRetainedArms _ _ [] _ AltsRNil (TARUEmpty bf len) = Just (MultRetainedEmpty bf len)
-recoverMultRetainedArms sig g [arm] wf (AltsRCons typingFields _ typing AltsRNil) (TARUOne fields grades use) =
-    case (fieldsOfUnique typingFields fields, fieldsOfMultsUnique typingFields fields) of
-        (Refl, Refl) -> case recoverMultAppTree sig g arm wf typing use of
-            Just (_, tree) -> Just (MultRetainedOne fields grades tree)
-            Nothing -> Nothing
-recoverMultRetainedArms sig g (arm : more@(_ : _)) wf (AltsRCons typingFields _ typing rest) (TARUCons fields grades use uses) =
-    case (fieldsOfUnique typingFields fields, fieldsOfMultsUnique typingFields fields) of
-        (Refl, Refl) -> case (recoverMultAppTree sig g arm wf typing use, recoverMultRetainedArms sig g more wf rest uses) of
-            (Just (_, tree), Just arms) -> Just (MultRetainedCons fields grades tree arms)
-            _ -> Nothing
 
 -- | Contract a nominal application with the original equality witness.
 preserveNeedCoAppBeta ::
