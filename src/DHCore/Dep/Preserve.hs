@@ -20,6 +20,7 @@ module DHCore.Dep.Preserve (
     envLenEq (..),
     envAllCanon (..),
     paramsKind (..),
+    paramsKTyKind (..),
     paramsIndexKind (..),
     paramsSizeSortKind (..),
     paramsSizeOrdLeftKind (..),
@@ -543,6 +544,38 @@ paramsKind sig g ps ts f eok scF hk =
         Refl -> case substParamsEqIterTy ts f (envAllCanon sig g ps ts eok) scF of
             Refl -> case iterSubstKindKType Zero ts of
                 Refl -> envSubstKind sig g ps ts [] f eok (wkBottomKind sig g g ps ts f eok scF hk)
+
+-- | Weaken a scoped @KTy@-kinded derivation by appending a base context at the bottom.
+wkBottomKTy ::
+    forall m.
+    foreach (sig :: Sig) (g :: List Entry) (tail :: List Entry) (ps :: List Entry) (env :: List Arg) (f :: Ty) (a :: Ty) ->
+    EnvOkM m sig g ps env ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) a ->
+    HasKind sig ps f (KTy a) ->
+    HasKind sig (appendCtx ps tail) f (KTy a)
+wkBottomKTy _ _ [] ps _ _ _ _ _ _ hk = case appendCtxNil ps of Refl -> hk
+wkBottomKTy sig g (e : tail') ps env f a eok scF@(I.ImageTy (Is f0) Refl) scA@(I.ImageTy (Is a0) Refl) hk =
+    let hk' = wkBottomKTy sig g tail' ps env f a eok scF scA hk
+     in case fixedTy (lenCtx ps) f0 of
+            Refl -> case fixedTy (lenCtx ps) a0 of
+                Refl -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @m @sig @g @tail' @e ps env eok) hk'
+
+-- | Instantiate a scoped @KTy@-kinded derivation across a telescope environment.
+paramsKTyKind ::
+    forall m.
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) (a :: Ty) ->
+    EnvOkM m sig g ps ts ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) a ->
+    HasKind sig ps f (KTy a) ->
+    HasKind sig g (substParamsD Zero ts f) (KTy (substParamsD Zero ts a))
+paramsKTyKind sig g ps ts f a eok scF scA hk =
+    case envLenEq eok of
+        Refl -> case substParamsEqIterTy ts f (envAllCanon sig g ps ts eok) scF of
+            Refl -> case substParamsEqIterTy ts a (envAllCanon sig g ps ts eok) scA of
+                Refl -> case iterSubstKindKTy Zero ts a of
+                    Refl -> envSubstKind sig g ps ts [] f eok (wkBottomKTy sig g g ps ts f a eok scF scA hk)
 
 -- | Instantiate the type of an erased existential index in a constructor slot.
 paramsIndexKind ::

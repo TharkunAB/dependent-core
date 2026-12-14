@@ -21,6 +21,7 @@ module DHCore.Dep.AppendixC.Regularity (
     runtimeToResultKind (..),
     relWkRuntime (..),
     declKindWf (..),
+    patternKArgsImage,
     sizeOrdRegularity (..),
     sizeSubRegularity (..),
     closeCoInftyKind (..),

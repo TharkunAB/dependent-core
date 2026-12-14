@@ -25,6 +25,9 @@ kernel:
     scoping, and the pre-11c raw coercion counterexample (C.12).
   * "DHCore.Dep.AppendixC.Determinacy": unconditional syntactic determinacy
     of kinding, typing, and nominal and representational coercions (C.20).
+  * "DHCore.Dep.AppendixC.KindComplete": type constant kinds shape (C.60),
+    kind joinability for nominal coercions (C.62 part 2), and the
+    machine-checked counterexample to unrestricted C.62 part 2 under 'RSField'.
   * "DHCore.Dep.AppendixC.Telescopes": heterogeneous vector right-extension
     (C.24–C.26), telescope coercion instantiation (C.32), and identity
     telescopes (C.39).
@@ -49,6 +52,7 @@ module DHCore.Dep.AppendixC (
     module DHCore.Dep.AppendixC.Congruence,
     module DHCore.Dep.AppendixC.ContextLemmas,
     module DHCore.Dep.AppendixC.Determinacy,
+    module DHCore.Dep.AppendixC.KindComplete,
     module DHCore.Dep.AppendixC.OpenEval,
     module DHCore.Dep.AppendixC.ParExt,
     module DHCore.Dep.AppendixC.Regularity,
@@ -66,6 +70,7 @@ import DHCore.Dep.AppendixC.C83Counterexample
 import DHCore.Dep.AppendixC.Congruence
 import DHCore.Dep.AppendixC.ContextLemmas
 import DHCore.Dep.AppendixC.Determinacy
+import DHCore.Dep.AppendixC.KindComplete
 import DHCore.Dep.AppendixC.OpenEval
 import DHCore.Dep.AppendixC.ParExt
 import DHCore.Dep.AppendixC.Regularity
