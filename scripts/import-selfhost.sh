@@ -382,13 +382,16 @@ run_pool() {
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
   spawn_job run_check_module 32 "Data.Category.Dependent" 0 68 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 67 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
-    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso natIsoSym
-  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 46 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 86 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso natIsoSym \
+    '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \
+    maybeMapId listMapComp pairMapId eitherMapId funHComp plusLESpec
+  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 52 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
     leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidFstOp setoidSndEval setoidSndOp \
-    initialUnique terminalUnique productUnique pullbackPasting limitUnique
-  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 25 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
-    unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec
+    initialUnique terminalUnique productUnique pullbackPasting limitUnique \
+    minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec
+  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 26 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
+    unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec
   spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 81 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
     '$fGenCatUnitUnitCat_$ccompSpec' '$ceqRefl' '$ceqSym' '$ceqTrans' bDecide boolDoubleNegElim boolExcludedMiddle \
     exponentialUnique subobjectClassifierUnique toposPowerObj heytingMeetDistributesOverJoin \
