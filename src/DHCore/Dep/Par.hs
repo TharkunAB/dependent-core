@@ -2806,10 +2806,10 @@ stepParNom sig e st = case st of
     SCaseRScrut st' -> case e of
         ECaseR _ _ e0 _ _ alts -> caseRNomScrut (eraseEs alts) (stepParNom sig e0 st')
     SCaseR _ l -> case e of
-        ECaseR _ _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
-            Is alt -> case eraseApplyOrd ord alt [] [] es of
+        ECaseR _ _ (ECon _ _ _ ord xs kos es) _ _ alts -> case lookupVal alts l of
+            Is alt -> case eraseApplyOrd ord alt xs kos es of
                 Refl -> case eraseLookup alts l of
-                    Refl -> starSingle (PNMatchR (parNomRefls (conArgsUOrd ord [] [] es)) (parNomRefls (eraseEs alts)))
+                    Refl -> starSingle (PNMatchR (parNomRefls (conArgsUOrd ord xs kos es)) (parNomRefls (eraseEs alts)))
     SLet -> case e of
         ELet _ _ a b -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a)))

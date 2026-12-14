@@ -169,10 +169,8 @@ reduce d n sig (ECaseR q index scrut co r as) = case scrut of
         result <- F.scan (observe d n sig) ord es
         case result of
             F.Ready ready -> do
-                Refl <- noExistentials xs
-                Refl <- noEvidence ks
                 Arm a look <- lookupArm as j
-                case applyArm ord a [] [] es of
+                case applyArm ord a xs ks es of
                     ImageE (Is target) Refl -> Just (Reduced (ECoApp target co) (SCaseR ready look))
             F.Field fs st -> Just (retainedContext q index (ECon tag j ts ord xs ks es) co r as (Reduced (ECon tag j ts ord xs ks fs) (SConField st)))
     _ -> retainedContext q index scrut co r as <$> reduce d n sig scrut

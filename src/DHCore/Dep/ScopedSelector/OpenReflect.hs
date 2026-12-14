@@ -85,7 +85,7 @@ import DHCore.Dep.EraseThm.Step (
     substRTerm (..),
     substRTerms (..),
  )
-import DHCore.Dep.Eval (IsVanilla (..), Picked (..), SoloSelection (..), altsRVanilla, pickAlt, pickAltR, selectSoloValue, slotsNoEq, slotsNoEx)
+import DHCore.Dep.Eval (Picked (..), SoloSelection (..), pickAlt, pickAltR, selectSoloValue)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
@@ -1902,24 +1902,12 @@ caseRStepOpen ::
     AltsROk sig g q alts cs ts i d j0 r ->
     OpenStepProgress sig g (ECaseR q i e co r alts)
 caseRStepOpen _ _ _ _ _ _ _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
-    ECon d' _ ts' ord [] [] es -> case dty of
+    ECon d' _ ts' ord xs kos es -> case dty of
         TyCon l' lc _ _ -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
                 Refl -> case lookupAlgUnique l l' of
                     AlgEq Refl Refl -> case pickAltR alts ok lc of
-                        Picked alt la -> OSNext (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la)
-    ECon d' _ ts' _ (_ : _) _ _ -> case dty of
-        TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
-            Refl -> case tConSpineConApp d' ts' of
-                Refl -> case lookupAlgUnique l l' of
-                    AlgEq Refl Refl -> case altsRVanilla ok lc of
-                        IsVanilla fo -> slotsNoEx fo slotsOk
-    ECon d' _ ts' _ [] (_ : _) _ -> case dty of
-        TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
-            Refl -> case tConSpineConApp d' ts' of
-                Refl -> case lookupAlgUnique l l' of
-                    AlgEq Refl Refl -> case altsRVanilla ok lc of
-                        IsVanilla fo -> slotsNoEq fo slotsOk
+                        Picked alt la -> OSNext (ECoApp (applyOrd ord alt xs kos es) co) (SCaseR ready la)
 caseRStepOpen sig rt g ws lr nc _ d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
         Is2 u1 _ -> castRNotDataOpen sig rt g ws lr nc v rco u1 d ts crv dv drco l

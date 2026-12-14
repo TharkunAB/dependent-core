@@ -9,11 +9,13 @@ module DepTests (depTests) where
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
+import DHCore.Dep.Ends (conPushTy, kpushKos, kpushParams)
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
+import DHCore.Dep.Prim (PrimTy (PInt))
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
@@ -3880,6 +3882,349 @@ dictionaryTests =
         )
     ]
 
+-- | Slice 9d tests: retained match ('ECaseR') on non-vanilla / GADT constructors.
+sigSlice9d :: Sig
+sigSlice9d =
+    sigTag
+        ++ [ MkDecl
+                [natK, natK]
+                [ MkCon [SEq (MkEqn (TVar n1) (TVar n0))]
+                , MkCon [SEx natK, SEq (MkEqn (TVar n2) (proS (TVar n0))), SField TMultMany boolTy]
+                ]
+           , MkDecl
+                [natK, natK, KTy (tConApp n12 [TVar n1, TVar n0])]
+                [MkCon [SField TMultMany boolTy]]
+           , MkDecl [] [MkCon [SEx natK, SPrimField PInt]]
+           , MkDecl [KTy TSize, KTy TSize] [MkCon [SEx natK, SSizeOrd SizeLt SortSize (TVar n2) (TVar n1)]]
+           , MkDecl [KType, KType] [MkCon [SEqR (MkEqn (TVar n1) (TVar n0)), SField TMultMany boolTy]]
+           , MkDecl
+                [KType, KType, KTy (tConApp n16 [TVar n1, TVar n0])]
+                [MkCon [SField TMultMany boolTy]]
+           ]
+  where
+    n17 = Succ n16
+    _ = n17
+
+gadtMorTy :: Ty -> Ty -> Ty
+gadtMorTy a b = tConApp n12 [a, b]
+
+gadtTagTy :: Ty -> Ty -> Ty -> Ty
+gadtTagTy a b m = tConApp n13 [a, b, m]
+
+gadtIdE :: Ty -> Expr
+gadtIdE a = ECon n12 n0 [a, a] [TagCo] [] [RANom (CoRefl a)] []
+
+gadtExE :: Ty -> Ty -> Expr -> Expr
+gadtExE k b x = ECon n12 n1 [proS k, b] [TagTyK, TagCo, TagTm] [k] [RANom (CoRefl (proS k))] [x]
+
+gadtTagOfArm1 :: Expr
+gadtTagOfArm1 =
+    ETLam
+        ModeP
+        natK
+        ( ECoLam
+            (TVar n3)
+            (proS (TVar n0))
+            ( ELamR
+                ModeP
+                Required
+                TMultMany
+                boolTy
+                ( ECoLam
+                    (TVar n3)
+                    (TTm (ECon n12 n1 [TVar n5, TVar n4] [TagTyK, TagCo, TagTm] [TVar n2] [RANom (CoVar n1)] [EVar n0]))
+                    ( ECast
+                        (ECon n13 n0 [TVar n6, TVar n5, TTm (ECon n12 n1 [TVar n6, TVar n5] [TagTyK, TagCo, TagTm] [TVar n3] [RANom (CoVar n2)] [EVar n1])] [TagTm] [] [] [EVar n1])
+                        (CoCon n13 [CoRefl (TVar n6), CoRefl (TVar n5), CoSym (CoVar n0)])
+                    )
+                )
+            )
+        )
+
+gadtTagOfE :: Expr
+gadtTagOfE =
+    ETLam
+        ModeP
+        natK
+        ( ETLam
+            ModeP
+            natK
+            ( ELamR
+                ModeP
+                Required
+                TMultMany
+                (gadtMorTy (TVar n1) (TVar n0))
+                ( ECaseR
+                    TMultMany
+                    (TVar n0)
+                    (EVar n0)
+                    (CoRefl (TVar n0))
+                    (gadtTagTy (TVar n2) (TVar n1) (TVar n0))
+                    [ ECoLam
+                        (TVar n2)
+                        (TVar n1)
+                        ( ECoLam
+                            (TVar n1)
+                            (TTm (ECon n12 n0 [TVar n3, TVar n2] [TagCo] [] [RANom (CoVar n0)] []))
+                            ( ECast
+                                (ECon n13 n0 [TVar n4, TVar n3, TTm (ECon n12 n0 [TVar n4, TVar n3] [TagCo] [] [RANom (CoVar n1)] [])] [TagTm] [] [] [trueE])
+                                (CoCon n13 [CoRefl (TVar n4), CoRefl (TVar n3), CoSym (CoVar n0)])
+                            )
+                        )
+                    , gadtTagOfArm1
+                    ]
+                )
+            )
+        )
+
+gadtBridgeE :: Expr
+gadtBridgeE =
+    ETLam
+        ModeP
+        natK
+        ( ETLam
+            ModeP
+            natK
+            ( ELamR
+                ModeP
+                Required
+                TMultMany
+                (gadtMorTy (TVar n1) (TVar n0))
+                ( ECaseR
+                    TMultMany
+                    (TVar n0)
+                    (EVar n0)
+                    (CoRefl (TVar n0))
+                    (gadtTagTy (TVar n2) (TVar n1) (TVar n0))
+                    [ ECoLam
+                        (TVar n2)
+                        (TVar n1)
+                        ( ECoLam
+                            (TVar n1)
+                            (TTm (ECon n12 n0 [TVar n3, TVar n2] [TagCo] [] [RANom (CoVar n0)] []))
+                            ( ECoApp
+                                ( ECoLam
+                                    (TVar n2)
+                                    tGhc1
+                                    ( ECast
+                                        (ECon n13 n0 [TVar n5, TVar n4, shiftTy Zero tGhc1] [TagTm] [] [] [trueE])
+                                        (CoCon n13 [CoRefl (TVar n5), CoRefl (TVar n4), CoSym (CoVar n0)])
+                                    )
+                                )
+                                (CoTrans (CoVar n0) (CoSym (shiftCo Zero coBridge)))
+                            )
+                        )
+                    , gadtTagOfArm1
+                    ]
+                )
+            )
+        )
+  where
+    coCast = CoCon n12 [CoSym (CoVar n0), CoRefl (TVar n2)]
+    eGhc = ECast (ECon n12 n0 [TVar n2, TVar n2] [TagCo] [] [RANom (CoRefl (TVar n2))] []) coCast
+    slots0 = [SEq (MkEqn (TVar n1) (TVar n0))]
+    coP = kpushParams [natK, natK] coCast (CoRefl (substParams [] (conPushTy [natK, natK] slots0))) Zero
+    kosP = kpushKos slots0 coP [] [RANom (CoRefl (TVar n2))] []
+    koP = case kosP of
+        [RANom c] -> c
+        _ -> CoRefl (TVar n2)
+    ePushed = ECon n12 n0 [TVar n3, TVar n2] [TagCo] [] kosP []
+    eConVar = TTm (ECon n12 n0 [TVar n4, TVar n3] [TagCo] [] [RANom (CoVar n0)] [])
+    tTele = TCoArr (TVar n3) (TVar n2) (TCoArr eConVar eConVar TMatchability)
+    coBridge = CoTrans (CoStep eGhc ePushed) (CoCoArrL (RCoSub (CoCoInst (CoRefl tTele) koP (CoVar n0))))
+    tGhc1 = shiftTy Zero (TTm eGhc)
+
+gadtRepTagOfE :: Expr
+gadtRepTagOfE =
+    let n17 = Succ n16
+     in ETLam
+            ModeP
+            KType
+            ( ETLam
+                ModeP
+                KType
+                ( ELamR
+                    ModeP
+                    Required
+                    TMultMany
+                    (tConApp n16 [TVar n1, TVar n0])
+                    ( ECaseR
+                        TMultMany
+                        (TVar n0)
+                        (EVar n0)
+                        (CoRefl (TVar n0))
+                        (tConApp n17 [TVar n2, TVar n1, TVar n0])
+                        [ ECoLamR
+                            (TVar n2)
+                            (TVar n1)
+                            ( ELamR
+                                ModeP
+                                Required
+                                TMultMany
+                                boolTy
+                                ( ECoLam
+                                    (TVar n2)
+                                    (TTm (ECon n16 n0 [TVar n4, TVar n3] [TagCo, TagTm] [] [RARep (RCoVar n1)] [EVar n0]))
+                                    ( ECast
+                                        (ECon n17 n0 [TVar n5, TVar n4, TTm (ECon n16 n0 [TVar n5, TVar n4] [TagCo, TagTm] [] [RARep (RCoVar n2)] [EVar n1])] [TagTm] [] [] [EVar n1])
+                                        (CoCon n17 [CoRefl (TVar n5), CoRefl (TVar n4), CoSym (CoVar n0)])
+                                    )
+                                )
+                            )
+                        ]
+                    )
+                )
+            )
+
+slice9dSigTests :: [SigTest]
+slice9dSigTests =
+    let gadtTagOfTy =
+            TAll
+                ModeP
+                unmatchableTy
+                natK
+                ( TAll
+                    ModeP
+                    unmatchableTy
+                    natK
+                    (TPi ModeP Required TMultMany (gadtMorTy (TVar n1) (TVar n0)) (gadtTagTy (TVar n2) (TVar n1) (TVar n0)))
+                )
+        n17 = Succ n16
+        gadtRepTagOfTy =
+            TAll
+                ModeP
+                unmatchableTy
+                KType
+                ( TAll
+                    ModeP
+                    unmatchableTy
+                    KType
+                    (TPi ModeP Required TMultMany (tConApp n16 [TVar n1, TVar n0]) (tConApp n17 [TVar n2, TVar n1, TVar n0]))
+                )
+     in [ SigTest
+            "retained ECaseR on GADT with SEx, SEq, and SField via AltsRConsGadt"
+            sigSlice9d
+            gadtTagOfE
+            (Just gadtTagOfTy)
+        , SigTest
+            "retained ECaseR GADT coercion bridge via SPush + CoCoInst + CoCoArrL"
+            sigSlice9d
+            gadtBridgeE
+            (Just gadtTagOfTy)
+        , SigTest
+            "retained ECaseR on GADT with SEqR and SField via AltsRConsGadt"
+            sigSlice9d
+            gadtRepTagOfE
+            (Just gadtRepTagOfTy)
+        , SigTest
+            "reject retained ECaseR on constructor with SPrimField"
+            sigSlice9d
+            ( ELamR
+                ModeP
+                Required
+                TMultMany
+                (TCon n14)
+                ( ECaseR
+                    TMultMany
+                    (TVar n0)
+                    (EVar n0)
+                    (CoRefl (TVar n0))
+                    boolTy
+                    [ETLam ModeP natK (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)) trueE)]
+                )
+            )
+            Nothing
+        , SigTest
+            "reject retained ECaseR on constructor with SSizeOrd"
+            sigSlice9d
+            ( ETLam
+                ModeP
+                (KTy TSize)
+                ( ETLam
+                    ModeP
+                    (KTy TSize)
+                    ( ELamR
+                        ModeP
+                        Required
+                        TMultMany
+                        (tConApp n15 [TVar n1, TVar n0])
+                        ( ECaseR
+                            TMultMany
+                            (TVar n0)
+                            (EVar n0)
+                            (CoRefl (TVar n0))
+                            boolTy
+                            [ETLam ModeP natK (ESizeOrdLam (TSizeLt SortSize (TVar n3) (TVar n2)) trueE)]
+                        )
+                    )
+                )
+            )
+            Nothing
+        , SigTest
+            "reject retained ECaseR with wrong constructor tag in GADT refinement"
+            sigSlice9d
+            ( ETLam
+                ModeP
+                natK
+                ( ETLam
+                    ModeP
+                    natK
+                    ( ELamR
+                        ModeP
+                        Required
+                        TMultMany
+                        (gadtMorTy (TVar n1) (TVar n0))
+                        ( ECaseR
+                            TMultMany
+                            (TVar n0)
+                            (EVar n0)
+                            (CoRefl (TVar n0))
+                            boolTy
+                            [ ECoLam (TVar n2) (TVar n1) (ECoLam (TVar n1) (TTm (ECon n12 n0 [TVar n3, TVar n2] [TagCo] [] [RANom (CoVar n0)] [])) trueE)
+                            , ETLam
+                                ModeP
+                                natK
+                                ( ECoLam
+                                    (TVar n3)
+                                    (proS (TVar n0))
+                                    ( ELamR
+                                        ModeP
+                                        Required
+                                        TMultMany
+                                        boolTy
+                                        (ECoLam (TVar n3) (TTm (ECon n12 n0 [TVar n5, TVar n4] [TagTyK, TagCo, TagTm] [TVar n2] [RANom (CoVar n1)] [EVar n0])) falseE)
+                                    )
+                                )
+                            ]
+                        )
+                    )
+                )
+            )
+            Nothing
+        ]
+
+slice9dEvalTests :: [EvalTest]
+slice9dEvalTests =
+    let unGadtTag e = ECase TMultMany e boolTy [ELam ModeP TMultMany boolTy (EVar n0)]
+        mkGRepE = ECon n16 n0 [boolTy, boolTy] [TagCo, TagTm] [] [RARep (RCoRefl boolTy)] [falseE]
+     in [ EvalTest
+            "eval retained ECaseR on GADT SEq constructor (MkGId)"
+            (unGadtTag (EApp (ETApp (ETApp gadtTagOfE proZ) proZ) (gadtIdE proZ)))
+            trueE
+        , EvalTest
+            "eval retained ECaseR on GADT SEx+SEq+SField constructor (MkGEx)"
+            (unGadtTag (EApp (ETApp (ETApp gadtTagOfE (proS proZ)) proZ) (gadtExE proZ proZ falseE)))
+            falseE
+        , EvalTest
+            "eval retained ECaseR GADT coercion bridge (SPush + CoCoInst + CoCoArrL)"
+            (unGadtTag (EApp (ETApp (ETApp gadtBridgeE proZ) proZ) (gadtIdE proZ)))
+            trueE
+        , EvalTest
+            "eval retained ECaseR on GADT SEqR+SField constructor (MkGRep)"
+            (unGadtTag (EApp (ETApp (ETApp gadtRepTagOfE boolTy) boolTy) mkGRepE))
+            falseE
+        ]
+
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
@@ -3891,7 +4236,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests ++ slice9fPhase1TyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests ++ slice9bItem3SigTests ++ slice9bItem4SigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests ++ slice9bItem3SigTests ++ slice9bItem4SigTests ++ slice9dSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests ++ slice9bItem2RoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests ++ slice9bItem3RCoTests ++ slice9bItem4RCoTests ++ slice9fPhase1RCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
@@ -3933,6 +4278,7 @@ depTests = do
     ev9b2 <- mapM (runEvalSigTest sigEqBind) slice9bStep2EvalTests
     ev9bMerge <- mapM (runEvalSigTest sigDepPair) slice9bMergeSFieldEvalTests
     ev9bItem2 <- mapM runEvalTest slice9bItem2EvalTests
+    ev9d <- mapM (runEvalSigTest sigSlice9d) slice9dEvalTests
     ez <- mapM runEraseZeroTest (eraseZeroTests ++ slice9fPhase1EraseZeroTests)
     ez6b <-
         mapM
@@ -3949,4 +4295,4 @@ depTests = do
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
     ez9b2 <- mapM (runEraseZeroSigTest sigEqBind) slice9bStep2EraseZeroTests
-    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ev9bMerge ++ ev9bItem2 ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)
+    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ev9bMerge ++ ev9bItem2 ++ ev9d ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)

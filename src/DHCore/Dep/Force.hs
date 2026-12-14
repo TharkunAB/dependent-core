@@ -31,7 +31,7 @@ import DHCore.Dep.Family.Match
 import DHCore.Dep.Family.Select (SelectedAt (..))
 import DHCore.Dep.Fresh (FreshCloseCoTarget (..), FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSizeOrd (..), FreshSizeSub (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
-import DHCore.Dep.Sig (AlgDecl (..), FieldsOf (..), LookupAlg (..), MultProd (..))
+import DHCore.Dep.Sig (AlgDecl (..), FieldsOf (..), GadtRetSlots (..), HasExOrEq (..), LookupAlg (..), MultProd (..), NonVanillaRetSlots (..))
 import DHCore.Dep.Step (CastRValue (..), DelayValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Expr (ELit))
@@ -520,9 +520,26 @@ altsOkSize :: AltsOkM m sig g q alts cs ts r -> Int
 altsOkSize AltsNil = 1
 altsOkSize (AltsCons sm d rest) = 1 + slotMultsSize sm + derivSize d + altsOkSize rest
 
+gadtRetSlotsSize :: GadtRetSlots slots -> Int
+gadtRetSlotsSize GRSNil = 1
+gadtRetSlotsSize (GRSEx r) = 1 + gadtRetSlotsSize r
+gadtRetSlotsSize (GRSEq r) = 1 + gadtRetSlotsSize r
+gadtRetSlotsSize (GRSEqR r) = 1 + gadtRetSlotsSize r
+gadtRetSlotsSize (GRSField r) = 1 + gadtRetSlotsSize r
+
+hasExOrEqSize :: HasExOrEq slots -> Int
+hasExOrEqSize HExHere = 1
+hasExOrEqSize HEqHere = 1
+hasExOrEqSize HEqRHere = 1
+hasExOrEqSize (HFieldThere h) = 1 + hasExOrEqSize h
+
+nonVanillaRetSlotsSize :: NonVanillaRetSlots slots -> Int
+nonVanillaRetSlotsSize (NonVanillaRetSlots grs h) = 1 + gadtRetSlotsSize grs + hasExOrEqSize h
+
 altsROkSize :: AltsROkM m sig g q alts cs ts i d j r -> Int
 altsROkSize AltsRNil = 1
 altsROkSize (AltsRCons fo fm d rest) = 1 + fieldsOfSize fo + fieldMultsSize fm + derivSize d + altsROkSize rest
+altsROkSize (AltsRConsGadt grs sm d rest) = 1 + nonVanillaRetSlotsSize grs + slotMultsSize sm + derivSize d + altsROkSize rest
 
 wfKindSize :: WfKind sig g k -> Int
 wfKindSize WfKType = 1

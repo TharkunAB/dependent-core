@@ -2523,6 +2523,12 @@ data AltsROkM m sig g q alts cs ts i d j r where
         HasTypeM m sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
         AltsROkM m sig g q alts cs ts i d (Succ j) r ->
         AltsROkM m sig g q (alt : alts) (MkCon slots : cs) ts i d j r
+    AltsRConsGadt ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        HasTypeM m sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) ->
+        AltsROkM m sig g q alts cs ts i d (Succ j) r ->
+        AltsROkM m sig g q (alt : alts) (MkCon slots : cs) ts i d j r
 
 -- | Runtime retained-match alternatives.
 type AltsROk :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
@@ -3420,7 +3426,7 @@ data Step sig g e e' where
         RCoHas sig g rco (TPrim (litType l)) (TPrim (litType l)) ->
         Step sig g (ECaseLit (ECastR (ELit l) rco) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
     SCaseScrut :: Step sig g e e' -> Step sig g (ECase q e r alts) (ECase q e' r alts)
-    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig g (ECaseR q i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
+    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig g (ECaseR q i (ECon d j ts ord xs kos es) co r alts) (ECoApp (applyOrd ord alt xs kos es) co)
     SCaseRScrut :: Step sig g e e' -> Step sig g (ECaseR q i e co r alts) (ECaseR q i e' (CoTrans co (CoStep e e')) r alts)
     SLet :: Step sig g (ELet mp a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig g (EFix a e) (substE Zero (termRepl (EFix a e)) e)

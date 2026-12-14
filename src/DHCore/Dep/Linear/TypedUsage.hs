@@ -98,7 +98,7 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.Prim (PrimLit, PrimTy (PInt), litType)
 import DHCore.Dep.Retained (mkRetFun)
-import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), Sig, Slot (..), galtTy, slotOrder)
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), NonVanillaRetSlots (..), Sig, Slot (..), galtRTy, galtTy, slotOrder)
 import DHCore.Dep.Syntax (
     Arg (..),
     Expr (..),
@@ -284,6 +284,17 @@ data TypedAltsRUsageOk sig g q alts cs ts i d j r delta where
         FieldsOf slots mpis fs ->
         FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
         TypedUsageOk sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) deltaAlt ->
+        TypedAltsRUsageOk sig g q (a2 : alts) (c2 : cs) ts i d (Succ j) r deltaRest ->
+        TypedAltsRUsageOk sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts i d j r (supCtx deltaAlt deltaRest)
+    TARUOneGadt ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        TypedUsageOk sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) delta ->
+        TypedAltsRUsageOk sig g q [alt] [MkCon slots] ts i d j r delta
+    TARUConsGadt ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        TypedUsageOk sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) deltaAlt ->
         TypedAltsRUsageOk sig g q (a2 : alts) (c2 : cs) ts i d (Succ j) r deltaRest ->
         TypedAltsRUsageOk sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts i d j r (supCtx deltaAlt deltaRest)
 
@@ -562,12 +573,20 @@ typedAltsRUsageLen :: TypedAltsRUsageOk sig g q alts cs ts i d j r delta -> Same
 typedAltsRUsageLen (TARUEmpty _ sl) = sl
 typedAltsRUsageLen (TARUOne _ _ d) = typedUsageLen d
 typedAltsRUsageLen (TARUCons _ _ d dr) = supCtxLen (typedUsageLen d) (typedAltsRUsageLen dr)
+typedAltsRUsageLen (TARUOneGadt _ _ d) = typedUsageLen d
+typedAltsRUsageLen (TARUConsGadt _ _ d dr) = supCtxLen (typedUsageLen d) (typedAltsRUsageLen dr)
 
 -- | 'BotFreeCtx' invariant of 'TypedAltsRUsageOk'.
 typedAltsRUsageBF :: TypedAltsRUsageOk sig g q alts cs ts i d j r delta -> BotFreeCtx delta
 typedAltsRUsageBF (TARUEmpty bf _) = bf
 typedAltsRUsageBF (TARUOne _ _ d) = typedUsageBF d
 typedAltsRUsageBF (TARUCons _ _ d dr) =
+    supCtxBF
+        (sameLenTrans (sameLenSym (typedUsageLen d)) (typedAltsRUsageLen dr))
+        (typedUsageBF d)
+        (typedAltsRUsageBF dr)
+typedAltsRUsageBF (TARUOneGadt _ _ d) = typedUsageBF d
+typedAltsRUsageBF (TARUConsGadt _ _ d dr) =
     supCtxBF
         (sameLenTrans (sameLenSym (typedUsageLen d)) (typedAltsRUsageLen dr))
         (typedUsageBF d)
@@ -896,6 +915,17 @@ data AllAbsurdAltsR (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr)
         IsAbsurdBranch sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
         AllAbsurdAltsR sig g q (a2 : alts) (c2 : cs) ts i d (Succ j) r ->
         AllAbsurdAltsR sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts i d j r
+    AAROneGadt ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        IsAbsurdBranch sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) ->
+        AllAbsurdAltsR sig g q [alt] [MkCon slots] ts i d j r
+    AARConsGadt ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        IsAbsurdBranch sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) ->
+        AllAbsurdAltsR sig g q (a2 : alts) (c2 : cs) ts i d (Succ j) r ->
+        AllAbsurdAltsR sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts i d j r
 
 -- | Checked output of retained case alternatives.
 data CheckedTypedAltsR (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) where
@@ -918,6 +948,12 @@ instantiateAbsurdAltsR g (alt : a2 : alts) delta (AARCons fof fm ab rest) bf sl 
     let uAlt = instantiateAbsurd g alt delta ab bf sl
      in case instantiateAbsurdAltsR g (a2 : alts) delta rest bf sl of
             CheckedTypedAltsR dRest uRest -> CheckedTypedAltsR (supCtx delta dRest) (TARUCons fof fm uAlt uRest)
+instantiateAbsurdAltsR g [alt] delta (AAROneGadt grs sm ab) bf sl =
+    CheckedTypedAltsR delta (TARUOneGadt grs sm (instantiateAbsurd g alt delta ab bf sl))
+instantiateAbsurdAltsR g (alt : a2 : alts) delta (AARConsGadt grs sm ab rest) bf sl =
+    let uAlt = instantiateAbsurd g alt delta ab bf sl
+     in case instantiateAbsurdAltsR g (a2 : alts) delta rest bf sl of
+            CheckedTypedAltsR dRest uRest -> CheckedTypedAltsR (supCtx delta dRest) (TARUConsGadt grs sm uAlt uRest)
 
 -- | Intermediate result of checking an expression: concrete usage or an absurd branch.
 data UsageRes (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) where
@@ -1129,6 +1165,48 @@ checkTypedAlts sig g (alt : restAlts) (AltsCons sm dAlt restOk) = case restOk of
                     (URConcrete _ dAlt' uAlt, ARConcrete dRest uRest) ->
                         Just (ARConcrete (supCtx dAlt' dRest) (TAUCons sm uAlt uRest))
 
+-- | Combine one checked vanilla retained alternative with a checked non-empty tail.
+combineTypedAltsRVanilla ::
+    foreach (g :: List Entry) (alt :: Expr) (a2 :: Expr) (alts2 :: List Expr) ->
+    FieldsOf slots mpis fs ->
+    FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+    Maybe (UsageRes sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r [])) ->
+    Maybe (AltsRRes sig g q (a2 : alts2) (c2 : cs2) ts i d (Succ j) r) ->
+    Maybe (AltsRRes sig g q (alt : a2 : alts2) (MkCon slots : c2 : cs2) ts i d j r)
+combineTypedAltsRVanilla g alt a2 alts2 fof fm mAlt mRest = case (mAlt, mRest) of
+    (Just rAlt, Just rRest) -> case (rAlt, rRest) of
+        (URAbsurd _ ab, ARRAllAbsurd aaRest) -> Just (ARRAllAbsurd (AARCons fof fm ab aaRest))
+        (URAbsurd _ ab, ARRConcrete dRest uRest) ->
+            let uAlt = instantiateAbsurd g alt dRest ab (typedAltsRUsageBF uRest) (typedAltsRUsageLen uRest)
+             in Just (ARRConcrete (supCtx dRest dRest) (TARUCons fof fm uAlt uRest))
+        (URConcrete _ dAlt' uAlt, ARRAllAbsurd aaRest) ->
+            case instantiateAbsurdAltsR g (a2 : alts2) dAlt' aaRest (typedUsageBF uAlt) (typedUsageLen uAlt) of
+                CheckedTypedAltsR dRest uRest -> Just (ARRConcrete (supCtx dAlt' dRest) (TARUCons fof fm uAlt uRest))
+        (URConcrete _ dAlt' uAlt, ARRConcrete dRest uRest) ->
+            Just (ARRConcrete (supCtx dAlt' dRest) (TARUCons fof fm uAlt uRest))
+    _ -> Nothing
+
+-- | Combine one checked GADT retained alternative with a checked non-empty tail.
+combineTypedAltsRGadt ::
+    foreach (g :: List Entry) (alt :: Expr) (a2 :: Expr) (alts2 :: List Expr) ->
+    NonVanillaRetSlots slots ->
+    SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+    Maybe (UsageRes sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] [])) ->
+    Maybe (AltsRRes sig g q (a2 : alts2) (c2 : cs2) ts i d (Succ j) r) ->
+    Maybe (AltsRRes sig g q (alt : a2 : alts2) (MkCon slots : c2 : cs2) ts i d j r)
+combineTypedAltsRGadt g alt a2 alts2 grs sm mAlt mRest = case (mAlt, mRest) of
+    (Just rAlt, Just rRest) -> case (rAlt, rRest) of
+        (URAbsurd _ ab, ARRAllAbsurd aaRest) -> Just (ARRAllAbsurd (AARConsGadt grs sm ab aaRest))
+        (URAbsurd _ ab, ARRConcrete dRest uRest) ->
+            let uAlt = instantiateAbsurd g alt dRest ab (typedAltsRUsageBF uRest) (typedAltsRUsageLen uRest)
+             in Just (ARRConcrete (supCtx dRest dRest) (TARUConsGadt grs sm uAlt uRest))
+        (URConcrete _ dAlt' uAlt, ARRAllAbsurd aaRest) ->
+            case instantiateAbsurdAltsR g (a2 : alts2) dAlt' aaRest (typedUsageBF uAlt) (typedUsageLen uAlt) of
+                CheckedTypedAltsR dRest uRest -> Just (ARRConcrete (supCtx dAlt' dRest) (TARUConsGadt grs sm uAlt uRest))
+        (URConcrete _ dAlt' uAlt, ARRConcrete dRest uRest) ->
+            Just (ARRConcrete (supCtx dAlt' dRest) (TARUConsGadt grs sm uAlt uRest))
+    _ -> Nothing
+
 -- | Check retained case alternatives structurally along 'AltsROk', aligning absurd branches.
 checkTypedAltsR ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
@@ -1142,20 +1220,19 @@ checkTypedAltsR sig g (alt : restAlts) (AltsRCons fof fm dAlt restOk) = case res
             Just (URConcrete _ d u) -> Just (ARRConcrete d (TARUOne fof fm u))
             Nothing -> Nothing
     AltsRCons _ _ _ _ -> case restAlts of
-        a2 : alts2 -> case checkTypedUsageRes sig g alt dAlt of
+        a2 : alts2 -> combineTypedAltsRVanilla g alt a2 alts2 fof fm (checkTypedUsageRes sig g alt dAlt) (checkTypedAltsR sig g (a2 : alts2) restOk)
+    AltsRConsGadt _ _ _ _ -> case restAlts of
+        a2 : alts2 -> combineTypedAltsRVanilla g alt a2 alts2 fof fm (checkTypedUsageRes sig g alt dAlt) (checkTypedAltsR sig g (a2 : alts2) restOk)
+checkTypedAltsR sig g (alt : restAlts) (AltsRConsGadt grs sm dAlt restOk) = case restOk of
+    AltsRNil -> case restAlts of
+        [] -> case checkTypedUsageRes sig g alt dAlt of
+            Just (URAbsurd _ ab) -> Just (ARRAllAbsurd (AAROneGadt grs sm ab))
+            Just (URConcrete _ d u) -> Just (ARRConcrete d (TARUOneGadt grs sm u))
             Nothing -> Nothing
-            Just rAlt -> case checkTypedAltsR sig g (a2 : alts2) restOk of
-                Nothing -> Nothing
-                Just rRest -> case (rAlt, rRest) of
-                    (URAbsurd _ ab, ARRAllAbsurd aaRest) -> Just (ARRAllAbsurd (AARCons fof fm ab aaRest))
-                    (URAbsurd _ ab, ARRConcrete dRest uRest) ->
-                        let uAlt = instantiateAbsurd g alt dRest ab (typedAltsRUsageBF uRest) (typedAltsRUsageLen uRest)
-                         in Just (ARRConcrete (supCtx dRest dRest) (TARUCons fof fm uAlt uRest))
-                    (URConcrete _ dAlt' uAlt, ARRAllAbsurd aaRest) ->
-                        case instantiateAbsurdAltsR g (a2 : alts2) dAlt' aaRest (typedUsageBF uAlt) (typedUsageLen uAlt) of
-                            CheckedTypedAltsR dRest uRest -> Just (ARRConcrete (supCtx dAlt' dRest) (TARUCons fof fm uAlt uRest))
-                    (URConcrete _ dAlt' uAlt, ARRConcrete dRest uRest) ->
-                        Just (ARRConcrete (supCtx dAlt' dRest) (TARUCons fof fm uAlt uRest))
+    AltsRCons _ _ _ _ -> case restAlts of
+        a2 : alts2 -> combineTypedAltsRGadt g alt a2 alts2 grs sm (checkTypedUsageRes sig g alt dAlt) (checkTypedAltsR sig g (a2 : alts2) restOk)
+    AltsRConsGadt _ _ _ _ -> case restAlts of
+        a2 : alts2 -> combineTypedAltsRGadt g alt a2 alts2 grs sm (checkTypedUsageRes sig g alt dAlt) (checkTypedAltsR sig g (a2 : alts2) restOk)
 
 -- | Check literal case branches and default branch at scrutinee multiplicity @q@.
 checkTypedLitAlts ::

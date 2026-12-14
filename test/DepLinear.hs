@@ -108,7 +108,7 @@ import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPManyL, MPOneL, MPOneR), Sig, Slot (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), GadtRetSlots (..), HasExOrEq (..), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPManyL, MPOneL, MPOneR), NonVanillaRetSlots (..), Sig, Slot (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Arg (ArgTy), Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), instTy (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy (..))
@@ -174,14 +174,27 @@ testOpenOneBeta :: Bool
 testOpenOneBeta =
     let typedArg :: HasType [] [ETerm oneBetaArrow] oneBetaBody oneBetaArrow
         typedArg =
-            TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+            TyLam
+                KMultOne
+                KMatchability
+                (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                 (FreshTyFlag Zero TMatchability Refl)
         bodyUsage :: OneLambda [ETerm oneBetaArrow, ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne, UZero]
         bodyUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         argUsage :: OneLambda [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
         argUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
-     in case preserveLambdaBeta [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody oneBetaBody MOne
-            (FreshTyFlag Zero oneBetaArrow Refl) typedArg bodyUsage (SUMult SMRefl) argUsage of
+     in case preserveLambdaBeta
+            []
+            [ETerm oneBetaArrow]
+            oneBetaArrow
+            oneBetaBody
+            oneBetaBody
+            MOne
+            (FreshTyFlag Zero oneBetaArrow Refl)
+            typedArg
+            bodyUsage
+            (SUMult SMRefl)
+            argUsage of
             LambdaBetaResult
                 _
                 (TUOLam _ MOOne (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
@@ -202,9 +215,13 @@ testOpenOneTrace =
         sourceTyping =
             TyApp
                 ( TyApp
-                    ( TyLam KMultOne
+                    ( TyLam
+                        KMultOne
                         (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
-                        ( TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                        ( TyLam
+                            KMultOne
+                            KMatchability
+                            (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                             (FreshTyFlag Zero TMatchability Refl)
                         )
                         (FreshTyFlag Zero oneBetaArrow Refl)
@@ -214,15 +231,26 @@ testOpenOneTrace =
                 (TyVar EHere)
         sourceUsage :: OneLambda [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource TMatchability [UMult MOne, UMult MOne]
         sourceUsage =
-            LUApp MOne LambdaOne
-                ( LUApp MOne LambdaOne
+            LUApp
+                MOne
+                LambdaOne
+                ( LUApp
+                    MOne
+                    LambdaOne
                     (LULam MOne LambdaOne (LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)) (SUMult SMRefl))
                     (LUVar (EThere EHere))
                 )
                 (LUVar EHere)
-     in case preserveLambdaSteps [] [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource
-            WfDeclsNil sourceTyping sourceUsage (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
-            LambdaStepResult (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+     in case preserveLambdaSteps
+            []
+            [ETerm TMatchability, ETerm oneBetaArrow]
+            oneTraceSource
+            WfDeclsNil
+            sourceTyping
+            sourceUsage
+            (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
+            LambdaStepResult
+                (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                 (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere))
                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) -> True
             LambdaStepResult _ _ _ -> False
@@ -241,11 +269,15 @@ testOpenManyDrop =
                 (TyVar (EThere EHere))
         sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
         sourceUsage =
-            LUApp MMany LambdaMany
+            LUApp
+                MMany
+                LambdaMany
                 (LULam MMany LambdaMany (LUVar (EThere EHere)) (SUZeroMany SMRefl))
                 (LUVar (EThere EHere))
      in case preserveLambdaStep [] [ETerm TMatchability, ETerm TMatchability] manyDropSource WfDeclsNil sourceTyping sourceUsage SBeta of
-            LambdaStepResult (TyVar EHere) (LUVar EHere)
+            LambdaStepResult
+                (TyVar EHere)
+                (LUVar EHere)
                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons UZero (UMult MMany) (SUZeroMany _) SCNil)) -> True
             LambdaStepResult _ _ _ -> False
 
@@ -1525,8 +1557,14 @@ manyCopySource :: Expr
 manyCopySource =
     EApp
         ( EApp
-            ( ELam ModeP TMultOne twoOneArrows
-                ( ELam ModeP TMultMany TMatchability
+            ( ELam
+                ModeP
+                TMultOne
+                twoOneArrows
+                ( ELam
+                    ModeP
+                    TMultMany
+                    TMatchability
                     (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar Zero))
                 )
             )
@@ -1541,13 +1579,17 @@ testOpenManyCopy =
         sourceTyping =
             TyApp
                 ( TyApp
-                    ( TyLam KMultOne
+                    ( TyLam
+                        KMultOne
                         (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
-                        ( TyLam KMultMany KMatchability
+                        ( TyLam
+                            KMultMany
+                            KMatchability
                             (TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar EHere))
                             (FreshTyFlag Zero TMatchability Refl)
                         )
-                        ( FreshTyFlag Zero
+                        ( FreshTyFlag
+                            Zero
                             (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
                             Refl
                         )
@@ -1557,10 +1599,18 @@ testOpenManyCopy =
                 (TyVar EHere)
         sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm twoOneArrows] manyCopySource TMatchability [UMult MMany, UMult MOne]
         sourceUsage =
-            LUApp MMany LambdaMany
-                ( LUApp MOne LambdaOne
-                    ( LULam MOne LambdaOne
-                        ( LULam MMany LambdaMany
+            LUApp
+                MMany
+                LambdaMany
+                ( LUApp
+                    MOne
+                    LambdaOne
+                    ( LULam
+                        MOne
+                        LambdaOne
+                        ( LULam
+                            MMany
+                            LambdaMany
                             (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (LUVar EHere))
                             (SUMult SMRefl)
                         )
@@ -1569,8 +1619,14 @@ testOpenManyCopy =
                     (LUVar (EThere EHere))
                 )
                 (LUVar EHere)
-     in case preserveLambdaSteps [] [ETerm TMatchability, ETerm twoOneArrows] manyCopySource
-            WfDeclsNil sourceTyping sourceUsage (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
+     in case preserveLambdaSteps
+            []
+            [ETerm TMatchability, ETerm twoOneArrows]
+            manyCopySource
+            WfDeclsNil
+            sourceTyping
+            sourceUsage
+            (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
             LambdaStepResult
                 (TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar EHere))
                 (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (LUVar EHere))
@@ -1581,12 +1637,20 @@ testOpenManyCopy =
 testOpenManyLet :: Bool
 testOpenManyLet =
     let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyLetSource TMatchability
-        sourceTyping = TyLet KMultMany KMatchability (TyVar (EThere EHere)) (TyVar (EThere EHere))
-            (FreshTyFlag Zero TMatchability Refl) LetIndexMany
+        sourceTyping =
+            TyLet
+                KMultMany
+                KMatchability
+                (TyVar (EThere EHere))
+                (TyVar (EThere EHere))
+                (FreshTyFlag Zero TMatchability Refl)
+                LetIndexMany
         sourceUsage :: LambdaChain [ETerm TMatchability, ETerm TMatchability] manyLetSource TMatchability [UMult MOne, UMult MMany]
         sourceUsage = LambdaLet (LUVar (EThere EHere)) (LambdaEntry (LUVar (EThere EHere))) (SUZeroMany SMRefl)
      in case preserveLambdaChainStep [] [ETerm TMatchability, ETerm TMatchability] manyLetSource WfDeclsNil sourceTyping sourceUsage SLet of
-            LambdaChainResult (TyVar EHere) (LambdaEntry (LUVar EHere))
+            LambdaChainResult
+                (TyVar EHere)
+                (LambdaEntry (LUVar EHere))
                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons UZero (UMult MMany) (SUZeroMany _) SCNil)) -> True
             LambdaChainResult _ _ _ -> False
 
@@ -1597,8 +1661,12 @@ manyLetSource = ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero
 -- | The second worker captures the first. Its Many argument is unused.
 manyLetChain :: Expr
 manyLetChain =
-    ELet TMultMany oneBetaArrow (ELam ModeP TMultOne TMatchability (EVar Zero))
-        ( ELet TMultMany
+    ELet
+        TMultMany
+        oneBetaArrow
+        (ELam ModeP TMultOne TMatchability (EVar Zero))
+        ( ELet
+            TMultMany
             (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany oneBetaArrow oneBetaArrow)
             (ELam ModeP TMultMany oneBetaArrow (EVar (Succ Zero)))
             (EApp (EVar Zero) (EVar (Succ Zero)))
@@ -1771,6 +1839,7 @@ testNeedCaseRScrut =
                 (TUOCaseR _ MOOne _ _ _)
                 SCNil
                 (NCaseRScrut (NCase ReadyEnd LHere)) -> True
+            _ -> False
 
 -- | Both the scrutinee and the unchanged branches charge an open slot.
 testNeedCaseMatchScrut :: Bool
@@ -5856,7 +5925,65 @@ testNeedDirectCaseWrappers =
                      in case (preserveNeedCaseMatch [] g Matchable v v mTy mUse, preserveNeedCaseMatch [] g Unmatchable v v uTy uUse) of
                             (LiveNeedStep (TyVar EHere) (TUOVar _ _ EHere) _ (NCase _ LHere), LiveNeedStep (TyVar EHere) (TUOVar _ _ EHere) _ (NCase _ (LThere LHere))) -> True
                             _ -> False
-     in ordOk && retOk && matchOk
+        retGadtOk :: Bool
+        retGadtOk =
+            case (Is [MkDecl [] [MkCon [SEx KType, SEq (MkEqn TMatchability TMatchability), SField TMultOne TMatchability]]], Is [ETerm TMatchability]) of
+                (Is sig, Is g) ->
+                    let decl = LookupAlg LHere AlgInd
+                        grs = NonVanillaRetSlots (GRSEx (GRSEq (GRSField GRSNil))) HExHere
+                        grades = SlotMultsEx (SlotMultsEq (SlotMultsField MPOneL SlotMultsNil))
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar EHere) SlotsNil)))
+                        idxKind = KTm scrutTy Refl
+                        armCon = TyCon decl LHere KArgsNil (SlotsEx (KVarT (EThere (EThere EHere))) (SlotsEq (CVar (EThere EHere)) (SlotsField (TyVarR EHere) SlotsNil)))
+                        armIdx = KTm (TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar (EThere (EThere (EThere EHere)))) SlotsNil)))) Refl
+                        armMatch = KTm armCon Refl
+                        armKind = KCoArr armIdx armMatch KMatchability
+                        armTy =
+                            TyTLam
+                                WfKType
+                                (KCoArr KMatchability KMatchability (KPi Refl KMultOne KMatchability armKind))
+                                ( TyCoLam
+                                    KMatchability
+                                    KMatchability
+                                    (KPi Refl KMultOne KMatchability armKind)
+                                    ( TyLamR
+                                        KMultOne
+                                        KMatchability
+                                        armKind
+                                        (TyCoLam armIdx armMatch KMatchability (TyVarR (EThere EHere)))
+                                    )
+                                )
+                        caseTy = TyCaseR KMultOne scrutTy idxKind (CRefl idxKind) decl KArgsNil KMatchability (AltsRConsGadt grs grades armTy AltsRNil)
+                     in case ( Is (TTm (ECon Zero Zero [] [TagTy, TagCo, TagTm] [TMatchability] [RANom (CoRefl TMatchability)] [EVar Zero]))
+                             , Is
+                                [ ETLam
+                                    ModeP
+                                    KType
+                                    ( ECoLam
+                                        TMatchability
+                                        TMatchability
+                                        ( ELamR
+                                            ModeP
+                                            Required
+                                            TMultOne
+                                            TMatchability
+                                            ( ECoLam
+                                                (TTm (ECon Zero Zero [] [TagTy, TagCo, TagTm] [TMatchability] [RANom (CoRefl TMatchability)] [EVar (Succ (Succ (Succ Zero)))]))
+                                                (TTm (ECon Zero Zero [] [TagTy, TagCo, TagTm] [TVar (Succ (Succ Zero))] [RANom (CoVar (Succ Zero))] [EVar Zero]))
+                                                (EVar (Succ Zero))
+                                            )
+                                        )
+                                    )
+                                ]
+                             ) of
+                            (Is idx, Is alts) ->
+                                case checkMultAppTree sig g (ECaseR TMultOne idx (ECon Zero Zero [] [TagTy, TagCo, TagTm] [TMatchability] [RANom (CoRefl TMatchability)] [EVar Zero]) (CoRefl idx) TMatchability alts) caseTy of
+                                    Just (CheckedMultAppTree [UMult MOne] tree) ->
+                                        case preserveNeedCaseR sig g TMultOne idx Zero Zero [] [TagTy, TagCo, TagTm] [TMatchability] [RANom (CoRefl TMatchability)] [EVar Zero] (CoRefl idx) TMatchability alts caseTy tree LHere of
+                                            LiveNeedStep (TyCoApp (TyAppR (TyCoApp (TyTApp _ KMatchability) (CRefl KMatchability)) (TyVar EHere)) (CRefl _)) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil) (NCaseR _ LHere) -> True
+                                            _ -> False
+                                    _ -> False
+     in ordOk && retOk && matchOk && retGadtOk
 
 -- | Deep binder-crossing dereference steps One and Many lets across NCLet and NCLetRhs.
 testNeedDeepDeref :: Bool
@@ -6150,7 +6277,8 @@ testTypedNeedPreserveStar =
 -- | Full 27-constructor MultAppTree recovery and spent One-let lifting under NeedEvalUse.
 testRecoverFullMultAppTreeAndSpentLift :: Bool
 testRecoverFullMultAppTreeAndSpentLift =
-    let -- 1. Recover ordinary ECase and nested ESizeOrdLam via recoverFullMultAppTree.
+    let
+        -- 1. Recover ordinary ECase and nested ESizeOrdLam via recoverFullMultAppTree.
         caseRecoverOk =
             case ( Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]]
                  , Is (ECase TMultOne (ECon Zero Zero [] [TagTm] [] [] [EMatch Matchable]) TMatchability [ELam ModeP TMultOne TMatchability (EVar Zero)])
@@ -6282,7 +6410,8 @@ testRecoverFullMultAppTreeAndSpentLift =
                                                 _ -> False
                                     _ -> False
              in spentAppOk && spentMatchOk && spentAddOk
-     in caseRecoverOk && nestedOrderRecoverOk && absurdBudgetOk && spentLiftOk
+     in
+        caseRecoverOk && nestedOrderRecoverOk && absurdBudgetOk && spentLiftOk
 
 -- | Small helper building a fuel bound @Nat@ for automatic multi-step evaluation.
 autoFuel :: Nat

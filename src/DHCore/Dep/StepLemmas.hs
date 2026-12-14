@@ -11,7 +11,9 @@ lemmas need this stability.
 -}
 module DHCore.Dep.StepLemmas (
     shiftReflect (..),
+    shiftReflectCon (..),
     substReflect (..),
+    substReflectCon (..),
     allTagTmLenShift (..),
     allTagTmLenSubst (..),
     shiftCohRepl (..),
@@ -62,6 +64,14 @@ module DHCore.Dep.StepLemmas (
     shiftRevTys (..),
     substRevAppendTys (..),
     substRevTys (..),
+    shiftRevAppendRArgs (..),
+    shiftRevRArgs (..),
+    substRevAppendRArgs (..),
+    substRevRArgs (..),
+    shiftRevAppendEs (..),
+    shiftRevEs (..),
+    substRevAppendEs (..),
+    substRevEs (..),
     shiftInstSlotAt (..),
     substInstSlotAt (..),
     shiftAllDRight (..),
@@ -174,7 +184,7 @@ import DHCore.Dep.Params (
     substUnreflects (..),
  )
 import DHCore.Dep.PrimCase (branchAt (..))
-import DHCore.Dep.Reflect (allTagTmLenShift (..), shiftCohEvidence (..), shiftCohRepl (..), shiftReflect (..))
+import DHCore.Dep.Reflect (allTagTmLenShift (..), shiftCohEvidence (..), shiftCohRepl (..), shiftReflect (..), shiftReflectCon (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (FunSubMult (..), LamValue (..))
 import DHCore.Dep.StrictFields
@@ -207,7 +217,7 @@ substReflect c k0 e0 (ESizeFin i) = case substReflect c k0 e0 i of
     Refl -> Refl
 substReflect _ _ _ ESizeInfty = Refl
 substReflect c k0 e0 (EVar x) = reflectVar k0 e0 (thick c x)
-substReflect c k0 e0 (ECon d i ts ord xs kos es) = substReflectCon c k0 e0 d i ts ord xs kos es
+substReflect c k0 e0 (ECon d i ts ord xs kos es) = substReflectCon @d @i c k0 e0 ts ord xs kos es
 substReflect _ _ _ (ELam _ _ _ _) = Refl
 substReflect _ _ _ (ELit _) = Refl
 substReflect _ _ _ (ESolo _) = Refl
@@ -281,16 +291,18 @@ substReflects c k0 e0 (e : es) = case substReflect c k0 e0 e of
 
 -- | 'substReflect' on the dispatch of 'reflectCon'.
 substReflectConFlag ::
-    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
+    forall d i.
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (b :: Bool) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
     substTy c (cohEvidence k0 e0) (reflectConFlag b d i ts ord es)
         :~: reflectConFlag b d i (substTys c (cohEvidence k0 e0) ts) ord (substEs c (cohEvidence k0 e0) es)
-substReflectConFlag c k0 e0 True _ _ _ _ es = case substReflects c k0 e0 es of
+substReflectConFlag c k0 e0 True _ _ es = case substReflects c k0 e0 es of
     Refl -> Refl
-substReflectConFlag _ _ _ False _ _ _ _ _ = Refl
+substReflectConFlag _ _ _ False _ _ _ = Refl
 
 -- | 'substReflect' for a constructor.
 substReflectCon ::
-    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    forall d i.
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     substTy c (cohEvidence k0 e0) (reflectCon d i ts ord xs kos es)
         :~: reflectCon
                 d
@@ -300,10 +312,10 @@ substReflectCon ::
                 (substTys c (cohEvidence k0 e0) xs)
                 (substRArgs c (cohEvidence k0 e0) kos)
                 (substEs c (cohEvidence k0 e0) es)
-substReflectCon c k0 e0 d i ts ord [] [] es = case allTagTmLenSubst c (cohEvidence k0 e0) ord es of
-    Refl -> substReflectConFlag c k0 e0 (allTagTmLen ord es) d i ts ord es
-substReflectCon _ _ _ _ _ _ _ (_ : _) _ _ = Refl
-substReflectCon _ _ _ _ _ _ _ [] (_ : _) _ = Refl
+substReflectCon c k0 e0 ts ord [] [] es = case allTagTmLenSubst c (cohEvidence k0 e0) ord es of
+    Refl -> substReflectConFlag @d @i c k0 e0 (allTagTmLen ord es) ts ord es
+substReflectCon _ _ _ _ _ (_ : _) _ _ = Refl
+substReflectCon _ _ _ _ _ [] (_ : _) _ = Refl
 
 -- | A coherent substitution keeps coherent replacements coherent.
 substCohRepl ::
@@ -1165,6 +1177,50 @@ substRevAppendTys c s (u : us) acc = substRevAppendTys c s us (u : acc)
 -- | A substitution moves into 'revTys'.
 substRevTys :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> substTys c s (revTys ts) :~: revTys (substTys c s ts)
 substRevTys c s ts = substRevAppendTys c s ts []
+
+-- | A shift moves into 'revAppendRArgs'.
+shiftRevAppendRArgs ::
+    foreach (c :: Nat) (ks :: List RArg) (acc :: List RArg) ->
+    shiftRArgs c (revAppendRArgs ks acc) :~: revAppendRArgs (shiftRArgs c ks) (shiftRArgs c acc)
+shiftRevAppendRArgs _ [] _ = Refl
+shiftRevAppendRArgs c (k : ks) acc = shiftRevAppendRArgs c ks (k : acc)
+
+-- | A shift moves into 'revRArgs'.
+shiftRevRArgs :: foreach (c :: Nat) (ks :: List RArg) -> shiftRArgs c (revRArgs ks) :~: revRArgs (shiftRArgs c ks)
+shiftRevRArgs c ks = shiftRevAppendRArgs c ks []
+
+-- | A substitution moves into 'revAppendRArgs'.
+substRevAppendRArgs ::
+    foreach (c :: Nat) (s :: Repl) (ks :: List RArg) (acc :: List RArg) ->
+    substRArgs c s (revAppendRArgs ks acc) :~: revAppendRArgs (substRArgs c s ks) (substRArgs c s acc)
+substRevAppendRArgs _ _ [] _ = Refl
+substRevAppendRArgs c s (k : ks) acc = substRevAppendRArgs c s ks (k : acc)
+
+-- | A substitution moves into 'revRArgs'.
+substRevRArgs :: foreach (c :: Nat) (s :: Repl) (ks :: List RArg) -> substRArgs c s (revRArgs ks) :~: revRArgs (substRArgs c s ks)
+substRevRArgs c s ks = substRevAppendRArgs c s ks []
+
+-- | A shift moves into 'revAppendEs'.
+shiftRevAppendEs ::
+    foreach (c :: Nat) (es :: List Expr) (acc :: List Expr) ->
+    shiftEs c (revAppendEs es acc) :~: revAppendEs (shiftEs c es) (shiftEs c acc)
+shiftRevAppendEs _ [] _ = Refl
+shiftRevAppendEs c (e : es) acc = shiftRevAppendEs c es (e : acc)
+
+-- | A shift moves into 'revEs'.
+shiftRevEs :: foreach (c :: Nat) (es :: List Expr) -> shiftEs c (revEs es) :~: revEs (shiftEs c es)
+shiftRevEs c es = shiftRevAppendEs c es []
+
+-- | A substitution moves into 'revAppendEs'.
+substRevAppendEs ::
+    foreach (c :: Nat) (s :: Repl) (es :: List Expr) (acc :: List Expr) ->
+    substEs c s (revAppendEs es acc) :~: revAppendEs (substEs c s es) (substEs c s acc)
+substRevAppendEs _ _ [] _ = Refl
+substRevAppendEs c s (e : es) acc = substRevAppendEs c s es (e : acc)
+
+-- | A substitution moves into 'revEs'.
+substRevEs :: foreach (c :: Nat) (s :: Repl) (es :: List Expr) -> substEs c s (revEs es) :~: revEs (substEs c s es)
+substRevEs c s es = substRevAppendEs c s es []
 
 -- | A lookup moves into a shifted list.
 lookupShiftE :: foreach (c :: Nat) -> Lookup xs i x -> Lookup (shiftEs c xs) i (shiftE c x)

@@ -436,6 +436,7 @@ altsREraseScoped ::
     ScopedRTerms (lenCtx g) (eraseTerms alts)
 altsREraseScoped _ _ [] AltsRNil = SRsNil
 altsREraseScoped sig g (alt : alts) (AltsRCons _ _ d ds) = SRsCons (eraseTermScoped sig g alt d) (altsREraseScoped sig g alts ds)
+altsREraseScoped sig g (alt : alts) (AltsRConsGadt _ _ d ds) = SRsCons (eraseTermScoped sig g alt d) (altsREraseScoped sig g alts ds)
 
 -- | Runtime-erased scoping on constructor field expressions.
 slotsEraseScoped ::
@@ -850,6 +851,7 @@ altsRExprScopedU ::
     ScopedUs (lenCtx g) (eraseEs alts)
 altsRExprScopedU _ _ [] AltsRNil = SUsNil
 altsRExprScopedU sig g (alt : alts) (AltsRCons _ _ d ds) = SUsCons (tyExprScopedU sig g alt d) (altsRExprScopedU sig g alts ds)
+altsRExprScopedU sig g (alt : alts) (AltsRConsGadt _ _ d ds) = SUsCons (tyExprScopedU sig g alt d) (altsRExprScopedU sig g alts ds)
 
 -- | Coercion-erased scoping on literal case branches.
 litBranchesExprScopedU ::

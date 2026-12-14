@@ -752,6 +752,7 @@ altsROkLen ::
     Len (eraseTerms alts) (conListLen cs)
 altsROkLen [] [] AltsRNil = LenNil
 altsROkLen (_ : alts) (MkCon _ : cs) (AltsRCons _ _ _ rest) = LenCons (altsROkLen alts cs rest)
+altsROkLen (_ : alts) (MkCon _ : cs) (AltsRConsGadt _ _ _ rest) = LenCons (altsROkLen alts cs rest)
 
 -- | Lift a single typed 'Step' on a pure expression into an optional 'AritySafeStep'.
 typedStepToAritySafe ::

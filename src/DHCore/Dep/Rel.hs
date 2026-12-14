@@ -135,6 +135,7 @@ toIrrelAlts (AltsCons sm dx dxs) = AltsCons sm (toIrrel dx) (toIrrelAlts dxs)
 toIrrelAltsR :: AltsROkM m sig g q alts cs ts i d j res -> AltsROkM Irrel sig g q alts cs ts i d j res
 toIrrelAltsR AltsRNil = AltsRNil
 toIrrelAltsR (AltsRCons fo fm dx dxs) = AltsRCons fo fm (toIrrel dx) (toIrrelAltsR dxs)
+toIrrelAltsR (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (toIrrel dx) (toIrrelAltsR dxs)
 
 -- | Lift literal branches into the erased evaluation mode.
 toIrrelLitBranches :: LitBranchesM m sig g ks es t -> LitBranchesM Irrel sig g ks es t
@@ -643,6 +644,7 @@ rxAlts r (AltsCons sm dx dxs) = AltsCons sm (rxTy r dx) (rxAlts r dxs)
 rxAltsR :: Relax g g' -> AltsROkM m sig g q alts cs ts i d j res -> AltsROkM m sig g' q alts cs ts i d j res
 rxAltsR _ AltsRNil = AltsRNil
 rxAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (rxTy r dx) (rxAltsR r dxs)
+rxAltsR r (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (rxTy r dx) (rxAltsR r dxs)
 
 -- | Relax the context in a runtime result type.
 rxRuntime :: Relax g g' -> RuntimeType sig g t -> RuntimeType sig g' t

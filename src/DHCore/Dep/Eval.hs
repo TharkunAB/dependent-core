@@ -15,10 +15,6 @@ module DHCore.Dep.Eval (
     VisiblePackage (..),
     observePackage (..),
     progress (..),
-    IsVanilla (..),
-    altsRVanilla,
-    slotsNoEx,
-    slotsNoEq,
     Picked (..),
     pickAlt,
     pickAltR,
@@ -1672,24 +1668,12 @@ caseRStep ::
     AltsROk sig g q alts cs ts i d j0 r ->
     ProgressIn sig g (ECaseR q i e co r alts)
 caseRStep _ _ _ _ _ scCtx _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
-    ECon d' _ ts' ord [] [] es -> case dty of
+    ECon d' _ ts' ord xs kos es -> case dty of
         TyCon l' lc _ _ -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
                 Refl -> case lookupAlgUnique l l' of
                     AlgEq Refl Refl -> case pickAltR alts ok lc of
-                        Picked alt la -> NextIn (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la)
-    ECon d' _ ts' _ (_ : _) _ _ -> case dty of
-        TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
-            Refl -> case tConSpineConApp d' ts' of
-                Refl -> case lookupAlgUnique l l' of
-                    AlgEq Refl Refl -> case altsRVanilla ok lc of
-                        IsVanilla fo -> slotsNoEx fo slotsOk
-    ECon d' _ ts' _ [] (_ : _) _ -> case dty of
-        TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
-            Refl -> case tConSpineConApp d' ts' of
-                Refl -> case lookupAlgUnique l l' of
-                    AlgEq Refl Refl -> case altsRVanilla ok lc of
-                        IsVanilla fo -> slotsNoEq fo slotsOk
+                        Picked alt la -> NextIn (ECoApp (applyOrd ord alt xs kos es) co) (SCaseR ready la)
 caseRStep sig rt g ws lr scCtx _ d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
         Is2 u1 _ -> castRNotData sig rt g ws lr scCtx v rco u1 d ts crv dv drco l
@@ -1737,28 +1721,6 @@ caseRStep _ _ _ _ _ scCtx _ d ts _ _ _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (
 caseRStep _ _ _ _ _ scCtx _ d ts _ _ _ _ _ VCoLam TyCoLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ _ scCtx _ d ts _ _ _ _ _ VCoLamR TyCoLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 
--- | A vanilla constructor: no existentials and no equations.
-type IsVanilla :: Con -> Type
-data IsVanilla con where
-    IsVanilla :: FieldsOf slots mpis fs -> IsVanilla (MkCon slots)
-
--- | Every constructor covered by 'AltsROk' is vanilla.
-altsRVanilla :: AltsROk sig g q alts cs ts ix d j0 r -> Lookup cs j con -> IsVanilla con
-altsRVanilla ok LHere = case ok of
-    AltsRCons fo _ _ _ -> IsVanilla fo
-altsRVanilla ok (LThere lc) = case ok of
-    AltsRCons _ _ _ ok' -> altsRVanilla ok' lc
-
--- | A vanilla constructor takes no existential types.
-slotsNoEx :: FieldsOf slots mpis fs -> SlotsOk sig g slots (x : xs) kos es env -> a
-slotsNoEx (FieldsOfCons fo) (SlotsField _ rest) = slotsNoEx fo rest
-slotsNoEx FieldsOfNil ok = case ok of {}
-
--- | A vanilla constructor takes no equation coercions.
-slotsNoEq :: FieldsOf slots mpis fs -> SlotsOk sig g slots xs (k : kos) es env -> a
-slotsNoEq (FieldsOfCons fo) (SlotsField _ rest) = slotsNoEq fo rest
-slotsNoEq FieldsOfNil ok = case ok of {}
-
 -- | An alternative at a known position.
 data Picked (alts :: List Expr) (i :: Nat) where
     Picked :: foreach (alt :: Expr) -> Lookup alts i alt -> Picked alts i
@@ -1784,7 +1746,10 @@ pickAltR ::
     Picked alts j
 pickAltR [] AltsRNil lc = case lc of {}
 pickAltR (alt : _) (AltsRCons _ _ _ _) LHere = Picked alt LHere
+pickAltR (alt : _) (AltsRConsGadt _ _ _ _) LHere = Picked alt LHere
 pickAltR (_ : alts) (AltsRCons _ _ _ ok) (LThere lc) = case pickAltR alts ok lc of
+    Picked a la -> Picked a (LThere la)
+pickAltR (_ : alts) (AltsRConsGadt _ _ _ ok) (LThere lc) = case pickAltR alts ok lc of
     Picked a la -> Picked a (LThere la)
 
 -- | A closed existential value has a visible package, possibly behind a cast.

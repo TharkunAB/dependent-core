@@ -874,6 +874,9 @@ irrelSubstAltsR _ _ [] _ AltsRNil = Refl
 irrelSubstAltsR c s (a : as) ai (AltsRCons _ _ da rest) =
     case irrelSubst c s a ai da of
         Refl -> case irrelSubstAltsR c s as ai rest of Refl -> Refl
+irrelSubstAltsR c s (a : as) ai (AltsRConsGadt _ _ da rest) =
+    case irrelSubst c s a ai da of
+        Refl -> case irrelSubstAltsR c s as ai rest of Refl -> Refl
 
 -- | Values of the typed kernel erase to runtime values.
 eraseValue :: Value sig g v -> RValue (eraseTerm v)
@@ -2079,10 +2082,10 @@ eraseStepW sig e d st = case st of
                 SimZeroW Refl lt -> SimZeroW Refl lt
                 SimOneW rs -> SimOneW (RSCaseRScrut rs)
     SCaseR ready la -> case e of
-        ECaseR _ _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
+        ECaseR _ _ (ECon _ _ _ _ xs kos es) _ _ alts -> case d of
             TyCaseR _ (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
                 Is slots -> case lookupVal alts la of
-                    Is alt -> case eraseApplyOrd slots alt [] [] es slotsOk of
+                    Is alt -> case eraseApplyOrd slots alt xs kos es slotsOk of
                         Refl -> SimOneW (RSCaseR (eraseReady ready) (eraseLookup alts la))
     SLet -> case e of
         ELet _ _ e0 b -> case eraseSubst Zero (termRepl e0) b of

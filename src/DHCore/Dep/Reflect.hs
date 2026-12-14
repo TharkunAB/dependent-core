@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -5,6 +6,7 @@
 -- | Shifting commutes with reflection and preserves coherent replacements.
 module DHCore.Dep.Reflect (
     shiftReflect (..),
+    shiftReflectCon (..),
     allTagTmLenShift (..),
     shiftCohRepl (..),
     shiftCohEvidence (..),
@@ -33,7 +35,7 @@ shiftReflect c (ESizeFin i) = case shiftReflect c i of
     Refl -> Refl
 shiftReflect _ ESizeInfty = Refl
 shiftReflect _ (EVar _) = Refl
-shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
+shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon @d @i c ts ord xs kos es
 shiftReflect _ (ELam _ _ _ _) = Refl
 shiftReflect _ (ELit _) = Refl
 shiftReflect _ (ELamR _ _ _ _ _) = Refl
@@ -100,20 +102,22 @@ shiftReflects c (e : es) = case shiftReflect c e of
 
 -- | 'shiftReflect' on the dispatch of 'reflectCon'.
 shiftReflectConFlag ::
-    foreach (c :: Nat) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
+    forall d i.
+    foreach (c :: Nat) (b :: Bool) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
     shiftTy c (reflectConFlag b d i ts ord es) :~: reflectConFlag b d i (shiftTys c ts) ord (shiftEs c es)
-shiftReflectConFlag c True _ _ _ _ es = case shiftReflects c es of
+shiftReflectConFlag c True _ _ es = case shiftReflects c es of
     Refl -> Refl
-shiftReflectConFlag _ False _ _ _ _ _ = Refl
+shiftReflectConFlag _ False _ _ _ = Refl
 
 -- | 'shiftReflect' for a constructor.
 shiftReflectCon ::
-    foreach (c :: Nat) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    forall d i.
+    foreach (c :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     shiftTy c (reflectCon d i ts ord xs kos es) :~: reflectCon d i (shiftTys c ts) ord (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
-shiftReflectCon c d i ts ord [] [] es = case allTagTmLenShift c ord es of
-    Refl -> shiftReflectConFlag c (allTagTmLen ord es) d i ts ord es
-shiftReflectCon _ _ _ _ _ (_ : _) _ _ = Refl
-shiftReflectCon _ _ _ _ _ [] (_ : _) _ = Refl
+shiftReflectCon c ts ord [] [] es = case allTagTmLenShift c ord es of
+    Refl -> shiftReflectConFlag @d @i c (allTagTmLen ord es) ts ord es
+shiftReflectCon _ _ _ (_ : _) _ _ = Refl
+shiftReflectCon _ _ _ [] (_ : _) _ = Refl
 
 -- | Shifting a coherent replacement keeps it coherent.
 shiftCohRepl ::

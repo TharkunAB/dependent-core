@@ -187,6 +187,7 @@ import DHCore.Dep.Sig (
     LookupAlg (..),
     MultProd (..),
     Slot (..),
+    galtRTy (..),
     galtTy (..),
     shiftFieldPis (..),
     shiftSlotPis (..),
@@ -368,7 +369,7 @@ import DHCore.Dep.Typing (
     sameLenKindsShift,
     shiftEntry (..),
  )
-import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltTy, shiftSizeOrdPred, shiftSizeSortKind, stepWk)
+import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltRTy, shiftGAltTy, shiftSizeOrdPred, shiftSizeSortKind, stepWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -4012,6 +4013,13 @@ altsRStrengthenShift sig c g q (alt : alts) (MkCon slots : cs) ts i d j r ins ok
                         Refl -> case tyStrengthenShift sig c g alt ins dAlt of
                             StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) talt eq of
                                 Refl -> AltsRCons fo fmOk0 d0 (altsRStrengthenShift sig c g q alts cs ts i d (Succ j) r ins ds)
+    AltsRConsGadt grs smOk dAlt ds -> case shiftRevTys c ts of
+        Refl -> case shiftTyArgs c (revTys ts) of
+            Refl -> case slotMultsUnshift c q slots (tyArgs (revTys ts)) smOk of
+                SlotMultsStr (Is pis) Refl smOk0 -> case shiftGAltRTy @d @j c slots pis (revTys ts) i ts (slotOrder slots) r [] [] [] of
+                    Refl -> case tyStrengthenShift sig c g alt ins dAlt of
+                        StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) talt eq of
+                            Refl -> AltsRConsGadt grs smOk0 d0 (altsRStrengthenShift sig c g q alts cs ts i d (Succ j) r ins ds)
 altsRStrengthenShift _ _ _ _ (_ : _) [] _ _ _ _ _ _ ok = case ok of {}
 altsRStrengthenShift _ _ _ _ [] (_ : _) _ _ _ _ _ _ ok = case ok of {}
 
@@ -4949,8 +4957,8 @@ stepStrengthenCore sig c g e ins st = case st of
                 StepFrom e1 st0 -> StepFrom (ECase q e1 r alts) (SCaseScrut st0)
     SCaseR ready l -> case unshiftE c e Refl of
         Refl -> case e of
-            ECaseR _ _ (ECon _ _ _ ord [] [] es) co _ alts -> case lookupShiftEInv c alts l of
-                LookupShiftEInv (Is alt) Refl l0 -> StepFrom (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR (readyUnshift c es ready) l0)
+            ECaseR _ _ (ECon _ _ _ ord xs kos es) co _ alts -> case lookupShiftEInv c alts l of
+                LookupShiftEInv (Is alt) Refl l0 -> StepFrom (ECoApp (applyOrd ord alt xs kos es) co) (SCaseR (readyUnshift c es ready) l0)
     SCaseRScrut st1 -> case unshiftE c e Refl of
         Refl -> case e of
             ECaseR q i e0 co r alts -> case stepStrengthenCore sig c g e0 ins st1 of

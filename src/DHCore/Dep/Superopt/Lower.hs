@@ -165,7 +165,7 @@ import DHCore.Dep.EraseThm.Step (CastOperand (..), eraseTerm (..), nominalOperan
 import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftSubstArgs, substParamsDUTy, substShiftArgs)
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), Sig, Slot (..), slotOrder (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), NonVanillaRetSlots (..), Sig, Slot (..), gadtRetSlotsLen (..), slotOrder (..))
 import DHCore.Dep.Step (StepsTo)
 import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftReflect, shiftUnreflect)
 import DHCore.Dep.Subst (apartSubst)
@@ -1289,6 +1289,10 @@ superLowerRAltsVerified sig g depth (alt : alts) (MkCon _ : cs) (AltsRCons fo _ 
     case superLowerRAltsVerified sig g depth alts cs rest of
         MkLoweredRAlts ars (Is asL) nAs -> case superLowerVerified sig g depth alt da of
             MkLoweredTerm (Is aL) nA -> MkLoweredRAlts (fieldsOfLen fo : ars) (Is (aL : asL)) (NPLCons nA nAs)
+superLowerRAltsVerified sig g depth (alt : alts) (MkCon _ : cs) (AltsRConsGadt (NonVanillaRetSlots grs _) _ da rest) =
+    case superLowerRAltsVerified sig g depth alts cs rest of
+        MkLoweredRAlts ars (Is asL) nAs -> case superLowerVerified sig g depth alt da of
+            MkLoweredTerm (Is aL) nA -> MkLoweredRAlts (gadtRetSlotsLen grs : ars) (Is (aL : asL)) (NPLCons nA nAs)
 
 -- | Type-directed superoptimizing lowering from a 'HasType' derivation directly to 'LTerm'.
 superLower ::

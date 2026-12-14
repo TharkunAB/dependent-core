@@ -91,7 +91,7 @@ import DHCore.Dep.Linear.TypedNeed (
     MultAppTree (..),
     MultLitArms (MultLitArm, MultLitDefault),
     MultOrdArms (MultOrdCons, MultOrdEmpty, MultOrdOne),
-    MultRetainedArms (MultRetainedCons, MultRetainedEmpty, MultRetainedOne),
+    MultRetainedArms (MultRetainedCons, MultRetainedConsGadt, MultRetainedEmpty, MultRetainedOne, MultRetainedOneGadt),
     MultSlots (..),
     checkMultAppTree,
     checkScopedMult,
@@ -117,7 +117,7 @@ import DHCore.Dep.Linear.TypedNeedWeaken (
  )
 import DHCore.Dep.Linear.TypedUsage (
     MultOfTy (MOMany, MOOne),
-    TypedAltsRUsageOk (TARUCons, TARUEmpty, TARUOne),
+    TypedAltsRUsageOk (TARUCons, TARUConsGadt, TARUEmpty, TARUOne, TARUOneGadt),
     TypedAltsUsageOk (TAUCons, TAUEmpty, TAUOne),
     TypedLitAltsUsageOk (TLUCons, TLUNil),
     TypedSlotsUsageOk (..),
@@ -148,7 +148,7 @@ import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupAlgUnique, lookupUnique, lookupVal)
+import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfDisjointNonVanilla, lookupAlgUnique, lookupUnique, lookupVal)
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftWitnessInst)
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), appendTys (..), applyTyArgs (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tConSpineAcc (..), tyArgs (..), unmatchableTy (..))
 import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs (KArgsCons, KArgsNil), LitBranches, LitBranchesM (..), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult (SoloMany, SoloOne), lenCtx (..))
@@ -348,6 +348,24 @@ recoverMultRetainedArms sig g q (alt : a2 : alts) (MkCon _ : c2 : cs) ts idx d j
          ) of
         (Just (_, altTree), Just rest) -> Just (MultRetainedCons fields2 grades2 altTree rest)
         _ -> Nothing
+recoverMultRetainedArms sig g _ [alt] [MkCon _] _ _ _ _ wf (AltsRConsGadt _ _ altTy AltsRNil) (TARUOneGadt grs2 grades2 altUse) =
+    case recoverFullMultAppTreeAligned sig g alt wf altTy altUse of
+        Just (_, altTree) -> Just (MultRetainedOneGadt grs2 grades2 altTree)
+        Nothing -> Nothing
+recoverMultRetainedArms sig g q (alt : a2 : alts) (MkCon _ : c2 : cs) ts idx d j wf (AltsRConsGadt _ _ altTy restTy) (TARUConsGadt grs2 grades2 altUse restUse) =
+    case ( recoverFullMultAppTreeAligned sig g alt wf altTy altUse
+         , recoverMultRetainedArms sig g q (a2 : alts) (c2 : cs) ts idx d (Succ j) wf restTy restUse
+         ) of
+        (Just (_, altTree), Just rest) -> Just (MultRetainedConsGadt grs2 grades2 altTree rest)
+        _ -> Nothing
+recoverMultRetainedArms _ _ _ [_] [MkCon _] _ _ _ _ _ (AltsRCons fo _ _ AltsRNil) (TARUOneGadt grs _ _) =
+    case fieldsOfDisjointNonVanilla fo grs of {}
+recoverMultRetainedArms _ _ _ (_ : _ : _) (MkCon _ : _ : _) _ _ _ _ _ (AltsRCons fo _ _ _) (TARUConsGadt grs _ _ _) =
+    case fieldsOfDisjointNonVanilla fo grs of {}
+recoverMultRetainedArms _ _ _ [_] [MkCon _] _ _ _ _ _ (AltsRConsGadt grs _ _ AltsRNil) (TARUOne fo _ _) =
+    case fieldsOfDisjointNonVanilla fo grs of {}
+recoverMultRetainedArms _ _ _ (_ : _ : _) (MkCon _ : _ : _) _ _ _ _ _ (AltsRConsGadt grs _ _ _) (TARUCons fo _ _ _) =
+    case fieldsOfDisjointNonVanilla fo grs of {}
 recoverMultRetainedArms _ _ _ [] (_ : _) _ _ _ _ _ altsOk _ = case altsOk of {}
 recoverMultRetainedArms _ _ _ (_ : _) [] _ _ _ _ _ altsOk _ = case altsOk of {}
 

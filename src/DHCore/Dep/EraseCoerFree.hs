@@ -831,6 +831,7 @@ coerNoVarAlts sig c ca (AltsCons _ dalt rest) = NVCons (coerNoVarTy sig c ca dal
 coerNoVarAltsR :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsROkM m sig g q alts cs ts i d j r -> NoVarUs c (eraseEs alts)
 coerNoVarAltsR _ _ _ AltsRNil = NVNil
 coerNoVarAltsR sig c ca (AltsRCons _ _ dalt rest) = NVCons (coerNoVarTy sig c ca dalt) (coerNoVarAltsR sig c ca rest)
+coerNoVarAltsR sig c ca (AltsRConsGadt _ _ dalt rest) = NVCons (coerNoVarTy sig c ca dalt) (coerNoVarAltsR sig c ca rest)
 
 -- | 'coerNoVarTy' on literal case branches.
 coerNoVarLitBranches :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> LitBranchesM m sig g ks es t -> NoVarUs c (eraseEs es)

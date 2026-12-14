@@ -37,7 +37,7 @@ data Principal sig src dst where
     MatchRetained ::
         FieldsReady ELit ord es ->
         Lookup arms j alt ->
-        Principal sig (ECaseR q t (ECon d j ts ord [] [] es) c r arms) (ECoApp (applyOrd ord alt [] [] es) c)
+        Principal sig (ECaseR q t (ECon d j ts ord xs cs es) c r arms) (ECoApp (applyOrd ord alt xs cs es) c)
     OpenReturned :: Value sig g v -> Principal sig (EUnpackPack mp schema w v b) (openPackBody w v b)
 
 -- | The step uses the original body. Both nested configurations have the same packages.
@@ -112,5 +112,5 @@ reduce sig g (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ db) dc) App
 reduce sig g (ECoAppR (ECoLamR t1 t2 body) co) (TyCoAppR (TyCoLamR _ _ _ db) dc) ApplyCoR =
     tySubst sig Zero (ECoerR t1 t2 : g) g (RARep co) (ETy unitBody) body (SZ (Is (ECoerR t1 t2)) (HitRep (Is co) dc)) db
 reduce sig g (ECase q (ECon d i ts ord xs cs es) r arms) dcase (Match _ at) = observeCase sig g q d i ts ord xs cs es r arms dcase at
-reduce sig g (ECaseR q t (ECon d i ts ord [] [] es) c r arms) dcase (MatchRetained _ at) = observeCaseR sig g q t d i ts ord es c r arms dcase at
+reduce sig g (ECaseR q t (ECon d i ts ord xs cs es) c r arms) dcase (MatchRetained _ at) = observeCaseR sig g q t d i ts ord xs cs es c r arms dcase at
 reduce sig g (EUnpackPack _ (TExists _ k a) w v b) (TyUnpackPack _ (Is r) (TyPack _ kw dv) db) (OpenReturned _) = openVisible sig g k a w v b r kw dv db

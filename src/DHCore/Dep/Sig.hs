@@ -1,4 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -37,6 +38,19 @@ module DHCore.Dep.Sig (
     FieldsOf (..),
     fieldsOfUnique (..),
     fieldsOfMultsUnique (..),
+    GadtRetSlots (..),
+    gadtRetSlotsDec (..),
+    gadtRetSlotsLen (..),
+    HasExOrEq (..),
+    hasExOrEqDec (..),
+    NonVanillaRetSlots (..),
+    nonVanillaRetSlotsDec (..),
+    fieldsOfDisjointHasExOrEq,
+    fieldsOfDisjointNonVanilla,
+    revAppendRArgs (..),
+    revRArgs (..),
+    revAppendEs (..),
+    revEs (..),
     MultProd (..),
     caseFieldMult (..),
     caseFieldMultOk (..),
@@ -48,6 +62,7 @@ module DHCore.Dep.Sig (
     shiftFieldPis (..),
     substFieldPis (..),
     galtTy (..),
+    galtRTy (..),
     Sig,
     Found (..),
     lookupAt,
@@ -94,6 +109,7 @@ import Data.List.Dependent.All (
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Retained.Dependent (Is (..), Is2 (..))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.List (List)
 
 -- | Witness that a kind returns 'KType' (is 'KType', 'KFun', or 'KCoFun', never 'KTy').
@@ -409,6 +425,98 @@ fieldsOfMultsUnique FieldsOfNil FieldsOfNil = Refl
 fieldsOfMultsUnique (FieldsOfCons a) (FieldsOfCons b) = case fieldsOfMultsUnique a b of
     Refl -> Refl
 
+{- | @GadtRetSlots slots@: every slot of a retained-match constructor binds a
+dependent variable in 'galtRTy' ('SEx', 'SEq', 'SEqR', or 'SField'). Primitive
+and size-ordering slots use non-dependent arrows and remain outside retained
+matches.
+-}
+type GadtRetSlots :: List Slot -> Type
+data GadtRetSlots slots where
+    GRSNil :: GadtRetSlots []
+    GRSEx :: GadtRetSlots slots -> GadtRetSlots (SEx k : slots)
+    GRSEq :: GadtRetSlots slots -> GadtRetSlots (SEq eq : slots)
+    GRSEqR :: GadtRetSlots slots -> GadtRetSlots (SEqR eq : slots)
+    GRSField :: GadtRetSlots slots -> GadtRetSlots (SField mpi f : slots)
+
+-- | Decide whether a constructor telescope supports a GADT retained match.
+gadtRetSlotsDec :: foreach (slots :: List Slot) -> Maybe (GadtRetSlots slots)
+gadtRetSlotsDec [] = Just GRSNil
+gadtRetSlotsDec (SEx _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEx r)
+gadtRetSlotsDec (SEq _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEq r)
+gadtRetSlotsDec (SEqR _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEqR r)
+gadtRetSlotsDec (SField _ _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSField r)
+gadtRetSlotsDec (SPrimField _ : _) = Nothing
+gadtRetSlotsDec (SSizeOrd _ _ _ _ : _) = Nothing
+
+-- | Number of slots witnessed by 'GadtRetSlots'.
+gadtRetSlotsLen :: GadtRetSlots slots -> Nat
+gadtRetSlotsLen GRSNil = Zero
+gadtRetSlotsLen (GRSEx r) = Succ (gadtRetSlotsLen r)
+gadtRetSlotsLen (GRSEq r) = Succ (gadtRetSlotsLen r)
+gadtRetSlotsLen (GRSEqR r) = Succ (gadtRetSlotsLen r)
+gadtRetSlotsLen (GRSField r) = Succ (gadtRetSlotsLen r)
+
+-- | Witness that a constructor telescope has at least one existential or coercion slot.
+type HasExOrEq :: List Slot -> Type
+data HasExOrEq slots where
+    HExHere :: HasExOrEq (SEx k : slots)
+    HEqHere :: HasExOrEq (SEq eq : slots)
+    HEqRHere :: HasExOrEq (SEqR eq : slots)
+    HFieldThere :: HasExOrEq slots -> HasExOrEq (SField mpi f : slots)
+
+-- | Decide whether a constructor telescope has an existential or coercion slot before any unsupported slot.
+hasExOrEqDec :: foreach (slots :: List Slot) -> Maybe (HasExOrEq slots)
+hasExOrEqDec [] = Nothing
+hasExOrEqDec (SEx _ : _) = Just HExHere
+hasExOrEqDec (SEq _ : _) = Just HEqHere
+hasExOrEqDec (SEqR _ : _) = Just HEqRHere
+hasExOrEqDec (SField _ _ : ss) = hasExOrEqDec ss >>=? \h -> Just (HFieldThere h)
+hasExOrEqDec (SPrimField _ : _) = Nothing
+hasExOrEqDec (SSizeOrd _ _ _ _ : _) = Nothing
+
+{- | Witness that a constructor telescope is a non-vanilla GADT retained-match
+telescope: every slot is 'SEx', 'SEq', 'SEqR', or 'SField', and at least one
+slot is existential or a coercion. This partitions retained alternatives
+cleanly from vanilla 'FieldsOf' constructors.
+-}
+type NonVanillaRetSlots :: List Slot -> Type
+data NonVanillaRetSlots slots where
+    NonVanillaRetSlots :: GadtRetSlots slots -> HasExOrEq slots -> NonVanillaRetSlots slots
+
+-- | Decide whether a constructor telescope is a non-vanilla GADT retained-match telescope.
+nonVanillaRetSlotsDec :: foreach (slots :: List Slot) -> Maybe (NonVanillaRetSlots slots)
+nonVanillaRetSlotsDec slots =
+    gadtRetSlotsDec slots >>=? \grs ->
+        hasExOrEqDec slots >>=? \h ->
+            Just (NonVanillaRetSlots grs h)
+
+-- | A value-field-only telescope cannot contain an existential or coercion slot.
+fieldsOfDisjointHasExOrEq :: FieldsOf slots mpis fs -> HasExOrEq slots -> Void
+fieldsOfDisjointHasExOrEq FieldsOfNil h = case h of {}
+fieldsOfDisjointHasExOrEq (FieldsOfCons fo) (HFieldThere h) = fieldsOfDisjointHasExOrEq fo h
+
+-- | Vanilla 'FieldsOf' and 'NonVanillaRetSlots' are strictly disjoint.
+fieldsOfDisjointNonVanilla :: FieldsOf slots mpis fs -> NonVanillaRetSlots slots -> Void
+fieldsOfDisjointNonVanilla fo (NonVanillaRetSlots _ h) = fieldsOfDisjointHasExOrEq fo h
+
+-- | Reverse a list of role-tagged coercion arguments onto an accumulator.
+revAppendRArgs :: List RArg -> List RArg -> List RArg
+revAppendRArgs [] acc = acc
+revAppendRArgs (k : ks) acc = revAppendRArgs ks (k : acc)
+
+-- | Reverse a list of role-tagged coercion arguments.
+revRArgs :: List RArg -> List RArg
+revRArgs ks = revAppendRArgs ks []
+
+-- | Reverse a list of expressions onto an accumulator.
+revAppendEs :: List Expr -> List Expr -> List Expr
+revAppendEs [] acc = acc
+revAppendEs (e : es) acc = revAppendEs es (e : acc)
+
+-- | Reverse a list of expressions.
+revEs :: List Expr -> List Expr
+revEs es = revAppendEs es []
+
 {- | Substitution-invariant product @p * q = r@ of a case scrutinee multiplicity
 and a constructor field multiplicity (matching @GHC.Core.Lint.checkCaseLinearity@).
 Every constructor is stable under shifting, substitution, and parameter
@@ -632,6 +740,129 @@ galtTy (SSizeOrd rel s l rt : slots) pis env r =
     TSizeArr (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env rt)) (galtTy slots pis env r)
 galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+
+{- | The type of an alternative of a retained match on a general GADT
+constructor with telescope @slots@ (witnessed by 'GadtRetSlots'),
+telescope-scoped field multiplicities @pis@, reversed parameter/slot
+environment @env@, scrutinee index @i@, datatype @d@, constructor @j@,
+universal arguments @ts@, original slot tags @ord@, result type @r@, and
+reversed accumulators @accXs@, @accKos@, and @accEs@ for bound existentials,
+equations, and fields. At @[]@, it emits the trailing coercion arrow
+@TCoArr i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)@.
+-}
+galtRTy ::
+    List Slot ->
+    List Ty ->
+    List Arg ->
+    Ty ->
+    Nat ->
+    Nat ->
+    List Ty ->
+    List SlotTag ->
+    Ty ->
+    List Ty ->
+    List RArg ->
+    List Expr ->
+    Ty
+galtRTy [] _ _ i d j ts ord r accXs accKos accEs =
+    TCoArr i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)
+galtRTy (SEx k : slots) pis env i d j ts ord r accXs accKos accEs =
+    TAll
+        ModeP
+        (TTm (EMatch Unmatchable))
+        (substParamsKindD Zero env k)
+        ( galtRTy
+            slots
+            pis
+            (ArgTy (TVar Zero) : shiftArgs Zero env)
+            (shiftTy Zero i)
+            d
+            j
+            (shiftTys Zero ts)
+            ord
+            (shiftTy Zero r)
+            (TVar Zero : shiftTys Zero accXs)
+            (shiftRArgs Zero accKos)
+            (shiftEs Zero accEs)
+        )
+galtRTy (SEq (MkEqn l rt) : slots) pis env i d j ts ord r accXs accKos accEs =
+    TCoArr
+        (substParamsD Zero env l)
+        (substParamsD Zero env rt)
+        ( galtRTy
+            slots
+            pis
+            (ArgCo (CoVar Zero) : shiftArgs Zero env)
+            (shiftTy Zero i)
+            d
+            j
+            (shiftTys Zero ts)
+            ord
+            (shiftTy Zero r)
+            (shiftTys Zero accXs)
+            (RANom (CoVar Zero) : shiftRArgs Zero accKos)
+            (shiftEs Zero accEs)
+        )
+galtRTy (SEqR (MkEqn l rt) : slots) pis env i d j ts ord r accXs accKos accEs =
+    TCoArrR
+        (substParamsD Zero env l)
+        (substParamsD Zero env rt)
+        ( galtRTy
+            slots
+            pis
+            (shiftArgs Zero env)
+            (shiftTy Zero i)
+            d
+            j
+            (shiftTys Zero ts)
+            ord
+            (shiftTy Zero r)
+            (shiftTys Zero accXs)
+            (RARep (RCoVar Zero) : shiftRArgs Zero accKos)
+            (shiftEs Zero accEs)
+        )
+galtRTy (SPrimField _ : _) _ _ _ _ _ _ _ _ _ _ _ = TMatchability
+galtRTy (SSizeOrd _ _ _ _ : _) _ _ _ _ _ _ _ _ _ _ _ = TMatchability
+galtRTy (SField _ f : slots) (altPi : pis) env i d j ts ord r accXs accKos accEs =
+    TPi
+        ModeP
+        Required
+        altPi
+        (substParamsD Zero env f)
+        ( galtRTy
+            slots
+            pis
+            (ArgTy (TVar Zero) : shiftArgs Zero env)
+            (shiftTy Zero i)
+            d
+            j
+            (shiftTys Zero ts)
+            ord
+            (shiftTy Zero r)
+            (shiftTys Zero accXs)
+            (shiftRArgs Zero accKos)
+            (EVar Zero : shiftEs Zero accEs)
+        )
+galtRTy (SField _ f : slots) [] env i d j ts ord r accXs accKos accEs =
+    TPi
+        ModeP
+        Required
+        TMultMany
+        (substParamsD Zero env f)
+        ( galtRTy
+            slots
+            []
+            (ArgTy (TVar Zero) : shiftArgs Zero env)
+            (shiftTy Zero i)
+            d
+            j
+            (shiftTys Zero ts)
+            ord
+            (shiftTy Zero r)
+            (shiftTys Zero accXs)
+            (shiftRArgs Zero accKos)
+            (EVar Zero : shiftEs Zero accEs)
+        )
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: executableRules mode rules

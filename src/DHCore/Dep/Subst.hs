@@ -64,7 +64,7 @@ import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
+import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltRTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))
 import DHCore.Dep.Params (shiftUR, substParamsDUK, substParamsDUTy, substTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -2339,6 +2339,12 @@ altsRSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts i r sub (AltsRC
                 Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
                     Refl -> case substAltTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) pis fs (tyArgs (revTys ts)) i ts r [] of
                         Refl -> AltsRCons fo (substFieldMultsOk c k0 e0 (hitCanon sig (hitOf sub)) q mpis (tyArgs (revTys ts)) fm) (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 q alts cs ts i r sub ds)
+altsRSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts i r sub (AltsRConsGadt grs sm d ds) =
+    case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+        Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
+            Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                Refl -> case substGAltRTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) slots pis (revTys ts) i ts (slotOrder slots) r [] [] [] of
+                    Refl -> AltsRConsGadt grs (substSlotMultsOk c k0 e0 (hitCanon sig (hitOf sub)) q slots (tyArgs (revTys ts)) sm) (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 q alts cs ts i r sub ds)
 altsRSubst _ _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRSubst _ _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
@@ -3129,8 +3135,8 @@ stepSubst sig c g g' k0 e0 e sub st =
                         Refl -> SCase (readySubst c (cohEvidence k0 e0) es ready) (lookupSubstE c (cohEvidence k0 e0) l)
             SCaseRScrut st' -> case e of ECaseR _ _ e1 _ _ _ -> SCaseRScrut (stepSubst sig c g g' k0 e0 e1 sub st')
             SCaseR ready l -> case e of
-                ECaseR _ _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
-                    Is alt -> case substApplyOrd c (cohEvidence k0 e0) ord alt [] [] es of
+                ECaseR _ _ (ECon _ _ _ ord xs kos es) _ _ alts -> case lookupVal alts l of
+                    Is alt -> case substApplyOrd c (cohEvidence k0 e0) ord alt xs kos es of
                         Refl -> SCaseR (readySubst c (cohEvidence k0 e0) es ready) (lookupSubstE c (cohEvidence k0 e0) l)
             SLet -> case e of
                 ELet _ _ a b -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of

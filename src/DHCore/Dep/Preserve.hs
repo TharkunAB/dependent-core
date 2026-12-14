@@ -28,7 +28,7 @@ import DHCore.Dep.Indexed (indexTypeScope)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Fixed (fixedBoundK, fixedK, fixedTy, recoverK)
 import DHCore.Dep.Lemmas (shiftSubstTy, substAppendTys, substShiftTy, substShiftTys, substTConApp)
-import DHCore.Dep.Meta (applyAlt, applyFunction, applyGAlt, fieldsOfAllTagTm, kindedCanon, reflectKind, typedCanon, unreflectTyping)
+import DHCore.Dep.Meta (applyAlt, applyFunction, applyGAlt, applyGAltR, fieldsOfAllTagTm, fieldsOfNoExCo, kindedCanon, reflectKind, typedCanon, unreflectTyping)
 import DHCore.Dep.Params (
     AllCanonArgs,
     addNatSuccR,
@@ -59,6 +59,8 @@ import DHCore.Dep.Sig (
     AlgDecl (..),
     AlgEq (..),
     LookupAlg (..),
+    NonVanillaRetSlots (..),
+    galtRTy,
     galtTy,
     instSlotAt (..),
     lookupAlgUnique,
@@ -1603,6 +1605,11 @@ data AltRHit sig g q alt ts i d j r slots where
         FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
         HasType sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
         AltRHit sig g q alt ts i d j r slots
+    AltRGadtHit ::
+        NonVanillaRetSlots slots ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        HasType sig g alt (galtRTy slots pis (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] []) ->
+        AltRHit sig g q alt ts i d j r slots
 
 {- | The alternative at position @n@ of a retained match whose alternatives
 start at constructor @j0@: it is the alternative of constructor @n + j0@.
@@ -1617,8 +1624,14 @@ altRAt ok LHere lc p = case ok of
     AltsRCons fo fm d _ -> case lc of
         LHere -> case p of
             PlusZ -> AltRHit fo fm d
+    AltsRConsGadt grs sm d _ -> case lc of
+        LHere -> case p of
+            PlusZ -> AltRGadtHit grs sm d
 altRAt ok (LThere la) lc p = case ok of
     AltsRCons _ _ _ ok' -> case lc of
+        LThere lc' -> case p of
+            PlusS p' -> altRAt ok' la lc' p'
+    AltsRConsGadt _ _ _ ok' -> case lc of
         LThere lc' -> case p of
             PlusS p' -> altRAt ok' la lc' p'
 
@@ -3589,8 +3602,8 @@ preserveOpen sig g _ (ECase q (ECon d i ts ord xs kos es) r alts) derivation (SC
     observeCase sig g q d i ts ord xs kos es r alts derivation la
 preserveOpen sig g ws (ECase _ e _ _) (TyCase kq de l ka kr ok) (SCaseScrut st) =
     TyCase kq (preserveOpen sig g ws e de st) l ka kr ok
-preserveOpen sig g _ (ECaseR q i (ECon d j ts ord [] [] es) co r alts) derivation (SCaseR _ la) =
-    observeCaseR sig g q i d j ts ord es co r alts derivation la
+preserveOpen sig g _ (ECaseR q i (ECon d j ts ord xs kos es) co r alts) derivation (SCaseR _ la) =
+    observeCaseR sig g q i d j ts ord xs kos es co r alts derivation la
 preserveOpen sig g ws (ECaseR _ _ e _ _ _) (TyCaseR kq de ki dco l ka kr ok) (SCaseRScrut st) =
     case stepReflect e st of
         Refl ->
@@ -3902,29 +3915,37 @@ preservePrimitive _ _ _ (ECastR (ELit _) _) (TyCastR _ _ kt) (FieldDropsCast _) 
 
 -- | Preservation for the match step of a retained match.
 caseRPres ::
-    forall g ks cs alt.
-    foreach (sig :: Sig) (q :: Ty) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (slots :: List Slot) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    SlotsOk sig g slots [] [] es (tyArgs (revTys ts)) ->
-    ord :~: slotOrder slots ->
-    CoHas sig g co i (reflect (ECon d j ts ord [] [] es)) ->
+    forall ks cs alt.
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
+    CoHas sig g co i (reflect (ECon d j ts (slotOrder slots) xs kos es)) ->
     LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     AltsROk sig g q alts cs ts i d Zero r ->
     Lookup alts j alt ->
-    HasType sig g (ECoApp (applyOrd ord alt [] [] es) co) r
-caseRPres sig q i d j ts _ slots es co r alts slotsOk Refl dco _ lc ok la =
+    HasType sig g (ECoApp (applyOrd (slotOrder slots) alt xs kos es) co) r
+caseRPres sig g q i d j ts slots xs kos es co r alts slotsOk dco _ lc ok la =
     case altRAt ok la lc (plusZeroR la) of
-        AltRHit fo fm dalt -> case fieldsOfAllTagTm fo slotsOk of
-            Refl -> case lookupVal alts la of
-                Is alt -> case fieldsMultsVal slots fo of
-                    Is2 mpis fts -> case fieldMultsPis q mpis (tyArgs (revTys ts)) fm of
-                        Is pis -> case applyOrdSlotOrder slots alt [] [] es of
-                            Refl -> case applySlotsFields slots alt es fo slotsOk of
-                                Refl -> case substShiftTy Zero (coerRepl co) r of
-                                    Refl ->
-                                        TyCoApp
-                                            (applyAlt sig q mpis pis fts fo alt (tyArgs (revTys ts)) i d j ts r [] es fm dalt slotsOk)
-                                            dco
+        AltRHit fo fm dalt -> case fieldsOfNoExCo fo slotsOk of
+            Eq2 Refl Refl -> case fieldsOfAllTagTm fo slotsOk of
+                Refl -> case lookupVal alts la of
+                    Is alt -> case fieldsMultsVal slots fo of
+                        Is2 mpis fts -> case fieldMultsPis q mpis (tyArgs (revTys ts)) fm of
+                            Is pis -> case applyOrdSlotOrder slots alt [] [] es of
+                                Refl -> case applySlotsFields slots alt es fo slotsOk of
+                                    Refl -> case substShiftTy Zero (coerRepl co) r of
+                                        Refl ->
+                                            TyCoApp
+                                                (applyAlt sig q mpis pis fts fo alt (tyArgs (revTys ts)) i d j ts r [] es fm dalt slotsOk)
+                                                dco
+        AltRGadtHit (NonVanillaRetSlots grs _) sm dalt -> case lookupVal alts la of
+            Is alt -> case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+                Is pis -> case applyOrdSlotOrder slots alt xs kos es of
+                    Refl -> case substShiftTy Zero (coerRepl co) r of
+                        Refl ->
+                            TyCoApp
+                                (applyGAltR sig g alt slots pis xs kos es (tyArgs (revTys ts)) i d j ts (slotOrder slots) r [] [] [] grs dalt slotsOk)
+                                dco
 
 -- | Select one typed branch or its typed default.
 typedBranchAt :: foreach (i :: Maybe Nat) (es :: List Expr) -> LitBranches sig g ks es t -> HasType sig g def t -> HasType sig g (branchAt i es def) t
@@ -4008,11 +4029,11 @@ observeCase sig g q d i ts ord xs kos es r alts (TyCase _ (TyCon l' lc _ slotsOk
 
 -- | Type the selected constructor alternative in its original open context.
 observeCaseR ::
-    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    HasType sig g (ECaseR q i (ECon d j ts ord [] [] es) co r alts) t -> Lookup alts j alt -> HasType sig g (ECoApp (applyOrd ord alt [] [] es) co) t
-observeCaseR sig _ q i d j ts ord es co r alts (TyCaseR _ (TyCon l' lc _ slotsOk) _ dco l ka _ ok) la =
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    HasType sig g (ECaseR q i (ECon d j ts ord xs kos es) co r alts) t -> Lookup alts j alt -> HasType sig g (ECoApp (applyOrd ord alt xs kos es) co) t
+observeCaseR sig g q i d j ts _ xs kos es co r alts (TyCaseR _ (TyCon l' lc _ slotsOk) _ dco l ka _ ok) la =
     case tConAppInjKArgs d ts l ka Refl of
         ConAppEq -> case lookupAlgUnique l l' of
             AlgEq Refl Refl -> case conVal sig l lc of
                 Is con -> case con of
-                    MkCon slots -> caseRPres sig q i d j ts ord slots es co r alts slotsOk Refl dco l lc ok la
+                    MkCon slots -> caseRPres sig g q i d j ts slots xs kos es co r alts slotsOk dco l lc ok la

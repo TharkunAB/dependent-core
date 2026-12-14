@@ -1323,8 +1323,8 @@ stepTarget sig g e st = case st of
         ECaseR q i e0 co r alts -> case stepTarget sig g e0 st' of
             Is e' -> Is (ECaseR q i e' (CoTrans co (CoStep e0 e')) r alts)
     SCaseR _ la -> case e of
-        ECaseR _ _ (ECon _ _ _ ord [] [] es) co _ alts -> case lookupVal alts la of
-            Is alt -> Is (ECoApp (applyOrd ord alt [] [] es) co)
+        ECaseR _ _ (ECon _ _ _ ord xs kos es) co _ alts -> case lookupVal alts la of
+            Is alt -> Is (ECoApp (applyOrd ord alt xs kos es) co)
     SLet -> case e of ELet _ _ e0 b -> Is (substE Zero (termRepl e0) b)
     SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)
     SSizeOrdBeta -> case e of ESizeOrdApp (ESizeOrdLam _ b) ev -> Is (substE Zero (sizeOrdRepl ev) b)

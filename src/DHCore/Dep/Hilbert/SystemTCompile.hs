@@ -3365,6 +3365,7 @@ recognizeLogicalAltsRWithCtx sig g q (alt : alts) (MkCon _ : cs) ts i d j r cko 
                 Just lda -> case recognizeLogicalAltsRWithCtx sig g q alts cs ts i d (Succ j) r cko rest of
                     Nothing -> Nothing
                     Just lrest -> Just (LAltsRCons fo fm lda lrest)
+recognizeLogicalAltsRWithCtx _ _ _ (_ : _) (MkCon _ : _) _ _ _ _ _ _ (AltsRConsGadt _ _ _ _) = Nothing
 
 recognizeLogicalHasTypeWithCtx ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (ty :: Ty) ->
@@ -4750,6 +4751,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                     Nothing -> Nothing
                                                     Just _ -> Nothing
                                             Just _ -> Nothing
+                            _ -> Nothing
                         Nothing -> Nothing
                     TDEnum d k ords ->
                         case reveal (skelToDesc tbl (skel0 sig rt r)) of
@@ -4781,6 +4783,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                         (STF_CaseRWrap (Is d) (Is inner) (Is descR) coreE coreAlt)
                                                                     )
                                                 Just _ -> Nothing
+                                _ -> Nothing
                             Nothing -> Nothing
                         Nothing -> Nothing
                     TDMatch -> Nothing
@@ -4919,6 +4922,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                 Just _ -> Nothing
                                                 Just _ -> Nothing
                                 _ -> Nothing
+                        _ -> Nothing
     EPack _ _ _ -> Nothing
     EUnpackPack _ _ _ _ _ -> Nothing
     EUnpackCase _ _ _ _ -> Nothing

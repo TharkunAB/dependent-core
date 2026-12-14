@@ -12,6 +12,8 @@ mutually recursive.
 module DHCore.Dep.Weaken (
     shiftAltTy (..),
     shiftGAltTy (..),
+    shiftGAltRTy (..),
+    shiftGAltRTyEnv (..),
     slotsOkWk (..),
     apartShift (..),
     lookupShiftTy (..),
@@ -53,9 +55,9 @@ import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtTy (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtRTy (..), galtTy (..), revEs (..), revRArgs (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lenTysShift, lookupShiftCloseCoPlans, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftBranchAt, shiftCall, shiftCallE, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftDummyArgs, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushCloseCoEs, shiftPushCloseCoKos, shiftPushCloseCoXs, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushSizeSubEs, shiftPushSizeSubKos, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lenTysShift, lookupShiftCloseCoPlans, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftBranchAt, shiftCall, shiftCallE, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftDummyArgs, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushCloseCoEs, shiftPushCloseCoKos, shiftPushCloseCoXs, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushSizeSubEs, shiftPushSizeSubKos, shiftPushXsOrdR, shiftReflect, shiftReflectCon, shiftRevEs, shiftRevRArgs, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -1525,6 +1527,12 @@ altsRWk sig c g q (alt : alts) (MkCon slots : cs) ts i r ins (AltsRCons fo fm d 
                 Refl -> case shiftTyArgs c (revTys ts) of
                     Refl -> case shiftAltTy @d @j c pis fs (tyArgs (revTys ts)) i ts r [] of
                         Refl -> AltsRCons fo (shiftFieldMultsOk c q mpis (tyArgs (revTys ts)) fm) (tyWk sig c g alt ins d) (altsRWk sig c g q alts cs ts i r ins ds)
+altsRWk sig c g q (alt : alts) (MkCon slots : cs) ts i r ins (AltsRConsGadt grs sm d ds) =
+    case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+        Is pis -> case shiftRevTys c ts of
+            Refl -> case shiftTyArgs c (revTys ts) of
+                Refl -> case shiftGAltRTy @d @j c slots pis (revTys ts) i ts (slotOrder slots) r [] [] [] of
+                    Refl -> AltsRConsGadt grs (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) sm) (tyWk sig c g alt ins d) (altsRWk sig c g q alts cs ts i r ins ds)
 altsRWk _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRWk _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
@@ -1689,6 +1697,90 @@ shiftGAltTy c slots pis env r =
         Just Refl -> Refl
         Nothing -> case shiftTyArgs c env of
             Refl -> shiftGAltTyEnv c slots pis (tyArgs env) r
+
+-- | A shift moves into the type of an alternative of a GADT retained match.
+shiftGAltRTyEnv ::
+    forall d j.
+    foreach (c :: Nat) (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (ord :: List SlotTag) (r :: Ty) (accXs :: List Ty) (accKos :: List RArg) (accEs :: List Expr) ->
+    shiftTy c (galtRTy slots pis env i d j ts ord r accXs accKos accEs)
+        :~: galtRTy slots (shiftSlotPis c slots pis) (shiftArgs c env) (shiftTy c i) d j (shiftTys c ts) ord (shiftTy c r) (shiftTys c accXs) (shiftRArgs c accKos) (shiftEs c accEs)
+shiftGAltRTyEnv c [] _ _ _ ts ord r accXs accKos accEs =
+    case shiftShiftTy (LEZero :: LE Zero c) r of
+        Refl -> case shiftReflectCon @d @j c ts ord (revTys accXs) (revRArgs accKos) (revEs accEs) of
+            Refl -> case shiftRevTys c accXs of
+                Refl -> case shiftRevRArgs c accKos of
+                    Refl -> case shiftRevEs c accEs of
+                        Refl -> Refl
+shiftGAltRTyEnv c (SEx k : slots) pis env i ts ord r accXs accKos accEs =
+    case shiftGAltRTyEnv @d @j (Succ c) slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (TVar Zero : shiftTys Zero accXs) (shiftRArgs Zero accKos) (shiftEs Zero accEs) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+                Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                        Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
+                            Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
+                                Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
+                                    Refl -> case shiftParamsDK Zero c env k of
+                                        Refl -> Refl
+shiftGAltRTyEnv c (SEq (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
+    case shiftGAltRTyEnv @d @j (Succ c) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+                Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                        Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
+                            Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
+                                Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
+                                    Refl -> case shiftParamsDTy Zero c env l of
+                                        Refl -> case shiftParamsDTy Zero c env rt of
+                                            Refl -> Refl
+shiftGAltRTyEnv c (SEqR (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
+    case shiftGAltRTyEnv @d @j (Succ c) slots pis (shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RARep (RCoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+                Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                        Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
+                            Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
+                                Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
+                                    Refl -> case shiftParamsDTy Zero c env l of
+                                        Refl -> case shiftParamsDTy Zero c env rt of
+                                            Refl -> Refl
+shiftGAltRTyEnv _ (SPrimField _ : _) _ _ _ _ _ _ _ _ _ = Refl
+shiftGAltRTyEnv _ (SSizeOrd _ _ _ _ : _) _ _ _ _ _ _ _ _ _ = Refl
+shiftGAltRTyEnv c (SField _ f : slots) (_ : pis) env i ts ord r accXs accKos accEs =
+    case shiftGAltRTyEnv @d @j (Succ c) slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (shiftRArgs Zero accKos) (EVar Zero : shiftEs Zero accEs) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+                Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                        Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
+                            Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
+                                Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
+                                    Refl -> case shiftParamsDTy Zero c env f of
+                                        Refl -> Refl
+shiftGAltRTyEnv c (SField _ f : slots) [] env i ts ord r accXs accKos accEs =
+    case shiftSlotPisNil (Succ c) slots of
+        Refl ->
+            case shiftGAltRTyEnv @d @j (Succ c) slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (shiftRArgs Zero accKos) (EVar Zero : shiftEs Zero accEs) of
+                Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+                        Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
+                            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                                Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
+                                    Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
+                                        Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
+                                            Refl -> case shiftParamsDTy Zero c env f of
+                                                Refl -> Refl
+
+-- | 'shiftGAltRTyEnv' at an environment of type entries.
+shiftGAltRTy ::
+    forall d j.
+    foreach (c :: Nat) (slots :: List Slot) (pis :: List Ty) (env :: List Ty) (i :: Ty) (ts :: List Ty) (ord :: List SlotTag) (r :: Ty) (accXs :: List Ty) (accKos :: List RArg) (accEs :: List Expr) ->
+    shiftTy c (galtRTy slots pis (tyArgs env) i d j ts ord r accXs accKos accEs)
+        :~: galtRTy slots (shiftSlotPis c slots pis) (tyArgs (shiftTys c env)) (shiftTy c i) d j (shiftTys c ts) ord (shiftTy c r) (shiftTys c accXs) (shiftRArgs c accKos) (shiftEs c accEs)
+shiftGAltRTy c slots pis env i ts ord r accXs accKos accEs = case shiftTyArgs c env of
+    Refl -> shiftGAltRTyEnv @d @j c slots pis (tyArgs env) i ts ord r accXs accKos accEs
 
 -- | Weaken a runtime result type.
 runtimeWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) -> Insert c en g g' -> RuntimeType sig g t -> RuntimeType sig g' (shiftTy c t)
@@ -2053,8 +2145,8 @@ stepWk sig c g e ins st = case st of
                 Refl -> SCase (readyShift c es ready) (lookupShiftE c l)
     SCaseRScrut st' -> case e of ECaseR _ _ e0 _ _ _ -> SCaseRScrut (stepWk sig c g e0 ins st')
     SCaseR ready l -> case e of
-        ECaseR _ _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
-            Is alt -> case shiftApplyOrd c ord alt [] [] es of
+        ECaseR _ _ (ECon _ _ _ ord xs kos es) _ _ alts -> case lookupVal alts l of
+            Is alt -> case shiftApplyOrd c ord alt xs kos es of
                 Refl -> SCaseR (readyShift c es ready) (lookupShiftE c l)
     SLet -> case e of
         ELet _ _ a b -> case shiftInstE Zero c LEZero (termRepl a) b of

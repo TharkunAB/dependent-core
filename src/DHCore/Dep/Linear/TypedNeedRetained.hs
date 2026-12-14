@@ -67,6 +67,7 @@ import DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseMatchM,
     preserveNeedCaseMatchU,
     preserveNeedCaseRFields,
+    preserveNeedCaseRGadt,
     preserveNeedCaseSlots,
     preserveNeedFix,
  )
@@ -90,7 +91,7 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.Meta (fieldsOfAllTagTm)
 import DHCore.Dep.Retained (RetFunView (KeptRetained, RequiredUnused), lowerFresh, retFunView)
-import DHCore.Dep.Sig (lookupUnique)
+import DHCore.Dep.Sig (NonVanillaRetSlots, lookupUnique)
 import DHCore.Dep.StrictFields (FieldStep (..), FieldsReady)
 import DHCore.Dep.Syntax (
     Co,
@@ -704,6 +705,7 @@ demoteAlts r (AltsCons sm dx dxs) = AltsCons sm (demoteTy r dx) (demoteAlts r dx
 demoteAltsR :: DemoteRet g g' -> AltsROkM m sig g q alts cs ts i d j res -> AltsROkM m sig g' q alts cs ts i d j res
 demoteAltsR _ AltsRNil = AltsRNil
 demoteAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (demoteTy r dx) (demoteAltsR r dxs)
+demoteAltsR r (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (demoteTy r dx) (demoteAltsR r dxs)
 
 -- | Transport runtime result types across 'DemoteRet'.
 demoteRuntime :: DemoteRet g g' -> RuntimeType sig g t -> RuntimeType sig g' t
@@ -940,6 +942,8 @@ demoteAltsRUsage :: DemoteRet g g' -> TypedAltsRUsageOk sig g q alts cs ts idx d
 demoteAltsRUsage r (TARUEmpty bf sl) = TARUEmpty bf (demoteSameLen r sl)
 demoteAltsRUsage r (TARUOne fo fm u) = TARUOne fo fm (demoteUsage r u)
 demoteAltsRUsage r (TARUCons fo fm u rest) = TARUCons fo fm (demoteUsage r u) (demoteAltsRUsage r rest)
+demoteAltsRUsage r (TARUOneGadt grs sm u) = TARUOneGadt grs sm (demoteUsage r u)
+demoteAltsRUsage r (TARUConsGadt grs sm u rest) = TARUConsGadt grs sm (demoteUsage r u) (demoteAltsRUsage r rest)
 
 -- | Transport literal case branch usage across 'DemoteRet'.
 demoteLitAltsUsage :: DemoteRet g g' -> TypedLitAltsUsageOk sig g p q ks arms def res delta -> TypedLitAltsUsageOk sig g' p q ks arms def res delta
@@ -1038,6 +1042,8 @@ demoteMultRetainedArms :: DemoteRet g g' -> MultRetainedArms sig g q alts cs ts 
 demoteMultRetainedArms r (MultRetainedEmpty bf sl) = MultRetainedEmpty bf (demoteSameLen r sl)
 demoteMultRetainedArms r (MultRetainedOne fo fm arm) = MultRetainedOne fo fm (demoteMultAppTree r arm)
 demoteMultRetainedArms r (MultRetainedCons fo fm arm rest) = MultRetainedCons fo fm (demoteMultAppTree r arm) (demoteMultRetainedArms r rest)
+demoteMultRetainedArms r (MultRetainedOneGadt grs sm arm) = MultRetainedOneGadt grs sm (demoteMultAppTree r arm)
+demoteMultRetainedArms r (MultRetainedConsGadt grs sm arm rest) = MultRetainedConsGadt grs sm (demoteMultAppTree r arm) (demoteMultRetainedArms r rest)
 
 -- | Transport 'MultAppTree' across 'DemoteRet' across all 27 constructors.
 demoteMultAppTree :: DemoteRet g g' -> MultAppTree sig g e a delta -> MultAppTree sig g' e a delta
@@ -1261,19 +1267,22 @@ preserveNeedFixTree a ka bodyTy bodyTree =
 -- 4. Direct constructor and matchability case wrappers
 -- ---------------------------------------------------------------------------
 
--- | Extract 'FieldsOf' from 'AltsROk' at constructor position @i@.
-lookupFieldsOf ::
+-- | Extract vanilla or GADT retained telescope evidence from 'AltsROk' at constructor position @i@.
+lookupRetainedCon ::
     Lookup cs i (MkCon slots) ->
     AltsROk sig g q alts cs ts idx d j r ->
     Lookup alts i arm ->
-    IsFieldsOf slots
-lookupFieldsOf LHere (AltsRCons fo _ _ _) LHere = IsFieldsOf fo
-lookupFieldsOf (LThere c) (AltsRCons _ _ _ rest) (LThere a) = lookupFieldsOf c rest a
+    RetainedConSlots slots
+lookupRetainedCon LHere (AltsRCons fo _ _ _) LHere = IsFieldsOf fo
+lookupRetainedCon (LThere c) (AltsRCons _ _ _ rest) (LThere a) = lookupRetainedCon c rest a
+lookupRetainedCon LHere (AltsRConsGadt grs _ _ _) LHere = IsGadtRetSlots grs
+lookupRetainedCon (LThere c) (AltsRConsGadt _ _ _ rest) (LThere a) = lookupRetainedCon c rest a
 
--- | Existential wrapper around 'FieldsOf'.
-type IsFieldsOf :: List Slot -> Type
-data IsFieldsOf slots where
-    IsFieldsOf :: FieldsOf slots mpis fs -> IsFieldsOf slots
+-- | Existential wrapper around vanilla 'FieldsOf' or GADT 'NonVanillaRetSlots'.
+type RetainedConSlots :: List Slot -> Type
+data RetainedConSlots slots where
+    IsFieldsOf :: FieldsOf slots mpis fs -> RetainedConSlots slots
+    IsGadtRetSlots :: NonVanillaRetSlots slots -> RetainedConSlots slots
 
 -- | A value-field-only telescope carries no existential types or coercion slots.
 fieldsOfNoErased ::
@@ -1374,11 +1383,13 @@ preserveNeedCaseR sig _ q idx d i ts _ xs kos es co r alts (TyCaseR _ (TyCon ldC
                     case lookupUnique lcCon lcConUse of
                         Refl -> case algConsVal sig ldCase of
                             Is cs -> case lookupVal cs lcCon of
-                                Is (MkCon slots) -> case lookupFieldsOf lcCon altsTy arm of
+                                Is (MkCon slots) -> case lookupRetainedCon lcCon altsTy arm of
                                     IsFieldsOf fo -> case fieldsOfNoErased fo slotsTy of
                                         (Refl, Refl) -> case fieldsOfAllTagTm fo slotsTy of
                                             Refl ->
                                                 preserveNeedCaseRFields sig m q d i ts slots es idx co r alts grade ldCase kaCase lcCon arm slotsTy (multSlotsUsage slotsTree) link altsTy (multRetainedArmsUsage armsTree)
+                                    IsGadtRetSlots grs ->
+                                        preserveNeedCaseRGadt sig m q d i ts slots xs kos es idx co r alts grade ldCase kaCase lcCon arm grs slotsTy (multSlotsUsage slotsTree) link altsTy (multRetainedArmsUsage armsTree)
 preserveNeedCaseR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (MultAppRetainedCase _ _ _ _ _ _ _ _ (MultAppLeaf (ErasedBetaBase b) _) _) _ = case b of {}
 preserveNeedCaseR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (MultAppLeaf (ErasedBetaBase b) _) _ = case b of {}
 

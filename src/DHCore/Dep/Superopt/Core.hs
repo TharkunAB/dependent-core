@@ -669,24 +669,20 @@ specKnownCase sig g ws e d = case e of
             _ -> MkSuperoptCore (ECase q scr rTy alts) (TyCase kq de ld2 ka kr altsOk)
     ECaseR q idx scr co rTy alts -> case d of
         TyCaseR kq de ki dco ld2 ka kr altsROk -> case scr of
-            ECon dCon iCon tsCon ord xs kos es -> case xs of
-                [] -> case kos of
-                    [] -> case de of
-                        TyCon ld1 lc1 ka1 ok1 -> case applyArgsSplit (typeOfD sig g (ECon dCon iCon tsCon ord [] [] es) (TyCon ld1 lc1 ka1 ok1)) ka of
-                            Is2 (TCon dCase) tsCase -> case tConSpineConApp dCon tsCon of
-                                eq1 -> case tConSpineConApp dCase tsCase of
-                                    eq2 -> case eq1 of
-                                        Refl -> case eq2 of
-                                            Refl -> case lookupAlgUnique ld1 ld2 of
-                                                AlgEq Refl Refl -> case pureFieldsReady ord es of
-                                                    Just fr -> case pickAltR alts altsROk lc1 of
-                                                        Picked _ lAlt ->
-                                                            let dOrig = TyCaseR kq (TyCon ld1 lc1 ka1 ok1) ki dco ld2 ka kr altsROk
-                                                             in case stepTarget sig g (ECaseR q idx (ECon dCon iCon tsCon ord [] [] es) co rTy alts) (SCaseR fr lAlt) of
-                                                                    Is e' -> MkSuperoptCore e' (preserveOpen sig g ws (ECaseR q idx (ECon dCon iCon tsCon ord [] [] es) co rTy alts) dOrig (SCaseR fr lAlt))
-                                                    Nothing -> MkSuperoptCore (ECaseR q idx (ECon dCon iCon tsCon ord [] [] es) co rTy alts) (TyCaseR kq (TyCon ld1 lc1 ka1 ok1) ki dco ld2 ka kr altsROk)
-                    _ -> MkSuperoptCore (ECaseR q idx (ECon dCon iCon tsCon ord [] kos es) co rTy alts) (TyCaseR kq de ki dco ld2 ka kr altsROk)
-                _ -> MkSuperoptCore (ECaseR q idx (ECon dCon iCon tsCon ord xs kos es) co rTy alts) (TyCaseR kq de ki dco ld2 ka kr altsROk)
+            ECon dCon iCon tsCon ord xs kos es -> case de of
+                TyCon ld1 lc1 ka1 ok1 -> case applyArgsSplit (typeOfD sig g (ECon dCon iCon tsCon ord xs kos es) (TyCon ld1 lc1 ka1 ok1)) ka of
+                    Is2 (TCon dCase) tsCase -> case tConSpineConApp dCon tsCon of
+                        eq1 -> case tConSpineConApp dCase tsCase of
+                            eq2 -> case eq1 of
+                                Refl -> case eq2 of
+                                    Refl -> case lookupAlgUnique ld1 ld2 of
+                                        AlgEq Refl Refl -> case pureFieldsReady ord es of
+                                            Just fr -> case pickAltR alts altsROk lc1 of
+                                                Picked _ lAlt ->
+                                                    let dOrig = TyCaseR kq (TyCon ld1 lc1 ka1 ok1) ki dco ld2 ka kr altsROk
+                                                     in case stepTarget sig g (ECaseR q idx (ECon dCon iCon tsCon ord xs kos es) co rTy alts) (SCaseR fr lAlt) of
+                                                            Is e' -> MkSuperoptCore e' (preserveOpen sig g ws (ECaseR q idx (ECon dCon iCon tsCon ord xs kos es) co rTy alts) dOrig (SCaseR fr lAlt))
+                                            Nothing -> MkSuperoptCore (ECaseR q idx (ECon dCon iCon tsCon ord xs kos es) co rTy alts) (TyCaseR kq (TyCon ld1 lc1 ka1 ok1) ki dco ld2 ka kr altsROk)
             _ -> MkSuperoptCore (ECaseR q idx scr co rTy alts) (TyCaseR kq de ki dco ld2 ka kr altsROk)
     _ -> MkSuperoptCore e d
 
@@ -1532,6 +1528,10 @@ superoptRAltsWithOpts usePhantom sig g rt ws rs (alt : alts) (MkCon _ : cs) (Alt
     case superoptCoreWithOpts usePhantom sig g rt ws rs alt da of
         MkSuperoptCore alt' da' -> case superoptRAltsWithOpts usePhantom sig g rt ws rs alts cs rest of
             MkSuperoptRAlts alts' rest' -> MkSuperoptRAlts (alt' : alts') (AltsRCons fo fm da' rest')
+superoptRAltsWithOpts usePhantom sig g rt ws rs (alt : alts) (MkCon _ : cs) (AltsRConsGadt grs sm da rest) =
+    case superoptCoreWithOpts usePhantom sig g rt ws rs alt da of
+        MkSuperoptCore alt' da' -> case superoptRAltsWithOpts usePhantom sig g rt ws rs alts cs rest of
+            MkSuperoptRAlts alts' rest' -> MkSuperoptRAlts (alt' : alts') (AltsRConsGadt grs sm da' rest')
 
 -- | Run Core-to-Core superoptimization after inferring the least sound role table via 'inferLeastRoles'.
 superoptCore ::

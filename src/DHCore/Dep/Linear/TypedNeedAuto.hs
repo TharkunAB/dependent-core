@@ -177,7 +177,7 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg (LookupAlg), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), repRepl (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdRepl (..), substE (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk, AltsOkM (AltsCons), AltsROk, AltsROkM (AltsRCons), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult, WfKind, lenCtx (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (AltsCons), AltsROk, AltsROkM (AltsRCons, AltsRConsGadt), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult, WfKind, lenCtx (..))
 import DHCore.Dep.Weaken (algConsVal)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -247,6 +247,9 @@ lookupAlts (_ : alts) (AltsCons _ _ rest) (LThere l) = case lookupAlts alts rest
 lookupAltsR :: foreach (alts :: List Expr) -> AltsROk sig g q alts cs ts idx d j r -> Lookup cs i c -> LookupAlt alts i
 lookupAltsR (alt : _) (AltsRCons _ _ _ _) LHere = LookupAlt (Is alt) LHere
 lookupAltsR (_ : alts) (AltsRCons _ _ _ rest) (LThere l) = case lookupAltsR alts rest l of
+    LookupAlt isArm arm -> LookupAlt isArm (LThere arm)
+lookupAltsR (alt : _) (AltsRConsGadt _ _ _ _) LHere = LookupAlt (Is alt) LHere
+lookupAltsR (_ : alts) (AltsRConsGadt _ _ _ rest) (LThere l) = case lookupAltsR alts rest l of
     LookupAlt isArm arm -> LookupAlt isArm (LThere arm)
 
 -- | Result of automatically inspecting an expression under 'NeedEvalUse'.

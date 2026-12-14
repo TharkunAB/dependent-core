@@ -89,7 +89,7 @@ import DHCore.Dep.Regularity
 import DHCore.Dep.Rel (relWkCo, relWkKind, relWkWfKind, rxCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (AlgDecl (..), Found (..), LookupAlg (..), MultProd (..), NatTable (..), buildFoundTable, caseFieldMult (..), caseFieldMultOk, galtTy (..), instSlotAt (..), lookupAt, lookupNT, lookupNTWith, mapNT, shiftSlotPis (..), slotOrder (..), typeRetKindDec (..))
+import DHCore.Dep.Sig (AlgDecl (..), Found (..), LookupAlg (..), MultProd (..), NatTable (..), NonVanillaRetSlots (..), buildFoundTable, caseFieldMult (..), caseFieldMultOk, galtRTy (..), galtTy (..), instSlotAt (..), lookupAt, lookupNT, lookupNTWith, mapNT, nonVanillaRetSlotsDec, shiftSlotPis (..), slotOrder (..), typeRetKindDec (..))
 import DHCore.Dep.SourceRegularity
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
@@ -1516,11 +1516,11 @@ stepPureIn sig (ECase q (ECon d i ts ord xs kos es) r alts) =
         AllReady ready -> lookupAt alts i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase ready la))
         NextField (Is fs) st -> Just (Stepped (ECase q (ECon d i ts ord xs kos fs) r alts) (SCaseScrut (SConField st)))
 stepPureIn sig (ECase q e r alts) = stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase q e' r alts) (SCaseScrut st))
-stepPureIn sig (ECaseR q i e@(ECon d j ts ord [] [] es) co r alts) =
+stepPureIn sig (ECaseR q i e@(ECon d j ts ord xs kos es) co r alts) =
     scanPureFields sig ord es >>=? \case
-        AllReady ready -> lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la))
+        AllReady ready -> lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt xs kos es) co) (SCaseR ready la))
         NextField (Is fs) st ->
-            let e' = ECon d j ts ord [] [] fs
+            let e' = ECon d j ts ord xs kos fs
              in Just (Stepped (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut (SConField st)))
 stepPureIn sig (ECaseR q i e co r alts) =
     stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
@@ -2157,12 +2157,12 @@ stepFiniteIn sig cr g wg (I.ECase q (I.ECon d i ts ord xs kos es) r alts) =
         NextField (Is fs) st -> Just (Stepped (ECase (I.forgetTy q) (ECon d i (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetTy r) (I.forgetEs alts)) (SCaseScrut (SConField st)))
 stepFiniteIn sig cr g wg (I.ECase q e r alts) =
     stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECase (I.forgetTy q) e' (I.forgetTy r) (I.forgetEs alts)) (SCaseScrut st))
-stepFiniteIn sig cr g wg (I.ECaseR q i (I.ECon d j ts ord [] [] es) co r alts) =
+stepFiniteIn sig cr g wg (I.ECaseR q i (I.ECon d j ts ord xs kos es) co r alts) =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \case
-        AllReady ready -> lookupAt (I.forgetEs alts) j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] (I.forgetEs es)) (I.forgetCo co)) (SCaseR ready la))
+        AllReady ready -> lookupAt (I.forgetEs alts) j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es)) (I.forgetCo co)) (SCaseR ready la))
         NextField (Is fs) st ->
-            let e0 = ECon d j (I.forgetTys ts) ord [] [] (I.forgetEs es)
-                e' = ECon d j (I.forgetTys ts) ord [] [] fs
+            let e0 = ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es)
+                e' = ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs
              in Just (Stepped (ECaseR (I.forgetTy q) (I.forgetTy i) e' (CoTrans (I.forgetCo co) (CoStep e0 e')) (I.forgetTy r) (I.forgetEs alts)) (SCaseRScrut (SConField st)))
 stepFiniteIn sig cr g wg (I.ECaseR q i e co r alts) =
     stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR (I.forgetTy q) (I.forgetTy i) e' (CoTrans (I.forgetCo co) (CoStep (I.forgetE e) e')) (I.forgetTy r) (I.forgetEs alts)) (SCaseRScrut st))
@@ -3924,20 +3924,35 @@ checkAltsRFinite ::
 checkAltsRFinite _ _ _ _ _ _ [] [] _ _ _ _ _ = Just AltsRNil
 checkAltsRFinite mode sig cr g wg q (alt : alts) (MkCon slots : cs) ts i d j r =
     let env = tyArgs (revTys ts)
-     in fieldsOfCheck slots >>=? \(ConFields mpis fs fo) ->
-            checkAltsRFinite mode sig cr g wg q alts cs ts i d (Succ j) r >>=? \rest ->
-                case fieldMultsCanonical q mpis env of
-                    FieldMultsCanon canonPis fmCanon ->
-                        case checkFinite mode sig cr g wg alt (altTy canonPis fs env i d j ts r []) of
-                            Just da -> Just (AltsRCons fo fmCanon da rest)
-                            Nothing ->
-                                synthFinite mode sig cr g wg alt >>=? \(SynthM altT da) ->
-                                    case Is (extractFieldPis mpis altT) of
-                                        Is (Just pis) ->
-                                            decFieldMults q mpis env pis >>=? \fm ->
-                                                eqTy altT (altTy pis fs env i d j ts r []) >>=? \Refl ->
-                                                    Just (AltsRCons fo fm da rest)
-                                        Is Nothing -> Nothing
+     in checkAltsRFinite mode sig cr g wg q alts cs ts i d (Succ j) r >>=? \rest ->
+            case fieldsOfCheck slots of
+                Just (ConFields mpis fs fo) ->
+                    case fieldMultsCanonical q mpis env of
+                        FieldMultsCanon canonPis fmCanon ->
+                            case checkFinite mode sig cr g wg alt (altTy canonPis fs env i d j ts r []) of
+                                Just da -> Just (AltsRCons fo fmCanon da rest)
+                                Nothing ->
+                                    synthFinite mode sig cr g wg alt >>=? \(SynthM altT da) ->
+                                        case Is (extractFieldPis mpis altT) of
+                                            Is (Just pis) ->
+                                                decFieldMults q mpis env pis >>=? \fm ->
+                                                    eqTy altT (altTy pis fs env i d j ts r []) >>=? \Refl ->
+                                                        Just (AltsRCons fo fm da rest)
+                                            Is Nothing -> Nothing
+                Nothing ->
+                    nonVanillaRetSlotsDec slots >>=? \grs ->
+                        case slotMultsCanonical q slots env of
+                            SlotMultsCanon canonPis smCanon ->
+                                case checkFinite mode sig cr g wg alt (galtRTy slots canonPis env i d j ts (slotOrder slots) r [] [] []) of
+                                    Just da -> Just (AltsRConsGadt grs smCanon da rest)
+                                    Nothing ->
+                                        synthFinite mode sig cr g wg alt >>=? \(SynthM altT da) ->
+                                            case Is (extractSlotPis slots altT) of
+                                                Is (Just pis) ->
+                                                    decSlotMults q slots env pis >>=? \sm ->
+                                                        eqTy altT (galtRTy slots pis env i d j ts (slotOrder slots) r [] [] []) >>=? \Refl ->
+                                                            Just (AltsRConsGadt grs sm da rest)
+                                                Is Nothing -> Nothing
 checkAltsRFinite _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Capture each expression in the context of its field or alternative.
@@ -4291,13 +4306,23 @@ retainedArmsAt ::
 retainedArmsAt _ [] [] _ _ _ _ _ NoArms = Just AltsRNil
 retainedArmsAt q (_ : arms) (MkCon slots : cs) ts i d j r (NextArm (SynthM a h) hs) =
     let env = tyArgs (revTys ts)
-     in fieldsOfCheck slots >>=? \(ConFields mpis fs fo) ->
-            case Is (extractFieldPis mpis a) of
-                Is (Just pis) ->
-                    decFieldMults q mpis env pis >>=? \fm ->
-                        eqTy a (altTy pis fs env i d j ts r []) >>=? \Refl ->
-                            retainedArmsAt q arms cs ts i d (Succ j) r hs >>=? \rest -> Just (AltsRCons fo fm h rest)
-                Is Nothing -> Nothing
+     in retainedArmsAt q arms cs ts i d (Succ j) r hs >>=? \rest ->
+            case fieldsOfCheck slots of
+                Just (ConFields mpis fs fo) ->
+                    case Is (extractFieldPis mpis a) of
+                        Is (Just pis) ->
+                            decFieldMults q mpis env pis >>=? \fm ->
+                                eqTy a (altTy pis fs env i d j ts r []) >>=? \Refl ->
+                                    Just (AltsRCons fo fm h rest)
+                        Is Nothing -> Nothing
+                Nothing ->
+                    nonVanillaRetSlotsDec slots >>=? \grs ->
+                        case Is (extractSlotPis slots a) of
+                            Is (Just pis) ->
+                                decSlotMults q slots env pis >>=? \sm ->
+                                    eqTy a (galtRTy slots pis env i d j ts (slotOrder slots) r [] [] []) >>=? \Refl ->
+                                        Just (AltsRConsGadt grs sm h rest)
+                            Is Nothing -> Nothing
 retainedArmsAt _ _ _ _ _ _ _ _ _ = Nothing
 
 endRuntime ::

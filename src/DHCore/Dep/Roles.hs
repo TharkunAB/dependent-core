@@ -2013,6 +2013,12 @@ bumpAltsROk rt d (alt : alts) rs sh cl (AltsRCons _ _ halt rest) le =
      in REsCons
             (bumpExprOk rt d alt rs sh cl halt le1)
             (bumpAltsROk rt d alts rs1 sh cl rest le)
+bumpAltsROk rt d (alt : alts) rs sh cl (AltsRConsGadt _ _ halt rest) le =
+    let rs1 = bumpExpr rt d alt rs
+        le1 = rolesLeTrans (bumpExprsMono rt d alts rs1) le
+     in REsCons
+            (bumpExprOk rt d alt rs sh cl halt le1)
+            (bumpAltsROk rt d alts rs1 sh cl rest le)
 
 -- | Soundness of 'bumpKinds' at a fixed point.
 bumpKindsOk ::

@@ -194,7 +194,7 @@ import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect,
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoTrans), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), TermMode (ModeP), Ty (..), instTm (..), lowerTy (..), reflect (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftKind (..), shiftRArgs (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tyArgs (..), unmatchableTy (..))
 import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas (CTrans), Entry (..), HasKind (KArr, KMultMany, KMultOne, KTm), HasType, HasTypeM (..), KArgs, LitBranches, LitBranchesM (..), LookupEntry (EHere, EThere), RuntimeType, SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
-import DHCore.Dep.Weaken (algConsVal, apartShift, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltTy, subMultWk, tyWk)
+import DHCore.Dep.Weaken (algConsVal, apartShift, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltRTy, shiftGAltTy, subMultWk, tyWk)
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -1130,6 +1130,35 @@ weakenMultRetainedArms sig c g g' q cs ts idx r arms ins tree =
                                                         (shiftFieldMultsOk c q mps (tyArgs (revTys ts)) grades)
                                                         (weakenMultAppTree sig c g g' arm ins armTree)
                                                         (weakenMultRetainedArms @d @(Succ j) sig c g g' q more ts idx r rest ins restTree)
+            MultRetainedOneGadt grs grades armTree -> case cs of
+                [MkCon slots] -> case arms of
+                    [arm] -> case slotMultsPis q slots (tyArgs (revTys ts)) grades of
+                        Is pis -> case (shiftRevTys c ts, shiftTyArgs c (revTys ts), shiftGAltRTy @d @j c slots pis (revTys ts) idx ts (slotOrder slots) r [] [] []) of
+                            (Refl, Refl, Refl) ->
+                                MultRetainedOneGadt
+                                    grs
+                                    (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) grades)
+                                    (weakenMultAppTree sig c g g' arm ins armTree)
+            MultRetainedConsGadt grs grades armTree restTree -> case cs of
+                MkCon slots : more -> case arms of
+                    arm : rest -> case slotMultsPis q slots (tyArgs (revTys ts)) grades of
+                        Is pis ->
+                            let lenA = shiftUsageCtxLen level (typedUsageLen (multTreeUsage armTree))
+                                lenR = shiftUsageCtxLen level (typedAltsRUsageLen (multRetainedArmsUsage restTree))
+                             in case (sameLenR (typedUsageLen (multTreeUsage armTree)), sameLenR (typedAltsRUsageLen (multRetainedArmsUsage restTree))) of
+                                    (Is dA, Is dR) ->
+                                        case ( shiftRevTys c ts
+                                             , shiftTyArgs c (revTys ts)
+                                             , shiftGAltRTy @d @j c slots pis (revTys ts) idx ts (slotOrder slots) r [] [] []
+                                             , shiftUsageCtxSup level dA dR
+                                             , insertAtSupCtx c UZero UZero (sameLenTrans (sameLenSym lenA) lenR)
+                                             ) of
+                                            (Refl, Refl, Refl, Refl, Refl) ->
+                                                MultRetainedConsGadt
+                                                    grs
+                                                    (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) grades)
+                                                    (weakenMultAppTree sig c g g' arm ins armTree)
+                                                    (weakenMultRetainedArms @d @(Succ j) sig c g g' q more ts idx r rest ins restTree)
 
 -- | Specialize weakening to 'InsZ' when no inner multiplicity level escapes into @d@.
 weakenMultAppTreeZero ::

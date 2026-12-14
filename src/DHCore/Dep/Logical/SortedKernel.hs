@@ -893,6 +893,7 @@ altsS sig g cx (alt : alts) (AltsCons _ d r) = tmsCons (sj (tyS sig g cx alt d))
 altsRS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsROkM m sig g q alts cs ts i d j r -> SortedTms Zero (clsList g) (toDescEs alts)
 altsRS _ g _ [] AltsRNil = tmsNil (clsList g)
 altsRS sig g cx (alt : alts) (AltsRCons _ _ d r) = tmsCons (sj (tyS sig g cx alt d)) (altsRS sig g cx alts r)
+altsRS sig g cx (alt : alts) (AltsRConsGadt _ _ d r) = tmsCons (sj (tyS sig g cx alt d)) (altsRS sig g cx alts r)
 
 -- | The slots of a constructor are sorted.
 data SlotsSorted g xs kos es where

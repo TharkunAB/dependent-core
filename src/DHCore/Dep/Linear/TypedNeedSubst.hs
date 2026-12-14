@@ -130,12 +130,12 @@ import DHCore.Dep.Linear.Usage (
     supCtxLen,
     zeroCtx (..),
  )
-import DHCore.Dep.Meta (kindedCanon, substAltTy, substGAltTy)
+import DHCore.Dep.Meta (kindedCanon, substAltTy, substGAltRTy, substGAltTy)
 import DHCore.Dep.Params (substParamsDUTy, substTyArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit, PrimTy, litType (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (substRetFun)
-import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is2), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupVal)
+import DHCore.Dep.Sig (Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is2), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupVal, slotOrder (..))
 import DHCore.Dep.StepLemmas (shiftCohEvidence, substApplyTyArgs, substCohRepl, substFieldMultsOk, substReflect, substRevTys, substSlotMultsOk)
 import DHCore.Dep.Subst (
     Hit,
@@ -153,7 +153,7 @@ import DHCore.Dep.Subst (
     tySubst,
     under,
  )
-import qualified DHCore.Dep.Subst as DepSubst
+import DHCore.Dep.Subst qualified as DepSubst
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (CoHas, Entry (..), HasKind, HasType, HasTypeM (TyLit), LitBranches, LitBranchesM (LBCons, LBNil), LookupEntry (EHere), RCoHas, SizeOrdHas, SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal)
@@ -1243,6 +1243,40 @@ substErasedMultRetainedArms sig c g g' k0 e0 q cs ts idx r alts esh sub armsTree
                                                                 (Refl, Refl) ->
                                                                     Just (MultRetainedCons fo (substFieldMultsOk c k0 e0 canon q mpis (tyArgs (revTys ts)) fm) arm' rest')
                                             _ -> Nothing
+            MultRetainedOneGadt grs sm armTree -> case cs of
+                MkCon slots : [] -> case alts of
+                    alt : [] -> case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+                        Is pis ->
+                            case ( substRevTys c (cohEvidence k0 e0) ts
+                                 , substTyArgs c (cohEvidence k0 e0) (revTys ts)
+                                 , substGAltRTy @d @j c k0 e0 canon slots pis (revTys ts) idx ts (slotOrder slots) r [] [] []
+                                 ) of
+                                (Refl, Refl, Refl) ->
+                                    case substErasedMultAppTree sig c g g' k0 e0 alt esh sub armTree of
+                                        Just arm' ->
+                                            Just (MultRetainedOneGadt grs (substSlotMultsOk c k0 e0 canon q slots (tyArgs (revTys ts)) sm) arm')
+                                        Nothing -> Nothing
+            MultRetainedConsGadt grs sm armTree rest -> case cs of
+                MkCon slots : cs' -> case alts of
+                    alt : alts' -> case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+                        Is pis ->
+                            case ( substRevTys c (cohEvidence k0 e0) ts
+                                 , substTyArgs c (cohEvidence k0 e0) (revTys ts)
+                                 , substGAltRTy @d @j c k0 e0 canon slots pis (revTys ts) idx ts (slotOrder slots) r [] [] []
+                                 ) of
+                                (Refl, Refl, Refl) ->
+                                    case ( substErasedMultAppTree sig c g g' k0 e0 alt esh sub armTree
+                                         , substErasedMultRetainedArms @d @(Succ j) sig c g g' k0 e0 q cs' ts idx r alts' esh sub rest
+                                         ) of
+                                        (Just arm', Just rest') ->
+                                            let lenA = typedUsageLen (multTreeUsage armTree)
+                                                lenR = typedAltsRUsageLen (multRetainedArmsUsage rest)
+                                             in case (sameLenR lenA, sameLenR lenR) of
+                                                    (Is da, Is dr) ->
+                                                        case (unshiftUsageCtxSup level da dr, removeAtSupCtx c (sameLenTrans (sameLenSym (unshiftUsageCtxLen level lenA)) (unshiftUsageCtxLen level lenR))) of
+                                                            (Refl, Refl) ->
+                                                                Just (MultRetainedConsGadt grs (substSlotMultsOk c k0 e0 canon q slots (tyArgs (revTys ts)) sm) arm' rest')
+                                        _ -> Nothing
 
 -- | Top-level substitution at @c = Zero@ when no inner multiplicity level escapes into @d@.
 substErasedMultAppTreeZero ::

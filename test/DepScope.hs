@@ -6,13 +6,13 @@ module DepScope (scopeTests) where
 import DHCore.Dep.Check (CheckRoles (NoRoles), Stepped (..), Synth (..), apartDec, checkRCoClosed, coSynth, rcoSynth, stepOf, stepOfIn, stepPure, synth)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (derivSize)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Reduce as I
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Reduce qualified as I
 import DHCore.Dep.Indexed.Reduce.Lift (checkScopedCtx, liftStep)
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (WordRep))
 import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Is (..), Sig, Slot (..))
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Typing (Entry (..), lenCtx)
 import DHCoreHost.Prim (intLit)
 import Data.Maybe (isJust, isNothing)
@@ -116,7 +116,7 @@ scopeTests =
            , ("finite retained arm applies a thunk for a strict field", step (R.ECaseR R.TMultMany R.TMatchability (con [R.TagPrim] [literal]) refl R.TMatchability [flag]))
            , ("finite retained arm steps a strict scrutinee first", step (R.ECaseR R.TMultMany R.TMatchability (con [R.TagPrim] [lazyFlag]) refl R.TMatchability [flag]))
            , ("finite case with an absent alternative is stuck", stuck (R.ECase R.TMultMany (con [] []) R.TMatchability []))
-           , ("finite retained case rejects an existential spine", stuck (R.ECaseR R.TMultMany R.TMatchability telescope refl R.TMatchability [flag]))
+           , ("finite retained case steps an existential spine", step (R.ECaseR R.TMultMany R.TMatchability telescope refl R.TMatchability [flag]))
            , ("finite literal arm substitutes its observed scrutinee", step (R.ECaseLit literal R.TMatchability [intLit 1] [R.EVar Zero] other))
            , ("contextual literal default unwraps a well-typed observed cast", checkedStep (R.ECaseLit (R.ECastR literal repInt) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
            , ("contextual literal default rejects a bogus cast on a literal", checkedStuck (R.ECaseLit (R.ECastR literal rep) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
