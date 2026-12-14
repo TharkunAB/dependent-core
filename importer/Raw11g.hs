@@ -18,6 +18,23 @@
   5. Global 'R.TermVarTy' resolution:
      unbound global source-table 'Id' resolves and checks; unbound
      'WithheldBodyId' and unbound non-source-table 'Id' fail closed.
+  6. Type lets and coercion lets ('Core.Let' on 'isTyVar' / 'isCoVar'):
+     valid type let, nominal coercion let, and representational coercion let
+     check in the kernel; kind mismatch, unboxed type let, role/type mismatch,
+     phantom coercion let, recursive coercion let, and dead forged coercion
+     let fail closed.
+  7. Non-reflexive representational 'R.InstCo' (homogeneous and heterogeneous
+     value-kind): valid instantiations check in the kernel; non-nominal
+     argument coercion and forged argument coercion fail closed.
+  8. Representational 'R.AppCo' over 'R.CoercionTy': valid nominal-head
+     coercion-argument application checks in the kernel; non-nominal head,
+     forged inner coercion, and non-nominal argument coercion fail closed.
+  9. Non-reflexive built-in rules ('ScopedLambdaClosure', 'FromNaturalNum')
+     and retained-field / non-value promoted constructor coercions:
+     valid non-reflexive 'ScopedLambdaClosure', retained-field promoted
+     constructor, and 'KType'-changing promoted pair coercion check in the
+     kernel; forged premise 1, forged premise 2, invalid 'FromNaturalNum',
+     and non-nominal promoted constructor coercion fail closed.
 -}
 module Raw11g (run) where
 
@@ -34,33 +51,40 @@ import DHCoreHost.CheckedEnv (CheckOutcome (..), CheckedEnv, checkAndExtendEnv, 
 import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore)
 import DHCoreHost.OHS (OhsStatus (..))
 import Data.List (isInfixOf)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
+import GHC.Builtin.CoercionRules (builtInCoAxiomRules, fromNaturalNumName)
+import GHC.Builtin.WiredIn.Prim (intPrimTy)
 import GHC.Builtin.WiredIn.Types (
     boolTy,
     liftedTypeKind,
     manyDataConTy,
     matchabilityTy,
     matchableDataConTy,
+    trueDataCon,
     trueDataConId,
+    tupleDataCon,
+    tupleTyCon,
     unmatchableDataConTy,
  )
-import qualified GHC.Core as C
+import GHC.Core qualified as C
 import GHC.Core.Coercion (mkReflCo)
 import GHC.Core.Coercion.Axiom (CoAxiomRule (..))
 import GHC.Core.DataCon (DataCon, promoteDataCon)
-import GHC.Core.Predicate (mkNomEqPred)
-import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.Predicate (mkNomEqPred, mkReprEqPred)
+import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCon (TyCon, tyConDataCons)
-import GHC.Core.Type (mkAppTy, mkTyConApp, mkTyVarTy, splitFunTys, splitTyConApp_maybe)
+import GHC.Core.Type (mkAppTy, mkTyConApp, mkTyVarTy, splitFunTys, splitTyConApp_maybe, typeKind)
 import GHC.Core.Unfold (defaultUnfoldingOpts)
 import GHC.Core.Unfold.Make (mkSimpleUnfolding)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
+import GHC.Types.Basic (Boxity (Boxed))
 import GHC.Types.Id (Id, idName, idType, mkGlobalId, mkSysLocal, setIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Id.Info (IdDetails (..), vanillaIdInfo)
 import GHC.Types.Name (getOccString, mkExternalName, mkOccName, mkSystemName, mkSystemVarName, nameModule, varName)
 import GHC.Types.Name.Occurrence (mkTyVarOcc)
 import GHC.Types.SrcLoc (noSrcSpan)
+import GHC.Types.Unique.FM (lookupUFM)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
 import GHC.Types.Var (VarBndr (Bndr), coreTyLamForAllTyFlag, mkCoVar, mkTyVar, setIdDetails)
 import System.Directory (createDirectoryIfMissing)
@@ -177,6 +201,11 @@ run libdir outDir aliasFile helperFile globalFile = do
     checkHelperControls ccHelper
     checkTransCastBridgeControls ccGlobal
     checkGlobalTermVarControls ccGlobal
+    checkTypeAndCoercionLetControls ccGlobal
+    checkRepInstCoControls ccGlobal
+    checkCoercionTyAppControls ccGlobal
+    checkPromotedNonValueControls ccGlobal
+    checkBuiltinAndRetainedControls libdir outDir
     putStrLn "PASS Raw11g"
 
 -- | Controls 1 and 2: DEFAULT [cv] alias proofs and dead vs live non-vanilla GADT proof binders.
@@ -463,3 +492,604 @@ checkGlobalTermVarControls cc = do
     checkAllPass "global-ext-ok" cc extAll [bGlobalOk] ["globalTermVarOk"]
     checkLastRejects "global-withheld" cc extAll [bGlobalWith] "globalTermVarWithheld" "withheld or uninterpreted function in a type"
     checkLastRejects "global-plain" cc extAll [bGlobalPlain] "globalTermVarPlain" "function without a source table in a type"
+
+-- | Check one standalone synthetic Core binding against the kernel.
+checkClosedPass :: String -> C.CoreBind -> IO ()
+checkClosedPass label bind = case importBinds [bind] of
+    Right (Imported sig [Binding _ (Right ty) (Right expr) _]) -> case checkClosed sig expr of
+        Just (Checked _ actual _) | actual == ty -> pure ()
+        _ -> fail ("Raw11g (" ++ label ++ "): kernel rejected binding")
+    Right (Imported _ [Binding _ (Left err) _ _]) -> fail ("Raw11g (" ++ label ++ "): type skip: " ++ err)
+    Right (Imported _ [Binding _ _ (Left err) _]) -> fail ("Raw11g (" ++ label ++ "): expr skip: " ++ err)
+    Left err -> fail ("Raw11g (" ++ label ++ "): import failed: " ++ err)
+    Right _ -> fail ("Raw11g (" ++ label ++ "): unexpected binding list")
+
+-- | Require one standalone synthetic Core binding to be rejected with @needle@.
+checkClosedReject :: String -> C.CoreBind -> String -> IO ()
+checkClosedReject label bind needle = case importBinds [bind] of
+    Left err -> checkNeedle err
+    Right (Imported _ [Binding _ (Left err) _ _]) -> checkNeedle err
+    Right (Imported _ [Binding _ _ (Left err) _]) -> checkNeedle err
+    Right (Imported sig [Binding _ (Right ty) (Right expr) _]) -> case checkClosed sig expr of
+        Just (Checked _ actual _) | actual == ty -> fail ("Raw11g (" ++ label ++ "): unexpectedly accepted")
+        _ -> pure ()
+    Right _ -> fail ("Raw11g (" ++ label ++ "): unexpected binding list")
+  where
+    checkNeedle err =
+        unless (null needle || needle `isInfixOf` err) $
+            fail ("Raw11g (" ++ label ++ "): unexpected error: " ++ err)
+
+-- | Control 6: type lets and coercion lets (positive and rejecting negative controls).
+checkTypeAndCoercionLetControls :: CompiledCore -> IO ()
+checkTypeAndCoercionLetControls _ = do
+    us <- take 30 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'L'
+    let [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29, u30] = us
+        tv u n = mkTyVar (mkSystemName u (mkTyVarOcc n))
+        vis = coreTyLamForAllTyFlag
+        arr a b = R.FunTy R.FTF_T_T unmatchableDataConTy manyDataConTy a b
+        -- Positive 1: let @t = Bool in (\x :: t -> x) :: Bool -> Bool
+        tVar = tv u1 "t" liftedTypeKind
+        xT = mkSysLocal (fsLit "x") u2 manyDataConTy (mkTyVarTy tVar)
+        bTyLetOk =
+            C.NonRec
+                (mkSysLocal (fsLit "typeLetOk") u3 manyDataConTy (arr boolTy boolTy))
+                (C.Let (C.NonRec tVar (C.Type boolTy)) (C.Lam xT (C.Var xT)))
+        -- Positive 2: \(a b :: Type) (c :: a ~# b) (x :: a) -> let cv = c in x |> SubCo cv
+        a1 = tv u4 "a" liftedTypeKind
+        b1 = tv u5 "b" liftedTypeKind
+        c1 = mkCoVar (mkSystemVarName u6 (fsLit "c")) (mkNomEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        cv1 = mkCoVar (mkSystemVarName u7 (fsLit "cv")) (mkNomEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        x1 = mkSysLocal (fsLit "x") u8 manyDataConTy (mkTyVarTy a1)
+        bNomCoLetOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "nomCoLetOk")
+                    u9
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ arr (mkTyVarTy a1) (mkTyVarTy b1)
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Let (C.NonRec cv1 (C.Coercion (R.CoVarCo c1))) (C.Cast (C.Var x1) (R.SubCo (R.CoVarCo cv1))))
+                    [a1, b1, c1, x1]
+                )
+        -- Positive 3: representational coercion let
+        c2 = mkCoVar (mkSystemVarName u10 (fsLit "cr")) (mkReprEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        cv2 = mkCoVar (mkSystemVarName u11 (fsLit "cvr")) (mkReprEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        x2 = mkSysLocal (fsLit "xr") u12 manyDataConTy (mkTyVarTy a1)
+        bRepCoLetOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repCoLetOk")
+                    u13
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ arr (mkTyVarTy a1) (mkTyVarTy b1)
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Let (C.NonRec cv2 (C.Coercion (R.CoVarCo c2))) (C.Cast (C.Var x2) (R.CoVarCo cv2)))
+                    [a1, b1, c2, x2]
+                )
+        -- Negative 1: kind mismatch in type let ('True :: Bool /= Type)
+        trueTy = mkTyConApp (promoteDataCon trueDataCon) []
+        tBadKind = tv u14 "tk" liftedTypeKind
+        bTyLetBadKind =
+            C.NonRec
+                (mkSysLocal (fsLit "typeLetBadKind") u15 manyDataConTy boolTy)
+                (C.Let (C.NonRec tBadKind (C.Type trueTy)) (C.Var trueDataConId))
+        -- Negative 2: unboxed kind in type let
+        tUnbox = tv u16 "tu" (typeKind intPrimTy)
+        bTyLetUnbox =
+            C.NonRec
+                (mkSysLocal (fsLit "typeLetUnboxed") u17 manyDataConTy boolTy)
+                (C.Let (C.NonRec tUnbox (C.Type intPrimTy)) (C.Var trueDataConId))
+        -- Negative 3: coercion let type mismatch
+        cvBadTy = mkCoVar (mkSystemVarName u18 (fsLit "cvBad")) (mkNomEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        bCoLetBadTy =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "coLetBadTy")
+                    u19
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis) $
+                        R.ForAllTy unmatchableDataConTy (Bndr b1 vis) boolTy
+                    )
+                )
+                (foldr C.Lam (C.Let (C.NonRec cvBadTy (C.Coercion (R.Refl (mkTyVarTy a1)))) (C.Var trueDataConId)) [a1, b1])
+        -- Negative 4: phantom coercion RHS on a coercion let (role mismatch)
+        cvPhant = mkCoVar (mkSystemVarName u20 (fsLit "cvP")) (mkNomEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        bCoLetPhant =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "coLetPhant")
+                    u21
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis) $
+                        R.ForAllTy unmatchableDataConTy (Bndr b1 vis) boolTy
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    ( C.Let
+                        (C.NonRec cvPhant (C.Coercion (R.UnivCo R.PhantomProv R.Phantom (mkTyVarTy a1) (mkTyVarTy b1) R.NoUnivCoDeps)))
+                        (C.Var trueDataConId)
+                    )
+                    [a1, b1]
+                )
+        -- Negative 5: recursive coercion let
+        cvRec = mkCoVar (mkSystemVarName u22 (fsLit "cvRec")) (mkNomEqPred boolTy boolTy)
+        bCoLetRec =
+            C.NonRec
+                (mkSysLocal (fsLit "coLetRec") u23 manyDataConTy boolTy)
+                (C.Let (C.Rec [(cvRec, C.Coercion (R.CoVarCo cvRec))]) (C.Var trueDataConId))
+        -- Negative 6: dead coercion let with forged coercion RHS
+        cvDead = mkCoVar (mkSystemVarName u24 (fsLit "cvDead")) (mkNomEqPred (mkTyVarTy a1) (mkTyVarTy b1))
+        bCoLetDeadForged =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "coLetDeadForged")
+                    u25
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis) $
+                        R.ForAllTy unmatchableDataConTy (Bndr b1 vis) boolTy
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Let (C.NonRec cvDead (C.Coercion (mkForgedEq (mkTyVarTy a1) (mkTyVarTy b1)))) (C.Var trueDataConId))
+                    [a1, b1]
+                )
+        -- Negative 7: escaping coercion let binder in result type
+        fEsc = tv u26 "fEsc" (R.ForAllTy unmatchableDataConTy (Bndr cv1 vis) liftedTypeKind)
+        xEsc = mkSysLocal (fsLit "xEsc") u27 manyDataConTy (mkAppTy (mkTyVarTy fEsc) (R.CoercionTy (R.CoVarCo cv1)))
+        bCoLetEscape =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "coLetEscape")
+                    u28
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr fEsc vis)
+                        $ arr (mkAppTy (mkTyVarTy fEsc) (R.CoercionTy (R.CoVarCo c1))) (mkAppTy (mkTyVarTy fEsc) (R.CoercionTy (R.CoVarCo c1)))
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Let (C.NonRec cv1 (C.Coercion (R.CoVarCo c1))) (C.Var xEsc))
+                    [a1, b1, c1, fEsc]
+                )
+        -- Silence unused unique bindings cleanly via one extra negative: non-type RHS on type let
+        tNonTy = tv u29 "tNonTy" liftedTypeKind
+        bTyLetNonTy =
+            C.NonRec
+                (mkSysLocal (fsLit "typeLetNonTy") u30 manyDataConTy boolTy)
+                (C.Let (C.NonRec tNonTy (C.Var trueDataConId)) (C.Var trueDataConId))
+    checkClosedPass "type-let-ok" bTyLetOk
+    checkClosedPass "nom-co-let-ok" bNomCoLetOk
+    checkClosedPass "rep-co-let-ok" bRepCoLetOk
+    checkClosedReject "type-let-bad-kind" bTyLetBadKind "type let kind mismatch"
+    checkClosedReject "type-let-unboxed" bTyLetUnbox "unboxed type let is not supported"
+    checkClosedReject "type-let-non-type-rhs" bTyLetNonTy "type let requires a type right-hand side"
+    checkClosedReject "co-let-bad-type" bCoLetBadTy "coercion let type or role mismatch"
+    checkClosedReject "co-let-phantom" bCoLetPhant "coercion let type or role mismatch"
+    checkClosedReject "co-let-rec" bCoLetRec "recursive type or coercion let is not supported"
+    checkClosedReject "co-let-dead-forged" bCoLetDeadForged "no reduction for the axiom"
+    checkClosedReject "co-let-escape" bCoLetEscape "coercion let binder escapes result type"
+
+-- | Control 7: non-reflexive representational InstCo (homogeneous and heterogeneous value-kind).
+checkRepInstCoControls :: CompiledCore -> IO ()
+checkRepInstCoControls _ = do
+    us <- take 22 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'i'
+    let [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22] = us
+        tv u n = mkTyVar (mkSystemName u (mkTyVarOcc n))
+        vis = coreTyLamForAllTyFlag
+        arr a b = R.FunTy R.FTF_T_T unmatchableDataConTy manyDataConTy a b
+        a = tv u1 "a" liftedTypeKind
+        b = tv u2 "b" liftedTypeKind
+        c = mkCoVar (mkSystemVarName u3 (fsLit "c")) (mkNomEqPred (mkTyVarTy a) (mkTyVarTy b))
+        xTv = tv u4 "x" liftedTypeKind
+        polyTy = R.ForAllTy unmatchableDataConTy (Bndr xTv vis) (arr (mkTyVarTy xTv) (mkTyVarTy xTv))
+        rHom = mkCoVar (mkSystemVarName u5 (fsLit "rHom")) (mkReprEqPred polyTy polyTy)
+        fArg = mkSysLocal (fsLit "f") u6 manyDataConTy (arr (mkTyVarTy a) (mkTyVarTy a))
+        -- Homogeneous non-reflexive representational InstCo: rHom @ c :: (a -> a) ~R# (b -> b)
+        bHomOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repInstHomOk")
+                    u7
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr rHom vis)
+                        $ arr (arr (mkTyVarTy a) (mkTyVarTy a)) (arr (mkTyVarTy b) (mkTyVarTy b))
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var fArg) (R.InstCo (R.CoVarCo rHom) (R.CoVarCo c))) [a, b, c, rHom, fArg])
+        -- Heterogeneous value-kind non-reflexive representational InstCo via GRefl + RCoInstK
+        uA = tv u8 "uA" (mkTyVarTy a)
+        vB = tv u9 "vB" (mkTyVarTy b)
+        polyA = R.ForAllTy unmatchableDataConTy (Bndr uA vis) boolTy
+        polyB = R.ForAllTy unmatchableDataConTy (Bndr vB vis) boolTy
+        rHet = mkCoVar (mkSystemVarName u10 (fsLit "rHet")) (mkReprEqPred polyA polyB)
+        xVal = tv u11 "xVal" (mkTyVarTy a)
+        wVal = mkSysLocal (fsLit "wVal") u12 manyDataConTy boolTy
+        cHetArg = R.GRefl R.Nominal (mkTyVarTy xVal) (R.MCo (R.CoVarCo c))
+        bHetOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repInstHetValOk")
+                    u13
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr xVal vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr rHet vis)
+                        $ arr boolTy boolTy
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var wVal) (R.InstCo (R.CoVarCo rHet) cHetArg)) [a, b, c, xVal, rHet, wVal])
+        -- Negative 1: non-nominal argument coercion to representational InstCo
+        bNonNom =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repInstNonNom")
+                    u14
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr rHom vis)
+                        $ arr (arr (mkTyVarTy a) (mkTyVarTy a)) (arr (mkTyVarTy b) (mkTyVarTy b))
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var fArg) (R.InstCo (R.CoVarCo rHom) (R.SubCo (R.CoVarCo c)))) [a, b, c, rHom, fArg])
+        -- Negative 2: forged nominal argument coercion
+        fArg2 = mkSysLocal (fsLit "f2") u15 manyDataConTy (arr (mkTyVarTy a) (mkTyVarTy a))
+        bForged =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repInstForged")
+                    u16
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr rHom vis)
+                        $ arr (arr (mkTyVarTy a) (mkTyVarTy a)) (arr (mkTyVarTy b) (mkTyVarTy b))
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var fArg2) (R.InstCo (R.CoVarCo rHom) (mkForgedEq (mkTyVarTy a) (mkTyVarTy b)))) [a, b, rHom, fArg2])
+        _ = (u17, u18, u19, u20, u21, u22)
+    checkClosedPass "rep-inst-hom-ok" bHomOk
+    checkClosedPass "rep-inst-het-val-ok" bHetOk
+    checkClosedReject "rep-inst-non-nom-arg" bNonNom "unsupported representational coercion"
+    checkClosedReject "rep-inst-forged-arg" bForged "no reduction for the axiom"
+
+-- | Control 8: representational AppCo over CoercionTy (positive and rejecting controls).
+checkCoercionTyAppControls :: CompiledCore -> IO ()
+checkCoercionTyAppControls _ = do
+    us <- take 16 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 's'
+    let [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16] = us
+        tv u n = mkTyVar (mkSystemName u (mkTyVarOcc n))
+        vis = coreTyLamForAllTyFlag
+        arr a b = R.FunTy R.FTF_T_T unmatchableDataConTy manyDataConTy a b
+        a = tv u1 "a" liftedTypeKind
+        b = tv u2 "b" liftedTypeKind
+        c1 = mkCoVar (mkSystemVarName u3 (fsLit "c1")) (mkNomEqPred (mkTyVarTy a) (mkTyVarTy b))
+        c2 = mkCoVar (mkSystemVarName u4 (fsLit "c2")) (mkNomEqPred (mkTyVarTy a) (mkTyVarTy b))
+        cvKind = mkCoVar (mkSystemVarName u5 (fsLit "cvk")) (mkNomEqPred (mkTyVarTy a) (mkTyVarTy b))
+        fKind = R.ForAllTy unmatchableDataConTy (Bndr cvKind vis) liftedTypeKind
+        f = tv u6 "f" fKind
+        g = tv u7 "g" fKind
+        fC1 = mkAppTy (mkTyVarTy f) (R.CoercionTy (R.CoVarCo c1))
+        fC2 = mkAppTy (mkTyVarTy f) (R.CoercionTy (R.CoVarCo c2))
+        gC2 = mkAppTy (mkTyVarTy g) (R.CoercionTy (R.CoVarCo c2))
+        x = mkSysLocal (fsLit "x") u8 manyDataConTy fC1
+        irrelCo = R.UnivCo R.ProofIrrelProv R.Nominal (R.CoercionTy (R.CoVarCo c1)) (R.CoercionTy (R.CoVarCo c2)) R.NoUnivCoDeps
+        -- Positive: representational AppCo with reflexive head over ProofIrrelProv CoercionTy
+        bOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repAppCoCoercionTyOk")
+                    u9
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr f vis)
+                        $ arr fC1 fC2
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.AppCo (R.GRefl R.Representational (mkTyVarTy f) R.MRefl) irrelCo))
+                    [a, b, c1, c2, f, x]
+                )
+        -- Negative 1: higher-kinded representational CoVar head coercion (rejected fail-closed)
+        rFG = mkCoVar (mkSystemVarName u10 (fsLit "rFG")) (mkReprEqPred (mkTyVarTy f) (mkTyVarTy g))
+        bNonNomHead =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repAppCoNonNomHead")
+                    u11
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr f vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr g vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr rFG vis)
+                        $ arr fC1 gC2
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var x) (R.AppCo (R.CoVarCo rFG) irrelCo)) [a, b, c1, c2, f, g, rFG, x])
+        -- Negative 2: forged inner coercion inside CoercionTy argument
+        forgedArg = R.UnivCo R.ProofIrrelProv R.Nominal (R.CoercionTy (R.CoVarCo c1)) (R.CoercionTy (mkForgedEq (mkTyVarTy a) (mkTyVarTy b))) R.NoUnivCoDeps
+        bBadInner =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repAppCoBadInner")
+                    u12
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr f vis)
+                        $ arr fC1 (mkAppTy (mkTyVarTy f) (R.CoercionTy (mkForgedEq (mkTyVarTy a) (mkTyVarTy b))))
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.AppCo (R.GRefl R.Representational (mkTyVarTy f) R.MRefl) forgedArg))
+                    [a, b, c1, f, x]
+                )
+        -- Negative 3: non-nominal (SubCo) argument coercion over CoercionTy
+        bNonNomArg =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "repAppCoNonNomArg")
+                    u13
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr f vis)
+                        $ arr fC1 fC2
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.AppCo (R.GRefl R.Representational (mkTyVarTy f) R.MRefl) (R.SubCo irrelCo)))
+                    [a, b, c1, c2, f, x]
+                )
+        _ = (u14, u15, u16)
+    checkClosedPass "rep-appco-coercionty-ok" bOk
+    checkClosedReject "rep-appco-non-nom-head" bNonNomHead "value type requires a lifted representation"
+    checkClosedReject "rep-appco-bad-inner" bBadInner "no reduction for the axiom"
+    checkClosedReject "rep-appco-non-nom-arg" bNonNomArg "unsupported representational coercion"
+
+-- | Control 9a: promoted constructor coercion with a changing KType argument and dependent KTy field.
+checkPromotedNonValueControls :: CompiledCore -> IO ()
+checkPromotedNonValueControls _ = do
+    us <- take 12 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+    let [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12] = us
+        tv u n = mkTyVar (mkSystemName u (mkTyVarOcc n))
+        vis = coreTyLamForAllTyFlag
+        arr a b = R.FunTy R.FTF_T_T unmatchableDataConTy manyDataConTy a b
+        a = tv u1 "a" liftedTypeKind
+        b = tv u2 "b" liftedTypeKind
+        c = mkCoVar (mkSystemVarName u3 (fsLit "c")) (mkNomEqPred (mkTyVarTy a) (mkTyVarTy b))
+        x = mkSysLocal (fsLit "x") u4 manyDataConTy (mkTyVarTy a)
+        pairTc = tupleTyCon Boxed 2
+        pairProm = promoteDataCon (tupleDataCon Boxed 2)
+        trueTy = mkTyConApp (promoteDataCon trueDataCon) []
+        pairL = mkTyConApp pairProm [mkTyVarTy a, boolTy, R.TermVarTy x, trueTy]
+        xCast = R.CastTy (R.TermVarTy x) (R.CoVarCo c)
+        pairR = mkTyConApp pairProm [mkTyVarTy b, boolTy, xCast, trueTy]
+        f = tv u5 "f" (R.FunTy R.FTF_T_T matchableDataConTy manyDataConTy (mkTyConApp pairTc [mkTyVarTy a, boolTy]) liftedTypeKind)
+        -- Wait: pairL has kind (a, Bool) and pairR has kind (b, Bool); observe via polymorphic P :: forall k. k -> Type
+        kTv = tv u6 "k" liftedTypeKind
+        uTv = tv u7 "u" (mkTyVarTy kTv)
+        pObs =
+            tv
+                u8
+                "p"
+                ( R.ForAllTy matchableDataConTy (Bndr kTv vis) $
+                    R.FunTy R.FTF_T_T matchableDataConTy manyDataConTy (mkTyVarTy kTv) liftedTypeKind
+                )
+        obsL = mkAppTy (mkAppTy (mkTyVarTy pObs) (mkTyConApp pairTc [mkTyVarTy a, boolTy])) pairL
+        obsR = mkAppTy (mkAppTy (mkTyVarTy pObs) (mkTyConApp pairTc [mkTyVarTy b, boolTy])) pairR
+        w = mkSysLocal (fsLit "w") u9 manyDataConTy obsL
+        pairKindCo = R.TyConAppCo R.Nominal pairTc [R.CoVarCo c, R.Refl boolTy]
+        pairValCo =
+            R.TyConAppCo
+                R.Nominal
+                pairProm
+                [R.CoVarCo c, R.Refl boolTy, R.GRefl R.Nominal (R.TermVarTy x) (R.MCo (R.CoVarCo c)), R.Refl trueTy]
+        fullCo = R.AppCo (R.AppCo (R.Refl (mkTyVarTy pObs)) pairKindCo) pairValCo
+        bOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "promotedNonValueCoOk")
+                    u10
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c vis)
+                        $ R.DepFunTy R.DepFunVisible x
+                        $ R.ForAllTy unmatchableDataConTy (Bndr pObs vis)
+                        $ arr obsL obsR
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var w) (R.SubCo fullCo)) [a, b, c, x, pObs, w])
+        badPairCo =
+            R.TyConAppCo
+                R.Nominal
+                pairProm
+                [R.SubCo (R.CoVarCo c), R.Refl boolTy, R.GRefl R.Nominal (R.TermVarTy x) (R.MCo (R.CoVarCo c)), R.Refl trueTy]
+        badCo = R.AppCo (R.AppCo (R.Refl (mkTyVarTy pObs)) pairKindCo) badPairCo
+        bBad =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "promotedNonValueBadRole")
+                    u11
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr a vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr b vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c vis)
+                        $ R.DepFunTy R.DepFunVisible x
+                        $ R.ForAllTy unmatchableDataConTy (Bndr pObs vis)
+                        $ arr obsL obsR
+                    )
+                )
+                (foldr C.Lam (C.Cast (C.Var w) (R.SubCo badCo)) [a, b, c, x, pObs, w])
+        _ = (f, uTv, u12)
+    checkClosedPass "promoted-nonvalue-co-ok" bOk
+    checkClosedReject "promoted-nonvalue-bad-role" bBad "non-nominal argument in promoted constructor coercion"
+
+{- | Control 9b: retained-field promoted constructor ('MkRetBox') at -O0/-O2
+and non-reflexive built-in rules ('ScopedLambdaClosure' and 'FromNaturalNum').
+-}
+checkBuiltinAndRetainedControls :: FilePath -> FilePath -> IO ()
+checkBuiltinAndRetainedControls libdir outDir = do
+    let srcDir = outDir </> "raw11g-builtin"
+        srcFile = srcDir </> "Raw11gBuiltin.hs"
+        outO0 = srcDir </> "o0"
+        outO2 = srcDir </> "o2"
+    createDirectoryIfMissing True outO0
+    createDirectoryIfMissing True outO2
+    writeFile srcFile $
+        unlines
+            [ "{-# LANGUAGE DataKinds #-}"
+            , "{-# LANGUAGE DependentTypes #-}"
+            , "{-# LANGUAGE GADTs #-}"
+            , "{-# LANGUAGE KindSignatures #-}"
+            , "{-# LANGUAGE TypeFamilies #-}"
+            , "{-# LANGUAGE TypeOperators #-}"
+            , "module Raw11gBuiltin (Nat (..), RetBox (..), IdRet, mkRetId, lam1, lam2) where"
+            , "import Data.Proxy (Proxy (..))"
+            , "import Data.Type.Equality ((:~:) (Refl))"
+            , "import GHC.Matchability (U)"
+            , "data Nat = Z | S Nat"
+            , "data RetBox (n :: Nat) where"
+            , "  MkRetBox :: foreach (n :: Nat) -> RetBox n"
+            , "type family IdRet (n :: Nat) :: RetBox n where"
+            , "  IdRet n = 'MkRetBox n"
+            , "mkRetId :: foreach (n :: Nat) -> IdRet n :~: 'MkRetBox n"
+            , "mkRetId _ = Refl"
+            , "lam1 :: Proxy ((\\(x :: Nat) -> x) :: Nat %U -> Nat)"
+            , "lam1 = Proxy"
+            , "lam2 :: Proxy ((\\(y :: Nat) -> y) :: Nat %U -> Nat)"
+            , "lam2 = Proxy"
+            ]
+    cc0 <- compileToDependentCore [] libdir outO0 0 srcFile
+    cc2 <- compileToDependentCore [] libdir outO2 2 srcFile
+    checkAllPass "retained-promoted-O0" cc0 (ccExtEnv cc0) (ccBinds cc0) ["mkRetId", "lam1", "lam2"]
+    checkAllPass "retained-promoted-O2" cc2 (ccExtEnv cc2) (ccBinds cc2) ["mkRetId", "lam1", "lam2"]
+    -- Extract the two alpha-equivalent generated $lambda: TyCons from lam1 / lam2
+    lam1Id <- findTopId "lam1" (ccBinds cc0)
+    lam2Id <- findTopId "lam2" (ccBinds cc0)
+    (proxyTc, lam1Ty) <- case splitTyConApp_maybe (idType lam1Id) of
+        Just (tc, [_, arg]) -> pure (tc, arg)
+        _ -> fail "Raw11g: unexpected lam1 type"
+    lam2Ty <- case splitTyConApp_maybe (idType lam2Id) of
+        Just (_, [_, arg]) -> pure arg
+        _ -> fail "Raw11g: unexpected lam2 type"
+    scopedRule <- case lookupUFM builtInCoAxiomRules (fsLit "ScopedLambdaClosure") of
+        Just r -> pure r
+        Nothing -> fail "Raw11g: missing ScopedLambdaClosure rule"
+    fromNatRule <- case lookupUFM builtInCoAxiomRules fromNaturalNumName of
+        Just r -> pure r
+        Nothing -> fail "Raw11g: missing FromNaturalNum rule"
+    us <- take 12 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'b'
+    let [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12] = us
+        tv u n = mkTyVar (mkSystemName u (mkTyVarOcc n))
+        vis = coreTyLamForAllTyFlag
+        arr a b = R.FunTy R.FTF_T_T unmatchableDataConTy manyDataConTy a b
+        lamKind = typeKind lam1Ty
+        fEnd = tv u1 "fEnd" lamKind
+        c1 = mkCoVar (mkSystemVarName u2 (fsLit "c1")) (mkNomEqPred lam1Ty (mkTyVarTy fEnd))
+        c2 = mkCoVar (mkSystemVarName u3 (fsLit "c2")) (mkNomEqPred lam2Ty (mkTyVarTy fEnd))
+        p1 = mkTyConApp proxyTc [lamKind, lam1Ty]
+        pEnd = mkTyConApp proxyTc [lamKind, mkTyVarTy fEnd]
+        x = mkSysLocal (fsLit "x") u4 manyDataConTy p1
+        -- Positive: ScopedLambdaClosure with BOTH premises non-reflexive ([CoVarCo c1, CoVarCo c2])
+        coNonRefl = R.AxiomCo scopedRule [R.CoVarCo c1, R.CoVarCo c2]
+        bBuiltinOk =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "builtinNonReflScopedOk")
+                    u5
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr fEnd vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c1 vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ arr p1 pEnd
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.SubCo (R.TyConAppCo R.Nominal proxyTc [R.Refl lamKind, coNonRefl])))
+                    [fEnd, c1, c2, x]
+                )
+        -- Negative 1: forged premise 1 (must be rejected even though proves ignores c1's RHS)
+        coBadC1 = R.AxiomCo scopedRule [mkForgedEq lam1Ty (mkTyVarTy fEnd), R.CoVarCo c2]
+        bBadC1 =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "builtinBadC1")
+                    u6
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr fEnd vis)
+                        $ R.ForAllTy unmatchableDataConTy (Bndr c2 vis)
+                        $ arr p1 pEnd
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.SubCo (R.TyConAppCo R.Nominal proxyTc [R.Refl lamKind, coBadC1])))
+                    [fEnd, c2, x]
+                )
+        -- Negative 2: forged premise 2
+        coBadC2 = R.AxiomCo scopedRule [R.Refl lam1Ty, mkForgedEq lam2Ty (mkTyVarTy fEnd)]
+        bBadC2 =
+            C.NonRec
+                ( mkSysLocal
+                    (fsLit "builtinBadC2")
+                    u7
+                    manyDataConTy
+                    ( R.ForAllTy unmatchableDataConTy (Bndr fEnd vis) $
+                        arr p1 pEnd
+                    )
+                )
+                ( foldr
+                    C.Lam
+                    (C.Cast (C.Var x) (R.SubCo (R.TyConAppCo R.Nominal proxyTc [R.Refl lamKind, coBadC2])))
+                    [fEnd, x]
+                )
+        -- Negative 3: forged rule claiming FromNaturalNum name with invalid endpoints
+        forgedFromNatRule = BuiltInRule fromNaturalNumName R.Nominal [R.Nominal, R.Nominal] (\_ -> Just (Pair boolTy boolTy))
+        yBool = mkSysLocal (fsLit "yb") u8 manyDataConTy boolTy
+        bBadFromNat =
+            C.NonRec
+                (mkSysLocal (fsLit "builtinBadFromNat") u9 manyDataConTy (arr boolTy boolTy))
+                (C.Lam yBool (C.Cast (C.Var yBool) (R.SubCo (R.AxiomCo forgedFromNatRule [R.Refl boolTy, R.Refl boolTy]))))
+        _ = (fromNatRule, u10, u11, u12)
+    checkAllPass "builtin-nonrefl-scoped-ok" cc0 (ccExtEnv cc0) (ccBinds cc0 ++ [bBuiltinOk]) ["builtinNonReflScopedOk"]
+    checkLastRejects "builtin-bad-c1" cc0 (ccExtEnv cc0) (ccBinds cc0 ++ [bBadC1]) "builtinBadC1" "no reduction for the axiom"
+    checkLastRejects "builtin-bad-c2" cc0 (ccExtEnv cc0) (ccBinds cc0 ++ [bBadC2]) "builtinBadC2" "no reduction for the axiom"
+    checkLastRejects "builtin-bad-fromnat" cc0 (ccExtEnv cc0) (ccBinds cc0 ++ [bBadFromNat]) "builtinBadFromNat" "invalid built-in rule coercion"

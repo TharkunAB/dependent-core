@@ -76,6 +76,7 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Set qualified as Set
 import GHC.Arr (Array, listArray, (!))
+import GHC.Builtin.CoercionRules (builtInCoAxiomRules, fromNaturalNumName, validFromNaturalNumStepWithPlatform)
 import GHC.Builtin.KnownKeys (boxIdKey, multMulTyConKey, unboxIdKey, unpackCStringAppendIdKey, unpackCStringIdKey)
 import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
@@ -84,7 +85,7 @@ import GHC.Builtin.WiredIn.Size qualified as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, unmatchableDataConTy, wordDataCon, wordRepDataConTy, wordTy)
 import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
+import GHC.Core.Coercion (classAppCongRule, coVarRole, coVarTypes, coercionKind, coercionRole, existsCoRule, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
@@ -106,7 +107,7 @@ import GHC.Core.TyCo.Subst qualified as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkAppTy, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, exprType, mkCastMCo)
-import GHC.Data.FastString (fsLit)
+import GHC.Data.FastString (FastString, fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platformMaxInt, platformMaxWord, platformMinInt, platformWordSize, platform_constants)
@@ -119,6 +120,7 @@ import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
 import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftScope)
 import GHC.Types.Unique (getUnique, hasKey)
+import GHC.Types.Unique.FM (lookupUFM)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varName, varType)
 import GHC.Types.Var qualified as Var
@@ -329,6 +331,7 @@ data St = St
     , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
     , stLocalSourceTcs :: Map.Map Name Id
     , stSeen :: [Name]
+    , stPlatform :: Maybe Platform
     , stLiteralBounds :: LiteralBounds
     , stRequestedEquationGroups :: Set.Set (Set.Set Name)
     , stPinnedDefs :: Set.Set Name
@@ -5512,10 +5515,12 @@ trTy' env t = case t of
                     let mask = maskOf tc args
                     (d, declSlots) <- tyConInfoMasked tc mask
                     slotArgs <- mapM (slotArgIn env) declSlots
-                    tConApp (nat d) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
+                    applyTySpine env (tConApp (nat d) slotArgs) (unmasked mask args)
     R.TermAppTy _ _ -> callTy env t
     R.AppTy f (R.CoercionTy co)
-        | isTypeRetGhcKind (typeKind f) -> TCApp <$> trTy env f <*> trCo env co
+        | isTypeRetGhcKind (typeKind f)
+        , coercionRole co == R.Nominal ->
+            TCApp <$> trTy env f <*> trCo env co
     R.AppTy f a
         | isTermApp f -> callTy env t
         | isTypeRetGhcKind (typeKind f) -> TApp <$> trTy env f <*> trTy env a
@@ -7322,6 +7327,9 @@ trCo' env co = case co of
                         CLeft -> CoAppL <$> trCo env parent
                         CRight -> CoAppR <$> trCo env parent
                 _ -> failM ("matchable projection without matching nominal application evidence: " ++ pp co)
+    R.AxiomCo rule@(BuiltInRule name _ _ _) cs
+        | Just builtinKind <- classifyBuiltinRule name ->
+            trBuiltinRuleCo env co builtinKind rule cs
     R.AxiomCo rule cos
         | Just tc <- Fam.ordinaryRuleTyCon rule
         , isTypeFamilyTyCon tc -> do
@@ -7343,7 +7351,8 @@ trCo' env co = case co of
             if all isStrictReflNomCo args
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 else trTermAppCo env co hd args
-        | isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1))
+        | coercionRole c2 == R.Nominal
+        , isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1))
         , Pair (R.CoercionTy co1) (R.CoercionTy co2) <- coercionKind c2 ->
             CoCApp <$> trCo env c1 <*> trCo env co1 <*> trCo env co2
         | isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1)) -> do
@@ -7498,8 +7507,91 @@ trCo' env co = case co of
                     mask <- maskOfCos tc cos
                     (d, declSlots) <- tyConInfoMasked tc mask
                     slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
-                    CoCon (nat d) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
+                    let valCos = unmasked mask cos
+                    if any isCoercionTyCo valCos
+                        then applyCoSpine env (CoCon (nat d) slotCos) valCos
+                        else CoCon (nat d) . (slotCos ++) <$> mapM (trCo env) valCos
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
+
+-- | Apply type and coercion arguments left-to-right onto a translated head type.
+applyTySpine :: [Bnd] -> Ty -> [R.Type] -> M Ty
+applyTySpine env = foldM step
+  where
+    step f (R.CoercionTy co)
+        | coercionRole co == R.Nominal = TCApp f <$> trCo env co
+        | otherwise = failM ("non-nominal coercion argument in type application: " ++ pp co)
+    step f arg = TApp f <$> trTy env arg
+
+-- | Whether a coercion relates two 'R.CoercionTy' arguments.
+isCoercionTyCo :: R.Coercion -> Bool
+isCoercionTyCo c = case coercionKind c of
+    Pair (R.CoercionTy _) (R.CoercionTy _) -> True
+    _ -> False
+
+-- | Apply type and coercion argument coercions left-to-right onto a translated head coercion.
+applyCoSpine :: [Bnd] -> Co -> [R.Coercion] -> M Co
+applyCoSpine env = foldM step
+  where
+    step f c = case coercionKind c of
+        Pair (R.CoercionTy co1) (R.CoercionTy co2)
+            | coercionRole c == R.Nominal -> CoCApp f <$> trCo env co1 <*> trCo env co2
+            | otherwise -> failM ("non-nominal coercion over coercion argument: " ++ pp c)
+        _ -> CoApp f <$> trCo env c
+
+-- | Built-in nominal reduction rules whose non-reflexive endpoints compose cleanly.
+data BuiltinComposeKind
+    = BuiltinRightCompose
+    | BuiltinBothCompose
+
+classifyBuiltinRule :: FastString -> Maybe BuiltinComposeKind
+classifyBuiltinRule name
+    | name == fromNaturalNumName
+        || name == fsLit "ScopedSigmaClosure"
+        || name == fsLit "ScopedLambdaClosure"
+        || name == fsLit "ScopedLambdaEta"
+        || name == fsLit "ScopedCaseTree" =
+        Just BuiltinRightCompose
+    | name == fsLit "ClassAppMethod" || name == fsLit "ClassAppSuper" =
+        Just BuiltinBothCompose
+    | otherwise = Nothing
+
+{- | Validate and translate a built-in nominal rule with possibly non-reflexive
+arguments by proving the canonical reflexive base step and composing its
+validated endpoint coercions.
+-}
+trBuiltinRuleCo :: [Bnd] -> R.Coercion -> BuiltinComposeKind -> CoAxiomRule -> [R.Coercion] -> M Co
+trBuiltinRuleCo env co kind rule@(BuiltInRule name _ _ _) args = do
+    canon <-
+        maybe
+            (failM ("unknown built-in coercion rule: " ++ pp co))
+            pure
+            (lookupUFM builtInCoAxiomRules name)
+    unless (checkedBuiltin rule canon args) $
+        failM ("invalid built-in rule coercion: " ++ pp co)
+    case (kind, args) of
+        (BuiltinRightCompose, [c1, c2]) -> do
+            let Pair lhs _ = coercionKind c1
+                Pair rhs _ = coercionKind c2
+            when (name == fromNaturalNumName) $ do
+                mPlat <- M (\st -> Right (stPlatform st, st))
+                unless (maybe False (\p -> validFromNaturalNumStepWithPlatform p lhs rhs) mPlat) $
+                    failM ("invalid FromNaturalNum step for target platform: " ++ pp co)
+            _ <- trCo env c1
+            c2' <- trCo env c2
+            let baseCos = [R.Refl lhs, R.Refl rhs]
+            base <- trReducingAxiom env (R.AxiomCo canon baseCos) baseCos
+            pure (if isStrictReflNomCo c2 then base else CoTrans base c2')
+        (BuiltinBothCompose, [c1, c2]) -> do
+            let Pair _ lhsR = coercionKind c1
+                Pair rhsL _ = coercionKind c2
+            c1' <- trCo env c1
+            c2' <- trCo env c2
+            let baseCos = [R.Refl lhsR, R.Refl rhsL]
+            base <- trReducingAxiom env (R.AxiomCo canon baseCos) baseCos
+            let step1 = if isStrictReflNomCo c1 then base else CoTrans c1' base
+            pure (if isStrictReflNomCo c2 then step1 else CoTrans step1 c2')
+        _ -> failM ("invalid built-in rule coercion arity: " ++ pp co)
+trBuiltinRuleCo _ co _ _ _ = failM ("invalid built-in rule coercion: " ++ pp co)
 
 {- Note [Promoted constructor parameter congruence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -9733,6 +9825,19 @@ trRCo' env co = case co of
         co' -> case collectNewAx co' of
             Just (isSym, tc, args) -> trNewAx env co isSym tc args
             Nothing
+                | coercionRole c2 == R.Nominal
+                , isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1))
+                , Pair (R.CoercionTy co1) (R.CoercionTy co2) <- coercionKind c2 -> do
+                    co1' <- trCo env co1
+                    co2' <- trCo env co2
+                    case unSubNomCo c1 of
+                        Just c1Nom -> RCoSub <$> (CoCApp <$> trCo env c1Nom <*> pure co1' <*> pure co2')
+                        Nothing -> do
+                            r1 <- trRCo env c1
+                            case r1 of
+                                RCoRefl f -> pure (RCoSub (CoCApp (CoRefl f) co1' co2'))
+                                RCoSub c1' -> pure (RCoSub (CoCApp c1' co1' co2'))
+                                _ -> failM ("unsupported representational coercion over coercion argument: " ++ pp co)
                 | coercionRole c2 == R.Nominal -> do
                     r1 <- trRCo env c1
                     c2' <- trCo env c2
@@ -9751,11 +9856,11 @@ trRCo' env co = case co of
                             _ -> failM ("unsupported representational coercion: " ++ pp co)
                 | otherwise -> failM ("unsupported representational coercion: " ++ pp co)
     R.InstCo c argCo
-        | Just cNom <- unSubNomCo c ->
-            RCoSub <$> trCo env (R.InstCo cNom argCo)
-        | isStrictReflNomCo argCo -> do
-            let Pair l _ = coercionKind argCo
-            RCoInst <$> trRCo env c <*> trTy env l
+        | coercionRole c == R.Representational
+        , coercionRole argCo == R.Nominal ->
+            case unSubNomCo c of
+                Just cNom -> RCoSub <$> trCo env (R.InstCo cNom argCo)
+                Nothing -> trRInstCo env co c argCo
     R.SelCo (R.SelTyCon 1 R.Representational) c
         | Pair l r <- coercionKind c
         , Just _ <- liftedSoloField l
@@ -9766,6 +9871,49 @@ trRCo' env co = case co of
         | isSizeArrTy (let Pair l _ = coercionKind c in l) -> RCoSizeArrCod <$> trRCo env c
         | otherwise -> RCoCod <$> trRCo env c
     _ -> failM ("unsupported representational coercion: " ++ pp co)
+
+{- | Translate a representational 'R.InstCo' with a reflexive or non-reflexive
+nominal argument coercion. Homogeneous non-reflexive instantiations factor as
+@RCoTrans (RCoInst r s1) (RCoSub (CoInst (CoRefl rty) arg))@. Heterogeneous
+non-reflexive instantiations use 'RCoInstK' (value kinds) or 'RCoInstArr'
+(higher kinds) with 'CoGRefl' / 'CoGReflFun'.
+-}
+trRInstCo :: [Bnd] -> R.Coercion -> R.Coercion -> R.Coercion -> M RCo
+trRInstCo env co c argCo = case coercionKind c of
+    Pair lty rty -> case (coreFullView lty, coreFullView rty) of
+        (R.ForAllTy _ (Bndr v1 _) _, R.ForAllTy _ (Bndr v2 _) _)
+            | not (isCoVar v1) && not (isCoVar v2) -> do
+                r <- trRCo env c
+                k1 <- trKind env (tyVarKind v1)
+                k2 <- trKind env (tyVarKind v2)
+                let Pair s1 s2 = coercionKind argCo
+                if isStrictReflNomCo argCo
+                    then do
+                        unless (k1 == k2) $
+                            failM ("kind mismatch in reflexive representational InstCo: " ++ pp co)
+                        RCoInst r <$> trTy env s1
+                    else do
+                        arg <- trCo env argCo
+                        s1' <- trTy env s1
+                        s2' <- trTy env s2
+                        case (k1 == k2, k1, k2) of
+                            (True, _, _) -> do
+                                rty' <- trTy env rty
+                                pure (RCoTrans (RCoInst r s1') (RCoSub (CoInst (CoRefl rty') arg)))
+                            (False, KTy _, KTy _) -> do
+                                lty' <- trTy env lty
+                                let castS2 = CoGRefl s2' (CoSym (CoKindDom (KCoAllDom r)))
+                                pure (RCoTrans (RCoSub (CoInst (CoRefl lty') (CoTrans arg castS2))) (RCoInstK r s2'))
+                            (False, KFun{}, KFun{}) -> do
+                                lty' <- trTy env lty
+                                let castS2 = CoGReflFun s2' (KCoSym (KCoAllDom r))
+                                pure (RCoTrans (RCoSub (CoInst (CoRefl lty') (CoTrans arg castS2))) (RCoInstArr r s2'))
+                            (False, KCoFun{}, KCoFun{}) -> do
+                                lty' <- trTy env lty
+                                let castS2 = CoGReflFun s2' (KCoSym (KCoAllDom r))
+                                pure (RCoTrans (RCoSub (CoInst (CoRefl lty') (CoTrans arg castS2))) (RCoInstArr r s2'))
+                            _ -> failM ("unsupported heterogeneous representational InstCo: " ++ pp co)
+        _ -> failM ("unsupported representational InstCo: " ++ pp co)
 
 {- Note [Lifting declared nominal constructor roles]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -10797,6 +10945,9 @@ trExpr env expr = case expr of
     -- See Note [Checking dead join points].
     Core.Let (Core.NonRec b rhs) body ->
         trNonRecLet env b rhs body (\local -> trExpr local body)
+    Core.Let (Core.Rec pairs) _
+        | any (\(b, _) -> isTyVar b || isCoVar b) pairs ->
+            failM "recursive type or coercion let is not supported"
     Core.Let (Core.Rec [(b, rhs)]) body -> do
         a <- trLiftedTy env (idType b)
         rhs' <- trBinderRhs (BVar b : env) b rhs
@@ -11729,6 +11880,35 @@ side cannot be skipped.
 
 -- | Bind a nonrecursive local definition, including a one-token join.
 trNonRecLet :: [Bnd] -> Id -> Core.CoreExpr -> Core.CoreExpr -> ([Bnd] -> M Expr) -> M Expr
+trNonRecLet env b rhs _ rest
+    | isTyVar b && not (isCoVar b) = case rhs of
+        Core.Type ty -> do
+            unless (typeKind ty `eqType` tyVarKind b) $
+                failM ("type let kind mismatch: " ++ pp b)
+            k <-
+                trKind env (tyVarKind b) >>= \case
+                    KUnboxed _ -> failM ("unboxed type let is not supported: " ++ pp b)
+                    kind -> pure kind
+            t <- trTy env ty
+            ETApp <$> (ETLam ModeP k <$> rest (BVar b : env)) <*> pure t
+        _ -> failM ("type let requires a type right-hand side: " ++ pp b)
+trNonRecLet env b rhs source rest
+    | isCoVar b = case rhs of
+        Core.Coercion co -> do
+            let Pair lhs rhsTy = coVarTypes b
+                Pair cl cr = coercionKind co
+                role = coVarRole b
+            unless (role == coercionRole co && lhs `eqType` cl && rhsTy `eqType` cr) $
+                failM ("coercion let type or role mismatch: " ++ pp b)
+            when (b `elemVarSet` tyCoVarsOfType (exprType source)) $
+                failM ("coercion let binder escapes result type: " ++ pp b)
+            case role of
+                R.Nominal ->
+                    ECoApp <$> (ECoLam <$> trTy env lhs <*> trTy env rhsTy <*> rest (BVar b : env)) <*> trCo env co
+                R.Representational ->
+                    ECoAppR <$> (ECoLamR <$> trLiftedTy env lhs <*> trLiftedTy env rhsTy <*> rest (BVar b : env)) <*> trRCo env co
+                R.Phantom -> failM ("phantom coercion let is not supported: " ++ pp b)
+        _ -> failM ("coercion let requires a coercion right-hand side: " ++ pp b)
 trNonRecLet env join fun@(Core.Lam token rhs) body rest
     | unitJoin join fun token rhs =
         if not (join `elemVarSet` exprFreeVars body)
@@ -14644,7 +14824,7 @@ importBindsForFamiliesNamed ::
     [Core.CoreBind] ->
     Either String CheckImportResult
 importBindsForFamiliesNamed mMod platform families ext binds = do
-    let (initial, groups) = prepareImport mMod (targetBounds platform) families ext binds
+    let (initial, groups) = prepareImport mMod (Just platform) (targetBounds platform) families ext binds
         M run = do
             bs <- go [] groups
             sig <- currentSig
@@ -14678,7 +14858,7 @@ importBindsForCheckNamed ::
     [Core.CoreBind] ->
     Either String CheckImportResult
 importBindsForCheckNamed mMod platform families ext binds = do
-    let (initial, groups) = prepareImport mMod (targetBounds platform) families ext binds
+    let (initial, groups) = prepareImport mMod (Just platform) (targetBounds platform) families ext binds
         M discover = collectForCheck [] [] groups
     fst <$> discover initial
 
@@ -14724,7 +14904,7 @@ importBindsForCheckWithEquations ::
 importBindsForCheckWithEquations requested mMod platform families ext up binds
     | Set.null requested && null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
     | otherwise = do
-        let (initial0, groups) = prepareImport mMod (targetBounds platform) families ext binds
+        let (initial0, groups) = prepareImport mMod (Just platform) (targetBounds platform) families ext binds
             upSig = ueSig up
             upLen = length upSig
             upKeys = ueDeclKeys up
@@ -14916,7 +15096,7 @@ targetBounds platform =
 -- | Use the target ranges for raw Int# and Word# literals.
 importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
 importWithBounds bounds families ext binds = do
-    let (initial, groups) = prepareImport Nothing bounds families ext binds
+    let (initial, groups) = prepareImport Nothing Nothing bounds families ext binds
         M run = do
             bs <- go [] groups
             sig <- currentSig
@@ -14929,8 +15109,8 @@ importWithBounds bounds families ext binds = do
         (here ++) <$> go next rest
 
 -- | Split the source groups, order bindings before declarations that abstract them, and initialize declaration tables.
-prepareImport :: Maybe ModuleName -> LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
-prepareImport mMod bounds families ext binds =
+prepareImport :: Maybe ModuleName -> Maybe Platform -> LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
+prepareImport mMod mPlat bounds families ext binds =
     ( St
         modName
         Map.empty
@@ -14956,6 +15136,7 @@ prepareImport mMod bounds families ext binds =
         localDefs
         localSourceTcs
         []
+        mPlat
         bounds
         Set.empty
         pinned

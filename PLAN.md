@@ -2125,10 +2125,31 @@ Order:
       and strict retained records remain open (need GADT `ECaseR` in Slice 9d).
   - The type literals `Nat`, `Symbol` and `Char`, and the `typeNat`
     rules.
-  - `CoercionTy` (with `τ γ` of 9b), and `InstCo` with a non-reflexive
-    argument (with `γ@ω` of 9b).
-  - These built-in rules with non-reflexive arguments: the scoped
-    closure rules, `FromNaturalNum` and `BoxedPairReconstruction`.
+  - `CoercionTy` (with `τ γ` of 9b) and `InstCo` with a non-reflexive argument
+    (with `γ@ω` of 9b) (done, 2026-12-14):
+    * `trTy'` handles `R.AppTy f (R.CoercionTy co)` and `R.TyConApp` spines
+      containing nominal `R.CoercionTy` arguments via `TCApp`; `trCo` translates
+      nominal `R.AppCo` and `R.TyConAppCo` over `R.CoercionTy` via `CoCApp`, and
+      `trRCo` handles representational `R.AppCo` over `R.CoercionTy` via
+      `RCoSub (CoCApp ...)` on nominal/reflexive heads (failing closed on
+      non-nominal heads or inner coercions).
+    * `trCo` translates nominal `R.InstCo` (both arbitrary `CoInst` and
+      coercion-binder `CoCoInst`); `trRCo` (`trRInstCo`) translates
+      non-reflexive representational `R.InstCo` across homogeneous kinds
+      (`RCoTrans (RCoInst r s1) (RCoSub (CoInst (CoRefl rty) arg))`),
+      heterogeneous value kinds (`CoGRefl` + `RCoInstK`), and heterogeneous
+      higher kinds (`CoGReflFun` + `RCoInstArr`). Verified in `Raw11g`.
+  - Built-in rules with non-reflexive arguments (partial, 2026-12-14):
+    * Scoped closure rules (`ScopedSigmaClosure`, `ScopedLambdaClosure`,
+      `ScopedLambdaEta`, `ScopedCaseTree`), `ClassAppMethod`, `ClassAppSuper`,
+      and `FromNaturalNum` (`trBuiltinRuleCo`): validate the rule against
+      `builtInCoAxiomRules` (and `validFromNaturalNumStepWithPlatform` for
+      `FromNaturalNum`), translate and validate all nominal premise coercions,
+      prove the canonical reflexive step via `trReducingAxiom`, and compose the
+      validated endpoint coercions with `CoTrans`. Verified in `Raw11g`.
+    * `BoxedPairReconstruction` (for open pair variables) and `FromNaturalNum`
+      inputs containing type-level `Nat` literals remain open pending kernel
+      support.
   - Runtime `Type` pattern matching, and the closure tables.
   - A global `TermVarTy` (done, 2026-12-06). `trTy'` resolves bound top-level
     and `--dep` slots via `TVar`, and pinned or unbound global `Id`s via
@@ -2138,7 +2159,13 @@ Order:
     tracks `Core.Type` variable references (`exprTypeVarNames`). Verified at
     `-O0` and `-O2` (`DepGlobalTermVar`) and in `Raw11g`.
   - Data families (with 9c).
-  - Type lets and coercion lets.
+  - Type lets and coercion lets (done, 2026-12-14): `trNonRecLet` translates
+    non-recursive type lets via `ETApp (ETLam ModeP k body) t` (checking kind
+    equality and refusing `KUnboxed` or non-`Type` RHSs) and non-recursive
+    nominal and representational coercion lets via `ECoApp (ECoLam ...)` and
+    `ECoAppR (ECoLamR ...)` (checking role/endpoint agreement, non-escaping
+    result types, and refusing phantom, recursive, or forged dead coercion
+    lets). Verified in `Raw11g`.
   - Free type variables in types: diagnosed (2026-12-06) in the fresh 90-run
     census (309/309 skips carry `_i` uniques from `CoAxBranch` loading in
     `trFamilyRule`, where `DHCore.Dep.Family.Equation.patternArgs` numbers
