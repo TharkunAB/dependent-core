@@ -91,14 +91,32 @@ fieldStepUnique2 _ _ _ (FieldPastErased e _) (FieldHere _) = case e of {}
 fieldStepUnique2 _ _ _ (FieldPastLazy l _) (FieldPastPrim _) = case l of {}
 fieldStepUnique2 _ _ _ (FieldPastErased e _) (FieldPastPrim _) = case e of {}
 
--- | Left-to-right selection preserves determinism of the field reduction.
+{- | Left-to-right selection preserves determinism of the field reduction.
+Match FieldStep directly so the totality checker keeps the structural
+callback summary for the uniqueness argument.
+-}
 fieldStepUnique ::
     (forall l x r. red (lit l) x -> r) ->
     (forall x a b. red x a -> red x b -> a :~: b) ->
     FieldStep lit red ord xs ys ->
     FieldStep lit red ord xs zs ->
     ys :~: zs
-fieldStepUnique no = fieldStepUnique2 no no
+fieldStepUnique _ uniq (FieldHere s) (FieldHere t) = case uniq s t of Refl -> Refl
+fieldStepUnique no _ (FieldHere s) (FieldPastPrim _) = no s
+fieldStepUnique no _ (FieldPastPrim _) (FieldHere t) = no t
+fieldStepUnique no u (FieldPastPrim s) (FieldPastPrim t) = case fieldStepUnique no u s t of Refl -> Refl
+fieldStepUnique no u (FieldPastLazy _ s) (FieldPastLazy _ t) = case fieldStepUnique no u s t of Refl -> Refl
+fieldStepUnique no u (FieldPastErased _ s) (FieldPastErased _ t) = fieldStepUnique no u s t
+fieldStepUnique _ _ (FieldPastLazy l _) (FieldPastErased e _) = disjointFields e l
+fieldStepUnique _ _ (FieldPastErased e _) (FieldPastLazy l _) = disjointFields e l
+fieldStepUnique _ _ (FieldHere _) (FieldPastLazy l _) = case l of {}
+fieldStepUnique _ _ (FieldHere _) (FieldPastErased e _) = case e of {}
+fieldStepUnique _ _ (FieldPastPrim _) (FieldPastLazy l _) = case l of {}
+fieldStepUnique _ _ (FieldPastPrim _) (FieldPastErased e _) = case e of {}
+fieldStepUnique _ _ (FieldPastLazy l _) (FieldHere _) = case l of {}
+fieldStepUnique _ _ (FieldPastErased e _) (FieldHere _) = case e of {}
+fieldStepUnique _ _ (FieldPastLazy l _) (FieldPastPrim _) = case l of {}
+fieldStepUnique _ _ (FieldPastErased e _) (FieldPastPrim _) = case e of {}
 
 -- | The field either contains an observed literal or takes a step.
 type Observation :: forall a. (PrimLit -> a) -> (a -> a -> Type) -> a -> Type
