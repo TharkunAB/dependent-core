@@ -382,15 +382,17 @@ run_pool() {
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
   spawn_job run_check_module 32 "Data.Category.Dependent" 0 68 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 64 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
-    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso natIsoSym
-  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 39 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
-    leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidSndEval \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 67 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso natIsoSym
+  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 46 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
+    leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidFstOp setoidSndEval setoidSndOp \
     initialUnique terminalUnique productUnique pullbackPasting limitUnique
-  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
-  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 58 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
+  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 25 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
+    unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec
+  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 81 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
     '$fGenCatUnitUnitCat_$ccompSpec' '$ceqRefl' '$ceqSym' '$ceqTrans' bDecide boolDoubleNegElim boolExcludedMiddle \
-    exponentialUnique subobjectClassifierUnique toposPowerObj heytingMeetDistributesOverJoin
+    exponentialUnique subobjectClassifierUnique toposPowerObj heytingMeetDistributesOverJoin \
+    propTrueOp1 propTrueOp2 propTrueOp withPropTrue
   spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
   # GHC gives the PosSet equality method a NatSet name with a generated suffix.
   # Check the raw row log for this method after a compiler update.

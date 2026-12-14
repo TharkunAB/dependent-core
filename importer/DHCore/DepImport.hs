@@ -38,7 +38,7 @@ import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWith
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Check qualified as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
+import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import DHCore.Dep.Indexed qualified as I
@@ -105,7 +105,7 @@ import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCo.Subst qualified as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
-import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
+import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
@@ -8333,10 +8333,14 @@ trFamilyRule tc declSlots slotKs mask branch = do
         resolveParamPat PMultMany = pure PMultMany
         resolveParamPat (PFam f ps) = PFam f <$> mapM resolveParamPat ps
         resolveParamPat (PPromoted d j ts fs) = PPromoted d j <$> mapM resolveParamPat ts <*> mapM resolveParamPat fs
+        resolveGadtSlot (GSlotEx tag pat) = GSlotEx tag <$> resolvePat pat
+        resolveGadtSlot (GSlotEq ep) = GSlotEq <$> resolveParamPat ep
+        resolveGadtSlot (GSlotField pat) = GSlotField <$> resolvePat pat
         resolvePat Capture = pure Capture
         resolvePat (Repeat idx) = Repeat <$> resolveParam idx
         resolvePat (Constructor d ps) = Constructor d <$> mapM resolvePat ps
         resolvePat (Promoted d j rawParams ps) = Promoted d j <$> mapM resolveParamPat rawParams <*> mapM resolvePat ps
+        resolvePat (PromotedGadt d j rawParams ss) = PromotedGadt d j <$> mapM resolveParamPat rawParams <*> mapM resolveGadtSlot ss
     resolvedPats <- mapM resolvePat rawPats
     let allPats = replicate p Capture ++ resolvedPats
     rhs <-
@@ -8363,17 +8367,32 @@ trFamilyRule tc declSlots slotKs mask branch = do
         Just (tc, args) -> case isPromotedDataCon_maybe tc of
             Just dc -> do
                 let owner = dataConTyCon dc
+                    userVars = dataConUserTyVars dc
+                    (_, existentials, _, theta, fields, _) = dataConFullSig dc
+                    nMa = promotedDataConMatchabilityArity dc
+                    allBinders = [v | Bndr v _ <- tyConBinders tc]
+                    (maBinders, binders) = splitAt nMa allBinders
                 supportedAlgTyCon owner
                 stripped <-
                     maybe
                         (failM ("unsupported promoted constructor matchability in a family pattern: " ++ pp t))
                         pure
                         (stripPromotedDataConMatchabilityArgs dc args)
+                let vanillaOk =
+                        isVanillaDataCon dc
+                            && not (retainedTele dc)
+                            && length stripped == length (tyConTyVars owner) + length (dataConOrigArgTys dc)
+                    gadtOk =
+                        null theta
+                            && not (retainedTele dc)
+                            && all isTyVar existentials
+                            && length maBinders == nMa
+                            && all ((`eqType` matchabilityTy) . tyVarKind) maBinders
+                            && take (length userVars) binders == userVars
+                            && length binders == length userVars + length fields
+                            && length stripped == length binders
                 unless
-                    ( isVanillaDataCon dc
-                        && not (retainedTele dc)
-                        && length stripped == length (tyConTyVars owner) + length (dataConOrigArgTys dc)
-                    )
+                    (vanillaOk || gadtOk)
                     (failM ("unsupported promoted constructor in a family pattern: " ++ pp t))
                 mapM_ checkPromotedPattern stripped
             Nothing -> mapM_ checkPromotedPattern args
@@ -8386,11 +8405,38 @@ trFamilyRule tc declSlots slotKs mask branch = do
         rawParams <- mapM (paramPatOf free) ts
         (subPats, seen') <- patternListOf free seen fields
         pure (Promoted d j rawParams subPats, seen')
+    patternOf free seen (TTm (ECon d j ts ord xs kos es)) = do
+        rawParams <- mapM (paramPatOf free) ts
+        (slotPats, seen') <- gadtSlotPatsOf free seen ord xs kos es
+        pure (PromotedGadt d j rawParams slotPats, seen')
     patternOf free seen t = case tConSpine t of
         IsConSpine d ts -> do
             (subPats, seen') <- patternListOf free seen ts
             pure (Constructor d subPats, seen')
         _ -> failM "family pattern requires a generative type constructor or a variable"
+    gadtSlotPatsOf _ seen [] [] [] [] = pure ([], seen)
+    gadtSlotPatsOf free seen (TagTy : ord) (x : xs) kos es = do
+        (p', seen1) <- patternOf free seen x
+        (rest, seen2) <- gadtSlotPatsOf free seen1 ord xs kos es
+        pure (GSlotEx ExTagTy p' : rest, seen2)
+    gadtSlotPatsOf free seen (TagTyK : ord) (x : xs) kos es = do
+        (p', seen1) <- patternOf free seen x
+        (rest, seen2) <- gadtSlotPatsOf free seen1 ord xs kos es
+        pure (GSlotEx ExTagTyK p' : rest, seen2)
+    gadtSlotPatsOf free seen (TagTyArr : ord) (x : xs) kos es = do
+        (p', seen1) <- patternOf free seen x
+        (rest, seen2) <- gadtSlotPatsOf free seen1 ord xs kos es
+        pure (GSlotEx ExTagTyArr p' : rest, seen2)
+    gadtSlotPatsOf free seen (TagCo : ord) xs (RANom (CoRefl t) : kos) es = do
+        ep <- paramPatOf free t
+        (rest, seen1) <- gadtSlotPatsOf free seen ord xs kos es
+        pure (GSlotEq ep : rest, seen1)
+    gadtSlotPatsOf free seen (TagTm : ord) xs kos (e : es) = do
+        (p', seen1) <- patternOf free seen (reflect e)
+        (rest, seen2) <- gadtSlotPatsOf free seen1 ord xs kos es
+        pure (GSlotField p' : rest, seen2)
+    gadtSlotPatsOf _ _ _ _ _ _ =
+        failM "unsupported promoted GADT constructor slot in a family pattern"
     patternListOf free seen0 = go [] seen0
       where
         go acc seen [] = pure (reverse acc, seen)
@@ -11233,14 +11279,29 @@ simplifyCallback e = e
 -- | Instantiate argument domains in one pass so dependent calls keep their expected types.
 applyCoreArgs :: [Bnd] -> R.Type -> Expr -> [Core.CoreExpr] -> M Expr
 applyCoreArgs env funTy acc args = do
-    -- GHC can remove a reflexive cast before it exposes the next domain.
-    -- Start from the original telescope if a later domain uses its evidence.
+    -- GHC can remove a reflexive cast before it exposes the next domain, or
+    -- cancel opposite casts when instantiating a casted forall or pi result.
+    let castBridge = hasCastTy funTy || any isCastTypeArg args
     original <-
-        if any isEvidence args && hasEvidenceBinder args funTy
+        if (any isEvidence args && hasEvidenceBinder args funTy) || castBridge
             then either (const Nothing) Just <$> tryM (trTy env funTy)
             else pure Nothing
-    go original acc (zip args (applyTypeToArgHoles TySubst.emptySubst funTy args))
+    (resExpr, finalDomain) <- go original acc (zip args (applyTypeToArgHoles TySubst.emptySubst funTy args))
+    if castBridge
+        then case finalDomain of
+            Just gotTy -> do
+                mExp <- tryM (trTy env (applyTypeToArgs funTy args))
+                pure $ case mExp of
+                    Right expTy
+                        | gotTy /= expTy
+                        , Just br <- bridgeCastTy gotTy expTy ->
+                            ECast resExpr br
+                    _ -> resExpr
+            Nothing -> pure resExpr
+        else pure resExpr
   where
+    isCastTypeArg (Core.Type t) = hasCastTy t
+    isCastTypeArg _ = False
     isEvidence Core.Coercion{} = True
     isEvidence _ = False
     hasEvidenceBinder [] _ = False
@@ -11250,7 +11311,7 @@ applyCoreArgs env funTy acc args = do
         R.DepFunTy _ _ body -> hasEvidenceBinder rest body
         R.DepDictTy _ body -> hasEvidenceBinder rest body
         _ -> False
-    go _ f [] = pure f
+    go domain f [] = pure (f, domain)
     go domain f (arg@(source, _) : rest) = do
         plain <- apply f arg
         (applied, result) <- case (domain, plain, source) of
