@@ -51,7 +51,7 @@ module DHCoreHost.OHS (
     inspectOhsBytes,
 ) where
 
-import Control.Monad (foldM, replicateM, unless)
+import Control.Monad (foldM, replicateM, unless, when)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
@@ -78,7 +78,12 @@ import DHCore.Dep.Syntax (
     Ty (..),
  )
 import DHCoreHost.FamilyRegistry qualified as R
-import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Header (
+    defaultHeaderPrimitives,
+    registeredResult,
+    resultTypeHeads,
+    validateRegisteredRegistry,
+ )
 import DHCoreHost.Traverse (
     CollectIntSet (..),
     declRefs,
@@ -108,6 +113,7 @@ import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Set qualified as Set
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (castPtr)
 import GHC.Fingerprint (Fingerprint (..), fingerprintData)
@@ -201,9 +207,10 @@ Version history:
   ('MkIdxFamilyDecl') whose equations produce a value-kinded term index,
   adds parameter capture variable indices to 'FPromoted', and adds
   'NCoAppE' for non-reflexive term-application congruence ('CoAppE').
-- v21: adds 'FRepeat' to 'FFamilyPat' for repeated pattern variables and
-  replaces variable-only indices in 'FPromoted' with binder-free 'FParamPat'
-  parameter patterns.
+- v21: adds 'FRepeat' to 'FFamilyPat' for repeated pattern variables, replaces
+  variable-only indices in 'FPromoted' with binder-free 'FParamPat' parameter
+  patterns, and extends 'R.Registry' to @Constraint@-returning and index-valued
+  registered neutral families with portable cast and coercion row capture.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -2492,47 +2499,93 @@ computeDeclAbiHashes entries = do
             Map.empty
             indexed
     checkDeclHeadConflicts entries
+    let regExactMap =
+            Map.fromList
+                [ (R.NameKey R.TypeName u m occ, i)
+                | (i, e) <- indexed
+                , DKRegisteredFamily u m occ <- [declEntryKey e]
+                ]
+        regModOccSet =
+            Set.fromList
+                [ (m, occ)
+                | (_, e) <- indexed
+                , DKRegisteredFamily _ m occ <- [declEntryKey e]
+                ]
+        unspecMap =
+            Map.fromList
+                [ ((m, occ), i)
+                | (i, e) <- indexed
+                , DKTyCon m occ mask <- [declEntryKey e]
+                , all isNothing mask
+                ]
+        resolveRegResultHead key = case Map.lookup key regExactMap of
+            Just j -> Right j
+            Nothing -> case key of
+                R.NameKey R.TypeName _ m occ
+                    | Set.member (m, occ) regModOccSet ->
+                        Left ("registered family unit mismatch for result head " ++ show key)
+                    | Just j <- Map.lookup (m, occ) unspecMap -> Right j
+                    | otherwise ->
+                        Left ("missing declaration for registered family result head " ++ show key)
+                _ -> Left ("non-type head in registered family result: " ++ show key)
     -- Check that all declaration references stay within [0 .. n - 1] and registered entries are valid.
-    mapM_
-        ( \(i, e) -> case e of
-            DeclImport{} -> Right ()
-            DeclDef DKRegisteredFamily{} _ _ ->
-                Left ("DeclDef must not use DKRegisteredFamily at index " ++ show i)
-            DeclDef _ (MkFamilyDecl _ RegisteredNeutral{} _) _ ->
-                Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
-            DeclDef _ (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) _ ->
-                Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
-            DeclDef k d _ ->
-                let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= n]
-                 in unless (null bad) $
-                        Left ("declaration " ++ show k ++ " (index " ++ show i ++ ") references out-of-bounds declaration(s): " ++ show bad)
-            DeclRegistered dk reg _ -> do
-                validateRegisteredDeclKey dk reg
-                _ <- validateRegisteredRegistry defaultHeaderPrimitives reg
-                Right ()
-        )
-        indexed
-    let regHash dk reg = fingerprintPut (putWord8 0x06 >> put dk >> put reg)
-        initHashes =
-            IntMap.fromList $
-                [(i, h) | (i, DeclImport _ h) <- indexed]
-                    ++ [(i, regHash dk reg) | (i, DeclRegistered dk reg _) <- indexed]
-        defIdxs = [i | (i, DeclDef{}) <- indexed]
-        defSet = IntSet.fromList defIdxs
+    regDepMap <-
+        foldM
+            ( \acc (i, e) -> case e of
+                DeclImport{} -> Right acc
+                DeclDef DKRegisteredFamily{} _ _ ->
+                    Left ("DeclDef must not use DKRegisteredFamily at index " ++ show i)
+                DeclDef _ (MkFamilyDecl _ RegisteredNeutral{} _) _ ->
+                    Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
+                DeclDef _ (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) _ ->
+                    Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
+                DeclDef k d _ ->
+                    let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= n]
+                     in if null bad
+                            then Right acc
+                            else Left ("declaration " ++ show k ++ " (index " ++ show i ++ ") references out-of-bounds declaration(s): " ++ show bad)
+                DeclRegistered dk reg _ -> do
+                    validateRegisteredDeclKey dk reg
+                    validated <- validateRegisteredRegistry defaultHeaderPrimitives reg
+                    depIdxs <- mapM resolveRegResultHead (resultTypeHeads (registeredResult validated))
+                    when (i `elem` depIdxs) $
+                        Left ("registered family " ++ show dk ++ " cannot reference itself in its result type")
+                    Right (IntMap.insert i (IntSet.fromList depIdxs) acc)
+            )
+            IntMap.empty
+            indexed
+    let initHashes = IntMap.fromList [(i, h) | (i, DeclImport _ h) <- indexed]
+        localIdxs = [i | (i, e) <- indexed, case e of DeclImport{} -> False; _ -> True]
+        localSet = IntSet.fromList localIdxs
         sccNodes =
             [ ( i
               , i
               , case entryArr IntMap.! i of
-                    DeclDef _ d _ -> [r | r <- IntSet.toList (declRefs d), r `IntSet.member` defSet]
+                    DeclDef _ d _ -> [r | r <- IntSet.toList (declRefs d), r `IntSet.member` localSet]
+                    DeclRegistered{} -> [r | r <- IntSet.toList (regDepMap IntMap.! i), r `IntSet.member` localSet]
                     DeclImport{} -> []
-                    DeclRegistered{} -> []
               )
-            | i <- defIdxs
+            | i <- localIdxs
             ]
         sccs = stronglyConnComp sccNodes
-    foldM (hashScc entryArr keyArr) initHashes sccs
+    foldM (hashScc entryArr keyArr regDepMap) initHashes sccs
   where
-    hashScc entryArr keyArr hashes scc = do
+    hashScc entryArr keyArr regDepMap hashes (AcyclicSCC i)
+        | DeclRegistered dk reg _ <- entryArr IntMap.! i = do
+            let depSorted = sortOn (keyArr IntMap.!) (IntSet.toList (regDepMap IntMap.! i))
+            extDeps <-
+                mapM
+                    ( \j -> case IntMap.lookup j hashes of
+                        Just h -> Right (keyArr IntMap.! j, h)
+                        Nothing -> Left ("computeDeclAbiHashes: missing dependency hash for decl index " ++ show j)
+                    )
+                    depSorted
+            let h =
+                    if null extDeps
+                        then fingerprintPut (putWord8 0x06 >> put dk >> put reg)
+                        else fingerprintPut (putWord8 0x07 >> put dk >> put reg >> put extDeps)
+            Right (IntMap.insert i h hashes)
+    hashScc entryArr keyArr _ hashes scc = do
         let rawMembers = case scc of
                 AcyclicSCC i -> [i]
                 CyclicSCC is -> is
@@ -2561,7 +2614,7 @@ computeDeclAbiHashes entries = do
                 ( \i -> case entryArr IntMap.! i of
                     DeclDef dk d _ -> (,) dk <$> remapDecl canonMap d
                     DeclImport dk _ -> Left ("computeDeclAbiHashes: unexpected import in SCC: " ++ show dk)
-                    DeclRegistered dk _ _ -> Left ("computeDeclAbiHashes: unexpected registered family in SCC: " ++ show dk)
+                    DeclRegistered dk _ _ -> Left ("computeDeclAbiHashes: cyclic dependency through registered family " ++ show dk)
                 )
                 members
         let (fMembers, internSt) =

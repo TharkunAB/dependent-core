@@ -5,18 +5,23 @@
 module DHCoreHost.FamilyRegistry.Link (
     RegistryClaim (..),
     linkRegisteredRegistry,
+    linkRegisteredRegistryWith,
     linkRegisteredDeclaration,
 ) where
 
 import Control.Monad (unless)
 import DHCore.Dep.Family.Pattern (FamilyMode (RegisteredNeutral))
 import DHCore.Dep.Family.RegistryToken (linkRegistryToken)
-import DHCore.Dep.Sig (Decl (MkFamilyDecl))
+import DHCore.Dep.Sig (Decl (MkFamilyDecl, MkIdxFamilyDecl))
 import qualified DHCoreHost.FamilyRegistry as R
 import DHCoreHost.FamilyRegistry.Header (
     HeaderPrimitives,
+    RegisteredResult (..),
+    ResolvedHead,
+    lowerResultType,
     readRegisteredRegistry,
     registeredParameters,
+    registeredResult,
     registeredToken,
     validateRegisteredRegistry,
  )
@@ -43,7 +48,21 @@ linkRegisteredRegistry ::
     R.Registry ->
     R.Registry ->
     Either String Decl
-linkRegisteredRegistry primitives reference supplied = do
+linkRegisteredRegistry primitives =
+    linkRegisteredRegistryWith
+        primitives
+        (\key -> Left ("unresolved head in registered family result: " ++ show key))
+
+{- | Authenticate a decoded portable registry and resolve any external type
+heads inside an index-valued result type using the supplied resolver.
+-}
+linkRegisteredRegistryWith ::
+    HeaderPrimitives ->
+    (R.NameKey -> Either String ResolvedHead) ->
+    R.Registry ->
+    R.Registry ->
+    Either String Decl
+linkRegisteredRegistryWith primitives resolveHead reference supplied = do
     expected <- validateRegisteredRegistry primitives reference
     candidate <- validateRegisteredRegistry primitives supplied
     unless (supplied == reference) (Left "canonical registry mismatch")
@@ -53,8 +72,12 @@ linkRegisteredRegistry primitives reference supplied = do
     let params = registeredParameters candidate
     unless (all (IntSet.null . kindRefs) params) (Left "registered neutral header must not reference signature declarations")
     case linkRegistryToken expectedToken suppliedToken of
-        Just token -> pure (MkFamilyDecl params (RegisteredNeutral token) [])
         Nothing -> Left "registered token mismatch"
+        Just token -> case registeredResult candidate of
+            RegLiftedResult -> pure (MkFamilyDecl params (RegisteredNeutral token) [])
+            RegIdxResult resR -> do
+                resTy <- lowerResultType primitives resolveHead resR
+                pure (MkIdxFamilyDecl params resTy (RegisteredNeutral token) [])
 
 {- | Check a serialized registry claim against independent source and slot references.
 The compact token has meaning only after matching the complete source
@@ -81,5 +104,13 @@ linkRegisteredDeclaration primitives reference actualSlots claim = do
     (suppliedNames, suppliedToken) <- registeredToken supplied
     unless (suppliedNames == expectedNames) (Left "registered name table mismatch")
     case linkRegistryToken expectedToken suppliedToken of
-        Just token -> pure (MkFamilyDecl (registeredParameters supplied) (RegisteredNeutral token) [])
         Nothing -> Left "registered token mismatch"
+        Just token -> case registeredResult supplied of
+            RegLiftedResult -> pure (MkFamilyDecl (registeredParameters supplied) (RegisteredNeutral token) [])
+            RegIdxResult resR -> do
+                resTy <-
+                    lowerResultType
+                        primitives
+                        (\key -> Left ("unresolved head in registered family result: " ++ show key))
+                        resR
+                pure (MkIdxFamilyDecl (registeredParameters supplied) resTy (RegisteredNeutral token) [])

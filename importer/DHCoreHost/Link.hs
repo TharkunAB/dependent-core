@@ -81,7 +81,7 @@ module DHCoreHost.Link (
 
 import Control.Monad (foldM, unless, when)
 import DHCore.Dep.Prim.IntAdd (IntWidth)
-import DHCore.Dep.Sig (Decl, Sig)
+import DHCore.Dep.Sig (Decl (MkFamilyDecl, MkIdxFamilyDecl), Sig)
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
     CheckedEnv,
@@ -91,8 +91,8 @@ import DHCoreHost.CheckedEnv (
     setCheckedEnvEval,
  )
 import qualified DHCoreHost.FamilyRegistry as R
-import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, validateRegisteredRegistry)
-import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Header (ResolvedHead (..), defaultHeaderPrimitives, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistryWith)
 import DHCoreHost.OHS (
     DeclKey (..),
     GlobalKey,
@@ -424,6 +424,45 @@ resolveDecls refs st m = do
         )
         indexed
     -- 2b. Authenticate every DeclRegistered against external canonical references and check head uniqueness.
+    let declResolvedHead i MkFamilyDecl{} = ResolvedFamily (toNat i)
+        declResolvedHead i MkIdxFamilyDecl{} = ResolvedFamily (toNat i)
+        declResolvedHead i _ = ResolvedTyCon (toNat i)
+        regExactHeads =
+            Map.fromList
+                [ (R.NameKey R.TypeName u headMod occ, ResolvedFamily (toNat i))
+                | (i, e) <- indexed
+                , DKRegisteredFamily u headMod occ <- [declEntryKey e]
+                ]
+        regModOccs =
+            Set.fromList
+                [ (headMod, occ)
+                | (_, e) <- indexed
+                , DKRegisteredFamily _ headMod occ <- [declEntryKey e]
+                ]
+        unspecHeads =
+            Map.fromList
+                [ ((headMod, occ), resolved)
+                | (i, e) <- indexed
+                , Just (headMod, occ, resolved) <-
+                    [ case e of
+                        DeclDef (DKTyCon hm occ mask) d _
+                            | all isNothing mask -> Just (hm, occ, declResolvedHead i d)
+                        DeclImport (DKTyCon hm occ mask) _
+                            | all isNothing mask ->
+                                Just (hm, occ, declResolvedHead i (lsDecls st IntMap.! (impMap IntMap.! i)))
+                        _ -> Nothing
+                    ]
+                ]
+        resolveLocalHead key = case Map.lookup key regExactHeads of
+            Just r -> Right r
+            Nothing -> case key of
+                R.NameKey R.TypeName _ headMod occ
+                    | Set.member (headMod, occ) regModOccs ->
+                        Left ("registered family unit mismatch for result head " ++ show key)
+                    | Just r <- Map.lookup (headMod, occ) unspecHeads -> Right r
+                    | otherwise ->
+                        Left ("missing declaration for registered family result head " ++ show key)
+                _ -> Left ("non-type head in registered family result: " ++ show key)
     authDecls <-
         foldM
             ( \acc (i, e) -> case e of
@@ -495,7 +534,7 @@ resolveDecls refs st m = do
                                     ++ modName
                                     ++ ")"
                                 )
-                    linkedDecl <- linkRegisteredRegistry defaultHeaderPrimitives ref reg
+                    linkedDecl <- linkRegisteredRegistryWith defaultHeaderPrimitives resolveLocalHead ref reg
                     Right (IntMap.insert i linkedDecl acc)
             )
             IntMap.empty

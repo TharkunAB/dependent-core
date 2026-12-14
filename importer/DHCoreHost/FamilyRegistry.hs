@@ -1,13 +1,18 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Portable syntax and exact reference checks for a cast-free open family.
+-- | Portable syntax and exact reference checks for an open family.
 module DHCoreHost.FamilyRegistry (
     NameKey (..),
     Namespace (..),
     Role (..),
     Quantifier (..),
     Arrow (..),
+    TermHead (..),
+    CoSelector (..),
+    CoSide (..),
+    CoAxiomRef (..),
+    RegistryCo (..),
     RegistryType (..),
     Capture (..),
     Row (..),
@@ -67,6 +72,64 @@ data Arrow
 
 instance Data.Binary.Binary Arrow
 
+-- | A function head in a retained term-application index or coercion.
+data TermHead
+    = TermLocal !Int
+    | TermGlobal !NameKey
+    deriving (Eq, Ord, Read, Show, Generic)
+
+instance Data.Binary.Binary TermHead
+
+-- | A portable coercion selector mirroring GHC's @CoSel@.
+data CoSelector
+    = SelectTyCon !Int !Role
+    | SelectFunMatch
+    | SelectFunMult
+    | SelectFunArg
+    | SelectFunRes
+    | SelectForAllMatch
+    | SelectForAllKind
+    deriving (Eq, Ord, Read, Show, Generic)
+
+instance Data.Binary.Binary CoSelector
+
+-- | Direction of a left or right application coercion projection.
+data CoSide = SideLeft | SideRight
+    deriving (Eq, Ord, Read, Show, Generic)
+
+instance Data.Binary.Binary CoSide
+
+-- | A resolved axiom reference inside a portable coercion.
+data CoAxiomRef
+    = AxiomUnbranched !NameKey
+    | AxiomBranched !NameKey !Int
+    deriving (Eq, Ord, Read, Show, Generic)
+
+instance Data.Binary.Binary CoAxiomRef
+
+-- | A portable coercion captured verbatim inside a registry row.
+data RegistryCo
+    = CoRefl !RegistryType
+    | CoGRefl !Role !RegistryType !(Maybe RegistryCo)
+    | CoTyConApp !Role !NameKey ![RegistryCo]
+    | CoApp !RegistryCo !RegistryCo
+    | CoFun !Role !Arrow !Arrow !RegistryCo !RegistryCo !RegistryCo !RegistryCo
+    | CoForAll !Quantifier !Quantifier !RegistryType !RegistryCo !(Maybe RegistryCo) !RegistryCo
+    | CoDepFun !Quantifier !Quantifier !RegistryType !(Maybe RegistryCo) !RegistryCo
+    | CoAxiom !CoAxiomRef ![RegistryCo]
+    | CoSym !RegistryCo
+    | CoTrans !RegistryCo !RegistryCo
+    | CoSel !CoSelector !RegistryCo
+    | CoLR !CoSide !RegistryCo
+    | CoInst !RegistryCo !RegistryCo
+    | CoKind !RegistryCo
+    | CoSub !RegistryCo
+    | CoVar !Int
+    | CoTermApp !TermHead !RegistryCo
+    deriving (Eq, Ord, Read, Show, Generic)
+
+instance Data.Binary.Binary RegistryCo
+
 -- | A registry operand or kind, with de Bruijn binding positions.
 data RegistryType
     = Bound !Int
@@ -76,6 +139,12 @@ data RegistryType
     | Fun !Arrow !RegistryType !RegistryType !RegistryType !RegistryType
     | Lifted
     | Constraint
+    | Cast !RegistryType !RegistryCo
+    | CoercionArg !RegistryCo
+    | TermVar !Int
+    | TermApp !TermHead !RegistryType
+    | DepFun !Quantifier !RegistryType !RegistryType
+    | Exists !Bool !RegistryType !RegistryType
     deriving (Eq, Ord, Read, Show, Generic)
 
 instance Data.Binary.Binary RegistryType
@@ -127,7 +196,7 @@ validateRegistry :: Registry -> Either String ()
 validateRegistry registry = do
     checkName (registryName registry)
     checkType 0 (registryKind registry)
-    unless (headIsType (registryName registry) && endsInLifted arity (registryKind registry)) (Left "family header mismatch")
+    unless (headIsType (registryName registry) && validHeaderResult arity (registryKind registry)) (Left "family header mismatch")
     unless (length rows == Set.size (Set.fromList [key | Row key _ _ _ <- rows])) (Left "duplicate row axiom")
     mapM_ checkRow rows
   where
@@ -138,11 +207,21 @@ validateRegistry registry = do
         unless (length lhs == arity) (Left "row arity mismatch")
         checkTelescope [k | Capture _ k <- captures]
         mapM_ (checkType (length captures)) (rhs : lhs)
-    endsInLifted 0 kind = kind == Lifted
-    endsInLifted n (Forall _ _ _ rest) = endsInLifted (n - 1) rest
-    endsInLifted n (Fun _ _ _ _ rest) = endsInLifted (n - 1) rest
-    endsInLifted _ _ = False
+    validHeaderResult 0 Lifted = True
+    validHeaderResult 0 Constraint = True
+    validHeaderResult 0 kind = isIndexResult kind
+    validHeaderResult n (Forall _ _ _ rest) | n > 0 = validHeaderResult (n - 1) rest
+    validHeaderResult n (Fun _ _ _ _ rest) | n > 0 = validHeaderResult (n - 1) rest
+    validHeaderResult _ _ = False
     headIsType (NameKey namespace _ _ _) = namespace == TypeName
+
+-- | Return true when an arity-zero result syntax describes a value index kind.
+isIndexResult :: RegistryType -> Bool
+isIndexResult (Bound _) = True
+isIndexResult (App fun arg) = isIndexResult fun && isIndexResult arg
+isIndexResult (Head (NameKey TypeName _ _ _) args) = all isIndexResult args
+isIndexResult (Fun _ _ _ dom res) = isIndexResult dom && isIndexResult res
+isIndexResult _ = False
 
 -- | Check a lexical application against the validated header.
 validateApplication :: Registry -> NeutralApplication -> Either String ()
@@ -153,7 +232,12 @@ validateApplication registry app = do
     checkType depth (Bound (applicationClassifier app))
     mapM_ (checkType depth) (applicationResultKind app : applicationOperands app)
     unless (length (applicationOperands app) + 1 == length (registryRoles registry)) (Left "application arity mismatch")
-    unless (applicationResultKind app == Lifted) (Left "application result mismatch")
+    unless
+        ( applicationResultKind app == Lifted
+            || applicationResultKind app == Constraint
+            || isIndexResult (applicationResultKind app)
+        )
+        (Left "application result mismatch")
 
 -- | Parse a portable registry and compare every row with the trusted reference.
 readRegistry :: Registry -> String -> Either String Registry
@@ -188,6 +272,57 @@ checkType depth ty = case ty of
         mapM_ (checkType depth) [matchability, multiplicity, domain, result]
     Lifted -> pure ()
     Constraint -> pure ()
+    Cast body co -> checkType depth body >> checkCo depth co
+    CoercionArg co -> checkCo depth co
+    TermVar i -> unless (i >= 0 && i < depth) (Left "out-of-scope term variable")
+    TermApp headRef arg -> checkTermHead depth headRef >> checkType depth arg
+    DepFun _ dom res -> checkType depth dom >> checkType (depth + 1) res
+    Exists _ kind body -> checkType depth kind >> checkType (depth + 1) body
+
+-- | Check all bindings and names in a portable coercion at the given lexical depth.
+checkCo :: Int -> RegistryCo -> Either String ()
+checkCo depth co = case co of
+    CoRefl ty -> checkType depth ty
+    CoGRefl _ ty mCo -> checkType depth ty >> mapM_ (checkCo depth) mCo
+    CoTyConApp _ key args -> checkName key >> mapM_ (checkCo depth) args
+    CoApp f x -> checkCo depth f >> checkCo depth x
+    CoFun _ _ _ ma mult arg res -> mapM_ (checkCo depth) [ma, mult, arg, res]
+    CoForAll _ _ kind ma mKindCo body -> do
+        checkType depth kind
+        checkCo depth ma
+        mapM_ (checkCo depth) mKindCo
+        checkCo (depth + 1) body
+    CoDepFun _ _ domTy mDomCo body -> do
+        checkType depth domTy
+        mapM_ (checkCo depth) mDomCo
+        checkCo (depth + 1) body
+    CoAxiom ax args -> checkAxiomRef ax >> mapM_ (checkCo depth) args
+    CoSym inner -> checkCo depth inner
+    CoTrans l r -> checkCo depth l >> checkCo depth r
+    CoSel sel inner -> checkCoSelector sel >> checkCo depth inner
+    CoLR _ inner -> checkCo depth inner
+    CoInst inner arg -> checkCo depth inner >> checkCo depth arg
+    CoKind inner -> checkCo depth inner
+    CoSub inner -> checkCo depth inner
+    CoVar i -> unless (i >= 0 && i < depth) (Left "out-of-scope coercion variable")
+    CoTermApp headRef arg -> checkTermHead depth headRef >> checkCo depth arg
+
+-- | Check a local or global term-application head at the given lexical depth.
+checkTermHead :: Int -> TermHead -> Either String ()
+checkTermHead depth (TermLocal i) = unless (i >= 0 && i < depth) (Left "out-of-scope term head variable")
+checkTermHead _ (TermGlobal key) = checkName key
+
+-- | Check an axiom reference inside a portable coercion.
+checkAxiomRef :: CoAxiomRef -> Either String ()
+checkAxiomRef (AxiomUnbranched key) = checkName key
+checkAxiomRef (AxiomBranched key idx) = do
+    checkName key
+    unless (idx >= 0) (Left "negative coercion axiom branch index")
+
+-- | Check a coercion selector index.
+checkCoSelector :: CoSelector -> Either String ()
+checkCoSelector (SelectTyCon idx _) = unless (idx >= 0) (Left "negative coercion selector index")
+checkCoSelector _ = pure ()
 
 -- | Reject an unresolved external name.
 checkName :: NameKey -> Either String ()

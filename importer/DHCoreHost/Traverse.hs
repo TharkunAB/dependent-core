@@ -559,14 +559,16 @@ remapDecl _ (MkFamilyDecl ks (RegisteredNeutral token) rules)
     | linkedParameters token /= ks =
         Left "RegisteredNeutral declaration header disagrees with its linked token"
     | otherwise = Right (MkFamilyDecl ks (RegisteredNeutral token) [])
-remapDecl _ (MkIdxFamilyDecl ks res (RegisteredNeutral token) rules)
-    | not (all (IntSet.null . kindRefs) ks && IntSet.null (tyRefs res)) =
-        Left "cannot remap RegisteredNeutral declaration with non-closed parameter kinds or result type"
+remapDecl dm (MkIdxFamilyDecl ks res (RegisteredNeutral token) rules)
+    | not (all (IntSet.null . kindRefs) ks) =
+        Left "cannot remap RegisteredNeutral declaration with non-closed parameter kinds"
     | not (null rules) =
         Left "cannot remap RegisteredNeutral declaration with executable rules"
     | linkedParameters token /= ks =
         Left "RegisteredNeutral declaration header disagrees with its linked token"
-    | otherwise = Right (MkIdxFamilyDecl ks res (RegisteredNeutral token) [])
+    | otherwise =
+        (\res' -> MkIdxFamilyDecl ks res' (RegisteredNeutral token) [])
+            <$> traverseDeclsTy (remapIdx dm) res
 remapDecl dm decl = traverseDeclsDecl (remapIdx dm) decl
 
 -- | Remap all declaration indices inside a kind.

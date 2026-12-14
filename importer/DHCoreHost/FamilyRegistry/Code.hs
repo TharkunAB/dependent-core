@@ -51,6 +51,60 @@ encodeType ty = case ty of
     R.Fun flag matchability multiplicity domain result -> Number 4 : encodeArrow flag : concatMap encodeType [matchability, multiplicity, domain, result]
     R.Lifted -> [Number 5]
     R.Constraint -> [Number 6]
+    R.Cast body co -> Number 7 : encodeType body ++ encodeCo co
+    R.CoercionArg co -> Number 8 : encodeCo co
+    R.TermVar i -> [Number 9, Number i]
+    R.TermApp headRef arg -> Number 10 : encodeTermHead headRef ++ encodeType arg
+    R.DepFun quant dom res -> Number 11 : encodeQuantifier quant : encodeType dom ++ encodeType res
+    R.Exists isExplicit kind body -> Number 12 : Number (if isExplicit then 1 else 0) : encodeType kind ++ encodeType body
+
+encodeTermHead :: R.TermHead -> [Field]
+encodeTermHead (R.TermLocal i) = [Number 0, Number i]
+encodeTermHead (R.TermGlobal key) = [Number 1, Key key]
+
+encodeCo :: R.RegistryCo -> [Field]
+encodeCo co = case co of
+    R.CoRefl ty -> Number 0 : encodeType ty
+    R.CoGRefl role ty mCo -> Number 1 : encodeRole role : encodeType ty ++ encodeMaybeCo mCo
+    R.CoTyConApp role key args -> Number 2 : encodeRole role : Key key : vector encodeCo args
+    R.CoApp f x -> Number 3 : encodeCo f ++ encodeCo x
+    R.CoFun role afl afr ma mult arg res ->
+        Number 4 : encodeRole role : encodeArrow afl : encodeArrow afr : concatMap encodeCo [ma, mult, arg, res]
+    R.CoForAll visL visR kind ma mKindCo body ->
+        Number 5 : encodeQuantifier visL : encodeQuantifier visR : encodeType kind ++ encodeCo ma ++ encodeMaybeCo mKindCo ++ encodeCo body
+    R.CoDepFun visL visR domTy mDomCo body ->
+        Number 6 : encodeQuantifier visL : encodeQuantifier visR : encodeType domTy ++ encodeMaybeCo mDomCo ++ encodeCo body
+    R.CoAxiom ax args -> Number 7 : encodeAxiomRef ax ++ vector encodeCo args
+    R.CoSym inner -> Number 8 : encodeCo inner
+    R.CoTrans l r -> Number 9 : encodeCo l ++ encodeCo r
+    R.CoSel sel inner -> Number 10 : encodeCoSelector sel ++ encodeCo inner
+    R.CoLR side inner -> Number 11 : encodeCoSide side : encodeCo inner
+    R.CoInst inner arg -> Number 12 : encodeCo inner ++ encodeCo arg
+    R.CoKind inner -> Number 13 : encodeCo inner
+    R.CoSub inner -> Number 14 : encodeCo inner
+    R.CoVar i -> [Number 15, Number i]
+    R.CoTermApp headRef arg -> Number 16 : encodeTermHead headRef ++ encodeCo arg
+
+encodeMaybeCo :: Maybe R.RegistryCo -> [Field]
+encodeMaybeCo Nothing = [Number 0]
+encodeMaybeCo (Just co) = Number 1 : encodeCo co
+
+encodeAxiomRef :: R.CoAxiomRef -> [Field]
+encodeAxiomRef (R.AxiomUnbranched key) = [Number 0, Key key]
+encodeAxiomRef (R.AxiomBranched key idx) = [Number 1, Key key, Number idx]
+
+encodeCoSelector :: R.CoSelector -> [Field]
+encodeCoSelector (R.SelectTyCon idx role) = [Number 0, Number idx, encodeRole role]
+encodeCoSelector R.SelectFunMatch = [Number 1]
+encodeCoSelector R.SelectFunMult = [Number 2]
+encodeCoSelector R.SelectFunArg = [Number 3]
+encodeCoSelector R.SelectFunRes = [Number 4]
+encodeCoSelector R.SelectForAllMatch = [Number 5]
+encodeCoSelector R.SelectForAllKind = [Number 6]
+
+encodeCoSide :: R.CoSide -> Field
+encodeCoSide R.SideLeft = Number 0
+encodeCoSide R.SideRight = Number 1
 
 encodeQuantifier :: R.Quantifier -> Field
 encodeQuantifier R.RequiredProgrammatic = Number 0
