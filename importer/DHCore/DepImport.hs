@@ -4520,7 +4520,7 @@ inferSigRoles sig = go (map initDecl sig)
     bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RRep (bumpTy rt d l D.RRep rs))
     bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
     bumpSlots rt d (SSizeOrd _ _ l r : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom rs))
-    bumpSlots rt d (SField mp f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f D.RRep (bumpTy rt d mp D.RNom rs))
+    bumpSlots rt d (SField mp f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f (D.fieldSlotRole slots) (bumpTy rt d mp D.RNom rs))
 
     stepDecl _ (MkFamilyDecl ks _ _) _ = nominalParams ks
     stepDecl _ (MkIdxFamilyDecl ks _ _ _) _ = nominalParams ks

@@ -1924,8 +1924,16 @@ completeSlotRoleEnv sig rt rs (SSizeOrd _ _ _ _ : slots) env1 env2 xs1 xs2 (_ : 
     completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
 completeSlotRoleEnv _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ [] _ _ _ _ (RSSizeOrd _ _ _) (SASizeOrdThere _) _ _ _ eq1 _ = case eq1 of {}
 completeSlotRoleEnv _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ (_ : _) [] _ _ _ (RSSizeOrd _ _ _) (SASizeOrdThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SField _ f : _) env1 env2 _ _ _ _ _ _ sl (RSField _ rf _) SAFieldHere ja _ _ Refl Refl =
-    joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
+completeSlotRoleEnv sig rt rs (SField _ f : slots) env1 env2 _ _ _ _ _ _ sl (RSField _ rf _) SAFieldHere ja _ _ Refl Refl =
+    joinRoleGe
+        sig
+        rt
+        (fieldSlotRole slots)
+        RRep
+        (eraseTy (substParamsD Zero env1 f))
+        (eraseTy (substParamsD Zero env2 f))
+        (fieldSlotRoleGeRep slots)
+        (joinRoleSubstParams sig rt rs env1 env2 f (fieldSlotRole slots) sl ja rf)
 completeSlotRoleEnv sig rt rs (SField _ _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) sl (RSField _ _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
     case eraseReflect e1 of
         Refl -> case eraseReflect e2 of

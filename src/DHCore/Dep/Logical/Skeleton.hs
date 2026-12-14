@@ -325,6 +325,7 @@ import DHCore.Dep.Typing (
     WfNew (..),
     WfSig,
     WfSlots (..),
+    fieldSlotRoleGeRep,
     paramCtx (..),
     paramCtxAcc (..),
     shiftEntry (..),
@@ -6677,7 +6678,7 @@ evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SField _ f : slots) xs
                      in SCMField
                             (liftDBPC extFull dcod)
                             ( case eraseSubstParamsD Zero slotEnv f of
-                                Refl -> case evalPosCodeSound sig rt ls rsig d ks ts0 kenv bases f [] (eraseArgs slotEnv) heights ld vargs0 hf RGRep rf spf senv pse dkenv dbases of
+                                Refl -> case evalPosCodeSound sig rt ls rsig d ks ts0 kenv bases f [] (eraseArgs slotEnv) heights ld vargs0 hf (fieldSlotRoleGeRep slots) rf spf senv pse dkenv dbases of
                                     Refl -> case evalPosCodeExt (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] ts0)) (SKCon d (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] ts0))) bases1 (declBases sig rt d) extFull dcod of
                                         Refl -> Refl
                             )

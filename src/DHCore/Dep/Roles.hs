@@ -428,7 +428,7 @@ bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (Succ d) slots (bumpT
 bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs))
 bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
 bumpSlots rt d (SSizeOrd _ _ l r : slots) rs = bumpSlots rt d slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
-bumpSlots rt d (SField mp f : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d f RRep (bumpTy rt d mp RNom rs))
+bumpSlots rt d (SField mp f : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d f (fieldSlotRole slots) (bumpTy rt d mp RNom rs))
 
 -- | 'bumpSlots' on one constructor.
 bumpCon :: RoleTable -> Con -> List Role -> List Role
@@ -860,8 +860,8 @@ bumpSlotsMono rt d (SSizeOrd _ _ l r : slots) rs =
             (rolesLeTrans (bumpTyMono rt d r RNom rs1) (bumpSlotsMono rt d slots rs2))
 bumpSlotsMono rt d (SField mp f : slots) rs =
     let rs1 = bumpTy rt d mp RNom rs
-        rs2 = bumpTy rt d f RRep rs1
-     in rolesLeTrans (bumpTyMono rt d mp RNom rs) (rolesLeTrans (bumpTyMono rt d f RRep rs1) (bumpSlotsMono rt (Succ d) slots rs2))
+        rs2 = bumpTy rt d f (fieldSlotRole slots) rs1
+     in rolesLeTrans (bumpTyMono rt d mp RNom rs) (rolesLeTrans (bumpTyMono rt d f (fieldSlotRole slots) rs1) (bumpSlotsMono rt (Succ d) slots rs2))
 
 -- | Monotonicity of 'bumpCon'.
 bumpConMono :: foreach (rt :: RoleTable) (c :: Con) (rs :: List Role) -> RolesLe rs (bumpCon rt c rs)
@@ -1316,8 +1316,8 @@ bumpSlotsLe rt d (SSizeOrd _ _ l r : slots) rs rtle le (RSSizeOrd rl rr rest) =
 bumpSlotsLe rt d (SField mp f : slots) rs rtle le (RSField rmp rf rest) =
     let rs1 = bumpTy rt d mp RNom rs
         le1 = bumpTyLe rt d mp RNom rs rtle le RGNom rmp
-        rs2 = bumpTy rt d f RRep rs1
-        le2 = bumpTyLe rt d f RRep rs1 rtle le1 RGRep rf
+        rs2 = bumpTy rt d f (fieldSlotRole slots) rs1
+        le2 = bumpTyLe rt d f (fieldSlotRole slots) rs1 rtle le1 (roleGeRefl (fieldSlotRole slots)) rf
      in bumpSlotsLe rt (Succ d) slots rs2 rtle le2 rest
 
 -- | 'bumpCons' stays below any sound role table.
@@ -2085,12 +2085,12 @@ bumpSlotsOk rt d (SSizeOrd _ _ l r : slots) rs sh cl (WfSlotsSizeOrd hl hr _ _ r
             (bumpSlotsOk rt d slots rs2 sh cl rest le)
 bumpSlotsOk rt d (SField mp f : slots) rs sh cl (WfSlotsField hmp _ hf _ rest) le =
     let rs1 = bumpTy rt d mp RNom rs
-        rs2 = bumpTy rt d f RRep rs1
+        rs2 = bumpTy rt d f (fieldSlotRole slots) rs1
         le2 = rolesLeTrans (bumpSlotsMono rt (Succ d) slots rs2) le
-        le1 = rolesLeTrans (bumpTyMono rt d f RRep rs1) le2
+        le1 = rolesLeTrans (bumpTyMono rt d f (fieldSlotRole slots) rs1) le2
      in RSField
             (bumpTyOk rt d mp RNom rs sh cl hmp le1)
-            (bumpTyOk rt d f RRep rs1 sh cl hf le2)
+            (bumpTyOk rt d f (fieldSlotRole slots) rs1 sh cl hf le2)
             (bumpSlotsOk rt (Succ d) slots rs2 sh (CLCons cl) rest le)
 
 -- | Soundness of 'bumpCons' at a fixed point.

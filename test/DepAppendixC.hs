@@ -60,6 +60,7 @@ import DHCore.Dep.Typing (
     MatchHead (..),
     RCoHas (..),
     RigidHead (..),
+    RolesSig,
     RuntimeType (..),
     Slot (..),
     SlotsOkM (..),
@@ -468,19 +469,12 @@ testScoping =
                  in sigDeclOk && rawCtxOk && rawKindOk && rawTypeOk && rawKCoOk && rawCoOk && rawRCoOk
         rawFieldCoOk =
             case coBothRawScoped
-                testBoxSig
+                c62LamBoxSig
                 []
-                ( CoFieldR
-                    Zero
-                    (Succ Zero)
-                    []
-                    [RANom (CoRefl (TTm (ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) [])))))]
-                    [ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) []))]
-                    (RCoCon (Succ (Succ Zero)) [RARep (RCoNew (Succ Zero) [])])
-                )
-                c62BoxWfSig
+                c62LamBoxCoTerm
+                c62LamBoxWfSig
                 EmptyCtx
-                c62BoxCo of
+                c62LamBoxCo of
                 CoBothRawScoped (I.ImageCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
      in rtOk && uOk && ctxOk && sigOk && rawFieldCoOk
 
@@ -1981,12 +1975,12 @@ testRegularity =
         kTmOk =
             wfResultKindSize
                 ( kindRegularity
-                    testBoxSig
+                    c62LamBoxSig
                     []
-                    (TTm (ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) []))))
-                    c62BoxWfSig
+                    c62LamBoxLeftTy
+                    c62LamBoxWfSig
                     EmptyCtx
-                    c62BoxLeftKind
+                    c62LamBoxLeftKind
                 )
                 > 0
         dUnit :: HasType testBoxSig [] (ECon Zero Zero [] [] [] [] []) (TCon Zero)
@@ -1997,19 +1991,12 @@ testRegularity =
                 KCoEndWfs w1 w2 -> wfKindSize w1 > 0 && wfKindSize w2 > 0
         coFieldOk =
             case coRegularity
-                testBoxSig
+                c62LamBoxSig
                 []
-                ( CoFieldR
-                    Zero
-                    (Succ Zero)
-                    []
-                    [RANom (CoRefl (TTm (ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) [])))))]
-                    [ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) []))]
-                    (RCoCon (Succ (Succ Zero)) [RARep (RCoNew (Succ Zero) [])])
-                )
-                c62BoxWfSig
+                c62LamBoxCoTerm
+                c62LamBoxWfSig
                 EmptyCtx
-                c62BoxCo of
+                c62LamBoxCo of
                 CoEndKinds h1 h2 -> kindSize h1 > 0 && kindSize h2 > 0
         dNew :: RCoHas testBoxSig [] (RCoNew (Succ Zero) []) (TCon (Succ Zero)) (TCon Zero)
         dNew = RCNew (LThere LHere) KArgsNil
@@ -2018,7 +2005,7 @@ testRegularity =
                 CoEndKinds h1 h2 -> kindSize h1 > 0 && kindSize h2 > 0
      in kBoxOk && kPrimOk && kSoloOk && kConOk && kTmOk && tyOk && kcoOk && coFieldOk && rcoNewOk
 
--- | Test C.60 type constant kinds shape, C.62 part 2 kind joinability, and the RSField counterexample.
+-- | Test C.60 type constant kinds shape, C.62 part 2 kind joinability, RSField role soundness, and the RoleExpr counterexample.
 testKindComplete :: Bool
 testKindComplete =
     let hkBoxUnit :: HasKind testBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
@@ -2037,26 +2024,31 @@ testKindComplete =
         dCon :: CoHas testBoxSig [] (CoCon (Succ (Succ Zero)) [CoRefl (TCon Zero)]) (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) (TApp (TCon (Succ (Succ Zero))) (TCon Zero))
         dCon = CCon (CoArgsCons (CRefl (KCon LHere)) CoArgsNil) hkBoxUnit hkBoxUnit
         c62ConOk =
-            case completeCoKind testBoxSig [[], [], [RRep]] [] (CoCon (Succ (Succ Zero)) [CoRefl (TCon Zero)]) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dCon KCCCon hkBoxUnit hkBoxUnit of
+            case completeCoKind testBoxSig [[], [], [RNom]] [] (CoCon (Succ (Succ Zero)) [CoRefl (TCon Zero)]) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dCon KCCCon hkBoxUnit hkBoxUnit of
                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
         dAppL :: CoHas testBoxSig [] (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon Zero)))) (TCon (Succ (Succ Zero))) (TCon (Succ (Succ Zero)))
         dAppL = CAppL (MHRigid RigidCon) (MHRigid RigidCon) (CRefl hkBoxUnit)
         c62AppLRigidOk =
-            case completeCoKind testBoxSig [[], [], [RRep]] [] (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dAppL (KCCAppLRigid (CRefl hkBoxUnit) RigidCon RigidCon) (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere))) of
+            case completeCoKind testBoxSig [[], [], [RNom]] [] (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dAppL (KCCAppLRigid (CRefl hkBoxUnit) RigidCon RigidCon) (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere))) of
                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
         c62AppLNoHiddenOk =
-            case completeAppLKind testBoxSig [[], [], [RRep]] [] (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon Zero))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil NCNil dAppL NHSCon NHSCon (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere))) of
+            case completeAppLKind testBoxSig [[], [], [RNom]] [] (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon Zero))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil NCNil dAppL NHSCon NHSCon (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere))) of
                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
         dNth :: CoHas testBoxSig [] (CoNth Zero (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon (Succ Zero))))) (TCon (Succ Zero)) (TCon (Succ Zero))
         dNth = CNthCon (CRefl hkBoxAge) Refl Refl LHere LHere
         c62NthOk =
-            case completeCoKind testBoxSig [[], [], [RRep]] [] (CoNth Zero (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon (Succ Zero))))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dNth (KCCNthCon (CRefl hkBoxAge) Refl) (KCon (LThere LHere)) (KCon (LThere LHere)) of
+            case completeCoKind testBoxSig [[], [], [RNom]] [] (CoNth Zero (CoRefl (TApp (TCon (Succ (Succ Zero))) (TCon (Succ Zero))))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dNth (KCCNthCon (CRefl hkBoxAge) Refl) (KCon (LThere LHere)) (KCon (LThere LHere)) of
                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
+        boxNomOk =
+            let _refuteRep :: RolesSig c62BoxSig [[], [], [RRep]] -> Bool
+                _refuteRep = c62BoxRepUnsound
+             in case inferLeastRoles testBoxSig c62BoxWfSig of
+                    HasLeastRoles rt _ -> rt == [[], [], [RNom]]
         c62CounterexOk =
-            coSize c62BoxCo > 0
-                && kindSize c62BoxLeftKind > 0
-                && kindSize c62BoxRightKind > 0
-     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLRigidOk && c62AppLNoHiddenOk && c62NthOk && c62CounterexOk
+            coSize c62LamBoxCo > 0
+                && kindSize c62LamBoxLeftKind > 0
+                && kindSize c62LamBoxRightKind > 0
+     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLRigidOk && c62AppLNoHiddenOk && c62NthOk && boxNomOk && c62CounterexOk
 
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
@@ -2073,7 +2065,7 @@ appendixCTests =
     , ("Appendix C.30/C.31 mixed expression spines, telescope application, inversion, and C.30 counterexample", testAppSpine)
     , ("Appendix C.37 iterated vector substitution across all seven judgments and bridges", testVecSubst)
     , ("Appendix C.43/C.44/C.89 unconditional kind, typing, and proposition regularity", testRegularity)
-    , ("Appendix C.60/C.62(2) type constant kinds shape, kind joinability, and RSField counterexample", testKindComplete)
+    , ("Appendix C.60/C.62(2) type constant kinds shape, kind joinability, RSField soundness, and RoleExpr counterexample", testKindComplete)
     , ("Appendix C.75/C.78/C.86 canonical forms, open progress, and open reflection in IrrelOnly", testOpenEval)
     , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
     , ("Appendix C.90 nominal congruence lifting across the supported fragment", testCongruence)

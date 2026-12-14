@@ -27,8 +27,9 @@ kernel:
   * "DHCore.Dep.AppendixC.Determinacy": unconditional syntactic determinacy
     of kinding, typing, and nominal and representational coercions (C.20).
   * "DHCore.Dep.AppendixC.KindComplete": type constant kinds shape (C.60),
-    kind joinability for nominal coercions (C.62 part 2), and the
-    machine-checked counterexample to unrestricted C.62 part 2 under 'RSField'.
+    kind joinability for nominal coercions (C.62 part 2), dependent-field
+    role soundness under 'RSField', and the remaining 'RoleExpr'
+    counterexample to unrestricted C.62 part 2.
   * "DHCore.Dep.AppendixC.Telescopes": heterogeneous vector right-extension
     (C.24–C.26), telescope coercion instantiation (C.32), and identity
     telescopes (C.39).

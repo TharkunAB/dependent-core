@@ -79,6 +79,9 @@ module DHCore.Dep.Typing (
     RoleExpr (..),
     RoleExprs (..),
     RoleArgs (..),
+    freshFlagSlots (..),
+    fieldSlotRole (..),
+    fieldSlotRoleGeRep (..),
     RoleSlots (..),
     RoleCons (..),
     RolesOk (..),
@@ -202,7 +205,7 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), execut
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters (..))
 import DHCore.Dep.Family.Select (SelectedAt)
-import DHCore.Dep.Fresh (FreshK, FreshTy, FreshTys, LetIndexOk (..), Neq, freshFlagTy (..))
+import DHCore.Dep.Fresh (FreshK, FreshTy, FreshTys, LetIndexOk (..), Neq, freshBoth (..), freshFlagK (..), freshFlagTy (..))
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Prim (eqUnliftedRep, litLT (..))
@@ -1355,6 +1358,48 @@ data RoleKinds rt rs ks rsRev where
         RoleKinds rt rs ks (r : rsRev) ->
         RoleKinds rt (r : rs) (k : ks) rsRev
 
+{- Note [Dependent field roles in RSField]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A constructor field @SField mp f@ binds term variable @Zero@ across the
+remaining telescope @slots@. When @Zero@ does not occur free in @slots@
+(@freshFlagSlots Zero slots ~ True@), the field type @f@ is only used at
+the term level and representational demand ('RRep') is sound.
+
+When any later slot mentions @Zero@ (@freshFlagSlots Zero slots ~ False@),
+for example in an equality slot @x ~N x@ or a dependent field type, a
+representational coercion on the field type changes the kind @KTy f@ of
+the reflected field variable inside nominal coercions produced by
+'CFieldR'. Matching GHC's role inference, 'fieldSlotRole' therefore
+demands 'RNom' on @f@ whenever a later slot references the bound field
+variable.
+-}
+
+-- | True when variable @x@ does not occur free in @slots@.
+freshFlagSlots :: Nat -> List Slot -> Bool
+freshFlagSlots _ [] = True
+freshFlagSlots x (SEx k : slots) = freshBoth (freshFlagK x k) (freshFlagSlots (Succ x) slots)
+freshFlagSlots x (SEq (MkEqn l r) : slots) =
+    freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots (Succ x) slots))
+freshFlagSlots x (SEqR (MkEqn l r) : slots) =
+    freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots x slots))
+freshFlagSlots x (SPrimField _ : slots) = freshFlagSlots x slots
+freshFlagSlots x (SSizeOrd _ _ l r : slots) =
+    freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots x slots))
+freshFlagSlots x (SField mp f : slots) =
+    freshBoth (freshFlagTy x mp) (freshBoth (freshFlagTy x f) (freshFlagSlots (Succ x) slots))
+
+-- | Role demand on a constructor field type: 'RRep' if later slots ignore its binder, else 'RNom'.
+fieldSlotRole :: List Slot -> Role
+fieldSlotRole slots = case freshFlagSlots Zero slots of
+    True -> RRep
+    False -> RNom
+
+-- | Every constructor field role demand is at least representational.
+fieldSlotRoleGeRep :: foreach (slots :: List Slot) -> RoleGe (fieldSlotRole slots) RRep
+fieldSlotRoleGeRep slots = case freshFlagSlots Zero slots of
+    True -> RGRep
+    False -> RGNom
+
 -- | Role checking on the slots of a constructor telescope (with reversed roles).
 type RoleSlots :: RoleTable -> List Role -> List Slot -> Type
 data RoleSlots rt rs slots where
@@ -1381,7 +1426,7 @@ data RoleSlots rt rs slots where
         RoleSlots rt rs (SSizeOrd rel s l r : slots)
     RSField ::
         RoleTy rt rs mp RNom ->
-        RoleTy rt rs f RRep ->
+        RoleTy rt rs f (fieldSlotRole slots) ->
         RoleSlots rt (RNom : rs) slots ->
         RoleSlots rt rs (SField mp f : slots)
 
