@@ -53,6 +53,7 @@ library
     Data.Realizability.Assembly.Modest.Dependent
     Data.Realizability.Assembly.Nat.Dependent
     Data.Realizability.Assembly.RegSub.Dependent
+    Data.Realizability.Assembly.Tripos.Dependent
     Data.Realizability.SystemT.Dependent
     Data.Realizability.Topos.Dependent
     Data.Realizability.Topos.Embed.Dependent
