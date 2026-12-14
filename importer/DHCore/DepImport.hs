@@ -364,11 +364,6 @@ data St = St
     {- ^ Mapping from canonical 'Fam.familyBranches' indices to kernel rule
     indices for each translated or verified family declaration.
     -}
-    , stInDecl :: !Bool
-    {- ^ True while translating a signature declaration in 'trDeclMaskedWithMap'.
-    During 'wfSig', 'Check.DuringValidation' cannot validate the right endpoint
-    of an index-valued 'CoFamily' coercion inside a declaration.
-    -}
     }
 
 {- Note [Sharing closed source-table definitions]
@@ -6369,17 +6364,9 @@ Note [Open family partial-rule translation].
 trDeclMasked :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> M Decl
 trDeclMasked tc mask declSlots = fst <$> trDeclMaskedWithMap Nothing tc mask declSlots
 
--- | Run an action inside signature-declaration translation ('stInDecl = True').
-inDeclContext :: M a -> M a
-inDeclContext (M f) = M $ \s ->
-    let old = stInDecl s
-     in case f s{stInDecl = True} of
-            Left err -> Left err
-            Right (a, s') -> Right (a, s'{stInDecl = old})
-
 -- | Like 'trDeclMasked', also returning the canonical-to-kernel branch map for families.
 trDeclMaskedWithMap :: Maybe Int -> TyCon -> [Maybe R.Type] -> [DeclSlot] -> M (Decl, Maybe (IntMap.IntMap Int))
-trDeclMaskedWithMap mDeclIdx tc mask declSlots = inDeclContext $ go tc mask declSlots
+trDeclMaskedWithMap mDeclIdx tc mask declSlots = go tc mask declSlots
   where
     setBranchMap bmap = forM_ mDeclIdx $ \idx ->
         M (\s -> Right ((), s{stFamilyBranchMap = IntMap.insert idx bmap (stFamilyBranchMap s)}))
@@ -8449,7 +8436,6 @@ trLiftedFamilyAxiom env use = do
         Just b -> do
             (f, declSlots) <- tyConInfoMasked tc mask
             rejectRegisteredNeutral f
-            rejectIdxAxiomInDecl f
             (fixedMatch, _, cover) <- trFamilyRule Nothing tc [] [] mask b
             unless (null fixedMatch) $
                 failM "closed family covering equation has fixed matchability specialization"
@@ -8475,7 +8461,6 @@ trLiftedFamilyAxiom env use = do
                 Left selected -> trNormalizedFamilyAxiom env use selected
                 Right (f, declSlots) -> do
                     rejectRegisteredNeutral f
-                    rejectIdxAxiomInDecl f
                     mRuleIdx <- M (\st -> Right (IntMap.lookup f (stFamilyBranchMap st) >>= IntMap.lookup (Fam.useBranch use), st))
                     i <- maybe (failM "open family branch is outside the translated subset") pure mRuleIdx
                     (slotKs, _) <- trDeclSlotKinds declSlots
@@ -8541,14 +8526,6 @@ trLiftedFamilyAxiom env use = do
             Just (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) ->
                 failM "registered neutral declaration supplies no executable equation"
             _ -> pure ()
-    rejectIdxAxiomInDecl f = do
-        inDecl <- M (\st -> Right (stInDecl st, st))
-        when inDecl $ do
-            mDecl <- M (\st -> Right (Map.lookup f (stDecls st), st))
-            case mDecl of
-                Just MkIdxFamilyDecl{} ->
-                    failM "index-valued family axiom inside declaration signature"
-                _ -> pure ()
 
 {- Note [Nominal cast captures]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -9868,6 +9845,41 @@ familyDeclIds =
                 , s
                 )
         )
+
+{- | Return true when any disagreeing subterm between two types references one
+of the given declaration indices. Identical subterms are skipped so an
+unrelated difference beside a shared family application does not cause a false
+rejection.
+-}
+tyDiffTouches :: IntSet.IntSet -> Ty -> Ty -> Bool
+tyDiffTouches ids = go
+  where
+    touches t = not (IntSet.null (IntSet.intersection (tyRefs t) ids))
+    touchesKind k = not (IntSet.null (IntSet.intersection (kindRefs k) ids))
+    goKind k1 k2 | k1 == k2 = False
+    goKind (KTy a) (KTy b) = go a b
+    goKind (KFun m1 a1 b1) (KFun m2 a2 b2) | m1 == m2 = goKind a1 a2 || goKind b1 b2
+    goKind (KCoFun a1 b1 c1) (KCoFun a2 b2 c2) = go a1 a2 || go b1 b2 || goKind c1 c2
+    goKind k1 k2 = touchesKind k1 || touchesKind k2
+    go s t | s == t = False
+    go (TApp f1 x1) (TApp f2 x2) = go f1 f2 || go x1 x2
+    go (TFam d1 xs) (TFam d2 ys) | d1 == d2 && length xs == length ys = or (zipWith go xs ys)
+    go (TPro d1 c1 ps1 fs1) (TPro d2 c2 ps2 fs2)
+        | d1 == d2 && c1 == c2 && length ps1 == length ps2 && length fs1 == length fs2 =
+            or (zipWith go ps1 ps2) || or (zipWith go fs1 fs2)
+    go (TArr m1 mu1 p1 a1 b1) (TArr m2 mu2 p2 a2 b2)
+        | m1 == m2 && mu1 == mu2 && p1 == p2 = go a1 a2 || go b1 b2
+    go (TPi m1 r1 p1 a1 b1) (TPi m2 r2 p2 a2 b2)
+        | m1 == m2 && r1 == r2 && p1 == p2 = go a1 a2 || go b1 b2
+    go (TAll m1 mu1 k1 b1) (TAll m2 mu2 k2 b2)
+        | m1 == m2 && mu1 == mu2 = goKind k1 k2 || go b1 b2
+    go (TExists f1 k1 b1) (TExists f2 k2 b2) | f1 == f2 = goKind k1 k2 || go b1 b2
+    go (TCoArr a1 b1 c1) (TCoArr a2 b2 c2) = go a1 a2 || go b1 b2 || go c1 c2
+    go (TCoArrR a1 b1 c1) (TCoArrR a2 b2 c2) = go a1 a2 || go b1 b2 || go c1 c2
+    go (TSizeArr a1 b1) (TSizeArr a2 b2) = go a1 a2 || go b1 b2
+    go (TSolo a1) (TSolo a2) = go a1 a2
+    go (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) | s1 == s2 = go i1 i2 || go f1 f2
+    go s t = touches s || touches t
 
 -- | Split a curried coercion over a 'R.TermAppCo', a reflexive 'R.TermAppTy', or a reflexive term-level function variable.
 collectTermAppCo :: R.Coercion -> [R.Coercion] -> Maybe (Either Id R.Type, [R.Coercion])
@@ -12788,7 +12800,7 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
                                 Just smc -> pure (ESubMult original smc)
                                 Nothing -> do
                                     famIds <- familyDeclIds
-                                    when (not (IntSet.null (IntSet.difference (IntSet.intersection (tyRefs target) famIds) (tyRefs source)))) $
+                                    when (tyDiffTouches famIds source target) $
                                         failM ("constructor field disagrees with specialized family application: " ++ pp dc)
                                     pure original
             (e, next) <- case slot of
@@ -13742,7 +13754,7 @@ altLams env dc q argEnv (SField fieldPi fieldTy : slots) (x : xs) trArm rhs lift
         actualTy <- trTy env (varType x)
         when (actualTy /= expectedTy) $ do
             famIds <- familyDeclIds
-            when (not (IntSet.null (IntSet.difference (IntSet.intersection (tyRefs expectedTy) famIds) (tyRefs actualTy)))) $
+            when (tyDiffTouches famIds actualTy expectedTy) $
                 failM ("case binder disagrees with specialized family application: " ++ pp dc)
         mkLam actualTy
             <$> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
@@ -14936,7 +14948,6 @@ prepareImport mMod bounds families ext binds =
         IntMap.empty
         IntMap.empty
         IntMap.empty
-        False
     , orderedBinds
     )
   where

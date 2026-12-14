@@ -384,14 +384,16 @@ run_pool() {
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' '$fCategorykDiscrete' \
     '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
     haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 117 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 133 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
     unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
     idGenNT vCompGenNT natIsoRefl natIsoSym natIsoTrans \
-    '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' '$fGenCatTYPEFunCat' \
+    '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \
+    evalFunSpec '$fGenCatTYPEFunCat' '$fGenCatTYPEFunCat_$ccompCong' '$fGenCatTYPEFunCat_$cidLeftE' '$fGenCatTYPEFunCat_$cidRightE' '$fGenCatTYPEFunCat_$ccompAssocE' '$fPropagatesObjTYPEFunCat' \
     maybeMapId listMapComp pairMapId eitherMapId funHComp plusLESpec
-  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 52 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
+  spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 55 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs" \
     leMaxLub leMinGlb leReflSpec preToLE setoidFstEval setoidFstOp setoidSndEval setoidSndOp \
-    initialUnique terminalUnique productUnique pullbackPasting limitUnique \
+    initialUnique terminalUnique productUnique pullbackPasting limitUnique homAdjNatRFrom \
+    '$fIsSetoidPbSetoid' '$fIsSetoidEqSetoid' \
     minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec
   spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 75 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
     unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec \
