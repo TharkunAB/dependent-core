@@ -79,6 +79,11 @@ We expect these to move upstream:
     "Data.Category.Slice.Rel.Nat.Pi.Dependent"), and @DichR@ (a
     comparison that retains the proof of @m <= n@) next to @Dich@ in
     @Data.Nat.Order.Dependent@.
+  * @Data.Realizability.Assembly.CwF.Dependent@ (14e): Category with
+    Families (CwF) structure on assemblies over any 'IsCombinatoryAlgebra':
+    fiberwise assembly families, reindexing, tracked sections with
+    substitution laws, context comprehension (@Gamma . T@) with beta/eta
+    laws, and lifting of modest exponentials and PER families.
   * @Data.Realizability.Assembly.Dependent@ (14d): setoid-enriched
     assemblies over any 'IsCombinatoryAlgebra', derived @{S, K}@ pairing
     and currying combinators, explicit and relational-graph morphisms,
