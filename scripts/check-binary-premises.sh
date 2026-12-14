@@ -14,7 +14,7 @@ build=$DHCORE_BUILD_DIR
 fixture="$root/importer/examples"
 libs="$root/../dependent-libraries"
 src="$root/dhcore-lib/src"
-comb="$src/Data/Combinator/Dependent.hs"
+comb="$libs/dependent-math/src/Data/Combinator/Dependent.hs"
 unit=dhcore-binary-premise-fixtures-0
 mkdir -p "$build/O0" "$build/O2"
 

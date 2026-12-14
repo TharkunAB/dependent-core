@@ -22,7 +22,6 @@ library
     Data.Algebra.Combinatory.Lowering.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
     Data.Algebra.Combinatory.Term.Dependent
-    Data.Automata.ECTA.Dependent
     Data.Category.Slice.Rel.Adjunction.Dependent
     Data.Category.Slice.Rel.Bare.Dependent
     Data.Category.Slice.Rel.Composite.Dependent
@@ -40,38 +39,6 @@ library
     Data.Category.Slice.Rel.Nat.LCCC.Dependent
     Data.Category.Slice.Rel.Nat.Pi.Dependent
     Data.Category.Slice.Rel.Nat.Pullback.Dependent
-    Data.Combinator.Bracket.Dependent
-    Data.Combinator.Confluence.Dependent
-    Data.Combinator.Dependent
-    Data.Combinator.Elimination.Dependent
-    Data.Combinator.Iota.Dependent
-    Data.Combinator.Iota.Properties.Dependent
-    Data.Combinator.Nontrivial.Dependent
-    Data.Combinator.Properties.Dependent
-    Data.Combinator.Tag.Dependent
-    Data.Lambda.Binary.Dependent
-    Data.Lambda.Binary.Properties.Dependent
-    Data.Lambda.Dependent
-    Data.Lambda.Substitution.Dependent
-    Data.Logic.Hilbert.Bracket.Dependent
-    Data.Logic.Hilbert.Certificate.Dependent
-    Data.Logic.Hilbert.Certificate.Properties.Dependent
-    Data.Logic.Hilbert.Dependent
-    Data.Logic.Hilbert.Detachment.Dependent
-    Data.Logic.Hilbert.FiniteModels.Dependent
-    Data.Logic.Hilbert.OnePoint.Dependent
-    Data.Logic.Hilbert.OnePoint.LinearBasis.Dependent
-    Data.Logic.Hilbert.Substructural.Dependent
-    Data.Logic.Hilbert.Substructural.Properties.Dependent
-    Data.Logic.LF.Dag.Dependent
-    Data.Logic.LF.Dag.Properties.Dependent
-    Data.Logic.LF.Dependent
-    Data.Logic.LF.Properties.Dependent
-    Data.Logic.SystemT.Confluence.Dependent
-    Data.Logic.SystemT.Dependent
-    Data.Logic.SystemT.Open.Dependent
-    Data.Logic.SystemT.Relation.Dependent
-    Data.Logic.SystemT.StrongNormalization.Dependent
     Data.Realizability.Assembly.CwF.Dependent
     Data.Realizability.Assembly.Dependent
     Data.Realizability.Assembly.Exponential.Dependent
@@ -82,7 +49,6 @@ library
     Data.Realizability.Topos.Dependent
     Data.Realizability.Topos.Embed.Dependent
     Data.Realizability.Topos.Limits.Dependent
-    Data.Retained.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
@@ -103,5 +69,5 @@ library
   build-depends:
     base >=4.23 && <5,
     dependent-base >=0.1.4 && <0.2,
-    dependent-math >=0.4.0.1 && <0.5,
+    dependent-math >=0.4.1.0 && <0.5,
     ghc-prim >=0.14 && <1,

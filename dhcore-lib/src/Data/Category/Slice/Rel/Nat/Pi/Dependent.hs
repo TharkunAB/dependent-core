@@ -12,8 +12,6 @@ See Note [Slices as a positivity workaround] in
 See Note [Dependent products of the slices of naturals].
 -}
 module Data.Category.Slice.Rel.Nat.Pi.Dependent (
-    DichR (..),
-    dichR,
     natPiObj,
     natPiHom,
     natPiFunctor,
@@ -24,6 +22,7 @@ module Data.Category.Slice.Rel.Nat.Pi.Dependent (
 
 import Data.Category.Adjunction.Dependent (NatLECat (..))
 import Data.Category.Dependent (PreorderMor (..))
+import Data.Category.Limits.Dependent (leMinGlb)
 import Data.Category.Slice.Rel.Adjunction.Dependent (SliceAdj (..))
 import Data.Category.Slice.Rel.Dependent (SHom (..), SObj (..))
 import Data.Category.Slice.Rel.Functor.Dependent (SImage (..), SliceFunctor (..))
@@ -37,9 +36,8 @@ import Data.Category.Slice.Rel.Nat.Pullback.Dependent (
     natPbPairSpec,
     natPbSndSpec,
  )
-import Data.Kind (Type)
-import Data.Nat.Dependent (LE (..), LTNat, Nat (..), minNat (..))
-import Data.Nat.Order.Dependent (Dich (..), dich, leAntisym, leLtTrans, leRefl, ltIrrefl, ltToLe)
+import Data.Nat.Dependent (LE, LTNat, Nat, minNat (..))
+import Data.Nat.Order.Dependent (Dich (..), DichR (..), dich, dichR, leAntisym, leLtTrans, leRefl, ltIrrefl, ltToLe)
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Void (absurd)
 
@@ -67,39 +65,16 @@ Two cases cannot occur, and the proofs refute them with 'ltIrrefl':
 
 The unit at @q : b -> x@ with @b <= y@ is the pairing of @b <= y@ and
 the identity of @b@ into the pullback ('natPbPairSpec'). The pairing
-takes the arrow @b <= y@ as a retained argument. 'Dich' of dependent-math
-does not retain its proof, so 'DichR' is a comparison that retains the
-proof of @m <= n@.
+takes the arrow @b <= y@ as a retained argument. 'Dich' does not retain
+its proof, so 'natPiUnit' uses 'DichR' and 'dichR' from
+"Data.Nat.Order.Dependent", and 'leMinGlb' from
+"Data.Category.Limits.Dependent".
 
 The functions pass only local variables as retained arguments. They get
 an identity or an arrow from a specification ('natIdSpec',
 'natStepSpec'), and do not build it at the call: a built value is not
 always a retained index (GHC-83605).
 -}
-
-{- | A comparison of two naturals that retains the proof of @m <= n@.
-See Note [Dependent products of the slices of naturals].
--}
-type DichR :: Nat -> Nat -> Type
-data DichR m n where
-    DichLeR :: forall {m :: Nat} {n :: Nat}. foreach (mn :: LE m n) -> DichR m n
-    DichGtR :: forall {m :: Nat} {n :: Nat}. LTNat n m -> DichR m n
-
--- | Compare two naturals, and retain the proof of @m <= n@.
-dichR :: foreach (m :: Nat) -> foreach (n :: Nat) -> DichR m n
-dichR Zero _ = DichLeR LEZero
-dichR (Succ _) Zero = DichGtR (LESucc LEZero)
-dichR (Succ m) (Succ n) = dichRSucc (dichR m n)
-
--- | The comparison of the successors.
-dichRSucc :: forall {m :: Nat} {n :: Nat}. DichR m n -> DichR (Succ m) (Succ n)
-dichRSucc (DichLeR mn) = DichLeR (LESucc mn)
-dichRSucc (DichGtR nm) = DichGtR (LESucc nm)
-
--- | A lower bound of two naturals is at most their minimum.
-leMinLower :: forall {z :: Nat} {m :: Nat} {n :: Nat}. LE z m -> LE z n -> LE z (minNat m n)
-leMinLower LEZero _ = LEZero
-leMinLower (LESucc zm) (LESucc zn) = LESucc (leMinLower zm zn)
 
 -- | The domain of an arrow of 'NatLECat'.
 natDomSpec :: forall {m :: Nat} {n :: Nat}. foreach (f :: NatLECat m n) -> Inspect m
@@ -191,7 +166,7 @@ natPiUnitBelow f q _ (DichLeR by) = case natDomSpec f of
             Reveal h1 Refl -> case natIdSpec b of
                 Reveal idb Refl -> MkSHom (natPbPairSpec f q h1 idb) MkNatTri
 natPiUnitBelow f _ lt (DichGtR yb) = case natDomSpec f of
-    Reveal y Refl -> absurd (ltIrrefl (leLtTrans (leMinLower (leRefl y) (ltToLe yb)) lt))
+    Reveal y Refl -> absurd (ltIrrefl (leLtTrans (leMinGlb (leRefl y) (ltToLe yb)) lt))
 
 {- | The counit of @f* ⊣ Π_f@ at @p : a -> y@: the first projection of
 the pullback of @f@ and the identity of @x@ if @a = y@, else the second

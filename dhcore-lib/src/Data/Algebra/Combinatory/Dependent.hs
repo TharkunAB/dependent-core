@@ -61,8 +61,6 @@ We expect these to move upstream:
   * @Data.Algebra.Combinatory.Iota.Dependent@ (14b): the Iota calculus as
     a combinatory algebra, and the compilation of @{S, K}@ to Iota as an
     applicative morphism.
-  * @Data.Automata.ECTA.Dependent@: finite equality-constrained tree
-    automata, membership decisions and certified enumeration.
   * @Data.Category.Slice.Rel.Dependent@ and its submodules (14c): slice
     objects and morphisms with the triangle as a relation, the identity
     and the composite, the identity and associativity laws on the arrows,
@@ -73,12 +71,7 @@ We expect these to move upstream:
     the fork (Note [Slices as a positivity workaround] in
     "Data.Category.Slice.Rel.Dependent"). They do not move upstream as
     they are: the slice library moves onto the @Category@ class of
-    dependent-math when the fork or dependent-math allows it. Two small
-    items can go upstream now: an export of @leMinGlb@ from
-    @Data.Category.Limits.Dependent@ (the local copy is @leMinLower@ in
-    "Data.Category.Slice.Rel.Nat.Pi.Dependent"), and @DichR@ (a
-    comparison that retains the proof of @m <= n@) next to @Dich@ in
-    @Data.Nat.Order.Dependent@.
+    dependent-math when the fork or dependent-math allows it.
   * @Data.Realizability.Assembly.CwF.Dependent@ (14e): Category with
     Families (CwF) structure on assemblies over any 'IsCombinatoryAlgebra':
     fiberwise assembly families, reindexing, tracked sections with
@@ -116,72 +109,31 @@ We expect these to move upstream:
     uniqueness), exponentials @Y^X@ and power objects @Omega^X@, the local
     elementary topos record ('IsRealizabilityTopos'), and the full faithful
     finite-limit-preserving embedding @Asm(A) -> RT(A)@.
-  * The rest of Slice 14 as it lands: linear combinatory algebras and matrices
-    (14h), and moving general combinator theory into the library (14i).
-  * @Data.Lambda.Dependent@ and @Data.Lambda.Substitution.Dependent@: the
-    de Bruijn lambda terms, substitution, the Scott selector and the
-    beta-step lemmas. Upstream they go next to
-    @Data.Syntax.DeBruijn.Dependent@.
-  * @Data.Combinator.Dependent@, @Data.Combinator.Confluence.Dependent@
-    @Data.Combinator.Nontrivial.Dependent@ and @Data.Combinator.Properties.Dependent@:
-    combinator terms (S, K, I, B, C, Y, iota), bracket abstraction,
-    Takahashi confluence, the proof that K and S are not convertible,
-    and the conjunction result proof. Upstream they get a @Data.Combinator@
-    subtree of their own.
-  * @Data.Combinator.Elimination.Dependent@ and
-    @Data.Combinator.Bracket.Dependent@: the elimination of combinators
-    down to a basis (S, K), and the correctness of bracket abstraction.
-    Upstream they join the @Data.Combinator@ subtree.
-  * @Data.Combinator.Iota.Dependent@ and
-    @Data.Combinator.Iota.Properties.Dependent@: Barker's Iota calculus,
-    the lowering from S, K, I and S, K, and its confluence and beta
-    lemmas. Upstream they join the @Data.Combinator@ subtree.
-  * @Data.Lambda.Binary.Dependent@ and
-    @Data.Lambda.Binary.Properties.Dependent@: Tromp's binary lambda
-    calculus (the bit codec, the 25-bit fixed point, the optimizer) and
-    the proofs that the codec round-trips and the optimizer is sound.
-    Upstream they join the @Data.Lambda@ subtree.
-  * @Data.Logic.Hilbert.Dependent@, @Data.Logic.Hilbert.OnePoint.Dependent@,
-    @Data.Logic.Hilbert.Bracket.Dependent@,
-    @Data.Logic.Hilbert.Detachment.Dependent@ and
-    @Data.Logic.Hilbert.FiniteModels.Dependent@: Hilbert-style implicational
-    logic (formulas, proof terms, unification, condensed detachment),
-    the one-point bases, bracket abstraction for proofs, and the finite
-    models. Upstream they get a @Data.Logic@ subtree.
-  * @Data.Logic.Hilbert.Certificate.Dependent@,
-    @Data.Logic.Hilbert.Certificate.Properties.Dependent@,
-    @Data.Logic.LF.Dependent@, @Data.Logic.LF.Properties.Dependent@,
-    @Data.Logic.LF.Dag.Dependent@ and
-    @Data.Logic.LF.Dag.Properties.Dependent@: the Hilbert proof
-    certificates and the logic-agnostic Edinburgh LF checker (tree and flat
-    DAG form), with their soundness proofs. Upstream they join the
-    @Data.Logic@ subtree.
-  * @Data.Logic.Hilbert.OnePoint.LinearBasis.Dependent@,
-    @Data.Logic.Hilbert.Substructural.Dependent@ and
-    @Data.Logic.Hilbert.Substructural.Properties.Dependent@: the linear
-    one-point basis and the substructural (BCI, BCK, BCIW) calculi with
-    their abstraction theorems. Upstream they join the @Data.Logic@
-    subtree.
-  * @Data.Logic.SystemT.Dependent@, @Data.Logic.SystemT.Open.Dependent@,
-    @Data.Logic.SystemT.Relation.Dependent@,
-    @Data.Logic.SystemT.StrongNormalization.Dependent@ and
-    @Data.Logic.SystemT.Confluence.Dependent@: Goedel System T as a
-    combinatory calculus, with its open terms and bracket abstraction, the
-    Tait relation (strong normalization) and confluence. Upstream they join
-    the @Data.Logic@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
   * @Data.Realizability.SystemT.Dependent@: realizability of System T types
     over the combinator term model, with the fundamental theorem and the
     compiled lambda bridge. Upstream it sits next to this module.
-  * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
-    @Is2@). It can also go to dependent-base.
-  * Integers as differences (@Data.Transformer.Number.Dependent@): they may
-    belong in dependent-base next to @Data.Nat.Dependent@.
+  * Integers as differences (@Data.Transformer.Number.Dependent@) and the
+    verified transformer compilation modules (@Data.Transformer.*@): the
+    difference-integer representation may belong in dependent-base next to
+    @Data.Nat.Dependent@.
   * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
     affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
     and semirings with matrices indexed by their dimensions.
+
+Already upstreamed to @dependent-math >= 0.4.1.0@ (34 modules plus
+@leMinGlb@ in @Data.Category.Limits.Dependent@ and @DichR@/@dichR@ in
+@Data.Nat.Order.Dependent@):
+
+  * @Data.Retained.Dependent@ (1)
+  * @Data.Automata.ECTA.Dependent@ (1)
+  * @Data.Lambda.*@ (4)
+  * @Data.Combinator.*@ (9)
+  * @Data.Logic.Hilbert.*@ (10)
+  * @Data.Logic.LF.*@ (4)
+  * @Data.Logic.SystemT.*@ (5)
 
 The kernel keeps every definition that mentions the kernel syntax. The
 System T compiler (@DHCore.Dep.Hilbert.SystemTCompile@), the System T type
