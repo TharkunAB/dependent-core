@@ -8,7 +8,8 @@ module DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds, 
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind, eqTy)
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Indexed.Fixed (fixedTy)
 import DHCore.Dep.Meta (kArgsToKind)
@@ -99,14 +100,19 @@ instantiateKind sig g binds ts rhs wb hk ka =
                     ka
                     (raiseClosed sig g schema (fixedTy Zero tree) hs)
 
-familyRulesAt :: WfDecls sig ds -> Lookup ds f (MkFamilyDecl ks mode rules) -> WfFamilyRules sig ks rules
-familyRulesAt ws LHere = case ws of
-    WfDeclsFamily _ _ wr _ -> wr
-familyRulesAt ws (LThere l) = case ws of
-    WfDeclsCons _ _ ws' -> familyRulesAt ws' l
-    WfDeclsCoCons _ _ ws' -> familyRulesAt ws' l
-    WfDeclsNew _ ws' -> familyRulesAt ws' l
-    WfDeclsFamily _ _ _ ws' -> familyRulesAt ws' l
+familyRulesAt ::
+    foreach (mode :: FamilyMode) ->
+    WfDecls sig ds ->
+    Lookup ds f (MkFamilyDecl ks mode rules) ->
+    WfFamilyRules sig ks (executableRules mode rules)
+familyRulesAt (RegisteredNeutral _) _ _ = WfRulesNil
+familyRulesAt OpenEquations (WfDeclsFamily _ _ wr _) LHere = wr
+familyRulesAt ClosedEquations (WfDeclsFamily _ _ wr _) LHere = wr
+familyRulesAt mode ws (LThere l) = case ws of
+    WfDeclsCons _ _ ws' -> familyRulesAt mode ws' l
+    WfDeclsCoCons _ _ ws' -> familyRulesAt mode ws' l
+    WfDeclsNew _ ws' -> familyRulesAt mode ws' l
+    WfDeclsFamily _ _ _ ws' -> familyRulesAt mode ws' l
 
 -- | The two endpoints of a lifted coercion have kind Type.
 data EndKinds sig g a b where
@@ -131,12 +137,12 @@ familyKinds ::
     foreach (sig :: Sig) (g :: List Entry) (f :: Nat) (ts :: List Ty) ->
     WfSig sig ->
     Lookup sig f (MkFamilyDecl ks mode rules) ->
-    Lookup rules i (MkFamilyRule binds ps rhs) ->
+    Lookup (executableRules mode rules) i (MkFamilyRule binds ps rhs) ->
     KArgs sig g ts binds [] ->
     Maybe (EndKinds sig g (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs))
 familyKinds sig g f ts ws l li ka = case lookupVal sig l of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
-        Is (MkFamilyRule binds ps rhs) -> case ruleKindAt (familyRulesAt ws l) li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
+        Is (MkFamilyRule binds ps rhs) -> case ruleKindAt (familyRulesAt mode ws l) li of
             RuleKind wb lhs hk ->
                 instantiateKind sig g binds ts (TFam f (patternArgs Zero ps)) wb (KFamily l lhs) ka >>=? \kl ->
                     instantiateKind sig g binds ts rhs wb hk ka >>=? \kr -> Just (EndKinds kl kr)

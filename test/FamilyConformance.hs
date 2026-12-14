@@ -10,6 +10,7 @@ import DHCore.Dep.EraseThm (eraseTerm)
 import DHCore.Dep.Family.Equation
 import DHCore.Dep.Family.Pattern
 import DHCore.Dep.Family.Redex (developAt)
+import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken, linkedParameters)
 import DHCore.Dep.Family.Select (findBranch)
 import DHCore.Dep.Force (coSize, derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -64,6 +65,7 @@ checkFamilyKernel = do
 
     checkFamilyCaptureOrder
     checkPromotedFamilyPatterns
+    checkRegisteredNeutralFamily
 
 -- | Scope capture kinds in source order and check the exact axiom substitution.
 checkFamilyCaptureOrder :: IO ()
@@ -180,3 +182,55 @@ checkPromotedFamilyPatterns = do
     unless (developAt prioritySig 7 earlierUnknown knownFalse == UFam 7 knownFalse) (fail "development used a branch that was unknown before its arguments developed")
     unless (developAt prioritySig 7 knownFalse knownFalse == eraseTy void) (fail "development did not contract the known promoted fallback")
     putStrLn "PASS promoted family patterns, nested priority, declaration identity, and capture order"
+
+-- | Check RegisteredNeutral family formation, congruence, newtype wrapping, and non-reduction controls.
+checkRegisteredNeutralFamily :: IO ()
+checkRegisteredNeutralFamily = do
+    let unitDecl = MkDecl [] [MkCon []]
+        unit = TCon 0
+        unitVal = TPro 0 0 [] []
+        params = [KType, KTy (TVar 0)]
+        rawToken = RegistryToken [1, 2, 3] params
+        otherCode = RegistryToken [1, 2, 4] params
+        otherHeader = RegistryToken [1, 2, 3] [KType]
+    unless (isNothing (linkRegistryToken (RegistryToken [] params) (RegistryToken [] params))) $
+        fail "empty registry token accepted"
+    unless (isNothing (linkRegistryToken rawToken otherCode)) $
+        fail "mismatched registry code accepted"
+    unless (isNothing (linkRegistryToken rawToken otherHeader)) $
+        fail "mismatched registry header accepted"
+    token <- maybe (fail "valid registry token rejected") pure (linkRegistryToken rawToken rawToken)
+    unless (linkedParameters token == params) $
+        fail "linkedParameters disagrees with token header"
+    unless (not (consistentRules (RegisteredNeutral token) [])) $
+        fail "consistentRules accepted RegisteredNeutral"
+    let famDecl = MkFamilyDecl params (RegisteredNeutral token) []
+        newDecl = MkNewDecl params (TFam 1 [TVar 1, TVar 0])
+        sig = [unitDecl, famDecl, newDecl]
+        dummyRule = MkFamilyRule params [Capture, Capture] unit
+    case wfSig sig of
+        Just pf | wfSigSize pf > 0 -> pure ()
+        _ -> fail "well-formed RegisteredNeutral family and newtype rejected"
+    unless (isNothing (wfSig [unitDecl, MkFamilyDecl params (RegisteredNeutral token) [dummyRule]])) $
+        fail "RegisteredNeutral with executable rules accepted by wfSig"
+    unless (isNothing (wfSig [unitDecl, MkFamilyDecl [KType] (RegisteredNeutral token) []])) $
+        fail "RegisteredNeutral with mismatched parameter header accepted by wfSig"
+    case checkKind sig NoRoles [] (TFam 1 [unit, unitVal]) KType of
+        Just _ -> pure ()
+        Nothing -> fail "KFamily failed on RegisteredNeutral"
+    case coSynth sig NoRoles [] (CoFamilyCong 1 [CoRefl unit, CoRefl unitVal]) of
+        Just (CoSynth l r pf) | l == TFam 1 [unit, unitVal] && r == TFam 1 [unit, unitVal] && coSize pf > 0 -> pure ()
+        _ -> fail "CFamilyCong failed on RegisteredNeutral"
+    case checkRCoClosed sig (RCoNew 2 [unit, unitVal]) of
+        Just _ -> pure ()
+        Nothing -> fail "RCNew over RegisteredNeutral newtype failed"
+    unless (isNothing (coSynth sig NoRoles [] (CoFamily 1 0 [unit, unitVal] [unit, unitVal]))) $
+        fail "CFamily reduced a RegisteredNeutral family"
+    unless (isNothing (checkKind sig NoRoles [] (TCon 1) KType)) $
+        fail "RegisteredNeutral accepted as rigid constructor"
+    unless (isNothing (checkRCoClosed sig (RCoCon 1 [RANom (CoRefl unit), RANom (CoRefl unitVal)]))) $
+        fail "RegisteredNeutral accepted representational constructor congruence"
+    let erasedArgs = [eraseTy unit, eraseTy unitVal]
+    unless (developAt [unitDecl, MkFamilyDecl params (RegisteredNeutral token) [dummyRule]] 1 erasedArgs erasedArgs == UFam 1 erasedArgs) $
+        fail "developAt reduced a RegisteredNeutral family"
+    putStrLn "PASS RegisteredNeutral kernel formation, congruence, newtype wrapping, and 9 rejection controls"

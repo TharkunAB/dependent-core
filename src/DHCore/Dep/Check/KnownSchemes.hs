@@ -11,7 +11,7 @@ import DHCore.Dep.Check.Declarations (instantiateKind)
 import DHCore.Dep.Check.EndpointKinds (End (..), SynthKind (..), arrCodomain, funDomain, funMultKind, indexDomain)
 import DHCore.Dep.Context (coEnds, rcoEnds)
 import DHCore.Dep.Eq (eqKind, eqTy)
-import DHCore.Dep.Family.Equation (FamilyRule (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..))
 import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig (lookupVal)
 import DHCore.Dep.Syntax
@@ -33,7 +33,7 @@ candidates [] = []
 candidates (MkDecl _ _ : sig) = candidates sig
 candidates (MkCoDecl _ _ : sig) = candidates sig
 candidates (MkNewDecl ks t : sig) = Candidate ks t : candidates sig
-candidates (MkFamilyDecl _ _ rules : sig) = candidatesIn rules (candidates sig)
+candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn (executableRules mode rules) (candidates sig)
 
 candidatesIn :: List FamilyRule -> List Candidate -> List Candidate
 candidatesIn [] rest = rest
@@ -60,7 +60,7 @@ data Uses sig g a b = Uses (Maybe (Use sig g a)) (Maybe (Use sig g b))
 -- | Follow the selected nominal equation through symmetry and transitivity.
 nominalUses :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co a b -> Uses sig g a b
 nominalUses sig g (CoFamily f i ts actual) (CFamily lf li ka _) = case lookupVal sig lf of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule binds _ rhs) -> Uses Nothing (Just (Use (familyPermit f i actual) (Is binds) (Is ts) (Is rhs) ka))
 nominalUses sig g (CoSym co) (CSym d) = case nominalUses sig g co d of Uses a b -> Uses b a
 nominalUses sig g (CoTrans c d) (CTrans dc dd) = case nominalUses sig g c dc of Uses a _ -> case nominalUses sig g d dd of Uses _ b -> Uses a b

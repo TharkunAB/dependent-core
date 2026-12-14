@@ -13,7 +13,7 @@ module DHCore.Dep.Check.DeclarationOrder (
 
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Eq (eqKind, eqTy)
-import DHCore.Dep.Family.Equation (FamilyRule (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..))
 import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -135,8 +135,8 @@ declarationLayers (MkDecl _ _ : sig) step lower = declarationLayers sig step low
 declarationLayers (MkCoDecl _ _ : sig) step lower = declarationLayers sig step lower
 declarationLayers (MkNewDecl ks _ : sig) step lower =
     maskLayers ks step (declarationLayers sig step lower)
-declarationLayers (MkFamilyDecl _ _ rs : sig) step lower =
-    ruleLayers rs step (declarationLayers sig step lower)
+declarationLayers (MkFamilyDecl _ mode rs : sig) step lower =
+    ruleLayers (executableRules mode rs) step (declarationLayers sig step lower)
 
 -- | Inspect the preceding layer only when its permission is actually requested.
 extend :: FactStore sig -> CheckMember sig -> Layer sig -> Layer sig

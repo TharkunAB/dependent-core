@@ -5,7 +5,7 @@
 module DHCore.Dep.Family.Redex (developAt (..), developAtLaw (..), devFamily (..)) where
 
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Family.Equation (FamilyRule)
+import DHCore.Dep.Family.Equation (FamilyRule, executableRules (..))
 import DHCore.Dep.Family.Select (ChosenRhs (..), findBranch (..))
 import DHCore.Dep.Sig (Decl (..), Sig, familyRules (..))
 import DHCore.Dep.Untyped
@@ -21,7 +21,7 @@ atIndex [] _ _ full f = UFam f full
 atIndex (MkDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkCoDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkNewDecl _ _ : _) Zero _ full f = UFam f full
-atIndex (MkFamilyDecl _ _ rules : _) Zero args full f = developWith rules args full f
+atIndex (MkFamilyDecl _ mode rules : _) Zero args full f = developWith (executableRules mode rules) args full f
 atIndex (_ : rest) (Succ i) args full f = atIndex rest i args full f
 
 -- | The structural dispatch uses the declaration at exactly the requested index.

@@ -72,6 +72,8 @@ import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Family.RegistryToken (linkedParameters (..), sameRegistryParameters)
 import DHCore.Dep.Family.Select (selectAt)
 import DHCore.Dep.Fresh (freshDecTy, letIndexDec, neqDec)
 import qualified DHCore.Dep.Indexed as I
@@ -2218,17 +2220,18 @@ coSynthFinite _ _ g wg (I.CoVar x) =
                 ESizeSub _ _ -> Nothing
 coSynthFinite sig cr g wg (I.CoFamily f i ts actual) =
     lookupDecl sig cr f >>=? \(Found decl l) -> case decl of
-        MkFamilyDecl _ _ rules ->
-            lookupAt rules i >>=? \(Found rule li) -> case rule of
-                MkFamilyRule binds ps rhs ->
-                    checkFiniteKArgs (checksForTypes sig cr g wg ts) binds [] >>=? \ka ->
-                        case IP.reverseArguments ts of
-                            I.ImageTys (Is env) Refl -> case IP.instantiateTys Zero IP.Root env (patternArgs Zero ps) of
-                                I.ImageTys (Is lhs) Refl ->
-                                    selectAt rules i (eraseTys (I.forgetTys lhs)) (eraseTys (I.forgetTys env)) li >>=? \chosen ->
-                                        eqTys (I.forgetTys actual) (I.forgetTys lhs) >>=? \Refl ->
-                                            case IP.instantiateTy Zero IP.Root env rhs of
-                                                I.ImageTy (Is t) Refl -> Just (CoSynth (TFam f (I.forgetTys lhs)) (I.forgetTy t) (CFamily l li ka chosen))
+        MkFamilyDecl _ mode rawRules ->
+            let rules = executableRules mode rawRules
+             in lookupAt rules i >>=? \(Found rule li) -> case rule of
+                    MkFamilyRule binds ps rhs ->
+                        checkFiniteKArgs (checksForTypes sig cr g wg ts) binds [] >>=? \ka ->
+                            case IP.reverseArguments ts of
+                                I.ImageTys (Is env) Refl -> case IP.instantiateTys Zero IP.Root env (patternArgs Zero ps) of
+                                    I.ImageTys (Is lhs) Refl ->
+                                        selectAt rules i (eraseTys (I.forgetTys lhs)) (eraseTys (I.forgetTys env)) li >>=? \chosen ->
+                                            eqTys (I.forgetTys actual) (I.forgetTys lhs) >>=? \Refl ->
+                                                case IP.instantiateTy Zero IP.Root env rhs of
+                                                    I.ImageTy (Is t) Refl -> Just (CoSynth (TFam f (I.forgetTys lhs)) (I.forgetTy t) (CFamily l li ka chosen))
         MkDecl _ _ -> Nothing
         MkCoDecl _ _ -> Nothing
         MkNewDecl _ _ -> Nothing
@@ -4259,13 +4262,22 @@ wfDecls sig cr (decl : ds) = case decl of
             wfCons sig cr ks (parameterContext [] ks EmptyCtx wks) cs >>=? \wc ->
                 wfDecls sig cr ds >>=? \wd -> Just (WfDeclsCoCons wks wc wd)
     MkFamilyDecl ks mode rules ->
-        isTrue (consistentRules mode rules) Refl >>=? \disjoint ->
+        familyFormation ks mode rules >>=? \formation ->
             bindMaybeDep2 (wfKinds sig cr [] EmptyCtx ks) (wfFamilyRules sig cr ks rules) $ \wk wr ->
-                wfDecls sig cr ds >>=? \wd -> Just (WfDeclsFamily wk disjoint wr wd)
+                wfDecls sig cr ds >>=? \wd -> Just (WfDeclsFamily wk formation wr wd)
     MkNewDecl ks rep ->
         genericKind sig cr ks rep >>=? \(Generic wks krep) ->
             bindMaybeDep2 (I.elaborateTy Zero (lenCtx (paramCtx ks)) rep) (wfDecls sig cr ds) $ \sc wd ->
                 Just (WfDeclsNew (WfNew wks krep sc) wd)
+
+-- | Admit the exact header and refuse executable rows in a neutral declaration.
+familyFormation :: foreach (ks :: List Kind) (mode :: FamilyMode) (rules :: List FamilyRule) -> Maybe (FamilyFormation ks mode rules)
+familyFormation ks (RegisteredNeutral token) [] =
+    RegisteredFamilyFormation <$> sameRegistryParameters (linkedParameters token) ks
+familyFormation _ (RegisteredNeutral _) (_ : _) = Nothing
+familyFormation _ OpenEquations rules =
+    isTrue (consistentRules OpenEquations rules) Refl >>=? \proof -> Just (OrdinaryFamilyFormation proof)
+familyFormation _ ClosedEquations _ = Just (OrdinaryFamilyFormation Refl)
 
 -- | Check each branch under its own ordinary type telescope.
 wfFamilyRules :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ks :: List Kind) (rules :: List FamilyRule) -> Maybe (WfFamilyRules sig ks rules)

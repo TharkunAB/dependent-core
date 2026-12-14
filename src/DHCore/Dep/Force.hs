@@ -114,7 +114,12 @@ wfDeclsSize :: WfDecls sig ds -> Int
 wfDeclsSize WfDeclsNil = 1
 wfDeclsSize (WfDeclsCons wks cs ds) = 1 + wfKindsSize wks + wfConsSize cs + wfDeclsSize ds
 wfDeclsSize (WfDeclsCoCons wks cs ds) = 1 + wfKindsSize wks + wfConsSize cs + wfDeclsSize ds
-wfDeclsSize (WfDeclsFamily wk Refl wr ds) = 1 + wfKindsSize wk + wfRulesSize wr + wfDeclsSize ds
+wfDeclsSize (WfDeclsFamily wk formation wr ds) =
+    case formation of
+        OrdinaryFamilyFormation Refl -> size
+        RegisteredFamilyFormation Refl -> size
+  where
+    size = 1 + wfKindsSize wk + wfRulesSize wr + wfDeclsSize ds
 wfDeclsSize (WfDeclsNew nw ds) = 1 + wfNewSize nw + wfDeclsSize ds
 
 wfNewSize :: WfNew sig ks rep -> Int

@@ -130,7 +130,7 @@ import DHCore.Dep.AlmostDevoid (
     lookupMask (..),
  )
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (MultProd (..), instSlotAt (..), slotOrder (..))
@@ -822,7 +822,7 @@ coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
         Is2 _ t3 -> Is2 t1 t3
 coEnds _ g (CoVar _) (CVar l) = coVarEnds g l
 coEnds sig _ (CoFamily f _ ts _) (CFamily l li _ _) = case lookupVal sig l of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule _ ps rhs) -> Is2 (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
 coEnds sig g (CoFamilyCong f cs) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> Is2 (TFam f as) (TFam f bs)

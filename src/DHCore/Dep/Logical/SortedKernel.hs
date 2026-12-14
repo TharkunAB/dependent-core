@@ -55,7 +55,7 @@ module DHCore.Dep.Logical.SortedKernel (
 
 import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
 import DHCore.Dep.Family.Pattern (FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Logical.SortedComb
@@ -488,7 +488,7 @@ coS sig g cx (CoTrans c1 c2) (CTrans d1 d2) =
 coS _ g _ (CoVar x) (CVar l) = sVar g x l AccCo
 coS sig g cx (CoFamily _ _ ts _) (CFamily lf lr ka _) =
     case lookupVal sig lf of
-        Is (MkFamilyDecl _ _ rules) -> case lookupVal rules lr of
+        Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) lr of
             Is (MkFamilyRule _ ps _) ->
                 let cs = clsList g
                     st = kargsS sig g cx ts ka

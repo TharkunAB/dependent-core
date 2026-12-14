@@ -73,7 +73,7 @@ module DHCore.Dep.Sig (
 ) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
-import DHCore.Dep.Family.Equation (FamilyRule)
+import DHCore.Dep.Family.Equation (FamilyRule, executableRules (..))
 import DHCore.Dep.Family.Pattern (FamilyMode)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Syntax
@@ -284,7 +284,7 @@ familyRules [] _ = []
 familyRules (MkDecl _ _ : _) Zero = []
 familyRules (MkCoDecl _ _ : _) Zero = []
 familyRules (MkNewDecl _ _ : _) Zero = []
-familyRules (MkFamilyDecl _ _ rules : _) Zero = rules
+familyRules (MkFamilyDecl _ mode rules : _) Zero = executableRules mode rules
 familyRules (_ : ds) (Succ i) = familyRules ds i
 
 -- | A family requires nominal evidence for each argument.
@@ -628,7 +628,7 @@ galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun ModeP Required altPi 
 galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
-familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules
+familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: executableRules mode rules
 familyRulesAt (MkFamilyDecl _ _ _ : _) LHere = Refl
 familyRulesAt (MkDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkCoDecl _ _ : rest) (LThere l) = familyRulesAt rest l

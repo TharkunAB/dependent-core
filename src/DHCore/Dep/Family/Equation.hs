@@ -8,6 +8,7 @@ module DHCore.Dep.Family.Equation (
     nextVar (..),
     remainingVars (..),
     consistentRules (..),
+    executableRules (..),
 ) where
 
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
@@ -60,9 +61,19 @@ afterPat n Capture = Succ n
 afterPat n (Constructor _ ps) = nextVar n ps
 afterPat n (Promoted _ _ ps) = nextVar n ps
 
--- | Require pairwise rigid mismatch for open equations. Closed uses check priority.
+{- | Return only equations that this declaration authorizes.
+Ignore a raw rule list in the registered neutral mode. Signature
+formation also rejects a nonempty list in this mode.
+-}
+executableRules :: FamilyMode -> List FamilyRule -> List FamilyRule
+executableRules OpenEquations rs = rs
+executableRules ClosedEquations rs = rs
+executableRules (RegisteredNeutral _) _ = []
+
+-- | Require pairwise rigid mismatch for ordinary open equations.
 consistentRules :: FamilyMode -> List FamilyRule -> Bool
 consistentRules ClosedEquations _ = True
+consistentRules (RegisteredNeutral _) _ = False
 consistentRules OpenEquations [] = True
 consistentRules OpenEquations (MkFamilyRule _ ps _ : rs) = both (allApart ps rs) (consistentRules OpenEquations rs)
 

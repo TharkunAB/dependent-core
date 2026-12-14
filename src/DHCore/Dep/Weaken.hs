@@ -48,7 +48,7 @@ import DHCore.Dep.AlmostDevoid (devoidKShift, devoidShift)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy, letIndexShift)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Par (shiftSelected (..))
@@ -311,13 +311,13 @@ coWk sig c g (CoSym co) ins (CSym k) = CSym (coWk sig c g co ins k)
 coWk sig c g (CoTrans co1 co2) ins (CTrans k1 k2) = CTrans (coWk sig c g co1 ins k1) (coWk sig c g co2 ins k2)
 coWk _ _ g (CoVar _) ins (CVar l) = CVar (lookupWk g ins l)
 coWk sig c g (CoFamily _ _ ts _) ins (CFamily l li ka chosen) = case lookupVal sig l of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule binds ps rhs) -> case shiftRevTys c ts of
             Refl -> case shiftParamsListU c (revTys ts) (patternArgs Zero ps) of
                 Refl -> case shiftParamsU c (revTys ts) rhs of
                     Refl -> case eraseShiftTys c (substParamsList (revTys ts) (patternArgs Zero ps)) of
                         Refl -> case eraseShiftTys c (revTys ts) of
-                            Refl -> CFamily l li (kargsWk sig c g ts binds [] ins ka) (shiftSelected c rules (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
+                            Refl -> CFamily l li (kargsWk sig c g ts binds [] ins ka) (shiftSelected c (executableRules mode rules) (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
 coWk sig c g (CoFamilyCong _ cs) ins (CFamilyCong l ds ka kb) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
         Is2 as bs -> CFamilyCong l (coArgsWk sig c g cs ins ds) (kargsWk sig c g as ks [] ins ka) (kargsWk sig c g bs ks [] ins kb)

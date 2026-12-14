@@ -109,6 +109,7 @@ module DHCore.Dep.Typing (
     entryKinds (..),
     WfSig,
     WfDecls (..),
+    FamilyFormation (..),
     WfFamilyRules (..),
     WfNew (..),
     WfCons (..),
@@ -165,8 +166,9 @@ import DHCore.Dep.Ends (
     slotsPushTy (..),
  )
 import DHCore.Dep.Erase (eraseTys (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVar (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), executableRules (..), nextVar (..), patternArgs (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Family.RegistryToken (linkedParameters (..))
 import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (..), Neq)
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
@@ -652,9 +654,9 @@ data CoHas sig g co t1 t2 where
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
     CFamily ::
         Lookup sig f (MkFamilyDecl ks mode rules) ->
-        Lookup rules i (MkFamilyRule binds ps rhs) ->
+        Lookup (executableRules mode rules) i (MkFamilyRule binds ps rhs) ->
         KArgs sig g ts binds [] ->
-        SelectedAt rules i (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) rhs (eraseTys (revTys ts)) ->
+        SelectedAt (executableRules mode rules) i (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) rhs (eraseTys (revTys ts)) ->
         CoHas sig g (CoFamily f i ts (substParamsList (revTys ts) (patternArgs Zero ps))) (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
     CFamilyCong ::
         Lookup sig f (MkFamilyDecl ks mode rules) ->
@@ -2323,13 +2325,21 @@ data WfNew sig ks rep where
         I.ImageTy (I.Bounds Zero (lenCtx (paramCtx ks))) rep ->
         WfNew sig ks rep
 
+-- | Ordinary families check their rows. A neutral family checks its linked header.
+type FamilyFormation :: List Kind -> FamilyMode -> List FamilyRule -> Type
+data FamilyFormation ks mode rules where
+    OrdinaryFamilyFormation :: consistentRules mode rules :~: True -> FamilyFormation ks mode rules
+    RegisteredFamilyFormation ::
+        linkedParameters reference :~: ks ->
+        FamilyFormation ks (RegisteredNeutral reference) []
+
 {- | Each declaration is well formed: each datatype checks its parameter
 kinds and its constructors with its parameters as type variables, and each
 newtype checks its parameter kinds and representation type.
 -}
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
-    WfDeclsFamily :: WfKinds sig [] ks -> consistentRules mode rules :~: True -> WfFamilyRules sig ks rules -> WfDecls sig ds -> WfDecls sig (MkFamilyDecl ks mode rules : ds)
+    WfDeclsFamily :: WfKinds sig [] ks -> FamilyFormation ks mode rules -> WfFamilyRules sig ks rules -> WfDecls sig ds -> WfDecls sig (MkFamilyDecl ks mode rules : ds)
     WfDeclsNil :: WfDecls sig []
     WfDeclsCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
     WfDeclsCoCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkCoDecl ks cs : ds)

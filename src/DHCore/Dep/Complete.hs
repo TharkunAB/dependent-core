@@ -179,7 +179,7 @@ import DHCore.Dep.Context (
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.EraseCoerFree (CoerAt (..), coerUnusedKind, coerUnusedTy, coerUnusedWfKind)
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Family.Select (forgetIndex)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Par
@@ -1968,10 +1968,10 @@ completeNDevoid sig rt g (CoTrans c1 c2) ws lr (DCTrans ad1 ad2) (CTrans d1 d2) 
     Is2 _ m -> joinNomTrans sig (eraseTy m) (completeNDevoid sig rt g c1 ws lr ad1 d1) (completeNDevoid sig rt g c2 ws lr ad2 d2)
 completeNDevoid _ _ g (CoVar _) _ _ (DCVar eq) (CVar l) = devoidLookup g l eq
 completeNDevoid sig _ _ (CoFamily _ _ ts _) _ _ _ (CFamily l li _ sel) = case lookupVal sig l of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule _ ps rhs) -> case familyRulesAt sig l of
             Refl -> case eraseSubstParams (revTys ts) rhs of
-                Refl -> joinNomStep (PNFamilyBeta (Is rules) (Is rhs) (Is (eraseTys (revTys ts))) (forgetIndex sel) (parNomRefls (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps)))) (forgetIndex sel))
+                Refl -> joinNomStep (PNFamilyBeta (Is (executableRules mode rules)) (Is rhs) (Is (eraseTys (revTys ts))) (forgetIndex sel) (parNomRefls (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps)))) (forgetIndex sel))
 completeNDevoid sig rt g (CoFamilyCong f cs) ws lr (DCFamilyCong ads) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> joinNomFamily f (eraseTys as) (eraseTys bs) (completeNArgsDevoid sig rt g cs ws lr ads ds)
 completeNDevoid sig rt g (CoCon d kos) ws lr (DCCon ads) (CCon cs _ _) = case coEndsArgs sig g kos cs of

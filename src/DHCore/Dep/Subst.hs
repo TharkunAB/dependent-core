@@ -56,7 +56,7 @@ import DHCore.Dep.AlmostDevoid (devoidKSubst, devoidShiftedReplacement, devoidSu
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
@@ -662,13 +662,13 @@ coSubst _ c g _ _ _ (CoVar _) sub (CVar l) = case lookupSubst g sub l of
         Refl -> case hitOf sub of
             HitCoer _ k -> k
 coSubst sig c g g' k0 e0 (CoFamily _ _ ts _) sub (CFamily l li ka chosen) = case lookupVal sig l of
-    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+    Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule binds ps rhs) -> case substRevTys c (cohEvidence k0 e0) ts of
             Refl -> case substParamsListU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) (patternArgs Zero ps) of
                 Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) rhs of
                     Refl -> case eraseSubstTys c k0 e0 (substParamsList (revTys ts) (patternArgs Zero ps)) of
                         Refl -> case eraseSubstTys c k0 e0 (revTys ts) of
-                            Refl -> CFamily l li (kargsSubst sig c g g' k0 e0 ts binds [] sub ka) (substSelected c (eraseE e0) rules (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
+                            Refl -> CFamily l li (kargsSubst sig c g g' k0 e0 ts binds [] sub ka) (substSelected c (eraseE e0) (executableRules mode rules) (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
 coSubst sig c g g' k0 e0 (CoFamilyCong _ cs) sub (CFamilyCong l ds ka kb) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
         Is2 as bs -> CFamilyCong l (coArgsSubst sig c g g' k0 e0 cs sub ds) (kargsSubst sig c g g' k0 e0 as ks [] sub ka) (kargsSubst sig c g g' k0 e0 bs ks [] sub kb)

@@ -138,7 +138,7 @@ import DHCore.Dep.Context (
  )
 import DHCore.Dep.Ends (applyOrd (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys, eraseTys (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshCo, FreshE, FreshK, FreshRCo, FreshSubMultCo, FreshTy, LetIndexOk (..), letIndexSubst)
 import DHCore.Dep.Lemmas (isAtomSizeSubShift, shiftInstK, shiftInstTy, shiftShiftTy, shiftShiftTys, substShiftE, substShiftSubMultCo, substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
@@ -1240,7 +1240,7 @@ coStrengthenShift _ c g (CoVar x) ins (CVar l) = case lookupStrengthen c g x ins
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
 coStrengthenShift sig c g (CoFamily f _ ts pats) ins (CFamily l li ka chosen) =
     case lookupVal sig l of
-        Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+        Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
             Is (MkFamilyRule binds ps rhs) -> case shiftRevTys c ts of
                 Refl -> case shiftParamsListU c (revTys ts) (patternArgs Zero ps) of
                     Refl -> case shiftParamsU c (revTys ts) rhs of
@@ -1257,7 +1257,7 @@ coStrengthenShift sig c g (CoFamily f _ ts pats) ins (CFamily l li ka chosen) =
                                                 l
                                                 li
                                                 (kargsStrengthenShift sig c g ts binds [] ins ka)
-                                                (selectedStrengthen c rules (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) (eraseTys (revTys ts)) chosen)
+                                                (selectedStrengthen c (executableRules mode rules) (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) (eraseTys (revTys ts)) chosen)
                                             )
 coStrengthenShift sig c g (CoFamilyCong f cs) ins (CFamilyCong l ds ka kb) =
     case lookupVal sig l of
