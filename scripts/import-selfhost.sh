@@ -531,9 +531,9 @@ run_step() {
   if [[ ! -e "$WORK/failed/070" ]] && {
     ! grep -Fq 'OK   sizeSubUnique ::' "$log" ||
     ! grep -Fxq 'OK   sizeSubUnique: the kernel rejects the changed binding' "$log" ||
-    ! grep -Eq '^LOCAL ASSUMPTIONS sizeSubUnique: (none|coUnique@[0-9]+)$' "$log"
+    ! grep -Eq '^LOCAL ASSUMPTIONS sizeSubUnique: (none|coUniqueAgree@[0-9]+)$' "$log"
   }; then
-    echo "FAIL DHCore.Dep.Step (-O0): missing checked sizeSubUnique with at most the coUnique assumption" >"$WORK/logs/070.log"
+    echo "FAIL DHCore.Dep.Step (-O0): missing checked sizeSubUnique with at most the coUniqueAgree assumption" >"$WORK/logs/070.log"
     echo "DHCore.Dep.Step" >"$WORK/failed/070"
   fi
 }
