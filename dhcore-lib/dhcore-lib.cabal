@@ -72,6 +72,7 @@ library
     Data.Logic.SystemT.Open.Dependent
     Data.Logic.SystemT.Relation.Dependent
     Data.Logic.SystemT.StrongNormalization.Dependent
+    Data.Realizability.Assembly.Dependent
     Data.Realizability.Assembly.Nat.Dependent
     Data.Realizability.SystemT.Dependent
     Data.Retained.Dependent

@@ -79,6 +79,11 @@ We expect these to move upstream:
     "Data.Category.Slice.Rel.Nat.Pi.Dependent"), and @DichR@ (a
     comparison that retains the proof of @m <= n@) next to @Dich@ in
     @Data.Nat.Order.Dependent@.
+  * @Data.Realizability.Assembly.Dependent@ (14d): setoid-enriched
+    assemblies over any 'IsCombinatoryAlgebra', derived @{S, K}@ pairing
+    and currying combinators, explicit and relational-graph morphisms,
+    category laws, and finite limits (terminal object, binary products,
+    equalizers, and pullbacks).
   * @Data.Realizability.Assembly.Nat.Dependent@ (14d): the natural-number
     assembly over the combinator term model and the tracked successor.
     It uses the System T numeral relation at an explicit natural number.
