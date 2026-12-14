@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), pushedPackageTypingOpen (..), pushedPackageTyping (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), knownPackWitnessOpen (..), transportScoped (..), transportPackageValue (..), pushedPackageTypingOpen (..), pushedPackageTyping (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Complete (rClosedAllSameKind)

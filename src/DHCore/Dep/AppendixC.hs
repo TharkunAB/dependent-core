@@ -17,6 +17,8 @@ kernel:
   * "DHCore.Dep.AppendixC.ParExt": two-sided vector parallel substitution
     (C.51), two-sided multi-step parallel substitution (C.52), and
     lambda-head preservation (C.57).
+  * "DHCore.Dep.AppendixC.Regularity": kind regularity (C.43), typing
+    regularity, and unconditional proposition regularity (C.44, C.89).
   * "DHCore.Dep.AppendixC.Strengthen": unconditional structural strengthening
     across all seven judgments (C.11).
   * "DHCore.Dep.AppendixC.Scoping": erased scoping extraction, raw signature
@@ -49,6 +51,7 @@ module DHCore.Dep.AppendixC (
     module DHCore.Dep.AppendixC.Determinacy,
     module DHCore.Dep.AppendixC.OpenEval,
     module DHCore.Dep.AppendixC.ParExt,
+    module DHCore.Dep.AppendixC.Regularity,
     module DHCore.Dep.AppendixC.Scoping,
     module DHCore.Dep.AppendixC.Strengthen,
     module DHCore.Dep.AppendixC.SubcontextLookup,
@@ -65,6 +68,7 @@ import DHCore.Dep.AppendixC.ContextLemmas
 import DHCore.Dep.AppendixC.Determinacy
 import DHCore.Dep.AppendixC.OpenEval
 import DHCore.Dep.AppendixC.ParExt
+import DHCore.Dep.AppendixC.Regularity
 import DHCore.Dep.AppendixC.Scoping
 import DHCore.Dep.AppendixC.Strengthen
 import DHCore.Dep.AppendixC.SubcontextLookup

@@ -12,6 +12,23 @@ module DHCore.Dep.Preserve (
     SplitAppKind (..),
     AppChain (..),
     splitAppKind (..),
+    wfKindsAt (..),
+    EnvOkM (..),
+    EnvOk,
+    widenImageK (..),
+    kargsToEnvOk (..),
+    envLenEq (..),
+    envAllCanon (..),
+    paramsKind (..),
+    paramsIndexKind (..),
+    paramsSizeSortKind (..),
+    paramsSizeOrdLeftKind (..),
+    SlotPrefix (..),
+    spSlotAt (..),
+    spInst (..),
+    appChainToKArgs (..),
+    kargsSameLenKinds (..),
+    pushSlotsOkR (..),
     stepReflect (..),
     preserveOpen (..),
     preserve (..),
@@ -146,27 +163,31 @@ wfKindsAt wd (LookupAlg (LThere l) alg) = case wd of
     WfDeclsIdxFamily _ _ _ _ _ wd' -> wfKindsAt wd' (LookupAlg l alg)
 
 -- | Well-kinded/well-typed parameter and slot environment against a reversed telescope context.
-type EnvOk :: Sig -> List Entry -> List Entry -> List Arg -> Type
-data EnvOk sig g ps env where
-    EnvNil :: EnvOk sig g [] []
+type EnvOkM :: EvalMode -> Sig -> List Entry -> List Entry -> List Arg -> Type
+data EnvOkM m sig g ps env where
+    EnvNil :: EnvOkM m sig g [] []
     EnvType ::
         HasKind sig g t (substParamsKindD Zero env k) ->
         I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k ->
-        EnvOk sig g ps env ->
-        EnvOk sig g (EType k : ps) (ArgTy t : env)
+        EnvOkM m sig g ps env ->
+        EnvOkM m sig g (EType k : ps) (ArgTy t : env)
     EnvRet ::
         Is e ->
-        HasType sig g e (substParamsD Zero env f) ->
+        HasTypeM m sig g e (substParamsD Zero env f) ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
-        EnvOk sig g ps env ->
-        EnvOk sig g (ERet f : ps) (ArgTy (reflect e) : env)
+        EnvOkM m sig g ps env ->
+        EnvOkM m sig g (ERet f : ps) (ArgTy (reflect e) : env)
     EnvCo ::
         Is co ->
         CoHas sig g co (substParamsD Zero env l) (substParamsD Zero env r) ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) r ->
-        EnvOk sig g ps env ->
-        EnvOk sig g (ECoer l r : ps) (ArgCo co : env)
+        EnvOkM m sig g ps env ->
+        EnvOkM m sig g (ECoer l r : ps) (ArgCo co : env)
+
+-- | Runtime specialization of 'EnvOkM'.
+type EnvOk :: Sig -> List Entry -> List Entry -> List Arg -> Type
+type EnvOk = EnvOkM Runtime
 
 -- | Widen a kind scoped with zero coercion variables to allow up to @n@ coercion variables.
 widenImageK ::
@@ -175,27 +196,27 @@ widenImageK ::
     I.ImageK (I.Bounds n n) k
 widenImageK n _ (I.ImageK (Is k0) Refl) = recoverK n (I.forgetK k0) (fixedBoundK Zero n LEZero k0)
 
--- | Accumulate 'KArgs' and 'WfKinds' into an 'EnvOk' over 'paramCtxAcc' and 'revAppendTys'.
+-- | Accumulate 'KArgs' and 'WfKinds' into an 'EnvOkM' over 'paramCtxAcc' and 'revAppendTys'.
 kargsToEnvOk ::
-    forall sig g ts env.
+    forall m sig g ts env.
     foreach (ps :: List Entry) (ks :: List Kind) ->
     WfKinds sig ps ks ->
-    EnvOk sig g ps (tyArgs env) ->
+    EnvOkM m sig g ps (tyArgs env) ->
     KArgs sig g ts ks env ->
-    EnvOk sig g (paramCtxAcc ps ks) (tyArgs (revAppendTys ts env))
+    EnvOkM m sig g (paramCtxAcc ps ks) (tyArgs (revAppendTys ts env))
 kargsToEnvOk _ [] WfKindsNil eok KArgsNil = eok
 kargsToEnvOk ps (k : ks) (WfKindsCons _ scK restWf) eok (KArgsCons kt rest) =
-    kargsToEnvOk @sig @g (EType k : ps) ks restWf (EnvType kt (widenImageK (lenCtx ps) k scK) eok) rest
+    kargsToEnvOk @m @sig @g (EType k : ps) ks restWf (EnvType kt (widenImageK (lenCtx ps) k scK) eok) rest
 
--- | The lengths of the telescope context and environment in 'EnvOk' match.
-envLenEq :: EnvOk sig g ps env -> lenCtx ps :~: lenArgs env
+-- | The lengths of the telescope context and environment in 'EnvOkM' match.
+envLenEq :: EnvOkM m sig g ps env -> lenCtx ps :~: lenArgs env
 envLenEq EnvNil = Refl
 envLenEq (EnvType _ _ eok) = case envLenEq eok of Refl -> Refl
 envLenEq (EnvRet _ _ _ eok) = case envLenEq eok of Refl -> Refl
 envLenEq (EnvCo _ _ _ _ eok) = case envLenEq eok of Refl -> Refl
 
--- | Every type in an 'EnvOk' environment is canonical.
-envAllCanon :: foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) -> EnvOk sig g ps env -> AllCanonArgs env
+-- | Every type in an 'EnvOkM' environment is canonical.
+envAllCanon :: foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) -> EnvOkM m sig g ps env -> AllCanonArgs env
 envAllCanon _ _ [] [] EnvNil = Params.ACANil
 envAllCanon sig g (_ : ps) (ArgTy t : env) (EnvType kt _ eok) = Params.ACATy (kindedCanon t kt) (envAllCanon sig g ps env eok)
 envAllCanon sig g (_ : ps) (ArgTy _ : env) (EnvRet (Is e) de _ eok) = case typedCanon sig e de of
@@ -328,26 +349,27 @@ iterSubstKindSizeOrdLeft d ts SizeLe s = iterSubstKindSizeSort d ts s
 
 -- | Insert an entry at the bottom of a scoped telescope prefix without shifting any prefix entry.
 insertBottom ::
-    forall sig g tail e.
+    forall m sig g tail e.
     foreach (ps :: List Entry) (env :: List Arg) ->
-    EnvOk sig g ps env ->
+    EnvOkM m sig g ps env ->
     Insert (lenCtx ps) e (appendCtx ps tail) (appendCtx ps (e : tail))
 insertBottom [] [] EnvNil = InsZ
 insertBottom (_ : ps) (_ : env) (EnvType _ (I.ImageK (Is k0) Refl) eok) =
     case fixedK (lenCtx ps) k0 of
-        Refl -> InsS (insertBottom @sig @g @tail @e ps env eok)
+        Refl -> InsS (insertBottom @m @sig @g @tail @e ps env eok)
 insertBottom (_ : ps) (_ : env) (EnvRet _ _ (I.ImageTy (Is f0) Refl) eok) =
     case fixedTy (lenCtx ps) f0 of
-        Refl -> InsS (insertBottom @sig @g @tail @e ps env eok)
+        Refl -> InsS (insertBottom @m @sig @g @tail @e ps env eok)
 insertBottom (_ : ps) (_ : env) (EnvCo _ _ (I.ImageTy (Is l0) Refl) (I.ImageTy (Is r0) Refl) eok) =
     case fixedTy (lenCtx ps) l0 of
         Refl -> case fixedTy (lenCtx ps) r0 of
-            Refl -> InsS (insertBottom @sig @g @tail @e ps env eok)
+            Refl -> InsS (insertBottom @m @sig @g @tail @e ps env eok)
 
 -- | Weaken a scoped declaration kinding derivation by appending a base context @tail@ at the bottom.
 wkBottomKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (tail :: List Entry) (ps :: List Entry) (env :: List Arg) (f :: Ty) ->
-    EnvOk sig g ps env ->
+    EnvOkM m sig g ps env ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     HasKind sig ps f KType ->
     HasKind sig (appendCtx ps tail) f KType
@@ -355,12 +377,13 @@ wkBottomKind _ _ [] ps _ _ _ _ hk = case appendCtxNil ps of Refl -> hk
 wkBottomKind sig g (e : tail') ps env f eok sc@(I.ImageTy (Is f0) Refl) hk =
     let hk' = wkBottomKind sig g tail' ps env f eok sc hk
      in case fixedTy (lenCtx ps) f0 of
-            Refl -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @sig @g @tail' @e ps env eok) hk'
+            Refl -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @m @sig @g @tail' @e ps env eok) hk'
 
 -- | Weaken a scoped size-sort kinding derivation by appending a base context @tail@ at the bottom.
 wkBottomSizeSortKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (tail :: List Entry) (ps :: List Entry) (env :: List Arg) (f :: Ty) (s :: SizeSort) ->
-    EnvOk sig g ps env ->
+    EnvOkM m sig g ps env ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     HasKind sig ps f (sizeSortKind s) ->
     HasKind sig (appendCtx ps tail) f (sizeSortKind s)
@@ -369,16 +392,17 @@ wkBottomSizeSortKind sig g (e : tail') ps env f s eok sc@(I.ImageTy (Is f0) Refl
     let hk' = wkBottomSizeSortKind sig g tail' ps env f s eok sc hk
      in case fixedTy (lenCtx ps) f0 of
             Refl -> case s of
-                SortSize -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @sig @g @tail' @e ps env eok) hk'
-                SortExtSize -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @sig @g @tail' @e ps env eok) hk'
+                SortSize -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @m @sig @g @tail' @e ps env eok) hk'
+                SortExtSize -> kindWk @e sig (lenCtx ps) (appendCtx ps tail') f (insertBottom @m @sig @g @tail' @e ps env eok) hk'
 
--- | Lift a base substitution 'Hit' across a local prefix @loc@.
+-- | Lift a base substitution 'HitM' across a local prefix @loc@.
 liftSub ::
-    forall h0.
+    forall m h0.
     foreach (sig :: Sig) (g :: List Entry) (k0 :: RArg) (e0 :: Expr) (loc :: List Entry) ->
     Is h0 ->
-    Hit sig g k0 e0 h0 ->
-    SubstAt
+    HitM m sig g k0 e0 h0 ->
+    SubstAtM
+        m
         sig
         (lenCtx loc)
         (appendCtx loc (h0 : g))
@@ -390,11 +414,11 @@ liftSub _ _ _ _ [] ih hit = SZ ih hit
 liftSub sig g k0 e0 (_ : loc) ih hit = case shiftReplNCoh (lenCtx loc) k0 e0 of
     Refl -> under sig (lenCtx loc) (appendCtx (substCtx loc (cohEvidence k0 e0)) g) (liftSub sig g k0 e0 loc ih hit)
 
--- | Instantiate a kinding derivation across a telescope environment 'EnvOk' over base context @g@.
+-- | Instantiate a kinding derivation across a telescope environment 'EnvOkM' over base context @g@.
 envSubstKind ::
-    forall k.
+    forall m k.
     foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) (loc :: List Entry) (f :: Ty) ->
-    EnvOk sig g ps env ->
+    EnvOkM m sig g ps env ->
     HasKind sig (appendCtx loc (appendCtx ps g)) f k ->
     HasKind sig (appendCtx (iterSubstCtx Zero loc env) g) (iterSubstTy (lenCtx loc) env f) (iterSubstKind (lenCtx loc) env k)
 envSubstKind _ _ [] [] loc _ EnvNil hk = case iterSubstCtxNil Zero loc of
@@ -508,8 +532,9 @@ envSubstKind sig g (ECoer l0 r0 : ps) (ArgCo c0 : env) loc f (EnvCo (Is _) dc sc
 kinded. See Note [Preservation of the push].
 -}
 paramsKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) ->
-    EnvOk sig g ps ts ->
+    EnvOkM m sig g ps ts ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     HasKind sig ps f KType ->
     HasKind sig g (substParamsD Zero ts f) KType
@@ -521,8 +546,9 @@ paramsKind sig g ps ts f eok scF hk =
 
 -- | Instantiate the type of an erased existential index in a constructor slot.
 paramsIndexKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) ->
-    EnvOk sig g ps ts ->
+    EnvOkM m sig g ps ts ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     WfKind sig ps (KTy f) ->
     WfKind sig g (KTy (substParamsD Zero ts f))
@@ -531,8 +557,9 @@ paramsIndexKind sig g ps ts f eok sc (WfKTy kf) = WfKTy (paramsKind sig g ps ts 
 
 -- | Instantiate a scoped size-sort kinding derivation across a telescope environment.
 paramsSizeSortKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) (s :: SizeSort) ->
-    EnvOk sig g ps ts ->
+    EnvOkM m sig g ps ts ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     HasKind sig ps f (sizeSortKind s) ->
     HasKind sig g (substParamsD Zero ts f) (sizeSortKind s)
@@ -544,8 +571,9 @@ paramsSizeSortKind sig g ps ts f s eok scF hk =
 
 -- | Instantiate a scoped size-order left-operand kinding derivation across a telescope environment.
 paramsSizeOrdLeftKind ::
+    forall m.
     foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) (rel :: SizeOrdRel) (s :: SizeSort) ->
-    EnvOk sig g ps ts ->
+    EnvOkM m sig g ps ts ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
     HasKind sig ps f (sizeOrdLeftKind rel s) ->
     HasKind sig g (substParamsD Zero ts f) (sizeOrdLeftKind rel s)
@@ -1149,7 +1177,7 @@ pushSlotsOk sig g (SField mp f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2
 
 -- | The representationally pushed arguments of a constructor.
 pushSlotsOkR ::
-    forall d ks cs.
+    forall m d ks cs.
     foreach (sig :: Sig) (g :: List Entry) (allSlots :: List Slot) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (env2 :: List Arg) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
     SlotsOkM Irrel sig g allSlots xsAll kosAll esAll (tyArgs (revTys ts)) ->
     RCoHas sig g rco (tConApp d ts) (tConApp d ts2) ->
@@ -1172,10 +1200,11 @@ pushSlotsOkR ::
         (pushXsR slots j rco xs k xsAll kosAll esAll)
         (pushKosR slots j rco xsAll k kos es kosAll esAll)
         (pushEsR slots j rco xsAll k kos es kosAll esAll) ->
-    EnvOk sig g ps env2 ->
+    EnvOkM m sig g ps env2 ->
     WfSlots sig ps slots ->
-    SlotsOk sig g slots xs kos es env ->
-    SlotsOk
+    SlotsOkM m sig g slots xs kos es env ->
+    SlotsOkM
+        m
         sig
         g
         slots
