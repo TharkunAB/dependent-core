@@ -652,7 +652,7 @@ depDerivRCoExists ::
         (TExists ExplicitExists KType (TCon Zero))
 depDerivRCoExists =
     RCExists
-        (RCAll (KTm TyMatch Refl) WfKType (RCNew (LThere LHere) KArgsNil))
+        (RCAll (KTm TyMatch Refl) WfKType (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil))
         (KAll (KTm TyMatch Refl) WfKType (KCon (LThere LHere)))
         (KAll (KTm TyMatch Refl) WfKType (KCon LHere))
 
@@ -1009,7 +1009,8 @@ depLiftCo =
             (fTyTTm (fEEMatch Unmatchable))
             WfKType
             fKKType
-            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+            (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
+            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         )
 
 -- | Compile-time check of the surface bridge forward erasure theorem.
@@ -2355,7 +2356,7 @@ depDerivCoSelMult =
     CSelMult
         OrdinaryFun
         OrdinaryFun
-        (CArr (KTm TyMatch Refl) (CRefl KMultOne) (CRefl (KCon LHere)) (CRefl (KCon LHere)))
+        (CArr (KTm TyMatch Refl) (CRefl KMultOne) KMultOne KMultOne (CRefl (KCon LHere)) (KCon LHere) (KCon LHere) (CRefl (KCon LHere)) (LiftedResult (KCon LHere)) (LiftedResult (KCon LHere)))
 
 -- | Slice 9f Phase 1: equational representational multiplicity projection 'CSelMultR'.
 depDerivCoSelMultR ::
@@ -2381,7 +2382,7 @@ depDerivCoMultMul ::
         (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany))
         (TMultMul TMultOne TMultMany)
         (TMultMul TMultOne TMultMany)
-depDerivCoMultMul = CMultMul (CRefl KMultOne) (CRefl KMultMany)
+depDerivCoMultMul = CMultMul (CRefl KMultOne) (CRefl KMultMany) KMultOne KMultOne KMultMany KMultMany
 
 -- | Slice 9f Phase 1: syntactic bridge round-trip law 'tyToMultMultToTy'.
 depTyToMultMultToTy :: foreach (m :: Mult) -> tyToMult (multToTy m) :~: Just m

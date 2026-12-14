@@ -11611,8 +11611,13 @@ trExpr env expr = case expr of
                     if null alts'
                         then do
                             eqs <- envEqs env
-                            sig <- currentSig
-                            case findApartCo eqs <|> findApartCallCo sig env eqs of
+                            apartProof <- case findApartCo eqs of
+                                Just proof -> pure (Just proof)
+                                Nothing -> do
+                                    proxyD <- ensureProxyDecl
+                                    sig' <- currentSig
+                                    pure (findApartCallCo (Just proxyD) sig' env eqs)
+                            case apartProof of
                                 Just proof -> EAbsurd <$> trTy env resTy <*> pure proof
                                 Nothing -> trCase env scrut b resTy []
                         else trCase env scrut b resTy alts'
@@ -14643,30 +14648,37 @@ absurdAlt apartness env0 dc slots ty = do
         RetainedFailureDefault -> envEqsFrom isRetainedCaseEvidence env0
         FailureDefault vs -> envEqsFrom (namedCaseEvidence vs) env0
         _ -> envEqs env0
-    sig <- currentSig
-    go sig env0 eqs0 slots ty
+    go env0 eqs0 slots ty
   where
-    findApart sig scope eqs =
-        findApartCo eqs <|> case apartness of
-            InferApartness -> findApartCallCo sig scope eqs
-            _ -> Nothing
+    findApart scope eqs =
+        case findApartCo eqs of
+            Just co -> pure (Just co)
+            Nothing -> case apartness of
+                InferApartness -> do
+                    proxyD <- ensureProxyDecl
+                    sig' <- currentSig
+                    pure (findApartCallCo (Just proxyD) sig' scope eqs)
+                _ -> pure Nothing
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
-    go sig curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
-    go sig curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
-    go sig curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
+    go curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) = do
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
             env' = BAnon : curEnv
-         in case findApart sig env' eqs' of
-                Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
-                Nothing -> ECoLam t1 t2 <$> go sig env' eqs' ss b
-    go sig curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) = ELamR ModeP Required mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
-    go sig curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs (SSizeOrd{} : ss) (TSizeArr p b) = ESizeOrdLam p <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs [] r = case findApart sig curEnv eqs of
-        Just co -> pure (EAbsurd r co)
-        Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
-    go _ _ _ _ _ = failM "importer bug: an alternative type does not match its constructor"
+        found <- findApart env' eqs'
+        case found of
+            Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
+            Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
+    go curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) = ELamR ModeP Required mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
+    go curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go curEnv eqs (SSizeOrd{} : ss) (TSizeArr p b) = ESizeOrdLam p <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go curEnv eqs [] r = do
+        found <- findApart curEnv eqs
+        case found of
+            Just co -> pure (EAbsurd r co)
+            Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
+    go _ _ _ _ = failM "importer bug: an alternative type does not match its constructor"
 
 -- | Collect nominal equality coercions bound in @env@.
 envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
@@ -14786,8 +14798,8 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
 transparent or step-reducible calls to expose apart outer heads when
 'findApartCo' alone does not find a contradiction.
 -}
-findApartCallCo :: Sig -> [Bnd] -> [(Ty, Ty, Co)] -> Maybe Co
-findApartCallCo sig curEnv eqs0
+findApartCallCo :: Maybe Int -> Sig -> [Bnd] -> [(Ty, Ty, Co)] -> Maybe Co
+findApartCallCo mProxyD sig curEnv eqs0
     | null derived = Nothing
     | otherwise = findApartCo (eqs0 ++ derived)
   where
@@ -14855,12 +14867,12 @@ findApartCallCo sig curEnv eqs0
                   directEdge = (other, reflect newExpr, c1)
                   redEdges = case unfoldTransparentHead sig curEnv newExpr of
                     Just (cUnf, unfE) ->
-                        let (mcStep, nfTy) = case whnfCoAbstracting sig 12 unfE of
+                        let (mcStep, nfTy) = case whnfCoAbstracting mProxyD sig 12 unfE of
                                 Just (cStep, t) -> (Just cStep, t)
                                 Nothing -> (Nothing, reflect unfE)
                             cRed = maybe (CoTrans c1 cUnf) (CoTrans (CoTrans c1 cUnf)) mcStep
                          in [(other, nfTy, cRed)]
-                    Nothing -> case whnfCoAbstracting sig 12 newExpr of
+                    Nothing -> case whnfCoAbstracting mProxyD sig 12 newExpr of
                         Just (cStep, nfTy) -> [(other, nfTy, CoTrans c1 cStep)]
                         Nothing -> []
             , edge <- directEdge : redEdges
@@ -14895,9 +14907,10 @@ exprSizeGt limit e0 = go [e0] (limit + 1)
 
 {- | Abstract a large leading value argument to a lambda head with 'CoAll'+'CoInst'
 before weak-head reduction so 'CoStep' chains do not duplicate closed recursive groups.
+Wrap the value-kinded calculation in 'Proxy' so 'CoAll' quantifies a body of kind 'KType'.
 -}
-whnfCoAbstracting :: Sig -> Int -> Expr -> Maybe (Co, Ty)
-whnfCoAbstracting sig fuel e = case splitCallArgs e of
+whnfCoAbstracting :: Maybe Int -> Sig -> Int -> Expr -> Maybe (Co, Ty)
+whnfCoAbstracting mProxyD sig fuel e = case splitCallArgs e of
     (h@(ELamR _ _ _ domTy _), a0 : rest)
         | exprSizeGt 40 a0
         , reflect a0 == TTm a0 ->
@@ -14911,12 +14924,26 @@ whnfCoAbstracting sig fuel e = case splitCallArgs e of
     fallback = case whnfCo sig fuel e of
         (Just cStep, nf) -> Just (cStep, reflect nf)
         (Nothing, _) -> Nothing
+    liftedResTy :: Expr -> Maybe Ty
+    liftedResTy (ECon d _ ts _ _ _ _) = Just (tConApp d ts)
+    liftedResTy (EMatch _) = Just TMatchability
+    liftedResTy EMultOne = Just TMultiplicity
+    liftedResTy EMultMany = Just TMultiplicity
+    liftedResTy (EMultMul _ _) = Just TMultiplicity
+    liftedResTy ESize0 = Just TSize
+    liftedResTy (ESizeUp _) = Just TSize
+    liftedResTy (ESizeMax _ _) = Just TSize
+    liftedResTy (ESizeFin _) = Just TExtSize
+    liftedResTy ESizeInfty = Just TExtSize
+    liftedResTy _ = Nothing
     tryAbstract h domTy a0 rest =
         let symE = foldl EApp (shiftEN 1 h) (EVar Zero : map (shiftEN 1) rest)
-         in case whnfCo sig fuel symE of
-                (Just cSym, nfSym)
-                    | hasOuterHead (reflect nfSym) ->
-                        let c = CoInst (CoAll ModeP unmatchableTy (KTy domTy) cSym) (CoRefl (TTm a0))
+         in case (mProxyD, whnfCo sig fuel symE) of
+                (Just proxyD, (Just cSym, nfSym))
+                    | hasOuterHead (reflect nfSym)
+                    , Just resTy <- liftedResTy nfSym ->
+                        let wrapped = CoAll ModeP unmatchableTy (KTy domTy) (CoCon (nat proxyD) [CoRefl resTy, cSym])
+                            c = CoNth (nat 1) (CoInst wrapped (CoRefl (TTm a0)))
                             nfTy = substTy Zero (typeRepl (TTm a0)) (reflect nfSym)
                          in Just (c, nfTy)
                 _ -> fallback
@@ -15170,7 +15197,13 @@ trCaseR env scrut b resTy alts = do
                                             pure (wrapFields (ECoLam lhs proTy (delayResult body)))
                                         _ -> do
                                             let eqs' = (shiftTy 0 lhs, shiftTy 0 proTy, CoVar (nat 0)) : shiftEqsN (k + 1) eqs0
-                                            case findApartCo eqs' <|> findApartCallCo sig (BRefinement lhs proTy : anon ++ env) eqs' of
+                                            apartProof <- case findApartCo eqs' of
+                                                Just co -> pure (Just co)
+                                                Nothing -> do
+                                                    proxyD <- ensureProxyDecl
+                                                    sig' <- currentSig
+                                                    pure (findApartCallCo (Just proxyD) sig' (BRefinement lhs proTy : anon ++ env) eqs')
+                                            case apartProof of
                                                 Just co -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted co)))
                                                 Nothing -> failM ("no alternative for " ++ pp dc)
                         else
@@ -15233,7 +15266,7 @@ trCaseR env scrut b resTy alts = do
                                         _ -> failM ("alternative binders of a retained GADT match do not match constructor: " ++ pp dc)
                                     Nothing ->
                                         let altTyR = galtRTy slots pis argEnv scrutRef (nat d) tag ts ord r [] [] []
-                                         in gadtRetMissingAlt sig env eqs0 dc slots altTyR defaultRhss resTy delayResult
+                                         in gadtRetMissingAlt env eqs0 dc slots altTyR defaultRhss resTy delayResult
             pure (finishCase (ECaseR q scrutRef scrut' (CoRefl scrutRef) r alts'))
 
 -- | Retained lambdas over the fields of an alternative of a retained match.
@@ -15341,7 +15374,6 @@ either an apartness contradiction from the constructor equations or the
 @DEFAULT@ right-hand side.
 -}
 gadtRetMissingAlt ::
-    Sig ->
     [Bnd] ->
     [(Ty, Ty, Co)] ->
     DataCon ->
@@ -15351,31 +15383,38 @@ gadtRetMissingAlt ::
     R.Type ->
     (Expr -> Expr) ->
     M Expr
-gadtRetMissingAlt sig env0 eqs0 dc slots0 ty0 defaultRhss resTy delayResult =
+gadtRetMissingAlt env0 eqs0 dc slots0 ty0 defaultRhss resTy delayResult =
     go env0 eqs0 slots0 ty0
   where
     shiftEqs = map (\(a, b', c) -> (shiftTy Zero a, shiftTy Zero b', shiftCo Zero c))
-    findApart curEnv eqs = findApartCo eqs <|> findApartCallCo sig curEnv eqs
+    findApartM curEnv eqs = case findApartCo eqs of
+        Just co -> pure (Just co)
+        Nothing -> do
+            proxyD <- ensureProxyDecl
+            sig' <- currentSig
+            pure (findApartCallCo (Just proxyD) sig' curEnv eqs)
     go curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) =
         ETLam ModeP kd <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
     go curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) =
         ECoLamR t1 t2 <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
+    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) = do
         let env' = BRefinement t1 t2 : curEnv
             eqs' = (shiftTy Zero t1, shiftTy Zero t2, CoVar Zero) : shiftEqs eqs
-         in case findApart env' eqs' of
-                Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
-                Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
+        mApart <- findApartM env' eqs'
+        case mApart of
+            Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
+            Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
     go curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) =
         ELamR ModeP Required mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs [] (TCoArr lhs rhs r') =
+    go curEnv eqs [] (TCoArr lhs rhs r') = do
         let env' = BRefinement lhs rhs : curEnv
             eqs' = (shiftTy Zero lhs, shiftTy Zero rhs, CoVar Zero) : shiftEqs eqs
-         in case findApart env' eqs' of
-                Just co -> pure (ECoLam lhs rhs (EAbsurd r' co))
-                Nothing -> case defaultRhss of
-                    [defRhs] -> ECoLam lhs rhs . delayResult <$> trExprAt env' resTy defRhs
-                    _ -> failM ("no alternative for " ++ pp dc)
+        mApart <- findApartM env' eqs'
+        case mApart of
+            Just co -> pure (ECoLam lhs rhs (EAbsurd r' co))
+            Nothing -> case defaultRhss of
+                [defRhs] -> ECoLam lhs rhs . delayResult <$> trExprAt env' resTy defRhs
+                _ -> failM ("no alternative for " ++ pp dc)
     go _ _ _ _ = failM ("importer bug: retained GADT alternative type does not match constructor: " ++ pp dc)
 
 {- | Bridge the right-hand side of GHC's trailing retained-match coercion

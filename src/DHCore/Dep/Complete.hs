@@ -2103,7 +2103,7 @@ completeNDevoid sig rt g (CoCall f kos) ws lr (DCCall ads) (CCall cs _ _) = case
     Is2 us1 us2 -> case callErase f us1 of
         Refl -> case callErase f us2 of
             Refl -> joinNomApply (eraseE f) (eraseTys us1) (eraseTys us2) (completeNArgsDevoid sig rt g kos ws lr ads cs)
-completeNDevoid sig rt g (CoMultMul c1 c2) ws lr (DCMultMul ad1 ad2) (CMultMul d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoMultMul c1 c2) ws lr (DCMultMul ad1 ad2) (CMultMul d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case coEnds sig g c2 d2 of
         Is2 q1 q2 ->
             joinNomNode
@@ -2121,7 +2121,7 @@ completeNDevoid sig rt g (CoSelMult co) ws lr (DCSelMult ad) (CSelMult v1 v2 c) 
 completeNDevoid sig rt g (CoSelMultR rco) ws lr (DCSelMultR ad) (CSelMultR v1 v2 r) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case funJoinsRep sig rt u1 u2 v1 v2 (completeRDevoid sig rt g rco ws lr ad r) of
         FunJoins _ _ jpi _ _ -> jpi
-completeNDevoid sig rt g (CoArr tm m cpi c1 c2) ws lr (DCArr adpi ad1 ad2) (CArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+completeNDevoid sig rt g (CoArr tm m cpi c1 c2) ws lr (DCArr adpi ad1 ad2) (CArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
     Is2 p1 p2 -> case coEnds sig g c1 d1 of
         Is2 a1 a2 -> case coEnds sig g c2 d2 of
             Is2 b1 b2 ->
@@ -2157,7 +2157,7 @@ completeNDevoid sig rt g (CoAllD tm cm kco cb) ws lr (DCAllD adm adk adb) (CAllD
                                 (ACons2 (joinNomBind (completeNDevoid sig rt (EType k1 : g) cb ws lr adb db)) ANil2)
                             )
                         )
-completeNDevoid sig rt g (CoAll tm m k co) ws lr (DCAll ad) (CAll _ _ d) = case coEnds sig (EType k : g) co d of
+completeNDevoid sig rt g (CoAll tm m k co) ws lr (DCAll ad) (CAll _ _ _ _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 ->
         joinNomNode
             (Succ (Succ Zero))
@@ -2284,7 +2284,7 @@ completeNDevoid sig rt g (CoCoInst co c1 c2) ws lr (DCCoInst ad _ _) (CCoInst d 
 completeNDevoid _ _ _ (CoGReflFun _ _) _ _ _ (CGReflFun _) = joinNomRefl
 completeNDevoid _ _ _ (CoGRefl t _) _ _ _ (CGRefl _ _ _) = case eraseUnreflect t of
     Refl -> joinNomRefl
-completeNDevoid sig rt g (CoFieldR j _ xs kos es rco) ws lr (DCFieldR _ adrco) (CFieldR r eq1 eq2 ld lc slK sa slotsOk eqL eqR) =
+completeNDevoid sig rt g (CoFieldR j _ xs kos es rco) ws lr (DCFieldR _ adrco) (CFieldR r eq1 eq2 ld lc slK _ sa slotsOk eqL eqR) =
     completeFieldNomDevoid sig rt g j xs kos es rco ws lr adrco r eq1 eq2 ld lc slK sa slotsOk eqL eqR
 completeNDevoid sig rt g (CoCoArrL rco) ws lr (DCCoArrL adrco) (CCoArrL r) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case coArrParts (Is u1) of
@@ -2365,7 +2365,7 @@ completeNDevoid sig rt g (CoLet _ ca ce cb) ws lr (DCLet _ ade adb) (CLet _ da _
                                         (joinNomLam (completeNDevoid sig rt (ETerm a1 : g) cb ws lr adb db))
                                         (completeNDevoid sig rt g ce ws lr ade de)
 completeNDevoid _ _ _ (CoAbsurd _ _ _) _ _ _ (CAbsurd _ _ _ _ _ _ _) = joinNomRefl
-completeNDevoid sig rt g (CoSizeUp co) ws lr (DCSizeUp ad) (CSizeUp d) = case coEnds sig g co d of
+completeNDevoid sig rt g (CoSizeUp co) ws lr (DCSizeUp ad) (CSizeUp d _ _) = case coEnds sig g co d of
     Is2 i1 i2 ->
         joinNomNode
             (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
@@ -2377,7 +2377,7 @@ completeNDevoid sig rt g (CoSizeUpDom co) ws lr (DCSizeUpDom ad) (CSizeUpDom d) 
     Is2 (TSizeUp i1) (TSizeUp i2) ->
         case nodeJoinNom [UNom (eraseTy i1)] [UNom (eraseTy i2)] (completeNDevoid sig rt g co ws lr ad d) of
             NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
-completeNDevoid sig rt g (CoSizeMax c1 c2) ws lr (DCSizeMax ad1 ad2) (CSizeMax d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoSizeMax c1 c2) ws lr (DCSizeMax ad1 ad2) (CSizeMax d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 ->
             joinNomNode
@@ -2389,7 +2389,7 @@ completeNDevoid sig rt g (CoSizeMax c1 c2) ws lr (DCSizeMax ad1 ad2) (CSizeMax d
                     (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
                     (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
                 )
-completeNDevoid sig rt g (CoSizeFin co) ws lr (DCSizeFin ad) (CSizeFin d) = case coEnds sig g co d of
+completeNDevoid sig rt g (CoSizeFin co) ws lr (DCSizeFin ad) (CSizeFin d _ _) = case coEnds sig g co d of
     Is2 i1 i2 ->
         joinNomNode
             (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
@@ -2401,7 +2401,7 @@ completeNDevoid sig rt g (CoSizeFinDom co) ws lr (DCSizeFinDom ad) (CSizeFinDom 
     Is2 (TSizeFin i1) (TSizeFin i2) ->
         case nodeJoinNom [UNom (eraseTy i1)] [UNom (eraseTy i2)] (completeNDevoid sig rt g co ws lr ad d) of
             NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
-completeNDevoid sig rt g (CoSizeLt s c1 c2) ws lr (DCSizeLt ad1 ad2) (CSizeLt d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoSizeLt s c1 c2) ws lr (DCSizeLt ad1 ad2) (CSizeLt d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 ->
             joinNomNode
@@ -2413,7 +2413,7 @@ completeNDevoid sig rt g (CoSizeLt s c1 c2) ws lr (DCSizeLt ad1 ad2) (CSizeLt d1
                     (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
                     (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
                 )
-completeNDevoid sig rt g (CoSizeLe s c1 c2) ws lr (DCSizeLe ad1 ad2) (CSizeLe d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoSizeLe s c1 c2) ws lr (DCSizeLe ad1 ad2) (CSizeLe d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 ->
             joinNomNode
@@ -2441,7 +2441,7 @@ completeNDevoid sig rt g (CoSizeOrdR co) ws lr (DCSizeOrdR ad) (CSizeOrdLeR d) =
     Is2 (TSizeLe _ i1 j1) (TSizeLe _ i2 j2) ->
         case nodeJoinNom [UNom (eraseTy i1), UNom (eraseTy j1)] [UNom (eraseTy i2), UNom (eraseTy j2)] (completeNDevoid sig rt g co ws lr ad d) of
             NodeJoinNom (ACons2 _ (ACons2 jj _)) -> nomJoinNom jj
-completeNDevoid sig rt g (CoSizeSub c1 c2) ws lr (DCSizeSub ad1 ad2) (CSizeSub d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoSizeSub c1 c2) ws lr (DCSizeSub ad1 ad2) (CSizeSub d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 a1 a2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 ->
             joinNomNode
@@ -2461,7 +2461,7 @@ completeNDevoid sig rt g (CoSizeSubR co) ws lr (DCSizeSubR ad) (CSizeSubR d) = c
     Is2 (TSizeSub a1 b1) (TSizeSub a2 b2) ->
         case nodeJoinNom [UNom (eraseTy a1), UNom (eraseTy b1)] [UNom (eraseTy a2), UNom (eraseTy b2)] (completeNDevoid sig rt g co ws lr ad d) of
             NodeJoinNom (ACons2 _ (ACons2 jb _)) -> nomJoinNom jb
-completeNDevoid sig rt g (CoDelayed s c1 c2) ws lr (DCDelayed ad1 ad2) (CDelayed d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoDelayed s c1 c2) ws lr (DCDelayed ad1 ad2) (CDelayed d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 f1 f2 ->
             joinNomNode
@@ -2495,7 +2495,7 @@ completeNDevoid sig rt g (CoDelayedFn rco) ws lr (DCDelayedFn ad) (CDelayedFn d)
                     [UNom (eraseTy i2), UNom (eraseTy f2)]
                     (completeRDevoid sig rt g rco ws lr ad d) of
                     NodeJoinRepSucc (ACons2 _ (ACons2 jf _)) -> nomJoinFromRep jf
-completeNDevoid sig rt g (CoSizeArr c1 c2) ws lr (DCSizeArr ad1 ad2) (CSizeArr d1 d2) = case coEnds sig g c1 d1 of
+completeNDevoid sig rt g (CoSizeArr c1 c2) ws lr (DCSizeArr ad1 ad2) (CSizeArr d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 ->
             joinNomNode
@@ -2834,7 +2834,7 @@ completeRDevoid sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) 
     Is2 _ (TExists h k2 b2) ->
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeRDevoid sig rt g co ws lr ad dc)
          in markerJoin sig rt k1 k2 agreement
-completeRDevoid sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr (DRCPackPush ad) (RCPackField _ _ _ dc) = case rcoEnds sig g co dc of
+completeRDevoid sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr (DRCPackPush ad) (RCPackField _ _ _ _ dc) = case rcoEnds sig g co dc of
     Is2 _ (TExists h k2 b2) ->
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeRDevoid sig rt g co ws lr ad dc)
             marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
@@ -2884,7 +2884,7 @@ completeRDevoid sig rt _ (RCoNew d ts) _ (MkLeastRoles rsig _) _ (RCNew ld kargs
                                             sl
                                             (parRoleArgsRefl sig rt (rolesOf rt d) (eraseTys ts) (sameLenToPrefix (rolesOf rt d) (eraseTys ts) sl))
                                         )
-completeRDevoid sig rt g (RCoArr tm m cpi c1 c2) ws lr (DRCArr adpi ad1 ad2) (RCArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+completeRDevoid sig rt g (RCoArr tm m cpi c1 c2) ws lr (DRCArr adpi ad1 ad2) (RCArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
     Is2 p1 p2 -> case rcoEnds sig g c1 d1 of
         Is2 a1 a2 -> case rcoEnds sig g c2 d2 of
             Is2 b1 b2 ->
@@ -2906,7 +2906,7 @@ completeRDevoid sig rt g (RCoArr tm m cpi c1 c2) ws lr (DRCArr adpi ad1 ad2) (RC
                     (completeNDevoid sig rt g cpi ws lr adpi dpi)
                     (completeRDevoid sig rt g c1 ws lr ad1 d1)
                     (joinRepShift sig rt Zero (eraseTy b1) (eraseTy b2) (completeRDevoid sig rt g c2 ws lr ad2 d2))
-completeRDevoid sig rt g (RCoAll tm m k r) ws lr (DRCAll ad) (RCAll _ _ d) = case rcoEnds sig (EType k : g) r d of
+completeRDevoid sig rt g (RCoAll tm m k r) ws lr (DRCAll ad) (RCAll _ _ _ _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 ->
         joinRepNodeSucc
             sig
@@ -3117,9 +3117,9 @@ completeRDevoid sig rt g (RCoRCoInst rco co) ws lr (DRCRCoInst ad _) (RCCoInstR 
                         case eraseInstRCo b1 (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco)))) of
                             Refl -> case eraseInstRCo b2 co of
                                 Refl -> joinRepSubst sig rt Zero (nthU [] Zero) (eraseTy b1) (eraseTy b2) (bindJoinRep jb)
-completeRDevoid sig rt g (RCoField j k xs kos es rco) ws lr (DRCField _ ad) (RCField d eq1 eq2 ld lc slK sa slotsOk eqL eqR) =
+completeRDevoid sig rt g (RCoField j k xs kos es rco) ws lr (DRCField _ ad) (RCField d eq1 eq2 ld lc slK _ sa slotsOk eqL eqR) =
     completeFieldRepDevoid sig rt g j k xs kos es rco ws lr ad d eq1 eq2 ld lc slK sa slotsOk eqL eqR
-completeRDevoid sig rt g (RCoSizeArr c1 r2) ws lr (DRCSizeArr ad1 ad2) (RCSizeArr d1 d2) = case coEnds sig g c1 d1 of
+completeRDevoid sig rt g (RCoSizeArr c1 r2) ws lr (DRCSizeArr ad1 ad2) (RCSizeArr d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case rcoEnds sig g r2 d2 of
         Is2 b1 b2 ->
             joinRepNodeSucc

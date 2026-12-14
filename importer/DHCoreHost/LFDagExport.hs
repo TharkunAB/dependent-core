@@ -3798,10 +3798,14 @@ emitCoHas sig g (CoNth k co) (CNthPro dc l1 l2) = do
             nid <- emitJudge JCNthPro [gId, coId, d1Id, i1Id, ts1Id, fs1Id, d2Id, i2Id, ts2Id, fs2Id, kId, f1Id, f2Id, pDc, pL1, pL2]
             pure (nid, f1, f2)
         _ -> failDag "internal error: CNthPro endpoints are not TPro"
-emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ d1 d2) = do
+emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ _ _ d1 ka1 ka2 d2 rb1 rb2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitCoHas sig g c1 d1
+    (pKa1, _) <- emitHasKind sig g a1 ka1
+    (pKa2, _) <- emitHasKind sig g a2 ka2
     (p2, b1, b2) <- emitCoHas sig g c2 d2
+    pKb1 <- emitRuntimeLifted sig g b1 rb1
+    pKb2 <- emitRuntimeLifted sig g b2 rb2
     gId <- emitCtx g
     mfId <- emitTy mf
     c1Id <- emitCo c1
@@ -3810,19 +3814,21 @@ emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ d1 d2) = d
     a2Id <- emitTy a2
     b1Id <- emitTy b1
     b2Id <- emitTy b2
-    nid <- emitJudge JCArr [gId, mfId, c1Id, c2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, p2]
+    nid <- emitJudge JCArr [gId, mfId, c1Id, c2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, pKa1, pKa2, p2, pKb1, pKb2]
     pure (nid, TArr ModeP mf TMultMany a1 b1, TArr ModeP mf TMultMany a2 b2)
-emitCoHas sig g (CoAll ModeP mf k co) (CAll dmf wk dc) = do
+emitCoHas sig g (CoAll ModeP mf k co) (CAll dmf wk kb1 kb2 dc) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
     (pDc, b1, b2) <- emitCoHas sig (EType k : g) co dc
+    (pKb1, _) <- emitHasKind sig (EType k : g) b1 kb1
+    (pKb2, _) <- emitHasKind sig (EType k : g) b2 kb2
     gId <- emitCtx g
     mfId <- emitTy mf
     kId <- emitKind k
     coId <- emitCo co
     b1Id <- emitTy b1
     b2Id <- emitTy b2
-    nid <- emitJudge JCAll [gId, mfId, kId, coId, b1Id, b2Id, pMf, pWk, pDc]
+    nid <- emitJudge JCAll [gId, mfId, kId, coId, b1Id, b2Id, pMf, pWk, pKb1, pKb2, pDc]
     pure (nid, TAll ModeP mf k b1, TAll ModeP mf k b2)
 emitCoHas _ _ co _ = failDag ("unsupported CoHas derivation constructor in LF fragment for: " ++ take 48 (show co))
 
@@ -3893,10 +3899,14 @@ emitRCoHas sig g (RCoNew d ts) (RCNew ld ka) = do
             nid <- emitJudge JRCNew [gId, dId, tsId, ksId, repId, lhsId, rtsId, envId, rhsId, pSig, pKa, pLhs, pRev, pTa, pSub]
             pure (nid, lhs, rhs)
         _ -> failDag "internal error: RCNew declaration is not MkNewDecl"
-emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ d1 d2) = do
+emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ _ _ d1 ka1 ka2 d2 rb1 rb2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitRCoHas sig g r1 d1
+    (pKa1, _) <- emitHasKind sig g a1 ka1
+    (pKa2, _) <- emitHasKind sig g a2 ka2
     (p2, b1, b2) <- emitRCoHas sig g r2 d2
+    pKb1 <- emitRuntimeLifted sig g b1 rb1
+    pKb2 <- emitRuntimeLifted sig g b2 rb2
     gId <- emitCtx g
     mfId <- emitTy mf
     r1Id <- emitRCo r1
@@ -3905,19 +3915,21 @@ emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ d1 d2) 
     a2Id <- emitTy a2
     b1Id <- emitTy b1
     b2Id <- emitTy b2
-    nid <- emitJudge JRCArr [gId, mfId, r1Id, r2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, p2]
+    nid <- emitJudge JRCArr [gId, mfId, r1Id, r2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, pKa1, pKa2, p2, pKb1, pKb2]
     pure (nid, TArr ModeP mf TMultMany a1 b1, TArr ModeP mf TMultMany a2 b2)
-emitRCoHas sig g (RCoAll ModeP mf k r) (RCAll dmf wk dr) = do
+emitRCoHas sig g (RCoAll ModeP mf k r) (RCAll dmf wk kb1 kb2 dr) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
     (pDr, b1, b2) <- emitRCoHas sig (EType k : g) r dr
+    (pKb1, _) <- emitHasKind sig (EType k : g) b1 kb1
+    (pKb2, _) <- emitHasKind sig (EType k : g) b2 kb2
     gId <- emitCtx g
     mfId <- emitTy mf
     kId <- emitKind k
     rId <- emitRCo r
     b1Id <- emitTy b1
     b2Id <- emitTy b2
-    nid <- emitJudge JRCAll [gId, mfId, kId, rId, b1Id, b2Id, pMf, pWk, pDr]
+    nid <- emitJudge JRCAll [gId, mfId, kId, rId, b1Id, b2Id, pMf, pWk, pKb1, pKb2, pDr]
     pure (nid, TAll ModeP mf k b1, TAll ModeP mf k b2)
 emitRCoHas _ _ rco _ = failDag ("unsupported RCoHas derivation constructor in LF fragment for: " ++ take 48 (show rco))
 

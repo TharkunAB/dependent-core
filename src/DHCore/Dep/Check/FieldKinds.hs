@@ -324,14 +324,14 @@ rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case al
                                     )
 
 -- | Project an earlier slot at its required role from a representational coercion.
-repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> LookupAlg sig d ps cs -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOkM Irrel sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
-repProjection slots j c as bs xs ks es dc le re ld lc sl ok n roleTag sa =
+repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> LookupAlg sig d ps cs -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> sameLenKinds ps bs :~: True -> SlotsOkM Irrel sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
+repProjection slots j c as bs xs ks es dc le re ld lc sl1 sl2 ok n roleTag sa =
     let ord = slotOrder slots
      in case Is (instSlotAt slots n (tyArgs (revTys as)) xs ks es) of
             Is (Just a) -> case Is (instSlotAt slots n (tyArgs (revTys bs)) (pushXsOrdR ord j c xs Zero xs ks es) (pushKosOrdR ord j c xs Zero ks es ks es) (pushEsOrdR ord j c xs Zero ks es ks es)) of
                 Is (Just b) -> case roleTag of
-                    RNom -> Just (NomProjection (Is (CoFieldR j n xs ks es c)) (Is2 a b) (CFieldR dc le re ld lc sl sa ok Refl Refl))
-                    RRep -> Just (RepProjection (Is (RCoField j n xs ks es c)) (Is2 a b) (RCField dc le re ld lc sl sa ok Refl Refl))
+                    RNom -> Just (NomProjection (Is (CoFieldR j n xs ks es c)) (Is2 a b) (CFieldR dc le re ld lc sl1 sl2 sa ok Refl Refl))
+                    RRep -> Just (RepProjection (Is (RCoField j n xs ks es c)) (Is2 a b) (RCField dc le re ld lc sl1 sl2 sa ok Refl Refl))
                     RPhant -> Nothing
                 _ -> Nothing
             _ -> Nothing

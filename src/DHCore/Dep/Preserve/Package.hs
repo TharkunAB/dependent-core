@@ -190,6 +190,8 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kb1 k
             RCAll
                 (KTm TyMatch Refl)
                 WfKType
+                kb1
+                kb2
                 ( RCCon
                     rs
                     lf
@@ -251,7 +253,7 @@ pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) ta
         w2 = adjustPackWitness k2 w marker
         kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
         kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
-     in (kw2, TyCastR de (RCPackField v (toIrrel dp) target dc) kr)
+     in (kw2, TyCastR de (RCPackField v tags (toIrrel dp) target dc) kr)
 
 -- | Recover the precise witness and payload produced by a closed package cast step.
 pushedPackageTyping ::

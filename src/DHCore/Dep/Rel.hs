@@ -339,11 +339,11 @@ rxCo r (CCase dr ds ks dl du) = case relaxRel r of
     Refl -> CCase (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
 rxCo r (CCall cs d1 d2) = case relaxRel r of
     Refl -> CCall (rxCoArgs r cs) d1 d2
-rxCo r (CMultMul c1 c2) = CMultMul (rxCo r c1) (rxCo r c2)
+rxCo r (CMultMul c1 c2 kp1 kp2 kq1 kq2) = CMultMul (rxCo r c1) (rxCo r c2) (rxKind r kp1) (rxKind r kp2) (rxKind r kq1) (rxKind r kq2)
 rxCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (rxCo r d)
 rxCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (rxRCo r d)
-rxCo r (CArr km dpi d1 d2) = CArr (rxKind r km) (rxCo r dpi) (rxCo r d1) (rxCo r d2)
-rxCo r (CAll km wk d) = CAll (rxKind r km) (rxWfKind r wk) (rxCo (RSame r) d)
+rxCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = CArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxCo r d2) (rxRuntime r rb1) (rxRuntime r rb2)
+rxCo r (CAll km wk kb1 kb2 d) = CAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxCo (RSame r) d)
 rxCo r (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     CAllD
         skt
@@ -380,7 +380,7 @@ rxCo r (CInstR d darg kt1 kt2) = CInstR (rxCo r d) (rxCo r darg) (rxKind r kt1) 
 rxCo r (CCoInst d d1 d2) = CCoInst (rxCo r d) (rxCo r d1) (rxCo r d2)
 rxCo r (CGReflFun kt) = CGReflFun (rxKind r kt)
 rxCo r (CGRefl kt d kc) = CGRefl (rxKind r kt) (rxCo r d) (rxKind r kc)
-rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
+rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CKindDom d) = CKindDom (rxKCo r d)
@@ -398,24 +398,24 @@ rxCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) = case relaxR
     Refl -> CLet (rxKind r kpi) (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo r de) dv1 dv2 (rxCo (RSame r) db) du1 fr1 li1 du2 fr2 li2
 rxCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) = case relaxRel r of
     Refl -> CAbsurd (rxCo r dr) (rxKind r kr1) (rxKind r kr2) d1 ap1 d2 ap2
-rxCo r (CSizeUp d) = CSizeUp (rxCo r d)
+rxCo r (CSizeUp d ki1 ki2) = CSizeUp (rxCo r d) (rxKind r ki1) (rxKind r ki2)
 rxCo r (CSizeUpDom d) = CSizeUpDom (rxCo r d)
-rxCo r (CSizeMax d1 d2) = CSizeMax (rxCo r d1) (rxCo r d2)
-rxCo r (CSizeFin d) = CSizeFin (rxCo r d)
+rxCo r (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = CSizeMax (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kj1) (rxKind r kj2)
+rxCo r (CSizeFin d ki1 ki2) = CSizeFin (rxCo r d) (rxKind r ki1) (rxKind r ki2)
 rxCo r (CSizeFinDom d) = CSizeFinDom (rxCo r d)
-rxCo r (CSizeLt d1 d2) = CSizeLt (rxCo r d1) (rxCo r d2)
-rxCo r (CSizeLe d1 d2) = CSizeLe (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeLt d1 d2 ki1 ki2 kj1 kj2) = CSizeLt (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kj1) (rxKind r kj2)
+rxCo r (CSizeLe d1 d2 ki1 ki2 kj1 kj2) = CSizeLe (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kj1) (rxKind r kj2)
 rxCo r (CSizeOrdLtL d) = CSizeOrdLtL (rxCo r d)
 rxCo r (CSizeOrdLtR d) = CSizeOrdLtR (rxCo r d)
 rxCo r (CSizeOrdLeL d) = CSizeOrdLeL (rxCo r d)
 rxCo r (CSizeOrdLeR d) = CSizeOrdLeR (rxCo r d)
-rxCo r (CSizeSub d1 d2) = CSizeSub (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = CSizeSub (rxCo r d1) (rxCo r d2) (rxKind r ka1) (rxKind r ka2) (rxKind r kb1) (rxKind r kb2)
 rxCo r (CSizeSubL d) = CSizeSubL (rxCo r d)
 rxCo r (CSizeSubR d) = CSizeSubR (rxCo r d)
-rxCo r (CDelayed d1 d2) = CDelayed (rxCo r d1) (rxCo r d2)
+rxCo r (CDelayed d1 d2 ki1 ki2 kf1 kf2) = CDelayed (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kf1) (rxKind r kf2)
 rxCo r (CDelayedSize d) = CDelayedSize (rxRCo r d)
 rxCo r (CDelayedFn d) = CDelayedFn (rxRCo r d)
-rxCo r (CSizeArr d1 d2) = CSizeArr (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = CSizeArr (rxCo r d1) (rxCo r d2) (rxKind r kp1) (rxKind r kp2) (rxKind r kb1) (rxKind r kb2)
 rxCo r (CSizeArrDom d) = CSizeArrDom (rxRCo r d)
 rxCo r (CSizeArrCod d) = CSizeArrCod (rxCo r d)
 
@@ -435,8 +435,8 @@ rxRCo r (RCCoArrLR d) = RCCoArrLR (rxRCo r d)
 rxRCo r (RCVar l) = case lookupRelax r l of
     RLSame l' -> RCVar l'
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
-rxRCo r (RCArr km dpi d1 d2) = RCArr (rxKind r km) (rxCo r dpi) (rxRCo r d1) (rxRCo r d2)
-rxRCo r (RCAll km wk d) = RCAll (rxKind r km) (rxWfKind r wk) (rxRCo (RSame r) d)
+rxRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = RCArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxRCo r d1) (rxKind r ka1) (rxKind r ka2) (rxRCo r d2) (rxRuntime r rb1) (rxRuntime r rb2)
+rxRCo r (RCAll km wk kb1 kb2 d) = RCAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxRCo (RSame r) d)
 rxRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     RCAllD
         skt
@@ -451,7 +451,7 @@ rxRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
         (rxRCo (RSame r) db)
 rxRCo r (RCReplay trk seen orig cur kw tr) = RCReplay trk (rxWitness r seen) (rxTy r orig) (rxTy r cur) (rxKind r kw) (rxTrace r tr)
 rxRCo r (RCPackKind v dp kt dc) = RCPackKind (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)
-rxRCo r (RCPackField v dp kt dc) = RCPackField (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)
+rxRCo r (RCPackField v skt dp kt dc) = RCPackField (rxValue r v) skt (rxTy r dp) (rxKind r kt) (rxRCo r dc)
 rxRCo r (RCExists d h1 h2) = RCExists (rxRCo r d) (rxKind r h1) (rxKind r h2)
 rxRCo r (RCPi origin kpi ka k1 k2 d) = RCPi origin (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxRCo (RSame r) d)
 rxRCo r (RCPiD origin dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) =
@@ -470,8 +470,8 @@ rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
 rxRCo r (RCCoInstR d dco) = RCCoInstR (rxRCo r d) (rxRCo r dco)
-rxRCo r (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
-rxRCo r (RCSizeArr d1 d2) = RCSizeArr (rxCo r d1) (rxRCo r d2)
+rxRCo r (RCField d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (rxSlotsOk r ok) eq1 eq2
+rxRCo r (RCSizeArr d1 d2 kp1 kp2 kb1 kb2) = RCSizeArr (rxCo r d1) (rxRCo r d2) (rxKind r kp1) (rxKind r kp2) (rxKind r kb1) (rxKind r kb2)
 rxRCo r (RCSizeArrCod d) = RCSizeArrCod (rxRCo r d)
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.

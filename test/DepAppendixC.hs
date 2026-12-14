@@ -1039,7 +1039,8 @@ testCongruence =
                 (fTyTTm (fEEMatch Unmatchable))
                 WfKType
                 fKKType
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+                (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         allOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1121,7 +1122,7 @@ testCongruence =
                 WfKType
                 fKKType
                 (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         exOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1146,7 +1147,7 @@ testCongruence =
                 KMatchability
                 fTyTMatchability
                 (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) KMatchability)
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed fTyTMatchability KMatchability))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult KMatchability) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed fTyTMatchability KMatchability))
         piOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]

@@ -319,7 +319,7 @@ coUniqueAgree ag (CCase r1 s1 ks1 _ _) (CCase r2 s2 ks2 _ _) =
                 Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CCall ds1 _ _) (CCall ds2 _ _) = case coArgsUniqueAgree ag ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CMultMul a1 b1) (CMultMul a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CMultMul a1 b1 _ _ _ _) (CMultMul a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSelMult v11 v12 d1) (CSelMult v21 v22 d2) = case coUniqueAgree ag d1 d2 of
@@ -330,11 +330,11 @@ coUniqueAgree ag (CSelMultR v11 v12 d1) (CSelMultR v21 v22 d2) = case rcoUniqueA
     Eq2 Refl Refl -> case funViewMultUnique v11 v21 of
         Refl -> case funViewMultUnique v12 v22 of
             Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CArr _ p1 a1 b1) (CArr _ p2 a2 b2) = case coUniqueAgree ag p1 p2 of
+coUniqueAgree ag (CArr _ p1 _ _ a1 _ _ b1 _ _) (CArr _ p2 _ _ a2 _ _ b2 _ _) = case coUniqueAgree ag p1 p2 of
     Eq2 Refl Refl -> case coUniqueAgree ag a1 a2 of
         Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CAll _ _ d1) (CAll _ _ d2) = case coUniqueAgree (CtxAgreeCons ag) d1 d2 of
+coUniqueAgree ag (CAll _ _ _ _ d1) (CAll _ _ _ _ d2) = case coUniqueAgree (CtxAgreeCons ag) d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CAllD _ m1 _ _ k1 _ _ _ _ b1) (CAllD _ m2 _ _ k2 _ _ _ _ b2) = case coUniqueAgree ag m1 m2 of
     Eq2 Refl Refl -> case kcoUniqueAgree ag k1 k2 of
@@ -370,7 +370,7 @@ coUniqueAgree ag (CCoInst d1 _ _) (CCoInst d2 _ _) = case coUniqueAgree ag d1 d2
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CGReflFun _) (CGReflFun _) = Eq2 Refl Refl
 coUniqueAgree ag (CGRefl _ _ _) (CGRefl _ _ _) = Eq2 Refl Refl
-coUniqueAgree ag (CFieldR d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (CFieldR d2 e21 e22 ld2 lj2 _ _ _ i21 i22) =
+coUniqueAgree ag (CFieldR d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) (CFieldR d2 e21 e22 ld2 lj2 _ _ _ _ i21 i22) =
     case rcoUniqueAgree ag d1 d2 of
         Eq2 Refl Refl -> case e11 of
             Refl -> case e21 of
@@ -411,21 +411,21 @@ coUniqueAgree ag (CLet _ da1 _ _ de1 _ _ db1 _ _ _ _ _ _) (CLet _ da2 _ _ de2 _ 
             Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CAbsurd d1 _ _ _ _ _ _) (CAbsurd d2 _ _ _ _ _ _) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeUp d1) (CSizeUp d2) = case coUniqueAgree ag d1 d2 of
+coUniqueAgree ag (CSizeUp d1 _ _) (CSizeUp d2 _ _) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeUpDom d1) (CSizeUpDom d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeMax a1 b1) (CSizeMax a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CSizeMax a1 b1 _ _ _ _) (CSizeMax a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeFin d1) (CSizeFin d2) = case coUniqueAgree ag d1 d2 of
+coUniqueAgree ag (CSizeFin d1 _ _) (CSizeFin d2 _ _) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeFinDom d1) (CSizeFinDom d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeLt a1 b1) (CSizeLt a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CSizeLt a1 b1 _ _ _ _) (CSizeLt a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeLe a1 b1) (CSizeLe a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CSizeLe a1 b1 _ _ _ _) (CSizeLe a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeOrdLtL d1) (CSizeOrdLtL d2) = case coUniqueAgree ag d1 d2 of
@@ -440,21 +440,21 @@ coUniqueAgree ag (CSizeOrdLtR d1) (CSizeOrdLeR d2) = case coUniqueAgree ag d1 d2
 coUniqueAgree ag (CSizeOrdLeR d1) (CSizeOrdLtR d2) = case coUniqueAgree ag d1 d2 of Eq2 eq _ -> case eq of {}
 coUniqueAgree ag (CSizeOrdLeR d1) (CSizeOrdLeR d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeSub a1 b1) (CSizeSub a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CSizeSub a1 b1 _ _ _ _) (CSizeSub a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeSubL d1) (CSizeSubL d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeSubR d1) (CSizeSubR d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CDelayed a1 b1) (CDelayed a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CDelayed a1 b1 _ _ _ _) (CDelayed a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CDelayedSize d1) (CDelayedSize d2) = case rcoUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CDelayedFn d1) (CDelayedFn d2) = case rcoUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CSizeArr a1 b1) (CSizeArr a2 b2) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CSizeArr a1 b1 _ _ _ _) (CSizeArr a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeArrDom d1) (CSizeArrDom d2) = case rcoUniqueAgree ag d1 d2 of
@@ -486,11 +486,11 @@ rcoUniqueAgree ag (RCTrans a1 b1) (RCTrans a2 b2) = case rcoUniqueAgree ag a1 a2
 rcoUniqueAgree ag (RCSub d1) (RCSub d2) = coUniqueAgree ag d1 d2
 rcoUniqueAgree ag (RCNew l1 _) (RCNew l2 _) = case lookupUnique l1 l2 of
     Refl -> Eq2 Refl Refl
-rcoUniqueAgree ag (RCArr _ p1 a1 b1) (RCArr _ p2 a2 b2) = case coUniqueAgree ag p1 p2 of
+rcoUniqueAgree ag (RCArr _ p1 _ _ a1 _ _ b1 _ _) (RCArr _ p2 _ _ a2 _ _ b2 _ _) = case coUniqueAgree ag p1 p2 of
     Eq2 Refl Refl -> case rcoUniqueAgree ag a1 a2 of
         Eq2 Refl Refl -> case rcoUniqueAgree ag b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueAgree ag (RCAll _ _ d1) (RCAll _ _ d2) = case rcoUniqueAgree (CtxAgreeCons ag) d1 d2 of
+rcoUniqueAgree ag (RCAll _ _ _ _ d1) (RCAll _ _ _ _ d2) = case rcoUniqueAgree (CtxAgreeCons ag) d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUniqueAgree ag (RCAllD _ m1 _ _ k1 _ _ _ _ b1) (RCAllD _ m2 _ _ k2 _ _ _ _ b2) = case coUniqueAgree ag m1 m2 of
     Eq2 Refl Refl -> case kcoUniqueAgree ag k1 k2 of
@@ -542,7 +542,7 @@ rcoUniqueAgree ag (RCCoInst d1 _) (RCCoInst d2 _) = case rcoUniqueAgree ag d1 d2
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUniqueAgree ag (RCCoInstR d1 _) (RCCoInstR d2 _) = case rcoUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueAgree ag (RCField d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (RCField d2 e21 e22 ld2 lj2 _ _ _ i21 i22) =
+rcoUniqueAgree ag (RCField d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) (RCField d2 e21 e22 ld2 lj2 _ _ _ _ i21 i22) =
     case rcoUniqueAgree ag d1 d2 of
         Eq2 Refl Refl -> case e11 of
             Refl -> case e21 of
@@ -555,7 +555,7 @@ rcoUniqueAgree ag (RCField d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (RCField d2 e21 e22
                                         Refl -> case i12 of
                                             Refl -> case i22 of
                                                 Refl -> Eq2 Refl Refl
-rcoUniqueAgree ag (RCSizeArr a1 b1) (RCSizeArr a2 b2) = case coUniqueAgree ag a1 a2 of
+rcoUniqueAgree ag (RCSizeArr a1 b1 _ _ _ _) (RCSizeArr a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case rcoUniqueAgree ag b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUniqueAgree ag (RCSizeArrCod d1) (RCSizeArrCod d2) = case rcoUniqueAgree ag d1 d2 of

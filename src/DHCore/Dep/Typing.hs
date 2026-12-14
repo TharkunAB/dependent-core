@@ -790,6 +790,10 @@ data CoHas sig g co t1 t2 where
     CMultMul ::
         CoHas sig g c1 p1 p2 ->
         CoHas sig g c2 q1 q2 ->
+        HasKind sig g p1 (KTy TMultiplicity) ->
+        HasKind sig g p2 (KTy TMultiplicity) ->
+        HasKind sig g q1 (KTy TMultiplicity) ->
+        HasKind sig g q2 (KTy TMultiplicity) ->
         CoHas sig g (CoMultMul c1 c2) (TMultMul p1 q1) (TMultMul p2 q2)
     CSelMult ::
         FunView t1 tm1 mp1 a1 b1 ->
@@ -804,12 +808,20 @@ data CoHas sig g co t1 t2 where
     CArr ::
         HasKind sig g mf (KTy TMatchability) ->
         CoHas sig g cpi mp1 mp2 ->
+        HasKind sig g mp1 (KTy TMultiplicity) ->
+        HasKind sig g mp2 (KTy TMultiplicity) ->
         CoHas sig g c1 a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
         CoHas sig g c2 b1 b2 ->
+        RuntimeType sig g b1 ->
+        RuntimeType sig g b2 ->
         CoHas sig g (CoArr tm mf cpi c1 c2) (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
     CAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
+        HasKind sig (EType k : g) b1 KType ->
+        HasKind sig (EType k : g) b2 KType ->
         CoHas sig (EType k : g) c b1 b2 ->
         CoHas sig g (CoAll tm mf k c) (TAll tm mf k b1) (TAll tm mf k b2)
     CAllD ::
@@ -919,6 +931,7 @@ data CoHas sig g co t1 t2 where
         LookupAlg sig d ks cs ->
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
+        sameLenKinds ks ts2 :~: True ->
         SlotAt slots k f RNom ->
         SlotsOkM Irrel sig g slots xs kos es (tyArgs (revTys ts1)) ->
         instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
@@ -1056,24 +1069,74 @@ data CoHas sig g co t1 t2 where
             (CoAbsurd dr c1 c2)
             (TTm (EAbsurd r1 c1))
             (TTm (EAbsurd r2 c2))
-    CSizeUp :: CoHas sig g co i1 i2 -> CoHas sig g (CoSizeUp co) (TSizeUp i1) (TSizeUp i2)
+    CSizeUp ::
+        CoHas sig g co i1 i2 ->
+        HasKind sig g i1 (KTy TSize) ->
+        HasKind sig g i2 (KTy TSize) ->
+        CoHas sig g (CoSizeUp co) (TSizeUp i1) (TSizeUp i2)
     CSizeUpDom :: CoHas sig g co (TSizeUp i1) (TSizeUp i2) -> CoHas sig g (CoSizeUpDom co) i1 i2
-    CSizeMax :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeMax c1 c2) (TSizeMax i1 j1) (TSizeMax i2 j2)
-    CSizeFin :: CoHas sig g co i1 i2 -> CoHas sig g (CoSizeFin co) (TSizeFin i1) (TSizeFin i2)
+    CSizeMax ::
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 j1 j2 ->
+        HasKind sig g i1 (KTy TSize) ->
+        HasKind sig g i2 (KTy TSize) ->
+        HasKind sig g j1 (KTy TSize) ->
+        HasKind sig g j2 (KTy TSize) ->
+        CoHas sig g (CoSizeMax c1 c2) (TSizeMax i1 j1) (TSizeMax i2 j2)
+    CSizeFin ::
+        CoHas sig g co i1 i2 ->
+        HasKind sig g i1 (KTy TSize) ->
+        HasKind sig g i2 (KTy TSize) ->
+        CoHas sig g (CoSizeFin co) (TSizeFin i1) (TSizeFin i2)
     CSizeFinDom :: CoHas sig g co (TSizeFin i1) (TSizeFin i2) -> CoHas sig g (CoSizeFinDom co) i1 i2
-    CSizeLt :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeLt s c1 c2) (TSizeLt s i1 j1) (TSizeLt s i2 j2)
-    CSizeLe :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeLe s c1 c2) (TSizeLe s i1 j1) (TSizeLe s i2 j2)
+    CSizeLt ::
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 j1 j2 ->
+        HasKind sig g i1 (KTy TSize) ->
+        HasKind sig g i2 (KTy TSize) ->
+        HasKind sig g j1 (sizeSortKind s) ->
+        HasKind sig g j2 (sizeSortKind s) ->
+        CoHas sig g (CoSizeLt s c1 c2) (TSizeLt s i1 j1) (TSizeLt s i2 j2)
+    CSizeLe ::
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 j1 j2 ->
+        HasKind sig g i1 (sizeSortKind s) ->
+        HasKind sig g i2 (sizeSortKind s) ->
+        HasKind sig g j1 (sizeSortKind s) ->
+        HasKind sig g j2 (sizeSortKind s) ->
+        CoHas sig g (CoSizeLe s c1 c2) (TSizeLe s i1 j1) (TSizeLe s i2 j2)
     CSizeOrdLtL :: CoHas sig g co (TSizeLt s1 i1 j1) (TSizeLt s2 i2 j2) -> CoHas sig g (CoSizeOrdL co) i1 i2
     CSizeOrdLtR :: CoHas sig g co (TSizeLt s1 i1 j1) (TSizeLt s2 i2 j2) -> CoHas sig g (CoSizeOrdR co) j1 j2
     CSizeOrdLeL :: CoHas sig g co (TSizeLe s1 i1 j1) (TSizeLe s2 i2 j2) -> CoHas sig g (CoSizeOrdL co) i1 i2
     CSizeOrdLeR :: CoHas sig g co (TSizeLe s1 i1 j1) (TSizeLe s2 i2 j2) -> CoHas sig g (CoSizeOrdR co) j1 j2
-    CSizeSub :: CoHas sig g c1 a1 a2 -> CoHas sig g c2 b1 b2 -> CoHas sig g (CoSizeSub c1 c2) (TSizeSub a1 b1) (TSizeSub a2 b2)
+    CSizeSub ::
+        CoHas sig g c1 a1 a2 ->
+        CoHas sig g c2 b1 b2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        HasKind sig g b1 KType ->
+        HasKind sig g b2 KType ->
+        CoHas sig g (CoSizeSub c1 c2) (TSizeSub a1 b1) (TSizeSub a2 b2)
     CSizeSubL :: CoHas sig g co (TSizeSub a1 b1) (TSizeSub a2 b2) -> CoHas sig g (CoSizeSubL co) a1 a2
     CSizeSubR :: CoHas sig g co (TSizeSub a1 b1) (TSizeSub a2 b2) -> CoHas sig g (CoSizeSubR co) b1 b2
-    CDelayed :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 f1 f2 -> CoHas sig g (CoDelayed s c1 c2) (TDelayed s i1 f1) (TDelayed s i2 f2)
+    CDelayed ::
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 f1 f2 ->
+        HasKind sig g i1 (sizeSortKind s) ->
+        HasKind sig g i2 (sizeSortKind s) ->
+        HasKind sig g f1 (KFun mf1 (KTy TSize) KType) ->
+        HasKind sig g f2 (KFun mf2 (KTy TSize) KType) ->
+        CoHas sig g (CoDelayed s c1 c2) (TDelayed s i1 f1) (TDelayed s i2 f2)
     CDelayedSize :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedSize rco) i1 i2
     CDelayedFn :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedFn rco) f1 f2
-    CSizeArr :: CoHas sig g c1 p1 p2 -> CoHas sig g c2 b1 b2 -> CoHas sig g (CoSizeArr c1 c2) (TSizeArr p1 b1) (TSizeArr p2 b2)
+    CSizeArr ::
+        CoHas sig g c1 p1 p2 ->
+        CoHas sig g c2 b1 b2 ->
+        HasKind sig g p1 (KUnboxed ZeroBitRep) ->
+        HasKind sig g p2 (KUnboxed ZeroBitRep) ->
+        HasKind sig g b1 KType ->
+        HasKind sig g b2 KType ->
+        CoHas sig g (CoSizeArr c1 c2) (TSizeArr p1 b1) (TSizeArr p2 b2)
     CSizeArrDom :: RCoHas sig g rco (TSizeArr p1 b1) (TSizeArr p2 b2) -> CoHas sig g (CoSizeArrDom rco) p1 p2
     CSizeArrCod :: CoHas sig g co (TSizeArr p1 b1) (TSizeArr p2 b2) -> CoHas sig g (CoSizeArrCod co) b1 b2
 
@@ -1377,12 +1440,20 @@ data RCoHas sig g rco t1 t2 where
     RCArr ::
         HasKind sig g mf (KTy TMatchability) ->
         CoHas sig g cpi mp1 mp2 ->
+        HasKind sig g mp1 (KTy TMultiplicity) ->
+        HasKind sig g mp2 (KTy TMultiplicity) ->
         RCoHas sig g r1 a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
         RCoHas sig g r2 b1 b2 ->
+        RuntimeType sig g b1 ->
+        RuntimeType sig g b2 ->
         RCoHas sig g (RCoArr tm mf cpi r1 r2) (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
     RCAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
+        HasKind sig (EType k : g) b1 KType ->
+        HasKind sig (EType k : g) b2 KType ->
         RCoHas sig (EType k : g) r b1 b2 ->
         RCoHas sig g (RCoAll tm mf k r) (TAll tm mf k b1) (TAll tm mf k b2)
     RCAllD ::
@@ -1423,6 +1494,7 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co) (PackMarker k1) (PackMarker k2)
     RCPackField ::
         Value sig g e ->
+        SameKindTag k1 k2 ->
         HasTypeM Irrel sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
         HasKind sig g (TExists h k2 b2) KType ->
         RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
@@ -1547,6 +1619,7 @@ data RCoHas sig g rco t1 t2 where
         LookupAlg sig d ks cs ->
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
+        sameLenKinds ks ts2 :~: True ->
         SlotAt slots k f r ->
         SlotsOkM Irrel sig g slots xs kos es (tyArgs (revTys ts1)) ->
         instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
@@ -1562,6 +1635,10 @@ data RCoHas sig g rco t1 t2 where
     RCSizeArr ::
         CoHas sig g c1 p1 p2 ->
         RCoHas sig g r2 b1 b2 ->
+        HasKind sig g p1 (KUnboxed ZeroBitRep) ->
+        HasKind sig g p2 (KUnboxed ZeroBitRep) ->
+        HasKind sig g b1 KType ->
+        HasKind sig g b2 KType ->
         RCoHas sig g (RCoSizeArr c1 r2) (TSizeArr p1 b1) (TSizeArr p2 b2)
     RCSizeArrCod ::
         RCoHas sig g rco (TSizeArr p1 b1) (TSizeArr p2 b2) ->

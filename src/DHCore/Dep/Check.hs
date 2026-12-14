@@ -474,6 +474,49 @@ knownSignature :: CheckRoles sig -> Maybe (WfSig sig)
 knownSignature (InSignature ws _ _) = ws
 knownSignature _ = Nothing
 
+-- | Build an arrow kinding derivation from its checked runtime codomain.
+arrKindFromRuntime ::
+    HasKind sig g mf (KTy TMatchability) ->
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g a KType ->
+    RuntimeType sig g b ->
+    HasKind sig g (TArr tm mf mp a b) KType
+arrKindFromRuntime km kmp ka (LiftedResult kb) = KArr km kmp ka kb
+arrKindFromRuntime km kmp ka (SoloResult kf) = KArrSolo km kmp ka kf
+arrKindFromRuntime km kmp ka PrimitiveResult = KArrPrim km kmp ka
+
+-- | Recover the runtime sort of one endpoint of a checked nominal coercion.
+nominalRuntime ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (co :: I.Co (LocalScope g)) (t :: Ty) ->
+    CoHas sig g (I.forgetCo co) a b ->
+    End a b t ->
+    Maybe (RuntimeType sig g t)
+nominalRuntime _ _ _ _ _ (TPrim _) _ _ = Just PrimitiveResult
+nominalRuntime sig cr g wg co t@(TSolo _) d side =
+    nominalAt sig cr g wg co t (KUnboxed LiftedSoloRep) d side >>=? \(KSolo kf) -> Just (SoloResult kf)
+nominalRuntime sig cr g wg co t d side =
+    LiftedResult <$> nominalAt sig cr g wg co t KType d side
+
+-- | Recover the runtime sort of one endpoint of a checked representational coercion.
+representationalRuntime ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (co :: I.RCo (LocalScope g)) (t :: Ty) ->
+    RCoHas sig g (I.forgetRCo co) a b ->
+    End a b t ->
+    Maybe (RuntimeType sig g t)
+representationalRuntime _ _ _ _ _ (TPrim _) _ _ = Just PrimitiveResult
+representationalRuntime sig cr g wg co t@(TSolo _) d side =
+    representationalAt sig cr g wg co t (KUnboxed LiftedSoloRep) d side >>=? \(KSolo kf) -> Just (SoloResult kf)
+representationalRuntime sig cr g wg co t d side =
+    LiftedResult <$> representationalAt sig cr g wg co t KType d side
+
 -- | Use an existing context declaration or the demanded type of a coercion.
 nominalKind ::
     foreach (sig :: Sig) ->
@@ -484,28 +527,12 @@ nominalKind ::
     CoHas sig g (I.forgetCo co) a b ->
     End a b t ->
     Maybe (SynthKind sig g t)
-nominalKind sig cr g wg (I.CoAll _ _ k c) _ (CAll km wk d) LeftEnd = case coEnds sig (EType (I.forgetK k) : g) (I.forgetCo c) d of
-    Is2 y _ -> nominalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d LeftEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
-nominalKind sig cr g wg (I.CoMultMul c1 c2) _ (CMultMul d1 d2) LeftEnd = case (coEnds sig g (I.forgetCo c1) d1, coEnds sig g (I.forgetCo c2) d2) of
-    (Is2 p _, Is2 q _) -> bindMaybeDep2 (nominalAt sig cr g wg c1 p (KTy TMultiplicity) d1 LeftEnd) (nominalAt sig cr g wg c2 q (KTy TMultiplicity) d2 LeftEnd) $ \kp kq -> Just (SynthKind (KTy TMultiplicity) (KMultMul kp kq))
-nominalKind sig cr g wg (I.CoMultMul c1 c2) _ (CMultMul d1 d2) RightEnd = case (coEnds sig g (I.forgetCo c1) d1, coEnds sig g (I.forgetCo c2) d2) of
-    (Is2 _ p, Is2 _ q) -> bindMaybeDep2 (nominalAt sig cr g wg c1 p (KTy TMultiplicity) d1 RightEnd) (nominalAt sig cr g wg c2 q (KTy TMultiplicity) d2 RightEnd) $ \kp kq -> Just (SynthKind (KTy TMultiplicity) (KMultMul kp kq))
-nominalKind sig cr g wg (I.CoArr _ _ cpi c e) _ (CArr km dp d h) LeftEnd = case (coEnds sig g (I.forgetCo cpi) dp, coEnds sig g (I.forgetCo c) d, coEnds sig g (I.forgetCo e) h) of
-    (Is2 mp _, Is2 x _, Is2 y _) ->
-        nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp LeftEnd >>=? \kmp ->
-            nominalAt sig cr g wg c x KType d LeftEnd >>=? \ka -> case y of
-                TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
-                TSolo _ -> nominalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h LeftEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
-                _ -> nominalAt sig cr g wg e y KType h LeftEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
-nominalKind sig cr g wg (I.CoAll _ _ k c) _ (CAll km wk d) RightEnd = case coEnds sig (EType (I.forgetK k) : g) (I.forgetCo c) d of
-    Is2 _ y -> nominalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d RightEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
-nominalKind sig cr g wg (I.CoArr _ _ cpi c e) _ (CArr km dp d h) RightEnd = case (coEnds sig g (I.forgetCo cpi) dp, coEnds sig g (I.forgetCo c) d, coEnds sig g (I.forgetCo e) h) of
-    (Is2 _ mp, Is2 _ x, Is2 _ y) ->
-        nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp RightEnd >>=? \kmp ->
-            nominalAt sig cr g wg c x KType d RightEnd >>=? \ka -> case y of
-                TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
-                TSolo _ -> nominalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h RightEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
-                _ -> nominalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
+nominalKind _ _ _ _ (I.CoAll _ _ _ _) _ (CAll km wk kb1 _ _) LeftEnd = Just (SynthKind KType (KAll km wk kb1))
+nominalKind _ _ _ _ (I.CoMultMul _ _) _ (CMultMul _ _ kp1 _ kq1 _) LeftEnd = Just (SynthKind (KTy TMultiplicity) (KMultMul kp1 kq1))
+nominalKind _ _ _ _ (I.CoMultMul _ _) _ (CMultMul _ _ _ kp2 _ kq2) RightEnd = Just (SynthKind (KTy TMultiplicity) (KMultMul kp2 kq2))
+nominalKind _ _ _ _ (I.CoArr _ _ _ _ _) _ (CArr km _ kmp1 _ _ ka1 _ _ rb1 _) LeftEnd = Just (SynthKind KType (arrKindFromRuntime km kmp1 ka1 rb1))
+nominalKind _ _ _ _ (I.CoAll _ _ _ _) _ (CAll km wk _ kb2 _) RightEnd = Just (SynthKind KType (KAll km wk kb2))
+nominalKind _ _ _ _ (I.CoArr _ _ _ _ _) _ (CArr km _ _ kmp2 _ _ ka2 _ _ rb2) RightEnd = Just (SynthKind KType (arrKindFromRuntime km kmp2 ka2 rb2))
 nominalKind sig cr g wg (I.CoSym c) t (CSym d) LeftEnd = nominalKind sig cr g wg c t d RightEnd
 nominalKind sig cr g wg (I.CoTrans c _) t (CTrans d _) LeftEnd = nominalKind sig cr g wg c t d LeftEnd
 nominalKind sig cr g wg (I.CoCon d cs) _ (CCon ds _ _) LeftEnd = constructorKind sig cr d >>=? \kf -> constructorArguments sig cr g wg cs ds (TCon d) kf LeftEnd
@@ -537,7 +564,7 @@ nominalKind sig _ g _ (I.CoAppE _ _) (TTm e) (CAppE _ _ _ de2) RightEnd = case t
     Is a -> Just (SynthKind (KTy a) (KTm de2 Refl))
 nominalKind sig cr g wg co t dc side = case co of
     I.CoFieldR j _ xs kos es c -> case dc of
-        CFieldR d le re ld lc sl sa ok _ _ ->
+        CFieldR d le re ld lc sl1 sl2 sa ok _ _ ->
             knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
                 Is2 src dst -> case side of
                     LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
@@ -560,13 +587,13 @@ nominalKind sig cr g wg co t dc side = case co of
                             ok
                             (representationalKind sig cr g wg c src d LeftEnd)
                             (representationalKind sig cr g wg c dst d RightEnd)
-                            (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
+                            (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl1 sl2 ok)
     I.CoInst (I.CoAll _ _ kk body) arg -> case dc of
-        CInst (CAll _ wk db) darg kt1 kt2 -> case coEnds sig (EType (I.forgetK kk) : g) (I.forgetCo body) db of
+        CInst (CAll _ _ kb1 kb2 db) darg kt1 kt2 -> case coEnds sig (EType (I.forgetK kk) : g) (I.forgetCo body) db of
             Is2 b1 b2 -> case coEnds sig g (I.forgetCo arg) darg of
                 Is2 t1 t2 -> case side of
-                    LeftEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b1 t1 (Just kt1) (nominalKind sig cr (EType (I.forgetK kk) : g) (ExtendCtx (TypeEntry wk) wg) body b1 db LeftEnd) <|> existing
-                    RightEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b2 t2 (Just kt2) (nominalKind sig cr (EType (I.forgetK kk) : g) (ExtendCtx (TypeEntry wk) wg) body b2 db RightEnd) <|> existing
+                    LeftEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b1 t1 (Just kt1) (Just (SynthKind KType kb1)) <|> existing
+                    RightEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b2 t2 (Just kt2) (Just (SynthKind KType kb2)) <|> existing
     I.CoInst c arg -> case dc of
         CInst d darg kt1 kt2 -> case coEnds sig g (I.forgetCo c) d of
             Is2 left@(TAll _ _ k1 b1) right@(TAll _ _ k2 b2) -> case coEnds sig g (I.forgetCo arg) darg of
@@ -801,25 +828,11 @@ representationalKind ::
     RCoHas sig g (I.forgetRCo co) a b ->
     End a b t ->
     Maybe (SynthKind sig g t)
-representationalKind sig cr g wg (I.RCoAll _ _ k c) _ (RCAll km wk d) LeftEnd = case rcoEnds sig (EType (I.forgetK k) : g) (I.forgetRCo c) d of
-    Is2 y _ -> representationalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d LeftEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
-representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) LeftEnd = case (coEnds sig g (I.forgetCo cpi) dp, rcoEnds sig g (I.forgetRCo c) d, rcoEnds sig g (I.forgetRCo e) h) of
-    (Is2 mp _, Is2 x _, Is2 y _) ->
-        nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp LeftEnd >>=? \kmp ->
-            representationalAt sig cr g wg c x KType d LeftEnd >>=? \ka -> case y of
-                TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
-                TSolo _ -> representationalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h LeftEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
-                _ -> representationalAt sig cr g wg e y KType h LeftEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
+representationalKind _ _ _ _ (I.RCoAll _ _ _ _) _ (RCAll km wk kb1 _ _) LeftEnd = Just (SynthKind KType (KAll km wk kb1))
+representationalKind _ _ _ _ (I.RCoArr _ _ _ _ _) _ (RCArr km _ kmp1 _ _ ka1 _ _ rb1 _) LeftEnd = Just (SynthKind KType (arrKindFromRuntime km kmp1 ka1 rb1))
 representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) LeftEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k LeftEnd
-representationalKind sig cr g wg (I.RCoAll _ _ k c) _ (RCAll km wk d) RightEnd = case rcoEnds sig (EType (I.forgetK k) : g) (I.forgetRCo c) d of
-    Is2 _ y -> representationalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d RightEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
-representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) RightEnd = case (coEnds sig g (I.forgetCo cpi) dp, rcoEnds sig g (I.forgetRCo c) d, rcoEnds sig g (I.forgetRCo e) h) of
-    (Is2 _ mp, Is2 _ x, Is2 _ y) ->
-        nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp RightEnd >>=? \kmp ->
-            representationalAt sig cr g wg c x KType d RightEnd >>=? \ka -> case y of
-                TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
-                TSolo _ -> representationalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h RightEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
-                _ -> representationalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
+representationalKind _ _ _ _ (I.RCoAll _ _ _ _) _ (RCAll km wk _ kb2 _) RightEnd = Just (SynthKind KType (KAll km wk kb2))
+representationalKind _ _ _ _ (I.RCoArr _ _ _ _ _) _ (RCArr km _ _ kmp2 _ _ ka2 _ _ rb2) RightEnd = Just (SynthKind KType (arrKindFromRuntime km kmp2 ka2 rb2))
 representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) RightEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k RightEnd
 representationalKind sig cr g wg (I.RCoSym c) t (RCSym d) LeftEnd = representationalKind sig cr g wg c t d RightEnd
 representationalKind sig cr g wg (I.RCoTrans c _) t (RCTrans d _) LeftEnd = representationalKind sig cr g wg c t d LeftEnd
@@ -842,7 +855,7 @@ representationalKind sig _ g wg (I.RCoVar _) t (RCVar l) RightEnd = case lookupE
     RepPrimEntry _ -> case t of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
 representationalKind sig cr g wg co t dc side = case co of
     I.RCoField j _ xs kos es c -> case dc of
-        RCField d le re ld lc sl sa ok _ _ ->
+        RCField d le re ld lc sl1 sl2 sa ok _ _ ->
             knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
                 Is2 src dst -> case side of
                     LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
@@ -865,7 +878,7 @@ representationalKind sig cr g wg co t dc side = case co of
                             ok
                             (representationalKind sig cr g wg c src d LeftEnd)
                             (representationalKind sig cr g wg c dst d RightEnd)
-                            (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
+                            (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl1 sl2 ok)
     I.RCoFunDom c -> case dc of
         RCFunDom left right d -> case rcoEnds sig g (I.forgetRCo c) d of
             Is2 a b -> case side of
@@ -2570,16 +2583,28 @@ coSynthFinite sig cr g wg (I.CoMultMul c1 c2) =
     bindMaybeDep2
         (coSynthFinite sig cr g wg c1)
         (coSynthFinite sig cr g wg c2)
-        (\(CoSynth p1 p2 d1) (CoSynth q1 q2 d2) -> Just (CoSynth (TMultMul p1 q1) (TMultMul p2 q2) (CMultMul d1 d2)))
+        $ \(CoSynth p1 p2 d1) (CoSynth q1 q2 d2) ->
+            nominalAt sig cr g wg c1 p1 (KTy TMultiplicity) d1 LeftEnd >>=? \kp1 ->
+                nominalAt sig cr g wg c1 p2 (KTy TMultiplicity) d1 RightEnd >>=? \kp2 ->
+                    nominalAt sig cr g wg c2 q1 (KTy TMultiplicity) d2 LeftEnd >>=? \kq1 ->
+                        nominalAt sig cr g wg c2 q2 (KTy TMultiplicity) d2 RightEnd >>=? \kq2 ->
+                            Just (CoSynth (TMultMul p1 q1) (TMultMul p2 q2) (CMultMul d1 d2 kp1 kp2 kq1 kq2))
 coSynthFinite sig cr g wg (I.CoSelMult co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 d) -> coSelMultSynth t1 t2 d
 coSynthFinite sig cr g wg (I.CoSelMultR rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> coSelMultRSynth t1 t2 d
 coSynthFinite sig cr g wg (I.CoArr tm mf cpi c1 c2) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         coSynthFinite sig cr g wg cpi >>=? \(CoSynth mp1 mp2 dp) ->
-            bindMaybeDep2
-                (coSynthFinite sig cr g wg c1)
-                (coSynthFinite sig cr g wg c2)
-                (\(CoSynth a1 a2 d1) (CoSynth b1 b2 d2) -> Just (CoSynth (TArr tm (I.forgetTy mf) mp1 a1 b1) (TArr tm (I.forgetTy mf) mp2 a2 b2) (CArr km dp d1 d2)))
+            nominalAt sig cr g wg cpi mp1 (KTy TMultiplicity) dp LeftEnd >>=? \kmp1 ->
+                nominalAt sig cr g wg cpi mp2 (KTy TMultiplicity) dp RightEnd >>=? \kmp2 ->
+                    bindMaybeDep2
+                        (coSynthFinite sig cr g wg c1)
+                        (coSynthFinite sig cr g wg c2)
+                        $ \(CoSynth a1 a2 d1) (CoSynth b1 b2 d2) ->
+                            nominalAt sig cr g wg c1 a1 KType d1 LeftEnd >>=? \ka1 ->
+                                nominalAt sig cr g wg c1 a2 KType d1 RightEnd >>=? \ka2 ->
+                                    nominalRuntime sig cr g wg c2 b1 d2 LeftEnd >>=? \rb1 ->
+                                        nominalRuntime sig cr g wg c2 b2 d2 RightEnd >>=? \rb2 ->
+                                            Just (CoSynth (TArr tm (I.forgetTy mf) mp1 a1 b1) (TArr tm (I.forgetTy mf) mp2 a2 b2) (CArr km dp kmp1 kmp2 d1 ka1 ka2 d2 rb1 rb2))
 coSynthFinite sig cr g wg (I.CoAllD tm cm kco cb) =
     coSynthFinite sig cr g wg cm >>=? \(CoSynth mf1 mf2 dm) ->
         nominalAt sig cr g wg cm mf1 (KTy TMatchability) dm LeftEnd >>=? \km1 ->
@@ -2597,7 +2622,12 @@ coSynthFinite sig cr g wg (I.CoAllD tm cm kco cb) =
 coSynthFinite sig cr g wg (I.CoAll tm mf k co) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         wfFiniteKind sig cr g wg k >>=? \wk ->
-            coSynthFinite sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) co >>=? \(CoSynth b1 b2 d) -> Just (CoSynth (TAll tm (I.forgetTy mf) (I.forgetK k) b1) (TAll tm (I.forgetTy mf) (I.forgetK k) b2) (CAll km wk d))
+            let g' = EType (I.forgetK k) : g
+                wg' = ExtendCtx (TypeEntry wk) wg
+             in coSynthFinite sig cr g' wg' co >>=? \(CoSynth b1 b2 d) ->
+                    nominalAt sig cr g' wg' co b1 KType d LeftEnd >>=? \kb1 ->
+                        nominalAt sig cr g' wg' co b2 KType d RightEnd >>=? \kb2 ->
+                            Just (CoSynth (TAll tm (I.forgetTy mf) (I.forgetK k) b1) (TAll tm (I.forgetTy mf) (I.forgetK k) b2) (CAll km wk kb1 kb2 d))
 coSynthFinite sig cr g wg (I.CoExists flag scoped) =
     coSynthFinite sig cr g wg scoped >>=? \(CoSynth t1 t2 d) -> coExistsSynth sig cr g wg flag scoped t1 t2 d
 coSynthFinite sig cr g wg (I.CoPi tm vl vr mp a co) =
@@ -2776,26 +2806,44 @@ coSynthFinite sig cr g wg (I.CoAbsurd dr c1 c2) =
                                     apartDec t2 s2 >>=? \ap2 ->
                                         Just (CoSynth (TTm (EAbsurd r1 (I.forgetCo c1))) (TTm (EAbsurd r2 (I.forgetCo c2))) (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2))
 coSynthFinite sig cr g wg (I.CoSizeUp c) =
-    coSynthFinite sig cr g wg c >>=? \(CoSynth i1 i2 d) -> Just (CoSynth (TSizeUp i1) (TSizeUp i2) (CSizeUp d))
+    coSynthFinite sig cr g wg c >>=? \(CoSynth i1 i2 d) ->
+        nominalAt sig cr g wg c i1 (KTy TSize) d LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c i2 (KTy TSize) d RightEnd >>=? \ki2 ->
+                Just (CoSynth (TSizeUp i1) (TSizeUp i2) (CSizeUp d ki1 ki2))
 coSynthFinite sig cr g wg (I.CoSizeUpDom c) =
     coSynthFinite sig cr g wg c >>=? \case
         CoSynth (TSizeUp i1) (TSizeUp i2) d -> Just (CoSynth i1 i2 (CSizeUpDom d))
         _ -> Nothing
 coSynthFinite sig cr g wg (I.CoSizeMax c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth i1 i2 d1) (CoSynth j1 j2 d2) ->
-        Just (CoSynth (TSizeMax i1 j1) (TSizeMax i2 j2) (CSizeMax d1 d2))
+        nominalAt sig cr g wg c1 i1 (KTy TSize) d1 LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c1 i2 (KTy TSize) d1 RightEnd >>=? \ki2 ->
+                nominalAt sig cr g wg c2 j1 (KTy TSize) d2 LeftEnd >>=? \kj1 ->
+                    nominalAt sig cr g wg c2 j2 (KTy TSize) d2 RightEnd >>=? \kj2 ->
+                        Just (CoSynth (TSizeMax i1 j1) (TSizeMax i2 j2) (CSizeMax d1 d2 ki1 ki2 kj1 kj2))
 coSynthFinite sig cr g wg (I.CoSizeFin c) =
-    coSynthFinite sig cr g wg c >>=? \(CoSynth i1 i2 d) -> Just (CoSynth (TSizeFin i1) (TSizeFin i2) (CSizeFin d))
+    coSynthFinite sig cr g wg c >>=? \(CoSynth i1 i2 d) ->
+        nominalAt sig cr g wg c i1 (KTy TSize) d LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c i2 (KTy TSize) d RightEnd >>=? \ki2 ->
+                Just (CoSynth (TSizeFin i1) (TSizeFin i2) (CSizeFin d ki1 ki2))
 coSynthFinite sig cr g wg (I.CoSizeFinDom c) =
     coSynthFinite sig cr g wg c >>=? \case
         CoSynth (TSizeFin i1) (TSizeFin i2) d -> Just (CoSynth i1 i2 (CSizeFinDom d))
         _ -> Nothing
 coSynthFinite sig cr g wg (I.CoSizeLt s c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth i1 i2 d1) (CoSynth j1 j2 d2) ->
-        Just (CoSynth (TSizeLt s i1 j1) (TSizeLt s i2 j2) (CSizeLt d1 d2))
+        nominalAt sig cr g wg c1 i1 (KTy TSize) d1 LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c1 i2 (KTy TSize) d1 RightEnd >>=? \ki2 ->
+                nominalAt sig cr g wg c2 j1 (sizeSortKind s) d2 LeftEnd >>=? \kj1 ->
+                    nominalAt sig cr g wg c2 j2 (sizeSortKind s) d2 RightEnd >>=? \kj2 ->
+                        Just (CoSynth (TSizeLt s i1 j1) (TSizeLt s i2 j2) (CSizeLt d1 d2 ki1 ki2 kj1 kj2))
 coSynthFinite sig cr g wg (I.CoSizeLe s c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth i1 i2 d1) (CoSynth j1 j2 d2) ->
-        Just (CoSynth (TSizeLe s i1 j1) (TSizeLe s i2 j2) (CSizeLe d1 d2))
+        nominalAt sig cr g wg c1 i1 (sizeSortKind s) d1 LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c1 i2 (sizeSortKind s) d1 RightEnd >>=? \ki2 ->
+                nominalAt sig cr g wg c2 j1 (sizeSortKind s) d2 LeftEnd >>=? \kj1 ->
+                    nominalAt sig cr g wg c2 j2 (sizeSortKind s) d2 RightEnd >>=? \kj2 ->
+                        Just (CoSynth (TSizeLe s i1 j1) (TSizeLe s i2 j2) (CSizeLe d1 d2 ki1 ki2 kj1 kj2))
 coSynthFinite sig cr g wg (I.CoSizeOrdL c) =
     coSynthFinite sig cr g wg c >>=? \case
         CoSynth (TSizeLt _ i1 _) (TSizeLt _ i2 _) d -> Just (CoSynth i1 i2 (CSizeOrdLtL d))
@@ -2808,7 +2856,11 @@ coSynthFinite sig cr g wg (I.CoSizeOrdR c) =
         _ -> Nothing
 coSynthFinite sig cr g wg (I.CoSizeSub c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth a1 a2 d1) (CoSynth b1 b2 d2) ->
-        Just (CoSynth (TSizeSub a1 b1) (TSizeSub a2 b2) (CSizeSub d1 d2))
+        nominalAt sig cr g wg c1 a1 KType d1 LeftEnd >>=? \ka1 ->
+            nominalAt sig cr g wg c1 a2 KType d1 RightEnd >>=? \ka2 ->
+                nominalAt sig cr g wg c2 b1 KType d2 LeftEnd >>=? \kb1 ->
+                    nominalAt sig cr g wg c2 b2 KType d2 RightEnd >>=? \kb2 ->
+                        Just (CoSynth (TSizeSub a1 b1) (TSizeSub a2 b2) (CSizeSub d1 d2 ka1 ka2 kb1 kb2))
 coSynthFinite sig cr g wg (I.CoSizeSubL c) =
     coSynthFinite sig cr g wg c >>=? \case
         CoSynth (TSizeSub a1 _) (TSizeSub a2 _) d -> Just (CoSynth a1 a2 (CSizeSubL d))
@@ -2819,7 +2871,15 @@ coSynthFinite sig cr g wg (I.CoSizeSubR c) =
         _ -> Nothing
 coSynthFinite sig cr g wg (I.CoDelayed s c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth i1 i2 d1) (CoSynth f1 f2 d2) ->
-        Just (CoSynth (TDelayed s i1 f1) (TDelayed s i2 f2) (CDelayed d1 d2))
+        nominalAt sig cr g wg c1 i1 (sizeSortKind s) d1 LeftEnd >>=? \ki1 ->
+            nominalAt sig cr g wg c1 i2 (sizeSortKind s) d1 RightEnd >>=? \ki2 ->
+                nominalKind sig cr g wg c2 f1 d2 LeftEnd >>=? \case
+                    SynthKind (KFun _ (KTy TSize) KType) kf1 ->
+                        nominalKind sig cr g wg c2 f2 d2 RightEnd >>=? \case
+                            SynthKind (KFun _ (KTy TSize) KType) kf2 ->
+                                Just (CoSynth (TDelayed s i1 f1) (TDelayed s i2 f2) (CDelayed d1 d2 ki1 ki2 kf1 kf2))
+                            _ -> Nothing
+                    _ -> Nothing
 coSynthFinite sig cr g wg (I.CoDelayedSize r) =
     rcoSynthFinite sig cr g wg r >>=? \case
         RCoSynth (TDelayed _ i1 _) (TDelayed _ i2 _) d -> Just (CoSynth i1 i2 (CDelayedSize d))
@@ -2830,7 +2890,11 @@ coSynthFinite sig cr g wg (I.CoDelayedFn r) =
         _ -> Nothing
 coSynthFinite sig cr g wg (I.CoSizeArr c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth p1 p2 d1) (CoSynth b1 b2 d2) ->
-        Just (CoSynth (TSizeArr p1 b1) (TSizeArr p2 b2) (CSizeArr d1 d2))
+        nominalAt sig cr g wg c1 p1 (KUnboxed ZeroBitRep) d1 LeftEnd >>=? \kp1 ->
+            nominalAt sig cr g wg c1 p2 (KUnboxed ZeroBitRep) d1 RightEnd >>=? \kp2 ->
+                nominalAt sig cr g wg c2 b1 KType d2 LeftEnd >>=? \kb1 ->
+                    nominalAt sig cr g wg c2 b2 KType d2 RightEnd >>=? \kb2 ->
+                        Just (CoSynth (TSizeArr p1 b1) (TSizeArr p2 b2) (CSizeArr d1 d2 kp1 kp2 kb1 kb2))
 coSynthFinite sig cr g wg (I.CoSizeArrDom r) =
     rcoSynthFinite sig cr g wg r >>=? \case
         RCoSynth (TSizeArr p1 _) (TSizeArr p2 _) d -> Just (CoSynth p1 p2 (CSizeArrDom d))
@@ -3223,14 +3287,15 @@ fieldRSynth ::
 fieldRSynth sig cr j k xs kos es rco t1 t2 dc arguments =
     fieldSlot sig cr j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) -> case role of
         RNom ->
-            checkSameLenKinds ks as >>=? \sl ->
-                arguments slots (tyArgs (revTys as)) >>=? \ok ->
-                    isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
-                        let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
-                            pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                            pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                         in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
-                                Just (CoSynth a b (CFieldR dc le re ld lc sl sa ok left right))
+            checkSameLenKinds ks as >>=? \sl1 ->
+                checkSameLenKinds ks bs >>=? \sl2 ->
+                    arguments slots (tyArgs (revTys as)) >>=? \ok ->
+                        isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
+                            let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
+                                pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
+                                pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
+                             in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
+                                    Just (CoSynth a b (CFieldR dc le re ld lc sl1 sl2 sa ok left right))
         _ -> Nothing
 
 -- | Left nominal endpoint decomposition of a coercion-arrow representational coercion.
@@ -4921,14 +4986,26 @@ rcoSynthFinite sig cr g wg (I.RCoNew d ts) =
 rcoSynthFinite sig cr g wg (I.RCoArr tm mf cpi r1 r2) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         coSynthFinite sig cr g wg cpi >>=? \(CoSynth mp1 mp2 dp) ->
-            bindMaybeDep2
-                (rcoSynthFinite sig cr g wg r1)
-                (rcoSynthFinite sig cr g wg r2)
-                (\(RCoSynth a1 a2 d1) (RCoSynth b1 b2 d2) -> Just (RCoSynth (TArr tm (I.forgetTy mf) mp1 a1 b1) (TArr tm (I.forgetTy mf) mp2 a2 b2) (RCArr km dp d1 d2)))
+            nominalAt sig cr g wg cpi mp1 (KTy TMultiplicity) dp LeftEnd >>=? \kmp1 ->
+                nominalAt sig cr g wg cpi mp2 (KTy TMultiplicity) dp RightEnd >>=? \kmp2 ->
+                    bindMaybeDep2
+                        (rcoSynthFinite sig cr g wg r1)
+                        (rcoSynthFinite sig cr g wg r2)
+                        $ \(RCoSynth a1 a2 d1) (RCoSynth b1 b2 d2) ->
+                            representationalAt sig cr g wg r1 a1 KType d1 LeftEnd >>=? \ka1 ->
+                                representationalAt sig cr g wg r1 a2 KType d1 RightEnd >>=? \ka2 ->
+                                    representationalRuntime sig cr g wg r2 b1 d2 LeftEnd >>=? \rb1 ->
+                                        representationalRuntime sig cr g wg r2 b2 d2 RightEnd >>=? \rb2 ->
+                                            Just (RCoSynth (TArr tm (I.forgetTy mf) mp1 a1 b1) (TArr tm (I.forgetTy mf) mp2 a2 b2) (RCArr km dp kmp1 kmp2 d1 ka1 ka2 d2 rb1 rb2))
 rcoSynthFinite sig cr g wg (I.RCoAll tm mf k r) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         wfFiniteKind sig cr g wg k >>=? \wk ->
-            rcoSynthFinite sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) r >>=? \(RCoSynth b1 b2 d) -> Just (RCoSynth (TAll tm (I.forgetTy mf) (I.forgetK k) b1) (TAll tm (I.forgetTy mf) (I.forgetK k) b2) (RCAll km wk d))
+            let g' = EType (I.forgetK k) : g
+                wg' = ExtendCtx (TypeEntry wk) wg
+             in rcoSynthFinite sig cr g' wg' r >>=? \(RCoSynth b1 b2 d) ->
+                    representationalAt sig cr g' wg' r b1 KType d LeftEnd >>=? \kb1 ->
+                        representationalAt sig cr g' wg' r b2 KType d RightEnd >>=? \kb2 ->
+                            Just (RCoSynth (TAll tm (I.forgetTy mf) (I.forgetK k) b1) (TAll tm (I.forgetTy mf) (I.forgetK k) b2) (RCAll km wk kb1 kb2 d))
 rcoSynthFinite sig cr g wg (I.RCoAllD tm cm kco rb) =
     coSynthFinite sig cr g wg cm >>=? \(CoSynth mf1 mf2 dm) ->
         nominalAt sig cr g wg cm mf1 (KTy TMatchability) dm LeftEnd >>=? \km1 ->
@@ -5015,7 +5092,11 @@ rcoSynthFinite sig cr g wg (I.RCoField j k xs kos es rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> rcoFieldSynth sig cr j k (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) t1 t2 d (\ss env -> checkFiniteSlots SIrrel sig cr g wg ss xs kos es env)
 rcoSynthFinite sig cr g wg (I.RCoSizeArr c1 r2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (rcoSynthFinite sig cr g wg r2) $ \(CoSynth p1 p2 d1) (RCoSynth b1 b2 d2) ->
-        Just (RCoSynth (TSizeArr p1 b1) (TSizeArr p2 b2) (RCSizeArr d1 d2))
+        nominalAt sig cr g wg c1 p1 (KUnboxed ZeroBitRep) d1 LeftEnd >>=? \kp1 ->
+            nominalAt sig cr g wg c1 p2 (KUnboxed ZeroBitRep) d1 RightEnd >>=? \kp2 ->
+                representationalAt sig cr g wg r2 b1 KType d2 LeftEnd >>=? \kb1 ->
+                    representationalAt sig cr g wg r2 b2 KType d2 RightEnd >>=? \kb2 ->
+                        Just (RCoSynth (TSizeArr p1 b1) (TSizeArr p2 b2) (RCSizeArr d1 d2 kp1 kp2 kb1 kb2))
 rcoSynthFinite sig cr g wg (I.RCoSizeArrCod rco) =
     rcoSynthFinite sig cr g wg rco >>=? \case
         RCoSynth (TSizeArr _ b1) (TSizeArr _ b2) d -> Just (RCoSynth b1 b2 (RCSizeArrCod d))
@@ -5177,14 +5258,15 @@ rcoFieldSynth ::
     Maybe (RCoSynth sig g (RCoField j k xs kos es rco))
 rcoFieldSynth sig cr j k xs kos es rco t1 t2 dc arguments =
     fieldSlot sig cr j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
-        checkSameLenKinds ks as >>=? \sl ->
-            arguments slots (tyArgs (revTys as)) >>=? \ok ->
-                isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
-                    let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
-                        pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                        pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                     in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
-                            Just (RCoSynth a b (RCField dc le re ld lc sl sa ok left right))
+        checkSameLenKinds ks as >>=? \sl1 ->
+            checkSameLenKinds ks bs >>=? \sl2 ->
+                arguments slots (tyArgs (revTys as)) >>=? \ok ->
+                    isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
+                        let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
+                            pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
+                            pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
+                         in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
+                                Just (RCoSynth a b (RCField dc le re ld lc sl1 sl2 sa ok left right))
 
 -- | A closed representational coercion with its least role table and endpoints.
 data RCoChecked (sig :: Sig) (rco :: RCo) where

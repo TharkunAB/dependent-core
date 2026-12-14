@@ -261,13 +261,13 @@ coSize (CNthPro d l1 l2) = 1 + coSize d + lookupSize l1 + lookupSize l2
 coSize (CCaseR i r s ks dl du) = 1 + coSize i + coSize r + coSize s + coArgsSize ks + derivSize dl + derivSize du
 coSize (CCase r s ks dl du) = 1 + coSize r + coSize s + coArgsSize ks + derivSize dl + derivSize du
 coSize (CCall args d1 d2) = 1 + coArgsSize args + derivSize d1 + derivSize d2
-coSize (CMultMul d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CMultMul d1 d2 kp1 kp2 kq1 kq2) = 1 + coSize d1 + coSize d2 + kindSize kp1 + kindSize kp2 + kindSize kq1 + kindSize kq2
 coSize (CSelMult v1 v2 d) = 1 + funViewSize v1 + funViewSize v2 + coSize d
 coSize (CSelMultR v1 v2 d) = 1 + funViewSize v1 + funViewSize v2 + rcoSize d
-coSize (CArr km dp d1 d2) = 1 + kindSize km + coSize dp + coSize d1 + coSize d2
+coSize (CArr km dp kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = 1 + kindSize km + coSize dp + kindSize kpi1 + kindSize kpi2 + coSize d1 + kindSize ka1 + kindSize ka2 + coSize d2 + runtimeTypeSize rb1 + runtimeTypeSize rb2
 coSize (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     1 + sameKindTagSize skt + coSize dm + kindSize km1 + kindSize km2 + kcoSize dk + wfKindSize wk1 + wfKindSize wk2 + kindSize kb1 + kindSize kb2 + coSize db
-coSize (CAll km wk d) = 1 + kindSize km + wfKindSize wk + coSize d
+coSize (CAll km wk kb1 kb2 d) = 1 + kindSize km + wfKindSize wk + kindSize kb1 + kindSize kb2 + coSize d
 coSize (CExists d h1 h2) = 1 + coSize d + kindSize h1 + kindSize h2
 coSize (CPi v kmp ka k1 k2 d) = 1 + sameRetVisSize v + kindSize kmp + kindSize ka + kindSize k1 + kindSize k2 + coSize d
 coSize (CPiD v dp kmp1 kmp2 d1 ka1 ka2 k1 k2 d2) = 1 + sameRetVisSize v + coSize dp + kindSize kmp1 + kindSize kmp2 + coSize d1 + kindSize ka1 + kindSize ka2 + kindSize k1 + kindSize k2 + coSize d2
@@ -281,7 +281,7 @@ coSize (CInstR d darg kt1 kt2) = 1 + coSize d + coSize darg + kindSize kt1 + kin
 coSize (CCoInst d d1 d2) = 1 + coSize d + coSize d1 + coSize d2
 coSize (CGReflFun kt) = 1 + kindSize kt
 coSize (CGRefl kt d kc) = 1 + kindSize kt + coSize d + kindSize kc
-coSize (CFieldR dr Refl Refl ld lc Refl sa ok Refl Refl) =
+coSize (CFieldR dr Refl Refl ld lc Refl Refl sa ok Refl Refl) =
     1 + rcoSize dr + lookupAlgSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
 coSize (CCoArrL dr) = 1 + rcoSize dr
 coSize (CCoArrR dr) = 1 + rcoSize dr
@@ -300,24 +300,24 @@ coSize (CLet kmp da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) =
     1 + kindSize kmp + coSize da + kindSize ka1 + kindSize ka2 + coSize de + derivSize dv1 + derivSize dv2 + coSize db + derivSize du1 + freshTySize fr1 + letIndexSize li1 + derivSize du2 + freshTySize fr2 + letIndexSize li2
 coSize (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
     1 + coSize dr + kindSize kr1 + kindSize kr2 + coSize d1 + apartSize ap1 + coSize d2 + apartSize ap2
-coSize (CSizeUp d) = 1 + coSize d
+coSize (CSizeUp d ki1 ki2) = 1 + coSize d + kindSize ki1 + kindSize ki2
 coSize (CSizeUpDom d) = 1 + coSize d
-coSize (CSizeMax d1 d2) = 1 + coSize d1 + coSize d2
-coSize (CSizeFin d) = 1 + coSize d
+coSize (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = 1 + coSize d1 + coSize d2 + kindSize ki1 + kindSize ki2 + kindSize kj1 + kindSize kj2
+coSize (CSizeFin d ki1 ki2) = 1 + coSize d + kindSize ki1 + kindSize ki2
 coSize (CSizeFinDom d) = 1 + coSize d
-coSize (CSizeLt d1 d2) = 1 + coSize d1 + coSize d2
-coSize (CSizeLe d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeLt d1 d2 ki1 ki2 kj1 kj2) = 1 + coSize d1 + coSize d2 + kindSize ki1 + kindSize ki2 + kindSize kj1 + kindSize kj2
+coSize (CSizeLe d1 d2 ki1 ki2 kj1 kj2) = 1 + coSize d1 + coSize d2 + kindSize ki1 + kindSize ki2 + kindSize kj1 + kindSize kj2
 coSize (CSizeOrdLtL d) = 1 + coSize d
 coSize (CSizeOrdLtR d) = 1 + coSize d
 coSize (CSizeOrdLeL d) = 1 + coSize d
 coSize (CSizeOrdLeR d) = 1 + coSize d
-coSize (CSizeSub d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = 1 + coSize d1 + coSize d2 + kindSize ka1 + kindSize ka2 + kindSize kb1 + kindSize kb2
 coSize (CSizeSubL d) = 1 + coSize d
 coSize (CSizeSubR d) = 1 + coSize d
-coSize (CDelayed d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CDelayed d1 d2 ki1 ki2 kf1 kf2) = 1 + coSize d1 + coSize d2 + kindSize ki1 + kindSize ki2 + kindSize kf1 + kindSize kf2
 coSize (CDelayedSize d) = 1 + rcoSize d
 coSize (CDelayedFn d) = 1 + rcoSize d
-coSize (CSizeArr d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = 1 + coSize d1 + coSize d2 + kindSize kp1 + kindSize kp2 + kindSize kb1 + kindSize kb2
 coSize (CSizeArrDom d) = 1 + rcoSize d
 coSize (CSizeArrCod d) = 1 + coSize d
 
@@ -329,7 +329,7 @@ coArgsSize (CoArgsCons c cs) = 1 + coSize c + coArgsSize cs
 rcoSize :: RCoHas sig g rco t1 t2 -> Int
 rcoSize (RCReplay trk seen p q kw tr) = trkSize trk + 1 + observationSize seen + derivSize p + derivSize q + kindSize kw + traceSize tr
 rcoSize (RCPackKind v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
-rcoSize (RCPackField v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
+rcoSize (RCPackField v skt dp kt dc) = 1 + valueSize v + sameKindTagSize skt + derivSize dp + kindSize kt + rcoSize dc
 rcoSize (RCRefl h) = 1 + kindSize h
 rcoSize (RCVar l) = 1 + entrySize l
 rcoSize (RCCoArrLR d) = 1 + rcoSize d
@@ -338,8 +338,8 @@ rcoSize (RCSym d) = 1 + rcoSize d
 rcoSize (RCTrans d1 d2) = 1 + rcoSize d1 + rcoSize d2
 rcoSize (RCSub d) = 1 + coSize d
 rcoSize (RCNew l ka) = 1 + lookupSize l + kargsSize ka
-rcoSize (RCArr km dp d1 d2) = 1 + kindSize km + coSize dp + rcoSize d1 + rcoSize d2
-rcoSize (RCAll km wk d) = 1 + kindSize km + wfKindSize wk + rcoSize d
+rcoSize (RCArr km dp kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = 1 + kindSize km + coSize dp + kindSize kpi1 + kindSize kpi2 + rcoSize d1 + kindSize ka1 + kindSize ka2 + rcoSize d2 + runtimeTypeSize rb1 + runtimeTypeSize rb2
+rcoSize (RCAll km wk kb1 kb2 d) = 1 + kindSize km + wfKindSize wk + kindSize kb1 + kindSize kb2 + rcoSize d
 rcoSize (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     1 + sameKindTagSize skt + coSize dm + kindSize km1 + kindSize km2 + kcoSize dk + wfKindSize wk1 + wfKindSize wk2 + kindSize kb1 + kindSize kb2 + rcoSize db
 rcoSize (RCExists d h1 h2) = 1 + rcoSize d + kindSize h1 + kindSize h2
@@ -359,9 +359,9 @@ rcoSize (RCPiDom d) = 1 + rcoSize d
 rcoSize (RCInstR d de) = 1 + rcoSize d + derivSize de
 rcoSize (RCCoInst d dco) = 1 + rcoSize d + coSize dco
 rcoSize (RCCoInstR d dco) = 1 + rcoSize d + rcoSize dco
-rcoSize (RCField dr Refl Refl ld lc Refl sa ok Refl Refl) =
+rcoSize (RCField dr Refl Refl ld lc Refl Refl sa ok Refl Refl) =
     1 + rcoSize dr + lookupAlgSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
-rcoSize (RCSizeArr c1 r2) = 1 + coSize c1 + rcoSize r2
+rcoSize (RCSizeArr c1 r2 kp1 kp2 kb1 kb2) = 1 + coSize c1 + rcoSize r2 + kindSize kp1 + kindSize kp2 + kindSize kb1 + kindSize kb2
 rcoSize (RCSizeArrCod r) = 1 + rcoSize r
 
 rcoArgsSize :: RCoArgs sig g rargs rs ts1 ts2 -> Int

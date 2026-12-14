@@ -815,30 +815,54 @@ coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks d1 d2) = case coEndsArgs s
             Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
                 Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
                     Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts1)) (relSub g g' sub) d1) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts2)) (relSub g g' sub) d2)
-coSubst sig c g g' k0 e0 (CoMultMul c1 c2) sub (CMultMul d1 d2) =
-    CMultMul (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoMultMul c1 c2) sub (CMultMul d1 d2 kp1 kp2 kq1 kq2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case coEnds sig g c2 d2 of
+        Is2 q1 q2 ->
+            CMultMul
+                (coSubst sig c g g' k0 e0 c1 sub d1)
+                (coSubst sig c g g' k0 e0 c2 sub d2)
+                (kindSubst sig c g g' k0 e0 p1 sub kp1)
+                (kindSubst sig c g g' k0 e0 p2 sub kp2)
+                (kindSubst sig c g g' k0 e0 q1 sub kq1)
+                (kindSubst sig c g g' k0 e0 q2 sub kq2)
 coSubst sig c g g' k0 e0 (CoSelMult co) sub (CSelMult v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CSelMult (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoSelMultR rco) sub (CSelMultR v1 v2 d) = case rcoEnds sig g rco d of
     Is2 t1 t2 -> CSelMultR (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (rcoSubst sig c g g' k0 e0 rco sub d)
-coSubst sig c g g' k0 e0 (CoArr _ m cpi c1 c2) sub (CArr km dpi d1 d2) =
-    CArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 cpi sub dpi) (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
-coSubst sig c g g' k0 e0 (CoAll _ m k co) sub (CAll km wk d) = case shiftCohEvidence Zero k0 e0 of
-    Refl ->
-        CAll
-            (kindSubst sig c g g' k0 e0 m sub km)
-            (wfKindSubst sig c g g' k0 e0 k sub wk)
-            ( coSubst
-                sig
-                (Succ c)
-                (EType k : g)
-                (EType (substKind c (cohEvidence k0 e0) k) : g')
-                (shiftRArg Zero k0)
-                (shiftE Zero e0)
-                co
-                (under sig c g' sub)
-                d
-            )
+coSubst sig c g g' k0 e0 (CoArr _ m cpi c1 c2) sub (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
+        Is2 a1 a2 -> case coEnds sig g c2 d2 of
+            Is2 b1 b2 ->
+                CArr
+                    (kindSubst sig c g g' k0 e0 m sub km)
+                    (coSubst sig c g g' k0 e0 cpi sub dpi)
+                    (kindSubst sig c g g' k0 e0 mp1 sub kpi1)
+                    (kindSubst sig c g g' k0 e0 mp2 sub kpi2)
+                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                    (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                    (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                    (coSubst sig c g g' k0 e0 c2 sub d2)
+                    (runtimeSubst sig c g g' k0 e0 b1 sub rb1)
+                    (runtimeSubst sig c g g' k0 e0 b2 sub rb2)
+coSubst sig c g g' k0 e0 (CoAll _ m k co) sub (CAll km wk kb1 kb2 d) = case coEnds sig (EType k : g) co d of
+    Is2 b1 b2 -> case shiftCohEvidence Zero k0 e0 of
+        Refl ->
+            CAll
+                (kindSubst sig c g g' k0 e0 m sub km)
+                (wfKindSubst sig c g g' k0 e0 k sub wk)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
+                ( coSubst
+                    sig
+                    (Succ c)
+                    (EType k : g)
+                    (EType (substKind c (cohEvidence k0 e0) k) : g')
+                    (shiftRArg Zero k0)
+                    (shiftE Zero e0)
+                    co
+                    (under sig c g' sub)
+                    d
+                )
 coSubst sig c g g' k0 e0 (CoAllD _ cm kco cb) sub (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) = case coEnds sig g cm dm of
     Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
         Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
@@ -967,41 +991,43 @@ coSubst sig c g g' k0 e0 (CoGReflFun t co) sub (CGReflFun kt) = CGReflFun (kindS
 coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d kc) =
     case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
         Refl -> CGRefl (kindSubst sig c g g' k0 e0 t sub kt) (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 (TTm (ECast (unreflect t) co)) sub kc)
-coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
+coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case algKinds sig ld of
                 Is ks -> case sameLenKindsSubst c (cohEvidence k0 e0) ks ts1 of
-                    Refl -> case slotVal sig ld lc sa of
-                        Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
-                            Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
-                                Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j rco xs Zero xs kos es of
-                                    Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
-                                        Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
-                                            Refl ->
-                                                CFieldR
-                                                    (rcoSubst sig c g g' k0 e0 rco sub r)
-                                                    (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                                    (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                                    ld
-                                                    lc
-                                                    sl
-                                                    sa
-                                                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) (toIrrelSub sub) ok)
-                                                    (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
-                                                    ( substInstSlotAt
-                                                        c
-                                                        k0
-                                                        e0
-                                                        (hitCanon sig (hitOf sub))
-                                                        slots
-                                                        k
-                                                        (revTys ts2)
-                                                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                                                        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                        eq2
-                                                    )
+                    Refl -> case sameLenKindsSubst c (cohEvidence k0 e0) ks ts2 of
+                        Refl -> case slotVal sig ld lc sa of
+                            Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
+                                Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
+                                    Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j rco xs Zero xs kos es of
+                                        Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                                            Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                                                Refl ->
+                                                    CFieldR
+                                                        (rcoSubst sig c g g' k0 e0 rco sub r)
+                                                        (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
+                                                        (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
+                                                        ld
+                                                        lc
+                                                        sl1
+                                                        sl2
+                                                        sa
+                                                        (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) (toIrrelSub sub) ok)
+                                                        (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
+                                                        ( substInstSlotAt
+                                                            c
+                                                            k0
+                                                            e0
+                                                            (hitCanon sig (hitOf sub))
+                                                            slots
+                                                            k
+                                                            (revTys ts2)
+                                                            (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                            (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                            (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                            eq2
+                                                        )
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoKindDom kco) sub (CKindDom dk) = CKindDom (kcoSubst sig c g g' k0 e0 kco sub dk)
@@ -1163,30 +1189,83 @@ coSubst sig c g g' k0 e0 (CoAbsurd dr c1 c2) sub (CAbsurd ddr kr1 kr2 dc1 ap1 dc
             (apartSubst @c @(cohEvidence k0 e0) ap1)
             (coSubst sig c (relCtx g) (relCtx g') k0 e0 c2 (relSub g g' sub) dc2)
             (apartSubst @c @(cohEvidence k0 e0) ap2)
-coSubst sig c g g' k0 e0 (CoSizeUp co) sub (CSizeUp d) = CSizeUp (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoSizeUp co) sub (CSizeUp d ki1 ki2) = case coEnds sig g co d of
+    Is2 i1 i2 -> CSizeUp (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 i1 sub ki1) (kindSubst sig c g g' k0 e0 i2 sub ki2)
 coSubst sig c g g' k0 e0 (CoSizeUpDom co) sub (CSizeUpDom d) = CSizeUpDom (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoSizeMax c1 c2) sub (CSizeMax d1 d2) =
-    CSizeMax (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
-coSubst sig c g g' k0 e0 (CoSizeFin co) sub (CSizeFin d) = CSizeFin (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoSizeMax c1 c2) sub (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 ->
+            CSizeMax
+                (coSubst sig c g g' k0 e0 c1 sub d1)
+                (coSubst sig c g g' k0 e0 c2 sub d2)
+                (kindSubst sig c g g' k0 e0 i1 sub ki1)
+                (kindSubst sig c g g' k0 e0 i2 sub ki2)
+                (kindSubst sig c g g' k0 e0 j1 sub kj1)
+                (kindSubst sig c g g' k0 e0 j2 sub kj2)
+coSubst sig c g g' k0 e0 (CoSizeFin co) sub (CSizeFin d ki1 ki2) = case coEnds sig g co d of
+    Is2 i1 i2 -> CSizeFin (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 i1 sub ki1) (kindSubst sig c g g' k0 e0 i2 sub ki2)
 coSubst sig c g g' k0 e0 (CoSizeFinDom co) sub (CSizeFinDom d) = CSizeFinDom (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoSizeLt _ c1 c2) sub (CSizeLt d1 d2) =
-    CSizeLt (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
-coSubst sig c g g' k0 e0 (CoSizeLe _ c1 c2) sub (CSizeLe d1 d2) =
-    CSizeLe (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoSizeLt s c1 c2) sub (CSizeLt d1 d2 ki1 ki2 kj1 kj2) = case substSizeSortKind c (cohEvidence k0 e0) s of
+    Refl -> case coEnds sig g c1 d1 of
+        Is2 i1 i2 -> case coEnds sig g c2 d2 of
+            Is2 j1 j2 ->
+                CSizeLt
+                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                    (coSubst sig c g g' k0 e0 c2 sub d2)
+                    (kindSubst sig c g g' k0 e0 i1 sub ki1)
+                    (kindSubst sig c g g' k0 e0 i2 sub ki2)
+                    (kindSubst sig c g g' k0 e0 j1 sub kj1)
+                    (kindSubst sig c g g' k0 e0 j2 sub kj2)
+coSubst sig c g g' k0 e0 (CoSizeLe s c1 c2) sub (CSizeLe d1 d2 ki1 ki2 kj1 kj2) = case substSizeSortKind c (cohEvidence k0 e0) s of
+    Refl -> case coEnds sig g c1 d1 of
+        Is2 i1 i2 -> case coEnds sig g c2 d2 of
+            Is2 j1 j2 ->
+                CSizeLe
+                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                    (coSubst sig c g g' k0 e0 c2 sub d2)
+                    (kindSubst sig c g g' k0 e0 i1 sub ki1)
+                    (kindSubst sig c g g' k0 e0 i2 sub ki2)
+                    (kindSubst sig c g g' k0 e0 j1 sub kj1)
+                    (kindSubst sig c g g' k0 e0 j2 sub kj2)
 coSubst sig c g g' k0 e0 (CoSizeOrdL co) sub (CSizeOrdLtL d) = CSizeOrdLtL (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoSizeOrdL co) sub (CSizeOrdLeL d) = CSizeOrdLeL (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoSizeOrdR co) sub (CSizeOrdLtR d) = CSizeOrdLtR (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoSizeOrdR co) sub (CSizeOrdLeR d) = CSizeOrdLeR (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoSizeSub c1 c2) sub (CSizeSub d1 d2) =
-    CSizeSub (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoSizeSub c1 c2) sub (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 ->
+            CSizeSub
+                (coSubst sig c g g' k0 e0 c1 sub d1)
+                (coSubst sig c g g' k0 e0 c2 sub d2)
+                (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                (kindSubst sig c g g' k0 e0 b1 sub kb1)
+                (kindSubst sig c g g' k0 e0 b2 sub kb2)
 coSubst sig c g g' k0 e0 (CoSizeSubL co) sub (CSizeSubL d) = CSizeSubL (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoSizeSubR co) sub (CSizeSubR d) = CSizeSubR (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoDelayed _ c1 c2) sub (CDelayed d1 d2) =
-    CDelayed (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoDelayed s c1 c2) sub (CDelayed d1 d2 ki1 ki2 kf1 kf2) = case substSizeSortKind c (cohEvidence k0 e0) s of
+    Refl -> case coEnds sig g c1 d1 of
+        Is2 i1 i2 -> case coEnds sig g c2 d2 of
+            Is2 f1 f2 ->
+                CDelayed
+                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                    (coSubst sig c g g' k0 e0 c2 sub d2)
+                    (kindSubst sig c g g' k0 e0 i1 sub ki1)
+                    (kindSubst sig c g g' k0 e0 i2 sub ki2)
+                    (kindSubst sig c g g' k0 e0 f1 sub kf1)
+                    (kindSubst sig c g g' k0 e0 f2 sub kf2)
 coSubst sig c g g' k0 e0 (CoDelayedSize rco) sub (CDelayedSize d) = CDelayedSize (rcoSubst sig c g g' k0 e0 rco sub d)
 coSubst sig c g g' k0 e0 (CoDelayedFn rco) sub (CDelayedFn d) = CDelayedFn (rcoSubst sig c g g' k0 e0 rco sub d)
-coSubst sig c g g' k0 e0 (CoSizeArr c1 c2) sub (CSizeArr d1 d2) =
-    CSizeArr (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoSizeArr c1 c2) sub (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 ->
+            CSizeArr
+                (coSubst sig c g g' k0 e0 c1 sub d1)
+                (coSubst sig c g g' k0 e0 c2 sub d2)
+                (kindSubst sig c g g' k0 e0 p1 sub kp1)
+                (kindSubst sig c g g' k0 e0 p2 sub kp2)
+                (kindSubst sig c g g' k0 e0 b1 sub kb1)
+                (kindSubst sig c g g' k0 e0 b2 sub kb2)
 coSubst sig c g g' k0 e0 (CoSizeArrDom rco) sub (CSizeArrDom d) = CSizeArrDom (rcoSubst sig c g g' k0 e0 rco sub d)
 coSubst sig c g g' k0 e0 (CoSizeArrCod co) sub (CSizeArrCod d) = CSizeArrCod (coSubst sig c g g' k0 e0 co sub d)
 
@@ -1211,13 +1290,13 @@ rcoSubst ::
 rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) sub (RCPackKind v dp kt dc) = case rcoEnds sig g co dc of
     Is2 _ target@(TExists _ k2 b2) ->
         RCPackKind (valueSubst sig c g g' k0 e0 e sub v) (tySubst sig c g g' k0 e0 pkg (toIrrelSub sub) dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
-rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) sub (RCPackField v dp kt dc) = case rcoEnds sig g co dc of
+rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) sub (RCPackField v skt dp kt dc) = case rcoEnds sig g co dc of
     Is2 _ target@(TExists _ k2 b2) ->
         let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
             ur = hitCanon sig (hitOf sub)
          in case substWitnessInst c k0 e0 w b1 ur of
                 Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
-                    Refl -> RCPackField (valueSubst sig c g g' k0 e0 e sub v) (tySubst sig c g g' k0 e0 pkg (toIrrelSub sub) dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
+                    Refl -> RCPackField (valueSubst sig c g g' k0 e0 e sub v) (substSameKindTag c (cohEvidence k0 e0) k1 k2 skt) (tySubst sig c g g' k0 e0 pkg (toIrrelSub sub) dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
 rcoSubst sig c g g' k0 e0 (RCoReplay _ _ orig cur) sub (RCReplay trk obs dp dq kw tr) = case typeOfD sig g orig dp of
     Is schema@(TExists _ _ b) -> case witnessOfPack cur schema obs of
         Is w ->
@@ -1244,24 +1323,40 @@ rcoSubst sig c g g' k0 e0 (RCoNew d ts) sub (RCNew ld ka) = case lookupVal sig l
             Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) rep of
                 Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
                     Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
-rcoSubst sig c g g' k0 e0 (RCoArr _ m cpi r1 r2) sub (RCArr km dpi d1 d2) =
-    RCArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 cpi sub dpi) (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
-rcoSubst sig c g g' k0 e0 (RCoAll _ m k r) sub (RCAll km wk d) = case shiftCohEvidence Zero k0 e0 of
-    Refl ->
-        RCAll
-            (kindSubst sig c g g' k0 e0 m sub km)
-            (wfKindSubst sig c g g' k0 e0 k sub wk)
-            ( rcoSubst
-                sig
-                (Succ c)
-                (EType k : g)
-                (EType (substKind c (cohEvidence k0 e0) k) : g')
-                (shiftRArg Zero k0)
-                (shiftE Zero e0)
-                r
-                (under sig c g' sub)
-                d
-            )
+rcoSubst sig c g g' k0 e0 (RCoArr _ m cpi r1 r2) sub (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case rcoEnds sig g r1 d1 of
+        Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
+            Is2 b1 b2 ->
+                RCArr
+                    (kindSubst sig c g g' k0 e0 m sub km)
+                    (coSubst sig c g g' k0 e0 cpi sub dpi)
+                    (kindSubst sig c g g' k0 e0 mp1 sub kpi1)
+                    (kindSubst sig c g g' k0 e0 mp2 sub kpi2)
+                    (rcoSubst sig c g g' k0 e0 r1 sub d1)
+                    (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                    (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                    (rcoSubst sig c g g' k0 e0 r2 sub d2)
+                    (runtimeSubst sig c g g' k0 e0 b1 sub rb1)
+                    (runtimeSubst sig c g g' k0 e0 b2 sub rb2)
+rcoSubst sig c g g' k0 e0 (RCoAll _ m k r) sub (RCAll km wk kb1 kb2 d) = case rcoEnds sig (EType k : g) r d of
+    Is2 b1 b2 -> case shiftCohEvidence Zero k0 e0 of
+        Refl ->
+            RCAll
+                (kindSubst sig c g g' k0 e0 m sub km)
+                (wfKindSubst sig c g g' k0 e0 k sub wk)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
+                ( rcoSubst
+                    sig
+                    (Succ c)
+                    (EType k : g)
+                    (EType (substKind c (cohEvidence k0 e0) k) : g')
+                    (shiftRArg Zero k0)
+                    (shiftE Zero e0)
+                    r
+                    (under sig c g' sub)
+                    d
+                )
 rcoSubst sig c g g' k0 e0 (RCoAllD _ cm kco rb) sub (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) = case coEnds sig g cm dm of
     Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
         Is2 k1 k2 -> case rcoEnds sig (EType k1 : g) rb db of
@@ -1390,43 +1485,53 @@ rcoSubst sig c g g' k0 e0 (RCoRCoInst r co) sub (RCCoInstR d dco) = case rcoEnds
             Is b2 -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (repRepl (RCoTrans (RCoRCoArrL r) (RCoTrans co (RCoSym (RCoRCoArrR r))))) b1 of
                 Refl -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (repRepl co) b2 of
                     Refl -> RCCoInstR (rcoSubst sig c g g' k0 e0 r sub d) (rcoSubst sig c g g' k0 e0 co sub dco)
-rcoSubst sig c g g' k0 e0 (RCoField j k xs kos es r) sub (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g r d of
+rcoSubst sig c g g' k0 e0 (RCoField j k xs kos es r) sub (RCField d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case algKinds sig ld of
                 Is ks -> case sameLenKindsSubst c (cohEvidence k0 e0) ks ts1 of
-                    Refl -> case slotVal sig ld lc sa of
-                        Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
-                            Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
-                                Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j r xs Zero xs kos es of
-                                    Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
-                                        Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
-                                            Refl ->
-                                                RCField
-                                                    (rcoSubst sig c g g' k0 e0 r sub d)
-                                                    (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                                    (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                                    ld
-                                                    lc
-                                                    sl
-                                                    sa
-                                                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) (toIrrelSub sub) ok)
-                                                    (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
-                                                    ( substInstSlotAt
-                                                        c
-                                                        k0
-                                                        e0
-                                                        (hitCanon sig (hitOf sub))
-                                                        slots
-                                                        k
-                                                        (revTys ts2)
-                                                        (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
-                                                        (pushKosOrdR (slotOrder slots) j r xs Zero kos es kos es)
-                                                        (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
-                                                        eq2
-                                                    )
-rcoSubst sig c g g' k0 e0 (RCoSizeArr c1 r2) sub (RCSizeArr d1 d2) =
-    RCSizeArr (coSubst sig c g g' k0 e0 c1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
+                    Refl -> case sameLenKindsSubst c (cohEvidence k0 e0) ks ts2 of
+                        Refl -> case slotVal sig ld lc sa of
+                            Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
+                                Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
+                                    Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j r xs Zero xs kos es of
+                                        Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
+                                            Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
+                                                Refl ->
+                                                    RCField
+                                                        (rcoSubst sig c g g' k0 e0 r sub d)
+                                                        (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
+                                                        (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
+                                                        ld
+                                                        lc
+                                                        sl1
+                                                        sl2
+                                                        sa
+                                                        (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) (toIrrelSub sub) ok)
+                                                        (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
+                                                        ( substInstSlotAt
+                                                            c
+                                                            k0
+                                                            e0
+                                                            (hitCanon sig (hitOf sub))
+                                                            slots
+                                                            k
+                                                            (revTys ts2)
+                                                            (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                                                            (pushKosOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                            (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                            eq2
+                                                        )
+rcoSubst sig c g g' k0 e0 (RCoSizeArr c1 r2) sub (RCSizeArr d1 d2 kp1 kp2 kb1 kb2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case rcoEnds sig g r2 d2 of
+        Is2 b1 b2 ->
+            RCSizeArr
+                (coSubst sig c g g' k0 e0 c1 sub d1)
+                (rcoSubst sig c g g' k0 e0 r2 sub d2)
+                (kindSubst sig c g g' k0 e0 p1 sub kp1)
+                (kindSubst sig c g g' k0 e0 p2 sub kp2)
+                (kindSubst sig c g g' k0 e0 b1 sub kb1)
+                (kindSubst sig c g g' k0 e0 b2 sub kb2)
 rcoSubst sig c g g' k0 e0 (RCoSizeArrCod r) sub (RCSizeArrCod d) = RCSizeArrCod (rcoSubst sig c g g' k0 e0 r sub d)
 
 -- | 'rcoSubst' on the role-tagged arguments of 'RCoCon'.

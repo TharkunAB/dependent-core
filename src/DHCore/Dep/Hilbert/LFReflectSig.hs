@@ -2657,7 +2657,27 @@ judgeRuleFam JCArr =
             (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp1 SKTy (synCon STMatchability)))
             ( lpi
                 (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))))
-                (lpi (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero)))) (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (loApp3 SCoArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ Zero)))))))
+                ( lpi
+                    (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (synCon SKType))
+                    ( lpi
+                        (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (synCon SKType))
+                        ( lpi
+                            (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            ( lpi
+                                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (synCon SKType))
+                                ( lpi
+                                    (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (synCon SKType))
+                                    ( famCoHas
+                                        (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))
+                                        (loApp3 SCoArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
+                                        (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
+                                        (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
             )
         )
 judgeRuleFam JCAll =
@@ -2669,8 +2689,19 @@ judgeRuleFam JCAll =
             ( lpi
                 (famWfKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
                 ( lpi
-                    (famCoHas (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))))
-                    (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp3 SCoAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero))))))
+                    (famHasKind (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ Zero)))) (synCon SKType))
+                    ( lpi
+                        (famHasKind (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ Zero)))) (synCon SKType))
+                        ( lpi
+                            (famCoHas (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            ( famCoHas
+                                (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
+                                (loApp3 SCoAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                                (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                                (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))))
+                            )
+                        )
+                    )
                 )
             )
         )
@@ -2724,7 +2755,27 @@ judgeRuleFam JRCArr =
             (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp1 SKTy (synCon STMatchability)))
             ( lpi
                 (famRCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))))
-                (lpi (famRCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero)))) (famRCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (loApp3 SRCoArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ Zero)))))))
+                ( lpi
+                    (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (synCon SKType))
+                    ( lpi
+                        (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (synCon SKType))
+                        ( lpi
+                            (famRCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            ( lpi
+                                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (synCon SKType))
+                                ( lpi
+                                    (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (synCon SKType))
+                                    ( famRCoHas
+                                        (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))
+                                        (loApp3 SRCoArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
+                                        (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
+                                        (loApp3 STArr (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
             )
         )
 judgeRuleFam JRCAll =
@@ -2735,8 +2786,19 @@ judgeRuleFam JRCAll =
             ( lpi
                 (famWfKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
                 ( lpi
-                    (famRCoHas (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))))
-                    (famRCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp3 SRCoAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero))))))
+                    (famHasKind (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ Zero)))) (synCon SKType))
+                    ( lpi
+                        (famHasKind (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ Zero)))) (synCon SKType))
+                        ( lpi
+                            (famRCoHas (loApp2 SCtxCons (loApp1 SEType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            ( famRCoHas
+                                (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
+                                (loApp3 SRCoAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                                (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                                (loApp3 STAll (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))))
+                            )
+                        )
+                    )
                 )
             )
         )

@@ -201,7 +201,7 @@ pair _ _ = Nothing
 
 -- | Constructor fields store term typings. An unchecked local term can have an ill-kinded annotation.
 malformedField :: Bool
-malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability), ECoerR (TApp (TCon Zero) (TApp TMatchability TMatchability)) (TApp (TCon Zero) (TApp TMatchability TMatchability))] (RCoField Zero Zero [] [] [EVar Zero] (RCoVar (Succ Zero))) (RCField (RCVar (EThere EHere)) Refl Refl (lookupAlgInd LHere) LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
+malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability), ECoerR (TApp (TCon Zero) (TApp TMatchability TMatchability)) (TApp (TCon Zero) (TApp TMatchability TMatchability))] (RCoField Zero Zero [] [] [EVar Zero] (RCoVar (Succ Zero))) (RCField (RCVar (EThere EHere)) Refl Refl (lookupAlgInd LHere) LHere Refl Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
 
 rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: RCo) -> RCoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
 rawField sig g c d = case wfSig sig of
@@ -216,7 +216,7 @@ illKind (KApp headKind _ _) = case headKind of {}
 -- | A reflexive parent needs one kinding derivation even when the push changes a term.
 reuseRight :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig -> foreach (g :: List Entry) (c :: RCo) (want :: Ty) -> Bool
 reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig cr g (RCoField j k xs kos es operand) of
-    Just (RCoSynth _ actual (RCField d le re ld lc sl sa ok _ _)) -> case rcoEnds sig g operand d of
+    Just (RCoSynth _ actual (RCField d le re ld lc sl1 sl2 sa ok _ _)) -> case rcoEnds sig g operand d of
         Is2 src dst -> case rightField
             sig
             g
@@ -235,7 +235,7 @@ reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig
             ok
             Nothing
             (repEnd sig lookupEntry (Just ws) g operand d RightEnd)
-            (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl ok) of
+            (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl1 sl2 ok) of
             Just (SynthKind KType hk) -> actual == want && kindSize hk > 0
             _ -> False
     _ -> False

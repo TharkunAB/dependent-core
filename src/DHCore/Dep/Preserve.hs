@@ -1158,6 +1158,7 @@ pushSlotsOkR ::
     LookupAlg sig d ks cs ->
     Lookup cs j (MkCon allSlots) ->
     sameLenKinds ks ts :~: True ->
+    sameLenKinds ks ts2 :~: True ->
     SlotPrefix k allSlots (tyArgs (revTys ts)) xsAll kosAll esAll slots env xs kos es ->
     SlotPrefix
         k
@@ -1182,9 +1183,9 @@ pushSlotsOkR ::
         (pushKosR slots j rco xsAll k kos es kosAll esAll)
         (pushEsR slots j rco xsAll k kos es kosAll esAll)
         env2
-pushSlotsOkR _ _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
-pushSlotsOkR _ _ _ (SEx (KUnboxed _) : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (WfSlotsEx wk _ _) _ = case wk of {}
-pushSlotsOkR sig g allSlots (SEx KType : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx WfKType sc wf) (SlotsEx kx rest) =
+pushSlotsOkR _ _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
+pushSlotsOkR _ _ _ (SEx (KUnboxed _) : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (WfSlotsEx wk _ _) _ = case wk of {}
+pushSlotsOkR sig g allSlots (SEx KType : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEx WfKType sc wf) (SlotsEx kx rest) =
     SlotsEx
         kx
         ( pushSlotsOkR
@@ -1213,16 +1214,17 @@ pushSlotsOkR sig g allSlots (SEx KType : slots) xsAll kosAll esAll (x : xs) kos 
             ld
             lc
             slK
+            slK2
             (SPExT sp1)
             (SPExT sp2)
             (EnvType kx sc eok2)
             wf
             rest
         )
-pushSlotsOkR sig g allSlots (SEx (KTy f) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx wk sc wf) (SlotsEx kx rest) =
+pushSlotsOkR sig g allSlots (SEx (KTy f) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEx wk sc wf) (SlotsEx kx rest) =
     case plusRZero k of
         Refl ->
-            let cf = CFieldR drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAExKHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
+            let cf = CFieldR drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAExKHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
                 wk2 = case paramsIndexKind sig g ps env2 f eok2 (indexTypeScope sc) wk of
                     WfKPrimIndex -> WfKPrimIndex
                     WfKTy ka -> WfKTy (relWkKind g ka)
@@ -1255,13 +1257,14 @@ pushSlotsOkR sig g allSlots (SEx (KTy f) : slots) xsAll kosAll esAll (x : xs) ko
                         ld
                         lc
                         slK
+                        slK2
                         (SPExK sp1)
                         (SPExK sp2)
                         (EnvType kx' sc eok2)
                         wf
                         rest
                     )
-pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _ _) scK wf) (SlotsEx kx rest) =
+pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _ _) scK wf) (SlotsEx kx rest) =
     case plusRZero k of
         Refl ->
             let cf =
@@ -1272,6 +1275,7 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         ld
                         lc
                         slK
+                        slK2
                         (spSlotAt sp1 (SAExArrHere HKFun))
                         okAll
                         (spInst sp1 Zero)
@@ -1305,13 +1309,14 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         ld
                         lc
                         slK
+                        slK2
                         (SPExArr HKFun sp1)
                         (SPExArr HKFun sp2)
                         (EnvType kx' scK eok2)
                         wf
                         rest
                     )
-pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx (WfKCoFun _ _ _ _) scK wf) (SlotsEx kx rest) =
+pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEx (WfKCoFun _ _ _ _) scK wf) (SlotsEx kx rest) =
     case plusRZero k of
         Refl ->
             let cf =
@@ -1322,6 +1327,7 @@ pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (
                         ld
                         lc
                         slK
+                        slK2
                         (spSlotAt sp1 (SAExArrHere HKCoFun))
                         okAll
                         (spInst sp1 Zero)
@@ -1355,18 +1361,19 @@ pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (
                         ld
                         lc
                         slK
+                        slK2
                         (SPExArr HKCoFun sp1)
                         (SPExArr HKCoFun sp2)
                         (EnvType kx' scK eok2)
                         wf
                         rest
                     )
-pushSlotsOkR sig g allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (RANom c : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEq _ _ scL scR wf) (SlotsEq dk rest) =
+pushSlotsOkR sig g allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (RANom c : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEq _ _ scL scR wf) (SlotsEq dk rest) =
     case plusRZero k of
         Refl -> case plusRSuccR k Zero of
             Refl ->
-                let cL = CFieldR drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAEqL) okAll (spInst sp1 Zero) (spInst sp2 Zero)
-                    cR = CFieldR drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAEqR) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
+                let cL = CFieldR drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAEqL) okAll (spInst sp1 Zero) (spInst sp2 Zero)
+                    cR = CFieldR drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAEqR) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
                     c' = CoTrans (CoSym (CoFieldR j k xsAll kosAll esAll rco)) (CoTrans c (CoFieldR j (Succ k) xsAll kosAll esAll rco))
                     dk' = CTrans (CSym cL) (CTrans dk cR)
                  in SlotsEq
@@ -1397,46 +1404,47 @@ pushSlotsOkR sig g allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (RA
                             ld
                             lc
                             slK
+                            slK2
                             (SPEq sp1)
                             (SPEq sp2)
                             (EnvCo (Is c') dk' scL scR eok2)
                             wf
                             rest
                         )
-pushSlotsOkR sig g allSlots (SEqR (MkEqn l rt) : slots) xsAll kosAll esAll xs (RARep _ : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEqR _ _ _ _ wf) (SlotsEqR dk rest) =
+pushSlotsOkR sig g allSlots (SEqR (MkEqn l rt) : slots) xsAll kosAll esAll xs (RARep _ : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsEqR _ _ _ _ wf) (SlotsEqR dk rest) =
     case plusRZero k of
         Refl -> case plusRSuccR k Zero of
             Refl ->
-                let cL = RCField drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAEqLRep) okAll (spInst sp1 Zero) (spInst sp2 Zero)
-                    cR = RCField drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAEqRRep) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
+                let cL = RCField drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAEqLRep) okAll (spInst sp1 Zero) (spInst sp2 Zero)
+                    cR = RCField drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAEqRRep) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
                  in SlotsEqR
                         (RCTrans (RCSym cL) (RCTrans dk cR))
-                        (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPEqRep sp1) (SPEqRep sp2) eok2 wf rest)
-pushSlotsOkR sig g allSlots (SPrimField _ : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsPrim wf) (SlotsPrim de rest) =
+                        (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 (SPEqRep sp1) (SPEqRep sp2) eok2 wf rest)
+pushSlotsOkR sig g allSlots (SPrimField _ : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsPrim wf) (SlotsPrim de rest) =
     SlotsPrim
         de
-        (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPPrim sp1) (SPPrim sp2) eok2 wf rest)
-pushSlotsOkR sig g allSlots (SSizeOrd rel s l rt : slots) xsAll kosAll esAll xs (RASizeOrd _ : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsSizeOrd kl kr scL scR wf) (SlotsSizeOrd dev rest) =
+        (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 (SPPrim sp1) (SPPrim sp2) eok2 wf rest)
+pushSlotsOkR sig g allSlots (SSizeOrd rel s l rt : slots) xsAll kosAll esAll xs (RASizeOrd _ : kos) es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsSizeOrd kl kr scL scR wf) (SlotsSizeOrd dev rest) =
     case plusRZero k of
         Refl -> case plusRSuccR k Zero of
             Refl ->
-                let cL = CFieldR drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SASizeOrdL) okAll (spInst sp1 Zero) (spInst sp2 Zero)
-                    cR = CFieldR drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SASizeOrdR) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
+                let cL = CFieldR drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SASizeOrdL) okAll (spInst sp1 Zero) (spInst sp2 Zero)
+                    cR = CFieldR drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SASizeOrdR) okAll (spInst sp1 (Succ Zero)) (spInst sp2 (Succ Zero))
                     kl2 = paramsSizeOrdLeftKind sig g ps env2 l rel s eok2 scL kl
                     kr2 = paramsSizeSortKind sig g ps env2 rt s eok2 scR kr
                  in case rel of
                         SizeLt ->
                             SlotsSizeOrd
                                 (SO_CastLt dev cL cR kl2 kr2)
-                                (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPSizeOrd sp1) (SPSizeOrd sp2) eok2 wf rest)
+                                (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 (SPSizeOrd sp1) (SPSizeOrd sp2) eok2 wf rest)
                         SizeLe ->
                             SlotsSizeOrd
                                 (SO_CastLe dev cL cR kl2 kr2)
-                                (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPSizeOrd sp1) (SPSizeOrd sp2) eok2 wf rest)
-pushSlotsOkR sig g allSlots (SField _ f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsField _ _ kf scF wf) (SlotsField de rest) =
+                                (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 (SPSizeOrd sp1) (SPSizeOrd sp2) eok2 wf rest)
+pushSlotsOkR sig g allSlots (SField _ f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK slK2 sp1 sp2 eok2 (WfSlotsField _ _ kf scF wf) (SlotsField de rest) =
     case plusRZero k of
         Refl ->
-            let rf = RCField drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAFieldHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
+            let rf = RCField drco eqSp1 eqSp2 ld lc slK slK2 (spSlotAt sp1 SAFieldHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
                 kf2 = paramsKind sig g ps env2 f eok2 scF kf
                 de' = TyCastR de rf kf2
                 e' = ECastR e (RCoField j k xsAll kosAll esAll rco)
@@ -1468,6 +1476,7 @@ pushSlotsOkR sig g allSlots (SField _ f : slots) xsAll kosAll esAll xs kos (e : 
                         ld
                         lc
                         slK
+                        slK2
                         (SPField sp1)
                         (SPField sp2)
                         (EnvRet (Is e') de' scF eok2)
@@ -3567,6 +3576,7 @@ preserveOpen sig g ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l
                                                                                 l
                                                                                 lc
                                                                                 (kargsSameLenKinds ka1)
+                                                                                (kargsSameLenKinds ka2)
                                                                                 SPZ
                                                                                 SPZ
                                                                                 (kargsToEnvOk [] ks (wfKindsAt ws l) EnvNil ka2)

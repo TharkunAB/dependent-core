@@ -912,7 +912,7 @@ coEnds sig g (CoCase q r s ks) (CCase dr ds da _ _) = case coEnds sig g r dr of
             Is2 as bs -> Is2 (TTm (caseTerm q r1 s1 as)) (TTm (caseTerm q r2 s2 bs))
 coEnds sig g (CoCall f kos) (CCall cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
-coEnds sig g (CoMultMul c1 c2) (CMultMul d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoMultMul c1 c2) (CMultMul d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case coEnds sig g c2 d2 of
         Is2 q1 q2 -> Is2 (TMultMul p1 q1) (TMultMul p2 q2)
 coEnds sig g (CoSelMult co) (CSelMult v1 v2 d) = case coEnds sig g co d of
@@ -923,11 +923,11 @@ coEnds sig g (CoSelMultR rco) (CSelMultR v1 v2 d) = case rcoEnds sig g rco d of
     Is2 t1 t2 -> case funMult t1 v1 of
         Is mp1 -> case funMult t2 v2 of
             Is mp2 -> Is2 mp1 mp2
-coEnds sig g (CoArr tm mf cpi c1 c2) (CArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+coEnds sig g (CoArr tm mf cpi c1 c2) (CArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
     Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
         Is2 a1 a2 -> case coEnds sig g c2 d2 of
             Is2 b1 b2 -> Is2 (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
-coEnds sig g (CoAll tm mf k co) (CAll _ _ d) = case coEnds sig (EType k : g) co d of
+coEnds sig g (CoAll tm mf k co) (CAll _ _ _ _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 coEnds sig g (CoAllD tm cm kco cb) (CAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
     Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
@@ -976,7 +976,7 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
     Is2 (TPro _ _ _ fs1) (TPro _ _ _ fs2) -> case lookupVal fs1 l1 of
         Is f1 -> case lookupVal fs2 l2 of
             Is f2 -> Is2 f1 f2
-coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g rco r of
+coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ _ sa _ eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
@@ -1021,21 +1021,21 @@ coEnds sig g (CoLet mp ca ce cb) (CLet _ da _ _ de _ _ db _ _ _ _ _ _) = case co
             Is2 u1 u2 -> Is2 (TTm (ELet mp a1 (unreflect v1) (unreflect u1))) (TTm (ELet mp a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoAbsurd dr c1 c2) (CAbsurd ddr _ _ _ _ _ _) = case coEnds sig g dr ddr of
     Is2 r1 r2 -> Is2 (TTm (EAbsurd r1 c1)) (TTm (EAbsurd r2 c2))
-coEnds sig g (CoSizeUp co) (CSizeUp d) = case coEnds sig g co d of
+coEnds sig g (CoSizeUp co) (CSizeUp d _ _) = case coEnds sig g co d of
     Is2 i1 i2 -> Is2 (TSizeUp i1) (TSizeUp i2)
 coEnds sig g (CoSizeUpDom co) (CSizeUpDom d) = case coEnds sig g co d of
     Is2 (TSizeUp i1) (TSizeUp i2) -> Is2 i1 i2
-coEnds sig g (CoSizeMax c1 c2) (CSizeMax d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoSizeMax c1 c2) (CSizeMax d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 -> Is2 (TSizeMax i1 j1) (TSizeMax i2 j2)
-coEnds sig g (CoSizeFin co) (CSizeFin d) = case coEnds sig g co d of
+coEnds sig g (CoSizeFin co) (CSizeFin d _ _) = case coEnds sig g co d of
     Is2 i1 i2 -> Is2 (TSizeFin i1) (TSizeFin i2)
 coEnds sig g (CoSizeFinDom co) (CSizeFinDom d) = case coEnds sig g co d of
     Is2 (TSizeFin i1) (TSizeFin i2) -> Is2 i1 i2
-coEnds sig g (CoSizeLt s c1 c2) (CSizeLt d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoSizeLt s c1 c2) (CSizeLt d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 -> Is2 (TSizeLt s i1 j1) (TSizeLt s i2 j2)
-coEnds sig g (CoSizeLe s c1 c2) (CSizeLe d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoSizeLe s c1 c2) (CSizeLe d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 j1 j2 -> Is2 (TSizeLe s i1 j1) (TSizeLe s i2 j2)
 coEnds sig g (CoSizeOrdL co) (CSizeOrdLtL d) = case coEnds sig g co d of
@@ -1046,21 +1046,21 @@ coEnds sig g (CoSizeOrdR co) (CSizeOrdLtR d) = case coEnds sig g co d of
     Is2 (TSizeLt _ _ j1) (TSizeLt _ _ j2) -> Is2 j1 j2
 coEnds sig g (CoSizeOrdR co) (CSizeOrdLeR d) = case coEnds sig g co d of
     Is2 (TSizeLe _ _ j1) (TSizeLe _ _ j2) -> Is2 j1 j2
-coEnds sig g (CoSizeSub c1 c2) (CSizeSub d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoSizeSub c1 c2) (CSizeSub d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 a1 a2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 -> Is2 (TSizeSub a1 b1) (TSizeSub a2 b2)
 coEnds sig g (CoSizeSubL co) (CSizeSubL d) = case coEnds sig g co d of
     Is2 (TSizeSub a1 _) (TSizeSub a2 _) -> Is2 a1 a2
 coEnds sig g (CoSizeSubR co) (CSizeSubR d) = case coEnds sig g co d of
     Is2 (TSizeSub _ b1) (TSizeSub _ b2) -> Is2 b1 b2
-coEnds sig g (CoDelayed s c1 c2) (CDelayed d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoDelayed s c1 c2) (CDelayed d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 i1 i2 -> case coEnds sig g c2 d2 of
         Is2 f1 f2 -> Is2 (TDelayed s i1 f1) (TDelayed s i2 f2)
 coEnds sig g (CoDelayedSize rco) (CDelayedSize d) = case rcoEnds sig g rco d of
     Is2 (TDelayed _ i1 _) (TDelayed _ i2 _) -> Is2 i1 i2
 coEnds sig g (CoDelayedFn rco) (CDelayedFn d) = case rcoEnds sig g rco d of
     Is2 (TDelayed _ _ f1) (TDelayed _ _ f2) -> Is2 f1 f2
-coEnds sig g (CoSizeArr c1 c2) (CSizeArr d1 d2) = case coEnds sig g c1 d1 of
+coEnds sig g (CoSizeArr c1 c2) (CSizeArr d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 -> Is2 (TSizeArr p1 b1) (TSizeArr p2 b2)
 coEnds sig g (CoSizeArrDom rco) (CSizeArrDom d) = case rcoEnds sig g rco d of
@@ -1078,7 +1078,7 @@ coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
 -- | The two types of a representational coercion, from its derivation.
 rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> Is2 t1 t2
 rcoEnds _ _ (RCoPackPush l r _ _) (RCPackKind _ _ _ _) = Is2 l r
-rcoEnds _ _ (RCoPackPush l r _ _) (RCPackField _ _ _ _) = Is2 l r
+rcoEnds _ _ (RCoPackPush l r _ _) (RCPackField _ _ _ _ _) = Is2 l r
 rcoEnds _ _ (RCoReplay l r _ _) RCReplay{} = Is2 l r
 rcoEnds _ _ (RCoRefl t) (RCRefl _) = Is2 t t
 rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
@@ -1095,11 +1095,11 @@ rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
         MkNewDecl _ rep -> Is2 (tConApp d ts) (substParams (revTys ts) rep)
-rcoEnds sig g (RCoArr tm mf cpi r1 r2) (RCArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+rcoEnds sig g (RCoArr tm mf cpi r1 r2) (RCArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
     Is2 mp1 mp2 -> case rcoEnds sig g r1 d1 of
         Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
             Is2 b1 b2 -> Is2 (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
-rcoEnds sig g (RCoAll tm mf k r) (RCAll _ _ d) = case rcoEnds sig (EType k : g) r d of
+rcoEnds sig g (RCoAll tm mf k r) (RCAll _ _ _ _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 rcoEnds sig g (RCoAllD tm cm kco rb) (RCAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
     Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
@@ -1152,7 +1152,7 @@ rcoEnds sig g (RCoRCoInst r co) (RCCoInstR d _) = case rcoEnds sig g r d of
         Is2
             (instRCo b1 (RCoTrans (RCoRCoArrL r) (RCoTrans co (RCoSym (RCoRCoArrR r)))))
             (instRCo b2 co)
-rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g r d of
+rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ _ sa _ eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
@@ -1169,7 +1169,7 @@ rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1
                             )
                             eq2 of
                             Is t2 -> Is2 t1 t2
-rcoEnds sig g (RCoSizeArr c1 r2) (RCSizeArr d1 d2) = case coEnds sig g c1 d1 of
+rcoEnds sig g (RCoSizeArr c1 r2) (RCSizeArr d1 d2 _ _ _ _) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case rcoEnds sig g r2 d2 of
         Is2 b1 b2 -> Is2 (TSizeArr p1 b1) (TSizeArr p2 b2)
 rcoEnds sig g (RCoSizeArrCod rco) (RCSizeArrCod d) = case rcoEnds sig g rco d of

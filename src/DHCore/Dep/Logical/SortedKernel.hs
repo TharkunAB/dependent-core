@@ -502,9 +502,9 @@ rcoS sig g cx (RCoTrans r1 r2) (RCTrans d1 d2) =
     sCon (aO (rcoS sig g cx r1 d1) (aO (rcoS sig g cx r2 d2) (nl g)))
 rcoS sig g cx (RCoSub co) (RCSub d) = sCon (aO (coS sig g cx co d) (nl g))
 rcoS sig g cx (RCoNew _ ts) (RCNew _ d) = sCon (aM (kargsS sig g cx ts d) (nl g))
-rcoS sig g cx (RCoArr _ mf cpi r1 r2) (RCArr dm dpi d1 d2) =
+rcoS sig g cx (RCoArr _ mf cpi r1 r2) (RCArr dm dpi _ _ d1 _ _ d2 _ _) =
     sCon (aO (hkS sig g cx mf dm) (aO (coS sig g cx cpi dpi) (aO (rcoS sig g cx r1 d1) (aO (rcoS sig g cx r2 d2) (nl g)))))
-rcoS sig g cx (RCoAll _ mf k r) (RCAll dm dk d) =
+rcoS sig g cx (RCoAll _ mf k r) (RCAll dm dk _ _ d) =
     let sk = wfkS sig g cx k dk
         sr = rcoS sig (EType k : g) (cTy sk cx) r d
      in sCon (aO (hkS sig g cx mf dm) (aO sk (aU (sTail sr) (nl g))))
@@ -534,7 +534,7 @@ rcoS sig g cx (RCoPackPush _ _ p@(EPack (TExists _ k1 _) _ _) r) (RCPackKind _ d
                     sk1 = argOneInv (argsHead (sConInv st))
                     sk2 = argOneInv (argsHead (sConInv (hkS sig g cx target dk)))
                  in sCon (aO (markerS cs k1 sk1) (aO (markerS cs k2 sk2) (aO sp (aO (rcoS sig g cx r dr) (nl g)))))
-rcoS sig g cx (RCoPackPush _ _ p@(EPack (TExists _ k1 b1) w _) r) (RCPackField _ dp dk dr) =
+rcoS sig g cx (RCoPackPush _ _ p@(EPack (TExists _ k1 b1) w _) r) (RCPackField _ _ dp dk dr) =
     case rcoEnds sig g r dr of
         Is2 _ target@(TExists _ k2 b2) -> case tyS sig g cx p dp of
             TyS sp st ->
@@ -592,10 +592,10 @@ rcoS sig g cx (RCoRCoArrL r) (RCCoArrLR d) = sCon (aO (rcoS sig g cx r d) (nl g)
 rcoS sig g cx (RCoRCoArrR r) (RCCoArrRR d) = sCon (aO (rcoS sig g cx r d) (nl g))
 rcoS sig g cx (RCoRCoInst r1 r2) (RCCoInstR d1 d2) =
     sCon (aO (rcoS sig g cx r1 d1) (aO (rcoS sig g cx r2 d2) (nl g)))
-rcoS sig g cx (RCoField _ _ xs kos es r) (RCField dr _ _ _ _ _ _ ds _ _) =
+rcoS sig g cx (RCoField _ _ xs kos es r) (RCField dr _ _ _ _ _ _ _ ds _ _) =
     case slotsS sig g cx xs kos es ds of
         SlotsSorted sx sk se -> sCon (aM sx (aM sk (aM se (aO (rcoS sig g cx r dr) (nl g)))))
-rcoS sig g cx (RCoSizeArr co r) (RCSizeArr dc dr) =
+rcoS sig g cx (RCoSizeArr co r) (RCSizeArr dc dr _ _ _ _) =
     sCon (aO (coS sig g cx co dc) (aO (rcoS sig g cx r dr) (nl g)))
 rcoS sig g cx (RCoSizeArrCod r) (RCSizeArrCod d) = sCon (aO (rcoS sig g cx r d) (nl g))
 
@@ -680,13 +680,13 @@ coS sig g cx (CoCall f cs) (CCall dc d _) =
             let args = unreflects ts
                 st = relS g (sj (tyS sig (relCtx g) (relSC g cx) (applyArgs f args) d))
              in sCon (aO (applyArgsHeadS f args st) (aM (coArgsS sig g cx cs dc) (nl g)))
-coS sig g cx (CoMultMul c1 c2) (CMultMul d1 d2) =
+coS sig g cx (CoMultMul c1 c2) (CMultMul d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSelMult co) (CSelMult _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSelMultR co) (CSelMultR _ _ d) = sCon (aO (rcoS sig g cx co d) (nl g))
-coS sig g cx (CoArr _ mf cp ca cb) (CArr dm dp da db) =
+coS sig g cx (CoArr _ mf cp ca cb) (CArr dm dp _ _ da _ _ db _ _) =
     sCon (aO (hkS sig g cx mf dm) (aO (coS sig g cx cp dp) (aO (coS sig g cx ca da) (aO (coS sig g cx cb db) (nl g)))))
-coS sig g cx (CoAll _ mf k co) (CAll dm dk d) =
+coS sig g cx (CoAll _ mf k co) (CAll dm dk _ _ d) =
     let sk = wfkS sig g cx k dk
         sb = coS sig (EType k : g) (cTy sk cx) co d
      in sCon (aO (hkS sig g cx mf dm) (aO sk (aU (sTail sb) (nl g))))
@@ -729,7 +729,7 @@ coS sig g cx (CoGReflFun t kc) (CGReflFun d) =
         KCast _ dt dk -> sCon (aO (hkS sig g cx t dt) (aO (kcoS sig g cx kc dk) (nl g)))
 coS sig g cx (CoGRefl t co) (CGRefl dt dc _) =
     sCon (aO (hkS sig g cx t dt) (aO (coS sig g cx co dc) (nl g)))
-coS sig g cx (CoFieldR _ _ xs kos es r) (CFieldR dr _ _ _ _ _ _ ds _ _) =
+coS sig g cx (CoFieldR _ _ xs kos es r) (CFieldR dr _ _ _ _ _ _ _ ds _ _) =
     case slotsS sig g cx xs kos es ds of
         SlotsSorted sx sk se -> sCon (aM sx (aM sk (aM se (aO (rcoS sig g cx r dr) (nl g)))))
 coS sig g cx (CoCoArrL co) (CCoArrL d) = sCon (aO (rcoS sig g cx co d) (nl g))
@@ -777,29 +777,29 @@ coS sig g cx (CoAbsurd r c1 c2) (CAbsurd dr _ _ d1 _ d2 _) =
     let rg = relCtx g
         rc = relSC g cx
      in sCon (aO (coS sig g cx r dr) (aO (relS g (coS sig rg rc c1 d1)) (aO (relS g (coS sig rg rc c2 d2)) (nl g))))
-coS sig g cx (CoSizeUp co) (CSizeUp d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoSizeUp co) (CSizeUp d _ _) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeUpDom co) (CSizeUpDom d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoSizeMax c1 c2) (CSizeMax d1 d2) =
+coS sig g cx (CoSizeMax c1 c2) (CSizeMax d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
-coS sig g cx (CoSizeFin co) (CSizeFin d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoSizeFin co) (CSizeFin d _ _) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeFinDom co) (CSizeFinDom d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoSizeLt _ c1 c2) (CSizeLt d1 d2) =
+coS sig g cx (CoSizeLt _ c1 c2) (CSizeLt d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
-coS sig g cx (CoSizeLe _ c1 c2) (CSizeLe d1 d2) =
+coS sig g cx (CoSizeLe _ c1 c2) (CSizeLe d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSizeOrdL co) (CSizeOrdLtL d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeOrdR co) (CSizeOrdLtR d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeOrdL co) (CSizeOrdLeL d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeOrdR co) (CSizeOrdLeR d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoSizeSub c1 c2) (CSizeSub d1 d2) =
+coS sig g cx (CoSizeSub c1 c2) (CSizeSub d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSizeSubL co) (CSizeSubL d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeSubR co) (CSizeSubR d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoDelayed _ c1 c2) (CDelayed d1 d2) =
+coS sig g cx (CoDelayed _ c1 c2) (CDelayed d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoDelayedSize co) (CDelayedSize d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoDelayedFn co) (CDelayedFn d) = sCon (aO (rcoS sig g cx co d) (nl g))
-coS sig g cx (CoSizeArr c1 c2) (CSizeArr d1 d2) =
+coS sig g cx (CoSizeArr c1 c2) (CSizeArr d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSizeArrDom co) (CSizeArrDom d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoSizeArrCod co) (CSizeArrCod d) = sCon (aO (coS sig g cx co d) (nl g))

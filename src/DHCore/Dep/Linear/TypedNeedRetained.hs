@@ -334,11 +334,11 @@ demoteCo r (CCaseR di dr ds ks dl du) =
 demoteCo r (CCase dr ds ks dl du) =
     CCase (demoteCo r dr) (demoteCo r ds) (demoteCoArgs r ks) (demoteTy (demoteRel r) dl) (demoteTy (demoteRel r) du)
 demoteCo r (CCall cs d1 d2) = CCall (demoteCoArgs r cs) (demoteTy (demoteRel r) d1) (demoteTy (demoteRel r) d2)
-demoteCo r (CMultMul c1 c2) = CMultMul (demoteCo r c1) (demoteCo r c2)
+demoteCo r (CMultMul c1 c2 kp1 kp2 kq1 kq2) = CMultMul (demoteCo r c1) (demoteCo r c2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kq1) (demoteKind r kq2)
 demoteCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (demoteCo r d)
 demoteCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (demoteRCo r d)
-demoteCo r (CArr km dpi d1 d2) = CArr (demoteKind r km) (demoteCo r dpi) (demoteCo r d1) (demoteCo r d2)
-demoteCo r (CAll km wk d) = CAll (demoteKind r km) (demoteWfKind r wk) (demoteCo (DRSame r) d)
+demoteCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = CArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteCo r d1) (demoteKind r ka1) (demoteKind r ka2) (demoteCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
+demoteCo r (CAll km wk kb1 kb2 d) = CAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb1) (demoteKind (DRSame r) kb2) (demoteCo (DRSame r) d)
 demoteCo r (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     CAllD
         skt
@@ -375,7 +375,7 @@ demoteCo r (CInstR d darg kt1 kt2) = CInstR (demoteCo r d) (demoteCo r darg) (de
 demoteCo r (CCoInst d d1 d2) = CCoInst (demoteCo r d) (demoteCo r d1) (demoteCo r d2)
 demoteCo r (CGReflFun kt) = CGReflFun (demoteKind r kt)
 demoteCo r (CGRefl kt d kc) = CGRefl (demoteKind r kt) (demoteCo r d) (demoteKind r kc)
-demoteCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = CFieldR (demoteRCo r d) eqSp1 eqSp2 ld lc sl sa (demoteSlotsOk r ok) eq1 eq2
+demoteCo r (CFieldR d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = CFieldR (demoteRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (demoteSlotsOk r ok) eq1 eq2
 demoteCo r (CCoArrL d) = CCoArrL (demoteRCo r d)
 demoteCo r (CCoArrR d) = CCoArrR (demoteRCo r d)
 demoteCo r (CKindDom d) = CKindDom (demoteKCo r d)
@@ -453,24 +453,24 @@ demoteCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) =
         li2
 demoteCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
     CAbsurd (demoteCo r dr) (demoteKind r kr1) (demoteKind r kr2) (demoteCo (demoteRel r) d1) ap1 (demoteCo (demoteRel r) d2) ap2
-demoteCo r (CSizeUp d) = CSizeUp (demoteCo r d)
+demoteCo r (CSizeUp d ki1 ki2) = CSizeUp (demoteCo r d) (demoteKind r ki1) (demoteKind r ki2)
 demoteCo r (CSizeUpDom d) = CSizeUpDom (demoteCo r d)
-demoteCo r (CSizeMax d1 d2) = CSizeMax (demoteCo r d1) (demoteCo r d2)
-demoteCo r (CSizeFin d) = CSizeFin (demoteCo r d)
+demoteCo r (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = CSizeMax (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kj1) (demoteKind r kj2)
+demoteCo r (CSizeFin d ki1 ki2) = CSizeFin (demoteCo r d) (demoteKind r ki1) (demoteKind r ki2)
 demoteCo r (CSizeFinDom d) = CSizeFinDom (demoteCo r d)
-demoteCo r (CSizeLt d1 d2) = CSizeLt (demoteCo r d1) (demoteCo r d2)
-demoteCo r (CSizeLe d1 d2) = CSizeLe (demoteCo r d1) (demoteCo r d2)
+demoteCo r (CSizeLt d1 d2 ki1 ki2 kj1 kj2) = CSizeLt (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kj1) (demoteKind r kj2)
+demoteCo r (CSizeLe d1 d2 ki1 ki2 kj1 kj2) = CSizeLe (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kj1) (demoteKind r kj2)
 demoteCo r (CSizeOrdLtL d) = CSizeOrdLtL (demoteCo r d)
 demoteCo r (CSizeOrdLtR d) = CSizeOrdLtR (demoteCo r d)
 demoteCo r (CSizeOrdLeL d) = CSizeOrdLeL (demoteCo r d)
 demoteCo r (CSizeOrdLeR d) = CSizeOrdLeR (demoteCo r d)
-demoteCo r (CSizeSub d1 d2) = CSizeSub (demoteCo r d1) (demoteCo r d2)
+demoteCo r (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = CSizeSub (demoteCo r d1) (demoteCo r d2) (demoteKind r ka1) (demoteKind r ka2) (demoteKind r kb1) (demoteKind r kb2)
 demoteCo r (CSizeSubL d) = CSizeSubL (demoteCo r d)
 demoteCo r (CSizeSubR d) = CSizeSubR (demoteCo r d)
-demoteCo r (CDelayed d1 d2) = CDelayed (demoteCo r d1) (demoteCo r d2)
+demoteCo r (CDelayed d1 d2 ki1 ki2 kf1 kf2) = CDelayed (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kf1) (demoteKind r kf2)
 demoteCo r (CDelayedSize d) = CDelayedSize (demoteRCo r d)
 demoteCo r (CDelayedFn d) = CDelayedFn (demoteRCo r d)
-demoteCo r (CSizeArr d1 d2) = CSizeArr (demoteCo r d1) (demoteCo r d2)
+demoteCo r (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = CSizeArr (demoteCo r d1) (demoteCo r d2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kb1) (demoteKind r kb2)
 demoteCo r (CSizeArrDom d) = CSizeArrDom (demoteRCo r d)
 demoteCo r (CSizeArrCod d) = CSizeArrCod (demoteCo r d)
 
@@ -490,8 +490,8 @@ demoteRCo r (RCCoArrLR d) = RCCoArrLR (demoteRCo r d)
 demoteRCo r (RCVar l) = case lookupDemote r l of
     DLSame l' -> RCVar l'
 demoteRCo r (RCNew ld ka) = RCNew ld (demoteKArgs r ka)
-demoteRCo r (RCArr km dpi d1 d2) = RCArr (demoteKind r km) (demoteCo r dpi) (demoteRCo r d1) (demoteRCo r d2)
-demoteRCo r (RCAll km wk d) = RCAll (demoteKind r km) (demoteWfKind r wk) (demoteRCo (DRSame r) d)
+demoteRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = RCArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteRCo r d1) (demoteKind r ka1) (demoteKind r ka2) (demoteRCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
+demoteRCo r (RCAll km wk kb1 kb2 d) = RCAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb1) (demoteKind (DRSame r) kb2) (demoteRCo (DRSame r) d)
 demoteRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     RCAllD
         skt
@@ -507,7 +507,7 @@ demoteRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
 demoteRCo r (RCReplay trk seen orig cur kw tr) =
     RCReplay trk (demoteWitness r seen) (demoteTy r orig) (demoteTy r cur) (demoteKind r kw) (demoteTrace r tr)
 demoteRCo r (RCPackKind v dp kt dc) = RCPackKind (demoteValue r v) (demoteTy r dp) (demoteKind r kt) (demoteRCo r dc)
-demoteRCo r (RCPackField v dp kt dc) = RCPackField (demoteValue r v) (demoteTy r dp) (demoteKind r kt) (demoteRCo r dc)
+demoteRCo r (RCPackField v skt dp kt dc) = RCPackField (demoteValue r v) skt (demoteTy r dp) (demoteKind r kt) (demoteRCo r dc)
 demoteRCo r (RCExists d h1 h2) = RCExists (demoteRCo r d) (demoteKind r h1) (demoteKind r h2)
 demoteRCo r (RCPi origin kpi ka k1 k2 d) = RCPi origin (demoteKind r kpi) (demoteKind r ka) (demoteKind (DRSame r) k1) (demoteKind (DRSame r) k2) (demoteRCo (DRSame r) d)
 demoteRCo r (RCPiD origin dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) =
@@ -526,8 +526,8 @@ demoteRCo r (RCPiDom d) = RCPiDom (demoteRCo r d)
 demoteRCo r (RCInstR d de) = RCInstR (demoteRCo r d) (demoteTy r de)
 demoteRCo r (RCCoInst d dco) = RCCoInst (demoteRCo r d) (demoteCo r dco)
 demoteRCo r (RCCoInstR d dco) = RCCoInstR (demoteRCo r d) (demoteRCo r dco)
-demoteRCo r (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = RCField (demoteRCo r d) eqSp1 eqSp2 ld lc sl sa (demoteSlotsOk r ok) eq1 eq2
-demoteRCo r (RCSizeArr d1 d2) = RCSizeArr (demoteCo r d1) (demoteRCo r d2)
+demoteRCo r (RCField d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = RCField (demoteRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (demoteSlotsOk r ok) eq1 eq2
+demoteRCo r (RCSizeArr d1 d2 kp1 kp2 kb1 kb2) = RCSizeArr (demoteCo r d1) (demoteRCo r d2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kb1) (demoteKind r kb2)
 demoteRCo r (RCSizeArrCod d) = RCSizeArrCod (demoteRCo r d)
 
 -- | Transport representational coercion arguments across 'DemoteRet'.
