@@ -84,9 +84,14 @@ We expect these to move upstream:
     and currying combinators, explicit and relational-graph morphisms,
     category laws, and finite limits (terminal object, binary products,
     equalizers, and pullbacks).
+  * @Data.Realizability.Assembly.Modest.Dependent@ (14d): modest sets,
+    partial equivalence relations, the object-level equivalence
+    @Mod(A) ≃ PER(A)@, PER morphisms, and impredicative System F PER
+    intersections.
   * @Data.Realizability.Assembly.Nat.Dependent@ (14d): the natural-number
-    assembly over the combinator term model and the tracked successor.
-    It uses the System T numeral relation at an explicit natural number.
+    assembly over the combinator term model and the @{S, K}@ algebra,
+    tracked successor, modesty of Scott numerals, and non-modesty of the
+    degenerate @CI@ successor.
   * The rest of Slice 14 as it lands: assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
     assemblies that applicative morphisms induce (14g).

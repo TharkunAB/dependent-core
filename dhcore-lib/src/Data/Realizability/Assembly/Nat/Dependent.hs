@@ -1,7 +1,9 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE TypeAbstractions #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | The natural-number assembly and its maps over the combinator term model.
@@ -19,15 +21,46 @@ module Data.Realizability.Assembly.Nat.Dependent (
     natAssembly,
     trackNatSuccessor,
     natSuccessor,
+
+    -- * Bridge to general assemblies and modest sets
+    NatRealRel (..),
+    natGenAssembly,
+    trackedNatToAsmMap,
+    scottNumeralNoStep,
+    scottNumeralInj,
+    scottNatIsModest,
+    degenerateNatNotModest,
+    NatSKRealRel (..),
+    natSKGenAssembly,
 ) where
 
-import Data.Combinator.Confluence.Dependent (CombConv (..), CombStep (CStepB, CStepI), combConvAppR, combConvTrans)
-import Data.Combinator.Dependent (CombOp (CB, CI), CombTerm (..))
+import Data.Algebra.Combinatory.Lowering.Dependent (SKEq (..))
+import Data.Algebra.Combinatory.Morphism.Dependent (Exists (..))
+import Data.Combinator.Confluence.Dependent (
+    CombConv (..),
+    CombStep (..),
+    combChurchRosser,
+    combConvAppR,
+    combConvSym,
+    combConvTrans,
+ )
+import Data.Combinator.Dependent (CombOp (CB, CI, CJ, CK), CombTerm (..))
+import Data.Combinator.Nontrivial.Dependent (combNoStep)
+import Data.Decision (absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Realizability.Assembly.Dependent (
+    AsmMap (..),
+    Assembly (..),
+    TrackedBy (..),
+    discreteSetoid,
+ )
+import Data.Realizability.Assembly.Modest.Dependent (IsModest (..))
 import Data.Realizability.SystemT.Dependent (numeralC (..))
+import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.Matchability (Matchability, U)
 
 {- | A term realizes @n@ when it converts to the chosen numeral for @n@.
@@ -110,7 +143,7 @@ type IdNat = \n -> n
 
 -- | The identity map is tracked by CI.
 natIdentity :: TrackedNatMap z sc IdNat
-natIdentity = MkTrackedNatMap (CComb CI) (\ @n r proof -> CCFwd r CStepI proof)
+natIdentity = MkTrackedNatMap (CComb CI) (\ @_n r proof -> CCFwd r CStepI proof)
 
 -- | Left identity at a natural number.
 natMapLeftUnit ::
@@ -136,3 +169,94 @@ natMapAssociative ::
         (n :: Nat).
     ComposeNat h (ComposeNat g f) n :~: ComposeNat (ComposeNat h g) f n
 natMapAssociative = Refl
+
+-- ---------------------------------------------------------------------------
+-- Bridge to general assemblies and modest sets
+-- ---------------------------------------------------------------------------
+
+-- | Matchable wrapper around 'NatRealizesAt' for use as a general 'Assembly' relation.
+type NatRealRel :: CombTerm -> CombTerm -> Nat -> CombTerm -> Type
+data NatRealRel z sc n r where
+    MkNatRealRel :: forall (z :: CombTerm) (sc :: CombTerm) (n :: Nat) (r :: CombTerm). NatRealizesAt z sc n r -> NatRealRel z sc n r
+
+-- | The natural-number assembly as a general 'Assembly' over the combinator term model.
+natGenAssembly ::
+    foreach (z :: CombTerm) (sc :: CombTerm) ->
+    Assembly CombTerm CombConv Nat (:~:) (NatRealRel z sc)
+natGenAssembly z sc =
+    MkAssembly
+        { asmSetoid = discreteSetoid
+        , asmInhabited = \n -> MkExists (numeralC z sc n) (MkNatRealRel CCRefl)
+        , asmSaturated = \_ eq (MkNatRealRel p) -> MkNatRealRel (combConvTrans eq p)
+        , asmRespectsEq = \_ _ Refl p -> p
+        }
+
+-- | Embed any 'TrackedNatMap' into an explicit 'AsmMap' on 'natGenAssembly'.
+trackedNatToAsmMap ::
+    forall {m :: Matchability} (z :: CombTerm) (sc :: CombTerm) (f :: Nat %m -> Nat).
+    TrackedNatMap z sc f ->
+    AsmMap CombTerm CApp Nat (:~:) (NatRealRel z sc) Nat (:~:) (NatRealRel z sc) f
+trackedNatToAsmMap (MkTrackedNatMap tr run) =
+    MkAsmMap
+        (\_ _ Refl -> Refl)
+        (MkExists tr (MkTrackedBy (\n r (MkNatRealRel p) -> MkNatRealRel (run @n r p))))
+
+-- | Every MicroHs Scott numeral @numeralC K J n@ is in combinator normal form.
+scottNumeralNoStep ::
+    foreach (n :: Nat) ->
+    forall (y :: CombTerm).
+    CombStep (numeralC (CComb CK) (CComb CJ) n) y ->
+    Void
+scottNumeralNoStep Zero st = combNoStep st
+scottNumeralNoStep (Succ n) st = case st of
+    CAppL stL -> combNoStep stL
+    CAppR stR -> scottNumeralNoStep n stR
+
+-- | The MicroHs Scott numeral encoding @numeralC K J@ is injective on 'Nat'.
+scottNumeralInj ::
+    foreach (m :: Nat) (n :: Nat) ->
+    numeralC (CComb CK) (CComb CJ) m :~: numeralC (CComb CK) (CComb CJ) n ->
+    m :~: n
+scottNumeralInj Zero Zero Refl = Refl
+scottNumeralInj Zero (Succ _) eq = case eq of {}
+scottNumeralInj (Succ _) Zero eq = case eq of {}
+scottNumeralInj (Succ m) (Succ n) Refl = case scottNumeralInj m n Refl of
+    Refl -> Refl
+
+-- | The MicroHs Scott-numeral assembly is modest: distinct naturals share no realizer.
+scottNatIsModest :: IsModest CombTerm Nat (:~:) (NatRealRel (CComb CK) (CComb CJ))
+scottNatIsModest =
+    MkIsModest
+        ( \m n r (MkNatRealRel pm) (MkNatRealRel pn) ->
+            case combChurchRosser (combConvTrans (combConvSym r pm) pn) of
+                MkJoin StarRefl StarRefl -> scottNumeralInj m n Refl
+                MkJoin (StarStep st _) _ -> absurd (scottNumeralNoStep m st)
+                MkJoin StarRefl (StarStep st _) -> absurd (scottNumeralNoStep n st)
+        )
+
+-- | The degenerate assembly with @sc = CI@ is not modest: @z@ realizes both @Zero@ and @Succ Zero@.
+degenerateNatNotModest ::
+    foreach (z :: CombTerm) ->
+    IsModest CombTerm Nat (:~:) (NatRealRel z (CComb CI)) ->
+    Void
+degenerateNatNotModest z (MkIsModest modN) =
+    let rZero = MkNatRealRel CCRefl
+        rOne = MkNatRealRel (CCBwd (CApp (CComb CI) z) CStepI CCRefl)
+     in case modN Zero (Succ Zero) z rZero rOne of {}
+
+-- | Realizability relation for natural numbers over the @{S, K}@ algebra ('SKEq').
+type NatSKRealRel :: CombTerm -> CombTerm -> Nat -> CombTerm -> Type
+data NatSKRealRel z sc n r where
+    MkNatSKRealRel :: forall (z :: CombTerm) (sc :: CombTerm) (n :: Nat) (r :: CombTerm). SKEq r (numeralC z sc n) -> NatSKRealRel z sc n r
+
+-- | Natural-number assembly over the @{S, K}@ combinatory algebra.
+natSKGenAssembly ::
+    foreach (z :: CombTerm) (sc :: CombTerm) ->
+    Assembly CombTerm SKEq Nat (:~:) (NatSKRealRel z sc)
+natSKGenAssembly z sc =
+    MkAssembly
+        { asmSetoid = discreteSetoid
+        , asmInhabited = \n -> MkExists (numeralC z sc n) (MkNatSKRealRel (MkSKEq CCRefl))
+        , asmSaturated = \_ (MkSKEq eq) (MkNatSKRealRel (MkSKEq p)) -> MkNatSKRealRel (MkSKEq (combConvTrans eq p))
+        , asmRespectsEq = \_ _ Refl p -> p
+        }
