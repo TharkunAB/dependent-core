@@ -2213,20 +2213,33 @@ Order:
     - an accepting check and a rejecting control for each;
     - the census counts go down.
 * **11h: the importer checks the program that GHC compiles (importer
-  part).**
-  - `Tick`: check breakpoint ids as Lint does, then drop the tick.
-  - Dead join points: translate and check the right side.
+  part; done 2026-12-06, hardened 2026-12-14).**
+  - `Tick`: check breakpoint ids (including `BPackage` and `box`/`unbox`
+    ids) and scoped-tick join jumps as Lint does before dropping any
+    tick, including inside zero-bit size ordering, size subtyping, and
+    `sizeSubDelay#` evidence.
+  - Dead join points: translate and check the right side (and never
+    drop a dead join `Core.Var` alias or dead zero-bit size-evidence let
+    binding without validating its right-hand side).
   - Translate the sub-coercions of the reflexive shortcuts for
-    `ForAllCo`, `FunCo` and `AppCo`. Check the shape and the dependencies
-    of the representational `SubMultProv` arm.
+    `ForAllCo`, `FunCo`, `AppCo`, `GRefl`, `SelCo` (`SelFun` and
+    representational `SelTyCon`), `KindCo`, and `sizeSubDelay#` casts.
+    Enforce nominal/representational role checks on strict reflexive
+    shortcuts and arrow flag checks on constraint arrows. Check the
+    shape, role, and dependencies of the representational `SubMultProv`
+    arm.
   - Unlifted datatypes: check the result kind. Skip an unlifted datatype
     with a reason until 11i keeps the levity.
   - `Float#` and `Double#` literal alternatives: reject them, as Lint
     does.
-  - Each `OK` line names its assumed bindings by default.
+  - Each `OK` line names its assumed bindings by default (including
+    exact `d + 2` de Bruijn depth tracking for `SubDelay` pointwise
+    proofs in assumption scanning and `.ohs` variable remapping).
   - Acceptance:
     - for each item, an example in which the old and the new paths
-      differ;
+      differ (`RawUnitJoin`, `RawVisibility`, `RawMatch`,
+      `RawPrimitiveCast`, `DepUnliftedData`, `OpaqueDownstream`,
+      `RawOhs`, and `TestOhsLink`);
     - a checked count goes down only by listed rows, each with a reason.
       For example, a binding that checked only because a dead join was
       dropped moves to "skipped".
