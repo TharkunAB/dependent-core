@@ -36,6 +36,7 @@ import DepFacades ()
 import DepFirstDemand (firstDemandTests)
 import DepFixedUnitResult (fixedUnitResultTests)
 import DepFunFlag (funFlagTests)
+import DepGeometric (geometricTests)
 import DepHilbert (hilbertTests)
 import DepIndexedOperations (indexedOperations)
 import DepKripke (kripkeTests)
@@ -3872,7 +3873,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ logicalRealizabilityTests ++ combMorphismTests ++ assemblyTests ++ toposTests ++ sliceRelTests ++ kripkeTests ++ kripkeSubstTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ logicalRealizabilityTests ++ combMorphismTests ++ assemblyTests ++ toposTests ++ geometricTests ++ sliceRelTests ++ kripkeTests ++ kripkeSubstTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

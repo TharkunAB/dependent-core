@@ -50,9 +50,12 @@ We expect these to move upstream:
     a function that needs the operation at the term level takes it as a
     separate retained argument (@foldrAppend@ in @Data.Algebra.Dependent@).
     We must make the two forms agree when this module moves upstream.
-  * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b): applicative
-    morphisms, their preorder, adjunctions and equivalences of combinatory
-    algebras.
+  * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b) and
+    @Data.Algebra.Combinatory.Density.Dependent@ (14g): applicative
+    morphisms, their preorder, adjunctions, equivalences of combinatory
+    algebras, Johnstone's computational density criterion ('CompDense'),
+    closure under identity and composition, density of left adjoints, and
+    density of @{S, K}@ lowering ('skLoweringDense').
   * @Data.Algebra.Combinatory.Lowering.Dependent@ (14b): the @{S, K}@
     algebra, its inclusion in the combinator term model, the lowering
     adjunction, the retraction onto @{S, K}@, and the lemmas that the
@@ -100,15 +103,21 @@ We expect these to move upstream:
     tracked successor, modesty of Scott numerals, and non-modesty of the
     degenerate @CI@ successor.
   * @Data.Realizability.Topos.Limits.Dependent@,
-    @Data.Realizability.Topos.Dependent@, and
-    @Data.Realizability.Topos.Embed.Dependent@ (14f): the realizability topos
+    @Data.Realizability.Topos.Dependent@,
+    @Data.Realizability.Topos.Embed.Dependent@ (14f),
+    @Data.Realizability.Topos.Functor.Dependent@, and
+    @Data.Realizability.Topos.Geometric.Dependent@ (14g): the realizability topos
     @RT(A)@ over any 'IsCombinatoryAlgebra' built directly via tracked partial
     setoids, with category laws, finite limits (terminal object, binary
     products, equalizers, pullbacks), kernel-pair monomorphism injectivity,
     the subobject classifier @Omega@ (with characteristic pullback and
     uniqueness), exponentials @Y^X@ and power objects @Omega^X@, the local
-    elementary topos record ('IsRealizabilityTopos'), and the full faithful
-    finite-limit-preserving embedding @Asm(A) -> RT(A)@.
+    elementary topos record ('IsRealizabilityTopos'), the full faithful
+    finite-limit-preserving embedding @Asm(A) -> RT(A)@, induced finite-limit-
+    preserving functors @RT(gamma) : RT(A) -> RT(B)@, geometric morphisms
+    @RT(B) -> RT(A)@ from Johnstone's computational density criterion, regular
+    direct-image comparison @RT(delta) =~= F_*@ for PCA adjunctions, and the
+    concrete lowering geometric morphism @RT({S, K}) -> RT(MicroHs)@.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.

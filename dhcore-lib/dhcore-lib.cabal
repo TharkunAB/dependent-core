@@ -17,6 +17,7 @@ build-type: Simple
 
 library
   exposed-modules:
+    Data.Algebra.Combinatory.Density.Dependent
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.Iota.Dependent
     Data.Algebra.Combinatory.Lowering.Dependent
@@ -28,8 +29,8 @@ library
     Data.Category.Slice.Rel.Dependent
     Data.Category.Slice.Rel.Functor.Dependent
     Data.Category.Slice.Rel.Identity.Dependent
-    Data.Category.Slice.Rel.LCCC.Dependent
     Data.Category.Slice.Rel.Laws.Dependent
+    Data.Category.Slice.Rel.LCCC.Dependent
     Data.Category.Slice.Rel.Nat.Adjunction.Dependent
     Data.Category.Slice.Rel.Nat.BaseChange.Dependent
     Data.Category.Slice.Rel.Nat.Composite.Dependent
@@ -48,6 +49,8 @@ library
     Data.Realizability.SystemT.Dependent
     Data.Realizability.Topos.Dependent
     Data.Realizability.Topos.Embed.Dependent
+    Data.Realizability.Topos.Functor.Dependent
+    Data.Realizability.Topos.Geometric.Dependent
     Data.Realizability.Topos.Limits.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
