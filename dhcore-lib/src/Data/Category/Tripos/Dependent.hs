@@ -363,6 +363,7 @@ data HeytingPreorder p ok ent meetR impR where
         , hpTop :: SomeTop ok ent
         , hpBot :: SomeBot ok ent
         , hpMeet :: forall (x :: p) (y :: p). ok x -> ok y -> SomeMeet ok ent meetR x y
+        , hpMeetSpec :: forall {x :: p} {y :: p} {m :: p}. meetR x y m -> IsMeet ok ent x y m
         , hpJoin :: forall (x :: p) (y :: p). ok x -> ok y -> SomeJoin ok ent x y
         , hpImp :: forall (x :: p) (y :: p). ok x -> ok y -> SomeImp ok impR x y
         , hpImpSpec :: forall {x :: p} {y :: p} {h :: p}. impR x y h -> IsImp ok ent meetR x y h
@@ -2305,6 +2306,13 @@ localicHeytingPreorder po =
                     ( \_ (MkLocEnt zp) (MkLocEnt zq) ->
                         MkLocEnt (\ox hz -> satDownIntro po (MkLocMeet (zp ox hz) (zq ox hz)))
                     )
+                )
+        , hpMeetSpec = \MkLocMeetGraph ->
+            MkIsMeet
+                (MkLocEnt (\_ (MkSatDown leUV (MkLocMeet hp _)) -> satDownMono po leUV hp))
+                (MkLocEnt (\_ (MkSatDown leUV (MkLocMeet _ hq)) -> satDownMono po leUV hq))
+                ( \_ (MkLocEnt zp) (MkLocEnt zq) ->
+                    MkLocEnt (\ox hz -> satDownIntro po (MkLocMeet (zp ox hz) (zq ox hz)))
                 )
         , hpJoin = \ @p @q _ _ ->
             MkSomeJoin @(LocJoin w leW i p q)

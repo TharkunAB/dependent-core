@@ -445,6 +445,48 @@ realizabilityHeytingPreorder k s ca =
                                             )
                             )
                         )
+                , hpMeetSpec = \MkPMeetGraph ->
+                    MkIsMeet
+                        ( MkPEntails
+                            poFst
+                            ( \_ r (MkSatPred r' eRR' (MkPMeetPred hp _)) ->
+                                case caApply ca poFst r of
+                                    Reveal fr Refl -> case caApply ca r' k of
+                                        Reveal p1r' Refl ->
+                                            satPredSat ca fr p1r' (caTrans ca (lFst r) (p1Eq k ca r r' eRR')) hp
+                            )
+                        )
+                        ( MkPEntails
+                            poSnd
+                            ( \_ r (MkSatPred r' eRR' (MkPMeetPred _ hq)) ->
+                                case kiComb k s ca of
+                                    Reveal ki Refl -> case caApply ca poSnd r of
+                                        Reveal sr Refl -> case caApply ca r' ki of
+                                            Reveal p2r' Refl ->
+                                                satPredSat ca sr p2r' (caTrans ca (lSnd r) (p2Eq k s ca r r' eRR')) hq
+                            )
+                        )
+                        ( \_ (MkPEntails e1 h1) (MkPEntails e2 h2) ->
+                            case mkFork1C k s ca po e1 e2 of
+                                MkFork1C c lc1 lc2 ->
+                                    MkPEntails
+                                        c
+                                        ( \ox r hz -> case caApply ca c r of
+                                            Reveal cr Refl -> case kiComb k s ca of
+                                                Reveal ki Refl -> case caApply ca cr k of
+                                                    Reveal p1cr Refl -> case caApply ca cr ki of
+                                                        Reveal p2cr Refl -> case caApply ca e1 r of
+                                                            Reveal e1r Refl -> case caApply ca e2 r of
+                                                                Reveal e2r Refl ->
+                                                                    satPredIntro
+                                                                        ca
+                                                                        cr
+                                                                        ( MkPMeetPred
+                                                                            (satPredSat ca p1cr e1r (lc1 r) (h1 ox r hz))
+                                                                            (satPredSat ca p2cr e2r (lc2 r) (h2 ox r hz))
+                                                                        )
+                                        )
+                        )
                 , hpJoin = \ @p @q _ _ ->
                     MkSomeJoin @(PJoinPred a @m app k s eqv i p q)
                         MkAllOk
