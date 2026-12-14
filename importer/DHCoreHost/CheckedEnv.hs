@@ -57,6 +57,8 @@ import DHCore.Dep.Logical.Typing (LogicalHasType (..))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     ConSpine (..),
     Expr (..),
@@ -663,6 +665,25 @@ localAssumptions ty mBody past
             SubFun _ mf mp e1 e2 -> goSizeSubEv d e2 (goSizeSubEv d e1 (goTy d mp (goTy d mf st)))
             SubDelay _ i j fn1 fn2 ordEv subEv ->
                 goSizeSubEv (d + 2) subEv (goSizeOrdEv d ordEv (goTy d fn2 (goTy d fn1 (goTy d j (goTy d i st)))))
+            SubCov _ _ pre post i j ordEv ->
+                goSizeOrdEv d ordEv (goTy d j (goTy d i (goList goTy d post (goList goTy d pre st))))
+            SubContra _ _ pre post i j ordEv ->
+                goSizeOrdEv d ordEv (goTy d j (goTy d i (goList goTy d post (goList goTy d pre st))))
+
+    goCloseCoSlot !d sl st
+        | IntMap.null (fst st) = st
+        | otherwise = case sl of
+            CCSlotFresh -> st
+            CCSlotClose tgt -> goCloseCoTarget d tgt st
+
+    goCloseCoTarget !d tgt st
+        | IntMap.null (fst st) = st
+        | otherwise = case tgt of
+            CCTCon _ pre post plans ->
+                goList (goList goCloseCoSlot) d plans (goList goTy d post (goList goTy d pre st))
+            CCTDelay fn -> goTy d fn st
+            CCTArr _ mf mp a cod ->
+                goCloseCoTarget d cod (goTy d a (goTy d mp (goTy d mf st)))
 
     goSubMultCo !d sc st
         | IntMap.null (fst st) = st
@@ -714,6 +735,7 @@ localAssumptions ty mBody past
             EDelay _ i fn x -> goExpr d x (goTy d fn (goTy d i st))
             EForce j ev x -> goExpr d x (goSizeOrdEv d ev (goTy d j st))
             ECoerceSize x ev -> goSizeSubEv d ev (goExpr d x st)
+            ECloseCo tgt body -> goExpr (d + 1) body (goCloseCoTarget d tgt st)
             ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
             ESolo field -> goExpr d field st
             ECaseSolo producer arm -> goExpr d arm (goExpr d producer st)

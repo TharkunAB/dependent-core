@@ -58,6 +58,8 @@ import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..)
 import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     ExistsFlag (..),
     Expr (..),
@@ -213,6 +215,10 @@ Version history:
   registered neutral families with portable cast and coercion row capture.
 - v22: adds 'FExSlotTag', 'FGadtSlotPat', and 'FPromotedGadt' to 'FFamilyPat'
   for promoted GADT constructor patterns in type-family rules.
+- v23: fills the three Phase-2 sized-type wire tags with 'NSubCov' ('SubCov'),
+  'NSubContra' ('SubContra'), and 'NECloseCo' ('ECloseCo'), and adds
+  'FCloseCoSlot' plus 'NCCTCon', 'NCCTDelay', and 'NCCTArr' for
+  'CloseCoTarget'.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -266,7 +272,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 22
+ohsVersion = 23
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -672,6 +678,13 @@ data FDeclEntry
 
 instance Data.Binary.Binary FDeclEntry
 
+data FCloseCoSlot
+    = FCCSlotFresh
+    | FCCSlotClose !NodeId
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FCloseCoSlot
+
 data FBinding = FBinding
     { fbName :: !String
     , fbKey :: !GlobalKey
@@ -888,9 +901,12 @@ data FlatNode
     | NSubTrans !NodeId !NodeId
     | NSubFun !FTermMode !NodeId !NodeId !NodeId !NodeId
     | NSubDelay !FSizeSort !NodeId !NodeId !NodeId !NodeId !NodeId !NodeId
-    | -- Reserved .ohs v10 wire tags for Merge #25b (Phase 2).
-      NSubCovReserved
-    | NSubContraReserved
+    | NSubCov !FSizeSort !Word32 ![NodeId] ![NodeId] !NodeId !NodeId !NodeId
+    | NSubContra !FSizeSort !Word32 ![NodeId] ![NodeId] !NodeId !NodeId !NodeId
+    | -- CloseCoTarget
+      NCCTCon !Word32 ![NodeId] ![NodeId] ![[FCloseCoSlot]]
+    | NCCTDelay !NodeId
+    | NCCTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
     | -- Expr
       NEVar !Word32
     | NEMatch !FMatchFlag
@@ -929,7 +945,7 @@ data FlatNode
     | NEDelay !FSizeSort !NodeId !NodeId !NodeId
     | NEForce !NodeId !NodeId !NodeId
     | NECoerceSize !NodeId !NodeId
-    | NECloseCoReserved
+    | NECloseCo !NodeId !NodeId
     | NECon !Word32 !Word32 ![NodeId] ![FSlotTag] ![NodeId] ![NodeId] ![NodeId]
     | NECase !NodeId !NodeId !NodeId ![NodeId]
     | NECaseMatch !NodeId !NodeId !NodeId !NodeId
@@ -1710,6 +1726,39 @@ internSizeSubEv ev = case ev of
         ordEv' <- internSizeOrdEv ordEv
         subEv' <- internSizeSubEv subEv
         internNode (NSubDelay (toFSizeSort s) i' j' fn1' fn2' ordEv' subEv')
+    SubCov s d pre post i j ordEv -> do
+        pre' <- mapM internTy pre
+        post' <- mapM internTy post
+        i' <- internTy i
+        j' <- internTy j
+        ordEv' <- internSizeOrdEv ordEv
+        internNode (NSubCov (toFSizeSort s) (encodeNat d) pre' post' i' j' ordEv')
+    SubContra s d pre post i j ordEv -> do
+        pre' <- mapM internTy pre
+        post' <- mapM internTy post
+        i' <- internTy i
+        j' <- internTy j
+        ordEv' <- internSizeOrdEv ordEv
+        internNode (NSubContra (toFSizeSort s) (encodeNat d) pre' post' i' j' ordEv')
+
+internCloseCoSlot :: CloseCoSlot -> IM FCloseCoSlot
+internCloseCoSlot CCSlotFresh = pure FCCSlotFresh
+internCloseCoSlot (CCSlotClose tgt) = FCCSlotClose <$> internCloseCoTarget tgt
+
+internCloseCoTarget :: CloseCoTarget -> IM NodeId
+internCloseCoTarget tgt = case tgt of
+    CCTCon d pre post plans -> do
+        pre' <- mapM internTy pre
+        post' <- mapM internTy post
+        plans' <- mapM (mapM internCloseCoSlot) plans
+        internNode (NCCTCon (encodeNat d) pre' post' plans')
+    CCTDelay fn -> internTy fn >>= internNode . NCCTDelay
+    CCTArr tm mf mp a cod -> do
+        mf' <- internTy mf
+        mp' <- internTy mp
+        a' <- internTy a
+        cod' <- internCloseCoTarget cod
+        internNode (NCCTArr (toFTermMode tm) mf' mp' a' cod')
 
 internSubMultCo :: SubMultCo -> IM NodeId
 internSubMultCo sc = case sc of
@@ -1890,6 +1939,10 @@ internExpr expr = case expr of
         e' <- internExpr e
         ev' <- internSizeSubEv ev
         internNode (NECoerceSize e' ev')
+    ECloseCo tgt body -> do
+        tgt' <- internCloseCoTarget tgt
+        body' <- internExpr body
+        internNode (NECloseCo tgt' body')
     ECon d i ts ord xs kos es -> do
         ts' <- mapM internTy ts
         xs' <- mapM internTy xs
@@ -2039,6 +2092,7 @@ data DecodedNode
     | DSM !SubMultCo
     | DSO !SizeOrdEv
     | DSS !SizeSubEv
+    | DCCT !CloseCoTarget
     | DE !Expr
 
 decodeTableFast :: Int -> [FlatNode] -> Either String (Array Int DecodedNode)
@@ -2065,7 +2119,10 @@ decodeTableFast total flatNodes = do
             getSM w = getNode w >>= \case DSM s -> Right s; _ -> Left ("expected SubMultCo at node " ++ show w)
             getSO w = getNode w >>= \case DSO s -> Right s; _ -> Left ("expected SizeOrdEv at node " ++ show w)
             getSS w = getNode w >>= \case DSS s -> Right s; _ -> Left ("expected SizeSubEv at node " ++ show w)
+            getCCT w = getNode w >>= \case DCCT t -> Right t; _ -> Left ("expected CloseCoTarget at node " ++ show w)
             getE w = getNode w >>= \case DE e -> Right e; _ -> Left ("expected Expr at node " ++ show w)
+            decCloseCoSlot FCCSlotFresh = Right CCSlotFresh
+            decCloseCoSlot (FCCSlotClose t) = CCSlotClose <$> getCCT t
         val <- case node of
             NKType -> Right (DK KType)
             NKUnboxed r -> Right (DK (KUnboxed (fromFRep r)))
@@ -2283,8 +2340,32 @@ decodeTableFast total flatNodes = do
                     <*> getT fn2
                     <*> getSO ordEv
                     <*> getSS subEv
-            NSubCovReserved -> Left "reserved .ohs v10 tag NSubCovReserved (Merge #25b sizeSubCov# is not enabled)"
-            NSubContraReserved -> Left "reserved .ohs v10 tag NSubContraReserved (Merge #25b sizeSubContra# is not enabled)"
+            NSubCov s d pre post i j ordEv ->
+                (\pre' post' i' j' ordEv' -> DSS (SubCov (fromFSizeSort s) (decodeNat d) pre' post' i' j' ordEv'))
+                    <$> mapM getT pre
+                    <*> mapM getT post
+                    <*> getT i
+                    <*> getT j
+                    <*> getSO ordEv
+            NSubContra s d pre post i j ordEv ->
+                (\pre' post' i' j' ordEv' -> DSS (SubContra (fromFSizeSort s) (decodeNat d) pre' post' i' j' ordEv'))
+                    <$> mapM getT pre
+                    <*> mapM getT post
+                    <*> getT i
+                    <*> getT j
+                    <*> getSO ordEv
+            NCCTCon d pre post plans ->
+                (\pre' post' plans' -> DCCT (CCTCon (decodeNat d) pre' post' plans'))
+                    <$> mapM getT pre
+                    <*> mapM getT post
+                    <*> mapM (mapM decCloseCoSlot) plans
+            NCCTDelay fn -> DCCT . CCTDelay <$> getT fn
+            NCCTArr tm mf mp a cod ->
+                (\mf' mp' a' cod' -> DCCT (CCTArr (fromFTermMode tm) mf' mp' a' cod'))
+                    <$> getT mf
+                    <*> getT mp
+                    <*> getT a
+                    <*> getCCT cod
             NEVar n -> Right (DE (EVar (decodeNat n)))
             NEMatch f -> Right (DE (EMatch (fromFMatchFlag f)))
             NEMultOne -> Right (DE EMultOne)
@@ -2323,7 +2404,7 @@ decodeTableFast total flatNodes = do
             NEDelay s i fn e -> (\i' fn' e' -> DE (EDelay (fromFSizeSort s) i' fn' e')) <$> getT i <*> getT fn <*> getE e
             NEForce j ev e -> (\j' ev' e' -> DE (EForce j' ev' e')) <$> getT j <*> getSO ev <*> getE e
             NECoerceSize e ev -> (\e' ev' -> DE (ECoerceSize e' ev')) <$> getE e <*> getSS ev
-            NECloseCoReserved -> Left "reserved .ohs v10 tag NECloseCoReserved (Merge #25b closeCo# is not enabled)"
+            NECloseCo tgt body -> (\tgt' body' -> DE (ECloseCo tgt' body')) <$> getCCT tgt <*> getE body
             NECon d i ts ord xs kos es ->
                 (\ts' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' (map fromFSlotTag ord) xs' kos' es'))
                     <$> mapM getT ts

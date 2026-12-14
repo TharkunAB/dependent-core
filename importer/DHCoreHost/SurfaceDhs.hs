@@ -29,6 +29,8 @@ import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..), caseFieldMult, galtTy)
 import DHCore.Dep.Syntax (
     Arg (..),
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     ConSpine (..),
     ExistsFlag (..),
@@ -40,15 +42,21 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeOrdEv (..),
+    SizeOrdRel (..),
+    SizeSort (..),
+    SizeSubEv (..),
     SlotTag (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    closeCoInftyTy,
     reflect,
     revTys,
     shiftArgs,
     shiftTy,
     shiftTys,
+    sizeOrdPred,
     substParamsD,
     substParamsKindD,
     substTy,
@@ -100,6 +108,16 @@ reservedUpper =
         , "BoxedUnliftedRep"
         , "Solo#"
         , "LiftedSoloRep"
+        , "Size"
+        , "ExtSize"
+        , "Size0"
+        , "SizeUp"
+        , "SizeMax"
+        , "Fin"
+        , "Infty"
+        , "SizeSub#"
+        , "Delayed"
+        , "ExtDelayed"
         ]
 
 reservedLower :: Set.Set String
@@ -107,6 +125,7 @@ reservedLower =
     Set.fromList
         [ -- .dhs keywords
           "data"
+        , "codata"
         , "newtype"
         , "family"
         , "where"
@@ -268,6 +287,80 @@ coKeywords =
         , "inf"
         , "inferred"
         , "dict"
+        , "sizeUpCo"
+        , "sizeUpDomCo"
+        , "sizeMaxCo"
+        , "sizeFinCo"
+        , "sizeFinDomCo"
+        , "sizeLtCo"
+        , "sizeExtLtCo"
+        , "sizeLeCo"
+        , "sizeExtLeCo"
+        , "sizeOrdLCo"
+        , "sizeOrdRCo"
+        , "sizeSubCo"
+        , "sizeSubLCo"
+        , "sizeSubRCo"
+        , "delayedCo"
+        , "extDelayedCo"
+        , "delayedSizeCo"
+        , "delayedFnCo"
+        , "sizeArrCo"
+        , "sizeArrDomCo"
+        , "sizeArrCodCo"
+        , "sizeArr"
+        , "sizeArrCod"
+        , "sizeOrd"
+        , "sizeSub"
+        , "ordCast"
+        , "reflLe"
+        , "extReflLe"
+        , "zeroLe"
+        , "upLt"
+        , "transLe"
+        , "extTransLe"
+        , "transLt"
+        , "extTransLt"
+        , "transLtLe"
+        , "extTransLtLe"
+        , "transLeLt"
+        , "extTransLeLt"
+        , "ltToLe"
+        , "upMonoLe"
+        , "upMonoLt"
+        , "ltUp"
+        , "upLe"
+        , "maxL"
+        , "maxR"
+        , "maxLubLe"
+        , "maxLubLt"
+        , "extMaxLubLt"
+        , "finInf"
+        , "leInf"
+        , "extZeroLe"
+        , "finMonoLe"
+        , "finUnpackLe"
+        , "finLt"
+        , "finUnpackLt"
+        , "extLtToLe"
+        , "extUpLe"
+        , "extLtToUpLe"
+        , "extMaxLubLe"
+        , "subCast"
+        , "subRefl"
+        , "subTrans"
+        , "subFun"
+        , "subDelay"
+        , "subDelayExt"
+        , "subCov"
+        , "subCovExt"
+        , "subContra"
+        , "subContraExt"
+        , "fresh"
+        , "close"
+        , "cctCon"
+        , "cctDelay"
+        , "cctArr"
         ]
 
 isIdentChar :: Char -> Bool
@@ -495,6 +588,7 @@ inferExprTy env sc = \case
         Just (TDelayed _ _ fn) -> Just (TApp fn j)
         _ -> Nothing
     ECoerceSize _ _ -> Nothing
+    ECloseCo tgt _ -> Just (closeCoInftyTy tgt)
     ETy _ -> Nothing
 
 litPrimTy :: PrimLit -> PrimTy
@@ -583,7 +677,7 @@ varFreeInSlots target (slot : rest) = case slot of
     SEqR (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots target rest
     SField mp f -> varFreeInTy target mp || varFreeInTy target f || varFreeInSlots (target + 1) rest
     SPrimField _ -> varFreeInSlots target rest
-    SSizeOrd _ _ l r -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots (target + 1) rest
+    SSizeOrd _ _ l r -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots target rest
 
 --------------------------------------------------------------------------------
 -- Rendering primitives, flags, kinds, types, coercions, and expressions
@@ -660,6 +754,10 @@ renderOptMultPrefix _ _ TMultMany = Right ""
 renderOptMultPrefix _ _ TMultOne = Right "%1 "
 renderOptMultPrefix env sc mp = (\s -> "%" ++ s ++ " ") <$> renderTyAtom env sc mp
 
+renderModeTag :: TermMode -> String
+renderModeTag ModeP = ""
+renderModeTag ModeL = "%L "
+
 -- | True when a type renders cleanly as an unparenthesized kind-position type.
 isSimpleKindTy :: Ty -> Bool
 isSimpleKindTy = \case
@@ -669,6 +767,8 @@ isSimpleKindTy = \case
     TMultiplicity -> True
     TMultOne -> True
     TMultMany -> True
+    TSize -> True
+    TExtSize -> True
     TApp f a -> isSimpleKindTy f && isSimpleKindAtom a
     _ -> False
 
@@ -680,6 +780,8 @@ isSimpleKindAtom = \case
     TMultiplicity -> True
     TMultOne -> True
     TMultMany -> True
+    TSize -> True
+    TExtSize -> True
     _ -> False
 
 renderKind :: RenderEnv -> Scope -> Kind -> Either String String
@@ -772,47 +874,52 @@ renderTy env sc = \case
         fs <- renderTyApp env sc f
         as <- renderTyAtom env sc a
         Right (fs ++ " " ++ as)
-    TArr ModeL _ _ _ _ -> Left "logical-mode (%L) arrows are not yet supported in .dhs surface syntax (Merge #25b)"
-    TArr ModeP mf mp a b -> do
+    TArr tm mf mp a b -> do
         sa <- renderTyApp env sc a
         sb <- renderTy env sc b
+        let mTag = case tm of
+                ModeP -> ""
+                ModeL -> " %L"
         if isManyTy mp
             then
                 if isUnmatchableTy mf
-                    then Right (sa ++ " -> " ++ sb)
+                    then Right (sa ++ mTag ++ " -> " ++ sb)
                     else
                         if isMatchableTy mf
-                            then Right (sa ++ " ->M " ++ sb)
+                            then Right (sa ++ mTag ++ " ->M " ++ sb)
                             else do
                                 smf <- renderTyAtom env sc mf
-                                Right (sa ++ " ->@ " ++ smf ++ " " ++ sb)
+                                Right (sa ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
             else do
                 ms <- renderMultSuffix env sc mp
                 if isUnmatchableTy mf
-                    then Right (sa ++ ms ++ " -> " ++ sb)
-                    else do
-                        smf <- renderTyAtom env sc mf
-                        Right (sa ++ ms ++ " ->@ " ++ smf ++ " " ++ sb)
-    TAll ModeL _ _ _ -> Left "logical-mode (%L) foralls are not yet supported in .dhs surface syntax (Merge #25b)"
-    TAll ModeP mf k b -> do
+                    then Right (sa ++ ms ++ mTag ++ " -> " ++ sb)
+                    else
+                        if isMatchableTy mf
+                            then Right (sa ++ ms ++ mTag ++ " ->M " ++ sb)
+                            else do
+                                smf <- renderTyAtom env sc mf
+                                Right (sa ++ ms ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
+    TAll tm mf k b -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         sk <- renderKind env sc k
         sb <- renderTy env (pushLocal nm Nothing sc) b
         if isUnmatchableTy mf
-            then Right ("forall (" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
+            then Right ("forall " ++ tmStr ++ "(" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
             else do
                 smf <- renderTy env sc mf
-                Right ("forall [" ++ smf ++ "] (" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
-    TPi ModeL _ _ _ _ -> Left "logical-mode (%L) dependent arrows are not yet supported in .dhs surface syntax (Merge #25b)"
-    TPi ModeP vis mp a b -> do
+                Right ("forall " ++ tmStr ++ "[" ++ smf ++ "] (" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
+    TPi tm vis mp a b -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderTy env (pushLocal nm (Just a) sc) b
         case vis of
-            Required -> Right ("foreach (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-            Specified -> Right ("foreach {" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
-            _ -> Right ("foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Required -> Right ("foreach " ++ tmStr ++ "(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Specified -> Right ("foreach " ++ tmStr ++ "{" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
+            _ -> Right ("foreach " ++ tmStr ++ "[" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
     TCoArr l r b -> do
         let nm = if varFreeInTy 0 b then freshLocal "c" sc else "_"
         sl <- renderTy env sc l
@@ -855,18 +962,45 @@ renderTy env sc = \case
         st <- renderTyApp env sc t
         sk <- renderKCoAtom env sc kco
         Right (st ++ " |>K " ++ sk)
-    TSize -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TExtSize -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSize0 -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeUp{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeMax{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeFin{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeInfty -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeLt{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeLe{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeSub{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TDelayed{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
-    TSizeArr{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSize -> Right "Size"
+    TExtSize -> Right "ExtSize"
+    TSize0 -> Right "Size0"
+    TSizeUp i -> ("SizeUp " ++) <$> renderTyAtom env sc i
+    TSizeMax i j -> do
+        si <- renderTyAtom env sc i
+        sj <- renderTyAtom env sc j
+        Right ("SizeMax " ++ si ++ " " ++ sj)
+    TSizeFin i -> ("Fin " ++) <$> renderTyAtom env sc i
+    TSizeInfty -> Right "Infty"
+    TSizeLt s l r -> do
+        sl <- renderTyApp env sc l
+        sr <- renderTyApp env sc r
+        let op = case s of
+                SortSize -> " <# "
+                SortExtSize -> " <#E "
+        Right (sl ++ op ++ sr)
+    TSizeLe s l r -> do
+        sl <- renderTyApp env sc l
+        sr <- renderTyApp env sc r
+        let op = case s of
+                SortSize -> " <=# "
+                SortExtSize -> " <=#E "
+        Right (sl ++ op ++ sr)
+    TSizeSub a b -> do
+        sa <- renderTyAtom env sc a
+        sb <- renderTyAtom env sc b
+        Right ("SizeSub# " ++ sa ++ " " ++ sb)
+    TDelayed s i fn -> do
+        si <- renderTyAtom env sc i
+        sfn <- renderTyAtom env sc fn
+        let hd = case s of
+                SortSize -> "Delayed "
+                SortExtSize -> "ExtDelayed "
+        Right (hd ++ si ++ " " ++ sfn)
+    TSizeArr p b -> do
+        sp <- renderTy env sc p
+        sb <- renderTy env sc b
+        Right ("(" ++ sp ++ ") => " ++ sb)
 
 renderTyApp :: RenderEnv -> Scope -> Ty -> Either String String
 renderTyApp env sc t = case t of
@@ -875,6 +1009,10 @@ renderTyApp env sc t = case t of
     TMultiplicity -> Right "Multiplicity"
     TMultOne -> Right "One"
     TMultMany -> Right "Many"
+    TSize -> Right "Size"
+    TExtSize -> Right "ExtSize"
+    TSize0 -> Right "Size0"
+    TSizeInfty -> Right "Infty"
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TApp{} -> renderTy env sc t
@@ -890,6 +1028,10 @@ renderTyAtom env sc t = case t of
     TMultiplicity -> Right "Multiplicity"
     TMultOne -> Right "One"
     TMultMany -> Right "Many"
+    TSize -> Right "Size"
+    TExtSize -> Right "ExtSize"
+    TSize0 -> Right "Size0"
+    TSizeInfty -> Right "Infty"
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TPro d j [] [] -> ("'" ++) <$> lookupConName env d j
@@ -1041,59 +1183,64 @@ renderCo env sc = \case
         Right ("multMul " ++ s1 ++ " " ++ s2)
     CoSelMult c -> ("selMult " ++) <$> renderCoAtom env sc c
     CoSelMultR r -> ("selMultR " ++) <$> renderRCoAtom env sc r
-    CoArr _ mf cpi c1 c2 -> do
+    CoArr tm mf cpi c1 c2 -> do
+        let tmStr = renderModeTag tm
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         if cpi == CoRefl TMultMany
             then
                 if isUnmatchableTy mf
-                    then Right ("arr " ++ s1 ++ " " ++ s2)
+                    then Right ("arr " ++ tmStr ++ s1 ++ " " ++ s2)
                     else do
                         smf <- renderTyAtom env sc mf
-                        Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
+                        Right ("arrFlag " ++ tmStr ++ smf ++ " " ++ s1 ++ " " ++ s2)
             else do
                 spi <- renderCoAtom env sc cpi
                 if isUnmatchableTy mf
-                    then Right ("arrMult " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+                    then Right ("arrMult " ++ tmStr ++ spi ++ " " ++ s1 ++ " " ++ s2)
                     else do
                         smf <- renderTyAtom env sc mf
-                        Right ("arrFlagMult " ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
-    CoAll _ mf k c -> do
+                        Right ("arrFlagMult " ++ tmStr ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+    CoAll tm mf k c -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         sk <- renderKind env sc k
         sc' <- renderCoAtom env (pushLocal nm Nothing sc) c
         if isUnmatchableTy mf
-            then Right ("all (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
+            then Right ("all " ++ tmStr ++ "(" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
             else do
                 smf <- renderTyAtom env sc mf
-                Right ("allFlag " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
-    CoAllD _ cm kco c -> do
+                Right ("allFlag " ++ tmStr ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
+    CoAllD tm cm kco c -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         scm <- renderCoAtom env sc cm
         sk <- renderKCo env sc kco
         sc' <- renderCoAtom env (pushLocal nm Nothing sc) c
-        Right ("allD " ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
+        Right ("allD " ++ tmStr ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
     CoExists fl c -> do
         sc' <- renderCoAtom env sc c
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sc')
-    CoPi _ vl vr mp a c -> do
+    CoPi tm vl vr mp a c -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         sa <- renderTy env sc a
         sc' <- renderCoAtom env (pushLocal nm (Just a) sc) c
         if isManyTy mp
-            then Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
+            then Right ("pi " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
             else do
                 smp <- renderTyAtom env sc mp
-                Right ("piMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
-    CoPiD _ vl vr cpi c1 c2 -> do
+                Right ("piMult " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
+    CoPiD tm vl vr cpi c1 c2 -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         s1 <- renderCo env sc c1
         s2 <- renderCoAtom env (pushLocal nm Nothing sc) c2
         if cpi == CoRefl TMultMany
-            then Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+            then Right ("piD " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
             else do
                 spi <- renderCoAtom env sc cpi
-                Right ("piDMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+                Right ("piDMult " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
     CoCoArr e1 e2 b -> do
         let nm = freshLocal "c" sc
         s1 <- renderCo env sc e1
@@ -1124,29 +1271,32 @@ renderCo env sc = \case
         st <- renderTyAtom env sc t
         sk <- renderKCoAtom env sc kco
         Right ("greflFun " ++ st ++ " " ++ sk)
-    CoLam _ mp ca cb -> do
+    CoLam tm mp ca cb -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         sa <- renderCo env sc ca
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
         if isManyTy mp
-            then Right ("lamCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+            then Right ("lamCo " ++ tmStr ++ "(" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
             else do
                 smp <- renderTyAtom env sc mp
-                Right ("lamMultCo " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
-    CoLamR _ vl vr mp ca cb -> do
+                Right ("lamMultCo " ++ tmStr ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoLamR tm vl vr mp ca cb -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         sa <- renderCo env sc ca
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
         if isManyTy mp
-            then Right ("lamRCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+            then Right ("lamRCo " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
             else do
                 smp <- renderTyAtom env sc mp
-                Right ("lamRMultCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
-    CoTLam _ kco cb -> do
+                Right ("lamRMultCo " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoTLam tm kco cb -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         sk <- renderKCo env sc kco
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
-        Right ("tlamCo (" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
+        Right ("tlamCo " ++ tmStr ++ "(" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
     CoCoLam e1 e2 cb -> do
         let nm = freshLocal "c" sc
         s1 <- renderCo env sc e1
@@ -1173,24 +1323,51 @@ renderCo env sc = \case
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         Right ("absurdCo " ++ sr ++ " " ++ s1 ++ " " ++ s2)
-    CoSizeUp{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeUpDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeMax{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeFin{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeFinDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeLt{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeLe{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeOrdL{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeOrdR{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeSub{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeSubL{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeSubR{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoDelayed{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoDelayedSize{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoDelayedFn{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeArr{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeArrDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    CoSizeArrCod{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeUp c -> ("sizeUpCo " ++) <$> renderCoAtom env sc c
+    CoSizeUpDom c -> ("sizeUpDomCo " ++) <$> renderCoAtom env sc c
+    CoSizeMax c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("sizeMaxCo " ++ s1 ++ " " ++ s2)
+    CoSizeFin c -> ("sizeFinCo " ++) <$> renderCoAtom env sc c
+    CoSizeFinDom c -> ("sizeFinDomCo " ++) <$> renderCoAtom env sc c
+    CoSizeLt s c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        let hd = case s of
+                SortSize -> "sizeLtCo "
+                SortExtSize -> "sizeExtLtCo "
+        Right (hd ++ s1 ++ " " ++ s2)
+    CoSizeLe s c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        let hd = case s of
+                SortSize -> "sizeLeCo "
+                SortExtSize -> "sizeExtLeCo "
+        Right (hd ++ s1 ++ " " ++ s2)
+    CoSizeOrdL c -> ("sizeOrdLCo " ++) <$> renderCoAtom env sc c
+    CoSizeOrdR c -> ("sizeOrdRCo " ++) <$> renderCoAtom env sc c
+    CoSizeSub c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("sizeSubCo " ++ s1 ++ " " ++ s2)
+    CoSizeSubL c -> ("sizeSubLCo " ++) <$> renderCoAtom env sc c
+    CoSizeSubR c -> ("sizeSubRCo " ++) <$> renderCoAtom env sc c
+    CoDelayed s c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        let hd = case s of
+                SortSize -> "delayedCo "
+                SortExtSize -> "extDelayedCo "
+        Right (hd ++ s1 ++ " " ++ s2)
+    CoDelayedSize r -> ("delayedSizeCo " ++) <$> renderRCoAtom env sc r
+    CoDelayedFn r -> ("delayedFnCo " ++) <$> renderRCoAtom env sc r
+    CoSizeArr c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("sizeArrCo " ++ s1 ++ " " ++ s2)
+    CoSizeArrDom r -> ("sizeArrDomCo " ++) <$> renderRCoAtom env sc r
+    CoSizeArrCod c -> ("sizeArrCodCo " ++) <$> renderCoAtom env sc c
 
 renderCoAtom :: RenderEnv -> Scope -> Co -> Either String String
 renderCoAtom env sc = \case
@@ -1211,8 +1388,12 @@ renderRArg env sc = \case
         s1 <- renderTyAtom env sc t1
         s2 <- renderTyAtom env sc t2
         Right ("(phant " ++ s1 ++ " " ++ s2 ++ ")")
-    RASizeOrd{} -> Left "sized representational arguments are not yet supported in .dhs surface syntax (Merge #25b)"
-    RASizeSub{} -> Left "sized representational arguments are not yet supported in .dhs surface syntax (Merge #25b)"
+    RASizeOrd ev -> do
+        sev <- renderSizeOrdEv env sc ev
+        Right ("(sizeOrd " ++ sev ++ ")")
+    RASizeSub ev -> do
+        sev <- renderSizeSubEv env sc ev
+        Right ("(sizeSub " ++ sev ++ ")")
 
 renderRCo :: RenderEnv -> Scope -> RCo -> Either String String
 renderRCo env sc = \case
@@ -1248,59 +1429,64 @@ renderRCo env sc = \case
         sr <- renderRCoAtom env sc r
         sc' <- renderCoAtom env sc c
         Right ("app " ++ sr ++ " " ++ sc')
-    RCoArr _ mf cpi r1 r2 -> do
+    RCoArr tm mf cpi r1 r2 -> do
+        let tmStr = renderModeTag tm
         s1 <- renderRCoAtom env sc r1
         s2 <- renderRCoAtom env sc r2
         if cpi == CoRefl TMultMany
             then
                 if isUnmatchableTy mf
-                    then Right ("arr " ++ s1 ++ " " ++ s2)
+                    then Right ("arr " ++ tmStr ++ s1 ++ " " ++ s2)
                     else do
                         smf <- renderTyAtom env sc mf
-                        Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
+                        Right ("arrFlag " ++ tmStr ++ smf ++ " " ++ s1 ++ " " ++ s2)
             else do
                 spi <- renderCoAtom env sc cpi
                 if isUnmatchableTy mf
-                    then Right ("arrMult " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+                    then Right ("arrMult " ++ tmStr ++ spi ++ " " ++ s1 ++ " " ++ s2)
                     else do
                         smf <- renderTyAtom env sc mf
-                        Right ("arrFlagMult " ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
-    RCoAll _ mf k r -> do
+                        Right ("arrFlagMult " ++ tmStr ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+    RCoAll tm mf k r -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         sk <- renderKind env sc k
         sr <- renderRCoAtom env (pushLocal nm Nothing sc) r
         if isUnmatchableTy mf
-            then Right ("all (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
+            then Right ("all " ++ tmStr ++ "(" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
             else do
                 smf <- renderTyAtom env sc mf
-                Right ("allFlag " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
-    RCoAllD _ cm kco r -> do
+                Right ("allFlag " ++ tmStr ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
+    RCoAllD tm cm kco r -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         scm <- renderCoAtom env sc cm
         sk <- renderKCo env sc kco
         sr <- renderRCoAtom env (pushLocal nm Nothing sc) r
-        Right ("allD " ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
+        Right ("allD " ++ tmStr ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
     RCoExists fl r -> do
         sr <- renderRCoAtom env sc r
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sr)
-    RCoPi _ vl vr mp a r -> do
+    RCoPi tm vl vr mp a r -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         sa <- renderTy env sc a
         sr <- renderRCoAtom env (pushLocal nm (Just a) sc) r
         if isManyTy mp
-            then Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
+            then Right ("pi " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
             else do
                 smp <- renderTyAtom env sc mp
-                Right ("piMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
-    RCoPiD _ vl vr cpi c r -> do
+                Right ("piMult " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
+    RCoPiD tm vl vr cpi c r -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         sc' <- renderCo env sc c
         sr <- renderRCoAtom env (pushLocal nm Nothing sc) r
         if cpi == CoRefl TMultMany
-            then Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
+            then Right ("piD " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
             else do
                 spi <- renderCoAtom env sc cpi
-                Right ("piDMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
+                Right ("piDMult " ++ tmStr ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
     RCoDom r -> ("dom " ++) <$> renderRCoAtom env sc r
     RCoCod r -> ("cod " ++) <$> renderRCoAtom env sc r
     RCoInst r t -> do
@@ -1354,8 +1540,11 @@ renderRCo env sc = \case
                 ++ " "
                 ++ sr
             )
-    RCoSizeArr{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
-    RCoSizeArrCod{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    RCoSizeArr c r -> do
+        sc' <- renderCoAtom env sc c
+        sr <- renderRCoAtom env sc r
+        Right ("sizeArr " ++ sc' ++ " " ++ sr)
+    RCoSizeArrCod r -> ("sizeArrCod " ++) <$> renderRCoAtom env sc r
     RCoSoloField r -> ("soloField " ++) <$> renderRCoAtom env sc r
 
 renderRCoAtom :: RenderEnv -> Scope -> RCo -> Either String String
@@ -1368,30 +1557,34 @@ renderRCoAtom env sc = \case
 renderSubMultCo :: RenderEnv -> Scope -> SubMultCo -> Either String String
 renderSubMultCo env sc = \case
     SMCoRefl t -> ("smRefl " ++) <$> renderTyAtom env sc t
-    SMCoOne _ mf w a b -> do
+    SMCoOne tm mf w a b -> do
+        let tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
         sw <- renderTyAtom env sc w
         sa <- renderTyAtom env sc a
         sb <- renderTyAtom env sc b
-        Right ("smOne " ++ unwords [smf, sw, sa, sb])
-    SMCoArr _ mf mp sc1 sc2 -> do
+        Right ("smOne " ++ tmStr ++ unwords [smf, sw, sa, sb])
+    SMCoArr tm mf mp sc1 sc2 -> do
+        let tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
         smp <- renderTyAtom env sc mp
         s1 <- renderSubMultCoAtom env sc sc1
         s2 <- renderSubMultCoAtom env sc sc2
-        Right ("smArr " ++ unwords [smf, smp, s1, s2])
-    SMCoAll _ mf k body -> do
+        Right ("smArr " ++ tmStr ++ unwords [smf, smp, s1, s2])
+    SMCoAll tm mf k body -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
         sk <- renderKind env sc k
         sb <- renderSubMultCoAtom env (pushLocal nm Nothing sc) body
-        Right ("smAll " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
-    SMCoPi _ vis mp a body -> do
+        Right ("smAll " ++ tmStr ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
+    SMCoPi tm vis mp a body -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         smp <- renderTyAtom env sc mp
         sa <- renderTy env sc a
         sb <- renderSubMultCoAtom env (pushLocal nm (Just a) sc) body
-        Right ("smPi " ++ renderRetVis vis ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+        Right ("smPi " ++ tmStr ++ renderRetVis vis ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
     SMCoTrans sc1 sc2 -> do
         s1 <- renderSubMultCoAtom env sc sc1
         s2 <- renderSubMultCoAtom env sc sc2
@@ -1400,6 +1593,184 @@ renderSubMultCo env sc = \case
 renderSubMultCoAtom :: RenderEnv -> Scope -> SubMultCo -> Either String String
 renderSubMultCoAtom env sc smc = do
     s <- renderSubMultCo env sc smc
+    Right ("(" ++ s ++ ")")
+
+renderSizeOrdEv :: RenderEnv -> Scope -> SizeOrdEv -> Either String String
+renderSizeOrdEv env sc = \case
+    SOrdVar n -> renderCoVar <$> lookupScope sc n
+    SOrdCast ev c1 c2 -> do
+        sev <- renderSizeOrdEvAtom env sc ev
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("ordCast " ++ unwords [sev, s1, s2])
+    SOrdReflLe SortSize t -> ("reflLe " ++) <$> renderTyAtom env sc t
+    SOrdReflLe SortExtSize t -> ("extReflLe " ++) <$> renderTyAtom env sc t
+    SOrdZeroLe t -> ("zeroLe " ++) <$> renderTyAtom env sc t
+    SOrdUpLt t -> ("upLt " ++) <$> renderTyAtom env sc t
+    SOrdTransLe s e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        let hd = case s of
+                SortSize -> "transLe "
+                SortExtSize -> "extTransLe "
+        Right (hd ++ s1 ++ " " ++ s2)
+    SOrdTransLt s e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        let hd = case s of
+                SortSize -> "transLt "
+                SortExtSize -> "extTransLt "
+        Right (hd ++ s1 ++ " " ++ s2)
+    SOrdTransLtLe s e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        let hd = case s of
+                SortSize -> "transLtLe "
+                SortExtSize -> "extTransLtLe "
+        Right (hd ++ s1 ++ " " ++ s2)
+    SOrdTransLeLt s e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        let hd = case s of
+                SortSize -> "transLeLt "
+                SortExtSize -> "extTransLeLt "
+        Right (hd ++ s1 ++ " " ++ s2)
+    SOrdLtToLe e -> ("ltToLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdUpMonoLe e -> ("upMonoLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdUpMonoLt e -> ("upMonoLt " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdLtUp e -> ("ltUp " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdUpLe e -> ("upLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdMaxL t1 t2 -> do
+        s1 <- renderTyAtom env sc t1
+        s2 <- renderTyAtom env sc t2
+        Right ("maxL " ++ s1 ++ " " ++ s2)
+    SOrdMaxR t1 t2 -> do
+        s1 <- renderTyAtom env sc t1
+        s2 <- renderTyAtom env sc t2
+        Right ("maxR " ++ s1 ++ " " ++ s2)
+    SOrdMaxLubLe e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        Right ("maxLubLe " ++ s1 ++ " " ++ s2)
+    SOrdMaxLubLt s e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        let hd = case s of
+                SortSize -> "maxLubLt "
+                SortExtSize -> "extMaxLubLt "
+        Right (hd ++ s1 ++ " " ++ s2)
+    SOrdFinInf t -> ("finInf " ++) <$> renderTyAtom env sc t
+    SOrdLeInf t -> ("leInf " ++) <$> renderTyAtom env sc t
+    SOrdExtZeroLe t -> ("extZeroLe " ++) <$> renderTyAtom env sc t
+    SOrdFinMonoLe e -> ("finMonoLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdFinUnpackLe e -> ("finUnpackLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdFinLt e -> ("finLt " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdFinUnpackLt e -> ("finUnpackLt " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdExtLtToLe e -> ("extLtToLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdExtUpLe e -> ("extUpLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdExtLtToUpLe e -> ("extLtToUpLe " ++) <$> renderSizeOrdEvAtom env sc e
+    SOrdExtMaxLubLe e1 e2 -> do
+        s1 <- renderSizeOrdEvAtom env sc e1
+        s2 <- renderSizeOrdEvAtom env sc e2
+        Right ("extMaxLubLe " ++ s1 ++ " " ++ s2)
+
+renderSizeOrdEvAtom :: RenderEnv -> Scope -> SizeOrdEv -> Either String String
+renderSizeOrdEvAtom env sc = \case
+    SOrdVar n -> lookupScope sc n
+    other -> do
+        s <- renderSizeOrdEv env sc other
+        Right ("(" ++ s ++ ")")
+
+renderSizeSubEv :: RenderEnv -> Scope -> SizeSubEv -> Either String String
+renderSizeSubEv env sc = \case
+    SSubVar n -> renderCoVar <$> lookupScope sc n
+    SubCast ev c -> do
+        sev <- renderSizeSubEvAtom env sc ev
+        sc' <- renderCoAtom env sc c
+        Right ("subCast " ++ sev ++ " " ++ sc')
+    SubRefl t -> ("subRefl " ++) <$> renderTyAtom env sc t
+    SubTrans e1 e2 -> do
+        s1 <- renderSizeSubEvAtom env sc e1
+        s2 <- renderSizeSubEvAtom env sc e2
+        Right ("subTrans " ++ s1 ++ " " ++ s2)
+    SubFun tm mf mp e1 e2 -> do
+        let tmStr = renderModeTag tm
+        smf <- renderTyAtom env sc mf
+        smp <- renderTyAtom env sc mp
+        s1 <- renderSizeSubEvAtom env sc e1
+        s2 <- renderSizeSubEvAtom env sc e2
+        Right ("subFun " ++ tmStr ++ unwords [smf, smp, s1, s2])
+    SubDelay s i j fn1 fn2 ordEv pw -> do
+        si <- renderTyAtom env sc i
+        sj <- renderTyAtom env sc j
+        sfn1 <- renderTyAtom env sc fn1
+        sfn2 <- renderTyAtom env sc fn2
+        sord <- renderSizeOrdEvAtom env sc ordEv
+        let mnm = freshLocal "m" sc
+            sc1 = pushLocal mnm Nothing sc
+            ltnm = freshLocal "lt" sc1
+            sc2 = pushLocal ltnm Nothing sc1
+            hd = case s of
+                SortSize -> "subDelay "
+                SortExtSize -> "subDelayExt "
+        spw <- renderSizeSubEvAtom env sc2 pw
+        Right (hd ++ unwords [si, sj, sfn1, sfn2, sord, "(" ++ mnm ++ ", " ++ ltnm ++ ")", spw])
+    SubCov s d pre post i j ordEv -> do
+        dnm <- diName <$> lookupDeclInfo env d
+        spre <- traverse (renderTy env sc) pre
+        spost <- traverse (renderTy env sc) post
+        si <- renderTyAtom env sc i
+        sj <- renderTyAtom env sc j
+        sord <- renderSizeOrdEvAtom env sc ordEv
+        let hd = case s of
+                SortSize -> "subCov "
+                SortExtSize -> "subCovExt "
+        Right (hd ++ unwords [dnm, renderBraceList spre, renderBraceList spost, si, sj, sord])
+    SubContra s d pre post i j ordEv -> do
+        dnm <- diName <$> lookupDeclInfo env d
+        spre <- traverse (renderTy env sc) pre
+        spost <- traverse (renderTy env sc) post
+        si <- renderTyAtom env sc i
+        sj <- renderTyAtom env sc j
+        sord <- renderSizeOrdEvAtom env sc ordEv
+        let hd = case s of
+                SortSize -> "subContra "
+                SortExtSize -> "subContraExt "
+        Right (hd ++ unwords [dnm, renderBraceList spre, renderBraceList spost, si, sj, sord])
+
+renderSizeSubEvAtom :: RenderEnv -> Scope -> SizeSubEv -> Either String String
+renderSizeSubEvAtom env sc = \case
+    SSubVar n -> lookupScope sc n
+    other -> do
+        s <- renderSizeSubEv env sc other
+        Right ("(" ++ s ++ ")")
+
+renderCloseCoSlot :: RenderEnv -> Scope -> CloseCoSlot -> Either String String
+renderCloseCoSlot _ _ CCSlotFresh = Right "fresh"
+renderCloseCoSlot env sc (CCSlotClose tgt) = do
+    stgt <- renderCloseCoTarget env sc tgt
+    Right ("(close " ++ stgt ++ ")")
+
+renderCloseCoTarget :: RenderEnv -> Scope -> CloseCoTarget -> Either String String
+renderCloseCoTarget env sc = \case
+    CCTCon d pre post plans -> do
+        dnm <- diName <$> lookupDeclInfo env d
+        spre <- traverse (renderTy env sc) pre
+        spost <- traverse (renderTy env sc) post
+        splans <- traverse (fmap renderBraceList . traverse (renderCloseCoSlot env sc)) plans
+        Right ("cctCon " ++ unwords [dnm, renderBraceList spre, renderBraceList spost, renderBraceList splans])
+    CCTDelay fn -> ("cctDelay " ++) <$> renderTyAtom env sc fn
+    CCTArr tm mf mp a inner -> do
+        let tmStr = renderModeTag tm
+        smf <- renderTyAtom env sc mf
+        smp <- renderTyAtom env sc mp
+        sa <- renderTyAtom env sc a
+        sinner <- renderCloseCoTargetAtom env sc inner
+        Right ("cctArr " ++ tmStr ++ unwords [smf, smp, sa, sinner])
+
+renderCloseCoTargetAtom :: RenderEnv -> Scope -> CloseCoTarget -> Either String String
+renderCloseCoTargetAtom env sc tgt = do
+    s <- renderCloseCoTarget env sc tgt
     Right ("(" ++ s ++ ")")
 
 --------------------------------------------------------------------------------
@@ -1417,14 +1788,14 @@ slotFieldPis q (SEqR _ : slots) argEnv =
 slotFieldPis q (SPrimField _ : slots) argEnv =
     slotFieldPis q slots argEnv
 slotFieldPis q (SSizeOrd _ _ _ _ : slots) argEnv =
-    slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
+    slotFieldPis q slots argEnv
 slotFieldPis q (SField fieldPi _ : slots) argEnv =
     caseFieldMult q (substParamsD Zero argEnv fieldPi)
         : slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
 
 peelCaseAlt :: Ty -> [Slot] -> [Arg] -> Ty -> Scope -> Expr -> Maybe ([String], Scope, Expr)
 peelCaseAlt _ [] _ _ sc body = Just ([], sc, body)
-peelCaseAlt q (SEx k : slots) argEnv r sc (ETLam _ kGot inner)
+peelCaseAlt q (SEx k : slots) argEnv r sc (ETLam ModeP kGot inner)
     | kGot == substParamsKindD Zero argEnv k =
         let nm = freshLocal "e" sc
             argEnv' = ArgTy (TVar Zero) : shiftArgs Zero argEnv
@@ -1445,6 +1816,13 @@ peelCaseAlt q (SEqR (MkEqn l rt) : slots) argEnv r sc (ECoLamR lGot rtGot inner)
          in do
                 (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
                 Just (nm : nms, sc', body)
+peelCaseAlt q (SSizeOrd rel s l rt : slots) argEnv r sc (ESizeOrdLam pGot inner)
+    | pGot == sizeOrdPred rel s (substParamsD Zero argEnv l) (substParamsD Zero argEnv rt) =
+        let nm = freshLocal "o" sc
+            argEnv' = shiftArgs Zero argEnv
+         in do
+                (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm (Just pGot) sc) inner
+                Just (nm : nms, sc', body)
 peelCaseAlt q (SPrimField p : slots) argEnv r sc (ELam ModeP mpGot argTyGot inner)
     | mpGot == TMultMany && argTyGot == TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p) =
         let nm = freshLocal "p" sc
@@ -1462,11 +1840,11 @@ peelCaseAlt q (SField fieldPi f : slots) argEnv r sc alt =
         wantOrdinary = freshFlagTy Zero bodyTy
         nm = freshLocal "x" sc
      in case (wantOrdinary, alt) of
-            (True, ELam _ mpGot fGot inner)
+            (True, ELam ModeP mpGot fGot inner)
                 | mpGot == mp' && fGot == f' -> do
                     (nms, sc', body) <- peelCaseAlt q' slots argEnv' r' (pushLocal nm (Just f') sc) inner
                     Just (nm : nms, sc', body)
-            (False, ELamR _ Required mpGot fGot inner)
+            (False, ELamR ModeP Required mpGot fGot inner)
                 | mpGot == mp' && fGot == f' -> do
                     (nms, sc', body) <- peelCaseAlt q' slots argEnv' r' (pushLocal nm (Just f') sc) inner
                     Just (nm : nms, sc', body)
@@ -1483,7 +1861,7 @@ peelCaseRAlt _ d j [] _ idxTy ts acc sc (ECoLam lGot rGot body)
     | lGot == idxTy && rGot == TPro d j ts (revTys acc) =
         let eqNm = freshLocal "eq" sc
          in Just ([], eqNm, pushLocal eqNm Nothing sc, body)
-peelCaseRAlt q d j ((fieldPi, f) : fs) argEnv idxTy ts acc sc (ELamR _ Required mpGot fGot inner)
+peelCaseRAlt q d j ((fieldPi, f) : fs) argEnv idxTy ts acc sc (ELamR ModeP Required mpGot fGot inner)
     | mpGot == caseFieldMult q (substParamsD Zero argEnv fieldPi) && fGot == substParamsD Zero argEnv f =
         let nm = freshLocal "x" sc
             argEnv' = ArgTy (TVar Zero) : shiftArgs Zero argEnv
@@ -1607,6 +1985,14 @@ renderConArgs env sc (tag : tags) xs kos es = case tag of
             sr <- renderRCo env sc r
             more <- renderConArgs env sc tags xs kos' es
             Right (("{~R " ++ sr ++ "}") : more)
+        (RASizeOrd ev : kos') -> do
+            sev <- renderSizeOrdEv env sc ev
+            more <- renderConArgs env sc tags xs kos' es
+            Right (("{~< " ++ sev ++ "}") : more)
+        (RASizeSub ev : kos') -> do
+            sev <- renderSizeSubEv env sc ev
+            more <- renderConArgs env sc tags xs kos' es
+            Right (("{~S " ++ sev ++ "}") : more)
         _ -> Left "malformed ECon coercion argument list"
     TagTm -> popTm tags xs kos es
     TagPrim -> popTm tags xs kos es
@@ -1635,29 +2021,29 @@ renderExpr env sc = \case
         s2 <- renderExprAtom env sc e2
         Right ("MultMul " ++ s1 ++ " " ++ s2)
     ELit lit -> Right (renderPrimLit lit)
-    ELam ModeL _ _ _ -> Left "logical-mode (%L) lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
-    ELam ModeP mp a b -> do
+    ELam tm mp a b -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderExpr env (pushLocal nm (Just a) sc) b
-        Right ("\\(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-    ELamR ModeL _ _ _ _ -> Left "logical-mode (%L) retained lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
-    ELamR ModeP vis mp a b -> do
+        Right ("\\" ++ tmStr ++ "(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+    ELamR tm vis mp a b -> do
         let nm = freshLocal "x" sc
+            tmStr = renderModeTag tm
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderExpr env (pushLocal nm (Just a) sc) b
         case vis of
-            Required -> Right ("\\foreach (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-            Specified -> Right ("\\foreach {" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
-            _ -> Right ("\\foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-    ETLam ModeL _ _ -> Left "logical-mode (%L) type lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
-    ETLam ModeP k b -> do
+            Required -> Right ("\\foreach " ++ tmStr ++ "(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Specified -> Right ("\\foreach " ++ tmStr ++ "{" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
+            _ -> Right ("\\foreach " ++ tmStr ++ "[" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+    ETLam tm k b -> do
         let nm = freshLocal "a" sc
+            tmStr = renderModeTag tm
         sk <- renderKind env sc k
         sb <- renderExpr env (pushLocal nm Nothing sc) b
-        Right ("/\\(" ++ nm ++ " :: " ++ sk ++ ") -> " ++ sb)
+        Right ("/\\" ++ tmStr ++ "(" ++ nm ++ " :: " ++ sk ++ ") -> " ++ sb)
     ECoLam l r b -> do
         let nm = freshLocal "c" sc
         sl <- renderTy env sc l
@@ -1847,18 +2233,55 @@ renderExpr env sc = \case
         sc' <- renderCoAtom env sc c
         Right ("absurd " ++ sr ++ " " ++ sc')
     ETy _ -> Left "unexpected ETy in .ohs expression"
-    ESize0 -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeUp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeMax{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeFin{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeInfty -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeOrdLam{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeSubLam{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeOrdApp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ESizeSubApp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    EDelay{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    EForce{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
-    ECoerceSize{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESize0 -> Right "Size0"
+    ESizeUp e -> ("SizeUp " ++) <$> renderExprAtom env sc e
+    ESizeMax e1 e2 -> do
+        s1 <- renderExprAtom env sc e1
+        s2 <- renderExprAtom env sc e2
+        Right ("SizeMax " ++ s1 ++ " " ++ s2)
+    ESizeFin e -> ("Fin " ++) <$> renderExprAtom env sc e
+    ESizeInfty -> Right "Infty"
+    ESizeOrdLam p body -> do
+        let nm = freshLocal "o" sc
+        sp <- renderTy env sc p
+        sb <- renderExpr env (pushLocal nm (Just p) sc) body
+        Right ("\\~<(" ++ nm ++ " :: " ++ sp ++ ") -> " ++ sb)
+    ESizeSubLam a b body -> do
+        let nm = freshLocal "s" sc
+        sa <- renderTy env sc a
+        sb <- renderTy env sc b
+        sbody <- renderExpr env (pushLocal nm (Just (TSizeSub a b)) sc) body
+        Right ("\\~S(" ++ nm ++ " :: " ++ sa ++ ", " ++ sb ++ ") -> " ++ sbody)
+    ESizeOrdApp f ev -> do
+        sf <- renderExprApp env sc f
+        sev <- renderSizeOrdEv env sc ev
+        Right (sf ++ " {~< " ++ sev ++ "}")
+    ESizeSubApp f ev -> do
+        sf <- renderExprApp env sc f
+        sev <- renderSizeSubEv env sc ev
+        Right (sf ++ " {~S " ++ sev ++ "}")
+    EDelay s i fn g -> do
+        si <- renderTyAtom env sc i
+        sfn <- renderTyAtom env sc fn
+        sg <- renderExprAtom env sc g
+        let hd = case s of
+                SortSize -> "delay# "
+                SortExtSize -> "delayExt# "
+        Right (hd ++ unwords [si, sfn, sg])
+    EForce j ev d -> do
+        sj <- renderTyAtom env sc j
+        sev <- renderSizeOrdEvAtom env sc ev
+        sd <- renderExprAtom env sc d
+        Right ("force# " ++ unwords [sj, sev, sd])
+    ECoerceSize e ev -> do
+        se <- renderExprAtom env sc e
+        sev <- renderSizeSubEvAtom env sc ev
+        Right ("coerceSize# " ++ se ++ " " ++ sev)
+    ECloseCo tgt body -> do
+        let inm = freshLocal "i" sc
+        stgt <- renderCloseCoTargetAtom env sc tgt
+        sbody <- renderExprAtom env (pushLocal inm (Just TSize) sc) body
+        Right ("closeCo# (" ++ inm ++ ") " ++ stgt ++ " " ++ sbody)
 
 renderExprApp :: RenderEnv -> Scope -> Expr -> Either String String
 renderExprApp env sc e = case e of
@@ -1867,6 +2290,8 @@ renderExprApp env sc e = case e of
     ETApp{} -> renderExpr env sc e
     ECoApp{} -> renderExpr env sc e
     ECoAppR{} -> renderExpr env sc e
+    ESizeOrdApp{} -> renderExpr env sc e
+    ESizeSubApp{} -> renderExpr env sc e
     _ -> do
         s <- renderExpr env sc e
         Right ("(" ++ s ++ ")")
@@ -1878,6 +2303,8 @@ renderExprAtom env sc e = case e of
     EMatch Unmatchable -> Right "Unmatchable"
     EMultOne -> Right "One"
     EMultMany -> Right "Many"
+    ESize0 -> Right "Size0"
+    ESizeInfty -> Right "Infty"
     ELit lit -> Right (renderPrimLit lit)
     ECon d j [] [] [] [] [] -> lookupConName env d j
     _ -> do
@@ -1931,7 +2358,16 @@ renderConSlots env sc retStr (slot : rest) = case slot of
     SPrimField p -> do
         tailStr <- renderConSlots env sc retStr rest
         Right (renderPrimTy p ++ " -> " ++ tailStr)
-    SSizeOrd{} -> Left "sized constructor slots are not yet supported in .dhs surface syntax (Merge #25b)"
+    SSizeOrd rel s l r -> do
+        sl <- renderTyApp env sc l
+        sr <- renderTyApp env sc r
+        let op = case (rel, s) of
+                (SizeLt, SortSize) -> " <# "
+                (SizeLt, SortExtSize) -> " <#E "
+                (SizeLe, SortSize) -> " <=# "
+                (SizeLe, SortExtSize) -> " <=#E "
+        tailStr <- renderConSlots env sc retStr rest
+        Right ("(" ++ sl ++ op ++ sr ++ ") => " ++ tailStr)
 
 -- | Render an ordinary 'SSField' type so @parseConSlots@ never confuses it with @SSEq@, @SSRField@, or @SSPrimField@.
 renderSlotFieldTy :: RenderEnv -> Scope -> Ty -> Either String String
@@ -1941,6 +2377,10 @@ renderSlotFieldTy env sc t = case t of
     TMultiplicity -> Right "Multiplicity"
     TMultOne -> Right "One"
     TMultMany -> Right "Many"
+    TSize -> Right "Size"
+    TExtSize -> Right "ExtSize"
+    TSize0 -> Right "Size0"
+    TSizeInfty -> Right "Infty"
     TCon{} -> renderTy env sc t
     TApp{} -> renderTy env sc t
     TTm{} -> renderTy env sc t
@@ -1985,7 +2425,15 @@ renderDecl env info = case diDecl info of
         conLines <- traverse renderOne (zip (diCons info) cons)
         let header = unwords (["data", diName info] ++ pStrs ++ ["where {"])
         Right (unlines (header : conLines ++ ["};"]))
-    MkCoDecl{} -> Left "coinductive declarations are not yet supported in .dhs surface syntax (Merge #25b)"
+    MkCoDecl ks cons -> do
+        (pnms, pStrs, pScope) <- renderParams env "p" [] ks
+        let retStr = unwords (diName info : pnms)
+            renderOne (cname, MkCon slots) = do
+                body <- renderConSlots env pScope retStr slots
+                Right ("    " ++ cname ++ " :: " ++ body ++ ";")
+        conLines <- traverse renderOne (zip (diCons info) cons)
+        let header = unwords (["codata", diName info] ++ pStrs ++ ["where {"])
+        Right (unlines (header : conLines ++ ["};"]))
     MkNewDecl ks repTy -> do
         (_, pStrs, pScope) <- renderParams env "p" [] ks
         let cname = case diCons info of

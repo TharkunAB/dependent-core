@@ -81,9 +81,9 @@ import DHCoreHost.OHS (
     validateOhsTarget,
     zeroFingerprint,
  )
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Char (chr, ord)
-import qualified Data.IntMap.Strict as IntMap
+import Data.IntMap.Strict qualified as IntMap
 import Data.Nat.Dependent (natToInt)
 import Data.Word (Word8)
 
@@ -143,15 +143,24 @@ formatToken = \case
     TokFatArrow -> "=>"
     TokTilde -> "~"
     TokTildeR -> "~R"
+    TokTildeLt -> "~<"
+    TokTildeS -> "~S"
+    TokSizeLt -> "<#"
+    TokSizeLtExt -> "<#E"
+    TokSizeLe -> "<=#"
+    TokSizeLeExt -> "<=#E"
     TokLam -> "\\"
     TokTyLam -> "/\\"
     TokAt -> "@"
     TokPercent -> "%"
+    TokModeL -> "%L"
+    TokModeP -> "%P"
     TokQuote -> "'"
     TokCast -> "|>"
     TokCastR -> "|>R"
     TokCastK -> "|>K"
     TokCastSM -> "|>M"
+    TokCastSize -> "|>S"
     TokUnder -> "_"
     TokUpper nm -> unpackName nm
     TokLower nm -> unpackName nm

@@ -17,6 +17,7 @@ module DHCoreHost.Mutate (
 import Control.Applicative ((<|>))
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litType)
 import DHCore.Dep.Syntax (
+    CloseCoTarget (..),
     Co (..),
     ConSpine (..),
     ExistsFlag (..),
@@ -220,6 +221,11 @@ mutate = go []
         ECoerceSize e ev -> case ev of
             SubRefl _ -> (`ECoerceSize` ev) <$> go rvs e
             _ -> ((`ECoerceSize` ev) <$> go rvs e) <|> Just e
+        ECloseCo tgt body ->
+            (ECloseCo tgt <$> go (map Succ rvs) body)
+                <|> case tgt of
+                    CCTCon d pre post (_ : _) -> Just (ECloseCo (CCTCon d pre post []) body)
+                    _ -> Nothing
         ECoApp f co
             | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
             | otherwise -> Just (ECoApp f (CoSym co))
@@ -325,6 +331,7 @@ mutateLinear = go
         EDelay s i fn e -> EDelay s i fn <$> go e
         EForce j ev e -> EForce j ev <$> go e
         ECoerceSize e ev -> (`ECoerceSize` ev) <$> go e
+        ECloseCo tgt body -> ECloseCo tgt <$> go body
         ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> goList es
         ECase q e r alts -> (\e' -> ECase q e' r alts) <$> go e <|> ECase q e r <$> goList alts
         ECaseR q i e c r alts -> (\e' -> ECaseR q i e' c r alts) <$> go e <|> ECaseR q i e c r <$> goList alts

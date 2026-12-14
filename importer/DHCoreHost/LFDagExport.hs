@@ -4490,6 +4490,7 @@ exprContainsEFix = \case
     EDelay _ _ _ e -> exprContainsEFix e
     EForce _ _ e -> exprContainsEFix e
     ECoerceSize e _ -> exprContainsEFix e
+    ECloseCo _ e -> exprContainsEFix e
     ELit _ -> False
     ETy _ -> False
     EAbsurd _ _ -> False

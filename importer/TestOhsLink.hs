@@ -38,6 +38,8 @@ import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken)
 import DHCore.Dep.Prim (PrimLit (LUnit))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     Expr (..),
     IntWidth (..),
@@ -1210,7 +1212,10 @@ testOldFormat = do
             [ mkBind "V10WithUp" "subDelayUp" OhsVerified (Just tySubDelay2) (Just subDelay2Expr)
             ]
     _ <- expectRight (checkLinkedOhs True True False [upPadMod] v10WithUp) "v10 SubDelay cross-module link check"
-    expectLeftWith "Merge #25b" (renderOhsToDhs Nothing v10Rt) "v10 .dhs renderer must fail closed on %L/Size"
+    v10Dhs <- expectRight (renderOhsToDhs Nothing v10Rt) "v10 renderOhsToDhs"
+    v10Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v10Dhs))) "v10 parseSurfaceFileBytes"
+    v10FromDhs <- expectRight (surfaceFileToOhs "V10Nodes" "" v10Parsed) "v10 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v10FromDhs) "v10 lossless .ohs <-> .dhs kernel check"
     let modName = "V11Nodes"
         decls = [mkDef (DKTyCon modName "Equality" []) (MkDecl [] [MkCon []])]
         funTy = TArr ModeP uFlag TMultMany TMatchability TMatchability
@@ -1815,6 +1820,13 @@ countFreeVars = goE
         SMCoAll _ mf k sc0 -> goT c mf + goK c k + goSM (c + 1) sc0
         SMCoPi _ _ mp a sc0 -> goT c mp + goT c a + goSM (c + 1) sc0
         SMCoTrans sc1 sc2 -> goSM c sc1 + goSM c sc2
+    goCCS c sl = case sl of
+        CCSlotFresh -> 0
+        CCSlotClose tgt -> goCCT c tgt
+    goCCT c tgt = case tgt of
+        CCTCon _ pre post plans -> sum (map (goT c) pre) + sum (map (goT c) post) + sum (map (sum . map (goCCS c)) plans)
+        CCTDelay fn -> goT c fn
+        CCTArr _ mf mp a inner -> goT c mf + goT c mp + goT c a + goCCT c inner
     goE c e = case e of
         EVar x -> if natToInt x >= c then 1 else 0
         EMatch _ -> 0
@@ -1853,6 +1865,7 @@ countFreeVars = goE
         EDelay _ i fn x -> goT c i + goT c fn + goE c x
         EForce j _ x -> goT c j + goE c x
         ECoerceSize x _ -> goE c x
+        ECloseCo tgt body -> goCCT c tgt + goE (c + 1) body
         ECon _ _ ts _ xs _ es -> sum (map (goT c) ts) + sum (map (goT c) xs) + sum (map (goE c) es)
         ECase mp s r alts -> goT c mp + goE c s + goT c r + sum (map (goE c) alts)
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u
@@ -3250,7 +3263,7 @@ testPromotedGadtV22 = do
     -- 1. v22 wire round-trip and inspectOhsBytes.
     upBytes <- expectRight (encodeOhs upMod) "encode v22 PromotedGadt upstream"
     upStats <- expectRight (inspectOhsBytes upBytes) "inspect v22 PromotedGadt bytes"
-    expect (stVersion upStats == ohsVersion && stVersion upStats == 22) "inspect must report v22"
+    expect (stVersion upStats == ohsVersion) "inspect must report current ohsVersion"
     upRT <- expectRight (decodeOhs upBytes) "decode v22 PromotedGadt upstream"
     expect (upRT == upMod) "v22 PromotedGadt upstream round-trip mismatch"
     -- 2. Cross-module non-prefix remapping (Extra at 0 shifts every upstream decl by +1).
@@ -3497,6 +3510,188 @@ testPromotedGadtV22 = do
     let _ = (n7, n8)
     putStrLn "PASS TestOhsLink: v22 PromotedGadt round-trip, non-prefix remapping, bundling, and 7 adversarial controls"
 
+-- | Exercise v23 polarized SubCov/SubContra and ECloseCo wire round-trip, .ohs <-> .dhs, and fail-closed controls.
+testSizedPhase2V23 :: IO ()
+testSizedPhase2V23 = do
+    let n3 = Succ n2
+        n4 = Succ n3
+        kSizeFun = KFun (TTm (EMatch Matchable)) (KTy TSize) KType
+        -- Decl 0: inductive SList (i :: Size) (a :: Type)
+        slistDecl =
+            MkDecl
+                [KTy TSize, KType]
+                [ MkCon []
+                , MkCon
+                    [ SEx (KTy TSize)
+                    , SSizeOrd SizeLt SortSize (TVar n0) (TVar n2)
+                    , SField TMultMany (TVar n1)
+                    , SField TMultMany (tConApp n0 [TVar n1, TVar n2])
+                    ]
+                ]
+        -- Decl 1: coinductive CoDelay (f :: Size -> Type) (s :: ExtSize) (a :: Type)
+        coDelayDecl =
+            MkCoDecl
+                [kSizeFun, KTy TExtSize, KType]
+                [ MkCon
+                    [ SField TMultMany (TVar n0)
+                    , SField TMultMany (TDelayed SortExtSize (TVar n2) (TVar n3))
+                    ]
+                ]
+        decls =
+            [ mkDef (DKTyCon "V23SizedPhase2" "SList" []) slistDecl
+            , mkDef (DKTyCon "V23SizedPhase2" "CoDelay" []) coDelayDecl
+            ]
+        -- widenSList :: forall (i :: Size) (j :: Size) (a :: Type). (i <=# j) => SList i a -> SList j a
+        tyWidenSList =
+            TAll ModeP uFlag (KTy TSize)
+                $ TAll ModeP uFlag (KTy TSize)
+                $ TAll ModeP uFlag KType
+                $ TSizeArr (TSizeLe SortSize (TVar n2) (TVar n1))
+                $ TArr ModeP uFlag TMultMany (tConApp n0 [TVar n2, TVar n0]) (tConApp n0 [TVar n1, TVar n0])
+        widenSListExpr =
+            ETLam ModeP (KTy TSize)
+                $ ETLam ModeP (KTy TSize)
+                $ ETLam ModeP KType
+                $ ESizeOrdLam (TSizeLe SortSize (TVar n2) (TVar n1))
+                $ ELam ModeP TMultMany (tConApp n0 [TVar n3, TVar n1])
+                $ ECoerceSize (EVar n0) (SubCov SortSize n0 [] [TVar n2] (TVar n4) (TVar n3) (SOrdVar n1))
+        -- narrowCoDelay :: forall (f :: Size -> Type) (i :: ExtSize) (j :: ExtSize) (a :: Type). (i <=#E j) => CoDelay f j a -> CoDelay f i a
+        tyNarrowCoDelay =
+            TAll ModeP uFlag kSizeFun
+                $ TAll ModeP uFlag (KTy TExtSize)
+                $ TAll ModeP uFlag (KTy TExtSize)
+                $ TAll ModeP uFlag KType
+                $ TSizeArr (TSizeLe SortExtSize (TVar n2) (TVar n1))
+                $ TArr ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n1, TVar n0]) (tConApp n1 [TVar n3, TVar n2, TVar n0])
+        narrowCoDelayExpr =
+            ETLam ModeP kSizeFun
+                $ ETLam ModeP (KTy TExtSize)
+                $ ETLam ModeP (KTy TExtSize)
+                $ ETLam ModeP KType
+                $ ESizeOrdLam (TSizeLe SortExtSize (TVar n2) (TVar n1))
+                $ ELam ModeP TMultMany (tConApp n1 [TVar n4, TVar n2, TVar n1])
+                $ ECoerceSize (EVar n0) (SubContra SortExtSize n1 [TVar (Succ n4)] [TVar n2] (TVar n3) (TVar n4) (SOrdVar n1))
+        -- closeDelay :: forall (f :: Size -> Type). (forall (i :: Size). ExtDelayed (Fin i) f) -> ExtDelayed Infty f
+        tyCloseDelay =
+            TAll ModeP uFlag kSizeFun $
+                TArr
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (TAll ModeP uFlag (KTy TSize) (TDelayed SortExtSize (TSizeFin (TVar n0)) (TVar n1)))
+                    (TDelayed SortExtSize TSizeInfty (TVar n0))
+        closeDelayExpr =
+            ETLam ModeP kSizeFun
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (TDelayed SortExtSize (TSizeFin (TVar n0)) (TVar n1)))
+                $ ECloseCo (CCTDelay (TVar n1)) (ETApp (EVar n1) (TVar n0))
+        -- closeCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). CoDelay f (Fin i) a) -> CoDelay f Infty a
+        coDelayTgt fVar aVar = CCTCon n1 [fVar] [aVar] [[CCSlotFresh, CCSlotClose (CCTDelay fVar)]]
+        tyCloseCoDelay =
+            TAll ModeP uFlag kSizeFun
+                $ TAll ModeP uFlag KType
+                $ TArr
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (TAll ModeP uFlag (KTy TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
+                    (tConApp n1 [TVar n1, TSizeInfty, TVar n0])
+        closeCoDelayExpr =
+            ETLam ModeP kSizeFun
+                $ ETLam ModeP KType
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
+                $ ECloseCo (coDelayTgt (TVar n2) (TVar n1)) (ETApp (EVar n1) (TVar n0))
+        -- closeArrCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). a -> CoDelay f (Fin i) a) -> (a -> CoDelay f Infty a)
+        tyCloseArrCoDelay =
+            TAll ModeP uFlag kSizeFun
+                $ TAll ModeP uFlag KType
+                $ TArr
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (TAll ModeP uFlag (KTy TSize) (TArr ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
+                    (TArr ModeP uFlag TMultMany (TVar n0) (tConApp n1 [TVar n1, TSizeInfty, TVar n0]))
+        closeArrCoDelayExpr =
+            ETLam ModeP kSizeFun
+                $ ETLam ModeP KType
+                $ ELam
+                    ModeP
+                    TMultMany
+                    (TAll ModeP uFlag (KTy TSize) (TArr ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
+                    (ECloseCo (CCTArr ModeP uFlag TMultMany (TVar n1) (coDelayTgt (TVar n2) (TVar n1))) (ETApp (EVar n1) (TVar n0)))
+    v23Mod <-
+        mkMod
+            "V23SizedPhase2"
+            []
+            decls
+            []
+            [ mkBind "V23SizedPhase2" "widenSList" OhsVerified (Just tyWidenSList) (Just widenSListExpr)
+            , mkBind "V23SizedPhase2" "narrowCoDelay" OhsVerified (Just tyNarrowCoDelay) (Just narrowCoDelayExpr)
+            , mkBind "V23SizedPhase2" "closeDelay" OhsVerified (Just tyCloseDelay) (Just closeDelayExpr)
+            , mkBind "V23SizedPhase2" "closeCoDelay" OhsVerified (Just tyCloseCoDelay) (Just closeCoDelayExpr)
+            , mkBind "V23SizedPhase2" "closeArrCoDelay" OhsVerified (Just tyCloseArrCoDelay) (Just closeArrCoDelayExpr)
+            ]
+    v23Bytes <- expectRight (encodeOhs v23Mod) "encode v23Mod"
+    v23Stats <- expectRight (inspectOhsBytes v23Bytes) "inspect v23Mod bytes"
+    expect (stVersion v23Stats == ohsVersion && stVersion v23Stats == 23) "inspect must report v23"
+    let staleV22 = LBS.take 4 v23Bytes <> LBS.pack [0, 0, 0, 22] <> LBS.drop 8 v23Bytes
+    expectLeftWith "unsupported .ohs version 22" (decodeOhs staleV22) "reject stale v22 header"
+    v23Rt <- expectRight (decodeOhs v23Bytes) "decode v23Mod"
+    expect (v23Rt == v23Mod) "v23Mod wire round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v23Rt) "v23Mod kernel check"
+    -- Lossless .ohs -> .dhs -> parse -> elaborate -> kernel check round-trip.
+    v23Dhs <- expectRight (renderOhsToDhs Nothing v23Rt) "v23 renderOhsToDhs"
+    v23Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v23Dhs))) "v23 parseSurfaceFileBytes"
+    v23FromDhs <- expectRight (surfaceFileToOhs "V23SizedPhase2" "" v23Parsed) "v23 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v23FromDhs) "v23 lossless .ohs <-> .dhs kernel check"
+    -- Negative controls: ill-polarized SubCov on coinductive CoDelay, SubContra on inductive SList, ECloseCo on inductive SList.
+    let badCovCoDelayTy =
+            TAll ModeP uFlag kSizeFun
+                $ TAll ModeP uFlag (KTy TExtSize)
+                $ TAll ModeP uFlag (KTy TExtSize)
+                $ TAll ModeP uFlag KType
+                $ TSizeArr (TSizeLe SortExtSize (TVar n2) (TVar n1))
+                $ TArr ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n2, TVar n0]) (tConApp n1 [TVar n3, TVar n1, TVar n0])
+        badCovCoDelayExpr =
+            ETLam ModeP kSizeFun
+                $ ETLam ModeP (KTy TExtSize)
+                $ ETLam ModeP (KTy TExtSize)
+                $ ETLam ModeP KType
+                $ ESizeOrdLam (TSizeLe SortExtSize (TVar n2) (TVar n1))
+                $ ELam ModeP TMultMany (tConApp n1 [TVar n4, TVar n3, TVar n1])
+                $ ECoerceSize (EVar n0) (SubCov SortExtSize n1 [TVar (Succ n4)] [TVar n2] (TVar n4) (TVar n3) (SOrdVar n1))
+        badContraSListTy =
+            TAll ModeP uFlag (KTy TSize)
+                $ TAll ModeP uFlag (KTy TSize)
+                $ TAll ModeP uFlag KType
+                $ TSizeArr (TSizeLe SortSize (TVar n2) (TVar n1))
+                $ TArr ModeP uFlag TMultMany (tConApp n0 [TVar n1, TVar n0]) (tConApp n0 [TVar n2, TVar n0])
+        badContraSListExpr =
+            ETLam ModeP (KTy TSize)
+                $ ETLam ModeP (KTy TSize)
+                $ ETLam ModeP KType
+                $ ESizeOrdLam (TSizeLe SortSize (TVar n2) (TVar n1))
+                $ ELam ModeP TMultMany (tConApp n0 [TVar n2, TVar n1])
+                $ ECoerceSize (EVar n0) (SubContra SortSize n0 [] [TVar n2] (TVar n3) (TVar n4) (SOrdVar n1))
+        badCloseSListTy =
+            TAll ModeP uFlag KType $
+                TArr
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (TAll ModeP uFlag (KTy TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
+                    (tConApp n0 [TSizeInfty, TVar n0])
+        badCloseSListExpr =
+            ETLam ModeP KType
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
+                $ ECloseCo (CCTCon n0 [] [TVar n1] [[], [CCSlotFresh, CCSlotFresh, CCSlotFresh, CCSlotFresh]]) (ETApp (EVar n1) (TVar n0))
+    badCovMod <- mkMod "V23BadCov" [] decls [] [mkBind "V23BadCov" "bad" OhsVerified (Just badCovCoDelayTy) (Just badCovCoDelayExpr)]
+    badContraMod <- mkMod "V23BadContra" [] decls [] [mkBind "V23BadContra" "bad" OhsVerified (Just badContraSListTy) (Just badContraSListExpr)]
+    badCloseMod <- mkMod "V23BadClose" [] decls [] [mkBind "V23BadClose" "bad" OhsVerified (Just badCloseSListTy) (Just badCloseSListExpr)]
+    expectLeftWith "verification failed in V23BadCov" (checkLinkedOhs True False False [] badCovMod{ohsKernelChecked = True}) "SubCov on coinductive CoDelay must fail"
+    expectLeftWith "verification failed in V23BadContra" (checkLinkedOhs True False False [] badContraMod{ohsKernelChecked = True}) "SubContra on inductive SList must fail"
+    expectLeftWith "verification failed in V23BadClose" (checkLinkedOhs True False False [] badCloseMod{ohsKernelChecked = True}) "ECloseCo on inductive SList must fail"
+    putStrLn "PASS TestOhsLink: v23 SubCov/SubContra/ECloseCo round-trip, .ohs <-> .dhs, stale v22 rejection, and 3 adversarial controls"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -3518,6 +3713,7 @@ main = do
     testParamPatAndRepeatV21
     testRegisteredNeutralExtendedV21
     testPromotedGadtV22
+    testSizedPhase2V23
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

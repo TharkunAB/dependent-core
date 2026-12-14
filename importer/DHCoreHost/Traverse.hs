@@ -30,6 +30,8 @@ module DHCoreHost.Traverse (
     traverseDeclsSubMultCo,
     traverseDeclsSizeOrdEv,
     traverseDeclsSizeSubEv,
+    traverseDeclsCloseCoSlot,
+    traverseDeclsCloseCoTarget,
     traverseDeclsExpr,
     declRefs,
     kindRefs,
@@ -56,6 +58,8 @@ module DHCoreHost.Traverse (
     traverseVarsSubMultCo,
     traverseVarsSizeOrdEv,
     traverseVarsSizeSubEv,
+    traverseVarsCloseCoSlot,
+    traverseVarsCloseCoTarget,
     traverseVarsExpr,
     reindexKind,
     reindexTy,
@@ -74,6 +78,8 @@ import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), GadtSlotPat (
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     Expr (..),
     KCo (..),
@@ -439,6 +445,43 @@ traverseDeclsSizeSubEv f (SubDelay s i j fn1 fn2 ordEv subEv) =
         <*> traverseDeclsTy f fn2
         <*> traverseDeclsSizeOrdEv f ordEv
         <*> traverseDeclsSizeSubEv f subEv
+traverseDeclsSizeSubEv f (SubCov s d pre post i j ordEv) =
+    SubCov s
+        <$> f d
+        <*> traverse (traverseDeclsTy f) pre
+        <*> traverse (traverseDeclsTy f) post
+        <*> traverseDeclsTy f i
+        <*> traverseDeclsTy f j
+        <*> traverseDeclsSizeOrdEv f ordEv
+traverseDeclsSizeSubEv f (SubContra s d pre post i j ordEv) =
+    SubContra s
+        <$> f d
+        <*> traverse (traverseDeclsTy f) pre
+        <*> traverse (traverseDeclsTy f) post
+        <*> traverseDeclsTy f i
+        <*> traverseDeclsTy f j
+        <*> traverseDeclsSizeOrdEv f ordEv
+
+-- | Traverse all declaration indices inside a coinductive closing slot plan.
+traverseDeclsCloseCoSlot :: (Applicative f) => (Nat -> f Nat) -> CloseCoSlot -> f CloseCoSlot
+traverseDeclsCloseCoSlot _ CCSlotFresh = pure CCSlotFresh
+traverseDeclsCloseCoSlot f (CCSlotClose tgt) = CCSlotClose <$> traverseDeclsCloseCoTarget f tgt
+
+-- | Traverse all declaration indices inside a coinductive closing target.
+traverseDeclsCloseCoTarget :: (Applicative f) => (Nat -> f Nat) -> CloseCoTarget -> f CloseCoTarget
+traverseDeclsCloseCoTarget f (CCTCon d pre post plans) =
+    CCTCon
+        <$> f d
+        <*> traverse (traverseDeclsTy f) pre
+        <*> traverse (traverseDeclsTy f) post
+        <*> traverse (traverse (traverseDeclsCloseCoSlot f)) plans
+traverseDeclsCloseCoTarget f (CCTDelay fn) = CCTDelay <$> traverseDeclsTy f fn
+traverseDeclsCloseCoTarget f (CCTArr tm mf mp a tgt) =
+    CCTArr tm
+        <$> traverseDeclsTy f mf
+        <*> traverseDeclsTy f mp
+        <*> traverseDeclsTy f a
+        <*> traverseDeclsCloseCoTarget f tgt
 
 -- | Traverse all declaration indices inside a directed sub-multiplicity coercion.
 traverseDeclsSubMultCo :: (Applicative f) => (Nat -> f Nat) -> SubMultCo -> f SubMultCo
@@ -501,6 +544,7 @@ traverseDeclsExpr f (ESizeSubApp e ev) = ESizeSubApp <$> traverseDeclsExpr f e <
 traverseDeclsExpr f (EDelay s i fn e) = EDelay s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn <*> traverseDeclsExpr f e
 traverseDeclsExpr f (EForce j ev e) = EForce <$> traverseDeclsTy f j <*> traverseDeclsSizeOrdEv f ev <*> traverseDeclsExpr f e
 traverseDeclsExpr f (ECoerceSize e ev) = ECoerceSize <$> traverseDeclsExpr f e <*> traverseDeclsSizeSubEv f ev
+traverseDeclsExpr f (ECloseCo tgt body) = ECloseCo <$> traverseDeclsCloseCoTarget f tgt <*> traverseDeclsExpr f body
 traverseDeclsExpr f (ECon d i ts ord xs kos es) =
     ECon
         <$> f d
@@ -878,6 +922,40 @@ traverseVarsSizeSubEv f c (SubDelay s i j fn1 fn2 ordEv subEv) =
         <*> traverseVarsTy f c fn2
         <*> traverseVarsSizeOrdEv f c ordEv
         <*> traverseVarsSizeSubEv f (c + 2) subEv
+traverseVarsSizeSubEv f c (SubCov s d pre post i j ordEv) =
+    SubCov s d
+        <$> traverse (traverseVarsTy f c) pre
+        <*> traverse (traverseVarsTy f c) post
+        <*> traverseVarsTy f c i
+        <*> traverseVarsTy f c j
+        <*> traverseVarsSizeOrdEv f c ordEv
+traverseVarsSizeSubEv f c (SubContra s d pre post i j ordEv) =
+    SubContra s d
+        <$> traverse (traverseVarsTy f c) pre
+        <*> traverse (traverseVarsTy f c) post
+        <*> traverseVarsTy f c i
+        <*> traverseVarsTy f c j
+        <*> traverseVarsSizeOrdEv f c ordEv
+
+-- | Traverse de Bruijn variables inside a coinductive closing slot plan.
+traverseVarsCloseCoSlot :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> CloseCoSlot -> f CloseCoSlot
+traverseVarsCloseCoSlot _ _ CCSlotFresh = pure CCSlotFresh
+traverseVarsCloseCoSlot f c (CCSlotClose tgt) = CCSlotClose <$> traverseVarsCloseCoTarget f c tgt
+
+-- | Traverse de Bruijn variables inside a coinductive closing target.
+traverseVarsCloseCoTarget :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> CloseCoTarget -> f CloseCoTarget
+traverseVarsCloseCoTarget f c (CCTCon d pre post plans) =
+    CCTCon d
+        <$> traverse (traverseVarsTy f c) pre
+        <*> traverse (traverseVarsTy f c) post
+        <*> traverse (traverse (traverseVarsCloseCoSlot f c)) plans
+traverseVarsCloseCoTarget f c (CCTDelay fn) = CCTDelay <$> traverseVarsTy f c fn
+traverseVarsCloseCoTarget f c (CCTArr tm mf mp a tgt) =
+    CCTArr tm
+        <$> traverseVarsTy f c mf
+        <*> traverseVarsTy f c mp
+        <*> traverseVarsTy f c a
+        <*> traverseVarsCloseCoTarget f c tgt
 
 -- | Traverse de Bruijn variables inside a directed sub-multiplicity coercion with the current binder depth.
 traverseVarsSubMultCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SubMultCo -> f SubMultCo
@@ -959,6 +1037,7 @@ traverseVarsExpr f c (ESizeSubApp e ev) = ESizeSubApp <$> traverseVarsExpr f c e
 traverseVarsExpr f c (EDelay s i fn e) = EDelay s <$> traverseVarsTy f c i <*> traverseVarsTy f c fn <*> traverseVarsExpr f c e
 traverseVarsExpr f c (EForce j ev e) = EForce <$> traverseVarsTy f c j <*> traverseVarsSizeOrdEv f c ev <*> traverseVarsExpr f c e
 traverseVarsExpr f c (ECoerceSize e ev) = ECoerceSize <$> traverseVarsExpr f c e <*> traverseVarsSizeSubEv f c ev
+traverseVarsExpr f c (ECloseCo tgt body) = ECloseCo <$> traverseVarsCloseCoTarget f c tgt <*> traverseVarsExpr f (c + 1) body
 traverseVarsExpr f c (ECon d i ts ord xs kos es) =
     ECon d i
         <$> traverse (traverseVarsTy f c) ts
