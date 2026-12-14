@@ -445,7 +445,122 @@ checkIdxFamily = do
         fail "CFamilyIdx accepted forged LHS"
     unless (isNothing (coSynth sig NoRoles ctx (CoFamily 3 1 [mVar, aVar, xVar] [tConApp 0 [mVar], aVar, xVar]))) $
         fail "CFamilyIdx accepted out-of-range branch index"
-    putStrLn "PASS MkIdxFamilyDecl self-recursive rules, KIdxFamily, CFamilyIdx, CStep lambda, mPureWIdentityT, CoAppE, and 9 rejection controls"
+    -- 7. DuringValidation (wfSig) CFamilyIdx RHS synthesis (positive + negative controls).
+    let tagDecl =
+            MkDecl
+                [kF, KType, KTy (TFam 1 [tConApp 0 [TVar 1], TVar 0])]
+                [MkCon []]
+        pureOpCo = CoFamily 3 0 [TVar 2, TVar 1, TVar 0] [tConApp 0 [TVar 2], TVar 1, TVar 0]
+        -- Positive 1: MkIdxFamilyDecl rule using CoCon over CFamilyIdx (RightEnd).
+        castOpRes = tConApp 7 [TVar 2, TVar 1, pureOpRhs]
+        castOpRhs =
+            TTm
+                ( ECast
+                    (ECon 7 0 [TVar 2, TVar 1, TFam 3 [tConApp 0 [TVar 2], TVar 1, TVar 0]] [] [] [] [])
+                    (CoCon 7 [CoRefl (TVar 2), CoRefl (TVar 1), pureOpCo])
+                )
+        castOpDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                castOpRes
+                OpenEquations
+                [MkFamilyRule pureOpParams [Capture, Capture, Capture] castOpRhs]
+        -- Positive 2: MkIdxFamilyDecl rule using CoApp + CoSym over CFamilyIdx (LeftEnd).
+        symOpRes = tConApp 7 [TVar 2, TVar 1, TFam 3 [tConApp 0 [TVar 2], TVar 1, TVar 0]]
+        symOpRhs =
+            TTm
+                ( ECast
+                    (ECon 7 0 [TVar 2, TVar 1, pureOpRhs] [] [] [] [])
+                    (CoApp (CoRefl (tConApp 7 [TVar 2, TVar 1])) (CoSym pureOpCo))
+                )
+        symOpDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                symOpRes
+                OpenEquations
+                [MkFamilyRule pureOpParams [Capture, Capture, Capture] symOpRhs]
+        wfValSig = sig ++ [tagDecl, castOpDecl, symOpDecl]
+    case wfSig wfValSig of
+        Just wf | wfSigSize wf > 0 -> pure ()
+        _ -> fail "wfSig rejected valid CFamilyIdx (CoCon / CoApp / CoSym) inside signature declarations"
+    -- Negative 1: mismatched target kind on CFamilyIdx inside CoApp during wfSig.
+    let badTagDecl = MkDecl [kF, KType, KTy TMatchability] [MkCon []]
+        badKindOpDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                (tConApp 7 [TVar 2, TVar 1, TTm (EMatch Matchable)])
+                OpenEquations
+                [ MkFamilyRule
+                    pureOpParams
+                    [Capture, Capture, Capture]
+                    ( TTm
+                        ( ECast
+                            (ECon 7 0 [TVar 2, TVar 1, TTm (EMatch Matchable)] [] [] [] [])
+                            (CoApp (CoRefl (tConApp 7 [TVar 2, TVar 1])) pureOpCo)
+                        )
+                    )
+                ]
+    unless (isNothing (wfSig (sig ++ [badTagDecl, badKindOpDecl]))) $
+        fail "wfSig accepted mismatched-kind CFamilyIdx inside CoApp"
+    -- Negative 2: forged LHS on CFamilyIdx inside a declaration during wfSig.
+    let forgedCo = CoFamily 3 0 [TVar 2, TVar 1, TVar 0] [TVar 2, TVar 1, TVar 0]
+        forgedOpDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                castOpRes
+                OpenEquations
+                [ MkFamilyRule
+                    pureOpParams
+                    [Capture, Capture, Capture]
+                    ( TTm
+                        ( ECast
+                            (ECon 7 0 [TVar 2, TVar 1, TFam 3 [tConApp 0 [TVar 2], TVar 1, TVar 0]] [] [] [] [])
+                            (CoCon 7 [CoRefl (TVar 2), CoRefl (TVar 1), forgedCo])
+                        )
+                    )
+                ]
+    unless (isNothing (wfSig (sig ++ [tagDecl, forgedOpDecl]))) $
+        fail "wfSig accepted forged LHS CFamilyIdx inside declaration"
+    -- Negative 3: out-of-range branch index on CFamilyIdx inside a declaration during wfSig.
+    let oobCo = CoFamily 3 1 [TVar 2, TVar 1, TVar 0] [tConApp 0 [TVar 2], TVar 1, TVar 0]
+        oobOpDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                castOpRes
+                OpenEquations
+                [ MkFamilyRule
+                    pureOpParams
+                    [Capture, Capture, Capture]
+                    ( TTm
+                        ( ECast
+                            (ECon 7 0 [TVar 2, TVar 1, TFam 3 [tConApp 0 [TVar 2], TVar 1, TVar 0]] [] [] [] [])
+                            (CoCon 7 [CoRefl (TVar 2), CoRefl (TVar 1), oobCo])
+                        )
+                    )
+                ]
+    unless (isNothing (wfSig (sig ++ [tagDecl, oobOpDecl]))) $
+        fail "wfSig accepted out-of-range CFamilyIdx branch inside declaration"
+    -- Negative 4: unguarded self-cyclic CFamilyIdx at the same argument mask must fail closed.
+    let selfTagDecl = MkDecl [kF, KType, KTy (TFam 1 [TVar 1, TVar 0])] [MkCon []]
+        selfCycCo = CoFamily 8 0 [TVar 2, TVar 1, TVar 0] [TVar 2, TVar 1, TVar 0]
+        selfCycDecl =
+            MkIdxFamilyDecl
+                pureOpParams
+                (tConApp 7 [TVar 2, TVar 1, TFam 8 [TVar 2, TVar 1, TVar 0]])
+                OpenEquations
+                [ MkFamilyRule
+                    pureOpParams
+                    [Capture, Capture, Capture]
+                    ( TTm
+                        ( ECast
+                            (ECon 7 0 [TVar 2, TVar 1, TFam 8 [TVar 2, TVar 1, TVar 0]] [] [] [] [])
+                            (CoCon 7 [CoRefl (TVar 2), CoRefl (TVar 1), CoSym selfCycCo])
+                        )
+                    )
+                ]
+    unless (isNothing (wfSig (sig ++ [selfTagDecl, selfCycDecl]))) $
+        fail "wfSig accepted unguarded self-cyclic CFamilyIdx inside declaration"
+    putStrLn "PASS MkIdxFamilyDecl self-recursive rules, KIdxFamily, CFamilyIdx (including DuringValidation), CStep lambda, mPureWIdentityT, CoAppE, and 13 rejection controls"
 
 -- | Check compound promoted ParamPat arguments, Repeat non-linear LHS patterns, and RCoCod endpoint kinding.
 checkParamPatAndRepeatFamily :: IO ()

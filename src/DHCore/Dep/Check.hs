@@ -465,7 +465,7 @@ idxFamilyResKindIn sig cr g ts l ka = case cr of
     InSignature (Just ws) _ _ -> idxFamilyResKind sig g ts ws l ka
     DuringValidation _ _ facts -> case lookupVal sig l of
         Is (MkIdxFamilyDecl ks res _ _) ->
-            lookupScheme facts ks res >>=? \(Generic wk hk) ->
+            lookupScheme facts ks res KType >>=? \(Generic wk hk) ->
                 instantiateKind sig g ks ts res wk hk ka
     _ -> Nothing
 
@@ -642,7 +642,7 @@ nominalKind sig cr g wg co t dc side = case co of
         Just k -> Just k
         Nothing -> case localEnd sig g wg (I.forgetCo co) t dc side of
             Just k -> Just k
-            Nothing -> fromNominalDeclaration sig cr g wg co t dc side KType (\h -> Just (SynthKind KType h)) $
+            Nothing -> fromNominalDeclaration sig cr g wg co t dc side $
                 case sourceFamilyHead sig cr g wg co t side of
                     Just k -> Just k
                     Nothing -> canonical sig lookupEntry g t
@@ -884,7 +884,7 @@ representationalKind sig cr g wg co t dc side = case co of
   where
     existing = case repEnd sig lookupEntry (knownSignature cr) g (I.forgetRCo co) dc side of
         Just k -> Just k
-        Nothing -> fromRepDeclaration sig cr g wg co t dc side KType (\h -> Just (SynthKind KType h)) (canonical sig lookupEntry g t)
+        Nothing -> fromRepDeclaration sig cr g wg co t dc side (canonical sig lookupEntry g t)
 
 -- | Demand the argument at the domain of the function's checked kind.
 applicationKind ::
@@ -917,7 +917,7 @@ coApplicationKind sig cr g wg co (Just (SynthKind (KCoFun t1 t2 cod) hf)) = case
 coApplicationKind _ _ _ _ _ _ = Nothing
 
 fromNominalDeclaration ::
-    forall a b z.
+    forall a b.
     foreach (sig :: Sig) ->
     CheckRoles sig ->
     foreach (g :: List Entry) ->
@@ -925,14 +925,15 @@ fromNominalDeclaration ::
     foreach (co :: I.Co (LocalScope g)) (t :: Ty) ->
     CoHas sig g (I.forgetCo co) a b ->
     End a b t ->
-    foreach (k :: Kind) -> (HasKind sig g t k -> Maybe z) -> Maybe z -> Maybe z
-fromNominalDeclaration sig cr g wg co t d LeftEnd k yes other = case nominalUses sig g (I.forgetCo co) d of
-    Uses l _ -> withDeclaredKind sig cr g wg t l k yes other
-fromNominalDeclaration sig cr g wg co t d RightEnd k yes other = case nominalUses sig g (I.forgetCo co) d of
-    Uses _ r -> withDeclaredKind sig cr g wg t r k yes other
+    Maybe (SynthKind sig g t) ->
+    Maybe (SynthKind sig g t)
+fromNominalDeclaration sig cr g wg co t d LeftEnd other = case nominalUses sig g (I.forgetCo co) d of
+    Uses l _ -> withDeclaredKind sig cr g wg t l other
+fromNominalDeclaration sig cr g wg co t d RightEnd other = case nominalUses sig g (I.forgetCo co) d of
+    Uses _ r -> withDeclaredKind sig cr g wg t r other
 
 fromRepDeclaration ::
-    forall a b z.
+    forall a b.
     foreach (sig :: Sig) ->
     CheckRoles sig ->
     foreach (g :: List Entry) ->
@@ -940,11 +941,12 @@ fromRepDeclaration ::
     foreach (co :: I.RCo (LocalScope g)) (t :: Ty) ->
     RCoHas sig g (I.forgetRCo co) a b ->
     End a b t ->
-    foreach (k :: Kind) -> (HasKind sig g t k -> Maybe z) -> Maybe z -> Maybe z
-fromRepDeclaration sig cr g wg co t d LeftEnd k yes other = case reprUses sig g (I.forgetRCo co) d of
-    Uses l _ -> withDeclaredKind sig cr g wg t l k yes other
-fromRepDeclaration sig cr g wg co t d RightEnd k yes other = case reprUses sig g (I.forgetRCo co) d of
-    Uses _ r -> withDeclaredKind sig cr g wg t r k yes other
+    Maybe (SynthKind sig g t) ->
+    Maybe (SynthKind sig g t)
+fromRepDeclaration sig cr g wg co t d LeftEnd other = case reprUses sig g (I.forgetRCo co) d of
+    Uses l _ -> withDeclaredKind sig cr g wg t l other
+fromRepDeclaration sig cr g wg co t d RightEnd other = case reprUses sig g (I.forgetRCo co) d of
+    Uses _ r -> withDeclaredKind sig cr g wg t r other
 
 -- | Check the selected constructor arguments at the domains supplied by their preceding arguments.
 constructorArguments ::
@@ -1266,16 +1268,14 @@ data Stepped (sig :: Sig) (g :: List Entry) (e :: Expr) where
     Stepped :: foreach (e' :: Expr) -> Step sig g e e' -> Stepped sig g e
 
 -- | Choose the ordinary fallback only when this endpoint has no declaration request.
-withDeclaredKind :: forall a. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (t :: Ty) -> Maybe (Use sig g t) -> foreach (k :: Kind) -> (HasKind sig g t k -> Maybe a) -> Maybe a -> Maybe a
-withDeclaredKind sig (DuringValidation _ (Resolver resolve) facts) g wg t (Just use) k success _ =
+withDeclaredKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (t :: Ty) -> Maybe (Use sig g t) -> Maybe (SynthKind sig g t) -> Maybe (SynthKind sig g t)
+withDeclaredKind sig (DuringValidation _ (Resolver resolve) facts) g wg t (Just use) _ =
     case independent of
-        Just (SynthKind j h) -> eqKind j k >>=? \Refl -> success h
-        Nothing ->
-            resolveUse sig g facts (\p whole -> resolve p g wg whole KType) use >>=? \(SynthKind j h) ->
-                eqKind j k >>=? \Refl -> success h
+        Just sk -> Just sk
+        Nothing -> resolveUse sig g facts (\p whole k -> resolve p g wg whole k) use
   where
     independent = if projectedUse use then canonical sig lookupEntry g t else Nothing
-withDeclaredKind _ _ _ _ _ _ _ _ fallback = fallback
+withDeclaredKind _ _ _ _ _ _ fallback = fallback
 
 -- | Check that every strict constructor field contains a bare literal.
 fieldsReady :: foreach (ord :: List SlotTag) (es :: List Expr) -> Maybe (FieldsReady ELit ord es)
@@ -4578,11 +4578,11 @@ wfDecls sig cr (decl : ds) = case decl of
                 wfDecls sig cr ds >>=? \wd -> Just (WfDeclsFamily wk formation wr wd)
     MkIdxFamilyDecl ks res mode rules ->
         familyFormation ks mode rules >>=? \formation ->
-            genericKind sig cr ks res >>=? \(Generic wk kres) ->
+            genericKind sig cr ks res KType >>=? \(Generic wk kres) ->
                 bindMaybeDep2 (I.elaborateTy Zero (lenCtx (paramCtx ks)) res) (wfIdxFamilyRules sig cr ks res rules) $ \sc wr ->
                     wfDecls sig cr ds >>=? \wd -> Just (WfDeclsIdxFamily wk kres sc formation wr wd)
     MkNewDecl ks rep ->
-        genericKind sig cr ks rep >>=? \(Generic wks krep) ->
+        genericKind sig cr ks rep KType >>=? \(Generic wks krep) ->
             bindMaybeDep2 (I.elaborateTy Zero (lenCtx (paramCtx ks)) rep) (wfDecls sig cr ds) $ \sc wd ->
                 Just (WfDeclsNew (WfNew wks krep sc) wd)
 
@@ -4600,7 +4600,7 @@ wfFamilyRules :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ks :: List K
 wfFamilyRules _ _ _ [] = Just WfRulesNil
 wfFamilyRules sig cr ks (MkFamilyRule binds ps rhs : rs) =
     bindDecMaybe (decEqNat (nextVar Zero ps) (lenCtx (paramCtx binds))) $ \arity ->
-        genericKind sig cr binds rhs >>=? \(Generic wb kr) ->
+        genericKind sig cr binds rhs KType >>=? \(Generic wb kr) ->
             checkKArgs sig cr (paramCtx binds) (parameterContext [] binds EmptyCtx wb) (patternArgs Zero ps) ks [] >>=? \lhs ->
                 I.elaborateTy Zero (lenCtx (paramCtx binds)) rhs >>=? \sc ->
                     wfFamilyRules sig cr ks rs >>=? \rest -> Just (WfRulesCons wb arity lhs kr sc rest)
@@ -4610,25 +4610,24 @@ wfIdxFamilyRules :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ks :: Lis
 wfIdxFamilyRules _ _ _ _ [] = Just WfIdxRulesNil
 wfIdxFamilyRules sig cr ks res (MkFamilyRule binds ps rhs : rs) =
     bindDecMaybe (decEqNat (nextVar Zero ps) (lenCtx (paramCtx binds))) $ \arity ->
-        wfKinds sig cr [] EmptyCtx binds >>=? \wb ->
+        genericKind sig cr binds rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) >>=? \(Generic wb kr) ->
             let pctx = paramCtx binds
                 wpctx = parameterContext [] binds EmptyCtx wb
              in checkKArgs sig cr pctx wpctx (patternArgs Zero ps) ks [] >>=? \lhs ->
-                    checkKindWithContext sig cr pctx wpctx rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) >>=? \kr ->
-                        I.elaborateTy Zero (lenCtx pctx) rhs >>=? \sc ->
-                            wfIdxFamilyRules sig cr ks res rs >>=? \rest -> Just (WfIdxRulesCons wb arity lhs kr sc rest)
+                    I.elaborateTy Zero (lenCtx pctx) rhs >>=? \sc ->
+                        wfIdxFamilyRules sig cr ks res rs >>=? \rest -> Just (WfIdxRulesCons wb arity lhs kr sc rest)
 
 -- | Reuse the generic kind derivation established before this pass.
-genericKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ks :: List Kind) (rhs :: Ty) -> Maybe (Generic sig ks rhs)
-genericKind sig cr ks rhs = case cr of
-    DuringValidation _ _ facts -> case lookupScheme facts ks rhs of
+genericKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ks :: List Kind) (rhs :: Ty) (k :: Kind) -> Maybe (Generic sig ks rhs k)
+genericKind sig cr ks rhs k = case cr of
+    DuringValidation _ _ facts -> case lookupScheme facts ks rhs k of
         Just checked -> Just checked
         Nothing -> infer
     _ -> infer
   where
     infer =
         wfKinds sig cr [] EmptyCtx ks >>=? \wk ->
-            checkKindWithContext sig cr (paramCtx ks) (parameterContext [] ks EmptyCtx wk) rhs KType >>=? \hk ->
+            checkKindWithContext sig cr (paramCtx ks) (parameterContext [] ks EmptyCtx wk) rhs k >>=? \hk ->
                 Just (Generic wk hk)
 
 -- | Check that a signature is well formed.
@@ -4662,9 +4661,9 @@ data SchemePass sig = SchemePass Bool (List Candidate) (List (KnownScheme sig))
 
 schemePass :: foreach (sig :: Sig) -> CheckRoles sig -> List Candidate -> List (KnownScheme sig) -> SchemePass sig
 schemePass _ _ [] known = SchemePass False [] known
-schemePass sig cr (task@(Candidate ks rhs) : rest) known =
-    case genericKind sig cr ks rhs of
-        Just (Generic wk hk) -> case schemePass sig cr rest (KnownScheme ks rhs wk hk : known) of
+schemePass sig cr (task@(Candidate ks rhs k) : rest) known =
+    case genericKind sig cr ks rhs k of
+        Just (Generic wk hk) -> case schemePass sig cr rest (KnownScheme ks rhs k wk hk : known) of
             SchemePass _ next facts -> SchemePass True next facts
         Nothing -> case schemePass sig cr rest known of
             SchemePass progress next facts -> SchemePass progress (task : next) facts

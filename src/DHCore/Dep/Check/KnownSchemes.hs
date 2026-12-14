@@ -7,11 +7,11 @@ module DHCore.Dep.Check.KnownSchemes (KnownScheme (..), Generic (..), lookupSche
 
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.DeclarationOrder (Permit, familyPermit, representationPermit)
-import DHCore.Dep.Check.Declarations (instantiateKind)
+import DHCore.Dep.Check.Declarations (InstKind (..), instantiateAnyKind, instantiateKind)
 import DHCore.Dep.Check.EndpointKinds (End (..), SynthKind (..), arrCodomain, funDomain, funMultKind, indexDomain)
 import DHCore.Dep.Context (coEnds, rcoEnds)
 import DHCore.Dep.Eq (eqKind, eqTy)
-import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs)
 import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig (lookupVal)
 import DHCore.Dep.Syntax
@@ -22,37 +22,51 @@ import GHC.List (List)
 
 -- | The generic result kind and the well-formed telescope used to instantiate it.
 data KnownScheme sig where
-    KnownScheme :: foreach (binds :: List Kind) (rhs :: Ty) -> WfKinds sig [] binds -> HasKind sig (paramCtx binds) rhs KType -> KnownScheme sig
+    KnownScheme :: foreach (binds :: List Kind) (rhs :: Ty) (k :: Kind) -> WfKinds sig [] binds -> HasKind sig (paramCtx binds) rhs k -> KnownScheme sig
 
--- | A source equation result or representation and its telescope.
-data Candidate = Candidate (List Kind) Ty
+-- | A source equation result or representation, its telescope, and its expected kind.
+data Candidate = Candidate (List Kind) Ty Kind
 
 -- | Constructor declarations have no unfolding. Equations and newtypes each have a result.
 candidates :: Sig -> List Candidate
 candidates [] = []
 candidates (MkDecl _ _ : sig) = candidates sig
 candidates (MkCoDecl _ _ : sig) = candidates sig
-candidates (MkNewDecl ks t : sig) = Candidate ks t : candidates sig
-candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn (executableRules mode rules) (candidates sig)
-candidates (MkIdxFamilyDecl ks res _ _ : sig) = Candidate ks res : candidates sig
+candidates (MkNewDecl ks t : sig) = Candidate ks t KType : candidates sig
+candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn KType (executableRules mode rules) (candidates sig)
+candidates (MkIdxFamilyDecl ks res mode rules : sig) =
+    Candidate ks res KType : candidatesIdxIn res (executableRules mode rules) (candidates sig)
 
-candidatesIn :: List FamilyRule -> List Candidate -> List Candidate
-candidatesIn [] rest = rest
-candidatesIn (MkFamilyRule binds _ rhs : rs) rest = Candidate binds rhs : candidatesIn rs rest
+candidatesIn :: Kind -> List FamilyRule -> List Candidate -> List Candidate
+candidatesIn _ [] rest = rest
+candidatesIn k (MkFamilyRule binds _ rhs : rs) rest = Candidate binds rhs k : candidatesIn k rs rest
+
+candidatesIdxIn :: Ty -> List FamilyRule -> List Candidate -> List Candidate
+candidatesIdxIn _ [] rest = rest
+candidatesIdxIn res (MkFamilyRule binds ps rhs : rs) rest =
+    Candidate binds rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) : candidatesIdxIn res rs rest
 
 -- | A direct unfolding at authenticated arguments.
 data Use sig g t where
-    Use :: Permit -> Is binds -> Is ts -> Is rhs -> KArgs sig g ts binds [] -> Use sig g (substParams (revTys ts) rhs)
+    Use ::
+        Permit ->
+        Is (binds :: List Kind) ->
+        Is (ts :: List Ty) ->
+        Is (rhs :: Ty) ->
+        Is (k :: Kind) ->
+        Is (kInst :: Kind) ->
+        KArgs sig g ts binds [] ->
+        Use sig g (substParams (revTys ts) rhs)
     ProjectUse :: Use sig g t -> (SynthKind sig g t -> SynthKind sig g u) -> Use sig g u
 
 -- | A projection can have a canonical kind even when the whole representation depends on it.
 projectedUse :: Use sig g t -> Bool
 projectedUse (ProjectUse _ _) = True
-projectedUse (Use _ _ _ _ _) = False
+projectedUse (Use _ _ _ _ _ _ _) = False
 
 -- | The permission belongs to the exact authenticated axiom use.
 usePermit :: Use sig g t -> Permit
-usePermit (Use p _ _ _ _) = p
+usePermit (Use p _ _ _ _ _ _) = p
 usePermit (ProjectUse use _) = usePermit use
 
 -- | The left and right endpoint can have independent declaration origins.
@@ -62,7 +76,23 @@ data Uses sig g a b = Uses (Maybe (Use sig g a)) (Maybe (Use sig g b))
 nominalUses :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co a b -> Uses sig g a b
 nominalUses sig g (CoFamily f i ts actual) (CFamily lf li ka _) = case lookupVal sig lf of
     Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
-        Is (MkFamilyRule binds _ rhs) -> Uses Nothing (Just (Use (familyPermit f i actual) (Is binds) (Is ts) (Is rhs) ka))
+        Is (MkFamilyRule binds _ rhs) -> Uses Nothing (Just (Use (familyPermit f i actual) (Is binds) (Is ts) (Is rhs) (Is KType) (Is KType) ka))
+nominalUses sig g (CoFamily f i ts actual) (CFamilyIdx lf li ka _) = case lookupVal sig lf of
+    Is (MkIdxFamilyDecl _ res mode rules) -> case lookupVal (executableRules mode rules) li of
+        Is (MkFamilyRule binds ps rhs) ->
+            Uses
+                Nothing
+                ( Just
+                    ( Use
+                        (familyPermit f i actual)
+                        (Is binds)
+                        (Is ts)
+                        (Is rhs)
+                        (Is (KTy (substParams (revTys (patternArgs Zero ps)) res)))
+                        (Is (KTy (substParams (revTys actual) res)))
+                        ka
+                    )
+                )
 nominalUses sig g (CoSym co) (CSym d) = case nominalUses sig g co d of Uses a b -> Uses b a
 nominalUses sig g (CoTrans c d) (CTrans dc dd) = case nominalUses sig g c dc of Uses a _ -> case nominalUses sig g d dd of Uses _ b -> Uses a b
 nominalUses sig g projection@(CoNth i co) d@(CNthCon h _ _ _ _) =
@@ -87,7 +117,7 @@ nominalUses _ _ _ _ = Uses Nothing Nothing
 -- | Follow a representation or an embedded nominal equation.
 reprUses :: foreach (sig :: Sig) (g :: List Entry) (co :: RCo) -> RCoHas sig g co a b -> Uses sig g a b
 reprUses sig g (RCoNew n ts) (RCNew l ka) = case lookupVal sig l of
-    Is (MkNewDecl binds rhs) -> Uses Nothing (Just (Use (representationPermit n ts) (Is binds) (Is ts) (Is rhs) ka))
+    Is (MkNewDecl binds rhs) -> Uses Nothing (Just (Use (representationPermit n ts) (Is binds) (Is ts) (Is rhs) (Is KType) (Is KType) ka))
 reprUses sig g (RCoSub co) (RCSub d) = nominalUses sig g co d
 reprUses sig g (RCoSym co) (RCSym d) = case reprUses sig g co d of Uses a b -> Uses b a
 reprUses sig g (RCoTrans c d) (RCTrans dc dd) = case reprUses sig g c dc of Uses a _ -> case reprUses sig g d dd of Uses _ b -> Uses a b
@@ -141,26 +171,35 @@ sameKinds [] [] = Just Refl
 sameKinds (a : as) (b : bs) = eqKind a b >>=? \Refl -> sameKinds as bs >>=? \Refl -> Just Refl
 sameKinds _ _ = Nothing
 
--- | Formation evidence for this exact telescope and generic result.
-data Generic sig ks rhs = Generic (WfKinds sig [] ks) (HasKind sig (paramCtx ks) rhs KType)
+-- | Formation evidence for this exact telescope, generic result, and kind.
+data Generic sig ks rhs k = Generic (WfKinds sig [] ks) (HasKind sig (paramCtx ks) rhs k)
 
-lookupScheme :: List (KnownScheme sig) -> foreach (binds :: List Kind) (rhs :: Ty) -> Maybe (Generic sig binds rhs)
-lookupScheme [] _ _ = Nothing
-lookupScheme (KnownScheme ks body wk hk : rest) binds rhs = case sameKinds ks binds of
+lookupScheme :: List (KnownScheme sig) -> foreach (binds :: List Kind) (rhs :: Ty) (k :: Kind) -> Maybe (Generic sig binds rhs k)
+lookupScheme [] _ _ _ = Nothing
+lookupScheme (KnownScheme ks body j wk hk : rest) binds rhs k = case sameKinds ks binds of
     Just Refl -> case eqTy body rhs of
-        Just Refl -> Just (Generic wk hk)
-        Nothing -> lookupScheme rest binds rhs
-    Nothing -> lookupScheme rest binds rhs
+        Just Refl -> case eqKind j k of
+            Just Refl -> Just (Generic wk hk)
+            Nothing -> lookupScheme rest binds rhs k
+        Nothing -> lookupScheme rest binds rhs k
+    Nothing -> lookupScheme rest binds rhs k
 
--- | Resolve the originating declaration at its actual lifted result before projecting.
-resolveUse :: foreach (sig :: Sig) (g :: List Entry) -> List (KnownScheme sig) -> (Permit -> foreach (t :: Ty) -> Maybe (HasKind sig g t KType)) -> Use sig g u -> Maybe (SynthKind sig g u)
-resolveUse sig g facts ask (Use p (Is binds) (Is ts) (Is rhs) ka) =
-    case lookupScheme facts binds rhs of
-        Just (Generic wk hk) -> instantiateKind sig g binds ts rhs wk hk ka >>=? \h -> Just (SynthKind KType h)
-        Nothing -> ask p (substParams (revTys ts) rhs) >>=? \h -> Just (SynthKind KType h)
+-- | Resolve the originating declaration at its actual result kind before projecting.
+resolveUse ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    List (KnownScheme sig) ->
+    (Permit -> foreach (t :: Ty) (k :: Kind) -> Maybe (HasKind sig g t k)) ->
+    Use sig g u ->
+    Maybe (SynthKind sig g u)
+resolveUse sig g facts ask (Use p (Is binds) (Is ts) (Is rhs) (Is k) (Is kInst) ka) =
+    case lookupScheme facts binds rhs k of
+        Just (Generic wk hk) -> case eqKind k KType of
+            Just Refl -> instantiateKind sig g binds ts rhs wk hk ka >>=? \h -> Just (SynthKind KType h)
+            Nothing -> instantiateAnyKind sig g binds ts rhs wk hk ka >>=? \(InstKind j h) -> Just (SynthKind j h)
+        Nothing -> ask p (substParams (revTys ts) rhs) kInst >>=? \h -> Just (SynthKind kInst h)
 resolveUse sig g facts ask (ProjectUse u project) = project <$> resolveUse sig g facts ask u
 
 findScheme :: foreach (sig :: Sig) (g :: List Entry) -> List (KnownScheme sig) -> Use sig g t -> Maybe (HasKind sig g t KType)
 findScheme sig g facts use =
-    resolveUse sig g facts (\_ _ -> Nothing) use >>=? \(SynthKind k h) ->
+    resolveUse sig g facts (\_ _ _ -> Nothing) use >>=? \(SynthKind k h) ->
         eqKind k KType >>=? \Refl -> Just h
