@@ -7,8 +7,9 @@
 {- | Runtime verification tests for hyperdoctrines, localic triposes, the PCA
 realizability tripos @P_A@, the tripos-to-topos construction @Set[P]@, the
 equivalence @Set[P_A] ~= RT(A)@, the LCCC structure on @Set[P]@, the regular
-LCCC subobject hyperdoctrine on 'NatLECat', and the topos subobject tripos
-@Sub_E@ with equivalence @E[Sub_E] ~= E@.
+LCCC subobject hyperdoctrine on 'NatLECat', the topos subobject tripos
+@Sub_E@ with equivalence @E[Sub_E] ~= E@, and the unifying @Asm(A) <-> P_A <->
+Set[P_A] ~= RT(A)@ bridge with the lowering geometric morphism.
 -}
 module DepTripos (
     triposTests,
@@ -17,6 +18,7 @@ module DepTripos (
 import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
 import Data.Algebra.Combinatory.Iota.Dependent (iotaIsCombinatoryAlgebra)
 import Data.Algebra.Combinatory.Lowering.Dependent (skIsCombinatoryAlgebra)
+import Data.Algebra.Combinatory.Morphism.Dependent (Exists (..))
 import Data.Algebra.Combinatory.Term.Dependent (combTermIsCombinatoryAlgebra)
 import Data.Category.Adjunction.Dependent (NatLECat (..))
 import Data.Category.Dependent (PreorderMor (..))
@@ -30,6 +32,20 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Nat.Order.Dependent (leRefl)
 import Data.Realizability.Assembly.Dependent (selfAssembly)
+import Data.Realizability.Assembly.LCCC.Dependent (
+    AsmLCCC (..),
+    AsmSliceIso (..),
+    assemblyToAsmSet,
+    idAsmSetMor,
+ )
+import Data.Realizability.Assembly.RegSub.Dependent (
+    SubEntails (..),
+    SubTop (..),
+    paRefl,
+    paToSubEntails,
+    subToPAEntails,
+ )
+import Data.Realizability.Assembly.Tripos.Dependent
 import Data.Realizability.Topos.Embed.Dependent (asmToRTObj)
 import Data.Realizability.Topos.Limits.Dependent (
     RTIso (..),
@@ -594,6 +610,157 @@ testEndToEndIotaChain =
             && checkRTToposEquiv (iotaOp CK) (iotaOp CS) iotaIsCombinatoryAlgebra
             && checkSubTriposEquiv (allOk @(PTopPred IotaTerm (TriPair TriUnit TriUnit))) (allOk @(EqCombPred IotaTerm (iotaOp CK))) topos
 
+-- ---------------------------------------------------------------------------
+-- 10. Unifying Asm(A) Regular LCCC / Subobject Doctrine <-> P_A <-> Set[P_A] ~= RT(A)
+-- ---------------------------------------------------------------------------
+
+-- | Verify the complete @Asm(A) <-> P_A <-> Set[P_A] ~= RT(A) <-> Sub_E@ bridge on any PCA.
+checkAsmTriposBridgeForCA ::
+    forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (eqv :: a -> a -> Type).
+    foreach (k :: a) (s :: a) ->
+    IsCombinatoryAlgebra a app k s eqv ->
+    Bool
+checkAsmTriposBridgeForCA k s ca =
+    let regLCCC = asmRegularLCCC k s ca
+        subDoc = arlSubDoctrine regLCCC
+        selfAsm = assemblyToAsmSet (selfAssembly ca)
+        idSelf = idAsmSetMor k s ca selfAsm
+        hpSelf = arshFiber subDoc selfAsm
+        eqvTri = asmSubTriposEquivPA k s ca
+        subTp = teAsmTripos eqvTri
+        subTopos = asmSubTriposTopos k s ca
+        subLCCC = asmSubTriposLCCC k s ca
+        paTp = tePATripos eqvTri
+        -- Check generic Heyting preorder theorem on Sub_(Asm(A))(selfAsm)
+        okSelfFiber = case hpBot hpSelf of
+            MkSomeBot oBot _ -> case hpImp hpSelf (allOk @(SubTop a a)) oBot of
+                MkSomeImp oNeg rNeg -> case hpImp hpSelf oNeg oBot of
+                    MkSomeImp _ rNNeg ->
+                        case hpDoubleNegIntro hpSelf (allOk @(SubTop a a)) oNeg (hpImpSpec hpSelf rNeg) (hpImpSpec hpSelf rNNeg) of
+                            MkSubEntails _ _ -> True
+        -- Check LCCC Pi_f ~= Forall_f, Frobenius, Beck-Chevalley on selfAsm
+        okSubDoc =
+            case ( arlLCCC regLCCC
+                 , arshForallViaPi subDoc @_ @_ @_ @_ @_ @_ @_ @(SubTop a a) idSelf
+                 , arshFrobenius subDoc @_ @_ @_ @_ @_ @_ @_ @(SubTop a a) @(SubTop a a) idSelf
+                 , arshBCExists subDoc @_ @_ @_ @_ @_ @_ @_ @_ @_ @_ @_ @(SubTop a a) idSelf idSelf
+                 , arshBCForall subDoc @_ @_ @_ @_ @_ @_ @_ @_ @_ @_ @_ @(SubTop a a) idSelf idSelf
+                 ) of
+                (MkAsmLCCC _ _ _ _ _ _ _ _ _ _ _ _, MkAsmSliceIso _ _ _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _) -> True
+        -- Check Tripos equivalence Sub_(Asm(A)) . nabla ~= P_A across all connectives and quantifiers
+        bangU = bangSetFun @TriUnit @UnitOk
+        okTriEquiv =
+            let entPA = paRefl @a @app @eqv @TriUnit @(EqCombPred a k) k s ca
+                entP = paEntailsToPEntails entPA
+                entS = tePAToSub eqvTri entP
+                entP' = teSubToPA eqvTri entS
+                entPA' = pEntailsToPAEntails entP'
+                entC = subOkToCodiscSub (codiscSubToSubOk (paToSubEntails k s ca entPA'))
+                entPA'' = subToPAEntails k s ca entC
+             in case ( entPA''
+                     , teTopEquiv eqvTri @TriUnit @UnitOk
+                     , teBotEquiv eqvTri @TriUnit @UnitOk
+                     , teMeetEquiv eqvTri @TriUnit @UnitOk @(EqCombPred a k) @(EqCombPred a s)
+                     , teJoinEquiv eqvTri @TriUnit @UnitOk @(EqCombPred a k) @(EqCombPred a s)
+                     , teImpEquiv eqvTri @TriUnit @UnitOk @(EqCombPred a k) @(EqCombPred a s)
+                     , teReidxEquiv eqvTri @TriUnit @TriUnit @UnitOk @(BangRel TriUnit) @(EqCombPred a k)
+                     , teExistsEquiv eqvTri @TriUnit @TriUnit @UnitOk @UnitOk @(BangRel TriUnit) @(EqCombPred a k) bangU
+                     , teForallEquiv eqvTri @TriUnit @TriUnit @UnitOk @UnitOk @(BangRel TriUnit) @(EqCombPred a k) bangU
+                     ) of
+                    (_, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _) -> True
+        -- Check Set[Sub_(Asm(A)) . nabla] ~= Set[P_A] ~= RT(A) and assembly embeddings
+        objPA = asmSetToTriObj k s ca selfAsm
+        objSub = asmSetToAsmSubTriObj k s ca selfAsm
+        objBack = asmSubToPAObj k s ca objSub
+        morIdPA = idTriMor paTp objPA
+        morIdSub = paToAsmSubMor k s ca morIdPA
+        morIdBack = asmSubToPAMor k s ca morIdSub
+        spS = MkTriCompSpec MkSubOkReidxGraph MkSubOkReidxGraph MkSubOkMeetGraph MkSubOkExistsGraph
+        spP = MkTriCompSpec MkPReidxGraph MkPReidxGraph MkPMeetGraph MkPExistsGraph
+        eqIdPA = asmSubToPAPreservesId @a @app @eqv @a @(AllOk a) @(RTToTriEq a a _) k s ca
+        eqIdSub = paToAsmSubPreservesId @a @app @eqv @a @(AllOk a) @(RTToTriEq a a _) k s ca
+        eqCompPA = asmSubToPAPreservesComp k s ca spS spP
+        eqCompSub = paToAsmSubPreservesComp k s ca spP spS
+        isoUnit = rtIsoToTriIso k s ca (rtEquivUnit k s ca (asmToRTObj k s ca (selfAssembly ca)))
+        okCatBridge = case (objBack, morIdBack, eqIdPA, eqIdSub, eqCompPA, eqCompSub, isoUnit) of
+            (MkTriObj _ _, MkTriMor _ _ _ _ _ _ _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkPreEquiv _ _, MkTriIso _ _ _ _ _ _) -> True
+     in okSelfFiber
+            && okSubDoc
+            && okTriEquiv
+            && okCatBridge
+            && checkTriposFiberLaws (allOk @UnitOk) (allOk @(EqCombPred a k)) (allOk @(EqCombPred a s)) (allOk @(PTopPred a TriUnit)) subTp
+            && checkTriposHyperdoctrineLaws (allOk @(PTopPred a (TriPair TriUnit TriUnit))) (allOk @(EqCombPred a k)) subTp
+            && checkTriposToposRuntime subTopos
+            && checkTriposLCCCRuntime subLCCC
+            && checkSubTriposEquiv (allOk @(PTopPred a (TriPair TriUnit TriUnit))) (allOk @(EqCombPred a k)) subTopos
+
+-- | Exercise the complete @Asm(A) <-> P_A <-> Set[P_A] ~= RT(A)@ bridge on @CombTerm@, @{S, K}@, and Iota.
+testAsmTriposBridge :: Bool
+testAsmTriposBridge =
+    checkAsmTriposBridgeForCA (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra
+        && checkAsmTriposBridgeForCA (CComb CK) (CComb CS) skIsCombinatoryAlgebra
+        && checkAsmTriposBridgeForCA (iotaOp CK) (iotaOp CS) iotaIsCombinatoryAlgebra
+        && case ( combTermAsmRegularLCCC
+                , combTermAsmRegSubHyperdoctrine
+                , combTermAsmCodiscSubTripos
+                , combTermAsmSubTriposEquivPA
+                , combTermAsmSubTriposTopos
+                , combTermAsmSubTriposLCCC
+                , skAsmRegularLCCC
+                , skAsmRegSubHyperdoctrine
+                , skAsmCodiscSubTripos
+                , skAsmSubTriposEquivPA
+                , skAsmSubTriposTopos
+                , skAsmSubTriposLCCC
+                , iotaAsmRegularLCCC
+                , iotaAsmRegSubHyperdoctrine
+                , iotaAsmCodiscSubTripos
+                , iotaAsmSubTriposEquivPA
+                , iotaAsmSubTriposTopos
+                , iotaAsmSubTriposLCCC
+                ) of
+            ( MkAsmRegularLCCC _ _ _ _ _ _ _
+                , MkAsmRegSubHyperdoctrine _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTripos _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposEquivAsmPA _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposTopos _ _ _ _ _ _ _ _
+                , MkTriposLCCC _ _ _ _ _ _
+                , MkAsmRegularLCCC _ _ _ _ _ _ _
+                , MkAsmRegSubHyperdoctrine _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTripos _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposEquivAsmPA _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposTopos _ _ _ _ _ _ _ _
+                , MkTriposLCCC _ _ _ _ _ _
+                , MkAsmRegularLCCC _ _ _ _ _ _ _
+                , MkAsmRegSubHyperdoctrine _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTripos _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposEquivAsmPA _ _ _ _ _ _ _ _ _ _ _ _
+                , MkTriposTopos _ _ _ _ _ _ _ _
+                , MkTriposLCCC _ _ _ _ _ _
+                ) -> True
+
+-- ---------------------------------------------------------------------------
+-- 11. Lowering geometric morphism bridge Set[P_{SK}] -> Set[P_{CombTerm}]
+-- ---------------------------------------------------------------------------
+
+-- | Verify the lowering geometric morphism and Corollary 1.12 lifted onto @Set[P_{CombTerm}]@ and @Set[P_{SK}]@.
+testSKLoweringTriposGeometric :: Bool
+testSKLoweringTriposGeometric =
+    case skLoweringTriposGeomBridge of
+        MkExists _ bridge ->
+            let objCT = asmSetToTriObj (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra (assemblyToAsmSet (selfAssembly combTermIsCombinatoryAlgebra))
+                objSK = asmSetToTriObj (CComb CK) (CComb CS) skIsCombinatoryAlgebra (assemblyToAsmSet (selfAssembly skIsCombinatoryAlgebra))
+                idCT = idTriMor combTermTripos objCT
+                idSK = idTriMor skTripos objSK
+                invObj = tgbInvObj bridge objCT
+                invMor = tgbInvMor bridge idCT
+                dirObj = tgbDirObj bridge objSK
+                dirMor = tgbDirMor bridge idSK
+                termIso = tgbPreservesTerm bridge
+                dirIso = skLoweringTriposDirIso bridge objSK
+             in case (invObj, invMor, dirObj, dirMor, termIso, dirIso) of
+                    (MkTriObj _ _, MkTriMor _ _ _ _ _ _ _ _, MkTriObj _ _, MkTriMor _ _ _ _ _ _ _ _, MkTriIso _ _ _ _ _ _, MkTriIso _ _ _ _ _ _) -> True
+
 -- | Exported test suite for hyperdoctrines, triposes, topoi, and LCCCs.
 triposTests :: [(String, Bool)]
 triposTests =
@@ -609,4 +776,6 @@ triposTests =
     , ("Regular LCCC to Hyperdoctrine (natLCCC -> natLCCCHyperdoctrine on concrete Nats)", testNatLCCCHyperdoctrine)
     , ("Topos subobject tripos Sub_E and equivalence E[Sub_E] ~= E (Sierpinski & CombTerm)", testToposSubTriposAndEquiv)
     , ("End-to-end PCA -> Tripos -> Topos ~= RT(A) -> LCCC -> Sub_E -> E[Sub_E] ~= E on Iota", testEndToEndIotaChain)
+    , ("Asm(A) Regular LCCC / Subobject Doctrine <-> P_A <-> Set[P_A] ~= RT(A) across CombTerm, {S, K}, and Iota", testAsmTriposBridge)
+    , ("Lowering geometric morphism Set[P_{SK}] -> Set[P_{CombTerm}] and Corollary 1.12", testSKLoweringTriposGeometric)
     ]
