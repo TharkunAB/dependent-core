@@ -36,12 +36,12 @@ module DHCore.DepImport (
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWithM_)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
-import qualified DHCore.Dep.Check as Kernel
+import DHCore.Dep.Check qualified as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.Prim.IntResult (boxIntResult, unboxIntResult)
 import DHCore.Dep.Prim.SoloResult (delaySoloResult, forceSoloResult, soloResultThunkTy)
@@ -52,37 +52,37 @@ import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
-import qualified DHCore.Dep.Syntax as Syn (tyArgs)
+import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
-import qualified DHCore.Dep.Typing as D
-import qualified DHCore.DepImport.Family as Fam
+import DHCore.Dep.Typing qualified as D
+import DHCore.DepImport.Family qualified as Fam
 import DHCore.DepStep (stepExpr)
-import qualified DHCoreHost.FamilyRegistry as Reg
+import DHCoreHost.FamilyRegistry qualified as Reg
 import DHCoreHost.FamilyRegistry.GhcCapture (portableName, portableRegistry)
 import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
 import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistry)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import DHCoreHost.Traverse (kindRefs, tyRefs)
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Char (chr)
 import Data.Graph (SCC (..), stronglyConnComp)
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, sort, stripPrefix)
-import qualified Data.Map.Lazy as LazyMap
-import qualified Data.Map.Strict as Map
+import Data.Map.Lazy qualified as LazyMap
+import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey, unpackCStringAppendIdKey, unpackCStringIdKey)
 import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
-import qualified GHC.Builtin.WiredIn.Size as Size
+import GHC.Builtin.WiredIn.Size qualified as Size
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
-import qualified GHC.Core as Core
+import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
@@ -98,11 +98,11 @@ import GHC.Core.Multiplicity (mkMultMul)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
-import qualified GHC.Core.Subst as CoreSubst
+import GHC.Core.Subst qualified as CoreSubst
 import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
-import qualified GHC.Core.TyCo.Rep as R
-import qualified GHC.Core.TyCo.Subst as TySubst
+import GHC.Core.TyCo.Rep qualified as R
+import GHC.Core.TyCo.Subst qualified as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
@@ -121,7 +121,7 @@ import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftSc
 import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varName, varType)
-import qualified GHC.Types.Var as Var
+import GHC.Types.Var qualified as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
 import GHC.Unit.Module (Module, moduleIsDefinite, moduleName, moduleNameString, moduleStableString, moduleUnit)
@@ -1017,6 +1017,7 @@ shiftByCo k c (CoFamily f i ts as) = CoFamily f i (map (shiftByTy k c) ts) (map 
 shiftByCo k c (CoFamilyCong f cs) = CoFamilyCong f (map (shiftByCo k c) cs)
 shiftByCo k c (CoCon d ks) = CoCon d (map (shiftByCo k c) ks)
 shiftByCo k c (CoApp c1 c2) = CoApp (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoAppE c1 c2) = CoAppE (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoCApp c0 c1 c2) = CoCApp (shiftByCo k c c0) (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoAppL co) = CoAppL (shiftByCo k c co)
 shiftByCo k c (CoAppR co) = CoAppR (shiftByCo k c co)
@@ -4012,6 +4013,7 @@ declParamKinds (MkDecl ks _) = ks
 declParamKinds (MkCoDecl ks _) = ks
 declParamKinds (MkNewDecl ks _) = ks
 declParamKinds (MkFamilyDecl ks _ _) = ks
+declParamKinds (MkIdxFamilyDecl ks _ _ _) = ks
 
 -- | Remap free variables of a kernel type from a base environment of length @nBase@ to a new slot environment of length @kNew@.
 remapTy :: Int -> Int -> IntMap.IntMap Int -> Ty -> M Ty
@@ -4101,6 +4103,7 @@ inferSigRoles :: Sig -> [[D.Role]]
 inferSigRoles sig = go (map initDecl sig)
   where
     initDecl (MkFamilyDecl ks _ _) = nominalParams ks
+    initDecl (MkIdxFamilyDecl ks _ _ _) = nominalParams ks
     initDecl (MkDecl ks _) = map (const D.RPhant) ks
     initDecl (MkCoDecl ks _) = map (const D.RPhant) ks
     initDecl (MkNewDecl ks _) = map (const D.RPhant) ks
@@ -4235,6 +4238,7 @@ inferSigRoles sig = go (map initDecl sig)
     bumpSlots rt d (SField mp f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f D.RRep (bumpTy rt d mp D.RNom rs))
 
     stepDecl _ (MkFamilyDecl ks _ _) _ = nominalParams ks
+    stepDecl _ (MkIdxFamilyDecl ks _ _ _) _ = nominalParams ks
     stepDecl rt (MkDecl ks cs) rs = revRoles (foldl (\acc (MkCon ss) -> bumpSlots rt 0 ss acc) (bumpKinds rt ks rs []) cs)
     stepDecl rt (MkCoDecl ks cs) rs = revRoles (foldl (\acc (MkCon ss) -> bumpSlots rt 0 ss acc) (bumpKinds rt ks rs []) cs)
     stepDecl rt (MkNewDecl ks rep) rs = revRoles (bumpTy rt 0 rep D.RRep (bumpKinds rt ks rs []))
@@ -5403,24 +5407,30 @@ trTy' env t = case t of
         | isGlobalId v || isJust (bndOf v env) = reflect <$> tyIdRef env v
         | otherwise = failM ("free variable in a type: " ++ pp v)
 
--- | Keep the ordinary family path when concrete-carrier normalization fails.
+-- | Prefer the ordinary or index-valued family path; fall back to known-carrier normalization only if needed.
 trFamilyTy :: [Bnd] -> TyCon -> [R.Type] -> M Ty
-trFamilyTy env tc args
-    | Fam.knownCarrierBindShape tc args = do
-        result <- tryM (trKnownCarrierBind env tc args)
-        either (const ordinary) (pure . reflect) result
-    | otherwise = ordinary
-  where
-    ordinary = do
-        let mask = maskOf tc args
-        unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
-        checkFamilyClassifierMask tc args mask
-        resolved <- trFamilyApplication env tc args mask
-        case resolved of
-            Left use -> trConstraintRhs env use
-            Right (f, declSlots) -> do
-                slotArgs <- mapM (slotArgIn env) declSlots
-                TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
+trFamilyTy env tc args = do
+    ordinary <- tryM (trOrdinaryFamilyTy env tc args)
+    case ordinary of
+        Right ty -> pure ty
+        Left err
+            | Fam.knownCarrierBindShape tc args -> do
+                result <- tryM (trKnownCarrierBind env tc args)
+                either (const (failM err)) (pure . reflect) result
+            | otherwise -> failM err
+
+-- | Translate a saturated ordinary or index-valued family application to 'TFam'.
+trOrdinaryFamilyTy :: [Bnd] -> TyCon -> [R.Type] -> M Ty
+trOrdinaryFamilyTy env tc args = do
+    let mask = maskOf tc args
+    unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
+    checkFamilyClassifierMask tc args mask
+    resolved <- trFamilyApplication env tc args mask
+    case resolved of
+        Left use -> trConstraintRhs env use
+        Right (f, declSlots) -> do
+            slotArgs <- mapM (slotArgIn env) declSlots
+            TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
 
 {- Note [Global TermVarTy in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5635,16 +5645,20 @@ lambdaHeadAt env tc kind binders lf = go env env kind binders
             Fam.LambdaBody vs rhs -> tyExpr (reverse (map BVar vs) ++ env) rhs
             Fam.LambdaCase col eqns -> lambdaCase env envE tc col eqns k
         (,) body <$> trTy envT k
-    go envE envT (R.FunTy af m mult _ res) (v : vs)
+    go envE envT (R.FunTy af m mult arg res) (v : vs)
         | af == R.FTF_T_T || af == R.FTF_Logical = do
             unless (isManyTy mult) $ failM ("linear type lambda arrow: " ++ pp tc)
-            indexBinder (trTermMode (Var.funTyTermMode af)) m envE envT v res vs
-    go envE envT (R.ForAllTy m (Bndr _ fl) res) (v : vs)
+            indexBinder (trTermMode (Var.funTyTermMode af)) m envE envT v arg res vs
+    go envE envT (R.ForAllTy m (Bndr w fl) res0) (v : vs)
         | not (isCoVar v) = do
             let tm = trTermMode (Var.forAllTermMode fl)
+                res =
+                    if w == v
+                        then res0
+                        else TySubst.substTy (TySubst.zipTvSubst [w] [R.TyVarTy v]) res0
             dom <- trKind envE (tyVarKind v)
             case dom of
-                KTy _ | not (v `elemVarSet` tyCoVarsOfType res) -> indexBinder tm m envE envT v res vs
+                KTy _ | not (v `elemVarSet` tyCoVarsOfType res) -> indexBinder tm m envE envT v (tyVarKind v) res vs
                 KUnboxed _ -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
                 _ -> do
                     flag <- unmatchable envE m
@@ -5653,13 +5667,13 @@ lambdaHeadAt env tc kind binders lf = go env env kind binders
                     pure (ETLam tm dom e, TAll tm flag domT t)
     go _ _ _ _ = failM ("unsupported type lambda kind: " ++ pp tc)
     -- A binder of an index kind that no later kind mentions: 'ELam' and 'TArr'.
-    indexBinder tm m envE envT v res vs = do
+    indexBinder tm m envE envT v domTy res vs = do
         flag <- unmatchable envE m
-        dom <- trKind envE (tyVarKind v)
+        dom <- trKind envE domTy
         a <- case dom of
             KTy a -> pure a
             _ -> failM ("type lambda binder of a non-index kind: " ++ pp tc)
-        aT <- trLiftedTy envT (tyVarKind v)
+        aT <- trLiftedTy envT domTy
         mult <- trMultTy envT manyDataConTy
         (e, t) <- go (BVar v : envE) envT res vs
         pure (ELam tm TMultMany a e, TArr tm flag mult aT t)
@@ -5895,6 +5909,17 @@ tyExpr' env t = case t of
                 | Fam.appliedPromotedResultFamily tc args -> do
                     use <- trAppliedPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
+                | isTypeFamilyTyCon tc
+                , Fam.isValueIdxKind (typeKind t) -> do
+                    ordinary <- tryM (trOrdinaryFamilyTy env tc args)
+                    case ordinary of
+                        Right tf@TFam{} -> pure (ETy tf)
+                        _
+                            | Fam.knownCarrierBindShape tc args -> do
+                                result <- tryM (trKnownCarrierBind env tc args)
+                                either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
+                            | Left err <- ordinary -> failM err
+                            | otherwise -> failM ("unsupported term in a type: " ++ pp t)
                 | Fam.knownCarrierBindShape tc args -> do
                     result <- tryM (trKnownCarrierBind env tc args)
                     either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
@@ -6101,10 +6126,12 @@ checkCachedFamily tc mask slots cached =
   where
     cachedIsFamily = case cached of
         MkFamilyDecl{} -> True
+        MkIdxFamilyDecl{} -> True
         _ -> False
     familyClass = case (famTyConFlav_maybe tc, cached) of
         (Just (ClosedTypeFamilyTyCon _), _) -> "closed"
         (_, MkFamilyDecl _ ClosedEquations _) -> "closed"
+        (_, MkIdxFamilyDecl _ _ ClosedEquations _) -> "closed"
         (Just OpenTypeFamilyTyCon, _) | hasDatatypeClassifier mask -> "specialized open"
         _ -> "open"
 
@@ -6120,13 +6147,21 @@ trDeclMasked tc mask declSlots
         families <- M (\st -> Right (stFamily st, st))
         decl <- either failM pure (Fam.lookupFamily families tc)
         let tvs = tyConTyVars tc
+            kSubst = maskSubst mask tvs
+            resGhcKind = TySubst.substTy kSubst (tyConResKind tc)
+            isLiftedRes = isLiftedTypeKind resGhcKind
+            isIdxRes = not isLiftedRes && Fam.isValueIdxKind resGhcKind
             mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
-        unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
+        unless (isLiftedRes || isIdxRes) (failM "family result requires a lifted representation")
         (slotKs, slotEnv) <- trDeclSlotKinds declSlots
         -- See Note [Form A family slot ordering].
         unless (and [isJust (I.elaborateK Zero depth k) | (depth, k) <- zip (iterate Succ Zero) slotKs]) $
             failM ("family slot kind is outside its preceding slots: " ++ pp tc)
-        (valKs, _) <- trParamKindsIn slotEnv (maskSubst mask tvs) (unmasked mask tvs)
+        (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst (unmasked mask tvs)
+        mResTy <-
+            if isLiftedRes
+                then pure Nothing
+                else Just <$> trLiftedTy paramEnv resGhcKind
         allRules <- mapM (fmap snd . trFamilyRule tc declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         rules <- case Fam.closedCoveringBranch decl of
             Nothing -> pure allRules
@@ -6137,7 +6172,9 @@ trDeclMasked tc mask declSlots
                         pure [fallback]
                 _ -> failM "closed family covering equation disagrees with the translated declaration"
         unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
-        pure (MkFamilyDecl (slotKs ++ valKs) mode rules)
+        pure $ case mResTy of
+            Nothing -> MkFamilyDecl (slotKs ++ valKs) mode rules
+            Just resTy -> MkIdxFamilyDecl (slotKs ++ valKs) resTy mode rules
     | isBoxedEqTyCon tc = case mask of
         [Nothing, Nothing, Nothing] ->
             pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]])
@@ -7949,7 +7986,7 @@ trLiftedFamilyAxiom env use = do
                         raw <- maybe (failM "family substitution omits captured variable") pure (lookup v inst)
                         case mco of
                             Nothing -> trTy env raw
-                            Just co -> case reverse (Fam.useLhs use) of
+                            Just (idx, co) -> case drop idx (Fam.useLhs use) of
                                 expected : _ -> do
                                     let cast = TySubst.substCo subst co
                                         Pair from to = coercionKind cast
@@ -7963,16 +8000,23 @@ trLiftedFamilyAxiom env use = do
                                         )
                                         $ failM "cast family capture differs from the native LHS"
                                     trTy env native
-                                [] -> failM "cast family has no last operand"
+                                [] -> failM "cast family capture index out of bounds"
                     lhs <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask (Fam.useLhs use))
                     let instArgs = slotArgs ++ args
                         proof = CoFamily (nat f) (nat i) instArgs lhs
+                        params = revTys instArgs
+                        inferredLhs = substParamsList params (patternArgs Zero pats)
+                        inferredRhs = substParams params rhs
                     if all (isNothing . snd) captures
-                        then pure proof
+                        then do
+                            mExp <- tryM (trTy env (Fam.useRhs use))
+                            case mExp of
+                                Right expected
+                                    | inferredRhs /= expected
+                                    , Just bridge <- bridgeCastTy inferredRhs expected ->
+                                        pure (CoTrans proof bridge)
+                                _ -> pure proof
                         else do
-                            let params = revTys instArgs
-                                inferredLhs = substParamsList params (patternArgs Zero pats)
-                                inferredRhs = substParams params rhs
                             unless (inferredLhs == lhs) $
                                 failM "cast family capture has a different translated LHS"
                             expected <- trTy env (Fam.useRhs use)
@@ -7987,29 +8031,35 @@ trLiftedFamilyAxiom env use = do
         case mDecl of
             Just (MkFamilyDecl _ RegisteredNeutral{} _) ->
                 failM "registered neutral declaration supplies no executable equation"
+            Just (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) ->
+                failM "registered neutral declaration supplies no executable equation"
             _ -> pure ()
 
-{- Note [Final cast capture]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A native family branch can cast a final capture from a concrete value
-kind to the family's index kind. Bind that slot at its formal domain.
-Use the inverse of the branch's nominal cast at every occurrence of
-the original variable in the RHS. Keep every other pattern generative.
+{- Note [Nominal cast captures]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A native family branch can cast one or more captured variables from a concrete
+value kind to the family's index kind (for example @mx |> sym (MonadSpec ...)@
+or @k |> (a -> sym (MonadSpec ...))@). Bind each such slot at its formal domain
+when its cast is nominal, does not depend on any cast-captured variable, and no
+other branch variable's kind mentions it. Use the inverse of each branch cast at
+every occurrence of the original variable in the RHS. Keep every other pattern
+generative.
 
-At use sites, instantiate the same native cast. GHC's smart constructor
-cancels any opposite casts already on the argument. Compare the
-result to the actual native operand and compare the entire translated
-LHS with the instantiated pattern. Require the translated RHS or its
+At use sites, instantiate the same native cast at the recorded column index.
+GHC's smart constructor cancels any opposite casts already on the argument.
+Compare the result to the actual native operand and compare the entire
+translated LHS with the instantiated pattern. Require the translated RHS or its
 existing nominal cast bridge before emitting the axiom.
 -}
 
 {- | Represent every branch using a fresh variable at each first-order pattern leaf.
-See Note [Form A family slot ordering] and Note [Final cast capture].
+See Note [Form A family slot ordering] and Note [Nominal cast captures].
 -}
-trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, Maybe R.Coercion)], FamilyRule)
+trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, Maybe (Int, R.Coercion))], FamilyRule)
 trFamilyRule tc declSlots slotKs mask branch = do
     let lhs = coAxBranchLHS branch
         tvs = coAxBranchTyVars branch
+        tcVars = tyConTyVars tc
         p = length declSlots
     unless (length mask == length lhs && null (cab_eta_tvs branch) && null (coAxBranchCoVars branch) && coAxBranchRoles branch == replicate (length tvs) R.Nominal) (failM "unsupported family branch telescope")
     fixed <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
@@ -8019,51 +8069,68 @@ trFamilyRule tc declSlots slotKs mask branch = do
             | hasDatatypeClassifier mask = foldl refreshKind fixedSubst free
             | otherwise = fixedSubst
         patternEnv = map BVar free
-        finalCapture = do
-            guard (null declSlots && all isNothing mask)
-            (lastPat : earlier) <- pure (reverse lhs)
-            R.CastTy (R.TyVarTy v) co <- pure (coreFullView lastPat)
-            guard (all (not . elemVarSet v . tyCoVarsOfType . tyVarKind) (filter (/= v) free))
-            guard (v `elem` free && not (v `elemVarSet` tyCoVarsOfCo co))
-            (formal : prev) <- pure (reverse (tyConTyVars tc))
-            guard (length earlier == length prev)
-            let domain = TySubst.substTy (TySubst.zipTvSubst (reverse prev) (reverse earlier)) (tyVarKind formal)
-                Pair from to = coercionKind co
-            guard (coercionRole co == R.Nominal && eqType from (tyVarKind v) && eqType to domain)
-            guard
-                ( case co of
-                    R.AxiomCo{} -> True
-                    R.SymCo R.AxiomCo{} -> True
-                    _ -> False
-                )
-            guard (not (isTypeRetGhcKind domain))
-            pure (v, co, domain)
+        rawCastCaptures =
+            [ (index, v, co, domain)
+            | all isNothing mask
+            , length tcVars == length lhs
+            , (index, pat, formal) <- zip3 [0 :: Int ..] lhs tcVars
+            , R.CastTy (R.TyVarTy v) co <- [coreFullView pat]
+            , v `elem` free
+            , not (v `elemVarSet` tyCoVarsOfCo co)
+            , all (not . elemVarSet v . tyCoVarsOfType . tyVarKind) (filter (/= v) free)
+            , let earlier = take index lhs
+                  prev = take index tcVars
+                  domain = TySubst.substTy (TySubst.zipTvSubst prev earlier) (tyVarKind formal)
+                  Pair from to = coercionKind co
+            , coercionRole co == R.Nominal
+            , eqType from (tyVarKind v)
+            , eqType to domain
+            , not (isTypeRetGhcKind domain)
+            ]
+        castVarList = [v | (_, v, _, _) <- rawCastCaptures]
+        castCaptures =
+            if all (\(_, _, co, dom) -> not (any (\w -> w `elemVarSet` tyCoVarsOfCo co || w `elemVarSet` tyCoVarsOfType dom) castVarList)) rawCastCaptures
+                then rawCastCaptures
+                else []
+        castByIdx = [(idx, (v, co, dom)) | (idx, v, co, dom) <- castCaptures]
+        castByVar = [(v, (idx, co, dom)) | (idx, v, co, dom) <- castCaptures]
     pairs <- forM [(index, field) | (index, (Nothing, field)) <- zip [0 :: Int ..] (zip mask lhs)] $ \(index, field) -> do
         let pat = TySubst.substTy ksub field
         checkPromotedPattern pat
         t <- trTy patternEnv pat
-        case finalCapture of
-            Just (v, _, _) | index == length lhs - 1 -> case t of
+        case lookup index castByIdx of
+            Just (v, _, _) -> case t of
                 TTm ECast{} -> pure (Capture, [v])
-                _ -> failM "native final capture did not translate as a nominal value cast"
-            _ -> patternOf free t
+                _ -> failM "native cast capture did not translate as a nominal value cast"
+            Nothing -> patternOf free t
     let captures = concatMap snd pairs
     unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
     let slotEnv = reverse (map declSlotBnd declSlots)
-    (adjusted, captureEvidence, rhsSubst) <- case finalCapture of
-        Nothing -> pure (captures, zip captures (repeat Nothing), ksub)
-        Just (v, co, domain) -> do
-            unless (listToMaybe (reverse captures) == Just v) $
-                failM "native cast capture is outside the final telescope position"
-            let v' = Var.setVarType v domain
-                adjust w = if w == v then v' else w
-                evidence w = (w, if w == v then Just co else Nothing)
-                inverse = R.CastTy (R.TyVarTy v') (R.SymCo co)
-            pure (map adjust captures, map evidence captures, TySubst.zipTvSubst [v] [inverse])
+        adjust w = maybe w (\(_, _, dom) -> Var.setVarType w dom) (lookup w castByVar)
+        evidence w = (w, fmap (\(idx, co, _) -> (idx, co)) (lookup w castByVar))
+        rhsSubst
+            | null castByVar = ksub
+            | otherwise =
+                TySubst.zipTvSubst
+                    [v | (v, _) <- castByVar]
+                    [R.CastTy (R.TyVarTy (Var.setVarType v dom)) (R.SymCo co) | (v, (_, co, dom)) <- castByVar]
+        adjusted = map adjust captures
+        captureEvidence = map evidence captures
     (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub adjusted
     let allBinds = slotKs ++ captureKinds
-        allPats = replicate p Capture ++ map fst pairs
-    rhs <- trLiftedTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
+        totalCaptures = p + length captures
+        resolveParam idx = case drop (natToInt idx) free of
+            v : _ | Just pos <- elemIndex v captures -> pure (nat (totalCaptures - 1 - (p + pos)))
+            _ -> failM "promoted family pattern parameter is not a captured variable"
+        resolvePat Capture = pure Capture
+        resolvePat (Constructor d ps) = Constructor d <$> mapM resolvePat ps
+        resolvePat (Promoted d j rawTvs ps) = Promoted d j <$> mapM resolveParam rawTvs <*> mapM resolvePat ps
+    resolvedPats <- mapM (resolvePat . fst) pairs
+    let allPats = replicate p Capture ++ resolvedPats
+    rhs <-
+        if isLiftedTypeKind (TySubst.substTy (maskSubst mask (tyConTyVars tc)) (tyConResKind tc))
+            then trLiftedTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
+            else trTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
     pure (captureEvidence, MkFamilyRule allBinds allPats rhs)
   where
     -- Substitute classifier arguments in each surviving variable's kind in
@@ -8086,20 +8153,23 @@ trFamilyRule tc declSlots slotKs mask branch = do
                 let owner = dataConTyCon dc
                 supportedAlgTyCon owner
                 unless
-                    ( null declSlots
-                        && null (tyConTyVars owner)
-                        && isVanillaDataCon dc
+                    ( isVanillaDataCon dc
                         && not (retainedTele dc)
-                        && length args == length (dataConOrigArgTys dc)
+                        && length args == length (tyConTyVars owner) + length (dataConOrigArgTys dc)
                     )
                     (failM ("unsupported promoted constructor in a family pattern: " ++ pp t))
             mapM_ checkPromotedPattern args
     patternOf free (TVar n) = case drop (natToInt n) free of
         v : _ -> pure (Capture, [v])
         [] -> failM "unbound family pattern variable"
-    patternOf free (TPro d j [] fields) = do
+    patternOf free (TPro d j ts fields) = do
+        rawTvs <- forM ts $ \case
+            TVar n -> case drop (natToInt n) free of
+                _ : _ -> pure n
+                [] -> failM "unbound promoted family pattern parameter"
+            _ -> failM "promoted family pattern parameter requires a captured variable"
         sub <- mapM (patternOf free) fields
-        pure (Promoted d j (map fst sub), concatMap snd sub)
+        pure (Promoted d j rawTvs (map fst sub), concatMap snd sub)
     patternOf free t = case tConSpine t of
         IsConSpine d ts -> do
             sub <- mapM (patternOf free) ts
@@ -8327,6 +8397,13 @@ bridgeCastTy (TTm e1) (TTm e2)
     , not (null as1)
     , length as1 == length as2 =
         CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
+bridgeCastTy (TTm (EApp f1 a1)) (TTm (EApp f2 a2)) = do
+    let f1t = reflect f1
+        f2t = reflect f2
+        a1t = reflect a1
+        a2t = reflect a2
+    guard (unreflect f1t == f1 && unreflect f2t == f2 && unreflect a1t == a1 && unreflect a2t == a2)
+    CoAppE <$> bridgeCastTy f1t f2t <*> bridgeCastTy a1t a2t
 bridgeCastTy _ _ = Nothing
 
 -- | Compose stripped prefix, base, and suffix coercions without redundant 'CoRefl' steps.
@@ -12283,6 +12360,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
             Just (MkDecl _ cons) -> caseAlg cons
             Just (MkCoDecl _ cons) -> caseAlg cons
             Just MkFamilyDecl{} -> failM ("case on a type family: " ++ pp tc)
+            Just MkIdxFamilyDecl{} -> failM ("case on a type family: " ++ pp tc)
             Nothing -> failM ("declaration in progress: " ++ pp tc)
 
 -- | Whether any later slot mentions binder @d@.
@@ -14671,10 +14749,16 @@ reductions].
 -}
 joinTys :: Sig -> Ty -> Ty -> Maybe Co
 joinTys sig t1 t2 =
-    let rs2 = reducts sig t2
-     in case [(c1, c2) | (u, c1) <- reducts sig t1, Just c2 <- [lookup u rs2]] of
+    let rs1 = reducts sig t1
+        rs2 = reducts sig t2
+     in case [(c1, c2) | (u, c1) <- rs1, Just c2 <- [lookup u rs2]] of
             (c1, c2) : _
                 | c2 == CoRefl t2 -> Just c1
                 | c1 == CoRefl t1 -> Just (CoSym c2)
                 | otherwise -> Just (CoTrans c1 (CoSym c2))
-            [] -> Nothing
+            [] ->
+                case [(c1, b, c2) | (u1, c1) <- reverse rs1, (u2, c2) <- reverse rs2, Just b <- [bridgeCastTy u1 u2]] of
+                    (c1, b, c2) : _ ->
+                        let left = if c1 == CoRefl t1 then b else CoTrans c1 b
+                         in Just (if c2 == CoRefl t2 then left else CoTrans left (CoSym c2))
+                    [] -> Nothing

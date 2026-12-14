@@ -19,6 +19,7 @@ module DHCore.DepImport.Family (
     knownCarrierBindUse,
     decodeKnownCarrierBind,
     checkArgumentKinds,
+    isValueIdxKind,
     monomorphicDatatype,
     promotedResultFamily,
     appliedPromotedResultFamily,
@@ -39,9 +40,9 @@ module DHCore.DepImport.Family (
 import Control.Monad (guard, unless, zipWithM_)
 import Data.Function (on)
 import Data.List (findIndex, isPrefixOf, nub, sortBy, tails)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, isJust, isNothing)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import GHC.Builtin.WiredIn.Types (liftedTypeKind, unmatchableDataConTy)
 import GHC.Core.Coercion (coercionKind, coercionLKind, coercionRole, isReflCo, mkSymCo)
 import GHC.Core.Coercion.Axiom
@@ -50,10 +51,10 @@ import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (localIdVarsOfType, tyCoVarsOfCo, tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type (TermVarTy), scaledMult, scaledThing)
-import qualified GHC.Core.TyCo.Rep as R
-import qualified GHC.Core.TyCo.Subst as Subst
+import GHC.Core.TyCo.Rep qualified as R
+import GHC.Core.TyCo.Subst qualified as Subst
 import GHC.Core.TyCon (FamTyConFlav (..), TyCon, closedFamilyScope_maybe, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isConstraintKind, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkCastTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (coreFullView, coreView, getTyVar_maybe, isConstraintKind, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isOneTy, isTYPEorCONSTRAINT, mkAppTy, mkCastTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT, hsc_units)
@@ -279,8 +280,9 @@ knownCarrierBindShape tc args = case (famTyConFlav_maybe tc, tyConTyVars tc, arg
             all (isLiftedTypeKind . tyVarKind) [a, b]
     _ -> False
 
--- | Select one live rule. Capture the ordinary head parameters and invert
--- the two explicit nominal casts using the already captured prefix.
+{- | Select one live rule. Capture the ordinary head parameters and invert
+the two explicit nominal casts using the already captured prefix.
+-}
 knownCarrierBindUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
 knownCarrierBindUse env tc args = do
     decl <- lookupFamily env tc
@@ -296,8 +298,8 @@ knownCarrierBindUse env tc args = do
             unless
                 ( eqTypes lhs args
                     && and [or (zipWith rigidMismatch lhs (coAxBranchLHS other)) | (i, (_, other)) <- zip [0 ..] branches, i /= index]
-                ) $
-                Left "known-carrier family endpoints differ or a competing branch applies"
+                )
+                $ Left "known-carrier family endpoints differ or a competing branch applies"
             pure (FamilyUse decl index origin ts lhs rhs)
         _ -> Left "no unique known-carrier family equation"
   where
@@ -340,8 +342,8 @@ decodeKnownCarrierBind env rule args = do
             && eqTypes (useArguments selected) (useArguments native)
             && eqTypes (useLhs selected) (useLhs native)
             && eqType (useRhs selected) (useRhs native)
-        ) $
-        Left "known-carrier equation has a different native origin or endpoint"
+        )
+        $ Left "known-carrier equation has a different native origin or endpoint"
     pure native
 
 -- | Check the result of the selected branch before any Core body is used.
@@ -619,10 +621,24 @@ instantiateFamilyWith acceptsResult tc b ts = do
     unless (acceptsResult tc lhs rhs) (Left "family result requires a lifted representation")
     pure (lhs, rhs)
 
--- | Preserve the result restrictions of the ordinary family path.
+{- | Whether a GHC kind is a lifted value type (for example @Nat@ or @MonadSpec m a@),
+not @Type@, @Constraint@, an unlifted representation kind, or a @Type@-returning kind.
+-}
+isValueIdxKind :: Type -> Bool
+isValueIdxKind k = not (isTypeOrConstraintRet k) && isLiftedTypeKind (typeKind k)
+  where
+    isTypeOrConstraintRet ty
+        | Just ty' <- coreView ty = isTypeOrConstraintRet ty'
+        | isTYPEorCONSTRAINT ty || isConstraintLikeKind ty = True
+        | R.FunTy _ _ _ _ res <- ty = isTypeOrConstraintRet res
+        | R.ForAllTy _ _ res <- ty = isTypeOrConstraintRet res
+        | otherwise = False
+
+-- | Preserve the result restrictions of the ordinary family path, and admit lifted value-kinded index results.
 validFamilyResult :: TyCon -> [Type] -> Type -> Bool
 validFamilyResult tc lhs rhs =
     isLiftedTypeKind result
+        || isValueIdxKind result
         || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result))
         || case appliedPromotedCarrier tc lhs of
             Just (_, parent, params) -> nullaryAtCarrier parent params rhs

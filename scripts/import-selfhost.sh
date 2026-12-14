@@ -380,7 +380,7 @@ run_pool() {
   spawn_job run_check_module 29 "Data.Algebra.Dependent" 0 54 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
   spawn_job run_check_module 30 "Data.Lattice.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Lattice/Order/Dependent.hs"
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
-  spawn_job run_check_module 32 "Data.Category.Dependent" 0 47 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+  spawn_job run_check_module 32 "Data.Category.Dependent" 0 55 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' haskCatIsoToIso isoToHaskCatIso unHaskCatIso
   spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 39 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
     unEqMor unEqMor1 unOpCatSpec '$ceqRefl2'
@@ -417,14 +417,16 @@ run_pool() {
   spawn_job run_check_module 51 "Data.Set.Dependent" 0 8 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs" \
     --dep "$avl_proof" --dep "$map_proof" fromList insert singleton toAscList --check-only empty null size member
   spawn_job run_check_module 52 "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
-  spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs" \
-    --show-assumptions '$cmBindCongL' '$cmBindCongL1' '$fLawfulMonadEither1' '$fLawfulMonadMaybe1' '$cmAssoc' '$cmAssoc1'
-  spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
-  spawn_job run_check_module 55 "Control.Monad.Trans.Except.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs"
-  spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"
-  spawn_job run_check_module 57 "Control.Monad.Trans.State.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs"
-  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs"
-  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 6 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs"
+  spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 35 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs" \
+    --show-assumptions '$cmBindCongL' '$cmBindCongL1' '$fLawfulMonadEither1' '$fLawfulMonadMaybe1' '$cmAssoc' '$cmAssoc1' '$fLawfulMonadIdentity'
+  spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 20 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadIdentityT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadIdentityT' '$fLawfulMonadTransIdentityT'
+  spawn_job run_check_module 55 "Control.Monad.Trans.Except.Dependent" 0 49 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadExceptT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadExceptT' '$fLawfulMonadTransExceptT'
+  spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 9 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"
+  spawn_job run_check_module 57 "Control.Monad.Trans.State.Dependent" 0 12 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs"
+  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 14 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs"
+  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 24 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs"
 
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
