@@ -29,6 +29,15 @@ import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), ch
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
 import DHCore.Dep.Linear.TypedNeed (CheckedMultAppTree (..), CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), MultLitArms (..), MultOrdArms (..), MultRetainedArms (..), MultSlots (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkMultAppTree, checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, preserveCheckedNeedMultBeta, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSlots, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftConField, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveNeedTApp, preserveNeedTAppBeta, preserveSpentNeedBodyBeta, recoverCheckedMultAppTree, recoverMultAppTree, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeedSubst (
+    checkUnshiftUsageCtxId,
+    preserveNeedCaseLitTree,
+    preserveNeedCoAppBetaTree,
+    preserveNeedCoAppRBetaTree,
+    preserveNeedSizeOrdAppBetaTree,
+    preserveNeedTAppBetaTree,
+    unshiftUsageCtx,
+ )
 import DHCore.Dep.Linear.TypedNeedWeaken (
     NeedShallowFocus (..),
     NeedSlotFloatTree (..),
@@ -5573,6 +5582,115 @@ testNeedFocusDerefOneAndMany =
                             _ -> False
      in oneOk && manyOk
 
+-- | Level-downshifting leaves levels up to the cutoff fixed and decrements higher levels.
+testUnshiftUsageControl :: Bool
+testUnshiftUsageControl =
+    let atOrBelow = [UMult (MVar Zero), UMult (MVar (Succ Zero))]
+        aboveCut = [UMult (MVar (Succ (Succ Zero)))]
+        mixed = [UMult (MVar Zero), UMult (MVar (Succ Zero)), UMult (MVar (Succ (Succ Zero)))]
+     in isJust (checkUnshiftUsageCtxId (Succ Zero) atOrBelow)
+            && isNothing (checkUnshiftUsageCtxId (Succ Zero) aboveCut)
+            && case unshiftUsageCtx (Succ Zero) mixed of
+                [UMult (MVar Zero), UMult (MVar (Succ Zero)), UMult (MVar (Succ Zero))] -> True
+                _ -> False
+
+-- | Generalized erased beta rules contract arbitrary MultAppTree bodies outside ErasedBetaForm.
+testNeedErasedBetaTrees :: Bool
+testNeedErasedBetaTrees =
+    let tAppOk :: Bool
+        tAppOk =
+            case (Is [ETerm (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TVar Zero) (TVar Zero)))], Is (ELam ModeP TMultOne (TVar Zero) (EApp (ETApp (EVar (Succ (Succ Zero))) (TVar (Succ Zero))) (EVar Zero)))) of
+                (Is g, Is body) ->
+                    let bodyTy =
+                            TyLam
+                                KMultOne
+                                (KVarT EHere)
+                                (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT (EThere EHere))) (TyVar EHere))
+                                (freshShiftedTy Zero (TVar Zero))
+                     in case checkMultAppTree [] (EType KType : g) body bodyTy of
+                            Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
+                                case preserveNeedTAppBetaTree @ModeP [] g KType TMatchability body KMatchability bodyTy tree of
+                                    Just (LiveNeedStep (TyLam KMultOne KMatchability (TyApp (TyTApp (TyVar (EThere EHere)) KMatchability) (TyVar EHere)) _) (TUOLam _ MOOne (TUOApp _ MOOne (TUOTApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NUnbox) -> True
+                                    _ -> False
+                            _ -> False
+        coAppOk :: Bool
+        coAppOk =
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECast (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (CoVar (Succ Zero))))) of
+                (Is g, Is body) ->
+                    case TyLam
+                        KMultOne
+                        KMatchability
+                        (TyCast (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (CVar (EThere EHere)) KMatchability)
+                        (freshShiftedTy Zero TMatchability) of
+                        bodyTy ->
+                            case checkMultAppTree [] (ECoer TMatchability TMatchability : g) body bodyTy of
+                                Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
+                                    case preserveNeedCoAppBetaTree [] g TMatchability TMatchability (CoRefl TMatchability) body (CRefl KMatchability) bodyTy tree of
+                                        Just (LiveNeedStep (TyLam KMultOne KMatchability (TyCast (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (CRefl KMatchability) KMatchability) _) (TUOLam _ MOOne (TUOCast _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                        _ -> False
+                                _ -> False
+        coAppROk :: Bool
+        coAppROk =
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECastR (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (RCoVar (Succ Zero))))) of
+                (Is g, Is body) ->
+                    case TyLam
+                        KMultOne
+                        KMatchability
+                        (TyCastR (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (RCVar (EThere EHere)) KMatchability)
+                        (freshShiftedTy Zero TMatchability) of
+                        bodyTy ->
+                            case checkMultAppTree [] (ECoerR TMatchability TMatchability : g) body bodyTy of
+                                Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
+                                    case preserveNeedCoAppRBetaTree [] g TMatchability TMatchability (RCoRefl TMatchability) body (RCRefl KMatchability) bodyTy tree of
+                                        Just (LiveNeedStep (TyLam KMultOne KMatchability (TyCastR (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (RCRefl KMatchability) KMatchability) _) (TUOLam _ MOOne (TUOCastR _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                        _ -> False
+                                _ -> False
+        sizeOrdOk :: Bool
+        sizeOrdOk =
+            case (Is (TSizeLt SortSize TSize0 (TSizeUp TSize0)), Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), Is (ELam ModeP TMultOne TMatchability (EApp (ESizeOrdApp (EVar (Succ (Succ Zero))) (SOrdVar (Succ Zero))) (EVar Zero)))) of
+                (Is p, Is r, Is body) ->
+                    case Is [ETerm (TSizeArr p r)] of
+                        Is g ->
+                            let bodyTy =
+                                    TyLam
+                                        KMultOne
+                                        KMatchability
+                                        (TyApp (TySizeOrdApp (TyVar (EThere (EThere EHere))) (SO_Var (EThere EHere))) (TyVar EHere))
+                                        (freshShiftedTy Zero TMatchability)
+                             in case checkMultAppTree [] (ESizeOrd p : g) body bodyTy of
+                                    Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
+                                        case preserveNeedSizeOrdAppBetaTree [] g p r (SOrdUpLt TSize0) body (SO_UpLt KSize0) bodyTy tree of
+                                            Just (LiveNeedStep (TyLam KMultOne KMatchability (TyApp (TySizeOrdApp (TyVar (EThere EHere)) (SO_UpLt KSize0)) (TyVar EHere)) _) (TUOLam _ MOOne (TUOApp _ MOOne (TUOSizeOrdApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                            _ -> False
+                                    _ -> False
+     in tAppOk && coAppOk && coAppROk && sizeOrdOk
+
+-- | Generalized literal case selects and substitutes arbitrary MultAppTree arms outside LitArmForms.
+testNeedCaseLitTrees :: Bool
+testNeedCaseLitTrees =
+    let intFnTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TPrim PInt) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt))
+     in case (Is [ETerm intFnTy, ETerm TMatchability], Is [LInt (Nonnegative BZero)], Is (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar (Succ (Succ Zero)))), Is (EApp (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))) (EVar (Succ (Succ Zero))))) of
+            (Is g, Is keys, Is arm0, Is defArm) ->
+                let arm0Ty :: HasType [] (ETerm (TPrim PInt) : [ETerm intFnTy, ETerm TMatchability]) (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar (Succ (Succ Zero)))) (TPrim PInt)
+                    arm0Ty = TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar (EThere (EThere EHere)))
+                    defTy :: HasType [] (ETerm (TPrim PInt) : [ETerm intFnTy, ETerm TMatchability]) (EApp (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))) (EVar (Succ (Succ Zero)))) (TPrim PInt)
+                    defTy =
+                        TyApp
+                            (TyLam KMultOne KMatchability (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere)) (freshShiftedTy Zero (TPrim PInt)))
+                            (TyVar (EThere (EThere EHere)))
+                    branches = LBCons arm0Ty LBNil
+                 in case (checkMultAppTree [] (ETerm (TPrim PInt) : g) arm0 arm0Ty, checkMultAppTree [] (ETerm (TPrim PInt) : g) defArm defTy) of
+                        (Just (CheckedMultAppTree [UMult MOne, UMult MOne, UMult MOne] arm0Tree), Just (CheckedMultAppTree [UMult MOne, UMult MOne, UMult MOne] defTree)) ->
+                            let armsTree = MultLitArm arm0Tree (SUMult SMOne) (MultLitDefault defTree (SUMult SMOne))
+                                hitOk = case preserveNeedCaseLitTree [] g MMany (LInt (Nonnegative BZero)) (TPrim PInt) keys [arm0] defArm branches defTy armsTree of
+                                    Just (LiveNeedStep (TyApp (TyApp (TyVar EHere) TyLit) (TyVar (EThere EHere))) (TUOApp _ MOOne (TUOApp _ MOOne (TUOVar _ _ EHere) (TUOLit _)) (TUOVar _ _ (EThere EHere))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NCaseLit) -> True
+                                    _ -> False
+                                defOk = case preserveNeedCaseLitTree [] g MMany (LInt (Nonnegative (B1 BZero))) (TPrim PInt) keys [arm0] defArm branches defTy armsTree of
+                                    Just (LiveNeedStep (TyApp (TyLam KMultOne KMatchability (TyApp (TyApp (TyVar (EThere EHere)) TyLit) (TyVar EHere)) _) (TyVar (EThere EHere))) (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOLit _)) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere EHere))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NCaseLit) -> True
+                                    _ -> False
+                             in hitOk && defOk
+                        _ -> False
+
 -- | All Slice 9f Phase 1, Phase 2a, and Phase 2b runtime and proof-forcing tests.
 linearTests :: List (Tuple2 String Bool)
 linearTests =
@@ -5708,6 +5826,9 @@ linearTests =
     , ("linear preservation: generalized IntAdd, constructor field, and Solo lifts accept tree siblings", testNeedLiftIntAddConSoloTrees)
     , ("linear preservation: preserveNeedBodyForce forces lets under case and nested RHS spines", testNeedBodyForceSpines)
     , ("linear preservation: shallow One and Many dereference handle constructor values in case scrutinees", testNeedFocusDerefOneAndMany)
+    , ("linear preservation: level-downshifting fixes levels up to cutoff and decrements higher levels", testUnshiftUsageControl)
+    , ("linear preservation: generalized erased beta rules contract arbitrary MultAppTree bodies", testNeedErasedBetaTrees)
+    , ("linear preservation: generalized literal case substitutes arbitrary MultAppTree arms", testNeedCaseLitTrees)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
