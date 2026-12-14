@@ -84,6 +84,15 @@ We expect these to move upstream:
     and currying combinators, explicit and relational-graph morphisms,
     category laws, and finite limits (terminal object, binary products,
     equalizers, and pullbacks).
+  * @Data.Realizability.Assembly.Exponential.Dependent@ (14d): general
+    assembly of explicit maps ('AsmHom') and unrestricted Cartesian closed
+    exponentials with modest codomain ('ModExp', evaluation, currying,
+    beta and eta laws, proving @Mod(A)@ is a CCC and an exponential ideal
+    in @Asm(A)@).
+  * @Data.Realizability.Assembly.Functor.Dependent@ (14g): Longley's
+    finite-limit-preserving functors @Asm(gamma) : Asm(A) -> Asm(B)@,
+    natural transformations from @AMLe@, adjunction units and counits,
+    and concrete compiler instances for @{S, K}@ lowering and Iota.
   * @Data.Realizability.Assembly.Modest.Dependent@ (14d): modest sets,
     partial equivalence relations, the object-level equivalence
     @Mod(A) ≃ PER(A)@, PER morphisms, and impredicative System F PER
@@ -92,9 +101,8 @@ We expect these to move upstream:
     assembly over the combinator term model and the @{S, K}@ algebra,
     tracked successor, modesty of Scott numerals, and non-modesty of the
     degenerate @CI@ successor.
-  * The rest of Slice 14 as it lands: assemblies and modest sets (14d),
-    the realizability topos (14f), and the functors between categories of
-    assemblies that applicative morphisms induce (14g).
+  * The rest of Slice 14 as it lands: the logical fragment in assemblies
+    (14e) and the realizability topos (14f).
   * @Data.Lambda.Dependent@ and @Data.Lambda.Substitution.Dependent@: the
     de Bruijn lambda terms, substitution, the Scott selector and the
     beta-step lemmas. Upstream they go next to
