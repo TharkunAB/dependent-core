@@ -33,7 +33,7 @@ import DHCore.Dep.AlmostDevoid (devoidDec)
 import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
+import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken)
 import DHCore.Dep.Prim (PrimLit (LUnit))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
@@ -63,6 +63,7 @@ import DHCore.Dep.Syntax (
     reflect,
     tConApp,
     unmatchableTy,
+    unreflect,
  )
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.CheckedEnv (
@@ -2227,7 +2228,7 @@ testIdxFamilyV20 = do
     -- 1. v20 wire round-trip and inspectOhsBytes.
     upBytes <- expectRight (encodeOhs upMod) "encode v20 MkIdxFamilyDecl upstream"
     upStats <- expectRight (inspectOhsBytes upBytes) "inspect v20 MkIdxFamilyDecl bytes"
-    expect (stVersion upStats == ohsVersion && stVersion upStats == 21) "inspect must report v21"
+    expect (stVersion upStats == ohsVersion) "inspect must report current ohsVersion"
     upRT <- expectRight (decodeOhs upBytes) "decode v20 MkIdxFamilyDecl upstream"
     expect (upRT == upMod) "v20 MkIdxFamilyDecl upstream round-trip mismatch"
     -- 2. Cross-module non-prefix remapping and verification in GHC-free reader.
@@ -2526,7 +2527,7 @@ testParamPatAndRepeatV21 = do
     -- 1. v21 wire round-trip and inspectOhsBytes.
     upBytes <- expectRight (encodeOhs upMod) "encode v21 ParamPat+Repeat upstream"
     upStats <- expectRight (inspectOhsBytes upBytes) "inspect v21 ParamPat+Repeat bytes"
-    expect (stVersion upStats == ohsVersion && stVersion upStats == 21) "inspect must report v21"
+    expect (stVersion upStats == ohsVersion) "inspect must report current ohsVersion"
     upRT <- expectRight (decodeOhs upBytes) "decode v21 ParamPat+Repeat upstream"
     expect (upRT == upMod) "v21 ParamPat+Repeat upstream round-trip mismatch"
     -- 2. Non-prefix cross-module remapping (Extra at 0 shifts every upstream decl by +1).
@@ -3034,6 +3035,350 @@ testRegisteredNeutralExtendedV21 = do
     let _ = linkedSame
     putStrLn "PASS TestOhsLink: v21 extended RegisteredNeutral (Constraint + MkIdxFamilyDecl + Cast/RegistryCo + bundling + 12 adversarial controls)"
 
+-- | Exercise v22 PromotedGadt round-trip, non-prefix remapping, bundling, and adversarial controls.
+testPromotedGadtV22 :: IO ()
+testPromotedGadtV22 = do
+    let n3 = Succ n2
+        n4 = Succ n3
+        n5 = Succ n4
+        n6 = Succ n5
+        n7 = Succ n6
+        n8 = Succ n7
+        n9 = Succ n8
+        unitKey = DKTyCon "Test.V22Up" "Unit" []
+        boolKey = DKTyCon "Test.V22Up" "Bool" []
+        maybeKey = DKTyCon "Test.V22Up" "Maybe" []
+        homKey = DKTyCon "Test.V22Up" "Hom" []
+        evalKey = DKTyCon "Test.V22Up" "EvalHom" []
+        openKey = DKTyCon "Test.V22Up" "OpenMixed" []
+        extraKey = DKTyCon "Test.V22Down" "Extra" []
+        unitDecl = MkDecl [] [MkCon []]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        maybeDecl = MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
+        homDeclAt dMaybe =
+            let maybeTy a = tConApp dMaybe [a]
+                homTy dHom a b = tConApp dHom [a, b]
+                dHom = Succ dMaybe
+             in MkDecl
+                    [KType, KType]
+                    [ MkCon [SEq (MkEqn (TVar n0) (TVar n1))]
+                    , MkCon
+                        [ SEx KType
+                        , SField TMultMany (homTy dHom (TVar n0) (TVar n1))
+                        , SField TMultMany (homTy dHom (TVar n3) (TVar n1))
+                        ]
+                    , MkCon
+                        [ SEx KType
+                        , SEx KType
+                        , SEq (MkEqn (TVar n3) (maybeTy (TVar n1)))
+                        , SEq (MkEqn (TVar n3) (maybeTy (TVar n1)))
+                        , SField TMultMany (homTy dHom (TVar n3) (TVar n2))
+                        ]
+                    , MkCon [SField TMultMany (TVar n0)]
+                    ]
+        evalDeclAt dMaybe dHom dEval =
+            let homTy a b = tConApp dHom [a, b]
+                nothingVal a = TPro dMaybe n0 [a] []
+             in MkIdxFamilyDecl
+                    [KType, KType, KTy (homTy (TVar n1) (TVar n0)), KTy (TVar n2)]
+                    (TVar n2)
+                    ClosedEquations
+                    [ MkFamilyRule
+                        [KType, KTy (TVar n0)]
+                        [Capture, Repeat n1, PromotedGadt dHom n0 [PVar n1, PVar n1] [GSlotEq (PVar n1)], Capture]
+                        (TVar n0)
+                    , MkFamilyRule
+                        [KType, KType, KType, KTy (homTy (TVar n0) (TVar n1)), KTy (homTy (TVar n3) (TVar n1)), KTy (TVar n4)]
+                        [Capture, Capture, PromotedGadt dHom n1 [PVar n5, PVar n4] [GSlotEx ExTagTy Capture, GSlotField Capture, GSlotField Capture], Capture]
+                        (TFam dEval [TVar n3, TVar n4, TVar n2, TFam dEval [TVar n5, TVar n3, TVar n1, TVar n0]])
+                    , MkFamilyRule
+                        [KType, KType, KTy (homTy (TVar n1) (TVar n0))]
+                        [ Constructor dMaybe [Capture]
+                        , Constructor dMaybe [Capture]
+                        , PromotedGadt
+                            dHom
+                            n2
+                            [PCon dMaybe [PVar n2], PCon dMaybe [PVar n1]]
+                            [ GSlotEx ExTagTy (Repeat n2)
+                            , GSlotEx ExTagTy (Repeat n1)
+                            , GSlotEq (PCon dMaybe [PVar n2])
+                            , GSlotEq (PCon dMaybe [PVar n1])
+                            , GSlotField Capture
+                            ]
+                        , Promoted dMaybe n0 [PVar n2] []
+                        ]
+                        (nothingVal (TVar n1))
+                    , MkFamilyRule
+                        [KType, KType, KTy (TVar n0), KTy (TVar n2)]
+                        [Capture, Capture, Promoted dHom n3 [PVar n3, PVar n2] [Capture], Capture]
+                        (TVar n1)
+                    ]
+        openDeclAt dUnit dBool dHom =
+            MkFamilyDecl
+                [KType, KType, KTy (tConApp dHom [TVar n1, TVar n0])]
+                OpenEquations
+                [ MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt dHom n0 [PVar n0, PVar n0] [GSlotEq (PVar n0)]] (TCon dUnit)
+                , MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, Promoted dHom n3 [PVar n2, PVar n1] [Capture]] (TCon dBool)
+                ]
+        upDecls =
+            [ mkDef unitKey unitDecl -- 0
+            , mkDef boolKey boolDecl -- 1
+            , mkDef maybeKey maybeDecl -- 2
+            , mkDef homKey (homDeclAt n2) -- 3
+            , mkDef evalKey (evalDeclAt n2 n3 n4) -- 4
+            , mkDef openKey (openDeclAt n0 n1 n3) -- 5
+            ]
+    upMod <- mkMod "Test.V22Up" [] upDecls [] []
+    -- 1. v22 wire round-trip and inspectOhsBytes.
+    upBytes <- expectRight (encodeOhs upMod) "encode v22 PromotedGadt upstream"
+    upStats <- expectRight (inspectOhsBytes upBytes) "inspect v22 PromotedGadt bytes"
+    expect (stVersion upStats == ohsVersion && stVersion upStats == 22) "inspect must report v22"
+    upRT <- expectRight (decodeOhs upBytes) "decode v22 PromotedGadt upstream"
+    expect (upRT == upMod) "v22 PromotedGadt upstream round-trip mismatch"
+    -- 2. Cross-module non-prefix remapping (Extra at 0 shifts every upstream decl by +1).
+    let impOf k = declImportFrom upRT k
+    downDecls <-
+        sequence
+            [ pure (mkDef extraKey unitDecl) -- 0
+            , impOf unitKey -- 1
+            , impOf boolKey -- 2
+            , impOf maybeKey -- 3
+            , impOf homKey -- 4
+            , impOf evalKey -- 5
+            , impOf openKey -- 6
+            ]
+    let dUnit = TCon n1
+        dBool = TCon n2
+        dUnitCon = ECon n1 n0 [] [] [] [] []
+        dTrueCon = ECon n2 n0 [] [] [] [] []
+        dUnitVal = TPro n1 n0 [] []
+        dTrueVal = TPro n2 n0 [] []
+        dMaybeTy a = tConApp n3 [a]
+        dNothingVal a = TPro n3 n0 [a] []
+        dHomId a = TTm (ECon n4 n0 [a, a] [TagCo] [] [RANom (CoRefl a)] [])
+        dHomConst a b y = TPro n4 n3 [a, b] [y]
+        dHomMapMaybe x y m =
+            TTm
+                ( ECon
+                    n4
+                    n2
+                    [dMaybeTy x, dMaybeTy y]
+                    [TagTy, TagTy, TagCo, TagCo, TagTm]
+                    [x, y]
+                    [RANom (CoRefl (dMaybeTy x)), RANom (CoRefl (dMaybeTy y))]
+                    [unreflect m]
+                )
+        dIdUnit = dHomId dUnit
+        dConstUB = dHomConst dUnit dBool dTrueVal
+        dMapUB = dHomMapMaybe dUnit dBool dConstUB
+        -- Use EvalHom branch 0 (HomId), branch 2 (HomMapMaybe), branch 3 (HomConst), and OpenMixed (branch 0 + 1).
+        useIdBind =
+            mkBind
+                "Test.V22Down"
+                "useId"
+                OhsVerified
+                (Just (TCoArr (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnit))
+                (Just (ECoLam (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnitCon))
+        useIdProof =
+            mkBind
+                "Test.V22Down"
+                "useIdProof"
+                OhsVerified
+                (Just (TCoArr (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnit))
+                ( Just
+                    ( ECoLam
+                        (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal])
+                        (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal])
+                        (ECoApp (ECoLam (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnitCon) (CoFamily n5 n0 [dUnit, dUnitVal] [dUnit, dUnit, dIdUnit, dUnitVal]))
+                    )
+                )
+        useMapBind =
+            mkBind
+                "Test.V22Down"
+                "useMapMaybe"
+                OhsVerified
+                (Just dUnit)
+                ( Just
+                    ( ECoApp
+                        (ECoLam (TFam n5 [dMaybeTy dUnit, dMaybeTy dBool, dMapUB, dNothingVal dUnit]) (dNothingVal dBool) dUnitCon)
+                        (CoFamily n5 n2 [dUnit, dBool, dConstUB] [dMaybeTy dUnit, dMaybeTy dBool, dMapUB, dNothingVal dUnit])
+                    )
+                )
+        useConstBind =
+            mkBind
+                "Test.V22Down"
+                "useConst"
+                OhsVerified
+                (Just dBool)
+                ( Just
+                    ( ECoApp
+                        (ECoLam (TFam n5 [dUnit, dBool, dConstUB, dUnitVal]) dTrueVal dTrueCon)
+                        (CoFamily n5 n3 [dUnit, dBool, dTrueVal, dUnitVal] [dUnit, dBool, dConstUB, dUnitVal])
+                    )
+                )
+        useOpenBind =
+            mkBind
+                "Test.V22Down"
+                "useOpen"
+                OhsVerified
+                (Just (TFam n6 [dUnit, dUnit, dIdUnit]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n6 n0 [dUnit] [dUnit, dUnit, dIdUnit]))))
+        useOpenConstBind =
+            mkBind
+                "Test.V22Down"
+                "useOpenConst"
+                OhsVerified
+                (Just (TFam n6 [dUnit, dBool, dConstUB]))
+                (Just (ECast dTrueCon (CoSym (CoFamily n6 n1 [dUnit, dBool, dTrueVal] [dUnit, dBool, dConstUB]))))
+    downMod <- mkMod "Test.V22Down" ["Test.V22Up"] downDecls [] [useIdBind, useIdProof, useMapBind, useConstBind, useOpenBind, useOpenConstBind]
+    (linkedDown, _) <- expectRight (checkLinkedOhs True False True [upRT] downMod) "verify non-prefix remapped v22 PromotedGadt module"
+    -- 3. Standalone bundling + tree-shaking preserves PromotedGadt.
+    bundled <- expectRight (bundleLinkedOhs True ["useIdProof", "useMapMaybe", "useConst", "useOpen", "useOpenConst"] linkedDown) "bundle v22 PromotedGadt module"
+    bundledBytes <- expectRight (encodeOhs bundled) "encode bundled v22 PromotedGadt"
+    bundledRT <- expectRight (decodeOhs bundledBytes) "decode bundled v22 PromotedGadt"
+    _ <- expectRight (checkLinkedOhs False False False [] bundledRT) "verify bundled v22 PromotedGadt standalone"
+    -- 4. Surface .dhs renderer explicitly rejects PromotedGadt.
+    gadtOnlyMod <-
+        mkMod
+            "Test.V22Dhs"
+            []
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef maybeKey maybeDecl
+            , mkDef homKey (homDeclAt n2)
+            , mkDef
+                (DKTyCon "Test.V22Dhs" "GadtOnly" [])
+                ( MkFamilyDecl
+                    [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                    ClosedEquations
+                    [ MkFamilyRule
+                        [KType, KType, KType, KTy (tConApp n3 [TVar n0, TVar n1]), KTy (tConApp n3 [TVar n3, TVar n1])]
+                        [Capture, Capture, PromotedGadt n3 n1 [PVar n4, PVar n3] [GSlotEx ExTagTy Capture, GSlotField Capture, GSlotField Capture]]
+                        (TCon n0)
+                    ]
+                )
+            ]
+            []
+            []
+    expectLeftWith "promoted GADT family patterns" (renderOhsToDhs Nothing gadtOnlyMod) ".dhs renderer must reject PromotedGadt"
+    -- 5. Adversarial controls: tampered GSlotEq / ExSlotTag ABI hash mismatch.
+    let badEqOpenDecl =
+            MkFamilyDecl
+                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                OpenEquations
+                [ MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)
+                , MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, Promoted n3 n3 [PVar n2, PVar n1] [Capture]] (TCon n1)
+                ]
+    tamperedEqUp <-
+        mkMod
+            "Test.V22Up"
+            []
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef maybeKey maybeDecl
+            , mkDef homKey (homDeclAt n2)
+            , mkDef evalKey (evalDeclAt n2 n3 n4)
+            , mkDef openKey badEqOpenDecl
+            ]
+            []
+            []
+    expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedEqUp] downMod) "tampered GSlotEq must fail ABI hash check"
+    -- 6. Restamped body mutations rejected by GHC-free reader.
+    let forgedSkipBind =
+            mkBind
+                "Test.V22Down"
+                "forgedSkipGadt"
+                OhsVerified
+                (Just dUnit)
+                ( Just
+                    ( ECoApp
+                        (ECoLam (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnitCon)
+                        (CoFamily n5 n3 [dUnit, dUnit, dUnitVal, dUnitVal] [dUnit, dUnit, dIdUnit, dUnitVal])
+                    )
+                )
+    forgedSkipMod <- expectRight (stampOhsAbiHashes downMod{ohsBindings = [forgedSkipBind], ohsKernelChecked = True}) "stamp forgedSkipGadt"
+    expectLeftWith "verification failed in Test.V22Down" (checkLinkedOhs False False False [upRT] forgedSkipMod) "skipping PromotedGadt branch onto vanilla branch must fail in GHC-free reader"
+    let forgedRepeatExBind =
+            mkBind
+                "Test.V22Down"
+                "forgedRepeatEx"
+                OhsVerified
+                (Just dUnit)
+                ( Just
+                    ( ECoApp
+                        (ECoLam (TFam n5 [dMaybeTy dUnit, dMaybeTy dBool, dMapUB, dNothingVal dUnit]) (dNothingVal dBool) dUnitCon)
+                        (CoFamily n5 n2 [dBool, dBool, dHomConst dBool dBool dTrueVal] [dMaybeTy dUnit, dMaybeTy dBool, dMapUB, dNothingVal dUnit])
+                    )
+                )
+    forgedRepeatExMod <- expectRight (stampOhsAbiHashes downMod{ohsBindings = [forgedRepeatExBind], ohsKernelChecked = True}) "stamp forgedRepeatEx"
+    expectLeftWith "verification failed in Test.V22Down" (checkLinkedOhs False False False [upRT] forgedRepeatExMod) "mismatched Repeat existential in PromotedGadt must fail in GHC-free reader"
+    -- 7. Malformed PromotedGadt signatures rejected by wfSig in GHC-free reader.
+    let mkBadSigMod name badDecl =
+            mkMod
+                name
+                []
+                [ mkDef unitKey unitDecl
+                , mkDef boolKey boolDecl
+                , mkDef maybeKey maybeDecl
+                , mkDef homKey (homDeclAt n2)
+                , mkDef (DKTyCon name "Bad" []) badDecl
+                ]
+                []
+                []
+    vanillaAsGadt <-
+        mkBadSigMod
+            "Test.BadVanillaGadt"
+            ( MkFamilyDecl
+                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                ClosedEquations
+                [MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, PromotedGadt n3 n3 [PVar n2, PVar n1] [GSlotField Capture]] (TCon n0)]
+            )
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] vanillaAsGadt) "vanilla constructor via PromotedGadt must fail wfSig"
+    wrongExTag <-
+        mkBadSigMod
+            "Test.BadExTag"
+            ( MkFamilyDecl
+                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                ClosedEquations
+                [ MkFamilyRule
+                    [KType, KType, KType, KTy (tConApp n3 [TVar n0, TVar n1]), KTy (tConApp n3 [TVar n3, TVar n1])]
+                    [Capture, Capture, PromotedGadt n3 n1 [PVar n4, PVar n3] [GSlotEx ExTagTyK Capture, GSlotField Capture, GSlotField Capture]]
+                    (TCon n0)
+                ]
+            )
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] wrongExTag) "wrong ExSlotTag must fail wfSig"
+    wrongEqSlot <-
+        mkBadSigMod
+            "Test.BadEqSlot"
+            ( MkFamilyDecl
+                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                ClosedEquations
+                [MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)]
+            )
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] wrongEqSlot) "wrong GSlotEq must fail wfSig"
+    oobRepeatEx <-
+        mkBadSigMod
+            "Test.BadOobEx"
+            ( MkFamilyDecl
+                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                ClosedEquations
+                [ MkFamilyRule
+                    [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                    [ Constructor n2 [Capture]
+                    , Constructor n2 [Capture]
+                    , PromotedGadt
+                        n3
+                        n2
+                        [PCon n2 [PVar n2], PCon n2 [PVar n1]]
+                        [GSlotEx ExTagTy (Repeat n9), GSlotEx ExTagTy (Repeat n1), GSlotEq (PCon n2 [PVar n2]), GSlotEq (PCon n2 [PVar n1]), GSlotField Capture]
+                    ]
+                    (TCon n0)
+                ]
+            )
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] oobRepeatEx) "out-of-scope Repeat in GSlotEx must fail wfSig"
+    let _ = (n7, n8)
+    putStrLn "PASS TestOhsLink: v22 PromotedGadt round-trip, non-prefix remapping, bundling, and 7 adversarial controls"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -3054,6 +3399,7 @@ main = do
     testIdxFamilyV20
     testParamPatAndRepeatV21
     testRegisteredNeutralExtendedV21
+    testPromotedGadtV22
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

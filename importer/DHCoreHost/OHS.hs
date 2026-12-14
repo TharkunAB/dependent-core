@@ -53,7 +53,7 @@ module DHCoreHost.OHS (
 
 import Control.Monad (foldM, replicateM, unless, when)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
+import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
@@ -211,6 +211,8 @@ Version history:
   variable-only indices in 'FPromoted' with binder-free 'FParamPat' parameter
   patterns, and extends 'R.Registry' to @Constraint@-returning and index-valued
   registered neutral families with portable cast and coercion row capture.
+- v22: adds 'FExSlotTag', 'FGadtSlotPat', and 'FPromotedGadt' to 'FFamilyPat'
+  for promoted GADT constructor patterns in type-family rules.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -264,7 +266,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 21
+ohsVersion = 22
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -599,11 +601,28 @@ data FParamPat
 
 instance Data.Binary.Binary FParamPat
 
+data FExSlotTag
+    = FExTagTy
+    | FExTagTyK
+    | FExTagTyArr
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FExSlotTag
+
+data FGadtSlotPat
+    = FGSlotEx !FExSlotTag !FFamilyPat
+    | FGSlotEq !FParamPat
+    | FGSlotField !FFamilyPat
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FGadtSlotPat
+
 data FFamilyPat
     = FCapture
     | FRepeat !Word32
     | FConstructor !Word32 ![FFamilyPat]
     | FPromoted !Word32 !Word32 ![FParamPat] ![FFamilyPat]
+    | FPromotedGadt !Word32 !Word32 ![FParamPat] ![FGadtSlotPat]
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FFamilyPat
@@ -1075,17 +1094,39 @@ fromFParamPat FPMultMany = PMultMany
 fromFParamPat (FPFam f ps) = PFam (decodeNat f) (map fromFParamPat ps)
 fromFParamPat (FPPromoted d j ts fs) = PPromoted (decodeNat d) (decodeNat j) (map fromFParamPat ts) (map fromFParamPat fs)
 
+toFExSlotTag :: ExSlotTag -> FExSlotTag
+toFExSlotTag ExTagTy = FExTagTy
+toFExSlotTag ExTagTyK = FExTagTyK
+toFExSlotTag ExTagTyArr = FExTagTyArr
+
+fromFExSlotTag :: FExSlotTag -> ExSlotTag
+fromFExSlotTag FExTagTy = ExTagTy
+fromFExSlotTag FExTagTyK = ExTagTyK
+fromFExSlotTag FExTagTyArr = ExTagTyArr
+
+toFGadtSlotPat :: GadtSlotPat -> FGadtSlotPat
+toFGadtSlotPat (GSlotEx tag p) = FGSlotEx (toFExSlotTag tag) (toFFamilyPat p)
+toFGadtSlotPat (GSlotEq ep) = FGSlotEq (toFParamPat ep)
+toFGadtSlotPat (GSlotField p) = FGSlotField (toFFamilyPat p)
+
+fromFGadtSlotPat :: FGadtSlotPat -> GadtSlotPat
+fromFGadtSlotPat (FGSlotEx tag p) = GSlotEx (fromFExSlotTag tag) (fromFFamilyPat p)
+fromFGadtSlotPat (FGSlotEq ep) = GSlotEq (fromFParamPat ep)
+fromFGadtSlotPat (FGSlotField p) = GSlotField (fromFFamilyPat p)
+
 toFFamilyPat :: FamilyPat -> FFamilyPat
 toFFamilyPat Capture = FCapture
 toFFamilyPat (Repeat x) = FRepeat (encodeNat x)
 toFFamilyPat (Constructor d ps) = FConstructor (encodeNat d) (map toFFamilyPat ps)
 toFFamilyPat (Promoted d j ts ps) = FPromoted (encodeNat d) (encodeNat j) (map toFParamPat ts) (map toFFamilyPat ps)
+toFFamilyPat (PromotedGadt d j ts ss) = FPromotedGadt (encodeNat d) (encodeNat j) (map toFParamPat ts) (map toFGadtSlotPat ss)
 
 fromFFamilyPat :: FFamilyPat -> FamilyPat
 fromFFamilyPat FCapture = Capture
 fromFFamilyPat (FRepeat x) = Repeat (decodeNat x)
 fromFFamilyPat (FConstructor d ps) = Constructor (decodeNat d) (map fromFFamilyPat ps)
 fromFFamilyPat (FPromoted d j ts ps) = Promoted (decodeNat d) (decodeNat j) (map fromFParamPat ts) (map fromFFamilyPat ps)
+fromFFamilyPat (FPromotedGadt d j ts ss) = PromotedGadt (decodeNat d) (decodeNat j) (map fromFParamPat ts) (map fromFGadtSlotPat ss)
 
 -- ---------------------------------------------------------------------------
 -- Bottom-up DAG interning (encoder)

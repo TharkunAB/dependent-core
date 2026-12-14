@@ -70,7 +70,7 @@ module DHCoreHost.Traverse (
 ) where
 
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
@@ -182,6 +182,12 @@ traverseDeclsParamPat f (PFam fam ps) = PFam <$> f fam <*> traverse (traverseDec
 traverseDeclsParamPat f (PPromoted d j ts fs) =
     PPromoted <$> f d <*> pure j <*> traverse (traverseDeclsParamPat f) ts <*> traverse (traverseDeclsParamPat f) fs
 
+-- | Traverse all declaration indices inside a promoted GADT slot pattern.
+traverseDeclsGadtSlotPat :: (Applicative f) => (Nat -> f Nat) -> GadtSlotPat -> f GadtSlotPat
+traverseDeclsGadtSlotPat f (GSlotEx tag p) = GSlotEx tag <$> traverseDeclsPat f p
+traverseDeclsGadtSlotPat f (GSlotEq ep) = GSlotEq <$> traverseDeclsParamPat f ep
+traverseDeclsGadtSlotPat f (GSlotField p) = GSlotField <$> traverseDeclsPat f p
+
 -- | Traverse all declaration indices inside a type-family pattern.
 traverseDeclsPat :: (Applicative f) => (Nat -> f Nat) -> FamilyPat -> f FamilyPat
 traverseDeclsPat _ Capture = pure Capture
@@ -189,6 +195,8 @@ traverseDeclsPat _ (Repeat x) = pure (Repeat x)
 traverseDeclsPat f (Constructor d ps) = Constructor <$> f d <*> traverse (traverseDeclsPat f) ps
 traverseDeclsPat f (Promoted d j ts ps) =
     Promoted <$> f d <*> pure j <*> traverse (traverseDeclsParamPat f) ts <*> traverse (traverseDeclsPat f) ps
+traverseDeclsPat f (PromotedGadt d j ts ss) =
+    PromotedGadt <$> f d <*> pure j <*> traverse (traverseDeclsParamPat f) ts <*> traverse (traverseDeclsGadtSlotPat f) ss
 
 -- | Traverse all declaration indices inside a kind.
 traverseDeclsKind :: (Applicative f) => (Nat -> f Nat) -> Kind -> f Kind

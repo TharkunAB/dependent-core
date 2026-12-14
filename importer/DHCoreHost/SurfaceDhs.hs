@@ -1963,6 +1963,8 @@ renderFamilyPat env (Promoted d j [] ps) = do
     Right ("(" ++ unwords (("'" ++ cnm) : sps) ++ ")")
 renderFamilyPat _ (Promoted _ _ (_ : _) _) =
     Left "parameterized promoted family patterns are not yet supported in .dhs surface syntax"
+renderFamilyPat _ (PromotedGadt _ _ _ _) =
+    Left "promoted GADT family patterns are not yet supported in .dhs surface syntax"
 
 renderFamilyRule :: RenderEnv -> String -> FamilyRule -> Either String String
 renderFamilyRule env fname (MkFamilyRule bks pats rhs) = do
