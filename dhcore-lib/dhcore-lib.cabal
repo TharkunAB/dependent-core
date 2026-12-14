@@ -40,6 +40,7 @@ library
     Data.Category.Slice.Rel.Nat.LCCC.Dependent
     Data.Category.Slice.Rel.Nat.Pi.Dependent
     Data.Category.Slice.Rel.Nat.Pullback.Dependent
+    Data.Category.Tripos.Dependent
     Data.Realizability.Assembly.CwF.Dependent
     Data.Realizability.Assembly.Dependent
     Data.Realizability.Assembly.Exponential.Dependent
@@ -54,6 +55,7 @@ library
     Data.Realizability.Topos.Functor.Dependent
     Data.Realizability.Topos.Geometric.Dependent
     Data.Realizability.Topos.Limits.Dependent
+    Data.Realizability.Tripos.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
