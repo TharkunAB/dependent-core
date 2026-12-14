@@ -55,8 +55,8 @@ module DHCore.Dep.Logical.SortedKernel (
 
 import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), nextVar (..), paramPatTy (..), paramPatTys (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
-import DHCore.Dep.Family.Pattern (FamilyPat (..), ParamPat (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), gadtCoArgs (..), gadtExArgsFrom (..), gadtFieldArgsFrom (..), nextVar (..), paramPatTy (..), paramPatTys (..), patternArgs (..), patternArgsFrom (..), patternTy (..), remainingVars (..))
+import DHCore.Dep.Family.Pattern (FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Logical.SortedComb
 import DHCore.Dep.Logical.SortedId
@@ -272,17 +272,108 @@ familyPatsFromS ::
     SortedTms Zero cs (toDescTys captures) ->
     SortedTms Zero cs (toDescTys (substParamsList captures (patternArgsFrom n ps)))
 familyPatsFromS cs _ _ [] _ = tmsNil cs
-familyPatsFromS cs captures n (Capture : ps) sc =
-    let n' = remainingVars n Capture
-     in tmsCons (familyCaptureS cs captures n' sc) (familyPatsFromS cs captures n' ps sc)
-familyPatsFromS cs captures n (Repeat x : ps) sc =
-    tmsCons (familyCaptureS cs captures x sc) (familyPatsFromS cs captures n ps sc)
-familyPatsFromS cs captures n (Constructor d xs : ps) sc =
-    let st = familyAppS cs captures (TCon d) (patternArgsFrom n xs) (k0 cs) (familyPatsFromS cs captures n xs sc)
-     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Constructor d xs)) ps sc)
-familyPatsFromS cs captures n (Promoted d i ts xs : ps) sc =
-    let st = sCon (aM (paramPatsS cs captures ts sc) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
-     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Promoted d i ts xs)) ps sc)
+familyPatsFromS cs captures n (p : ps) sc =
+    tmsCons (familyPatS cs captures n p sc) (familyPatsFromS cs captures (remainingVars n p) ps sc)
+
+-- | One family pattern instantiates to a sorted type.
+familyPatS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (p :: FamilyPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedL Zero cs (toDescTy (substParams captures (patternTy n p)))
+familyPatS cs captures n Capture sc = familyCaptureS cs captures (remainingVars n Capture) sc
+familyPatS cs captures _ (Repeat x) sc = familyCaptureS cs captures x sc
+familyPatS cs captures n (Constructor d xs) sc =
+    familyAppS cs captures (TCon d) (patternArgsFrom n xs) (k0 cs) (familyPatsFromS cs captures n xs sc)
+familyPatS cs captures n (Promoted _ _ ts xs) sc =
+    sCon (aM (paramPatsS cs captures ts sc) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
+familyPatS cs captures n (PromotedGadt _ _ ts ss) sc =
+    sCon
+        ( aO
+            ( sCon
+                ( aM
+                    (paramPatsS cs captures ts sc)
+                    (aM (gadtExArgsS cs captures n ss sc) (aM (gadtCoArgsS cs captures ss sc) (aM (gadtFieldArgsS cs captures n ss sc) (argsNil cs))))
+                )
+            )
+            (argsNil cs)
+        )
+
+-- | Unreflected application spine under capture substitution is sorted.
+familyAppUnreflectS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (f :: Ty) (args :: List Ty) ->
+    unreflect f :~: ETy f ->
+    SortedL Zero cs (toDescTy (substParams captures f)) ->
+    SortedTms Zero cs (toDescTys (substParamsList captures args)) ->
+    SortedL Zero cs (toDescE (substParamsED Zero (tyArgs captures) (unreflect (applyTyArgs f args))))
+familyAppUnreflectS cs _ _ [] Refl sf _ = sCon (aO sf (argsNil cs))
+familyAppUnreflectS cs captures f (t : ts) _ sf st =
+    familyAppUnreflectS cs captures (TApp f t) ts Refl (sCon (aO sf (aO (tmsHead st) (argsNil cs)))) (tmsTl st)
+
+-- | Unreflected list of family pattern arguments under capture substitution is sorted.
+familyPatsExprS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (ps :: List FamilyPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescEs (substParamsEsD Zero (tyArgs captures) (unreflects (patternArgsFrom n ps))))
+familyPatsExprS cs _ _ [] _ = tmsNil cs
+familyPatsExprS cs captures n (p : ps) sc =
+    tmsCons (familyPatExprS cs captures n p sc) (familyPatsExprS cs captures (remainingVars n p) ps sc)
+
+-- | One unreflected family pattern inside a promoted GADT field is sorted.
+familyPatExprS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (p :: FamilyPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedL Zero cs (toDescE (substParamsED Zero (tyArgs captures) (unreflect (patternTy n p))))
+familyPatExprS cs captures n Capture sc =
+    sortedUnreflect (substParams captures (TVar (remainingVars n Capture))) (familyCaptureS cs captures (remainingVars n Capture) sc)
+familyPatExprS cs captures _ (Repeat x) sc =
+    sortedUnreflect (substParams captures (TVar x)) (familyCaptureS cs captures x sc)
+familyPatExprS cs captures n (Constructor d xs) sc =
+    familyAppUnreflectS cs captures (TCon d) (patternArgsFrom n xs) Refl (k0 cs) (familyPatsFromS cs captures n xs sc)
+familyPatExprS cs captures n (Promoted _ _ ts xs) sc =
+    sCon (aM (paramPatsS cs captures ts sc) (aM (tmsNil cs) (aM (tmsNil cs) (aM (familyPatsExprS cs captures n xs sc) (argsNil cs)))))
+familyPatExprS cs captures n (PromotedGadt _ _ ts ss) sc =
+    sCon
+        ( aM
+            (paramPatsS cs captures ts sc)
+            (aM (gadtExArgsS cs captures n ss sc) (aM (gadtCoArgsS cs captures ss sc) (aM (gadtFieldArgsS cs captures n ss sc) (argsNil cs))))
+        )
+
+-- | Existential arguments reconstructed from a promoted GADT slot list are sorted.
+gadtExArgsS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (ss :: List GadtSlotPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescTys (substParamsList captures (gadtExArgsFrom n ss)))
+gadtExArgsS cs _ _ [] _ = tmsNil cs
+gadtExArgsS cs captures n (GSlotEx _ p : ss) sc =
+    tmsCons (familyPatS cs captures n p sc) (gadtExArgsS cs captures (remainingVars n p) ss sc)
+gadtExArgsS cs captures n (GSlotEq _ : ss) sc =
+    gadtExArgsS cs captures n ss sc
+gadtExArgsS cs captures n (GSlotField p : ss) sc =
+    gadtExArgsS cs captures (remainingVars n p) ss sc
+
+-- | Reflexive equality arguments reconstructed from a promoted GADT slot list are sorted.
+gadtCoArgsS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (ss :: List GadtSlotPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescRArgs (substParamsRArgsD Zero (tyArgs captures) (gadtCoArgs ss)))
+gadtCoArgsS cs _ [] _ = tmsNil cs
+gadtCoArgsS cs captures (GSlotEx _ _ : ss) sc = gadtCoArgsS cs captures ss sc
+gadtCoArgsS cs captures (GSlotEq ep : ss) sc =
+    tmsCons (sCon (aO (sCon (aO (paramPatS cs captures ep sc) (argsNil cs))) (argsNil cs))) (gadtCoArgsS cs captures ss sc)
+gadtCoArgsS cs captures (GSlotField _ : ss) sc = gadtCoArgsS cs captures ss sc
+
+-- | Value field expressions reconstructed from a promoted GADT slot list are sorted.
+gadtFieldArgsS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (n :: Nat) (ss :: List GadtSlotPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescEs (substParamsEsD Zero (tyArgs captures) (gadtFieldArgsFrom n ss)))
+gadtFieldArgsS cs _ _ [] _ = tmsNil cs
+gadtFieldArgsS cs captures n (GSlotEx _ p : ss) sc =
+    gadtFieldArgsS cs captures (remainingVars n p) ss sc
+gadtFieldArgsS cs captures n (GSlotEq _ : ss) sc =
+    gadtFieldArgsS cs captures n ss sc
+gadtFieldArgsS cs captures n (GSlotField p : ss) sc =
+    tmsCons (familyPatExprS cs captures n p sc) (gadtFieldArgsS cs captures (remainingVars n p) ss sc)
 
 -- | The marker type of a package kind is sorted.
 markerS :: foreach (cs :: List Cls) (k :: Kind) -> SortedL Zero cs (toDescK k) -> SortedL Zero cs (toDescTy (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability))

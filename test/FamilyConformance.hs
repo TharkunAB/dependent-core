@@ -68,6 +68,7 @@ checkFamilyKernel = do
     checkRegisteredNeutralFamily
     checkIdxFamily
     checkParamPatAndRepeatFamily
+    checkPromotedGadtFamily
 
 -- | Scope capture kinds in source order and check the exact axiom substitution.
 checkFamilyCaptureOrder :: IO ()
@@ -587,3 +588,263 @@ checkParamPatAndRepeatFamily = do
     -- Keep eitherTy used for readability.
     unless (eitherTy unit bool == tConApp 3 [unit, bool]) (fail "eitherTy helper mismatch")
     putStrLn "PASS ParamPat promoted args, Repeat non-linear LHS, RCoCod/RCoDom endpoint kinding, and 8 rejection controls"
+
+-- | Check promoted GADT family patterns, mixed vanilla+GADT apartness, and rejection controls.
+checkPromotedGadtFamily :: IO ()
+checkPromotedGadtFamily = do
+    let unit = TCon 0
+        bool = TCon 1
+        unitVal = TPro 0 0 [] []
+        trueVal = TPro 1 0 [] []
+        maybeTy a = tConApp 2 [a]
+        nothingVal a = TPro 2 0 [a] []
+        homTy a b = tConApp 3 [a, b]
+        unitDecl = MkDecl [] [MkCon []]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        maybeDecl = MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar 0)]]
+        -- Hom a b:
+        --   0: HomId :: Hom a a
+        --   1: HomComp :: forall c. Hom c b -> Hom a c -> Hom a b
+        --   2: HomMapMaybe :: forall x y. Hom x y -> Hom (Maybe x) (Maybe y)
+        --   3: HomConst :: b -> Hom a b (vanilla constructor in the same datatype)
+        homDecl =
+            MkDecl
+                [KType, KType]
+                [ MkCon [SEq (MkEqn (TVar 0) (TVar 1))]
+                , MkCon
+                    [ SEx KType
+                    , SField TMultMany (homTy (TVar 0) (TVar 1))
+                    , SField TMultMany (homTy (TVar 3) (TVar 1))
+                    ]
+                , MkCon
+                    [ SEx KType
+                    , SEx KType
+                    , SEq (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    , SEq (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    , SField TMultMany (homTy (TVar 3) (TVar 2))
+                    ]
+                , MkCon [SField TMultMany (TVar 0)]
+                ]
+        evalParams = [KType, KType, KTy (homTy (TVar 1) (TVar 0)), KTy (TVar 2)]
+        evalRes = TVar 2
+        -- Branch 0: EvalHom a a HomId x = x
+        -- Captures: [a (1), x (0)]
+        rId =
+            MkFamilyRule
+                [KType, KTy (TVar 0)]
+                [ Capture
+                , Repeat 1
+                , PromotedGadt 3 0 [PVar 1, PVar 1] [GSlotEq (PVar 1)]
+                , Capture
+                ]
+                (TVar 0)
+        -- Branch 1: EvalHom a b (HomComp @c g f) x = EvalHom c b g (EvalHom a c f x)
+        -- Captures: [a (5), b (4), c (3), g (2), f (1), x (0)]
+        rComp =
+            MkFamilyRule
+                [ KType
+                , KType
+                , KType
+                , KTy (homTy (TVar 0) (TVar 1))
+                , KTy (homTy (TVar 3) (TVar 1))
+                , KTy (TVar 4)
+                ]
+                [ Capture
+                , Capture
+                , PromotedGadt 3 1 [PVar 5, PVar 4] [GSlotEx ExTagTy Capture, GSlotField Capture, GSlotField Capture]
+                , Capture
+                ]
+                (TFam 4 [TVar 3, TVar 4, TVar 2, TFam 4 [TVar 5, TVar 3, TVar 1, TVar 0]])
+        -- Branch 2: EvalHom (Maybe x) (Maybe y) (HomMapMaybe @x @y m) Nothing = Nothing
+        -- Captures: [x (2), y (1), m (0)]
+        rMapNothing =
+            MkFamilyRule
+                [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                [ Constructor 2 [Capture]
+                , Constructor 2 [Capture]
+                , PromotedGadt
+                    3
+                    2
+                    [PCon 2 [PVar 2], PCon 2 [PVar 1]]
+                    [ GSlotEx ExTagTy (Repeat 2)
+                    , GSlotEx ExTagTy (Repeat 1)
+                    , GSlotEq (PCon 2 [PVar 2])
+                    , GSlotEq (PCon 2 [PVar 1])
+                    , GSlotField Capture
+                    ]
+                , Promoted 2 0 [PVar 2] []
+                ]
+                (nothingVal (TVar 1))
+        -- Branch 3: EvalHom a b (HomConst y) x = y (vanilla Promoted in same closed family)
+        -- Captures: [a (3), b (2), y (1), x (0)]
+        rConst =
+            MkFamilyRule
+                [KType, KType, KTy (TVar 0), KTy (TVar 2)]
+                [ Capture
+                , Capture
+                , Promoted 3 3 [PVar 3, PVar 2] [Capture]
+                , Capture
+                ]
+                (TVar 1)
+        evalDecl = MkIdxFamilyDecl evalParams evalRes ClosedEquations [rId, rComp, rMapNothing, rConst]
+        -- Open family mixing PromotedGadt (tag 0) and vanilla Promoted (tag 3) on Hom.
+        openMixedDecl =
+            MkFamilyDecl
+                [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                OpenEquations
+                [ MkFamilyRule
+                    [KType]
+                    [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]]
+                    unit
+                , MkFamilyRule
+                    [KType, KType, KTy (TVar 0)]
+                    [Capture, Capture, Promoted 3 3 [PVar 2, PVar 1] [Capture]]
+                    bool
+                ]
+        baseDecls = [unitDecl, boolDecl, maybeDecl, homDecl]
+        sig = baseDecls ++ [evalDecl, openMixedDecl]
+        yes msg co l r = case coSynth sig NoRoles [] co of
+            Just (CoSynth a b pf) | a == l && b == r && coSize pf > 0 -> pure ()
+            _ -> fail msg
+        no msg co = unless (isNothing (coSynth sig NoRoles [] co)) (fail msg)
+        noWf s msg = unless (isNothing (wfSig s)) (fail msg)
+    case wfSig sig of
+        Just wf | wfSigSize wf > 0 -> pure ()
+        _ -> fail "PromotedGadt signature rejected by wfSig"
+    let homId a = TTm (ECon 3 0 [a, a] [TagCo] [] [RANom (CoRefl a)] [])
+        homComp a c b g f = TTm (ECon 3 1 [a, b] [TagTy, TagTm, TagTm] [c] [] [unreflect g, unreflect f])
+        homMapMaybe x y m =
+            TTm
+                ( ECon
+                    3
+                    2
+                    [maybeTy x, maybeTy y]
+                    [TagTy, TagTy, TagCo, TagCo, TagTm]
+                    [x, y]
+                    [RANom (CoRefl (maybeTy x)), RANom (CoRefl (maybeTy y))]
+                    [unreflect m]
+                )
+        homConst a b y = TPro 3 3 [a, b] [y]
+        idUnit = homId unit
+        constUnitBool = homConst unit bool trueVal
+        compVal = homComp unit unit bool constUnitBool idUnit
+        mapVal = homMapMaybe unit bool constUnitBool
+    -- 1. All 4 closed branches of EvalHom reduce and developAt contracts each one.
+    yes "EvalHom HomId" (CoFamily 4 0 [unit, unitVal] [unit, unit, idUnit, unitVal]) (TFam 4 [unit, unit, idUnit, unitVal]) unitVal
+    yes
+        "EvalHom HomComp"
+        (CoFamily 4 1 [unit, bool, unit, constUnitBool, idUnit, unitVal] [unit, bool, compVal, unitVal])
+        (TFam 4 [unit, bool, compVal, unitVal])
+        (TFam 4 [unit, bool, constUnitBool, TFam 4 [unit, unit, idUnit, unitVal]])
+    yes
+        "EvalHom HomMapMaybe Nothing"
+        (CoFamily 4 2 [unit, bool, constUnitBool] [maybeTy unit, maybeTy bool, mapVal, nothingVal unit])
+        (TFam 4 [maybeTy unit, maybeTy bool, mapVal, nothingVal unit])
+        (nothingVal bool)
+    yes
+        "EvalHom vanilla HomConst after PromotedGadt branches"
+        (CoFamily 4 3 [unit, bool, trueVal, unitVal] [unit, bool, constUnitBool, unitVal])
+        (TFam 4 [unit, bool, constUnitBool, unitVal])
+        trueVal
+    unless (developAt sig 4 (map eraseTy [unit, unit, idUnit, unitVal]) (map eraseTy [unit, unit, idUnit, unitVal]) == eraseTy unitVal) $
+        fail "developAt failed on EvalHom HomId"
+    unless (developAt sig 4 (map eraseTy [maybeTy unit, maybeTy bool, mapVal, nothingVal unit]) (map eraseTy [maybeTy unit, maybeTy bool, mapVal, nothingVal unit]) == eraseTy (nothingVal bool)) $
+        fail "developAt failed on EvalHom HomMapMaybe Nothing"
+    unless (developAt sig 4 (map eraseTy [unit, bool, constUnitBool, unitVal]) (map eraseTy [unit, bool, constUnitBool, unitVal]) == eraseTy trueVal) $
+        fail "developAt failed on EvalHom HomConst"
+    -- 2. Open family mixing PromotedGadt and vanilla Promoted reduces both branches.
+    yes "OpenMixed HomId" (CoFamily 5 0 [unit] [unit, unit, idUnit]) (TFam 5 [unit, unit, idUnit]) unit
+    yes "OpenMixed HomConst" (CoFamily 5 1 [unit, bool, trueVal] [unit, bool, constUnitBool]) (TFam 5 [unit, bool, constUnitBool]) bool
+    -- 3. Negative controls (8 rejections).
+    no "EvalHom skipped HomId onto HomConst" (CoFamily 4 3 [unit, unit, unitVal, unitVal] [unit, unit, idUnit, unitVal])
+    no
+        "EvalHom accepted mismatched Repeat existential"
+        ( CoFamily
+            4
+            2
+            [bool, bool, homConst bool bool trueVal]
+            [maybeTy unit, maybeTy bool, mapVal, nothingVal unit]
+        )
+    -- Vanilla constructor encoded as PromotedGadt must fail KTm (reflect e :~: TTm e).
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    ClosedEquations
+                    [MkFamilyRule [KType, KType, KTy (TVar 0)] [Capture, Capture, PromotedGadt 3 3 [PVar 2, PVar 1] [GSlotField Capture]] unit]
+               ]
+        )
+        "vanilla constructor encoded via PromotedGadt accepted"
+    -- Wrong ExSlotTag must fail slotOrder check.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    ClosedEquations
+                    [ MkFamilyRule
+                        [KType, KType, KType, KTy (homTy (TVar 0) (TVar 1)), KTy (homTy (TVar 3) (TVar 1))]
+                        [Capture, Capture, PromotedGadt 3 1 [PVar 4, PVar 3] [GSlotEx ExTagTyK Capture, GSlotField Capture, GSlotField Capture]]
+                        unit
+                    ]
+               ]
+        )
+        "PromotedGadt with wrong ExSlotTag accepted"
+    -- Wrong GSlotEq type must fail TyCon equality check.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    ClosedEquations
+                    [MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PCon 0 [])]] unit]
+               ]
+        )
+        "PromotedGadt with wrong GSlotEq type accepted"
+    -- Missing GSlotEq slot must fail slotOrder check.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    ClosedEquations
+                    [MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] []] unit]
+               ]
+        )
+        "PromotedGadt with missing GSlotEq accepted"
+    -- Overlapping open PromotedGadt rules must fail consistentRules.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    OpenEquations
+                    [ MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] unit
+                    , MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] bool
+                    ]
+               ]
+        )
+        "overlapping open PromotedGadt rules accepted"
+    -- Out-of-scope Repeat inside GSlotEx must fail wfSig.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    ClosedEquations
+                    [ MkFamilyRule
+                        [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                        [ Constructor 2 [Capture]
+                        , Constructor 2 [Capture]
+                        , PromotedGadt
+                            3
+                            2
+                            [PCon 2 [PVar 2], PCon 2 [PVar 1]]
+                            [ GSlotEx ExTagTy (Repeat 9)
+                            , GSlotEx ExTagTy (Repeat 1)
+                            , GSlotEq (PCon 2 [PVar 2])
+                            , GSlotEq (PCon 2 [PVar 1])
+                            , GSlotField Capture
+                            ]
+                        ]
+                        unit
+                    ]
+               ]
+        )
+        "out-of-scope Repeat inside GSlotEx accepted"
+    putStrLn "PASS PromotedGadt closed/open families, mixed vanilla+GADT apartness, and 8 rejection controls"

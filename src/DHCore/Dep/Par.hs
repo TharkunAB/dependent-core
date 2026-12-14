@@ -166,8 +166,8 @@ import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq
 import DHCore.Dep.Erase
 import DHCore.Dep.Family.Development
 import DHCore.Dep.Family.Equation
-import DHCore.Dep.Family.Match (MatchU (..), MatchesU (..), MissU (..), MissesU (..))
-import DHCore.Dep.Family.Pattern (FamilyPat (..))
+import DHCore.Dep.Family.Match (MatchGadtSlotsU (..), MatchU (..), MatchesU (..), MissGadtSlotsU (..), MissU (..), MissesU (..))
+import DHCore.Dep.Family.Pattern (FamilyPat (..), GadtSlotPat (..))
 import DHCore.Dep.Family.Redex (developAtLaw (..))
 import DHCore.Dep.Family.Select
 import DHCore.Dep.Prim (PrimLit (LInt))
@@ -550,6 +550,28 @@ stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv t
 stepFamilyMatch (Promoted _ _ _ ps) (UCon (Succ _) _ args) suffix (MatchPromoted matches) (PNCon psStep) tailStep =
     case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchPromoted match) step
+stepFamilyMatch (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) suffix (MatchPromotedGadt matches) (PNCon psStep) tailStep =
+    case stepGadtSlotsMatch ss args suffix matches psStep tailStep of
+        MatchedStep env match step -> MatchedStep env (MatchPromotedGadt match) step
+
+stepGadtSlotsMatch ::
+    foreach (ss :: List GadtSlotPat) (us :: List U) (suffix :: List U) ->
+    MatchGadtSlotsU ss us suf env ->
+    ParsNom sig us vs ->
+    ParsNom sig suf suffix ->
+    MatchedStep sig env (MatchGadtSlotsU ss vs suffix)
+stepGadtSlotsMatch [] [] suffix MatchGadtNil PNNil tailStep = MatchedStep suffix MatchGadtNil tailStep
+stepGadtSlotsMatch (GSlotEx _ p : ss) (u : us) suffix (MatchGadtEx _ headMatch tailMatch) (PNCons uv rest) tailStep =
+    case stepFamilyMatch p u suffix headMatch uv tailStep of
+        MatchedStep mid nextHead midStep -> case stepGadtSlotsMatch ss us mid tailMatch rest midStep of
+            MatchedStep env nextTail envStep -> MatchedStep env (MatchGadtEx (Is mid) nextHead nextTail) envStep
+stepGadtSlotsMatch (GSlotEq _ : ss) (_ : us) suffix (MatchGadtEq tailMatch) (PNCons _ rest) tailStep =
+    case stepGadtSlotsMatch ss us suffix tailMatch rest tailStep of
+        MatchedStep env nextTail envStep -> MatchedStep env (MatchGadtEq nextTail) envStep
+stepGadtSlotsMatch (GSlotField p : ss) (u : us) suffix (MatchGadtField _ headMatch tailMatch) (PNCons uv rest) tailStep =
+    case stepFamilyMatch p u suffix headMatch uv tailStep of
+        MatchedStep mid nextHead midStep -> case stepGadtSlotsMatch ss us mid tailMatch rest midStep of
+            MatchedStep env nextTail envStep -> MatchedStep env (MatchGadtField (Is mid) nextHead nextTail) envStep
 
 stepFamilyMatches ::
     foreach (ps :: List FamilyPat) (us :: List U) (suffix :: List U) ->
@@ -570,6 +592,15 @@ stepFamilyMiss (Promoted _ _ _ _) _ (MissPromotedDecl neq) (PNCon _) = MissPromo
 stepFamilyMiss (Promoted _ _ _ _) _ (MissPromotedTag neq) (PNCon _) = MissPromotedTag neq
 stepFamilyMiss (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) (PNCon psStep) =
     MissPromotedBelow (stepFamilyMisses ps args miss psStep)
+stepFamilyMiss (PromotedGadt _ _ _ _) _ (MissPromotedGadtDecl neq) (PNCon _) = MissPromotedGadtDecl neq
+stepFamilyMiss (PromotedGadt _ _ _ _) _ (MissPromotedGadtTag neq) (PNCon _) = MissPromotedGadtTag neq
+stepFamilyMiss (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MissPromotedGadtBelow miss) (PNCon psStep) =
+    MissPromotedGadtBelow (stepGadtSlotsMiss ss args miss psStep)
+
+stepGadtSlotsMiss :: foreach (ss :: List GadtSlotPat) (us :: List U) -> MissGadtSlotsU ss us -> ParsNom sig us vs -> MissGadtSlotsU ss vs
+stepGadtSlotsMiss (GSlotEx _ p : _) (u : _) (MissGadtExHere miss) (PNCons step _) = MissGadtExHere (stepFamilyMiss p u miss step)
+stepGadtSlotsMiss (GSlotField p : _) (u : _) (MissGadtFieldHere miss) (PNCons step _) = MissGadtFieldHere (stepFamilyMiss p u miss step)
+stepGadtSlotsMiss (_ : ss) (_ : us) (MissGadtThere miss) (PNCons _ rest) = MissGadtThere (stepGadtSlotsMiss ss us miss rest)
 
 stepFamilyMisses :: foreach (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> ParsNom sig us vs -> MissesU ps vs
 stepFamilyMisses (p : _) (u : _) (MissHere miss) (PNCons step _) = MissHere (stepFamilyMiss p u miss step)
@@ -583,6 +614,20 @@ shiftFamilyMatch c (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMatches c ps as mp)
 shiftFamilyMatch c (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
     MatchPromoted (shiftFamilyMatches c ps args matches)
+shiftFamilyMatch c (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MatchPromotedGadt matches) =
+    MatchPromotedGadt (shiftGadtSlotsMatch c ss args matches)
+
+shiftGadtSlotsMatch ::
+    foreach (c :: Nat) (ss :: List GadtSlotPat) (us :: List U) ->
+    MatchGadtSlotsU ss us suf env ->
+    MatchGadtSlotsU ss (shiftUs c us) (shiftUs c suf) (shiftUs c env)
+shiftGadtSlotsMatch _ [] [] MatchGadtNil = MatchGadtNil
+shiftGadtSlotsMatch c (GSlotEx _ p : ss) (u : us) (MatchGadtEx (Is mid) m ms) =
+    MatchGadtEx (Is (shiftUs c mid)) (shiftFamilyMatch c p u m) (shiftGadtSlotsMatch c ss us ms)
+shiftGadtSlotsMatch c (GSlotEq _ : ss) (_ : us) (MatchGadtEq ms) =
+    MatchGadtEq (shiftGadtSlotsMatch c ss us ms)
+shiftGadtSlotsMatch c (GSlotField p : ss) (u : us) (MatchGadtField (Is mid) m ms) =
+    MatchGadtField (Is (shiftUs c mid)) (shiftFamilyMatch c p u m) (shiftGadtSlotsMatch c ss us ms)
 
 shiftFamilyMatches :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (shiftUs c us) (shiftUs c suf) (shiftUs c env)
 shiftFamilyMatches c [] [] MatchNil = MatchNil
@@ -598,6 +643,15 @@ shiftFamilyMiss _ (Promoted _ _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl
 shiftFamilyMiss _ (Promoted _ _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
 shiftFamilyMiss c (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
     MissPromotedBelow (shiftFamilyMisses c ps args miss)
+shiftFamilyMiss _ (PromotedGadt _ _ _ _) _ (MissPromotedGadtDecl neq) = MissPromotedGadtDecl neq
+shiftFamilyMiss _ (PromotedGadt _ _ _ _) _ (MissPromotedGadtTag neq) = MissPromotedGadtTag neq
+shiftFamilyMiss c (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MissPromotedGadtBelow miss) =
+    MissPromotedGadtBelow (shiftGadtSlotsMiss c ss args miss)
+
+shiftGadtSlotsMiss :: foreach (c :: Nat) (ss :: List GadtSlotPat) (us :: List U) -> MissGadtSlotsU ss us -> MissGadtSlotsU ss (shiftUs c us)
+shiftGadtSlotsMiss c (GSlotEx _ p : _) (u : _) (MissGadtExHere m) = MissGadtExHere (shiftFamilyMiss c p u m)
+shiftGadtSlotsMiss c (GSlotField p : _) (u : _) (MissGadtFieldHere m) = MissGadtFieldHere (shiftFamilyMiss c p u m)
+shiftGadtSlotsMiss c (_ : ss) (_ : us) (MissGadtThere m) = MissGadtThere (shiftGadtSlotsMiss c ss us m)
 
 shiftFamilyMisses :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (shiftUs c us)
 shiftFamilyMisses c (p : _) (u : _) (MissHere m) = MissHere (shiftFamilyMiss c p u m)
@@ -611,6 +665,20 @@ substFamilyMatch c s (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMatches c s ps as mp)
 substFamilyMatch c s (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
     MatchPromoted (substFamilyMatches c s ps args matches)
+substFamilyMatch c s (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MatchPromotedGadt matches) =
+    MatchPromotedGadt (substGadtSlotsMatch c s ss args matches)
+
+substGadtSlotsMatch ::
+    foreach (c :: Nat) (s :: U) (ss :: List GadtSlotPat) (us :: List U) ->
+    MatchGadtSlotsU ss us suf env ->
+    MatchGadtSlotsU ss (substUs c s us) (substUs c s suf) (substUs c s env)
+substGadtSlotsMatch _ _ [] [] MatchGadtNil = MatchGadtNil
+substGadtSlotsMatch c s (GSlotEx _ p : ss) (u : us) (MatchGadtEx (Is mid) m ms) =
+    MatchGadtEx (Is (substUs c s mid)) (substFamilyMatch c s p u m) (substGadtSlotsMatch c s ss us ms)
+substGadtSlotsMatch c s (GSlotEq _ : ss) (_ : us) (MatchGadtEq ms) =
+    MatchGadtEq (substGadtSlotsMatch c s ss us ms)
+substGadtSlotsMatch c s (GSlotField p : ss) (u : us) (MatchGadtField (Is mid) m ms) =
+    MatchGadtField (Is (substUs c s mid)) (substFamilyMatch c s p u m) (substGadtSlotsMatch c s ss us ms)
 
 substFamilyMatches :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (substUs c s us) (substUs c s suf) (substUs c s env)
 substFamilyMatches c s [] [] MatchNil = MatchNil
@@ -626,6 +694,15 @@ substFamilyMiss _ _ (Promoted _ _ _ _) _ (MissPromotedDecl neq) = MissPromotedDe
 substFamilyMiss _ _ (Promoted _ _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
 substFamilyMiss c s (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
     MissPromotedBelow (substFamilyMisses c s ps args miss)
+substFamilyMiss _ _ (PromotedGadt _ _ _ _) _ (MissPromotedGadtDecl neq) = MissPromotedGadtDecl neq
+substFamilyMiss _ _ (PromotedGadt _ _ _ _) _ (MissPromotedGadtTag neq) = MissPromotedGadtTag neq
+substFamilyMiss c s (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MissPromotedGadtBelow miss) =
+    MissPromotedGadtBelow (substGadtSlotsMiss c s ss args miss)
+
+substGadtSlotsMiss :: foreach (c :: Nat) (s :: U) (ss :: List GadtSlotPat) (us :: List U) -> MissGadtSlotsU ss us -> MissGadtSlotsU ss (substUs c s us)
+substGadtSlotsMiss c s (GSlotEx _ p : _) (u : _) (MissGadtExHere m) = MissGadtExHere (substFamilyMiss c s p u m)
+substGadtSlotsMiss c s (GSlotField p : _) (u : _) (MissGadtFieldHere m) = MissGadtFieldHere (substFamilyMiss c s p u m)
+substGadtSlotsMiss c s (_ : ss) (_ : us) (MissGadtThere m) = MissGadtThere (substGadtSlotsMiss c s ss us m)
 
 substFamilyMisses :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (substUs c s us)
 substFamilyMisses c s (p : _) (u : _) (MissHere m) = MissHere (substFamilyMiss c s p u m)

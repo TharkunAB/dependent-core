@@ -1030,6 +1030,12 @@ matchSize MatchCapture = 1
 matchSize MatchRepeat = 1
 matchSize (MatchCon (Is _) Refl ms) = 1 + matchesSize ms
 matchSize (MatchPromoted ms) = 1 + matchesSize ms
+matchSize (MatchPromotedGadt ms) = 1 + matchGadtSlotsSize ms
+matchGadtSlotsSize :: MatchGadtSlotsU ss args suf env -> Int
+matchGadtSlotsSize MatchGadtNil = 1
+matchGadtSlotsSize (MatchGadtEx (Is _) m ms) = 1 + matchSize m + matchGadtSlotsSize ms
+matchGadtSlotsSize (MatchGadtEq ms) = 1 + matchGadtSlotsSize ms
+matchGadtSlotsSize (MatchGadtField (Is _) m ms) = 1 + matchSize m + matchGadtSlotsSize ms
 missesSize :: MissesU ps args -> Int
 missesSize (MissHere m) = 1 + missSize m
 missesSize (MissThere ms) = 1 + missesSize ms
@@ -1039,6 +1045,13 @@ missSize (MissBelow (Is _) Refl m) = 1 + missesSize m
 missSize (MissPromotedDecl neq) = 1 + neqSize neq
 missSize (MissPromotedTag neq) = 1 + neqSize neq
 missSize (MissPromotedBelow m) = 1 + missesSize m
+missSize (MissPromotedGadtDecl neq) = 1 + neqSize neq
+missSize (MissPromotedGadtTag neq) = 1 + neqSize neq
+missSize (MissPromotedGadtBelow m) = 1 + missGadtSlotsSize m
+missGadtSlotsSize :: MissGadtSlotsU ss args -> Int
+missGadtSlotsSize (MissGadtExHere m) = 1 + missSize m
+missGadtSlotsSize (MissGadtFieldHere m) = 1 + missSize m
+missGadtSlotsSize (MissGadtThere ms) = 1 + missGadtSlotsSize ms
 
 -- | Force each step of the recorded package computation.
 traceSize :: StepsTo sig g p q -> Int

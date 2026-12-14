@@ -1,12 +1,36 @@
 {-# LANGUAGE DependentTypes #-}
 
 -- | Patterns for saturated type-family equations.
-module DHCore.Dep.Family.Pattern (ParamPat (..), FamilyPat (..), FamilyMode (..)) where
+module DHCore.Dep.Family.Pattern (
+    ExSlotTag (..),
+    GadtSlotPat (..),
+    ParamPat (..),
+    FamilyPat (..),
+    FamilyMode (..),
+    exSlotTag (..),
+    gadtSlotOrder (..),
+) where
 
 import DHCore.Dep.Family.RegistryToken (LinkedRegistryToken)
-import DHCore.Dep.Syntax (MatchFlag, TermMode)
+import DHCore.Dep.Syntax (MatchFlag, SlotTag (..), TermMode)
 import Data.Nat.Dependent (Nat)
 import GHC.List (List)
+
+-- | Kind-class tag of an existential slot inside a promoted GADT pattern.
+data ExSlotTag
+    = ExTagTy
+    | ExTagTyK
+    | ExTagTyArr
+    deriving (Eq, Show)
+
+{- | One constructor slot pattern inside a promoted GADT family pattern, in
+declaration telescope order.
+-}
+data GadtSlotPat
+    = GSlotEx ExSlotTag FamilyPat
+    | GSlotEq ParamPat
+    | GSlotField FamilyPat
+    deriving (Eq, Show)
 
 {- | Binder-free type parameter inside a promoted family pattern.
 Each 'PVar' refers to a capture variable in the rule telescope.
@@ -33,7 +57,21 @@ data FamilyPat
     | Repeat Nat
     | Constructor Nat (List FamilyPat)
     | Promoted Nat Nat (List ParamPat) (List FamilyPat)
+    | PromotedGadt Nat Nat (List ParamPat) (List GadtSlotPat)
     deriving (Eq, Show)
+
+-- | Map an existential slot tag to its constructor 'SlotTag'.
+exSlotTag :: ExSlotTag -> SlotTag
+exSlotTag ExTagTy = TagTy
+exSlotTag ExTagTyK = TagTyK
+exSlotTag ExTagTyArr = TagTyArr
+
+-- | Reconstruct the declaration slot order of a promoted GADT pattern.
+gadtSlotOrder :: List GadtSlotPat -> List SlotTag
+gadtSlotOrder [] = []
+gadtSlotOrder (GSlotEx tag _ : ss) = exSlotTag tag : gadtSlotOrder ss
+gadtSlotOrder (GSlotEq _ : ss) = TagCo : gadtSlotOrder ss
+gadtSlotOrder (GSlotField _ : ss) = TagTm : gadtSlotOrder ss
 
 -- | Open equations are disjoint. Closed equations use declaration order.
 data FamilyMode
