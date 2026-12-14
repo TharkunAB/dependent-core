@@ -10,6 +10,7 @@ module DHCore.DepImport.Family (
     FamilyFlavour (..),
     FamilyUse (..),
     lookupFamily,
+    checkOpenApartness,
     specializedBranches,
     closedCoveringBranch,
     constraintNormalizationApplication,

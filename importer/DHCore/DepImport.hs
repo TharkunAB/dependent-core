@@ -360,6 +360,15 @@ data St = St
     {- ^ Complete portable registries for allocated or seeded 'RegisteredNeutral'
     declarations.
     -}
+    , stFamilyBranchMap :: IntMap.IntMap (IntMap.IntMap Int)
+    {- ^ Mapping from canonical 'Fam.familyBranches' indices to kernel rule
+    indices for each translated or verified family declaration.
+    -}
+    , stInDecl :: !Bool
+    {- ^ True while translating a signature declaration in 'trDeclMaskedWithMap'.
+    During 'wfSig', 'Check.DuringValidation' cannot validate the right endpoint
+    of an index-valued 'CoFamily' coercion inside a declaration.
+    -}
     }
 
 {- Note [Sharing closed source-table definitions]
@@ -2707,18 +2716,18 @@ trTyBridge envC envO eqs t
                             | isNormalizedPromotedResult tc args -> do
                                 (use, _, _) <- trPromotedFamilyUse tc args
                                 trTyBridge envC envO eqs (Fam.useRhs use)
-                            | Fam.appliedPromotedResultFamily tc args -> do
-                                use <- trAppliedPromotedFamilyUse tc args
-                                trTyBridge envC envO eqs (Fam.useRhs use)
-                            | isTypeFamilyTyCon tc ->
-                                if length args > length (tyConTyVars tc)
-                                    then bridgeTerm envC envO eqs t
-                                    else do
-                                        let mask = maskOf tc args
-                                        checkFamilyClassifierMask tc args mask
-                                        (f, declSlots) <- tyConInfoMasked tc mask
-                                        slotCos <- mapM (slotBridgeCo envC envO) declSlots
-                                        CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
+                            | isTypeFamilyTyCon tc -> do
+                                mApplied <- tryAppliedPromotedFamilyUse tc args
+                                case mApplied of
+                                    Just use -> trTyBridge envC envO eqs (Fam.useRhs use)
+                                    Nothing
+                                        | length args > length (tyConTyVars tc) -> bridgeTerm envC envO eqs t
+                                        | otherwise -> do
+                                            let mask = maskOf tc args
+                                            checkFamilyClassifierMask tc args mask
+                                            (f, declSlots) <- tyConInfoMasked tc mask
+                                            slotCos <- mapM (slotBridgeCo envC envO) declSlots
+                                            CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
                         Nothing -> case isPromotedDataCon_maybe tc of
                             Just dc | isVanillaDataCon dc && not (retainedTele dc) -> case stripPromotedDataConMatchabilityArgs dc args of
                                 Nothing -> bridgeTerm envC envO eqs t
@@ -4788,7 +4797,7 @@ tyConInfoMasked tc mask = do
                 if extra == 0
                     then do
                         M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
-                        checkCachedDeclaration tc' mask' [] decl
+                        checkCachedDeclaration i tc' mask' [] decl
                         pure (i, [])
                     else do
                         slots <- computeDeclSlots tc' mask'
@@ -4798,7 +4807,7 @@ tyConInfoMasked tc mask = do
                         (slotKs, _) <- trDeclSlotKinds slots
                         unless (take extra declKs == slotKs) $
                             failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc')
-                        checkCachedDeclaration tc' mask' slots decl
+                        checkCachedDeclaration i tc' mask' slots decl
                         pure (i, slots)
 
     allocFreshDecl tc' mask' key = do
@@ -4821,12 +4830,15 @@ tyConInfoMasked tc mask = do
                         , stNext = i + 1
                         }
                     )
-        decl <- trDeclMasked tc' mask' slots
+        (decl, mBranchMap) <- trDeclMaskedWithMap (Just i) tc' mask' slots
         M $ \s ->
             let live = case decl of
                     MkDecl{} -> IntMap.insert i tc' (stLiveCaseDecls s)
                     _ -> stLiveCaseDecls s
-             in Right ((), s{stDecls = Map.insert i decl (stDecls s), stLiveCaseDecls = live})
+                bmaps = case mBranchMap of
+                    Just bmap -> IntMap.insert i bmap (stFamilyBranchMap s)
+                    Nothing -> stFamilyBranchMap s
+             in Right ((), s{stDecls = Map.insert i decl (stDecls s), stLiveCaseDecls = live, stFamilyBranchMap = bmaps})
         pure (i, slots)
 
     lookupCachedRegistered tc' = case portableName (tyConName tc') of
@@ -5448,10 +5460,11 @@ trTy' env t = case t of
                 | isNormalizedPromotedResult tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
                     trTy env (Fam.useRhs use)
-                | Fam.appliedPromotedResultFamily tc args -> do
-                    use <- trAppliedPromotedFamilyUse tc args
-                    trTy env (Fam.useRhs use)
-                | isTypeFamilyTyCon tc -> trFamilyTy env tc args
+                | isTypeFamilyTyCon tc -> do
+                    mApplied <- tryAppliedPromotedFamilyUse tc args
+                    case mApplied of
+                        Just use -> trTy env (Fam.useRhs use)
+                        Nothing -> trFamilyTy env tc args
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
@@ -6048,33 +6061,34 @@ tyExpr' env t = case t of
                 | isNormalizedPromotedResult tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
-                | Fam.appliedPromotedResultFamily tc args -> do
-                    use <- trAppliedPromotedFamilyUse tc args
-                    tyExpr env (Fam.useRhs use)
-                | isTypeFamilyTyCon tc
-                , let arity = length (tyConTyVars tc)
-                , length args > arity
-                , let (famArgs, extraArgs) = splitAt arity args
-                      famTy = mkTyConApp tc famArgs
-                , Fam.isValueIdxKind (typeKind famTy) -> do
-                    tf <- trOrdinaryFamilyTy env tc famArgs
-                    case tf of
-                        TFam{} -> applyCallArgs env (typeKind famTy) (ETy tf) extraArgs
-                        _ -> failM ("oversaturated family did not translate to TFam: " ++ pp t)
-                | isTypeFamilyTyCon tc
-                , Fam.isValueIdxKind (typeKind t) -> do
-                    ordinary <- tryM (trOrdinaryFamilyTy env tc args)
-                    case ordinary of
-                        Right tf@TFam{} -> pure (ETy tf)
-                        _
+                | isTypeFamilyTyCon tc -> do
+                    mApplied <- tryAppliedPromotedFamilyUse tc args
+                    case mApplied of
+                        Just use -> tyExpr env (Fam.useRhs use)
+                        Nothing
+                            | let arity = length (tyConTyVars tc)
+                            , length args > arity
+                            , let (famArgs, extraArgs) = splitAt arity args
+                                  famTy = mkTyConApp tc famArgs
+                            , Fam.isValueIdxKind (typeKind famTy) -> do
+                                tf <- trOrdinaryFamilyTy env tc famArgs
+                                case tf of
+                                    TFam{} -> applyCallArgs env (typeKind famTy) (ETy tf) extraArgs
+                                    _ -> failM ("oversaturated family did not translate to TFam: " ++ pp t)
+                            | Fam.isValueIdxKind (typeKind t) -> do
+                                ordinary <- tryM (trOrdinaryFamilyTy env tc args)
+                                case ordinary of
+                                    Right tf@TFam{} -> pure (ETy tf)
+                                    _
+                                        | Fam.knownCarrierBindShape tc args -> do
+                                            result <- tryM (trKnownCarrierBind env tc args)
+                                            either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
+                                        | Left err <- ordinary -> failM err
+                                        | otherwise -> failM ("unsupported term in a type: " ++ pp t)
                             | Fam.knownCarrierBindShape tc args -> do
                                 result <- tryM (trKnownCarrierBind env tc args)
                                 either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
-                            | Left err <- ordinary -> failM err
                             | otherwise -> failM ("unsupported term in a type: " ++ pp t)
-                | Fam.knownCarrierBindShape tc args -> do
-                    result <- tryM (trKnownCarrierBind env tc args)
-                    either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -6269,13 +6283,13 @@ A failed comparison discards changes to the importer state.
 -}
 
 -- | Check a seeded declaration against the live specialized telescope.
-checkCachedDeclaration :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
-checkCachedDeclaration tc mask slots cached
+checkCachedDeclaration :: Int -> TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
+checkCachedDeclaration i tc mask slots cached
     | isClosedPromoted || isFixedRecordMask tc mask = do
         live <- trDeclMasked tc mask slots
         unless (live == cached) $
             failM ("upstream .ohs " ++ telescope ++ " disagrees with live GHC: " ++ pp tc)
-    | otherwise = checkCachedFamily tc mask slots cached
+    | otherwise = checkCachedFamily i tc mask slots cached
   where
     isClosedPromoted = isJust (closedPromotedMask tc mask)
     telescope
@@ -6283,12 +6297,15 @@ checkCachedDeclaration tc mask slots cached
         | otherwise = "fixed record telescope"
 
 -- | Compare a seeded family to its live declaration. See Note [Seeded family tables].
-checkCachedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
-checkCachedFamily tc mask slots cached =
+checkCachedFamily :: Int -> TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
+checkCachedFamily i tc mask slots cached =
     when (isTypeFamilyTyCon tc || cachedIsFamily) $ do
-        live <- trDeclMasked tc mask slots
+        (live, mBranchMap) <- trDeclMaskedWithMap (Just i) tc mask slots
         unless (live == cached) $
             failM ("upstream .ohs " ++ familyClass ++ " family table disagrees with live GHC: " ++ pp tc)
+        case mBranchMap of
+            Just bmap -> M (\s -> Right ((), s{stFamilyBranchMap = IntMap.insert i bmap (stFamilyBranchMap s)}))
+            Nothing -> pure ()
   where
     cachedIsFamily = case cached of
         MkFamilyDecl{} -> True
@@ -6301,74 +6318,154 @@ checkCachedFamily tc mask slots cached =
         (Just OpenTypeFamilyTyCon, _) | hasDatatypeClassifier mask -> "specialized open"
         _ -> "open"
 
+{- Note [Open family partial-rule translation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An open type family in GHC only exposes the equations from imported modules.
+Its kernel mode 'OpenEquations' checks only that the translated equations are
+pairwise apart and never derives apartness from omitted equations. A closed
+type family ('ClosedEquations') depends on its full ordered prefix, so closed
+families never omit any equation.
+
+For an open family with live equations under @mask@, translate each equation
+under 'tryM' so failed branches leave the importer state unchanged. Keep every
+equation that translates cleanly, with three fail-closed guards:
+
+  1. If live equations exist and none translate, fail with the first branch
+     error so unspecialized open families still fall back to
+     'RegisteredNeutral' and specialized families report the error.
+  2. If any live equation is omitted, verify 'Fam.checkOpenApartness' across
+     all specialized live equations so an omitted equation cannot hide an
+     overlap.
+  3. Record the map from canonical 'Fam.familyBranches' indices to compressed
+     kernel rule indices in 'stFamilyBranchMap', and reject any 'CoFamily'
+     axiom whose source branch is absent from that map.
+-}
+
 {- | Translate the declaration of a datatype, newtype, boxed equality, or type
 family with the given @Type@-instantiation mask and leading Form A value slots.
 Parameters are in standard de Bruijn telescope order (later parameters at
-smaller indices, most recent at 0). See Note [Form A declarations over slots]
-and Note [Form A family slot ordering].
+smaller indices, most recent at 0). See Note [Form A declarations over slots],
+Note [Form A family slot ordering], and
+Note [Open family partial-rule translation].
 -}
 trDeclMasked :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> M Decl
-trDeclMasked tc mask declSlots
-    | isTypeFamilyTyCon tc = do
-        families <- M (\st -> Right (stFamily st, st))
-        decl <- either failM pure (Fam.lookupFamily families tc)
-        let tvs = tyConTyVars tc
-            kSubst = maskSubst mask tvs
-            resGhcKind = TySubst.substTy kSubst (tyConResKind tc)
-            isLiftedRes = isLiftedTypeKind resGhcKind
-            isIdxRes = not isLiftedRes && Fam.isValueIdxKind resGhcKind
-            mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
-        unless (isLiftedRes || isIdxRes) (failM "family result requires a lifted representation")
-        (slotKs, slotEnv) <- trDeclSlotKinds declSlots
-        -- See Note [Form A family slot ordering].
-        unless (and [isJust (I.elaborateK Zero depth k) | (depth, k) <- zip (iterate Succ Zero) slotKs]) $
-            failM ("family slot kind is outside its preceding slots: " ++ pp tc)
-        (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst (unmasked mask tvs)
-        mResTy <-
-            if isLiftedRes
-                then pure Nothing
-                else Just <$> trLiftedTy paramEnv resGhcKind
-        allRules <- mapM (fmap (\(_, _, r) -> r) . trFamilyRule tc declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
-        rules <- case Fam.closedCoveringBranch decl of
-            Nothing -> pure allRules
-            Just _ -> case allRules of
-                [MkFamilyRule _ ps first, fallback@(MkFamilyRule _ covers rhs)]
-                    | null declSlots && all isNothing mask && all (== Capture) covers
-                    , substParams (revTys (patternArgs Zero ps)) rhs == first ->
-                        pure [fallback]
-                _ -> failM "closed family covering equation disagrees with the translated declaration"
-        unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
-        pure $ case mResTy of
-            Nothing -> MkFamilyDecl (slotKs ++ valKs) mode rules
-            Just resTy -> MkIdxFamilyDecl (slotKs ++ valKs) resTy mode rules
-    | isBoxedEqTyCon tc = case mask of
-        [Nothing, Nothing, Nothing] ->
-            pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]])
-        [Just kGhc, Nothing, Nothing] -> do
-            k <- trKind [] kGhc
-            pure (MkDecl [k, shiftKind 0 k] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]])
-        _ -> failM ("boxed equality with unexpected Type instantiation: " ++ pp tc)
-    | otherwise = do
-        supportedTyCon tc
-        let tvs = tyConTyVars tc
-            kSubst = maskSubst mask tvs
-            valTvs = unmasked mask tvs
-        unless (isLiftedTypeKind (TySubst.substTy kSubst (tyConResKind tc))) $
-            failM ("datatype result requires a lifted representation: " ++ pp tc)
-        (slotKs, slotEnv) <- trDeclSlotKinds declSlots
-        (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst valTvs
-        if isNewTyCon tc
-            then do
-                let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
-                    repTy = newTyConInstRhs tc allTys
-                rep <- trLiftedTy paramEnv repTy
-                pure (MkNewDecl (slotKs ++ valKs) rep)
-            else do
-                cons <- forM (tyConDataCons tc) (trConMasked declSlots mask)
-                pure $
-                    if isCoinductiveTyCon tc
-                        then MkCoDecl (slotKs ++ valKs) cons
-                        else MkDecl (slotKs ++ valKs) cons
+trDeclMasked tc mask declSlots = fst <$> trDeclMaskedWithMap Nothing tc mask declSlots
+
+-- | Run an action inside signature-declaration translation ('stInDecl = True').
+inDeclContext :: M a -> M a
+inDeclContext (M f) = M $ \s ->
+    let old = stInDecl s
+     in case f s{stInDecl = True} of
+            Left err -> Left err
+            Right (a, s') -> Right (a, s'{stInDecl = old})
+
+-- | Like 'trDeclMasked', also returning the canonical-to-kernel branch map for families.
+trDeclMaskedWithMap :: Maybe Int -> TyCon -> [Maybe R.Type] -> [DeclSlot] -> M (Decl, Maybe (IntMap.IntMap Int))
+trDeclMaskedWithMap mDeclIdx tc mask declSlots = inDeclContext $ go tc mask declSlots
+  where
+    setBranchMap bmap = forM_ mDeclIdx $ \idx ->
+        M (\s -> Right ((), s{stFamilyBranchMap = IntMap.insert idx bmap (stFamilyBranchMap s)}))
+    go tc mask declSlots
+        | isTypeFamilyTyCon tc = do
+            families <- M (\st -> Right (stFamily st, st))
+            decl <- either failM pure (Fam.lookupFamily families tc)
+            let tvs = tyConTyVars tc
+                kSubst = maskSubst mask tvs
+                resGhcKind = TySubst.substTy kSubst (tyConResKind tc)
+                isLiftedRes = isLiftedTypeKind resGhcKind
+                isIdxRes = not isLiftedRes && Fam.isValueIdxKind resGhcKind
+                flavour = Fam.familyFlavour decl
+                mode = case flavour of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
+                specBranches = Fam.specializedBranches mask decl
+                fullBranchMap = IntMap.fromList [(srcIdx, kIdx) | (kIdx, (srcIdx, _)) <- zip [0 ..] specBranches]
+            unless (isLiftedRes || isIdxRes) (failM "family result requires a lifted representation")
+            (slotKs, slotEnv) <- trDeclSlotKinds declSlots
+            -- See Note [Form A family slot ordering].
+            unless (and [isJust (I.elaborateK Zero depth k) | (depth, k) <- zip (iterate Succ Zero) slotKs]) $
+                failM ("family slot kind is outside its preceding slots: " ++ pp tc)
+            (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst (unmasked mask tvs)
+            mResTy <-
+                if isLiftedRes
+                    then pure Nothing
+                    else Just <$> trLiftedTy paramEnv resGhcKind
+            (rules, branchMap) <- case flavour of
+                Fam.ClosedFamily -> do
+                    setBranchMap fullBranchMap
+                    allRules <- mapM (fmap (\(_, _, r) -> r) . trFamilyRule mResTy tc declSlots slotKs mask . snd . snd) specBranches
+                    finalRules <- case Fam.closedCoveringBranch decl of
+                        Nothing -> pure allRules
+                        Just _ -> case allRules of
+                            [MkFamilyRule _ ps first, fallback@(MkFamilyRule _ covers rhs)]
+                                | null declSlots && all isNothing mask && all (== Capture) covers
+                                , substParams (revTys (patternArgs Zero ps)) rhs == first ->
+                                    pure [fallback]
+                            _ -> failM "closed family covering equation disagrees with the translated declaration"
+                    pure (finalRules, fullBranchMap)
+                Fam.OpenFamily -> do
+                    -- First try the full specialized open table so mutually recursive
+                    -- families (such as SCarrier and SEq) see every branch index.
+                    fullAttempt <- tryM $ do
+                        setBranchMap fullBranchMap
+                        mapM (fmap (\(_, _, r) -> r) . trFamilyRule mResTy tc declSlots slotKs mask . snd . snd) specBranches
+                    case fullAttempt of
+                        Right allRules -> pure (allRules, fullBranchMap)
+                        Left _ -> do
+                            setBranchMap IntMap.empty
+                            (kept, skippedErrs, bmap) <- trOpenBranches mResTy tc declSlots slotKs mask specBranches
+                            when (not (null specBranches) && null kept) $
+                                failM (case skippedErrs of err : _ -> err; [] -> "open family has no translatable equations")
+                            unless (null skippedErrs) $
+                                either
+                                    (const (failM "family equations overlap after kind specialization"))
+                                    pure
+                                    (Fam.checkOpenApartness (map snd specBranches))
+                            setBranchMap bmap
+                            pure (map snd kept, bmap)
+            unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
+            let decl' = case mResTy of
+                    Nothing -> MkFamilyDecl (slotKs ++ valKs) mode rules
+                    Just resTy -> MkIdxFamilyDecl (slotKs ++ valKs) resTy mode rules
+            pure (decl', Just branchMap)
+        | isBoxedEqTyCon tc = case mask of
+            [Nothing, Nothing, Nothing] ->
+                pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]], Nothing)
+            [Just kGhc, Nothing, Nothing] -> do
+                k <- trKind [] kGhc
+                pure (MkDecl [k, shiftKind 0 k] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]], Nothing)
+            _ -> failM ("boxed equality with unexpected Type instantiation: " ++ pp tc)
+        | otherwise = do
+            supportedTyCon tc
+            let tvs = tyConTyVars tc
+                kSubst = maskSubst mask tvs
+                valTvs = unmasked mask tvs
+            unless (isLiftedTypeKind (TySubst.substTy kSubst (tyConResKind tc))) $
+                failM ("datatype result requires a lifted representation: " ++ pp tc)
+            (slotKs, slotEnv) <- trDeclSlotKinds declSlots
+            (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst valTvs
+            if isNewTyCon tc
+                then do
+                    let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
+                        repTy = newTyConInstRhs tc allTys
+                    rep <- trLiftedTy paramEnv repTy
+                    pure (MkNewDecl (slotKs ++ valKs) rep, Nothing)
+                else do
+                    cons <- forM (tyConDataCons tc) (trConMasked declSlots mask)
+                    let decl' =
+                            if isCoinductiveTyCon tc
+                                then MkCoDecl (slotKs ++ valKs) cons
+                                else MkDecl (slotKs ++ valKs) cons
+                    pure (decl', Nothing)
+    trOpenBranches mRes tc' slots' slotKs' mask' = loop [] [] IntMap.empty 0
+      where
+        loop keptRev errsRev bmap _ [] = pure (reverse keptRev, reverse errsRev, bmap)
+        loop keptRev errsRev bmap kIdx ((srcIdx, (_, br)) : rest) = do
+            let bmap' = IntMap.insert srcIdx kIdx bmap
+            res <- tryM $ do
+                setBranchMap bmap'
+                trFamilyRule mRes tc' slots' slotKs' mask' br
+            case res of
+                Right (_, _, rule) -> loop ((srcIdx, rule) : keptRev) errsRev bmap' (kIdx + 1) rest
+                Left err -> loop keptRev (err : errsRev) bmap kIdx rest
 
 {- | Translate a constructor with the given Form A slots and kind-instantiation
 mask to its telescope (Note [Constructor telescopes] in "DHCore.Dep.Sig").
@@ -7854,6 +7951,27 @@ trAppliedPromotedFamilyUse tc args = do
     recordFamilyNormalization tc use
     pure use
 
+{- | Attempt nullary applied-carrier normalization when the live open family
+supplies a canonical nullary vanilla equation at @args@. Otherwise return
+'Nothing' so callers fall through to the ordinary 'MkIdxFamilyDecl' path.
+-}
+tryAppliedPromotedFamilyUse :: TyCon -> [R.Type] -> M (Maybe Fam.FamilyUse)
+tryAppliedPromotedFamilyUse tc args
+    | Fam.appliedPromotedResultFamily tc args = do
+        families <- M (\st -> Right (stFamily st, st))
+        case Fam.appliedPromotedFamilyUse families tc args of
+            Right use -> recordFamilyNormalization tc use >> pure (Just use)
+            Left _ -> pure Nothing
+    | otherwise = pure Nothing
+
+-- | Pure check of whether an applied-carrier application qualifies for nullary normalization.
+hasAppliedPromotedUse :: TyCon -> [R.Type] -> M Bool
+hasAppliedPromotedUse tc args
+    | Fam.appliedPromotedResultFamily tc args = do
+        families <- M (\st -> Right (stFamily st, st))
+        pure (either (const False) (const True) (Fam.appliedPromotedFamilyUse families tc args))
+    | otherwise = pure False
+
 -- | Record the exact native equation used in the normalized kernel binding.
 recordFamilyNormalization :: TyCon -> Fam.FamilyUse -> M ()
 recordFamilyNormalization tc use = do
@@ -8220,8 +8338,10 @@ trFamilyCong env tc cos = do
         rhs = [r | c <- cos, let Pair _ r = coercionKind c]
     if isNormalizedPromotedResult tc lhs || isNormalizedPromotedResult tc rhs
         then trPromotedFamilyCong env tc cos lhs rhs
-        else
-            if Fam.appliedPromotedResultFamily tc lhs || Fam.appliedPromotedResultFamily tc rhs
+        else do
+            useAppL <- hasAppliedPromotedUse tc lhs
+            useAppR <- hasAppliedPromotedUse tc rhs
+            if useAppL || useAppR
                 then trAppliedPromotedFamilyCong env tc cos lhs rhs
                 else do
                     mask <- maskOfCos tc cos
@@ -8283,12 +8403,11 @@ trRegisteredFamilyUse env use = do
         then do
             (selected, _, _) <- trPromotedFamilyUse tc args
             trNormalizedFamilyAxiom env use selected
-        else
-            if Fam.appliedPromotedResultFamily tc args
-                then do
-                    selected <- trAppliedPromotedFamilyUse tc args
-                    trNormalizedFamilyAxiom env use selected
-                else trLiftedFamilyAxiom env use
+        else do
+            mApplied <- tryAppliedPromotedFamilyUse tc args
+            case mApplied of
+                Just selected -> trNormalizedFamilyAxiom env use selected
+                Nothing -> trLiftedFamilyAxiom env use
 
 -- | Translate an authenticated axiom for a family with a lifted result.
 trLiftedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
@@ -8300,7 +8419,8 @@ trLiftedFamilyAxiom env use = do
         Just b -> do
             (f, declSlots) <- tyConInfoMasked tc mask
             rejectRegisteredNeutral f
-            (fixedMatch, _, cover) <- trFamilyRule tc [] [] mask b
+            rejectIdxAxiomInDecl f
+            (fixedMatch, _, cover) <- trFamilyRule Nothing tc [] [] mask b
             unless (null fixedMatch) $
                 failM "closed family covering equation has fixed matchability specialization"
             let MkFamilyRule _ candidates rhs = cover
@@ -8317,16 +8437,19 @@ trLiftedFamilyAxiom env use = do
         Nothing -> do
             checkFamilyClassifierMask tc (Fam.useLhs use) mask
             let branches = Fam.specializedBranches mask decl
-            (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
-                [(j, branch)] -> pure (j, branch)
+            b <- case [branch | (sourceIndex, (_, branch)) <- branches, sourceIndex == Fam.useBranch use] of
+                [branch] -> pure branch
                 _ -> failM "canonical family branch is absent at this kind specialization"
             resolved <- trFamilyApplication env tc (Fam.useLhs use) mask
             case resolved of
                 Left selected -> trNormalizedFamilyAxiom env use selected
                 Right (f, declSlots) -> do
                     rejectRegisteredNeutral f
+                    rejectIdxAxiomInDecl f
+                    mRuleIdx <- M (\st -> Right (IntMap.lookup f (stFamilyBranchMap st) >>= IntMap.lookup (Fam.useBranch use), st))
+                    i <- maybe (failM "open family branch is outside the translated subset") pure mRuleIdx
                     (slotKs, _) <- trDeclSlotKinds declSlots
-                    (fixedMatch, captures, MkFamilyRule _ pats rhs) <- trFamilyRule tc declSlots slotKs mask b
+                    (fixedMatch, captures, MkFamilyRule _ pats rhs) <- trFamilyRule Nothing tc declSlots slotKs mask b
                     slotArgs <- mapM (slotArgIn env) declSlots
                     let tvs = coAxBranchTyVars b
                         nativeArgs = Fam.useArguments use
@@ -8388,6 +8511,14 @@ trLiftedFamilyAxiom env use = do
             Just (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) ->
                 failM "registered neutral declaration supplies no executable equation"
             _ -> pure ()
+    rejectIdxAxiomInDecl f = do
+        inDecl <- M (\st -> Right (stInDecl st, st))
+        when inDecl $ do
+            mDecl <- M (\st -> Right (Map.lookup f (stDecls st), st))
+            case mDecl of
+                Just MkIdxFamilyDecl{} ->
+                    failM "index-valued family axiom inside declaration signature"
+                _ -> pure ()
 
 {- Note [Nominal cast captures]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8430,8 +8561,8 @@ supplies @Unmatchable@ for each fixed matchability variable.
 See Note [Form A family slot ordering], Note [Nominal cast captures], and
 Note [Promoted constructor matchability in family patterns].
 -}
-trFamilyRule :: TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, R.Type)], [(Var, Maybe (Int, R.Coercion))], FamilyRule)
-trFamilyRule tc declSlots slotKs mask branch = do
+trFamilyRule :: Maybe Ty -> TyCon -> [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([(Var, R.Type)], [(Var, Maybe (Int, R.Coercion))], FamilyRule)
+trFamilyRule mResTy tc declSlots slotKs mask branch = do
     let lhs = coAxBranchLHS branch
         tvs = coAxBranchTyVars branch
         tcVars = tyConTyVars tc
@@ -8529,10 +8660,17 @@ trFamilyRule tc declSlots slotKs mask branch = do
         resolvePat (PromotedGadt d j rawParams ss) = PromotedGadt d j <$> mapM resolveParamPat rawParams <*> mapM resolveGadtSlot ss
     resolvedPats <- mapM resolvePat rawPats
     let allPats = replicate p Capture ++ resolvedPats
+        rhsGhc = TySubst.substTy rhsSubst (coAxBranchRHS branch)
     rhs <-
         if isLiftedTypeKind (TySubst.substTy (maskSubst mask (tyConTyVars tc)) (tyConResKind tc))
-            then trLiftedTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
-            else trTy rhsEnv (TySubst.substTy rhsSubst (coAxBranchRHS branch))
+            then trLiftedTy rhsEnv rhsGhc
+            else do
+                forM_ mResTy $ \resTy -> do
+                    actualRes <- trLiftedTy rhsEnv (typeKind rhsGhc)
+                    let expectedRes = substParams (revTys (patternArgs Zero allPats)) resTy
+                    unless (actualRes == expectedRes) $
+                        failM "index-valued family rule result kind disagrees with declaration result"
+                trTy rhsEnv rhsGhc
     pure (fixedMatch, captureEvidence, MkFamilyRule allBinds allPats rhs)
   where
     -- See Note [Promoted constructor matchability in family patterns].
@@ -9584,22 +9722,37 @@ trNewAx env whole isSym tc args = do
     pure (if isSym then RCoSym rco else rco)
 
 {- | Verify that instantiating a newtype whose representation references a
-'RegisteredNeutral' family produces the same translated RHS as GHC Core.
-Refuses composing an unspecialized 'RegisteredNeutral' 'RCoNew' endpoint with
-a kind-specialized ordinary 'CoFamily' endpoint.
+type family produces the same translated RHS as GHC Core. Refuses composing
+an unspecialized 'RCoNew' endpoint with a kind-specialized 'CoFamily'
+endpoint.
 -}
 checkNewtypeRhsCoherence :: [Bnd] -> TyCon -> Int -> [R.Type] -> [Ty] -> M ()
 checkNewtypeRhsCoherence env tc d rhsGhcArgs instTys = do
     mDecl <- M (\s -> Right (Map.lookup d (stDecls s), s))
-    regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
+    famIds <- familyDeclIds
     case mDecl of
         Just (MkNewDecl _ rep)
-            | not (IntSet.null (IntSet.intersection (tyRefs rep) regIds)) -> do
+            | not (IntSet.null (IntSet.intersection (tyRefs rep) famIds)) -> do
                 expectedRhs <- trTy env (newTyConInstRhs tc rhsGhcArgs)
                 let actualRhs = substParams (revTys instTys) rep
                 unless (actualRhs == expectedRhs || isJust (bridgeCastTy actualRhs expectedRhs)) $
                     failM ("newtype representation disagrees with specialized family application: " ++ pp tc)
         _ -> pure ()
+
+-- | Declaration indices of all type families in the current signature.
+familyDeclIds :: M IntSet.IntSet
+familyDeclIds =
+    M
+        ( \s ->
+            Right
+                ( IntSet.fromList
+                    [ k
+                    | (k, decl) <- Map.toList (stDecls s)
+                    , case decl of MkFamilyDecl{} -> True; MkIdxFamilyDecl{} -> True; _ -> False
+                    ]
+                , s
+                )
+        )
 
 -- | Split a curried coercion over a 'R.TermAppCo', a reflexive 'R.TermAppTy', or a reflexive term-level function variable.
 collectTermAppCo :: R.Coercion -> [R.Coercion] -> Maybe (Either Id R.Type, [R.Coercion])
@@ -12035,8 +12188,8 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
                             else case bridgeSubMultTy source target of
                                 Just smc -> pure (ESubMult original smc)
                                 Nothing -> do
-                                    regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
-                                    when (not (IntSet.null (IntSet.intersection (tyRefs target) regIds))) $
+                                    famIds <- familyDeclIds
+                                    when (not (IntSet.null (IntSet.difference (IntSet.intersection (tyRefs target) famIds) (tyRefs source)))) $
                                         failM ("constructor field disagrees with specialized family application: " ++ pp dc)
                                     pure original
             (e, next) <- case slot of
@@ -12989,8 +13142,8 @@ altLams env dc q argEnv (SField fieldPi fieldTy : slots) (x : xs) trArm rhs lift
             expectedTy = substParamsD Zero argEnv fieldTy
         actualTy <- trTy env (varType x)
         when (actualTy /= expectedTy) $ do
-            regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
-            when (not (IntSet.null (IntSet.intersection (tyRefs expectedTy) regIds))) $
+            famIds <- familyDeclIds
+            when (not (IntSet.null (IntSet.difference (IntSet.intersection (tyRefs expectedTy) famIds) (tyRefs actualTy)))) $
                 failM ("case binder disagrees with specialized family application: " ++ pp dc)
         mkLam actualTy
             <$> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
@@ -14183,6 +14336,8 @@ prepareImport mMod bounds families ext binds =
         Nothing
         IntMap.empty
         IntMap.empty
+        IntMap.empty
+        False
     , orderedBinds
     )
   where
