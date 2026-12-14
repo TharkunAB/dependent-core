@@ -423,10 +423,14 @@ run_pool() {
     --show-assumptions '$fLawfulMonadIdentityT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadIdentityT' '$fLawfulMonadTransIdentityT'
   spawn_job run_check_module 55 "Control.Monad.Trans.Except.Dependent" 0 49 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs" \
     --show-assumptions '$fLawfulMonadExceptT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadExceptT' '$fLawfulMonadTransExceptT'
-  spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 9 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"
-  spawn_job run_check_module 57 "Control.Monad.Trans.State.Dependent" 0 12 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs"
-  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 14 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs"
-  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 24 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs"
+  spawn_job run_check_module 56 "Control.Monad.Trans.Reader.Dependent" 0 31 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadReaderT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadReaderT' '$fLawfulMonadTransReaderT' localId localComp askLocal askBindDrop
+  spawn_job run_check_module 57 "Control.Monad.Trans.State.Dependent" 0 34 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadStateT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadStateT' '$fLawfulMonadTransStateT' putPut putGet getPut getGet
+  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 40 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadWriterT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadWriterT' '$fLawfulMonadTransWriterT' '$fLawfulMonoidNat' '$fLawfulMonoidList' tellMempty tellAppend listenPure listenTell
+  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 25 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs" \
+    --show-assumptions '$cp2LawfulMonadError4' '$fLawfulMonadErroreEither2' '$fLawfulMonadErroreEither3' '$fLawfulMonadErroreEither4'
 
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
