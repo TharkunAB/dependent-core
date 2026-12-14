@@ -77,7 +77,7 @@ import DHCore.Dep.Syntax (
     TermMode (..),
     Ty (..),
  )
-import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry qualified as R
 import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, validateRegisteredRegistry)
 import DHCoreHost.Traverse (
     CollectIntSet (..),
@@ -99,13 +99,13 @@ import Data.Array (Array, listArray, (!))
 import Data.Binary (Binary (..), Get, Put, getWord8, putWord8)
 import Data.Binary.Get (getByteString, getWord32be, runGetOrFail)
 import Data.Binary.Put (putByteString, putWord32be, runPut)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy as LBS
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
 import Data.Graph (SCC (..), stronglyConnComp)
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.List (sortOn)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word32, Word8)
@@ -197,6 +197,10 @@ Version history:
   index, the constructor tag and the field patterns.
 - v19: adds unit-qualified 'DKRegisteredFamily' and 'DeclRegistered' for
   non-reducing open families serialized with their complete portable registry.
+- v20: adds 'FMkIdxFamilyDecl' for index-valued type families
+  ('MkIdxFamilyDecl') whose equations produce a value-kinded term index,
+  adds parameter capture variable indices to 'FPromoted', and adds
+  'NCoAppE' for non-reflexive term-application congruence ('CoAppE').
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -250,7 +254,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 19
+ohsVersion = 20
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -566,7 +570,7 @@ instance Data.Binary.Binary FFamilyMode
 data FFamilyPat
     = FCapture
     | FConstructor !Word32 ![FFamilyPat]
-    | FPromoted !Word32 !Word32 ![FFamilyPat]
+    | FPromoted !Word32 !Word32 ![Word32] ![FFamilyPat]
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FFamilyPat
@@ -603,6 +607,7 @@ data FDecl
     | FMkCoDecl ![NodeId] ![FCon]
     | FMkNewDecl ![NodeId] !NodeId
     | FMkFamilyDecl ![NodeId] !FFamilyMode ![FFamilyRule]
+    | FMkIdxFamilyDecl ![NodeId] !NodeId !FFamilyMode ![FFamilyRule]
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FDecl
@@ -691,6 +696,7 @@ data FlatNode
     | NCoFamily !Word32 !Word32 ![NodeId] ![NodeId]
     | NCoFamilyCong !Word32 ![NodeId]
     | NCoApp !NodeId !NodeId
+    | NCoAppE !NodeId !NodeId
     | NCoCApp !NodeId !NodeId !NodeId
     | NCoAppL !NodeId
     | NCoAppR !NodeId
@@ -1025,12 +1031,12 @@ fromFFamilyMode FClosedEquations = ClosedEquations
 toFFamilyPat :: FamilyPat -> FFamilyPat
 toFFamilyPat Capture = FCapture
 toFFamilyPat (Constructor d ps) = FConstructor (encodeNat d) (map toFFamilyPat ps)
-toFFamilyPat (Promoted d j ps) = FPromoted (encodeNat d) (encodeNat j) (map toFFamilyPat ps)
+toFFamilyPat (Promoted d j tvs ps) = FPromoted (encodeNat d) (encodeNat j) (map encodeNat tvs) (map toFFamilyPat ps)
 
 fromFFamilyPat :: FFamilyPat -> FamilyPat
 fromFFamilyPat FCapture = Capture
 fromFFamilyPat (FConstructor d ps) = Constructor (decodeNat d) (map fromFFamilyPat ps)
-fromFFamilyPat (FPromoted d j ps) = Promoted (decodeNat d) (decodeNat j) (map fromFFamilyPat ps)
+fromFFamilyPat (FPromoted d j tvs ps) = Promoted (decodeNat d) (decodeNat j) (map decodeNat tvs) (map fromFFamilyPat ps)
 
 -- ---------------------------------------------------------------------------
 -- Bottom-up DAG interning (encoder)
@@ -1227,6 +1233,10 @@ internCo co = case co of
         c1' <- internCo c1
         c2' <- internCo c2
         internNode (NCoApp c1' c2')
+    CoAppE c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoAppE c1' c2')
     CoCApp c0 c1 c2 -> do
         c0' <- internCo c0
         c1' <- internCo c1
@@ -1886,6 +1896,18 @@ internDecl (MkFamilyDecl ks mode rules) = do
             )
             rules
     pure ((\m -> FMkFamilyDecl ks' m rules') <$> toFFamilyMode mode)
+internDecl (MkIdxFamilyDecl ks res mode rules) = do
+    ks' <- mapM internKind ks
+    res' <- internTy res
+    rules' <-
+        mapM
+            ( \(MkFamilyRule rks pats rhs) -> do
+                rks' <- mapM internKind rks
+                rhs' <- internTy rhs
+                pure (FMkFamilyRule rks' (map toFFamilyPat pats) rhs')
+            )
+            rules
+    pure ((\m -> FMkIdxFamilyDecl ks' res' m rules') <$> toFFamilyMode mode)
 
 internDeclEntry :: OhsDeclEntry -> IM (Either String FDeclEntry)
 internDeclEntry (DeclImport k h) = pure (Right (FDeclImport k h))
@@ -2009,6 +2031,7 @@ decodeTableFast total flatNodes = do
             NCoFamily f br sub lhs -> (\sub' lhs' -> DC (CoFamily (decodeNat f) (decodeNat br) sub' lhs')) <$> mapM getT sub <*> mapM getT lhs
             NCoFamilyCong f cs -> DC . CoFamilyCong (decodeNat f) <$> mapM getC cs
             NCoApp c1 c2 -> (\c1' c2' -> DC (CoApp c1' c2')) <$> getC c1 <*> getC c2
+            NCoAppE c1 c2 -> (\c1' c2' -> DC (CoAppE c1' c2')) <$> getC c1 <*> getC c2
             NCoCApp c0 c1 c2 -> (\c0' c1' c2' -> DC (CoCApp c0' c1' c2')) <$> getC c0 <*> getC c1 <*> getC c2
             NCoAppL c -> DC . CoAppL <$> getC c
             NCoAppR c -> DC . CoAppR <$> getC c
@@ -2435,6 +2458,8 @@ computeDeclAbiHashes entries = do
                 Left ("DeclDef must not use DKRegisteredFamily at index " ++ show i)
             DeclDef _ (MkFamilyDecl _ RegisteredNeutral{} _) _ ->
                 Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
+            DeclDef _ (MkIdxFamilyDecl _ _ RegisteredNeutral{} _) _ ->
+                Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
             DeclDef k d _ ->
                 let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= n]
                  in unless (null bad) $
@@ -2827,6 +2852,16 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                             )
                             rules
                     Right (MkFamilyDecl ks' (fromFFamilyMode mode) rules')
+                decDecl (FMkIdxFamilyDecl ks res mode rules) = do
+                    ks' <- mapM getK ks
+                    res' <- getT res
+                    rules' <-
+                        mapM
+                            ( \(FMkFamilyRule rks pats rhs) ->
+                                MkFamilyRule <$> mapM getK rks <*> pure (map fromFFamilyPat pats) <*> getT rhs
+                            )
+                            rules
+                    Right (MkIdxFamilyDecl ks' res' (fromFFamilyMode mode) rules')
                 decDeclEntry (FDeclImport k h) = Right (DeclImport k h)
                 decDeclEntry (FDeclDef DKRegisteredFamily{} _ _) =
                     Left "DeclDef must not use DKRegisteredFamily"

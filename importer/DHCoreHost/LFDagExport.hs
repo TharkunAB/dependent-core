@@ -104,8 +104,8 @@ import DHCore.Dep.Hilbert.LFReflectSyntax (
     synRuleNat,
  )
 import DHCore.Dep.Hilbert.LFSyntax (LFEq (..), LFFam (..), LFKind (..), LFObj (..), LFSig (..), LOEq (..))
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Retained (mkRetFun)
 import DHCore.Dep.Sig (
@@ -201,22 +201,26 @@ import DHCore.Dep.Syntax (
     unreflects,
  )
 import DHCore.Dep.Typing (
-    AltsOk (..),
-    AltsROk (..),
+    AltsOk,
+    AltsOkM (..),
+    AltsROk,
+    AltsROkM (..),
     Apart (..),
     CoArgs (..),
     CoHas (..),
     Entry (..),
     FieldMultsOk (..),
     HasKind (..),
-    HasType (..),
+    HasType,
+    HasTypeM (..),
     KArgs (..),
     KFields (..),
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
     SlotMultsOk (..),
-    SlotsOk (..),
+    SlotsOk,
+    SlotsOkM (..),
     WfKind (..),
     WfSig,
     relCtx,
@@ -233,12 +237,12 @@ import DHCoreHost.BLC (
     unpackBitstream,
  )
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
-import qualified DHCoreHost.Combinators as Comb
+import DHCoreHost.Combinators qualified as Comb
 import DHCoreHost.OHS (OhsStatus (..))
 import Data.Array (Array, listArray, (!))
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Kind (Type)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Nat.Order.Dependent (Neq (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -844,6 +848,7 @@ emitDecl (MkNewDecl ks rep) = do
     repId <- emitTy rep
     emitSyn SMkNewDecl [ksId, repId]
 emitDecl (MkFamilyDecl _ _ _) = failDag "unsupported Decl MkFamilyDecl in LF fragment"
+emitDecl (MkIdxFamilyDecl _ _ _ _) = failDag "unsupported Decl MkIdxFamilyDecl in LF fragment"
 
 -- ---------------------------------------------------------------------------
 -- Relational meta-operation emitters (all 268 MetaRules in LFReflectSig)
@@ -3555,6 +3560,7 @@ emitHasKind sig g (TCon d) (KCon pSig) = do
             pure (nid, k)
         MkCoDecl _ _ -> failDag "unsupported MkCoDecl in KCon"
         MkFamilyDecl _ _ _ -> failDag "unsupported MkFamilyDecl in KCon"
+        MkIdxFamilyDecl _ _ _ _ -> failDag "unsupported MkIdxFamilyDecl in KCon"
 emitHasKind sig g (TApp f a) (KApp df da trk) = do
     (pF, kf) <- emitHasKind sig g f df
     case kf of
@@ -3617,6 +3623,7 @@ emitHasKind sig g (TTm e) (KTm de _) = do
     pure (nid, KTy a)
 emitHasKind _ _ _ (KHidden _ _) = failDag "unsupported HasKind KHidden in LF fragment"
 emitHasKind _ _ _ (KFamily _ _) = failDag "unsupported HasKind KFamily in LF fragment"
+emitHasKind _ _ _ (KIdxFamily _ _ _) = failDag "unsupported HasKind KIdxFamily in LF fragment"
 emitHasKind _ _ _ KPrim = failDag "unsupported HasKind KPrim in LF fragment"
 emitHasKind _ _ _ (KArrPrim _ _ _) = failDag "unsupported HasKind KArrPrim in LF fragment"
 emitHasKind _ _ _ (KExists _ _) = failDag "unsupported HasKind KExists in LF fragment"
@@ -3914,7 +3921,7 @@ emitRCoHas sig g (RCoAll ModeP mf k r) (RCAll dmf wk dr) = do
     pure (nid, TAll ModeP mf k b1, TAll ModeP mf k b2)
 emitRCoHas _ _ rco _ = failDag ("unsupported RCoHas derivation constructor in LF fragment for: " ++ take 48 (show rco))
 
-emitSlotsOk :: Sig -> [Entry] -> [Slot] -> [Ty] -> [RArg] -> [Expr] -> [Arg] -> SlotsOk sig g slots xs kos es env -> DagM NodeId
+emitSlotsOk :: Sig -> [Entry] -> [Slot] -> [Ty] -> [RArg] -> [Expr] -> [Arg] -> SlotsOkM m sig g slots xs kos es env -> DagM NodeId
 emitSlotsOk _ g [] [] [] [] env SlotsNil = do
     gId <- emitCtx g
     envId <- emitArgs env
@@ -4007,7 +4014,7 @@ fieldMultsAllMany :: FieldMultsOk q mpis env pis -> Bool
 fieldMultsAllMany FieldMultsNil = True
 fieldMultsAllMany (FieldMultsCons mp rest) = multProdIsMany mp && fieldMultsAllMany rest
 
-emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOk sig g q alts cs ts r -> DagM NodeId
+emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOkM m sig g q alts cs ts r -> DagM NodeId
 emitAltsOk _ g [] [] ts r AltsNil = do
     gId <- emitCtx g
     tsId <- emitTys ts
@@ -4033,7 +4040,7 @@ emitAltsOk sig g (alt : alts) (MkCon slots : cs) ts r (AltsCons smOk dalt rest) 
     emitJudge JAltsCons [gId, altId, altsId, slotsId, csId, tsId, rId, rtsId, envId, altTId, pRev, pTa, pGalt, pAlt, pRest]
 emitAltsOk _ _ _ _ _ _ _ = failDag "internal error: mismatched AltsOk"
 
-emitAltsROk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> Nat -> Nat -> Ty -> AltsROk sig g q alts cs ts i d j r -> DagM NodeId
+emitAltsROk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> Nat -> Nat -> Ty -> AltsROkM m sig g q alts cs ts i d j r -> DagM NodeId
 emitAltsROk _ g [] [] ts i d j r AltsRNil = do
     gId <- emitCtx g
     tsId <- emitTys ts
@@ -4072,7 +4079,7 @@ emitRuntimeLifted sig g r (LiftedResult kr) = fst <$> emitHasKind sig g r kr
 emitRuntimeLifted _ _ _ (SoloResult _) = failDag "unsupported RuntimeType SoloResult in LF fragment"
 emitRuntimeLifted _ _ _ PrimitiveResult = failDag "unsupported RuntimeType PrimitiveResult in LF fragment"
 
-emitHasType :: Sig -> [Entry] -> Expr -> HasType sig g e a -> DagM (NodeId, Ty)
+emitHasType :: Sig -> [Entry] -> Expr -> HasTypeM m sig g e a -> DagM (NodeId, Ty)
 emitHasType _ g (EVar x) (TyVar p) = do
     (pLk, en) <- emitLookupEntry g x p
     case en of

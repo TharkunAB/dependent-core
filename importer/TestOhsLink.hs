@@ -62,6 +62,7 @@ import DHCore.Dep.Syntax (
     adjustTLamBody,
     reflect,
     tConApp,
+    unmatchableTy,
  )
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.CheckedEnv (
@@ -72,7 +73,7 @@ import DHCoreHost.CheckedEnv (
     inferInCheckedEnv,
     initCheckedEnv,
  )
-import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry qualified as R
 import DHCoreHost.FamilyRegistry.Code (registryCode)
 import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
 import DHCoreHost.Link (
@@ -122,15 +123,15 @@ import DHCoreHost.Prim (intLit, wordLit)
 import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileBytesToOhs, surfaceFileToOhs)
 import DHCoreHost.SurfaceDhs (renderOhsToDhs)
 import DHCoreHost.SurfaceHs (emitHaskellFile)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy as LBS
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
 import Data.Functor.Identity (Identity (..))
-import qualified Data.IntMap.Strict as IntMap
+import Data.IntMap.Strict qualified as IntMap
 import Data.List (find, isInfixOf)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Nat.Dependent (Nat (..), natToInt)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -329,8 +330,8 @@ testPromotedFamilyRemap = do
             MkFamilyDecl
                 [KTy (TCon d)]
                 ClosedEquations
-                [ MkFamilyRule [] [Promoted d n1 []] (TCon d)
-                , MkFamilyRule [] [Promoted d n0 []] (TCon d)
+                [ MkFamilyRule [] [Promoted d n1 [] []] (TCon d)
+                , MkFamilyRule [] [Promoted d n0 [] []] (TCon d)
                 ]
     up <- mkMod "PromotedUp" [] [mkDef prefixKey enumDecl, mkDef boolKey enumDecl] [] []
     impBool <- declImportFrom up boolKey
@@ -2049,6 +2050,365 @@ testRegisteredNeutralV19 = do
     expectLeftWith "verification failed in Test.Functor" (checkLinkedOhsWithRefs refs False False False [] mutatedMod) "restamped body mutation must fail in kernel"
     putStrLn "PASS TestOhsLink: v19 RegisteredNeutral round-trip, bundling, diamond dedup, and 15 adversarial controls"
 
+-- | Exercise v20 MkIdxFamilyDecl round-trip, cross-module remapping, bundling, and adversarial controls.
+testIdxFamilyV20 :: IO ()
+testIdxFamilyV20 = do
+    let n3 = Succ n2
+        n4 = Succ n3
+        n5 = Succ n4
+        n6 = Succ n5
+        kF = KFun (TTm (EMatch Matchable)) KType KType
+        -- Upstream declarations (indices 0..3):
+        -- 0: MonadSpec, 1: PureOp (MkIdxFamilyDecl), 2: MonadWitness, 3: LawfulMonad
+        monadSpecKey = DKTyCon "Test.Monad" "MonadSpec" [Nothing, Nothing]
+        pureOpKey = DKTyCon "Test.Monad" "PureOp" [Nothing, Nothing, Nothing]
+        monadWitKey = DKTyCon "Test.Monad" "MonadWitness" [Nothing, Nothing, Nothing]
+        lawfulMonadKey = DKTyCon "Test.Monad" "LawfulMonad" [Nothing]
+        monadSpecDeclUp = MkFamilyDecl [kF, KType] OpenEquations []
+        pureOpParams = [kF, KType, KTy (TVar n0)]
+        pureOpDeclUp = MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) OpenEquations []
+        monadWitDeclUp = MkFamilyDecl [kF, KType, KTy (TFam n0 [TVar n1, TVar n0])] OpenEquations []
+        mPureWMethodTyUp =
+            TAll
+                ModeP
+                unmatchableTy
+                KType
+                (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n2, TVar n1, TFam n1 [TVar n2, TVar n1, TVar n0]]))
+        lawfulMonadDeclUp = MkDecl [kF] [MkCon [SField TMultMany mPureWMethodTyUp]]
+        mkDef dk d = DeclDef dk d zeroFingerprint
+        mkMod nm imps ds gimps bs =
+            expectRight
+                ( stampOhsAbiHashes
+                    OhsModule
+                        { ohsFileVersion = ohsVersion
+                        , ohsTargetWidth = Nothing
+                        , ohsModuleName = nm
+                        , ohsOptLevel = 0
+                        , ohsSafeMode = "normal"
+                        , ohsImportModules = imps
+                        , ohsDecls = ds
+                        , ohsGlobalImports = gimps
+                        , ohsBindings = bs
+                        , ohsKernelChecked = True
+                        }
+                )
+                ("stamp " ++ nm)
+    upMod <-
+        mkMod
+            "Test.Monad"
+            []
+            [ mkDef monadSpecKey monadSpecDeclUp
+            , mkDef pureOpKey pureOpDeclUp
+            , mkDef monadWitKey monadWitDeclUp
+            , mkDef lawfulMonadKey lawfulMonadDeclUp
+            ]
+            []
+            []
+    -- Downstream module uses REVERSED / non-prefix indices for imports + self-recursive IdentityT PureOp rule:
+    -- 0: IdentityT, 1: IdentityTSpec, 2: IdentityTWitness, 3: LawfulMonad (import), 4: MonadWitness (import), 5: MonadSpec (def with IdentityT eq), 6: PureOp (def with IdentityT eq)
+    let identityTKey = DKTyCon "Test.IdentityT" "IdentityT" [Nothing, Nothing]
+        identityTSpecKey = DKTyCon "Test.IdentityT" "IdentityTSpec" [Nothing, Nothing]
+        identityTWitKey = DKTyCon "Test.IdentityT" "IdentityTWitness" [Nothing, Nothing, Nothing]
+        monadSpecDownKey = DKTyCon "Test.IdentityT" "MonadSpecInst" [Nothing, Nothing]
+        pureOpDownKey = DKTyCon "Test.IdentityT" "PureOpInst" [Nothing, Nothing, Nothing]
+        identityTDecl = MkNewDecl [kF, KType] (TApp (TVar n1) (TVar n0))
+        monadSpecDown =
+            MkFamilyDecl
+                [kF, KType]
+                OpenEquations
+                [MkFamilyRule [kF, KType] [Constructor n0 [Capture], Capture] (tConApp n1 [TVar n1, TVar n0])]
+        identityTSpecDecl = MkDecl [kF, KType] [MkCon [SField TMultMany (TFam n5 [TVar n1, TVar n0])]]
+        pureOpRhsDown =
+            TTm
+                ( ECast
+                    (ECon n1 n0 [TVar n2, TVar n1] [TagTm] [] [] [ETy (TFam n6 [TVar n2, TVar n1, TVar n0])])
+                    (CoSym (CoFamily n5 n0 [TVar n2, TVar n1] [tConApp n0 [TVar n2], TVar n1]))
+                )
+        pureOpDown =
+            MkIdxFamilyDecl
+                pureOpParams
+                (TFam n5 [TVar n2, TVar n1])
+                OpenEquations
+                [MkFamilyRule pureOpParams [Constructor n0 [Capture], Capture, Capture] pureOpRhsDown]
+        identityTWitDecl =
+            MkDecl
+                [kF, KType, KTy (tConApp n1 [TVar n1, TVar n0])]
+                [ MkCon
+                    [ SEx (KTy (TFam n5 [TVar n2, TVar n1]))
+                    , SEq (MkEqn (TVar n1) (TPro n1 n0 [TVar n3, TVar n2] [TVar n0]))
+                    , SField TMultMany (TFam n4 [TVar n4, TVar n3, TVar n1])
+                    ]
+                ]
+        -- Binding using imported LawfulMonad (3), MonadWitness (4), and local PureOp (6) / MonadSpec (5) is checked via a single self-contained module too.
+        -- First test cross-module import of PureOp (upMod idx 1 -> downMod idx 0) and LawfulMonad (upMod idx 3 -> downMod idx 1):
+        impMap = Map.fromList [(declEntryKey e, declEntryHash e) | e <- ohsDecls upMod]
+        impOf dk = DeclImport dk (impMap Map.! dk)
+        -- Cross-module binding: forall m. LawfulMonad m -> forall a. foreach (x :: a) -> MonadWitness m a (PureOp m a x)
+        -- Local indices in crossMod: 0 = LawfulMonad (imp), 1 = PureOp (imp), 2 = MonadWitness (imp), 3 = MonadSpec (imp)
+        crossTy =
+            TAll
+                ModeP
+                unmatchableTy
+                kF
+                ( TArr
+                    ModeP
+                    unmatchableTy
+                    TMultMany
+                    (tConApp n0 [TVar n0])
+                    ( TAll
+                        ModeP
+                        unmatchableTy
+                        KType
+                        (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n2, TVar n1, TFam n1 [TVar n2, TVar n1, TVar n0]]))
+                    )
+                )
+        crossBody =
+            ETLam
+                ModeP
+                kF
+                ( ELam
+                    ModeP
+                    TMultMany
+                    (tConApp n0 [TVar n0])
+                    ( ETLam
+                        ModeP
+                        KType
+                        ( ELamR
+                            ModeP
+                            Required
+                            TMultMany
+                            (TVar n0)
+                            ( ECase
+                                TMultMany
+                                (EVar n2)
+                                (TFam n2 [TVar n3, TVar n1, TFam n1 [TVar n3, TVar n1, TVar n0]])
+                                [ ELam
+                                    ModeP
+                                    TMultMany
+                                    ( TAll
+                                        ModeP
+                                        unmatchableTy
+                                        KType
+                                        (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n5, TVar n1, TFam n1 [TVar n5, TVar n1, TVar n0]]))
+                                    )
+                                    (EApp (ETApp (EVar n0) (TVar n2)) (EVar n1))
+                                ]
+                            )
+                        )
+                    )
+                )
+        crossBind =
+            OhsBinding
+                { ohbName = "callPureW"
+                , ohbKey = GKBinding "Test.Cross" "callPureW"
+                , ohbStatus = OhsVerified
+                , ohbType = Just crossTy
+                , ohbBody = Just crossBody
+                , ohbReason = ""
+                , ohbValAbiHash = zeroFingerprint
+                , ohbEqAbiHash = Nothing
+                }
+    crossMod <-
+        mkMod
+            "Test.Cross"
+            ["Test.Monad"]
+            [impOf lawfulMonadKey, impOf pureOpKey, impOf monadWitKey, impOf monadSpecKey]
+            []
+            [crossBind]
+    -- 1. v20 wire round-trip and inspectOhsBytes.
+    upBytes <- expectRight (encodeOhs upMod) "encode v20 MkIdxFamilyDecl upstream"
+    upStats <- expectRight (inspectOhsBytes upBytes) "inspect v20 MkIdxFamilyDecl bytes"
+    expect (stVersion upStats == ohsVersion && stVersion upStats == 20) "inspect must report v20"
+    upRT <- expectRight (decodeOhs upBytes) "decode v20 MkIdxFamilyDecl upstream"
+    expect (upRT == upMod) "v20 MkIdxFamilyDecl upstream round-trip mismatch"
+    -- 2. Cross-module non-prefix remapping and verification in GHC-free reader.
+    (linkedCross, _) <- expectRight (checkLinkedOhs True False True [upRT] crossMod) "verify cross-module MkIdxFamilyDecl with non-prefix remapping"
+    -- 3. Standalone bundling preserves MkIdxFamilyDecl and verifies without upstream.
+    bundled <- expectRight (bundleLinkedOhs True ["callPureW"] linkedCross) "bundle MkIdxFamilyDecl module"
+    bundledBytes <- expectRight (encodeOhs bundled) "encode bundled MkIdxFamilyDecl"
+    bundledRT <- expectRight (decodeOhs bundledBytes) "decode bundled MkIdxFamilyDecl"
+    _ <- expectRight (checkLinkedOhs False False False [] bundledRT) "verify bundled MkIdxFamilyDecl standalone"
+    -- 4. Self-recursive MkIdxFamilyDecl module (IdentityT PureOp) round-trip + verify.
+    let selfModDecls =
+            [ mkDef identityTKey identityTDecl
+            , mkDef identityTSpecKey identityTSpecDecl
+            , mkDef identityTWitKey identityTWitDecl
+            , mkDef (DKTyCon "Test.IdentityT" "LawfulMonad" [Nothing]) (MkDecl [kF] [MkCon [SField TMultMany (TAll ModeP unmatchableTy KType (TPi ModeP Required TMultMany (TVar n0) (TFam n4 [TVar n2, TVar n1, TFam n6 [TVar n2, TVar n1, TVar n0]])))]])
+            , mkDef (DKTyCon "Test.IdentityT" "MonadWitness" [Nothing, Nothing, Nothing]) (MkFamilyDecl [kF, KType, KTy (TFam n5 [TVar n1, TVar n0])] OpenEquations [])
+            , mkDef monadSpecDownKey monadSpecDown
+            , mkDef pureOpDownKey pureOpDown
+            ]
+        idTBody =
+            ETLam
+                ModeP
+                kF
+                ( ELam
+                    ModeP
+                    TMultMany
+                    (tConApp n3 [TVar n0])
+                    ( ETLam
+                        ModeP
+                        KType
+                        ( ELamR
+                            ModeP
+                            Required
+                            TMultMany
+                            (TVar n0)
+                            ( ECase
+                                TMultMany
+                                (EVar n2)
+                                (tConApp n2 [TVar n3, TVar n1, TPro n1 n0 [TVar n3, TVar n1] [TFam n6 [TVar n3, TVar n1, TVar n0]]])
+                                [ ELam
+                                    ModeP
+                                    TMultMany
+                                    ( TAll
+                                        ModeP
+                                        unmatchableTy
+                                        KType
+                                        (TPi ModeP Required TMultMany (TVar n0) (TFam n4 [TVar n5, TVar n1, TFam n6 [TVar n5, TVar n1, TVar n0]]))
+                                    )
+                                    ( ECon
+                                        n2
+                                        n0
+                                        [TVar n4, TVar n2, TPro n1 n0 [TVar n4, TVar n2] [TFam n6 [TVar n4, TVar n2, TVar n1]]]
+                                        [TagTyK, TagCo, TagTm]
+                                        [TFam n6 [TVar n4, TVar n2, TVar n1]]
+                                        [RANom (CoRefl (TPro n1 n0 [TVar n4, TVar n2] [TFam n6 [TVar n4, TVar n2, TVar n1]]))]
+                                        [EApp (ETApp (EVar n0) (TVar n2)) (EVar n1)]
+                                    )
+                                ]
+                            )
+                        )
+                    )
+                )
+        idTTy =
+            TAll
+                ModeP
+                unmatchableTy
+                kF
+                ( TArr
+                    ModeP
+                    unmatchableTy
+                    TMultMany
+                    (tConApp n3 [TVar n0])
+                    ( TAll
+                        ModeP
+                        unmatchableTy
+                        KType
+                        ( TPi
+                            ModeP
+                            Required
+                            TMultMany
+                            (TVar n0)
+                            (tConApp n2 [TVar n2, TVar n1, TPro n1 n0 [TVar n2, TVar n1] [TFam n6 [TVar n2, TVar n1, TVar n0]]])
+                        )
+                    )
+                )
+        idTBind =
+            OhsBinding
+                { ohbName = "$fLawfulMonadIdentityT2"
+                , ohbKey = GKBinding "Test.IdentityT" "$fLawfulMonadIdentityT2"
+                , ohbStatus = OhsVerified
+                , ohbType = Just idTTy
+                , ohbBody = Just idTBody
+                , ohbReason = ""
+                , ohbValAbiHash = zeroFingerprint
+                , ohbEqAbiHash = Nothing
+                }
+    selfMod <- mkMod "Test.IdentityT" [] selfModDecls [] [idTBind]
+    selfBytes <- expectRight (encodeOhs selfMod) "encode self-recursive MkIdxFamilyDecl module"
+    selfRT <- expectRight (decodeOhs selfBytes) "decode self-recursive MkIdxFamilyDecl module"
+    expect (selfRT == selfMod) "self-recursive MkIdxFamilyDecl round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True False True [] selfRT) "verify $fLawfulMonadIdentityT2 in GHC-free reader"
+    -- 5. Surface .dhs renderer explicitly rejects MkIdxFamilyDecl and CoAppE, and v20 round-trips CoAppE.
+    expectLeftWith "index-valued type families" (renderOhsToDhs Nothing selfRT) ".dhs renderer must reject MkIdxFamilyDecl"
+    let coAppEDirect =
+            OhsBinding
+                { ohbName = "coAppEDirect"
+                , ohbKey = GKBinding "Test.CoAppE" "coAppEDirect"
+                , ohbStatus = OhsVerified
+                , ohbType =
+                    Just
+                        ( TAll
+                            ModeP
+                            uFlag
+                            KType
+                            ( TPi
+                                ModeP
+                                Required
+                                TMultMany
+                                (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0))
+                                ( TPi
+                                    ModeP
+                                    Required
+                                    TMultMany
+                                    (TVar n1)
+                                    (TArr ModeP uFlag TMultMany (TCoArr (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3)) (TVar n2))
+                                )
+                            )
+                        )
+                , ohbBody =
+                    Just
+                        ( ETLam
+                            ModeP
+                            KType
+                            ( ELamR
+                                ModeP
+                                Required
+                                TMultMany
+                                (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0))
+                                ( ELamR
+                                    ModeP
+                                    Required
+                                    TMultMany
+                                    (TVar n1)
+                                    ( ELam
+                                        ModeP
+                                        TMultMany
+                                        (TCoArr (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3))
+                                        (ECoApp (EVar n0) (CoAppE (CoRefl (TVar n2)) (CoRefl (TVar n1))))
+                                    )
+                                )
+                            )
+                        )
+                , ohbReason = ""
+                , ohbValAbiHash = zeroFingerprint
+                , ohbEqAbiHash = Nothing
+                }
+    coAppEMod <- mkMod "Test.CoAppE" [] [] [] [coAppEDirect]
+    coAppEBytes <- expectRight (encodeOhs coAppEMod) "encode v20 CoAppE module"
+    coAppERT <- expectRight (decodeOhs coAppEBytes) "decode v20 CoAppE module"
+    expect (coAppERT == coAppEMod) "v20 CoAppE round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True False True [] coAppERT) "verify v20 CoAppE module in GHC-free reader"
+    expectLeftWith "CoAppE" (renderOhsToDhs Nothing coAppERT) ".dhs renderer must reject CoAppE"
+    -- 6. Adversarial controls: RegisteredNeutral in MkIdxFamilyDecl DeclDef, non-closed res in remapDecl, ABI hash tamper on res, runtime ETy injection.
+    linkedTok <- maybe (fail "expected valid token") pure (linkRegistryToken (RegistryToken [n1] pureOpParams) (RegistryToken [n1] pureOpParams))
+    let badRegIdxMod = upMod{ohsDecls = [mkDef monadSpecKey monadSpecDeclUp, mkDef pureOpKey (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) [])]}
+    expectLeftWith "RegisteredNeutral" (encodeOhs badRegIdxMod) "encodeOhs must reject RegisteredNeutral in MkIdxFamilyDecl DeclDef"
+    expectLeftWith "RegisteredNeutral" (computeDeclAbiHashes (ohsDecls badRegIdxMod)) "computeDeclAbiHashes must reject RegisteredNeutral in MkIdxFamilyDecl DeclDef"
+    expectLeftWith
+        "non-closed"
+        (remapDecl (IntMap.singleton 0 1) (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) []))
+        "remapDecl must reject MkIdxFamilyDecl RegisteredNeutral with non-closed result type"
+    -- Tamper upstream PureOp result type (MonadSpec m a -> TMatchability) and check ABI hash mismatch on link.
+    tamperedUp <-
+        mkMod
+            "Test.Monad"
+            []
+            [ mkDef monadSpecKey monadSpecDeclUp
+            , mkDef pureOpKey (MkIdxFamilyDecl pureOpParams TMatchability OpenEquations [])
+            , mkDef monadWitKey monadWitDeclUp
+            , mkDef lawfulMonadKey lawfulMonadDeclUp
+            ]
+            []
+            []
+    expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedUp] crossMod) "tampered MkIdxFamilyDecl result type must fail ABI hash check"
+    -- Runtime ETy (TFam ...) body mutation + restamp must be rejected by kernel.
+    let badRuntimeETyBody = ETLam ModeP kF (ELam ModeP TMultMany (tConApp n3 [TVar n0]) (ETLam ModeP KType (ELamR ModeP Required TMultMany (TVar n0) (ETy (TFam n6 [TVar n3, TVar n1, TVar n0])))))
+    mutatedSelf <- expectRight (stampOhsAbiHashes selfRT{ohsBindings = [idTBind{ohbBody = Just badRuntimeETyBody}], ohsKernelChecked = True}) "restamp runtime ETy mutation"
+    expectLeftWith "verification failed in Test.IdentityT" (checkLinkedOhs False False False [] mutatedSelf) "restamped runtime ETy body mutation must fail in kernel"
+    putStrLn "PASS TestOhsLink: v20 MkIdxFamilyDecl round-trip, cross-module remapping, bundling, $fLawfulMonadIdentityT2, and 6 adversarial controls"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -2066,6 +2426,7 @@ main = do
     testSearchPathDiscovery
     testBundleAndTreeShake
     testRegisteredNeutralV19
+    testIdxFamilyV20
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

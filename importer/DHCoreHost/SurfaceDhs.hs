@@ -57,6 +57,7 @@ import DHCore.Dep.Syntax (
     termRepl,
     tyArgs,
     typeRepl,
+    unreflect,
  )
 import DHCoreHost.OHS (
     DeclKey (..),
@@ -68,11 +69,11 @@ import DHCoreHost.OHS (
 import DHCoreHost.Surface (binaryToInteger)
 import DHCoreHost.Traverse (CollectIntSet (..), traverseVarsKind, traverseVarsTy)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.List (intercalate)
 import Data.Nat.Dependent (Nat (..), natToInt)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 
 --------------------------------------------------------------------------------
 -- Reserved keyword sets and collision-free identifier sanitization
@@ -516,6 +517,7 @@ inferCoRhs env sc = \case
       where
         fromMaybeDummy = maybe TMatchability id
     CoApp c1 c2 -> TApp <$> inferCoRhs env sc c1 <*> inferCoRhs env sc c2
+    CoAppE c1 c2 -> (\f a -> TTm (EApp (unreflect f) (unreflect a))) <$> inferCoRhs env sc c1 <*> inferCoRhs env sc c2
     CoCApp c0 _ c2 -> TCApp <$> inferCoRhs env sc c0 <*> pure c2
     CoTrans _ c2 -> inferCoRhs env sc c2
     _ -> Nothing
@@ -965,6 +967,7 @@ renderCo env sc = \case
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         Right ("app " ++ s1 ++ " " ++ s2)
+    CoAppE{} -> Left "term-application congruence (CoAppE) is not supported in .dhs surface syntax"
     CoCApp c0 c1 c2 -> do
         s0 <- renderCoAtom env sc c0
         s1 <- renderCoAtom env sc c1
@@ -1952,11 +1955,13 @@ renderFamilyPat env (Constructor d ps) = do
     dnm <- diName <$> lookupDeclInfo env d
     sps <- traverse (renderFamilyPat env) ps
     Right ("(" ++ unwords (dnm : sps) ++ ")")
-renderFamilyPat env (Promoted d j []) = ("'" ++) <$> lookupConName env d j
-renderFamilyPat env (Promoted d j ps) = do
+renderFamilyPat env (Promoted d j [] []) = ("'" ++) <$> lookupConName env d j
+renderFamilyPat env (Promoted d j [] ps) = do
     cnm <- lookupConName env d j
     sps <- traverse (renderFamilyPat env) ps
     Right ("(" ++ unwords (("'" ++ cnm) : sps) ++ ")")
+renderFamilyPat _ (Promoted _ _ (_ : _) _) =
+    Left "parameterized promoted family patterns are not yet supported in .dhs surface syntax"
 
 renderFamilyRule :: RenderEnv -> String -> FamilyRule -> Either String String
 renderFamilyRule env fname (MkFamilyRule bks pats rhs) = do
@@ -1991,6 +1996,7 @@ renderDecl env info = case diDecl info of
         ruleLines <- traverse (\r -> (\s -> "    " ++ s ++ ";") <$> renderFamilyRule env (diName info) r) rules
         let header = unwords (["family", modeStr, diName info] ++ pStrs ++ ["where {"])
         Right (unlines (header : ruleLines ++ ["};"]))
+    MkIdxFamilyDecl{} -> Left "index-valued type families are not yet supported in .dhs surface syntax"
 
 buildRenderEnv :: [OhsDeclEntry] -> Either String (RenderEnv, [DeclInfo])
 buildRenderEnv entries = do
@@ -2012,6 +2018,7 @@ buildRenderEnv entries = do
                             let (cnm, u') = allocUnique used1 ("Mk" ++ dnm)
                              in ([cnm], u')
                         MkFamilyDecl{} -> ([], used1)
+                        MkIdxFamilyDecl{} -> ([], used1)
                     info = DeclInfo dnm decl cons
                 Right (used2, idx + 1, (idx, info) : acc)
         allocCons u _ 0 = ([], u)

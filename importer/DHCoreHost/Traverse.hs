@@ -87,8 +87,8 @@ import DHCore.Dep.Syntax (
  )
 import Data.Array (Array, listArray, (!))
 import Data.Functor.Identity (Identity (..))
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.Nat.Dependent (Nat (..), natToInt)
 
 -- | Shared Peano 'Nat' spine cache to avoid repeated unary allocation.
@@ -147,6 +147,8 @@ traverseDeclsDecl f (MkNewDecl ks rep) =
     MkNewDecl <$> traverse (traverseDeclsKind f) ks <*> traverseDeclsTy f rep
 traverseDeclsDecl f (MkFamilyDecl ks mode rules) =
     MkFamilyDecl <$> traverse (traverseDeclsKind f) ks <*> pure mode <*> traverse (traverseDeclsRule f) rules
+traverseDeclsDecl f (MkIdxFamilyDecl ks res mode rules) =
+    MkIdxFamilyDecl <$> traverse (traverseDeclsKind f) ks <*> traverseDeclsTy f res <*> pure mode <*> traverse (traverseDeclsRule f) rules
 
 -- | Traverse all declaration indices inside a constructor declaration.
 traverseDeclsCon :: (Applicative f) => (Nat -> f Nat) -> Con -> f Con
@@ -170,7 +172,7 @@ traverseDeclsRule f (MkFamilyRule ks pats rhs) =
 traverseDeclsPat :: (Applicative f) => (Nat -> f Nat) -> FamilyPat -> f FamilyPat
 traverseDeclsPat _ Capture = pure Capture
 traverseDeclsPat f (Constructor d ps) = Constructor <$> f d <*> traverse (traverseDeclsPat f) ps
-traverseDeclsPat f (Promoted d j ps) = Promoted <$> f d <*> pure j <*> traverse (traverseDeclsPat f) ps
+traverseDeclsPat f (Promoted d j tvs ps) = Promoted <$> f d <*> pure j <*> pure tvs <*> traverse (traverseDeclsPat f) ps
 
 -- | Traverse all declaration indices inside a kind.
 traverseDeclsKind :: (Applicative f) => (Nat -> f Nat) -> Kind -> f Kind
@@ -241,6 +243,7 @@ traverseDeclsCo f (CoFamily fam br sub lhs) =
     CoFamily <$> f fam <*> pure br <*> traverse (traverseDeclsTy f) sub <*> traverse (traverseDeclsTy f) lhs
 traverseDeclsCo f (CoFamilyCong fam cs) = CoFamilyCong <$> f fam <*> traverse (traverseDeclsCo f) cs
 traverseDeclsCo f (CoApp c1 c2) = CoApp <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoAppE c1 c2) = CoAppE <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoCApp c0 c1 c2) = CoCApp <$> traverseDeclsCo f c0 <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoAppL c) = CoAppL <$> traverseDeclsCo f c
 traverseDeclsCo f (CoAppR c) = CoAppR <$> traverseDeclsCo f c
@@ -540,6 +543,14 @@ remapDecl _ (MkFamilyDecl ks (RegisteredNeutral token) rules)
     | linkedParameters token /= ks =
         Left "RegisteredNeutral declaration header disagrees with its linked token"
     | otherwise = Right (MkFamilyDecl ks (RegisteredNeutral token) [])
+remapDecl _ (MkIdxFamilyDecl ks res (RegisteredNeutral token) rules)
+    | not (all (IntSet.null . kindRefs) ks && IntSet.null (tyRefs res)) =
+        Left "cannot remap RegisteredNeutral declaration with non-closed parameter kinds or result type"
+    | not (null rules) =
+        Left "cannot remap RegisteredNeutral declaration with executable rules"
+    | linkedParameters token /= ks =
+        Left "RegisteredNeutral declaration header disagrees with its linked token"
+    | otherwise = Right (MkIdxFamilyDecl ks res (RegisteredNeutral token) [])
 remapDecl dm decl = traverseDeclsDecl (remapIdx dm) decl
 
 -- | Remap all declaration indices inside a kind.
@@ -661,6 +672,7 @@ traverseVarsCo f c (CoFamily fam i ts as) =
 traverseVarsCo f c (CoFamilyCong fam cs) = CoFamilyCong fam <$> traverse (traverseVarsCo f c) cs
 traverseVarsCo f c (CoCon d ks) = CoCon d <$> traverse (traverseVarsCo f c) ks
 traverseVarsCo f c (CoApp c1 c2) = CoApp <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoAppE c1 c2) = CoAppE <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoCApp c0 c1 c2) = CoCApp <$> traverseVarsCo f c c0 <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoAppL co) = CoAppL <$> traverseVarsCo f c co
 traverseVarsCo f c (CoAppR co) = CoAppR <$> traverseVarsCo f c co

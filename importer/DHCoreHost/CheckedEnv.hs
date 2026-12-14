@@ -48,8 +48,8 @@ import DHCore.Dep.Env (
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagTy)
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalBinding)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (..), checkTypedUsage)
 import DHCore.Dep.LinkedClosure (opaqueClosure, transparentClosure)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
@@ -84,12 +84,12 @@ import DHCoreHost.Traverse (
     traverseVarsExpr,
     traverseVarsTy,
  )
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.List (foldl', intercalate)
 import Data.Maybe (listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | A local assumed binding identified by its occurrence name and 1-based scope index.
@@ -515,6 +515,7 @@ localAssumptions ty mBody past
             CoFamily _ _ ts lhs -> goList goTy d lhs (goList goTy d ts st)
             CoFamilyCong _ cs -> goList goCo d cs st
             CoApp c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoAppE c1 c2 -> goCo d c2 (goCo d c1 st)
             CoCApp c0 c1 c2 -> goCo d c2 (goCo d c1 (goCo d c0 st))
             CoAppL c1 -> goCo d c1 st
             CoAppR c1 -> goCo d c1 st

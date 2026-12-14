@@ -7,16 +7,16 @@ module DHCoreHost.DeclaredPremises (rederivePremises) where
 
 import DHCore.Dep.Check (CheckRoles, checkIn, checkedRolesOf, wfSig)
 import DHCore.Dep.Context (typeOfD)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Logical.DeclaredPremises
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (MkCon), Decl (MkDecl), Found (Found), Is (Is), LookupAlg (LookupAlg), Sig, lookupAlgInd, lookupAt, lookupVal)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Entry (ETerm), HasType (TyCase), KArgs (KArgsNil))
+import DHCore.Dep.Typing (Entry (ETerm), HasType, HasTypeM (TyCase), KArgs (KArgsNil))
 import DHCoreHost.DeclaredBinaryPremises (isBinaryArrow, rederiveBinary)
 import DHCoreHost.Link (LinkedModule (..), LinkedOhs (..), bindingSlotWidth)
 import DHCoreHost.OHS (OhsBinding (..), OhsStatus (..))
-import qualified Data.IntMap.Strict as IntMap
+import Data.IntMap.Strict qualified as IntMap
 import Data.Maybe (fromMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Nat.Dependent.Properties (eqNatMaybe)

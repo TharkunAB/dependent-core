@@ -64,6 +64,7 @@ isReflKernelCo rvs co = case co of
     CoFamilyCong _ cs -> all (isReflKernelCo rvs) cs
     CoCon _ cs -> all (isReflKernelCo rvs) cs
     CoApp c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoAppE c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoCApp c0 c1 c2 -> isReflKernelCo rvs c0 && c1 == c2
     CoAppL c -> isReflKernelCo rvs c
     CoAppR c -> isReflKernelCo rvs c
@@ -173,6 +174,7 @@ mutateReductionStep co = case co of
     CoSym c -> CoSym <$> mutateReductionStep c
     CoTrans l r -> binary CoTrans l r
     CoApp l r -> binary CoApp l r
+    CoAppE l r -> binary CoAppE l r
     CoInst l r -> binary CoInst l r
     CoNth n c -> CoNth n <$> mutateReductionStep c
     CoCon d cs -> CoCon d <$> firstIn cs

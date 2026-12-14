@@ -49,10 +49,10 @@ module DHCoreHost.Combinators (
 
 import Control.Monad (foldM)
 import Control.Monad.ST (ST, runST)
-import qualified DHCore.Dep.Comb.Syntax as KComb
+import DHCore.Dep.Comb.Syntax qualified as KComb
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
-import qualified DHCore.Dep.Prim as Prim
+import DHCore.Dep.Prim qualified as Prim
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Decl (..), Sig)
 import DHCore.Dep.Syntax (SlotTag (..))
@@ -60,10 +60,10 @@ import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, 
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Prim (litInteger)
 import Data.Char (ord)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 
@@ -390,6 +390,7 @@ lookupConCount sig (Succ d) =
             (MkCoDecl _ cs : _) -> pure (length cs)
             (MkNewDecl _ _ : _) -> failGen ("runtime constructor on newtype declaration #" ++ show idx)
             (MkFamilyDecl _ _ _ : _) -> failGen ("runtime constructor on family declaration #" ++ show idx)
+            (MkIdxFamilyDecl _ _ _ _ : _) -> failGen ("runtime constructor on index family declaration #" ++ show idx)
             [] -> failGen ("datatype declaration #" ++ show idx ++ " out of range")
 
 -- | Lower a numeric primitive literal to its combinator representation.
