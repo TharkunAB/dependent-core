@@ -26,8 +26,13 @@ module DHCore.Dep.Linear.TypedNeedPreserve (
     NeedDeepFocus (..),
     replaceDeepFocusHead (..),
     deepFocusErases,
+    replaceDeepFocusIndex,
+    replaceDeepFocusTyping,
     preserveNeedDeepDeref,
     preserveManyNeedDeepDeref,
+    preserveNeedDeepDerefEval,
+    preserveManyNeedDeepDerefEval,
+    preserveNeedBodyForceEval,
 
     -- * Spent-cell-aware evaluation usage and congruences
     NeedEvalUse (..),
@@ -1025,6 +1030,7 @@ data NeedEvalUse sig g e a d where
         Is qm ->
         MultOfTy (lenCtx g) q qm ->
         LookupAlg sig d ks cs ->
+        KArgs sig g ts ks [] ->
         NeedEvalUse sig g scrut (tConApp d ts) ds ->
         TypedAltsUsageOk sig g q alts cs ts r da ->
         NeedEvalUse sig g (ECase q scrut r alts) r (addCtx (scaleCtx qm ds) da)
@@ -1079,7 +1085,7 @@ needEvalUseLen (NEUTApp fn) = needEvalUseLen fn
 needEvalUseLen (NEUCoApp fn) = needEvalUseLen fn
 needEvalUseLen (NEUCoAppR fn) = needEvalUseLen fn
 needEvalUseLen (NEUSizeOrdApp fn) = needEvalUseLen fn
-needEvalUseLen (NEUCase (Is qm) _ _ scrut arms) = addCtxLen (scaleCtxLen qm (needEvalUseLen scrut)) (typedAltsUsageLen arms)
+needEvalUseLen (NEUCase (Is qm) _ _ _ scrut arms) = addCtxLen (scaleCtxLen qm (needEvalUseLen scrut)) (typedAltsUsageLen arms)
 needEvalUseLen (NEUCaseMatch (Is q) scrut m u) = addCtxLen (scaleCtxLen q (needEvalUseLen scrut)) (supCtxLen (typedUsageLen m) (typedUsageLen u))
 needEvalUseLen (NEUCaseSolo (Is pm) _ prod arm) = addCtxLen (typedUsageLen arm) (scaleCtxLen pm (needEvalUseLen prod))
 needEvalUseLen (NEUCaseR (Is qm) _ _ scrut arms) = addCtxLen (scaleCtxLen qm (needEvalUseLen scrut)) (typedAltsRUsageLen arms)
@@ -1102,7 +1108,7 @@ needEvalUseBF (NEUTApp fn) = needEvalUseBF fn
 needEvalUseBF (NEUCoApp fn) = needEvalUseBF fn
 needEvalUseBF (NEUCoAppR fn) = needEvalUseBF fn
 needEvalUseBF (NEUSizeOrdApp fn) = needEvalUseBF fn
-needEvalUseBF (NEUCase (Is qm) _ _ scrut arms) =
+needEvalUseBF (NEUCase (Is qm) _ _ _ scrut arms) =
     addCtxBF (sameLenTrans (sameLenSym (scaleCtxLen qm (needEvalUseLen scrut))) (typedAltsUsageLen arms)) (scaleCtxBF qm (needEvalUseBF scrut)) (typedAltsUsageBF arms)
 needEvalUseBF (NEUCaseMatch (Is q) scrut m u) =
     addCtxBF
@@ -1197,7 +1203,7 @@ needEvalSpineNotUnused x (LetSpineTApp spine) (NEUTApp fn) eq = needEvalSpineNot
 needEvalSpineNotUnused x (LetSpineCoApp spine) (NEUCoApp fn) eq = needEvalSpineNotUnused x spine fn eq
 needEvalSpineNotUnused x (LetSpineCoAppR spine) (NEUCoAppR fn) eq = needEvalSpineNotUnused x spine fn eq
 needEvalSpineNotUnused x (LetSpineSizeOrdApp spine) (NEUSizeOrdApp fn) eq = needEvalSpineNotUnused x spine fn eq
-needEvalSpineNotUnused x (LetSpineCase spine) (NEUCase (Is m) _ _ scrut arms) eq =
+needEvalSpineNotUnused x (LetSpineCase spine) (NEUCase (Is m) _ _ _ scrut arms) eq =
     let sZero = slotAddZeroL x (scaleCtxLen m (needEvalUseLen scrut)) (typedAltsUsageLen arms) (scaleCtxBF m (needEvalUseBF scrut)) (typedAltsUsageBF arms) eq
      in needEvalSpineNotUnused x spine scrut (slotScaleZeroInv x m (needEvalUseLen scrut) (needEvalUseBF scrut) sZero)
 needEvalSpineNotUnused x (LetSpineCaseMatch spine) (NEUCaseMatch (Is m) scrut y n) eq =
@@ -1268,6 +1274,348 @@ data NeedEvalStep sig g e e' a bound where
         SubCtx d bound ->
         NeedStep (eraseTerm e) (eraseTerm e') ->
         NeedEvalStep sig g e e' a bound
+
+-- | A zero-usage context is bottom-free.
+zeroCtxBF :: foreach (h :: List Entry) -> BotFreeCtx (zeroCtx h)
+zeroCtxBF [] = BFCNil
+zeroCtxBF (_ : hs) = BFCCons UZero BFZero (zeroCtxBF hs)
+
+-- | Result of replacing the focused variable in 'NeedEvalUse' across 'NeedDeepFocus'.
+type DeepFocusEvalReplacement :: Sig -> List Entry -> Nat -> Expr -> Ty -> UsageCtx -> UsageCtx -> Type
+data DeepFocusEvalReplacement sig gInner x body' r oldCtx dv where
+    DeepFocusEvalReplacement ::
+        foreach (k :: Mult) (newU :: Usage) (newCtx :: UsageCtx) ->
+        NeedEvalUse sig gInner body' r newCtx ->
+        BotFree newU ->
+        usageAt x oldCtx :~: uAdd (UMult k) newU ->
+        SubCtx newCtx (addCtx (replaceSlotAt x newU oldCtx) (scaleCtx k (zerosPrefix x dv))) ->
+        DeepFocusEvalReplacement sig gInner x body' r oldCtx dv
+
+-- | Replace the focused variable in 'NeedEvalUse' across 'NeedDeepFocus' (including spent inner One cells).
+replaceDeepFocusEvalUsage ::
+    forall r dom domInner oldCtx dv.
+    foreach (sig :: Sig) (g :: List Entry) (gInner :: List Entry) (x :: Nat) (q :: NeedCtx) (body :: Expr) (baseVal :: Expr) ->
+    FocusEnv g dom gInner x domInner ->
+    NeedDeepFocus x body q ->
+    NeedEvalUse sig gInner body r oldCtx ->
+    HasType sig gInner (shiftEN (Succ x) baseVal) domInner ->
+    MultAppTree sig gInner (shiftEN (Succ x) baseVal) domInner (zerosPrefix x dv) ->
+    SameLen g dv ->
+    BotFreeCtx dv ->
+    Maybe (DeepFocusEvalReplacement sig gInner x (replaceDeepFocusHead q body (shiftEN (Succ x) baseVal)) r oldCtx dv)
+replaceDeepFocusEvalUsage sig g gInner x (NCApp q _) (EApp f _) baseVal env (DFocusApp inner) (NEUApp (Is p) grade fnUse argUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            let lenS = scaleCtxLen p (typedUsageLen argUse)
+                bfS = scaleCtxBF p (typedUsageBF argUse)
+             in case sameLenR lenS of
+                    Is scaledA ->
+                        case addDeepFocusLeft x k newF env bfNewF (needEvalUseLen fnUse) lenS lenV bfS eqSlot boundF of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement k (uAdd newF (usageAt x scaledA)) (addCtx dF' scaledA) (NEUApp (Is p) grade fnUse' argUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCApp q _) (EApp f _) baseVal env (DFocusApp inner) (NEUAppR (Is p) grade fnUse argUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            let lenS = scaleCtxLen p (typedUsageLen argUse)
+                bfS = scaleCtxBF p (typedUsageBF argUse)
+             in case sameLenR lenS of
+                    Is scaledA ->
+                        case addDeepFocusLeft x k newF env bfNewF (needEvalUseLen fnUse) lenS lenV bfS eqSlot boundF of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement k (uAdd newF (usageAt x scaledA)) (addCtx dF' scaledA) (NEUAppR (Is p) grade fnUse' argUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCUnbox q) (ETApp f _) baseVal env (DFocusTApp inner) (NEUTApp fnUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            Just (DeepFocusEvalReplacement k newF dF' (NEUTApp fnUse') bfNewF eqSlot boundF)
+replaceDeepFocusEvalUsage sig g gInner x (NCCoApp q) (ECoApp f _) baseVal env (DFocusCoApp inner) (NEUCoApp fnUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            Just (DeepFocusEvalReplacement k newF dF' (NEUCoApp fnUse') bfNewF eqSlot boundF)
+replaceDeepFocusEvalUsage sig g gInner x (NCCoApp q) (ECoAppR f _) baseVal env (DFocusCoAppR inner) (NEUCoAppR fnUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            Just (DeepFocusEvalReplacement k newF dF' (NEUCoAppR fnUse') bfNewF eqSlot boundF)
+replaceDeepFocusEvalUsage sig g gInner x (NCCoApp q) (ESizeOrdApp f _) baseVal env (DFocusSizeOrdApp inner) (NEUSizeOrdApp fnUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q f baseVal env inner fnUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newF dF' fnUse' bfNewF eqSlot boundF) ->
+            Just (DeepFocusEvalReplacement k newF dF' (NEUSizeOrdApp fnUse') bfNewF eqSlot boundF)
+replaceDeepFocusEvalUsage sig g gInner x (NCCase q _) (ECase _ s _ _) baseVal env (DFocusCase inner) (NEUCase (Is m) grade decl args sUse aUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q s baseVal env inner sUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newS dS' sUse' bfNewS eqSlot boundS) ->
+            case sameLenR (typedAltsUsageLen aUse) of
+                Is da ->
+                    case scaleDeepFocusStep x m k newS env bfNewS (needEvalUseLen sUse') (needEvalUseLen sUse) (typedAltsUsageLen aUse) lenV (needEvalUseBF sUse') (needEvalUseBF sUse) (typedAltsUsageBF aUse) bfV eqSlot boundS of
+                        (bfNew, eqNew, bound) ->
+                            Just (DeepFocusEvalReplacement (mMul m k) (uAdd (uScale m newS) (usageAt x da)) (addCtx (scaleCtx m dS') da) (NEUCase (Is m) grade decl args sUse' aUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCCase q _) (ECaseMatch s _ _ _) baseVal env (DFocusCaseMatch inner) (NEUCaseMatch (Is m) sUse yUse nUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q s baseVal env inner sUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newS dS' sUse' bfNewS eqSlot boundS) ->
+            let lenA = supCtxLen (typedUsageLen yUse) (typedUsageLen nUse)
+                bfA = supCtxBF (sameLenTrans (sameLenSym (typedUsageLen yUse)) (typedUsageLen nUse)) (typedUsageBF yUse) (typedUsageBF nUse)
+             in case sameLenR lenA of
+                    Is da ->
+                        case scaleDeepFocusStep x m k newS env bfNewS (needEvalUseLen sUse') (needEvalUseLen sUse) lenA lenV (needEvalUseBF sUse') (needEvalUseBF sUse) bfA bfV eqSlot boundS of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement (mMul m k) (uAdd (uScale m newS) (usageAt x da)) (addCtx (scaleCtx m dS') da) (NEUCaseMatch (Is m) sUse' yUse nUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCCaseLit q _ _ _) (ECaseLit s _ _ _ _) baseVal env (DFocusCaseLit inner) (NEUCaseLit (Is m) sUse aUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q s baseVal env inner sUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newS dS' sUse' bfNewS eqSlot boundS) ->
+            case sameLenR (typedLitAltsUsageLen aUse) of
+                Is da ->
+                    case scaleDeepFocusStep x m k newS env bfNewS (needEvalUseLen sUse') (needEvalUseLen sUse) (typedLitAltsUsageLen aUse) lenV (needEvalUseBF sUse') (needEvalUseBF sUse) (typedLitAltsUsageBF aUse) bfV eqSlot boundS of
+                        (bfNew, eqNew, bound) ->
+                            Just (DeepFocusEvalReplacement (mMul m k) (uAdd (uScale m newS) (usageAt x da)) (addCtx (scaleCtx m dS') da) (NEUCaseLit (Is m) sUse' aUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCApp q _) (ECaseSolo s _) baseVal env (DFocusCaseSolo inner) (NEUCaseSolo (Is m) grade sUse aUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q s baseVal env inner sUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newS dS' sUse' bfNewS eqSlot boundS) ->
+            let lenA = typedUsageLen aUse
+                lenMS = scaleCtxLen m (needEvalUseLen sUse)
+                lenMS' = scaleCtxLen m (needEvalUseLen sUse')
+             in case (sameLenR lenA, addCtxComm (sameLenTrans (sameLenSym lenA) lenMS), addCtxComm (sameLenTrans (sameLenSym lenA) lenMS')) of
+                    (Is da, Refl, Refl) ->
+                        case scaleDeepFocusStep x m k newS env bfNewS (needEvalUseLen sUse') (needEvalUseLen sUse) lenA lenV (needEvalUseBF sUse') (needEvalUseBF sUse) (typedUsageBF aUse) bfV eqSlot boundS of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement (mMul m k) (uAdd (uScale m newS) (usageAt x da)) (addCtx da (scaleCtx m dS')) (NEUCaseSolo (Is m) grade sUse' aUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCIntAddLeft _ q _) (EIntAdd _ a _) baseVal env (DFocusIntAddLeft inner) (NEUIntAddLeft aUse bUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q a baseVal env inner aUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newA dA' aUse' bfNewA eqSlot boundA) ->
+            let lenMB = scaleCtxLen MMany (typedUsageLen bUse)
+                bfMB = scaleCtxBF MMany (typedUsageBF bUse)
+             in case sameLenR lenMB of
+                    Is db ->
+                        case scaleDeepFocusStep x MMany k newA env bfNewA (needEvalUseLen aUse') (needEvalUseLen aUse) lenMB lenV (needEvalUseBF aUse') (needEvalUseBF aUse) bfMB bfV eqSlot boundA of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement (mMul MMany k) (uAdd (uScale MMany newA) (usageAt x db)) (addCtx (scaleCtx MMany dA') db) (NEUIntAddLeft aUse' bUse) bfNew eqNew bound)
+replaceDeepFocusEvalUsage _ _ _ _ (NCIntAddLeft _ _ _) (EIntAdd _ (ELit (LInt _)) _) _ _ (DFocusIntAddLeft inner) (NEUIntAddRight _ _) _ _ _ _ =
+    case inner of {}
+replaceDeepFocusEvalUsage sig g gInner x (NCIntAddRight _ _ q) (EIntAdd _ (ELit (LInt _)) b) baseVal env (DFocusIntAddRight inner) (NEUIntAddLeft aUse bUse) _ valTree lenV bfV =
+    case replaceDeepFocusUsage sig g gInner x q b baseVal env inner bUse valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusUsageReplacement k newB dB' bUse' bfNewB eqSlot boundB) ->
+            let lenMA = scaleCtxLen MMany (needEvalUseLen aUse)
+                bfMA = scaleCtxBF MMany (needEvalUseBF aUse)
+                lenMB = scaleCtxLen MMany (typedUsageLen bUse)
+                lenMB' = scaleCtxLen MMany (typedUsageLen bUse')
+             in case (sameLenR lenMA, addCtxComm (sameLenTrans (sameLenSym lenMA) lenMB), addCtxComm (sameLenTrans (sameLenSym lenMA) lenMB')) of
+                    (Is da, Refl, Refl) ->
+                        case scaleDeepFocusStep x MMany k newB env bfNewB (typedUsageLen bUse') (typedUsageLen bUse) lenMA lenV (typedUsageBF bUse') (typedUsageBF bUse) bfMA bfV eqSlot boundB of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement (mMul MMany k) (uAdd (uScale MMany newB) (usageAt x da)) (addCtx da (scaleCtx MMany dB')) (NEUIntAddLeft aUse bUse') bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCIntAddRight _ _ q) (EIntAdd _ (ELit (LInt _)) b) baseVal env (DFocusIntAddRight inner) (NEUIntAddRight (Is _) bUse) typedCopy valTree lenV bfV =
+    case replaceDeepFocusEvalUsage sig g gInner x q b baseVal env inner bUse typedCopy valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusEvalReplacement k newB dB' bUse' bfNewB eqSlot boundB) ->
+            let lenMA = scaleCtxLen MMany (zeroCtxLen gInner)
+                bfMA = scaleCtxBF MMany (zeroCtxBF gInner)
+                lenMB = scaleCtxLen MMany (needEvalUseLen bUse)
+                lenMB' = scaleCtxLen MMany (needEvalUseLen bUse')
+             in case (sameLenR lenMA, addCtxComm (sameLenTrans (sameLenSym lenMA) lenMB), addCtxComm (sameLenTrans (sameLenSym lenMA) lenMB')) of
+                    (Is da, Refl, Refl) ->
+                        case scaleDeepFocusStep x MMany k newB env bfNewB (needEvalUseLen bUse') (needEvalUseLen bUse) lenMA lenV (needEvalUseBF bUse') (needEvalUseBF bUse) bfMA bfV eqSlot boundB of
+                            (bfNew, eqNew, bound) ->
+                                Just (DeepFocusEvalReplacement (mMul MMany k) (uAdd (uScale MMany newB) (usageAt x da)) (addCtx da (scaleCtx MMany dB')) (NEUIntAddRight (Is gInner) bUse') bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCLet _ q) (ELet _ dom2 _ body) baseVal env (DFocusLet inner) (NEULet (Is p2) grade2 rhsUse bodyUse su2 ltv2) typedCopy valTree lenV bfV =
+    case weakenMultAppTreeZero sig (ETerm dom2) gInner (shiftEN (Succ x) baseVal) valTree of
+        Nothing -> Nothing
+        Just valTree' ->
+            let typedCopy' = tyWk @(ETerm dom2) sig Zero gInner (shiftEN (Succ x) baseVal) InsZ typedCopy
+             in case replaceDeepFocusEvalUsage sig g (ETerm dom2 : gInner) (Succ x) q body baseVal (FELet dom2 env) inner bodyUse typedCopy' valTree' lenV bfV of
+                    Nothing -> Nothing
+                    Just (DeepFocusEvalReplacement k newB _ bodyUse' bfNewB eqSlot boundBody) ->
+                        case (needEvalUseLen bodyUse, needEvalUseLen bodyUse') of
+                            (SameLenCons _ u2 lenDB, SameLenCons _ _ _) ->
+                                case (uScaleZeroEq k, uAddZeroR u2, boundBody) of
+                                    (Refl, Refl, SCCons _ _ headSub tailSub) ->
+                                        let su2' = subUsageTrans u2 headSub su2
+                                            ltv2' = case ltv2 of
+                                                LTVMany sm -> LTVMany sm
+                                                LTVUnused tu -> LTVUnused (replaceDeepFocusIndex Zero (Succ x) q body baseVal LEZero inner tu)
+                                            lenSR = scaleCtxLen p2 (typedUsageLen rhsUse)
+                                            bfSR = scaleCtxBF p2 (typedUsageBF rhsUse)
+                                         in case (sameLenR lenSR, sameLenR (needEvalUseLen bodyUse')) of
+                                                (Is scaledR, Is (_ : db')) ->
+                                                    case addDeepFocusLeft x k newB env bfNewB lenDB lenSR lenV bfSR eqSlot tailSub of
+                                                        (bfNew, eqNew, bound) ->
+                                                            Just (DeepFocusEvalReplacement k (uAdd newB (usageAt x scaledR)) (addCtx db' scaledR) (NEULet (Is p2) grade2 rhsUse bodyUse' su2' ltv2') bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCLetRhs qRhs _) (ELet _ _ rhs _) baseVal env (DFocusLetRhs innerRhs _) (NEULet (Is p2) grade2 rhsUse bodyUse su2 ltv2) _ valTree lenV bfV =
+    case replaceDeepFocusUsage sig g gInner x qRhs rhs baseVal env innerRhs rhsUse valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusUsageReplacement k newR dR' rhsUse' bfNewR eqSlot boundR) ->
+            case (needEvalUseLen bodyUse, needEvalUseBF bodyUse) of
+                (SameLenCons _ _ lenDB, BFCCons _ _ bfDB) ->
+                    let lenSR = scaleCtxLen p2 (typedUsageLen rhsUse)
+                        lenSR' = scaleCtxLen p2 (typedUsageLen rhsUse')
+                     in case (sameLenR lenDB, addCtxComm (sameLenTrans (sameLenSym lenDB) lenSR), addCtxComm (sameLenTrans (sameLenSym lenDB) lenSR')) of
+                            (Is db, Refl, Refl) ->
+                                case scaleDeepFocusStep x p2 k newR env bfNewR (typedUsageLen rhsUse') (typedUsageLen rhsUse) lenDB lenV (typedUsageBF rhsUse') (typedUsageBF rhsUse) bfDB bfV eqSlot boundR of
+                                    (bfNew, eqNew, bound) ->
+                                        Just (DeepFocusEvalReplacement (mMul p2 k) (uAdd (uScale p2 newR) (usageAt x db)) (addCtx db (scaleCtx p2 dR')) (NEULet (Is p2) grade2 rhsUse' bodyUse su2 ltv2) bfNew eqNew bound)
+replaceDeepFocusEvalUsage sig g gInner x (NCLet _ q) (ELet _ dom2 _ body) baseVal env (DFocusLet inner) (NEUSpent rv (TyLet kmp kdom rhsTy bodyTy fresh (LetIndexFresh bodyIdx)) bodyUse) typedCopy valTree lenV bfV =
+    case weakenMultAppTreeZero sig (ETerm dom2) gInner (shiftEN (Succ x) baseVal) valTree of
+        Nothing -> Nothing
+        Just valTree' ->
+            let typedCopy' = tyWk @(ETerm dom2) sig Zero gInner (shiftEN (Succ x) baseVal) InsZ typedCopy
+             in case replaceDeepFocusEvalUsage sig g (ETerm dom2 : gInner) (Succ x) q body baseVal (FELet dom2 env) inner bodyUse typedCopy' valTree' lenV bfV of
+                    Nothing -> Nothing
+                    Just (DeepFocusEvalReplacement k newB _ bodyUse' bfNewB eqSlot boundBody) ->
+                        case (uScaleZeroEq k, uAddZeroR UZero, boundBody, needEvalUseBF bodyUse', sameLenR (needEvalUseLen bodyUse')) of
+                            (Refl, Refl, SCCons uNew2 _ headSub tailSub, BFCCons _ bfNew2 _, Is (_ : db')) ->
+                                case subUsageZeroBF uNew2 bfNew2 headSub of
+                                    Refl ->
+                                        let bodyTy' = replaceDeepFocusTyping sig g (ETerm dom2 : gInner) (Succ x) q body baseVal (FELet dom2 env) inner bodyTy typedCopy'
+                                            bodyIdx' = replaceDeepFocusIndex Zero (Succ x) q body baseVal LEZero inner bodyIdx
+                                            target = TyLet kmp kdom rhsTy bodyTy' fresh (LetIndexFresh bodyIdx')
+                                         in Just (DeepFocusEvalReplacement k newB db' (NEUSpent rv target bodyUse') bfNewB eqSlot tailSub)
+replaceDeepFocusEvalUsage _ _ _ _ (NCLetRhs _ _) _ _ _ (DFocusLetRhs _ bodySpine) (NEUSpent _ _ bodyUse) _ _ _ _ =
+    case needEvalSpineNotUnused Zero bodySpine bodyUse Refl of {}
+replaceDeepFocusEvalUsage sig g gInner x q body baseVal env focus (NEULive u) _ valTree lenV bfV =
+    case replaceDeepFocusUsage sig g gInner x q body baseVal env focus u valTree lenV bfV of
+        Nothing -> Nothing
+        Just (DeepFocusUsageReplacement k newU newCtx u' bfNew eqSlot bound) ->
+            Just (DeepFocusEvalReplacement k newU newCtx (NEULive u') bfNew eqSlot bound)
+
+{- | Dereference an evaluated 'MultAppTree' value of a One let across deep
+demand contexts when the let body already uses 'NeedEvalUse' (e.g. contains
+spent inner One cells).
+-}
+preserveNeedDeepDerefEval ::
+    forall r dv db u0.
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (value :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    NeedDeepFocus Zero body q ->
+    NeedCtxReady q ->
+    HasType sig g (ELet TMultOne dom value body) (lowerTy r) ->
+    MultAppTree sig g value dom dv ->
+    NeedEvalUse sig (ETerm dom : g) body r (u0 : db) ->
+    SubUsage u0 (UMult MOne) ->
+    RValue (eraseTerm value) ->
+    Maybe (NeedEvalStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceDeepFocusHead q body (shiftE Zero value))) (lowerTy r) (addCtx db dv))
+preserveNeedDeepDerefEval sig g dom value body q focus ready (TyLet kmp kdom typedValue typedBody fresh (LetIndexFresh bodyIndex)) valTree bodyUse headBound evaluated =
+    case weakenMultAppTreeZero sig (ETerm dom) g value valTree of
+        Nothing -> Nothing
+        Just valCopyTree ->
+            let valUse = multTreeUsage valTree
+                lenV = typedUsageLen valUse
+                bfV = typedUsageBF valUse
+                typedCopy = tyWk @(ETerm dom) sig Zero g value InsZ typedValue
+             in case (deepFocusErases Zero q body (shiftE Zero value) focus, eraseShift Zero value, shiftNShift0 (ctxDepth q) (eraseTerm value)) of
+                    ((Refl, Refl), Refl, Refl) ->
+                        case replaceDeepFocusEvalUsage sig g (ETerm dom : g) Zero q body value (FEBase dom) focus bodyUse typedCopy valCopyTree lenV bfV of
+                            Nothing -> Nothing
+                            Just (DeepFocusEvalReplacement k newU _ bodyUse' bfNew eqHead boundAll) ->
+                                case (eqHead, needEvalUseLen bodyUse', needEvalUseLen bodyUse, sameLenR lenV) of
+                                    (Refl, SameLenCons _ _ _, SameLenCons _ _ lenB, Is dv') ->
+                                        case needEvalUseBF bodyUse' of
+                                            BFCCons uNew' bfNew' _ ->
+                                                case oneFocusResidual k newU bfNew headBound of
+                                                    (Refl, subK) ->
+                                                        case (uScaleZeroEq k, uAddZeroR UZero, boundAll) of
+                                                            (Refl, Refl, SCCons _ _ headSub tailSub) ->
+                                                                case (subUsageZeroBF uNew' bfNew' headSub, scaleOneBudget lenV, sameLenR lenB) of
+                                                                    (Refl, Refl, Is db') ->
+                                                                        let bodyIndex' = replaceDeepFocusIndex Zero Zero q body value LEZero focus bodyIndex
+                                                                            typedBody' = replaceDeepFocusTyping sig g (ETerm dom : g) Zero q body value (FEBase dom) focus typedBody typedCopy
+                                                                            target = TyLet kmp kdom typedValue typedBody' fresh (LetIndexFresh bodyIndex')
+                                                                            budgetBound =
+                                                                                subCtxTrans
+                                                                                    tailSub
+                                                                                    (subCtxAdd (subCtxRefl db') (subCtxScaleBF k MOne bfV subK (subCtxRefl dv')))
+                                                                         in Just
+                                                                                ( NeedEvalStep
+                                                                                    target
+                                                                                    (NEUSpent evaluated target bodyUse')
+                                                                                    budgetBound
+                                                                                    (NDeref (Is q) evaluated ready)
+                                                                                )
+
+{- | Dereference an evaluated 'MultAppTree' value of a Many let across deep
+demand contexts when the let body already uses 'NeedEvalUse'.
+-}
+preserveManyNeedDeepDerefEval ::
+    forall r dv db u0.
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (value :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    NeedDeepFocus Zero body q ->
+    NeedCtxReady q ->
+    HasType sig g (ELet TMultMany dom value body) (lowerTy r) ->
+    MultAppTree sig g value dom dv ->
+    NeedEvalUse sig (ETerm dom : g) body r (u0 : db) ->
+    RValue (eraseTerm value) ->
+    Maybe (NeedEvalStep sig g (ELet TMultMany dom value body) (ELet TMultMany dom value (replaceDeepFocusHead q body (shiftE Zero value))) (lowerTy r) (addCtx db (scaleCtx MMany dv)))
+preserveManyNeedDeepDerefEval sig g dom value body q focus ready (TyLet KMultMany kdom typedValue typedBody fresh _) valTree bodyUse evaluated =
+    case weakenMultAppTreeZero sig (ETerm dom) g value valTree of
+        Nothing -> Nothing
+        Just valCopyTree ->
+            let valUse = multTreeUsage valTree
+                lenV = typedUsageLen valUse
+                bfV = typedUsageBF valUse
+                typedCopy = tyWk @(ETerm dom) sig Zero g value InsZ typedValue
+             in case (deepFocusErases Zero q body (shiftE Zero value) focus, eraseShift Zero value, shiftNShift0 (ctxDepth q) (eraseTerm value)) of
+                    ((Refl, Refl), Refl, Refl) ->
+                        case replaceDeepFocusEvalUsage sig g (ETerm dom : g) Zero q body value (FEBase dom) focus bodyUse typedCopy valCopyTree lenV bfV of
+                            Nothing -> Nothing
+                            Just (DeepFocusEvalReplacement k newU _ bodyUse' _ _ boundAll) ->
+                                case (uScaleZeroEq k, uAddZeroR newU, boundAll) of
+                                    (Refl, Refl, SCCons uNew' _ _ tailSub) ->
+                                        case (needEvalUseLen bodyUse, sameLenR lenV) of
+                                            (SameLenCons _ _ lenB, Is dv') ->
+                                                case sameLenR lenB of
+                                                    Is db' ->
+                                                        let typedBody' = replaceDeepFocusTyping sig g (ETerm dom : g) Zero q body value (FEBase dom) focus typedBody typedCopy
+                                                            target = TyLet KMultMany kdom typedValue typedBody' fresh LetIndexMany
+                                                            kToMany = subCtxScaleBF k MMany bfV SMMany (subCtxRefl dv')
+                                                            lenMV = scaleCtxLen MMany lenV
+                                                            manyAbsorb ::
+                                                                SubCtx
+                                                                    (addCtx (addCtx db' (scaleCtx MMany dv')) (scaleCtx MMany dv'))
+                                                                    (addCtx db' (scaleCtx MMany dv'))
+                                                            manyAbsorb =
+                                                                case addCtxAssoc (sameLenTrans (sameLenSym lenB) lenMV) (sameLenTrans (sameLenSym lenMV) lenMV) of
+                                                                    Refl -> subCtxAdd (subCtxRefl db') (subCtxAddManySelfBF dv' bfV)
+                                                         in Just
+                                                                ( NeedEvalStep
+                                                                    target
+                                                                    (NEULet (Is MMany) MOMany valUse bodyUse' (subUsageMany uNew') (letIndexToTermVarOk MOMany LetIndexMany))
+                                                                    (subCtxTrans (subCtxAdd (subCtxTrans tailSub (subCtxAdd (subCtxRefl db') kToMany)) (subCtxRefl (scaleCtx MMany dv'))) manyAbsorb)
+                                                                    (NDeref (Is q) evaluated ready)
+                                                                )
+
+-- | Force the RHS of a live let whose body uses 'NeedEvalUse'.
+preserveNeedBodyForceEval ::
+    forall r u0 db dr.
+    foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (p :: Mult) (dom :: Ty) (rhs :: Expr) (rhs' :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    LetBodySpine Zero body q ->
+    NeedCtxReady q ->
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g dom KType ->
+    HasType sig (ETerm dom : g) body r ->
+    FreshTy Zero r ->
+    LetIndexOk mp body ->
+    MultOfTy (lenCtx g) mp p ->
+    NeedEvalUse sig (ETerm dom : g) body r (u0 : db) ->
+    SubUsage u0 (UMult p) ->
+    LetTermVarOk p body ->
+    LiveNeedStep sig g rhs rhs' dom dr ->
+    NeedEvalStep sig g (ELet mp dom rhs body) (ELet mp dom rhs' body) (lowerTy r) (addCtx db (scaleCtx p dr))
+preserveNeedBodyForceEval _ _ _ p _ _ _ body q spine ready kmp kdom typedBody fresh index grade bodyUse headBound checkedIndex (LiveNeedStep targetTyping targetUse sub step) =
+    case (letBodySpineErases Zero body q spine, needEvalUseLen bodyUse) of
+        (Refl, SameLenCons _ _ lenB) ->
+            case sameLenR lenB of
+                Is db ->
+                    NeedEvalStep
+                        (TyLet kmp kdom targetTyping typedBody fresh index)
+                        (NEULet (Is p) grade targetUse bodyUse headBound checkedIndex)
+                        (subCtxAdd (subCtxRefl db) (subCtxScaleBF p p (typedUsageBF targetUse) SMRefl sub))
+                        (NForce (Is q) ready step)
 
 -- | Lift a 'LiveNeedStep' to 'NeedEvalStep'.
 liveToEvalStep :: LiveNeedStep sig g e e' a bound -> NeedEvalStep sig g e e' a bound
@@ -1352,7 +1700,7 @@ preserveNeedEvalCase m kq grade decl args kr arms armUse (NeedEvalStep sTy' sUse
         Is da ->
             NeedEvalStep
                 (TyCase kq sTy' decl args kr arms)
-                (NEUCase (Is m) grade decl sUse' armUse)
+                (NEUCase (Is m) grade decl args sUse' armUse)
                 (subCtxAdd (subCtxScaleBF m m (needEvalUseBF sUse') SMRefl sBound) (subCtxRefl da))
                 (NCaseScrut edge)
 
@@ -1743,12 +2091,20 @@ data TypedNeedStep sig g e e' a bound where
         LetIndexOk TMultOne body' ->
         TypedNeedStep sig (ETerm dom : g) body body' r (UZero : db) ->
         TypedNeedStep sig g (ELet TMultOne dom rhs body) (ELet TMultOne dom rhs body') (lowerTy r) db
-    -- 19. Deep binder-crossing NDeref (One -> spent, Many -> live)
+    -- 19. Deep binder-crossing NDeref (One -> spent, Many -> live; live and NeedEvalUse bodies)
     TNSDerefOne ::
         NeedBodyStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound ->
         TypedNeedStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound
     TNSDerefMany ::
         LiveNeedStep sig g (ELet TMultMany dom value body) (ELet TMultMany dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound ->
+        TypedNeedStep sig g (ELet TMultMany dom value body) (ELet TMultMany dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound
+    TNSDerefOneEval ::
+        Is q ->
+        NeedEvalStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound ->
+        TypedNeedStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound
+    TNSDerefManyEval ::
+        Is q ->
+        NeedEvalStep sig g (ELet TMultMany dom value body) (ELet TMultMany dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound ->
         TypedNeedStep sig g (ELet TMultMany dom value body) (ELet TMultMany dom value (replaceDeepFocusHead q body (shiftE Zero value))) target bound
     -- 20. NForce across all 15 LetBodySpine contexts
     TNSForce ::
@@ -1766,9 +2122,15 @@ data TypedNeedStep sig g e e' a bound where
         TypedUsageOk sig g (ELet mp dom rhs body) a bound ->
         (forall d. TypedUsageOk sig g rhs dom d -> LiveNeedStep sig g rhs rhs' dom d) ->
         TypedNeedStep sig g (ELet mp dom rhs body) (ELet mp dom rhs' body) a bound
-    -- 21-30. All 10 administrative NLift* rules generalized over MultAppTree
+    TNSForceEval ::
+        NeedEvalStep sig g (ELet mp dom rhs body) (ELet mp dom rhs' body) a bound ->
+        TypedNeedStep sig g (ELet mp dom rhs body) (ELet mp dom rhs' body) a bound
+    -- 21-30. All 10 administrative NLift* rules (live MultAppTree and spent One cells)
     TNSLift ::
         LiveNeedStep sig g e e' a bound ->
+        TypedNeedStep sig g e e' a bound
+    TNSLiftSpent ::
+        NeedEvalStep sig g e e' a bound ->
         TypedNeedStep sig g e e' a bound
 
 -- | Reduce a 'TypedNeedStep' to a 'NeedEvalStep'.
@@ -1821,9 +2183,13 @@ evalTypedNeedStep (TNSLetBodySpent kdom rhsTy evaluated fresh idx' inner) =
     preserveNeedEvalLetBodySpent kdom rhsTy evaluated fresh idx' (evalTypedNeedStep inner)
 evalTypedNeedStep (TNSDerefOne step) = bodyToEvalStep step
 evalTypedNeedStep (TNSDerefMany step) = liveToEvalStep step
+evalTypedNeedStep (TNSDerefOneEval _ step) = step
+evalTypedNeedStep (TNSDerefManyEval _ step) = step
 evalTypedNeedStep (TNSForce (Is sig) (Is g) (Is mp) (Is dom) (Is rhs) (Is rhs') (Is body) (Is q) spine ready ty u rhsStep) =
     liveToEvalStep (preserveNeedBodyForce sig g mp dom rhs rhs' body q spine ready ty u rhsStep)
+evalTypedNeedStep (TNSForceEval step) = step
 evalTypedNeedStep (TNSLift step) = liveToEvalStep step
+evalTypedNeedStep (TNSLiftSpent step) = step
 
 {- | Unified single-step call-by-need operational preservation over the
 'MultAppTree' fragment.
