@@ -58,6 +58,7 @@ library
     Data.Realizability.Topos.Geometric.Dependent
     Data.Realizability.Topos.Limits.Dependent
     Data.Realizability.Tripos.Dependent
+    Data.Realizability.Tripos.Topos.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
