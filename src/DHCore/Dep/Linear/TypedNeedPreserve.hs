@@ -37,6 +37,7 @@ module DHCore.Dep.Linear.TypedNeedPreserve (
     -- * Spent-cell-aware evaluation usage and congruences
     NeedEvalUse (..),
     fromNeedBodyUse,
+    collapseLiveNeedEvalUse,
     needEvalUseLen,
     needEvalUseBF,
     spentOneEvalNotDemanded,
@@ -1072,6 +1073,53 @@ fromNeedBodyUse :: NeedBodyUse sig g e a d -> NeedEvalUse sig g e a d
 fromNeedBodyUse (NeedBodyLive u) = NEULive u
 fromNeedBodyUse (NeedBodySpent (SpentOneBody rv ty body)) = NEUSpent rv ty (fromNeedBodyUse body)
 fromNeedBodyUse (NeedBodyLet p grade rhs body su ltv) = NEULet p grade rhs (fromNeedBodyUse body) su ltv
+
+-- | Collapse a 'NeedEvalUse' with no spent One cells back into 'TypedUsageOk'.
+collapseLiveNeedEvalUse :: NeedEvalUse sig g e a d -> Maybe (TypedUsageOk sig g e a d)
+collapseLiveNeedEvalUse (NEULive u) = Just u
+collapseLiveNeedEvalUse (NEUSpent _ _ _) = Nothing
+collapseLiveNeedEvalUse (NEULet isP grade rhs body su ltv) = case collapseLiveNeedEvalUse body of
+    Just bodyLive -> Just (TUOLet isP grade rhs bodyLive su ltv)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUApp isP grade fn arg) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOApp isP grade fnLive arg)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUAppR isP grade fn arg) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOAppR isP grade fnLive arg)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUTApp fn) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOTApp fnLive)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCoApp fn) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOCoApp fnLive)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCoAppR fn) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOCoAppR fnLive)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUSizeOrdApp fn) = case collapseLiveNeedEvalUse fn of
+    Just fnLive -> Just (TUOSizeOrdApp fnLive)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCase isM grade decl _ scrut arms) = case collapseLiveNeedEvalUse scrut of
+    Just scrutLive -> Just (TUOCase isM grade decl scrutLive arms)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCaseMatch isQ scrut yes no) = case collapseLiveNeedEvalUse scrut of
+    Just scrutLive -> Just (TUOCaseMatch isQ scrutLive yes no)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCaseSolo isPm grade prod arm) = case collapseLiveNeedEvalUse prod of
+    Just prodLive -> Just (TUOCaseSolo isPm grade prodLive arm)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCaseR isM grade decl scrut arms) = case collapseLiveNeedEvalUse scrut of
+    Just scrutLive -> Just (TUOCaseR isM grade decl scrutLive arms)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUIntAddLeft a b) = case collapseLiveNeedEvalUse a of
+    Just aLive -> Just (TUOIntAdd aLive b)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUIntAddRight isG b) = case collapseLiveNeedEvalUse b of
+    Just bLive -> Just (TUOIntAdd (TUOLit isG) bLive)
+    Nothing -> Nothing
+collapseLiveNeedEvalUse (NEUCaseLit isQ scrut arms) = case collapseLiveNeedEvalUse scrut of
+    Just scrutLive -> Just (TUOCaseLit isQ scrutLive arms)
+    Nothing -> Nothing
 
 -- | Length invariant of 'NeedEvalUse'.
 needEvalUseLen :: NeedEvalUse sig g e a d -> SameLen g d

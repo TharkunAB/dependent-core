@@ -2412,3 +2412,12 @@ and Barker Iota.
 ## Duplicated private helpers kept on purpose (R6)
 
 The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each define a private `orBool` with the same two clauses. The copies stay. A shared copy would add imports between standalone subsystems, and the use of the base `||` in types has not been probed in this compiler. The inductive and coinductive twin lemmas in `DHCore.Dep.Sized.NbE` (`muDecl*` and `nuDecl*`, `red0ShiftFwd` and `red0ShiftBwd`, `red0SubstFwd` and `red0SubstBwd`) also stay separate. Merging them needs proofs that are generic in the data constructor.
+
+## Slice 9f call-by-need operational preservation boundary
+
+`DHCore.Dep.Linear.TypedNeedPreserve`, `DHCore.Dep.Linear.TypedNeedRecover`, and `DHCore.Dep.Linear.TypedNeedAuto` close the 30-rule call-by-need operational preservation and single-use soundness pipeline over the `MultAppTree` fragment without changing production kernel judgments:
+
+* `typedNeedPreserve` and `typedNeedPreserveStar` prove single-step and multi-step preservation of typing, spent-cell-aware usage (`NeedEvalUse`), and usage budgets across all 30 `NeedStep` rules, with `spentOneEvalNotDemanded` refuting re-demand of spent One cells as `Void`.
+* `recoverFullMultAppTree`, `recoverMultTreeBudget`, and `preserveNeedLiftSpent*` recover `MultAppTree` across all 27 constructors and lift spent One lets out of all 12 evaluation frames.
+* `stepTypedNeed`, `stepClosedFromProgress`, `runTypedNeedAuto`, and `evalClosedMultAppTree` automate closed call-by-need evaluation from `HasType sig [] e a` alone via `checkMultAppTree`, closing over `typedNeedPreserveStar` and `needSound` on every reached `Answer`, while refuting closed demand (`closedDeepFocusAbsurd`) and closed answer redexes (`answerNoRStep`).
+* **Honest kernel boundary (`NAIStuck` / `CPBoundary`):** Production `TyLet` requires `FreshTy Zero r`, so beta-reduction of a retained `ELamR` whose `TPi` codomain depends on index zero cannot allocate a production `ELet` without changing `TyLet`. Retained `ECaseR` scrutinee floating/dereference and explicit cast/absurd redexes likewise stay outside the automatic fragment and fail closed as `NAIStuck` / `CPBoundary`.
