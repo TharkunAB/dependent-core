@@ -7333,6 +7333,9 @@ trCo' env co = case co of
                             trCallCoKernelTy env co l lTy cos
                 | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
+                Just dc
+                    | not (isVanillaDataCon dc) ->
+                        trPromotedCallCong env tc dc co cos
                 Just dc -> do
                     let dtc = dataConTyCon dc
                         ntvs = length (tyConTyVars dtc)
@@ -7360,7 +7363,7 @@ trCo' env co = case co of
                             ([Nothing], [], [paramCo])
                                 | all isStrictReflNomCo fieldCos ->
                                     trPromotedParamCong env dc co paramCo
-                            _ -> failM ("unsupported non-reflexive promoted constructor parameter: " ++ pp co)
+                            _ -> trPromotedCallCong env tc dc co cos
                 Nothing -> do
                     supportedTyCon tc
                     unless (length cos <= length (tyConTyVars tc)) $
@@ -7417,6 +7420,150 @@ trPromotedParamCong env dc co paramCo = do
                     beta arg = CoStep (EApp wrapper (unreflect arg))
                 pure (chainTrans [CoSym (beta l left), CoCall wrapper [proof], beta r right])
         _ -> failM "promoted constructor parameter coercion changes the constructor or its fields"
+
+{- Note [Promoted constructor congruence via CoCall]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'CoPro' checks field coercions of a vanilla promoted constructor when every
+parameter coercion is reflexive. When a promoted constructor is a GADT
+constructor, or when a vanilla promoted constructor has a non-reflexive
+parameter coercion with dependent or changing fields, 'trPromotedCallCong'
+builds a retained function ('ELamR') abstracting every argument that either
+changes across the coercion or has a kind depending on an earlier abstracted
+argument.
+
+Each abstracted argument must be nominal and value-kinded ('KTy'). The
+wrapper body is translated once with 'tyExpr' on the symbolic promoted
+constructor application so 'promotedGadt' (or the vanilla promoted path)
+builds the exact 'ECon' with reflexive GADT equation proofs. 'CoCall'
+relates the two applications of the wrapper across the abstracted argument
+proofs, and call-by-name 'betaChain' ('CoStep') reduces each side to its
+translated endpoint. Both endpoints are verified against 'trTy' before
+returning the composite proof.
+-}
+
+{- | Rebuild a promoted constructor coercion over changing nominal value
+arguments via 'ELamR', 'CoCall', and 'betaChain'.
+See Note [Promoted constructor congruence via CoCall].
+-}
+trPromotedCallCong :: [Bnd] -> TyCon -> DataCon -> R.Coercion -> [R.Coercion] -> M Co
+trPromotedCallCong env tc dc co cos = do
+    let parent = dataConTyCon dc
+        userVars = dataConUserTyVars dc
+        (_, existentials, _, theta, fields, _) = dataConFullSig dc
+        nMa = promotedDataConMatchabilityArity dc
+        allBinders = [v | Bndr v _ <- tyConBinders tc]
+        (maBinders, binders) = splitAt nMa allBinders
+    supportedAlgTyCon parent
+    unless
+        ( null theta
+            && not (retainedTele dc)
+            && all isTyVar existentials
+            && length maBinders == nMa
+            && all ((`eqType` matchabilityTy) . tyVarKind) maBinders
+            && take (length userVars) binders == userVars
+            && length binders == length userVars + length fields
+        )
+        $ failM ("coercion over promoted non-vanilla constructor: " ++ pp co)
+    strippedCos <-
+        maybe
+            (failM ("promoted constructor coercion has unsupported matchability argument: " ++ pp co))
+            pure
+            (stripPromotedMatchabilityCos dc cos)
+    unless (length strippedCos == length binders) $
+        failM ("unsaturated promoted constructor coercion: " ++ pp co)
+    let Pair leftTy rightTy = coercionKind co
+    leftOut <- trTy env leftTy
+    rightOut <- trTy env rightTy
+    if leftOut == rightOut
+        then pure (CoRefl leftOut)
+        else do
+            let maArgs = replicate nMa unmatchableDataConTy
+                bndVars (BVar w) = [w]
+                bndVars (BPrimVar w) = [w]
+                bndVars (BPackage w) = [w]
+                bndVars (BCaseDef w _) = [w]
+                bndVars (BUnitJoin w) = [w]
+                bndVars (BDef w _ _) = [w]
+                bndVars (BUpDef w _ _) = [w]
+                bndVars (BGroup _ members) = map fst members
+                bndVars (BDefGroup w _ members _ _ _) = w : map fst members
+                bndVars (BRetainedCase _ _ cv _ _) = maybe [] pure cv
+                bndVars _ = []
+                inScope0 =
+                    mkInScopeSet $
+                        mkVarSet (concatMap bndVars env ++ allBinders)
+                            `unionVarSet` tyCoVarsOfType leftTy
+                            `unionVarSet` tyCoVarsOfType rightTy
+                symSubst0 =
+                    foldl
+                        (\s (v, t) -> TySubst.extendTvSubstAndInScope s v t)
+                        (TySubst.mkEmptySubst inScope0)
+                        (zip maBinders maArgs)
+                step (inScope, subst, absSet, curEnv, revSymArgs, revAbs) (b, c) = do
+                    let Pair l r = coercionKind c
+                        bKind = TySubst.substTy subst (tyVarKind b)
+                        needsAbs =
+                            not (isReflCo c)
+                                || not (eqType l r)
+                                || intersectsVarSet absSet (tyCoVarsOfType (tyVarKind b))
+                    if not needsAbs
+                        then
+                            pure
+                                ( inScope
+                                , TySubst.extendTvSubstAndInScope subst b l
+                                , absSet
+                                , curEnv
+                                , l : revSymArgs
+                                , revAbs
+                                )
+                        else do
+                            unless (coercionRole c == R.Nominal) $
+                                failM ("non-nominal argument in promoted constructor coercion: " ++ pp co)
+                            dom <-
+                                trKind curEnv bKind >>= \case
+                                    KTy ty -> pure ty
+                                    _ -> failM ("non-value changing argument in promoted constructor coercion: " ++ pp co)
+                            let v = uniqAway inScope (Var.setVarType b bKind)
+                            pure
+                                ( extendInScopeSet inScope v
+                                , TySubst.extendTvSubstAndInScope subst b (R.TyVarTy v)
+                                , extendVarSet absSet b
+                                , BVar v : curEnv
+                                , R.TyVarTy v : revSymArgs
+                                , (dom, c, l, r) : revAbs
+                                )
+            (_, _, _, lamEnv, revSymArgs, revAbs) <-
+                foldM step (inScope0, symSubst0, emptyVarSet, env, [], []) (zip binders strippedCos)
+            let symArgs = reverse revSymArgs
+                absItems = reverse revAbs
+            when (null absItems) $
+                failM ("promoted constructor coercion differs without changing arguments: " ++ pp co)
+            let symApp = mkTyConApp tc (maArgs ++ symArgs)
+            eBody <- tyExpr lamEnv symApp
+            let doms = [dom | (dom, _, _, _) <- absItems]
+                absCos = [c | (_, c, _, _) <- absItems]
+                absLs = [l | (_, _, l, _) <- absItems]
+                absRs = [r | (_, _, _, r) <- absItems]
+                wrapper = foldr (ELamR ModeP Specified TMultMany) eBody doms
+            proofs <- mapM (trCo env) absCos
+            leftTys <- mapM (trTy env) absLs
+            rightTys <- mapM (trTy env) absRs
+            sig <- currentSig
+            let lhsCall = foldl EApp wrapper (map unreflect leftTys)
+                rhsCall = foldl EApp wrapper (map unreflect rightTys)
+            (cBetaL, redL) <-
+                maybe
+                    (failM ("promoted constructor coercion left beta failed: " ++ pp co))
+                    pure
+                    (betaChain sig lhsCall (length absItems))
+            (cBetaR, redR) <-
+                maybe
+                    (failM ("promoted constructor coercion right beta failed: " ++ pp co))
+                    pure
+                    (betaChain sig rhsCall (length absItems))
+            unless (reflect redL == leftOut && reflect redR == rightOut) $
+                failM ("promoted constructor coercion reduct mismatch: " ++ pp co)
+            pure (chainTrans [CoSym cBetaL, CoCall wrapper proofs, cBetaR])
 
 -- | The source-table and built-in cases retain their existing reduction proof.
 trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
@@ -11432,28 +11579,34 @@ applyCoreArgs env funTy acc args = do
 
 {- Note [Retained arguments under a Sub cast]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-GHC can pass a retained argument as @e |> Sub delta@, where @delta@ is
-nominal. The type of the call then contains the index @e |> delta@. See
+GHC can pass a retained argument (either to a dependent function or as a
+retained constructor field such as 'Reveal') as @e |> Sub delta@, or as a
+constructor application containing such a cast, where @delta@ is nominal. The
+type of the call or constructor then contains the index @e |> delta@. See
 Note [Nominal native index casts] in GHC.Core of the compiler.
 
-The kernel rule for a dependent application substitutes the argument
-term into the result type. A representational cast 'ECastR' does not
-give the index of GHC. Thus the importer gives the argument as the
-nominal cast @ECast e delta@. Its type is the same, and the substituted
-result type then agrees with the translation of @e |> delta@.
+The kernel rule for a dependent application or dependent constructor slot
+substitutes the argument term into the result type. A representational cast
+'ECastR' does not give the index of GHC. Thus the importer gives each
+lifted nominal cast inside the retained argument as the nominal cast
+@ECast e delta@. Its type is the same, and the substituted result type then
+agrees with the translation of @e |> delta@.
 
 Recover @delta@ only with 'setNominalRole_maybe', as GHC does. Keep any
 other representational cast.
 -}
 
-{- | Give a representational cast of a retained argument as a nominal cast.
-See Note [Retained arguments under a Sub cast].
+{- | Give representational casts wrapping nominal coercions inside a retained
+argument as nominal casts. See Note [Retained arguments under a Sub cast].
 -}
 nominalIndexCast :: Core.CoreExpr -> Core.CoreExpr
 nominalIndexCast (Core.Cast e co)
     | coercionRole co == R.Representational
     , Just delta <- setNominalRole_maybe R.Representational co =
-        Core.Cast e delta
+        Core.Cast (nominalIndexCast e) delta
+    | otherwise = Core.Cast (nominalIndexCast e) co
+nominalIndexCast (Core.App f a) = Core.App (nominalIndexCast f) (nominalIndexCast a)
+nominalIndexCast (Core.Tick tk e) = Core.Tick tk (nominalIndexCast e)
 nominalIndexCast e = e
 
 -- | Split leading @forall@ type/coercion variables from a GHC type, discarding matchability flags.
@@ -11853,7 +12006,10 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
         Core.Type _ : _ -> failM ("unexpected type argument in constructor telescope: " ++ pp dc)
         Core.Coercion _ : _ -> failM ("unexpected coercion argument in constructor telescope: " ++ pp dc)
         a : as' -> do
-            original <- trExpr env a
+            let a' = case slot of
+                    SField{} | not (null ss) -> nominalIndexCast a
+                    _ -> a
+            original <- trExpr env a'
             let field t = case substParamsD Zero ts t of
                     target@(TApp TCast{} _) -> do
                         source <- trTy env (exprType a)
