@@ -41,6 +41,7 @@ library
     Data.Category.Slice.Rel.Nat.Pi.Dependent
     Data.Category.Slice.Rel.Nat.Pullback.Dependent
     Data.Category.Tripos.Dependent
+    Data.Category.Tripos.FromLCCC.Dependent
     Data.Category.Tripos.LCCC.Dependent
     Data.Category.Tripos.Topos.Dependent
     Data.Category.Tripos.Topos.Limits.Dependent
