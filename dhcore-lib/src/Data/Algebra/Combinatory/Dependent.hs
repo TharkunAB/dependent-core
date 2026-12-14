@@ -106,8 +106,18 @@ We expect these to move upstream:
     assembly over the combinator term model and the @{S, K}@ algebra,
     tracked successor, modesty of Scott numerals, and non-modesty of the
     degenerate @CI@ successor.
-  * The rest of Slice 14 as it lands: the logical fragment in assemblies
-    (14e) and the realizability topos (14f).
+  * @Data.Realizability.Topos.Limits.Dependent@,
+    @Data.Realizability.Topos.Dependent@, and
+    @Data.Realizability.Topos.Embed.Dependent@ (14f): the realizability topos
+    @RT(A)@ over any 'IsCombinatoryAlgebra' built directly via tracked partial
+    setoids, with category laws, finite limits (terminal object, binary
+    products, equalizers, pullbacks), kernel-pair monomorphism injectivity,
+    the subobject classifier @Omega@ (with characteristic pullback and
+    uniqueness), exponentials @Y^X@ and power objects @Omega^X@, the local
+    elementary topos record ('IsRealizabilityTopos'), and the full faithful
+    finite-limit-preserving embedding @Asm(A) -> RT(A)@.
+  * The rest of Slice 14 as it lands: linear combinatory algebras and matrices
+    (14h), and moving general combinator theory into the library (14i).
   * @Data.Lambda.Dependent@ and @Data.Lambda.Substitution.Dependent@: the
     de Bruijn lambda terms, substitution, the Scott selector and the
     beta-step lemmas. Upstream they go next to

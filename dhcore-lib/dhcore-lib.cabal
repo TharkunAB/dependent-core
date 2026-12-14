@@ -79,6 +79,9 @@ library
     Data.Realizability.Assembly.Modest.Dependent
     Data.Realizability.Assembly.Nat.Dependent
     Data.Realizability.SystemT.Dependent
+    Data.Realizability.Topos.Dependent
+    Data.Realizability.Topos.Embed.Dependent
+    Data.Realizability.Topos.Limits.Dependent
     Data.Retained.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
