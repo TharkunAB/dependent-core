@@ -70,7 +70,8 @@ module DHCoreHost.Traverse (
 ) where
 
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
@@ -525,9 +526,21 @@ remapIdx dm d =
             Just j -> Right (toNat j)
             Nothing -> Left ("declaration index out of bounds during linking: " ++ show i)
 
--- | Remap all declaration indices inside a signature declaration.
+{- | Remap all declaration indices inside a signature declaration.
+Refuses a 'RegisteredNeutral' declaration whose parameter kinds reference
+signature declarations, carry rules, or disagree with its linked token, so
+canonical slot remapping preserves @linkedParameters token == ks@.
+-}
 remapDecl :: IntMap.IntMap Int -> Decl -> Either String Decl
-remapDecl dm = traverseDeclsDecl (remapIdx dm)
+remapDecl _ (MkFamilyDecl ks (RegisteredNeutral token) rules)
+    | not (all (IntSet.null . kindRefs) ks) =
+        Left "cannot remap RegisteredNeutral declaration with non-closed parameter kinds"
+    | not (null rules) =
+        Left "cannot remap RegisteredNeutral declaration with executable rules"
+    | linkedParameters token /= ks =
+        Left "RegisteredNeutral declaration header disagrees with its linked token"
+    | otherwise = Right (MkFamilyDecl ks (RegisteredNeutral token) [])
+remapDecl dm decl = traverseDeclsDecl (remapIdx dm) decl
 
 -- | Remap all declaration indices inside a kind.
 remapKind :: IntMap.IntMap Int -> Kind -> Either String Kind

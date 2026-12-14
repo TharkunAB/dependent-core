@@ -394,7 +394,8 @@ samples args = do
     [checkedPath, tamperedPath, transparentPath, illKindedPath, groupPath] <- pure args
     m <- readOhsFile checkedPath >>= either fail pure
     unless (ohsKernelChecked m) $ fail "expected ohsKernelChecked = True on checked input"
-    case decodeOhs (encodeOhs m) of
+    bytes <- either fail pure (encodeOhs m)
+    case decodeOhs bytes of
         Left err -> fail ("round-trip decode failed: " ++ err)
         Right m2 -> unless (m2 == m) $ fail "round-trip .ohs mismatch"
     tamperedBinds <- maybe (fail "no mutable binding found to tamper") pure (tamperFirst (ohsBindings m))

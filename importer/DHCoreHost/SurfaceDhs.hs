@@ -333,6 +333,7 @@ allocUnique used base
 declKeyBaseName :: DeclKey -> (Maybe String, String)
 declKeyBaseName = \case
     DKTyCon modNm occ _ -> (Just modNm, sanitizeUpper occ)
+    DKRegisteredFamily _ modNm occ -> (Just modNm, sanitizeUpper occ)
     DKGroup modNm occs -> (Just modNm, sanitizeUpper ("Group_" ++ intercalate "_" occs))
     DKSynth modNm tag -> (Just modNm, sanitizeUpper ("Synth_" ++ tag))
     DKProxy -> (Nothing, "Proxy")
@@ -629,10 +630,11 @@ renderExistsFlag = \case
     ExplicitExists -> "explicit"
     ImplicitExists -> "implicit"
 
-renderFamilyMode :: FamilyMode -> String
+renderFamilyMode :: FamilyMode -> Either String String
 renderFamilyMode = \case
-    OpenEquations -> "open"
-    ClosedEquations -> "closed"
+    OpenEquations -> Right "open"
+    ClosedEquations -> Right "closed"
+    RegisteredNeutral{} -> Left "registered neutral families are not supported in .dhs surface syntax"
 
 isMatchableTy :: Ty -> Bool
 isMatchableTy (TTm (EMatch Matchable)) = True
@@ -1984,9 +1986,10 @@ renderDecl env info = case diDecl info of
         sRep <- renderTy env pScope repTy
         Right (unwords (["newtype", diName info] ++ pStrs ++ ["=", cname, sRep]) ++ ";\n")
     MkFamilyDecl ks mode rules -> do
+        modeStr <- renderFamilyMode mode
         (_, pStrs, _) <- renderParams env "p" [] ks
         ruleLines <- traverse (\r -> (\s -> "    " ++ s ++ ";") <$> renderFamilyRule env (diName info) r) rules
-        let header = unwords (["family", renderFamilyMode mode, diName info] ++ pStrs ++ ["where {"])
+        let header = unwords (["family", modeStr, diName info] ++ pStrs ++ ["where {"])
         Right (unlines (header : ruleLines ++ ["};"]))
 
 buildRenderEnv :: [OhsDeclEntry] -> Either String (RenderEnv, [DeclInfo])
@@ -1998,6 +2001,8 @@ buildRenderEnv entries = do
                         ++ show k
                         ++ "); run `dhcore-check --bundle OUT.ohs ...` first"
                     )
+            DeclRegistered k _ _ ->
+                Left ("registered neutral families are not supported in .dhs surface syntax: " ++ show k)
             DeclDef k decl _ -> do
                 let (dnm, used1) = allocDeclName used k
                     (cons, used2) = case decl of

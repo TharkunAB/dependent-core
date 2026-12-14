@@ -34,6 +34,7 @@ import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken)
 import DHCore.Dep.Prim (PrimLit (LUnit))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
@@ -71,6 +72,9 @@ import DHCoreHost.CheckedEnv (
     inferInCheckedEnv,
     initCheckedEnv,
  )
+import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry.Code (registryCode)
+import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
@@ -78,13 +82,16 @@ import DHCoreHost.Link (
     bindingSlotWidth,
     bundleLinkedOhs,
     checkLinkedOhs,
+    checkLinkedOhsWithRefs,
     discoverOhsDeps,
     discoverOhsWith,
     linkOhsModules,
+    linkOhsModulesWithRefs,
     linkUpstreamOhs,
     moduleSlotWidth,
     ohsCandidatePaths,
     packOhsModule,
+    remapDecl,
     verifyLinkedUpstreams,
  )
 import DHCoreHost.Mutate (mutate)
@@ -97,14 +104,18 @@ import DHCoreHost.OHS (
     OhsGlobalImport (..),
     OhsModule (..),
     OhsSlotRef (..),
+    OhsStats (..),
     OhsStatus (..),
+    computeDeclAbiHashes,
     declEntryHash,
     declEntryKey,
     decodeOhs,
     encodeOhs,
+    inspectOhsBytes,
     ohsVersion,
     readOhsFile,
     stampOhsAbiHashes,
+    validateOhsTarget,
     zeroFingerprint,
  )
 import DHCoreHost.Prim (intLit, wordLit)
@@ -114,6 +125,7 @@ import DHCoreHost.SurfaceHs (emitHaskellFile)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Functor.Identity (Identity (..))
+import qualified Data.IntMap.Strict as IntMap
 import Data.List (find, isInfixOf)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
@@ -323,7 +335,8 @@ testPromotedFamilyRemap = do
     up <- mkMod "PromotedUp" [] [mkDef prefixKey enumDecl, mkDef boolKey enumDecl] [] []
     impBool <- declImportFrom up boolKey
     down <- mkMod "PromotedDown" ["PromotedUp"] [impBool, mkDef familyKey (pickDecl n0)] [] []
-    decoded <- expectRight (decodeOhs (encodeOhs down)) "promoted pattern round trip"
+    downBytes <- expectRight (encodeOhs down) "encode promoted pattern module"
+    decoded <- expectRight (decodeOhs downBytes) "promoted pattern round trip"
     (linked, _) <- expectRight (checkLinkedOhs True False False [up] decoded) "linked promoted family"
     expect (loSig linked == [enumDecl, enumDecl, pickDecl n1]) "promoted pattern must remap the datatype and keep both tags"
     putStrLn "PASS TestOhsLink: promoted family patterns preserve declaration and constructor identity"
@@ -719,7 +732,8 @@ testSyntheticTamper = do
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
-    let bytes = encodeOhs emptyMod
+    bytes <- expectRight (encodeOhs emptyMod) "encode OldFormat"
+    let
         -- Bytes 4 to 7 hold the format version (big endian), after the magic.
         withVer w = LBS.take 4 bytes <> LBS.pack [0, 0, 0, w] <> LBS.drop 8 bytes
     expectLeftWith "re-export" (decodeOhs (withVer 1)) "format-1 artifact must be rejected with a re-export hint"
@@ -739,8 +753,8 @@ testOldFormat = do
         unitExpr = ELam ModeP TMultMany TMatchability (ELit LUnit)
         unitRow = mkBind unitModName "unit" OhsVerified (Just unitTy) (Just unitExpr)
     unitMod <- mkMod unitModName [] [] [] [unitRow]
-    let unitBytes = encodeOhs unitMod
-        staleUnit = LBS.take 4 unitBytes <> LBS.pack [0, 0, 0, 13] <> LBS.drop 8 unitBytes
+    unitBytes <- expectRight (encodeOhs unitMod) "encode UnitFormat"
+    let staleUnit = LBS.take 4 unitBytes <> LBS.pack [0, 0, 0, 13] <> LBS.drop 8 unitBytes
     expectLeftWith "unsupported .ohs version 13" (decodeOhs staleUnit) "reject the actual unit payload under a stale header"
     unitRt <- expectRight (decodeOhs unitBytes) "decode the fixed-unit primitive tags"
     _ <- expectRight (checkLinkedOhs True False True [] unitRt) "check the decoded fixed-unit binding"
@@ -984,7 +998,8 @@ testOldFormat = do
             , mkBind "V9Nodes" "coSelMultId" OhsVerified (Just tyCoSelMult) (Just coSelMultExpr)
             , mkBind "V9Nodes" "coSelMultRId" OhsVerified (Just tyCoSelMultR) (Just coSelMultRExpr)
             ]
-    v9Rt <- expectRight (decodeOhs (encodeOhs v9Mod)) "v9 round-trip decode"
+    v9Bytes <- expectRight (encodeOhs v9Mod) "encode v9Mod"
+    v9Rt <- expectRight (decodeOhs v9Bytes) "v9 round-trip decode"
     expect (v9Rt == v9Mod && tyCApp == tyCApp) "v9 round-trip mismatch"
     _ <- expectRight (checkLinkedOhs True True False [] v9Rt) "v9 kernel check"
     v9Dhs <- expectRight (renderOhsToDhs Nothing v9Rt) "v9 renderOhsToDhs"
@@ -1062,7 +1077,8 @@ testOldFormat = do
             [ mkBind "V10Nodes" "logId" OhsVerified (Just tyLogId) (Just logIdExpr)
             , mkBind "V10Nodes" "subDelay" OhsVerified (Just tySubDelay) (Just subDelayExpr)
             ]
-    v10Rt <- expectRight (decodeOhs (encodeOhs v10Mod)) "v10 round-trip decode"
+    v10Bytes <- expectRight (encodeOhs v10Mod) "encode v10Mod"
+    v10Rt <- expectRight (decodeOhs v10Bytes) "v10 round-trip decode"
     expect (v10Rt == v10Mod) "v10 round-trip mismatch"
     _ <- expectRight (checkLinkedOhs True True False [] v10Rt) "v10 kernel check"
     expectLeftWith "Merge #25b" (renderOhsToDhs Nothing v10Rt) "v10 .dhs renderer must fail closed on %L/Size"
@@ -1076,7 +1092,8 @@ testOldFormat = do
     _ <- expectRight (checkLinkedOhs True False False [] ordinary) "ordinary cast control"
     v11Mod <- mkMod modName [] decls [] [binding "transport" node]
     let claimedChecked = v11Mod{ohsKernelChecked = True}
-    v11Rt <- expectRight (decodeOhs (encodeOhs claimedChecked)) "raw function extensionality round-trip"
+    v11Bytes <- expectRight (encodeOhs claimedChecked) "encode claimedChecked"
+    v11Rt <- expectRight (decodeOhs v11Bytes) "raw function extensionality round-trip"
     expect (v11Rt == claimedChecked) "round-trip must preserve all coercion fields"
     expectLeftWith "verification failed in V11Nodes" (checkLinkedOhs True False False [] v11Rt) "function extensionality must remain untypable after decoding"
     v11Dhs <- expectRight (renderOhsToDhs Nothing v11Rt) "render raw function extensionality"
@@ -1108,8 +1125,8 @@ testIntAddTarget = do
             pure artifact{ohsTargetWidth = Just w}
     native64 <- at Int64Bits mod64 PInt (EIntAdd Int64Bits (lit 1) (lit 2))
     native32 <- at Int32Bits mod32 PInt (EIntAdd Int32Bits (lit 1) (lit 2))
-    let encoded = encodeOhs native64
-        withWidthTag width = LBS.take 8 encoded <> LBS.singleton width <> LBS.drop 9 encoded
+    encoded <- expectRight (encodeOhs native64) "encode native64"
+    let withWidthTag width = LBS.take 8 encoded <> LBS.singleton width <> LBS.drop 9 encoded
     decoded <- expectRight (decodeOhs encoded) "decode width-stamped addition"
     expect (decoded == native64) "round-trip retains the exact target and node width"
     _ <- expectRight (checkLinkedOhs True False False [] decoded) "check decoded addition"
@@ -1123,9 +1140,12 @@ testIntAddTarget = do
     largeInt <- at Int32Bits mod32 PInt (lit (2 ^ (31 :: Int)))
     largeWord <- at Int32Bits mod32 PWord (ELit (wordLit (2 ^ (32 :: Int))))
     largeKey <- at Int32Bits mod32 PInt (ECaseLit (lit 0) (TPrim PInt) [intLit (2 ^ (31 :: Int))] [lit 1] (lit 0))
-    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs (encodeOhs largeInt)) "reject outside-range Int# literal"
-    expectLeftWith "Word# literal outside .ohs target range" (decodeOhs (encodeOhs largeWord)) "reject outside-range Word# literal"
-    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs (encodeOhs largeKey)) "reject outside-range literal case key"
+    largeIntBytes <- expectRight (encodeOhs largeInt) "encode largeInt"
+    largeWordBytes <- expectRight (encodeOhs largeWord) "encode largeWord"
+    largeKeyBytes <- expectRight (encodeOhs largeKey) "encode largeKey"
+    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs largeIntBytes) "reject outside-range Int# literal"
+    expectLeftWith "Word# literal outside .ohs target range" (decodeOhs largeWordBytes) "reject outside-range Word# literal"
+    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs largeKeyBytes) "reject outside-range literal case key"
     let fromSurface artifact = do
             dhs <- renderOhsToDhs Nothing artifact
             parsed <- parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) dhs))
@@ -1137,8 +1157,9 @@ testIntAddTarget = do
     expectLeftWith "Int# literal outside .ohs target range" (fromSurface tooLarge) "surface rejects a literal outside both targets"
     putStrLn "PASS TestOhsLink: machine addition, native target widths, and literal range checks"
 
--- | Reparse the same strict primitive-result binder used by the computed
--- Seq cache, and keep the wire target and transparent equation ABI.
+{- | Reparse the same strict primitive-result binder used by the computed
+Seq cache, and keep the wire target and transparent equation ABI.
+-}
 testIntAddSurface :: IO ()
 testIntAddSurface = do
     let mdl = "MachineCache"
@@ -1163,7 +1184,8 @@ testIntAddSurface = do
                 unused = ELet TMultMany arrow (strictCache w loop loop) (EMatch Matchable)
             original <- mkMod mdl [] [] [] [cache, left, right, opaque "discarded" TMatchability unused]
             let artifact = original{ohsTargetWidth = Just w}
-            decoded <- expectRight (decodeOhs (encodeOhs artifact)) "read the original width-stamped kernel artifact"
+            artBytes <- expectRight (encodeOhs artifact) "encode width-stamped kernel artifact"
+            decoded <- expectRight (decodeOhs artBytes) "read the original width-stamped kernel artifact"
             source <- render decoded
             expect (("@target " ++ digits ++ ";") `isInfixOf` source) "print the target declaration"
             surface <- expectRight (reparse source) "reparse kernel addition with its target"
@@ -1195,7 +1217,8 @@ testIntAddSurface = do
     expectLeftWith "IntAdd width disagrees" (reparse ("@target 32;" ++ sumDef "64")) "reject an operator at another width"
     expectLeftWith "expected machine width 32 or 64" (reparse ("@target 48;" ++ portable)) "reject an unknown target width"
     expectLeftWith "expected machine width 32 or 64" (reparse (sumDef "48")) "reject an unknown operator width"
-    expectLeftWith "definition body failed kernel type check"
+    expectLeftWith
+        "definition body failed kernel type check"
         (reparse "@target 64; def wrong :: Int# = @intAdd 64 Matchable (lit int 2);")
         "reject an operand of the wrong kernel type"
     parsed <- expectRight (parseSurfaceFileBytes (bytes targetOnly)) "parse native metadata for Haskell emission"
@@ -1380,11 +1403,11 @@ testSearchPathDiscovery = do
         (ohsCandidatePaths ["d1"] "Flat" == ["d1/Flat.ohs"])
         ("flat module name must not duplicate dotted/slashed candidate: " ++ show (ohsCandidatePaths ["d1"] "Flat"))
 
+    encA <- expectRight (encodeOhs modA) "encode modA"
+    encB <- expectRight (encodeOhs modB) "encode modB"
+    encC <- expectRight (encodeOhs modC) "encode modC"
     let runMem files dirs deps mTgt =
             runIdentity (discoverOhsWith (\p -> Identity (Right (Map.lookup p files))) dirs deps mTgt)
-        encA = encodeOhs modA
-        encB = encodeOhs modB
-        encC = encodeOhs modC
 
     -- 1. Resolve A -> B -> C with dotted Foo.Bar.ohs in d1 and slashed Baz/Qux.ohs in d2!
     let fsGood =
@@ -1437,13 +1460,18 @@ testSearchPathDiscovery = do
     cycSelf <- mkMod "CycSelf" ["CycSelf"] [] [] []
     cycTgt <- mkMod "CycTgt" ["CycMid"] [] [] []
     cycMid <- mkMod "CycMid" ["CycTgt"] [] [] []
+    encCycA <- expectRight (encodeOhs cycA) "encode cycA"
+    encCycB <- expectRight (encodeOhs cycB) "encode cycB"
+    encCycC <- expectRight (encodeOhs cycC) "encode cycC"
+    encCycSelf <- expectRight (encodeOhs cycSelf) "encode cycSelf"
+    encCycMid <- expectRight (encodeOhs cycMid) "encode cycMid"
     let fsCyc =
             Map.fromList
-                [ ("d/CycA.ohs", encodeOhs cycA)
-                , ("d/CycB.ohs", encodeOhs cycB)
-                , ("d/CycC.ohs", encodeOhs cycC)
-                , ("d/CycSelf.ohs", encodeOhs cycSelf)
-                , ("d/CycMid.ohs", encodeOhs cycMid)
+                [ ("d/CycA.ohs", encCycA)
+                , ("d/CycB.ohs", encCycB)
+                , ("d/CycC.ohs", encCycC)
+                , ("d/CycSelf.ohs", encCycSelf)
+                , ("d/CycMid.ohs", encCycMid)
                 , ("d/Top.ohs", encC)
                 ]
     expectLeftWith
@@ -1523,11 +1551,12 @@ testBundleAndTreeShake = do
     fullBundle <- expectRight (bundleLinkedOhs True [] linked) "full bundle"
     expect (null (ohsImportModules fullBundle)) "bundle must have empty ohsImportModules"
     expect (null (ohsGlobalImports fullBundle)) "bundle must have empty ohsGlobalImports"
-    expect (all (\case DeclDef{} -> True; DeclImport{} -> False) (ohsDecls fullBundle)) "bundle must contain only DeclDef"
+    expect (all (\case DeclDef{} -> True; DeclImport{} -> False; DeclRegistered{} -> False) (ohsDecls fullBundle)) "bundle must contain only DeclDef"
     expect (ohsKernelChecked fullBundle) "bundle must record ohsKernelChecked = True"
     expect (length (ohsDecls fullBundle) == 5) ("expected 5 decls in full bundle, got " ++ show (length (ohsDecls fullBundle)))
     expect (length (ohsBindings fullBundle) == 8) ("expected 8 non-skipped bindings in full bundle, got " ++ show (length (ohsBindings fullBundle)))
-    fullRT <- expectRight (decodeOhs (encodeOhs fullBundle)) "full bundle round-trip"
+    fullBytes <- expectRight (encodeOhs fullBundle) "encode full bundle"
+    fullRT <- expectRight (decodeOhs fullBytes) "full bundle round-trip"
     expect (fullRT == fullBundle) "full bundle round-trip mismatch"
     _ <- expectRight (checkLinkedOhs True True True [] fullBundle) "full bundle must verify standalone with zero deps"
 
@@ -1730,7 +1759,8 @@ testExportedPair upPath downPath = do
         (any (\gi -> ogiKey gi == GKBinding "DepLinkUp" "plus" && ogiSlot gi == SlotEq) (ohsGlobalImports down))
         "expected DepLinkDown.ohs to import (DepLinkUp.plus, SlotEq)"
     -- Round-trip encode/decode check for downstream .ohs with non-empty named tables.
-    downRT <- expectRight (decodeOhs (encodeOhs down)) "downstream round-trip decode"
+    downBytes <- expectRight (encodeOhs down) "encode downstream"
+    downRT <- expectRight (decodeOhs downBytes) "downstream round-trip decode"
     expect (downRT == down) "downstream .ohs round-trip mismatch"
     -- Confirm downstream bindings genuinely reference upstream virtual base slots rather than re-inlining!
     let countUpRefs _ [] = []
@@ -1835,6 +1865,190 @@ testExportedPair upPath downPath = do
             ++ " downstream mutations rejected, ABI + kernel tampers rejected, -I discovery + bundle verified)"
         )
 
+-- | Exercise v19 DeclRegistered round-trip, linking, bundling, and adversarial controls.
+testRegisteredNeutralV19 :: IO ()
+testRegisteredNeutralV19 = do
+    let builtin = R.NameKey R.DataName "ghc-internal" "GHC.Internal.Types"
+        matchable = R.Head (builtin "Matchable") []
+        unmatchable = R.Head (builtin "Unmatchable") []
+        many = R.Head (builtin "Many") []
+        funT a b = R.Fun R.TypeToType matchable many a b
+        funU a b = R.Fun R.TypeToType unmatchable many a b
+        forAllInferred a b = R.Forall R.InferredProgrammatic matchable a b
+        -- Header: forall {obj :: Type} {hom :: obj -> obj -> Type} {a :: obj} {b :: obj}. hom a b -> hom a b -> Type
+        morEqKind =
+            forAllInferred R.Lifted
+                $ forAllInferred (funT (R.Bound 0) (funT (R.Bound 0) R.Lifted))
+                $ forAllInferred (R.Bound 1)
+                $ forAllInferred (R.Bound 2)
+                $ funU (R.App (R.App (R.Bound 2) (R.Bound 1)) (R.Bound 0))
+                $ funU (R.App (R.App (R.Bound 2) (R.Bound 1)) (R.Bound 0)) R.Lifted
+        unitId = "test-cat-0.1"
+        famMod = "Test.Cat"
+        famOcc = "MorEq"
+        famName = R.NameKey R.TypeName unitId famMod famOcc
+        famKey = DKRegisteredFamily unitId famMod famOcc
+        haskHead = R.NameKey R.TypeName unitId famMod "Hask"
+        haskEqHead = R.NameKey R.TypeName unitId famMod "HaskEq"
+        altHaskEqHead = R.NameKey R.TypeName unitId famMod "AltHaskEq"
+        prodHead = R.NameKey R.TypeName unitId famMod "ProdCat"
+        prodEqHead = R.NameKey R.TypeName unitId famMod "ProdEq"
+        staleProdEqHead = R.NameKey R.TypeName unitId famMod "StaleProdEq"
+        rowHask rhsHead =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:MorEqHask")
+                [ R.Capture R.Nominal R.Lifted
+                , R.Capture R.Nominal R.Lifted
+                , R.Capture R.Nominal (funU (R.Bound 1) (R.Bound 0))
+                , R.Capture R.Nominal (funU (R.Bound 2) (R.Bound 1))
+                ]
+                [R.Lifted, R.Head haskHead [], R.Bound 3, R.Bound 2, R.Bound 1, R.Bound 0]
+                (R.Head rhsHead [R.Bound 3, R.Bound 2, R.Bound 1, R.Bound 0])
+        rowProd rhsHead =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:MorEqProd")
+                [ R.Capture R.Nominal R.Lifted
+                , R.Capture R.Nominal (funT (R.Bound 0) (funT (R.Bound 0) R.Lifted))
+                , R.Capture R.Nominal (R.Bound 1)
+                , R.Capture R.Nominal (R.Bound 2)
+                , R.Capture R.Nominal (R.App (R.App (R.Bound 2) (R.Bound 1)) (R.Bound 0))
+                , R.Capture R.Nominal (R.App (R.App (R.Bound 3) (R.Bound 2)) (R.Bound 1))
+                ]
+                [R.Bound 5, R.Head prodHead [R.Bound 4], R.Bound 3, R.Bound 2, R.Bound 1, R.Bound 0]
+                (R.Head rhsHead [R.Bound 5, R.Bound 4, R.Bound 3, R.Bound 2, R.Bound 1, R.Bound 0])
+        canonicalReg =
+            R.Registry
+                { R.registryName = famName
+                , R.registryMode = R.Open
+                , R.registryKind = morEqKind
+                , R.registryRoles = replicate 6 R.Nominal
+                , R.registryRows = [rowHask haskEqHead, rowProd prodEqHead]
+                }
+        refs = Map.singleton famName canonicalReg
+    -- Confirm the stale unused row mutation preserves the compact code while changing the name table.
+    let staleReg = canonicalReg{R.registryRows = [rowHask haskEqHead, rowProd staleProdEqHead]}
+    (canonNames, canonCode) <- expectRight (registryCode canonicalReg) "canonical registry code"
+    (staleNames, staleCode) <- expectRight (registryCode staleReg) "stale registry code"
+    expect (canonCode == staleCode && canonNames /= staleNames) "stale unused row must collide on compact code while differing in name table"
+    validated <- expectRight (validateRegisteredRegistry defaultHeaderPrimitives canonicalReg) "validate canonical MorEq registry"
+    let params = registeredParameters validated
+        n3 = Succ n2
+        n4 = Succ n3
+        n5 = Succ n4
+        n6 = Succ n5
+        eqMorKey = DKTyCon "Test.Functor" "EqMor" []
+        eqMorDecl = MkNewDecl params (TFam n0 [TVar n5, TVar n4, TVar n3, TVar n2, TVar n1, TVar n0])
+        -- unEqMor :: forall obj hom a b f g. EqMor obj hom a b f g -> MorEq obj hom a b f g
+        mkForallKs [] body = body
+        mkForallKs (k : ks) body = TAll ModeP uFlag k (mkForallKs ks body)
+        mkTLamKs [] body = body
+        mkTLamKs (k : ks) body = ETLam ModeP k (mkTLamKs ks body)
+        unEqMorTy =
+            mkForallKs params $
+                TArr
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (tConApp n1 [TVar n5, TVar n4, TVar n3, TVar n2, TVar n1, TVar n0])
+                    (TFam n0 [TVar n5, TVar n4, TVar n3, TVar n2, TVar n1, TVar n0])
+        unEqMorBody =
+            mkTLamKs params $
+                ELam
+                    ModeP
+                    TMultMany
+                    (tConApp n1 [TVar n5, TVar n4, TVar n3, TVar n2, TVar n1, TVar n0])
+                    (ECastR (EVar n0) (RCoNew n1 [TVar n6, TVar n5, TVar n4, TVar n3, TVar n2, TVar n1]))
+        unEqMorBind = mkBind "Test.Functor" "unEqMor" OhsVerified (Just unEqMorTy) (Just unEqMorBody)
+        mkRegEntry dk reg = DeclRegistered dk reg zeroFingerprint
+    -- 1. Round-trip v19 artifact containing DeclRegistered + EqMor + unEqMor.
+    funMod <- mkMod "Test.Functor" [] [mkRegEntry famKey canonicalReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    funBytes <- expectRight (encodeOhs funMod) "encode v19 DeclRegistered module"
+    funStats <- expectRight (inspectOhsBytes funBytes) "inspect v19 DeclRegistered bytes"
+    expect (stVersion funStats == ohsVersion && stDeclRegisteredCount funStats == 1) "inspect must report v19 and 1 registered decl"
+    funDecoded <- expectRight (decodeOhs funBytes) "decode v19 DeclRegistered bytes"
+    expect (funDecoded == funMod) "v19 DeclRegistered round-trip mismatch"
+    -- 2. Positive check with independent canonical refs; negative check without refs.
+    (linkedFun, _) <- expectRight (checkLinkedOhsWithRefs refs True False True [] funDecoded) "verify v19 DeclRegistered with refs"
+    expectLeftWith "missing canonical registry reference" (checkLinkedOhs True False True [] funDecoded) "empty refs must reject DeclRegistered"
+    -- 3. Surface renderer refuses DeclRegistered.
+    expectLeftWith "registered neutral" (renderOhsToDhs Nothing funDecoded) ".dhs renderer must reject DeclRegistered"
+    -- 4. Reject RegisteredNeutral inside DeclDef and non-closed parameter kinds in remapDecl.
+    linkedTok <- maybe (fail "expected valid token") pure (linkRegistryToken (RegistryToken [n1] params) (RegistryToken [n1] params))
+    let badDeclDefMod = funMod{ohsDecls = [mkDef (DKTyCon famMod famOcc []) (MkFamilyDecl params (RegisteredNeutral linkedTok) [])]}
+    expectLeftWith "RegisteredNeutral" (encodeOhs badDeclDefMod) "encodeOhs must reject RegisteredNeutral inside DeclDef"
+    expectLeftWith "RegisteredNeutral" (computeDeclAbiHashes (ohsDecls badDeclDefMod)) "computeDeclAbiHashes must reject RegisteredNeutral inside DeclDef"
+    expectLeftWith "RegisteredNeutral" (validateOhsTarget badDeclDefMod) "validateOhsTarget must reject RegisteredNeutral inside DeclDef"
+    let badDeclDefKeyMod = funMod{ohsDecls = [mkDef famKey (MkDecl [] [])]}
+    expectLeftWith "DKRegisteredFamily" (encodeOhs badDeclDefKeyMod) "encodeOhs must reject DKRegisteredFamily inside DeclDef"
+    nonClosedTok <-
+        maybe
+            (fail "expected non-closed test token")
+            pure
+            (linkRegistryToken (RegistryToken [n1] [KTy (TCon n0)]) (RegistryToken [n1] [KTy (TCon n0)]))
+    expectLeftWith
+        "non-closed parameter kinds"
+        (remapDecl (IntMap.singleton 0 1) (MkFamilyDecl [KTy (TCon n0)] (RegisteredNeutral nonClosedTok) []))
+        "remapDecl must reject RegisteredNeutral with non-closed parameter kinds"
+    -- 5. Adversarial registry controls: stale unused row (colliding compact code), switched Hask RHS, out-of-scope bound var, wrong unit, wrong key.
+    staleMod <- mkMod "Test.Stale" [] [mkRegEntry famKey staleReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    expectLeftWith "canonical registry mismatch" (checkLinkedOhsWithRefs refs False False False [] staleMod) "stale unused row colliding on compact code must fail"
+    let switchedHaskReg = canonicalReg{R.registryRows = [rowHask altHaskEqHead, rowProd prodEqHead]}
+    switchedMod <- mkMod "Test.SwitchedHask" [] [mkRegEntry famKey switchedHaskReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    expectLeftWith "canonical registry mismatch" (checkLinkedOhsWithRefs refs False False False [] switchedMod) "switched Hask RHS must fail"
+    let badScopeRow = R.Row (R.NameKey R.TypeName unitId famMod "D:R:BadScope") [] [R.Bound 99, R.Bound 99, R.Bound 99, R.Bound 99, R.Bound 99, R.Bound 99] R.Lifted
+        badScopeReg = canonicalReg{R.registryRows = [badScopeRow]}
+        badScopeMod = funMod{ohsDecls = [mkRegEntry famKey badScopeReg]}
+    expectLeftWith "out-of-scope" (encodeOhs badScopeMod) "out-of-scope bound var must fail encodeOhs"
+    expectLeftWith "out-of-scope" (computeDeclAbiHashes (ohsDecls badScopeMod)) "out-of-scope bound var must fail computeDeclAbiHashes"
+    let foreignUnit = "foreign-cat-0.9"
+        foreignKey = DKRegisteredFamily foreignUnit famMod famOcc
+        foreignReg = canonicalReg{R.registryName = R.NameKey R.TypeName foreignUnit famMod famOcc}
+    foreignMod <- mkMod "Test.ForeignUnit" [] [mkRegEntry foreignKey foreignReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    expectLeftWith "missing canonical registry reference" (checkLinkedOhsWithRefs refs False False False [] foreignMod) "foreign unit must fail against canonical refs"
+    let mismatchedKeyMod = funMod{ohsDecls = [mkRegEntry foreignKey canonicalReg]}
+    expectLeftWith "disagrees with portable registry name" (encodeOhs mismatchedKeyMod) "mismatched DKRegisteredFamily vs registryName must fail"
+    -- 6. Duplicate heads (single-module and cross-module) vs allowed kind-specialized sibling.
+    let unspecKey = DKTyCon famMod famOcc (replicate 6 Nothing)
+        unspecDecl = MkFamilyDecl params OpenEquations []
+        dupSameMod = funMod{ohsDecls = [mkRegEntry famKey canonicalReg, mkDef unspecKey unspecDecl]}
+    expectLeftWith "duplicate head" (computeDeclAbiHashes (ohsDecls dupSameMod)) "single-module duplicate registered/unspecialized head must fail"
+    let dupUnitMod = funMod{ohsDecls = [mkRegEntry famKey canonicalReg, mkRegEntry foreignKey foreignReg]}
+    expectLeftWith "duplicate head" (computeDeclAbiHashes (ohsDecls dupUnitMod)) "single-module duplicate unit registered head must fail"
+    upUnspec <- mkMod "Test.UpUnspec" [] [mkDef unspecKey unspecDecl] [] []
+    expectLeftWith "duplicate head" (linkOhsModulesWithRefs refs [upUnspec] funDecoded) "cross-module unspecialized + registered duplicate head must fail"
+    let bothRefs = Map.insert (R.registryName foreignReg) foreignReg refs
+    upForeign <- mkMod "Test.UpForeign" [] [mkRegEntry foreignKey foreignReg] [] []
+    expectLeftWith "duplicate head" (linkOhsModulesWithRefs bothRefs [upForeign] funDecoded) "cross-module two-unit duplicate head must fail"
+    let specKey = DKTyCon famMod famOcc (Just (BS.pack [1]) : replicate 5 Nothing)
+        specDecl = MkFamilyDecl [KType] OpenEquations []
+    upSpec <- mkMod "Test.UpSpec" [] [mkDef specKey specDecl] [] []
+    _ <- expectRight (checkLinkedOhsWithRefs refs False False False [upSpec] funDecoded) "kind-specialized DKTyCon sibling may coexist with RegisteredNeutral"
+    -- 7. Cross-module DeclImport, missing import refusal, and diamond deduplication.
+    upOwner <- mkMod famMod [] [mkRegEntry famKey canonicalReg] [] []
+    impFam <- declImportFrom upOwner famKey
+    downImp <- mkMod "Test.DownImp" [famMod] [impFam, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    _ <- expectRight (checkLinkedOhsWithRefs refs False False False [upOwner] downImp) "cross-module DeclImport of registered family must verify"
+    expectLeftWith "missing imported" (linkOhsModulesWithRefs refs [] downImp{ohsImportModules = []}) "missing registered DeclImport must fail"
+    branchB <- mkMod "Test.BranchB" [] [mkRegEntry famKey canonicalReg] [] []
+    branchC <- mkMod "Test.BranchC" [] [mkRegEntry famKey canonicalReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
+    _ <- expectRight (checkLinkedOhsWithRefs refs False False False [branchB] branchC) "diamond deduplication of identical DeclRegistered must verify"
+    -- 8. Standalone bundling preserves DeclRegistered and still requires external canonical refs.
+    bundled <- expectRight (bundleLinkedOhs True ["unEqMor"] linkedFun) "bundle RegisteredNeutral module"
+    expect (any (\case DeclRegistered{} -> True; _ -> False) (ohsDecls bundled)) "bundle must preserve DeclRegistered"
+    bundledBytes <- expectRight (encodeOhs bundled) "encode bundled RegisteredNeutral"
+    bundledRT <- expectRight (decodeOhs bundledBytes) "decode bundled RegisteredNeutral"
+    _ <- expectRight (checkLinkedOhsWithRefs refs False False False [] bundledRT) "bundled RegisteredNeutral must verify with refs"
+    expectLeftWith "missing canonical registry reference" (checkLinkedOhs False False False [] bundledRT) "bundled RegisteredNeutral must fail without refs"
+    -- 9. Restamped body mutation must be rejected by the kernel.
+    let badBody = mkTLamKs params (ELam ModeP TMultMany (tConApp n1 [TVar n5, TVar n4, TVar n3, TVar n2, TVar n1, TVar n0]) (EVar n0))
+        mutatedBind = unEqMorBind{ohbBody = Just badBody}
+    mutatedMod <-
+        expectRight
+            (stampOhsAbiHashes funDecoded{ohsBindings = [mutatedBind], ohsKernelChecked = True})
+            "restamp mutated RegisteredNeutral body"
+    expectLeftWith "verification failed in Test.Functor" (checkLinkedOhsWithRefs refs False False False [] mutatedMod) "restamped body mutation must fail in kernel"
+    putStrLn "PASS TestOhsLink: v19 RegisteredNeutral round-trip, bundling, diamond dedup, and 15 adversarial controls"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -1851,6 +2065,7 @@ main = do
     testTransparentGroupAbi
     testSearchPathDiscovery
     testBundleAndTreeShake
+    testRegisteredNeutralV19
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

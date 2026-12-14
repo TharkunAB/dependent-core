@@ -44,6 +44,7 @@ run artifact = do
   where
     declaration (DeclDef _ d _) = pure d
     declaration DeclImport{} = fail "expected an independent structural-recursion fixture"
+    declaration DeclRegistered{} = fail "expected an independent structural-recursion fixture"
 
 -- | The recursive field keeps an outer type parameter under the case.
 checkOpenParameter :: IO ()

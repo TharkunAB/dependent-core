@@ -20,6 +20,7 @@ and Note [Named .ohs and per-item ABI hashes].
 module DHCoreHost.OHS (
     ohsMagic,
     ohsVersion,
+    UnitId,
     ModuleName,
     OccName,
     NamedKindKey,
@@ -28,6 +29,7 @@ module DHCoreHost.OHS (
     OhsSlotRef (..),
     declKeyModule,
     globalKeyModule,
+    validateRegisteredDeclKey,
     encodeNamedKind,
     OhsStatus (..),
     OhsDeclEntry (..),
@@ -75,6 +77,8 @@ import DHCore.Dep.Syntax (
     TermMode (..),
     Ty (..),
  )
+import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, validateRegisteredRegistry)
 import DHCoreHost.Traverse (
     CollectIntSet (..),
     declRefs,
@@ -102,6 +106,7 @@ import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (castPtr)
@@ -190,6 +195,8 @@ Version history:
 - v17: promoted patterns on the earlier v15 layout.
 - v18: adds promoted patterns to v16. A pattern records the declaration
   index, the constructor tag and the field patterns.
+- v19: adds unit-qualified 'DKRegisteredFamily' and 'DeclRegistered' for
+  non-reducing open families serialized with their complete portable registry.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -243,7 +250,10 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 18
+ohsVersion = 19
+
+-- | GHC-free unit identifier used in unit-qualified declaration keys.
+type UnitId = String
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -259,6 +269,7 @@ type NamedKindKey = BS.ByteString
 -- | Canonical name identifying a signature declaration across modules.
 data DeclKey
     = DKTyCon !ModuleName !OccName ![Maybe NamedKindKey]
+    | DKRegisteredFamily !UnitId !ModuleName !OccName
     | DKGroup !ModuleName ![OccName]
     | DKSynth !ModuleName !String
     | DKProxy
@@ -287,9 +298,25 @@ instance Data.Binary.Binary OhsSlotRef
 -- | Return the owning module of a 'DeclKey', if any ('DKProxy' is shared).
 declKeyModule :: DeclKey -> Maybe ModuleName
 declKeyModule (DKTyCon m _ _) = Just m
+declKeyModule (DKRegisteredFamily _ m _) = Just m
 declKeyModule (DKGroup m _) = Just m
 declKeyModule (DKSynth m _) = Just m
 declKeyModule DKProxy = Nothing
+
+-- | Verify that a 'DeclRegistered' key matches its portable registry name.
+validateRegisteredDeclKey :: DeclKey -> R.Registry -> Either String ()
+validateRegisteredDeclKey (DKRegisteredFamily unit modName occ) reg =
+    case R.registryName reg of
+        R.NameKey R.TypeName rUnit rMod rOcc
+            | rUnit == unit && rMod == modName && rOcc == occ && not (null unit) ->
+                Right ()
+        _ ->
+            Left
+                ( "registered family key disagrees with portable registry name: "
+                    ++ show (DKRegisteredFamily unit modName occ)
+                )
+validateRegisteredDeclKey dk _ =
+    Left ("DeclRegistered requires a DKRegisteredFamily key, got " ++ show dk)
 
 -- | Return the owning module of a 'GlobalKey'.
 globalKeyModule :: GlobalKey -> ModuleName
@@ -320,17 +347,21 @@ data OhsDeclEntry
       DeclImport !DeclKey !Fingerprint
     | -- | Declaration defined or bundled by this module with its canonical ABI hash.
       DeclDef !DeclKey !Decl !Fingerprint
+    | -- | Non-reducing open family carried with its complete portable registry for linker authentication.
+      DeclRegistered !DeclKey !R.Registry !Fingerprint
     deriving (Eq, Show)
 
 -- | Return the canonical 'DeclKey' of an 'OhsDeclEntry'.
 declEntryKey :: OhsDeclEntry -> DeclKey
 declEntryKey (DeclImport k _) = k
 declEntryKey (DeclDef k _ _) = k
+declEntryKey (DeclRegistered k _ _) = k
 
 -- | Return the stored ABI hash of an 'OhsDeclEntry'.
 declEntryHash :: OhsDeclEntry -> Fingerprint
 declEntryHash (DeclImport _ h) = h
 declEntryHash (DeclDef _ _ h) = h
+declEntryHash (DeclRegistered _ _ h) = h
 
 {- | One imported upstream global slot occupying one virtual base level in
 'ohsGlobalImports'. See Note [Named .ohs and per-item ABI hashes].
@@ -384,6 +415,7 @@ data OhsStats = OhsStats
     , stNodeCount :: !Int
     , stDeclImportCount :: !Int
     , stDeclDefCount :: !Int
+    , stDeclRegisteredCount :: !Int
     , stGlobalImportCount :: !Int
     , stVerifiedCount :: !Int
     , stTransparentCount :: !Int
@@ -578,6 +610,7 @@ instance Data.Binary.Binary FDecl
 data FDeclEntry
     = FDeclImport !DeclKey !Fingerprint
     | FDeclDef !DeclKey !FDecl !Fingerprint
+    | FDeclRegistered !DeclKey !R.Registry !Fingerprint
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FDeclEntry
@@ -979,9 +1012,11 @@ fromFSlotTag FTagCo = TagCo
 fromFSlotTag FTagTm = TagTm
 fromFSlotTag FTagPrim = TagPrim
 
-toFFamilyMode :: FamilyMode -> FFamilyMode
-toFFamilyMode OpenEquations = FOpenEquations
-toFFamilyMode ClosedEquations = FClosedEquations
+toFFamilyMode :: FamilyMode -> Either String FFamilyMode
+toFFamilyMode OpenEquations = Right FOpenEquations
+toFFamilyMode ClosedEquations = Right FClosedEquations
+toFFamilyMode RegisteredNeutral{} =
+    Left "cannot serialize RegisteredNeutral inside DeclDef; use DeclRegistered with the complete portable registry"
 
 fromFFamilyMode :: FFamilyMode -> FamilyMode
 fromFFamilyMode FOpenEquations = OpenEquations
@@ -1827,19 +1862,19 @@ internSlot (SField mp t) = FSField <$> internTy mp <*> internTy t
 internSlot (SPrimField p) = pure (FSPrimField (toFPrimTy p))
 internSlot (SSizeOrd rel s l r) = FSSizeOrd (toFSizeOrdRel rel) (toFSizeSort s) <$> internTy l <*> internTy r
 
-internDecl :: Decl -> IM FDecl
+internDecl :: Decl -> IM (Either String FDecl)
 internDecl (MkDecl ks cs) = do
     ks' <- mapM internKind ks
     cs' <- mapM (\(MkCon slots) -> FMkCon <$> mapM internSlot slots) cs
-    pure (FMkDecl ks' cs')
+    pure (Right (FMkDecl ks' cs'))
 internDecl (MkCoDecl ks cs) = do
     ks' <- mapM internKind ks
     cs' <- mapM (\(MkCon slots) -> FMkCon <$> mapM internSlot slots) cs
-    pure (FMkCoDecl ks' cs')
+    pure (Right (FMkCoDecl ks' cs'))
 internDecl (MkNewDecl ks rep) = do
     ks' <- mapM internKind ks
     rep' <- internTy rep
-    pure (FMkNewDecl ks' rep')
+    pure (Right (FMkNewDecl ks' rep'))
 internDecl (MkFamilyDecl ks mode rules) = do
     ks' <- mapM internKind ks
     rules' <-
@@ -1850,11 +1885,17 @@ internDecl (MkFamilyDecl ks mode rules) = do
                 pure (FMkFamilyRule rks' (map toFFamilyPat pats) rhs')
             )
             rules
-    pure (FMkFamilyDecl ks' (toFFamilyMode mode) rules')
+    pure ((\m -> FMkFamilyDecl ks' m rules') <$> toFFamilyMode mode)
 
-internDeclEntry :: OhsDeclEntry -> IM FDeclEntry
-internDeclEntry (DeclImport k h) = pure (FDeclImport k h)
-internDeclEntry (DeclDef k d h) = (\fd -> FDeclDef k fd h) <$> internDecl d
+internDeclEntry :: OhsDeclEntry -> IM (Either String FDeclEntry)
+internDeclEntry (DeclImport k h) = pure (Right (FDeclImport k h))
+internDeclEntry (DeclDef DKRegisteredFamily{} _ _) =
+    pure (Left "DeclDef must not use DKRegisteredFamily")
+internDeclEntry (DeclDef k d h) = fmap (\fd -> FDeclDef k fd h) <$> internDecl d
+internDeclEntry (DeclRegistered dk reg h) =
+    case validateRegisteredDeclKey dk reg >> validateRegisteredRegistry defaultHeaderPrimitives reg of
+        Left err -> pure (Left err)
+        Right _ -> pure (Right (FDeclRegistered dk reg h))
 
 internBinding :: OhsBinding -> IM FBinding
 internBinding b = do
@@ -2314,6 +2355,56 @@ encodeNamedKind declKeys k = do
             putWord32be rootId
     Right (LBS.toStrict payload)
 
+-- | Reject conflicting unspecialized or registered heads on the same @(module, occ)@.
+checkDeclHeadConflicts :: [OhsDeclEntry] -> Either String ()
+checkDeclHeadConflicts entries = do
+    _ <- foldM step (Map.empty, Map.empty) entries
+    Right ()
+  where
+    step (regHeads, unspecHeads) entry = case declEntryKey entry of
+        dk@(DKRegisteredFamily _ modName occ) ->
+            let headKey = (modName, occ)
+             in case Map.lookup headKey unspecHeads of
+                    Just other ->
+                        Left
+                            ( "duplicate head for registered family "
+                                ++ modName
+                                ++ "."
+                                ++ occ
+                                ++ " (conflicts with "
+                                ++ show other
+                                ++ ")"
+                            )
+                    Nothing -> case Map.lookup headKey regHeads of
+                        Just other
+                            | other /= dk ->
+                                Left
+                                    ( "duplicate head for registered family "
+                                        ++ modName
+                                        ++ "."
+                                        ++ occ
+                                        ++ " (conflicts with "
+                                        ++ show other
+                                        ++ ")"
+                                    )
+                        _ -> Right (Map.insert headKey dk regHeads, unspecHeads)
+        dk@(DKTyCon modName occ mask)
+            | all isNothing mask ->
+                let headKey = (modName, occ)
+                 in case Map.lookup headKey regHeads of
+                        Just other ->
+                            Left
+                                ( "duplicate head for "
+                                    ++ modName
+                                    ++ "."
+                                    ++ occ
+                                    ++ " (conflicts with registered family "
+                                    ++ show other
+                                    ++ ")"
+                                )
+                        Nothing -> Right (regHeads, Map.insert headKey dk unspecHeads)
+        _ -> Right (regHeads, unspecHeads)
+
 {- | Compute canonical ABI hashes for every entry in 'ohsDecls', resolving
 defined declarations SCC-by-SCC in topological dependency order. See Note
 [Named .ohs and per-item ABI hashes].
@@ -2335,17 +2426,30 @@ computeDeclAbiHashes entries = do
             )
             Map.empty
             indexed
-    -- Check that all declaration references stay within [0 .. n - 1].
+    checkDeclHeadConflicts entries
+    -- Check that all declaration references stay within [0 .. n - 1] and registered entries are valid.
     mapM_
         ( \(i, e) -> case e of
             DeclImport{} -> Right ()
+            DeclDef DKRegisteredFamily{} _ _ ->
+                Left ("DeclDef must not use DKRegisteredFamily at index " ++ show i)
+            DeclDef _ (MkFamilyDecl _ RegisteredNeutral{} _) _ ->
+                Left ("DeclDef must not contain RegisteredNeutral at index " ++ show i ++ "; use DeclRegistered")
             DeclDef k d _ ->
                 let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= n]
                  in unless (null bad) $
                         Left ("declaration " ++ show k ++ " (index " ++ show i ++ ") references out-of-bounds declaration(s): " ++ show bad)
+            DeclRegistered dk reg _ -> do
+                validateRegisteredDeclKey dk reg
+                _ <- validateRegisteredRegistry defaultHeaderPrimitives reg
+                Right ()
         )
         indexed
-    let initHashes = IntMap.fromList [(i, h) | (i, DeclImport _ h) <- indexed]
+    let regHash dk reg = fingerprintPut (putWord8 0x06 >> put dk >> put reg)
+        initHashes =
+            IntMap.fromList $
+                [(i, h) | (i, DeclImport _ h) <- indexed]
+                    ++ [(i, regHash dk reg) | (i, DeclRegistered dk reg _) <- indexed]
         defIdxs = [i | (i, DeclDef{}) <- indexed]
         defSet = IntSet.fromList defIdxs
         sccNodes =
@@ -2354,6 +2458,7 @@ computeDeclAbiHashes entries = do
               , case entryArr IntMap.! i of
                     DeclDef _ d _ -> [r | r <- IntSet.toList (declRefs d), r `IntSet.member` defSet]
                     DeclImport{} -> []
+                    DeclRegistered{} -> []
               )
             | i <- defIdxs
             ]
@@ -2389,19 +2494,21 @@ computeDeclAbiHashes entries = do
                 ( \i -> case entryArr IntMap.! i of
                     DeclDef dk d _ -> (,) dk <$> remapDecl canonMap d
                     DeclImport dk _ -> Left ("computeDeclAbiHashes: unexpected import in SCC: " ++ show dk)
+                    DeclRegistered dk _ _ -> Left ("computeDeclAbiHashes: unexpected registered family in SCC: " ++ show dk)
                 )
                 members
         let (fMembers, internSt) =
                 runIM
-                    (mapM (\(dk, cd) -> (,) dk <$> internDecl cd) canonMembers)
+                    (mapM (\(dk, cd) -> fmap ((,) dk) <$> internDecl cd) canonMembers)
                     emptyIntern
-            nodes = reverse (isRev internSt)
+        membersWithIds <- sequence fMembers
+        let nodes = reverse (isRev internSt)
             sccHash = fingerprintPut $ do
                 putWord8 0x01
                 put extDeps
                 putWord32be (fromIntegral (length nodes))
                 mapM_ put nodes
-                put fMembers
+                put membersWithIds
             insertMember acc i =
                 let dk = keyArr IntMap.! i
                     h = fingerprintPut (putWord8 0x02 >> put dk >> put sccHash)
@@ -2556,7 +2663,7 @@ computeBindingAbiHashes declEntries globImps binds = do
             putWord32be tyId
             putWord32be bodyId
 
--- | Compute and stamp canonical ABI hashes on every 'DeclDef' and 'OhsBinding' of an 'OhsModule'.
+-- | Compute and stamp canonical ABI hashes on every 'DeclDef', 'DeclRegistered', and 'OhsBinding' of an 'OhsModule'.
 stampOhsAbiHashes :: OhsModule -> Either String OhsModule
 stampOhsAbiHashes m = do
     declHashes <- computeDeclAbiHashes (ohsDecls m)
@@ -2564,6 +2671,7 @@ stampOhsAbiHashes m = do
             [ case e of
                 DeclImport k h -> DeclImport k h
                 DeclDef k d _ -> DeclDef k d (declHashes IntMap.! i)
+                DeclRegistered k reg _ -> DeclRegistered k reg (declHashes IntMap.! i)
             | (i, e) <- zip [0 ..] (ohsDecls m)
             ]
     bindHashes <- computeBindingAbiHashes decls' (ohsGlobalImports m) (ohsBindings m)
@@ -2574,12 +2682,12 @@ stampOhsAbiHashes m = do
     Right m{ohsDecls = decls', ohsBindings = binds'}
 
 -- | Serialize a module into a hash-consed binary @.ohs@ byte string.
-encodeOhs :: OhsModule -> LBS.ByteString
-encodeOhs = runPut . putRawOhs . flattenOhs
+encodeOhs :: OhsModule -> Either String LBS.ByteString
+encodeOhs = fmap (runPut . putRawOhs) . flattenOhs
 
 -- | Intern the syntax once for wire encoding or target validation.
-flattenOhs :: OhsModule -> RawOhs
-flattenOhs m =
+flattenOhs :: OhsModule -> Either String RawOhs
+flattenOhs m = do
     let ((fDecls, fBinds), st) =
             runIM
                 ( do
@@ -2588,30 +2696,33 @@ flattenOhs m =
                     pure (ds, bs)
                 )
                 emptyIntern
-        raw =
-            RawOhs
-                { rawVersion = ohsVersion
-                , rawTargetWidth = ohsTargetWidth m
-                , rawModuleName = ohsModuleName m
-                , rawOptLevel = ohsOptLevel m
-                , rawSafeMode = ohsSafeMode m
-                , rawImportModules = ohsImportModules m
-                , rawGlobalImports = ohsGlobalImports m
-                , rawKernelChecked = ohsKernelChecked m
-                , rawNodes = reverse (isRev st)
-                , rawDecls = fDecls
-                , rawBindings = fBinds
-                }
-     in raw
+    decls <- sequence fDecls
+    Right
+        RawOhs
+            { rawVersion = ohsVersion
+            , rawTargetWidth = ohsTargetWidth m
+            , rawModuleName = ohsModuleName m
+            , rawOptLevel = ohsOptLevel m
+            , rawSafeMode = ohsSafeMode m
+            , rawImportModules = ohsImportModules m
+            , rawGlobalImports = ohsGlobalImports m
+            , rawKernelChecked = ohsKernelChecked m
+            , rawNodes = reverse (isRev st)
+            , rawDecls = decls
+            , rawBindings = fBinds
+            }
 
 -- | Validate an in-memory module whose nodes can bypass the wire decoder.
 validateOhsTarget :: OhsModule -> Either String ()
 validateOhsTarget m
     | ohsFileVersion m /= ohsVersion = Left "unsupported .ohs version; re-export this module"
-    | otherwise = let raw = flattenOhs m in validateTargetNodes (rawTargetWidth raw) (rawNodes raw)
+    | otherwise = do
+        raw <- flattenOhs m
+        validateTargetNodes (rawTargetWidth raw) (rawNodes raw)
 
--- | Enforce exact addition width and the literal range in this artifact.
--- A portable artifact uses the range common to both native widths.
+{- | Enforce exact addition width and the literal range in this artifact.
+A portable artifact uses the range common to both native widths.
+-}
 validateTargetNodes :: Maybe IntWidth -> [FlatNode] -> Either String ()
 validateTargetNodes width = mapM_ check
   where
@@ -2652,25 +2763,27 @@ inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
                 count st = length (filter ((== st) . fbStatus) bs)
                 nDeclImps = length [() | FDeclImport{} <- ds]
                 nDeclDefs = length [() | FDeclDef{} <- ds]
+                nDeclRegs = length [() | FDeclRegistered{} <- ds]
             Right
-                    OhsStats
-                        { stVersion = rawVersion raw
-                        , stTargetWidth = rawTargetWidth raw
-                        , stModuleName = rawModuleName raw
-                        , stOptLevel = rawOptLevel raw
-                        , stSafeMode = rawSafeMode raw
-                        , stImportModules = rawImportModules raw
-                        , stKernelChecked = rawKernelChecked raw
-                        , stNodeCount = length (rawNodes raw)
-                        , stDeclImportCount = nDeclImps
-                        , stDeclDefCount = nDeclDefs
-                        , stGlobalImportCount = length (rawGlobalImports raw)
-                        , stVerifiedCount = count OhsVerified
-                        , stTransparentCount = count OhsTransparent
-                        , stAssumedCount = count OhsAssumed
-                        , stSkippedCount = count OhsSkipped
-                        , stBytes = fromIntegral (LBS.length lbs)
-                        }
+                OhsStats
+                    { stVersion = rawVersion raw
+                    , stTargetWidth = rawTargetWidth raw
+                    , stModuleName = rawModuleName raw
+                    , stOptLevel = rawOptLevel raw
+                    , stSafeMode = rawSafeMode raw
+                    , stImportModules = rawImportModules raw
+                    , stKernelChecked = rawKernelChecked raw
+                    , stNodeCount = length (rawNodes raw)
+                    , stDeclImportCount = nDeclImps
+                    , stDeclDefCount = nDeclDefs
+                    , stDeclRegisteredCount = nDeclRegs
+                    , stGlobalImportCount = length (rawGlobalImports raw)
+                    , stVerifiedCount = count OhsVerified
+                    , stTransparentCount = count OhsTransparent
+                    , stAssumedCount = count OhsAssumed
+                    , stSkippedCount = count OhsSkipped
+                    , stBytes = fromIntegral (LBS.length lbs)
+                    }
 
 -- | Decode a binary @.ohs@ payload, validating DAG acyclicity and node tags.
 decodeOhs :: LBS.ByteString -> Either String OhsModule
@@ -2715,7 +2828,13 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                             rules
                     Right (MkFamilyDecl ks' (fromFFamilyMode mode) rules')
                 decDeclEntry (FDeclImport k h) = Right (DeclImport k h)
+                decDeclEntry (FDeclDef DKRegisteredFamily{} _ _) =
+                    Left "DeclDef must not use DKRegisteredFamily"
                 decDeclEntry (FDeclDef k fd h) = (\d -> DeclDef k d h) <$> decDecl fd
+                decDeclEntry (FDeclRegistered dk reg h) = do
+                    validateRegisteredDeclKey dk reg
+                    _ <- validateRegisteredRegistry defaultHeaderPrimitives reg
+                    Right (DeclRegistered dk reg h)
                 decBind b = do
                     ty' <- traverse getT (fbType b)
                     body' <- traverse getE (fbBody b)
@@ -2731,6 +2850,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                             , ohbEqAbiHash = fbEqAbiHash b
                             }
             decls <- mapM decDeclEntry (rawDecls raw)
+            checkDeclHeadConflicts decls
             binds <- mapM decBind (rawBindings raw)
             Right
                 OhsModule
@@ -2748,7 +2868,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
 
 -- | Write an @.ohs@ artifact to disk.
 writeOhsFile :: FilePath -> OhsModule -> IO ()
-writeOhsFile path m = LBS.writeFile path (encodeOhs m)
+writeOhsFile path m = either fail (LBS.writeFile path) (encodeOhs m)
 
 -- | Read and decode an @.ohs@ artifact from disk.
 readOhsFile :: FilePath -> IO (Either String OhsModule)

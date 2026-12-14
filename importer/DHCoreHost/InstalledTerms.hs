@@ -35,6 +35,7 @@ import DHCoreHost.OHS (
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (toList)
 import Data.IORef (newIORef)
+import qualified Data.IntMap.Strict as IntMap
 import Data.List (partition)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, mapMaybe, maybeToList)
@@ -517,6 +518,7 @@ checkedProof env label opt status binds = do
         checked result = either (const Nothing) Just result
     result <- checked (importBindsForCheckNamed (Just label) platform emptyFamilyEnv emptyExtEnv binds)
     guard (Set.null (cirFamilyNormalizations result))
+    guard (IntMap.null (cirRegisteredDecls result))
     rows <- checked (sequence (cirBindings result))
     scope <- checked (initCheckedEnv True False True (cirSig result))
     (_, rev) <- foldM add (scope, []) rows
@@ -554,9 +556,9 @@ writeInstalledTermProofs out proofs = do
     bracket_ (createDirectory lock) (removeDirectoryRecursive lock) (mapM_ (write lock) proofs)
   where
     write lock InstalledTermProof{itpArtifact = proof, itpPin = pin} = do
+        bytes <- either fail pure (encodeOhs proof)
         let path = out </> (ohsModuleName proof ++ ".ohs")
             pinPath = path ++ ".pin"
-            bytes = encodeOhs proof
         existing <- doesFileExist path
         pinned <- doesFileExist pinPath
         previous <- if existing then LBS.readFile path else pure bytes

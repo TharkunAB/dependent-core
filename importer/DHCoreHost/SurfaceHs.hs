@@ -520,7 +520,7 @@ emitFamilyPats names (p : ps) =
         let (subStrs, ns') = emitFamilyPats ns subpats
          in ("(" ++ unwords (name : subStrs) ++ ")", ns')
 
-emitDecl :: HsPrintEnv -> SDecl -> String
+emitDecl :: HsPrintEnv -> SDecl -> Either String String
 emitDecl env (SDataDecl dnm params cons) =
     let header =
             unwords $
@@ -541,14 +541,15 @@ emitDecl env (SDataDecl dnm params cons) =
                     [] -> ""
                     ps -> "forall " ++ unwords (map (emitParam env) ps) ++ ". "
              in "    " ++ emitName cname ++ " :: " ++ paramPrefix ++ emitConSlots env retTy keptSlots
-     in unlines (header : map emitCon cons)
+     in Right (unlines (header : map emitCon cons))
 emitDecl env (SNewDecl dnm params cname repTy) =
-    unwords
-        ( ["newtype", emitName dnm]
-            ++ map (emitParam env) params
-            ++ ["=", emitName cname, emitTyAtom env repTy]
-        )
-        ++ "\n"
+    Right $
+        unwords
+            ( ["newtype", emitName dnm]
+                ++ map (emitParam env) params
+                ++ ["=", emitName cname, emitTyAtom env repTy]
+            )
+            ++ "\n"
 emitDecl env (SFamilyDecl fname params mode rules) =
     let header =
             unwords $
@@ -561,9 +562,11 @@ emitDecl env (SFamilyDecl fname params mode rules) =
              in prefix ++ unwords (emitName fname : patStrs) ++ " = " ++ emitTy env rhs
      in case mode of
             OpenEquations ->
-                unlines (header : map (emitRule "type instance ") rules)
+                Right (unlines (header : map (emitRule "type instance ") rules))
             ClosedEquations ->
-                unlines ((header ++ " where") : map (emitRule "    ") rules)
+                Right (unlines ((header ++ " where") : map (emitRule "    ") rules))
+            RegisteredNeutral{} ->
+                Left ("cannot emit Haskell source for registered neutral family " ++ emitName fname)
 
 --------------------------------------------------------------------------------
 -- Expression and case-arm printers
@@ -980,9 +983,15 @@ emitExpr env ind = \case
             fresh name
                 | name `isInfixOf` printedRight = fresh ('_' : name)
                 | otherwise = name
-         in "(case " ++ emitExpr env ind left ++ " of { " ++ leftBinder
-                ++ " -> case " ++ printedRight ++ " of { dhcore_add_right# -> (+#) "
-                ++ leftBinder ++ " dhcore_add_right# } })"
+         in "(case "
+                ++ emitExpr env ind left
+                ++ " of { "
+                ++ leftBinder
+                ++ " -> case "
+                ++ printedRight
+                ++ " of { dhcore_add_right# -> (+#) "
+                ++ leftBinder
+                ++ " dhcore_add_right# } })"
     SEApp f a -> emitExprApp env ind f ++ " " ++ emitExprAtom env a
     SETLam nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"
     SETApp e t -> emitExprApp env ind e ++ " @" ++ emitTyAtom env t
@@ -1249,16 +1258,17 @@ emitHaskellCore declaredWidth modName decls defs mEntry =
             if ufMatchability flags
                 then ["data Matchability = Matchable | Unmatchable\n"]
                 else []
-        declBlocks = map (emitDecl env) decls
         defBlocks = map (emitDef env) defs
         entryBlocks = case mEntry of
             Nothing -> []
             Just (entryName, entry) -> [entryName ++ " = " ++ emitExpr env 4 entry ++ "\n"]
-        render guard = intercalate "\n" (header guard : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks)
-     in case widths of
-            [] -> Right (render [])
-            [width] -> Right (render (machineWidthGuard width))
-            _ -> Left "--emit-hs requires one machine width for the target and all IntAdd expressions"
+        render guard declBlocks = intercalate "\n" (header guard : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks)
+     in do
+            declBlocks <- traverse (emitDecl env) decls
+            case widths of
+                [] -> Right (render [] declBlocks)
+                [width] -> Right (render (machineWidthGuard width) declBlocks)
+                _ -> Left "--emit-hs requires one machine width for the target and all IntAdd expressions"
 
 -- | Print a parsed 'SProgram' as a standalone @-XDependentTypes@ Haskell module.
 emitHaskellModule :: String -> String -> SProgram -> Either String String

@@ -27,6 +27,10 @@ module DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
     LinkedUpstream (..),
+    RegisteredFamilyRefs,
+    registryRefFileName,
+    readRegistryRefFile,
+    loadRegistryRefs,
     bindingSlotWidth,
     moduleSlotWidth,
     traverseDeclsDecl,
@@ -57,13 +61,17 @@ module DHCoreHost.Link (
     remapBinding,
     reindexBinding,
     packOhsModuleAtWidth,
+    packOhsModuleAtWidthWithRegistered,
     checkUpstreamTarget,
     packOhsModule,
     linkUpstreamOhs,
+    linkUpstreamOhsWithRefs,
     linkOhsModules,
+    linkOhsModulesWithRefs,
     verifyLinkedUpstreams,
     verifyUpstreamModules,
     checkLinkedOhs,
+    checkLinkedOhsWithRefs,
     ohsCandidatePaths,
     discoverOhsWith,
     discoverOhsDeps,
@@ -82,10 +90,14 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
     setCheckedEnvEval,
  )
+import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistry)
 import DHCoreHost.OHS (
-    DeclKey,
+    DeclKey (..),
     GlobalKey,
     ModuleName,
+    OccName,
     OhsBinding (..),
     OhsDeclEntry (..),
     OhsGlobalImport (..),
@@ -100,9 +112,10 @@ import DHCoreHost.OHS (
     decodeOhs,
     globalKeyModule,
     inspectOhsBytes,
-    validateOhsTarget,
     ohsVersion,
     stampOhsAbiHashes,
+    validateOhsTarget,
+    validateRegisteredDeclKey,
     zeroFingerprint,
  )
 import DHCoreHost.Traverse (
@@ -139,17 +152,20 @@ import DHCoreHost.Traverse (
     tyRefs,
  )
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
 import Data.List (intercalate, isPrefixOf, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat, natToInt)
 import qualified Data.Set as Set
 import Data.Word (Word8)
 import GHC.Fingerprint (Fingerprint)
 import GHC.IO.Exception (IOErrorType (InappropriateType))
 import System.IO.Error (ioeGetErrorType, isDoesNotExistError, tryIOError)
+import Text.Read (readEither)
 
 {- Note [Named .ohs linking and pruning]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -223,10 +239,14 @@ data LinkedModule = LinkedModule
     }
     deriving (Eq, Show)
 
+-- | Independent canonical references authenticating 'DeclRegistered' entries during linking.
+type RegisteredFamilyRefs = Map.Map R.NameKey R.Registry
+
 -- | Result of linking upstream @.ohs@ modules together with a target module.
 data LinkedOhs = LinkedOhs
     { loSig :: !Sig
     , loDeclKeys :: !(IntMap.IntMap DeclKey)
+    , loRegisteredDecls :: !(IntMap.IntMap R.Registry)
     , loUpstreams :: ![LinkedModule]
     , loTargetWidth :: !(Maybe IntWidth)
     , loTarget :: !LinkedModule
@@ -238,6 +258,7 @@ data LinkedUpstream = LinkedUpstream
     { luSig :: !Sig
     , luDeclKeys :: !(IntMap.IntMap DeclKey)
     , luDeclsByKey :: !(Map.Map DeclKey (Int, Fingerprint, ModuleName))
+    , luRegisteredDecls :: !(IntMap.IntMap R.Registry)
     , luSlots :: ![(ModuleName, GlobalKey, OhsSlotRef, Fingerprint)]
     , luTargetWidth :: !(Maybe (ModuleName, IntWidth))
     , luModules :: ![LinkedModule]
@@ -279,6 +300,9 @@ data LinkState = LinkState
     { lsDecls :: !(IntMap.IntMap Decl)
     , lsDeclKeys :: !(IntMap.IntMap DeclKey)
     , lsDeclsByKey :: !(Map.Map DeclKey (Int, Fingerprint, ModuleName))
+    , lsRegisteredDecls :: !(IntMap.IntMap R.Registry)
+    , lsRegisteredHeads :: !(Map.Map (ModuleName, OccName) (DeclKey, ModuleName))
+    , lsUnspecTyConHeads :: !(Map.Map (ModuleName, OccName) (DeclKey, ModuleName))
     , lsNextDecl :: !Int
     , lsTotalSlots :: !Int
     , lsGlobals :: !(Map.Map (GlobalKey, OhsSlotRef) (Int, Fingerprint, ModuleName))
@@ -294,6 +318,9 @@ emptyLinkState =
         { lsDecls = IntMap.empty
         , lsDeclKeys = IntMap.empty
         , lsDeclsByKey = Map.empty
+        , lsRegisteredDecls = IntMap.empty
+        , lsRegisteredHeads = Map.empty
+        , lsUnspecTyConHeads = Map.empty
         , lsNextDecl = 0
         , lsTotalSlots = 0
         , lsGlobals = Map.empty
@@ -336,10 +363,13 @@ validateOhsBindings modName binds = do
             _ -> Left (modName ++ "." ++ ohbName b ++ ": transparent binding missing type or body in .ohs")
 
 {- | Resolve a module's named declaration table against the accumulated link
-state, verifying all 'DeclImport' hashes, recomputing all 'DeclDef' ABI hashes,
-and deduplicating identical non-home bundled declarations.
+state, verifying all 'DeclImport' hashes, recomputing all 'DeclDef' and
+'DeclRegistered' ABI hashes, authenticating every 'DeclRegistered' entry
+against the independently supplied canonical references, and deduplicating
+identical non-home declarations.
 -}
 resolveDecls ::
+    RegisteredFamilyRefs ->
     LinkState ->
     OhsModule ->
     Either
@@ -347,10 +377,13 @@ resolveDecls ::
         ( IntMap.IntMap Decl
         , IntMap.IntMap DeclKey
         , Map.Map DeclKey (Int, Fingerprint, ModuleName)
+        , IntMap.IntMap R.Registry
+        , Map.Map (ModuleName, OccName) (DeclKey, ModuleName)
+        , Map.Map (ModuleName, OccName) (DeclKey, ModuleName)
         , Int
         , IntMap.IntMap Int
         )
-resolveDecls st m = do
+resolveDecls refs st m = do
     let modName = ohsModuleName m
         entries = ohsDecls m
         indexed = zip [0 :: Int ..] entries
@@ -359,6 +392,7 @@ resolveDecls st m = do
         foldM
             ( \dm (i, e) -> case e of
                 DeclDef{} -> Right dm
+                DeclRegistered{} -> Right dm
                 DeclImport dk expectedHash -> case Map.lookup dk (lsDeclsByKey st) of
                     Nothing ->
                         Left ("missing imported declaration " ++ show dk ++ " (required by " ++ modName ++ ")")
@@ -380,80 +414,180 @@ resolveDecls st m = do
             )
             IntMap.empty
             indexed
-    -- 2. Recompute canonical ABI hashes for every DeclDef from decoded syntax.
+    -- 2. Recompute canonical ABI hashes for every DeclDef and DeclRegistered from decoded syntax.
     computedHashes <- computeDeclAbiHashes entries
     mapM_
         ( \(i, e) -> case e of
             DeclImport{} -> Right ()
-            DeclDef dk _ storedHash ->
-                let recomp = computedHashes IntMap.! i
-                 in unless (recomp == storedHash) $
-                        Left
-                            ( "ABI hash mismatch in "
-                                ++ modName
-                                ++ " for declaration "
-                                ++ show dk
-                                ++ ": disk hash "
-                                ++ show storedHash
-                                ++ " /= recomputed "
-                                ++ show recomp
-                            )
+            DeclDef dk _ storedHash -> checkDiskHash modName dk storedHash (computedHashes IntMap.! i)
+            DeclRegistered dk _ storedHash -> checkDiskHash modName dk storedHash (computedHashes IntMap.! i)
         )
         indexed
-    -- 3. Assign combined indices for every DeclDef (dedup if already placed, else fresh).
-    let stepAssign (!dm, !nextIdx, !dedups, !fresh) (i, e) = case e of
-            DeclImport{} -> Right (dm, nextIdx, dedups, fresh)
-            DeclDef dk decl _ ->
-                let recomp = computedHashes IntMap.! i
-                 in case Map.lookup dk (lsDeclsByKey st) of
-                        Just (combIdx, existingHash, existingOwner)
-                            | existingHash /= recomp ->
+    -- 2b. Authenticate every DeclRegistered against external canonical references and check head uniqueness.
+    authDecls <-
+        foldM
+            ( \acc (i, e) -> case e of
+                DeclImport{} -> Right acc
+                DeclDef (DKTyCon headMod occ mask) _ _
+                    | all isNothing mask ->
+                        case Map.lookup (headMod, occ) (lsRegisteredHeads st) of
+                            Just (otherKey, otherMod) ->
                                 Left
-                                    ( "conflicting declaration for "
-                                        ++ show dk
+                                    ( "duplicate head for "
+                                        ++ headMod
+                                        ++ "."
+                                        ++ occ
                                         ++ " in "
                                         ++ modName
-                                        ++ " (already defined by "
-                                        ++ existingOwner
-                                        ++ " with ABI hash "
-                                        ++ show existingHash
-                                        ++ ", got "
-                                        ++ show recomp
+                                        ++ " (conflicts with registered family "
+                                        ++ show otherKey
+                                        ++ " from "
+                                        ++ otherMod
                                         ++ ")"
                                     )
-                            | otherwise ->
-                                Right (IntMap.insert i combIdx dm, nextIdx, (dk, decl, combIdx) : dedups, fresh)
+                            Nothing -> Right acc
+                DeclDef{} -> Right acc
+                DeclRegistered dk reg _ -> do
+                    validateRegisteredDeclKey dk reg
+                    case dk of
+                        DKRegisteredFamily _ headMod occ -> do
+                            case Map.lookup (headMod, occ) (lsUnspecTyConHeads st) of
+                                Just (otherKey, otherMod) ->
+                                    Left
+                                        ( "duplicate head for registered family "
+                                            ++ headMod
+                                            ++ "."
+                                            ++ occ
+                                            ++ " in "
+                                            ++ modName
+                                            ++ " (conflicts with "
+                                            ++ show otherKey
+                                            ++ " from "
+                                            ++ otherMod
+                                            ++ ")"
+                                        )
+                                Nothing -> Right ()
+                            case Map.lookup (headMod, occ) (lsRegisteredHeads st) of
+                                Just (otherKey, otherMod)
+                                    | otherKey /= dk ->
+                                        Left
+                                            ( "duplicate head for registered family "
+                                                ++ headMod
+                                                ++ "."
+                                                ++ occ
+                                                ++ " in "
+                                                ++ modName
+                                                ++ " (conflicts with "
+                                                ++ show otherKey
+                                                ++ " from "
+                                                ++ otherMod
+                                                ++ ")"
+                                            )
+                                _ -> Right ()
+                        _ -> Left ("DeclRegistered requires DKRegisteredFamily, got " ++ show dk)
+                    ref <- case Map.lookup (R.registryName reg) refs of
+                        Just r -> Right r
                         Nothing ->
-                            Right
-                                ( IntMap.insert i nextIdx dm
-                                , nextIdx + 1
-                                , dedups
-                                , (dk, decl, nextIdx, recomp) : fresh
+                            Left
+                                ( "missing canonical registry reference for "
+                                    ++ show dk
+                                    ++ " (required by "
+                                    ++ modName
+                                    ++ ")"
                                 )
+                    linkedDecl <- linkRegisteredRegistry defaultHeaderPrimitives ref reg
+                    Right (IntMap.insert i linkedDecl acc)
+            )
+            IntMap.empty
+            indexed
+    -- 3. Assign combined indices for every DeclDef and DeclRegistered (dedup if already placed, else fresh).
+    let stepAssign (!dm, !nextIdx, !dedups, !fresh) (i, e) = case e of
+            DeclImport{} -> Right (dm, nextIdx, dedups, fresh)
+            DeclDef dk decl _ -> assignOne dm nextIdx dedups fresh i dk decl Nothing
+            DeclRegistered dk reg _ -> assignOne dm nextIdx dedups fresh i dk (authDecls IntMap.! i) (Just reg)
+        assignOne dm nextIdx dedups fresh i dk decl mReg =
+            let recomp = computedHashes IntMap.! i
+             in case Map.lookup dk (lsDeclsByKey st) of
+                    Just (combIdx, existingHash, existingOwner)
+                        | existingHash /= recomp ->
+                            Left
+                                ( "conflicting declaration for "
+                                    ++ show dk
+                                    ++ " in "
+                                    ++ modName
+                                    ++ " (already defined by "
+                                    ++ existingOwner
+                                    ++ " with ABI hash "
+                                    ++ show existingHash
+                                    ++ ", got "
+                                    ++ show recomp
+                                    ++ ")"
+                                )
+                        | otherwise ->
+                            Right (IntMap.insert i combIdx dm, nextIdx, (dk, decl, mReg, combIdx) : dedups, fresh)
+                    Nothing ->
+                        Right
+                            ( IntMap.insert i nextIdx dm
+                            , nextIdx + 1
+                            , dedups
+                            , (dk, decl, mReg, nextIdx, recomp) : fresh
+                            )
     (declMap, next', dedupsRev, freshRev) <- foldM stepAssign (impMap, lsNextDecl st, [], []) indexed
-    -- 4. Verify deduplicated declarations match the already-placed body verbatim after remapping.
+    -- 4. Verify deduplicated declarations match the already-placed body and registry verbatim after remapping.
     mapM_
-        ( \(dk, decl, combIdx) -> do
+        ( \(dk, decl, mReg, combIdx) -> do
             remapped <- remapDecl declMap decl
             let existing = lsDecls st IntMap.! combIdx
-            unless (remapped == existing) $
+                existingReg = IntMap.lookup combIdx (lsRegisteredDecls st)
+            unless (remapped == existing && mReg == existingReg) $
                 Left ("conflicting declaration body for " ++ show dk ++ " in " ++ modName)
         )
         (reverse dedupsRev)
     -- 5. Remap and insert fresh declarations into the combined signature.
-    (decls', declKeys', byKey') <-
+    (decls', declKeys', byKey', regDecls', regHeads', unspecHeads') <-
         foldM
-            ( \(accD, accK, accBy) (dk, decl, freshIdx, h) -> do
+            ( \(accD, accK, accBy, accReg, accRegH, accUnspecH) (dk, decl, mReg, freshIdx, h) -> do
                 remapped <- remapDecl declMap decl
+                let accReg' = case mReg of
+                        Just reg -> IntMap.insert freshIdx reg accReg
+                        Nothing -> accReg
+                    accRegH' = case dk of
+                        DKRegisteredFamily _ headMod occ -> Map.insert (headMod, occ) (dk, modName) accRegH
+                        _ -> accRegH
+                    accUnspecH' = case dk of
+                        DKTyCon headMod occ mask | all isNothing mask -> Map.insert (headMod, occ) (dk, modName) accUnspecH
+                        _ -> accUnspecH
                 Right
                     ( IntMap.insert freshIdx remapped accD
                     , IntMap.insert freshIdx dk accK
                     , Map.insert dk (freshIdx, h, modName) accBy
+                    , accReg'
+                    , accRegH'
+                    , accUnspecH'
                     )
             )
-            (lsDecls st, lsDeclKeys st, lsDeclsByKey st)
+            ( lsDecls st
+            , lsDeclKeys st
+            , lsDeclsByKey st
+            , lsRegisteredDecls st
+            , lsRegisteredHeads st
+            , lsUnspecTyConHeads st
+            )
             (reverse freshRev)
-    Right (decls', declKeys', byKey', next', declMap)
+    Right (decls', declKeys', byKey', regDecls', regHeads', unspecHeads', next', declMap)
+  where
+    checkDiskHash modName dk storedHash recomp =
+        unless (recomp == storedHash) $
+            Left
+                ( "ABI hash mismatch in "
+                    ++ modName
+                    ++ " for declaration "
+                    ++ show dk
+                    ++ ": disk hash "
+                    ++ show storedHash
+                    ++ " /= recomputed "
+                    ++ show recomp
+                )
 
 {- | Resolve a module's per-slot global import table ('ohsGlobalImports')
 against the recomputed upstream globals in 'lsGlobals'.
@@ -513,8 +647,8 @@ checkUpstreamTarget name width upstream =
     () <$ checkTargetWidth name (Just width) (upstream >>= luTargetWidth)
 
 -- | Link one module into the accumulated link state, recomputing and checking all ABI hashes.
-linkOneModule :: LinkState -> OhsModule -> Either String LinkState
-linkOneModule st m = do
+linkOneModule :: RegisteredFamilyRefs -> LinkState -> OhsModule -> Either String LinkState
+linkOneModule refs st m = do
     validateOhsTarget m
     let name = ohsModuleName m
     width <- checkTargetWidth name (ohsTargetWidth m) (lsTargetWidth st)
@@ -533,7 +667,7 @@ linkOneModule st m = do
             Set.empty
             (ohsImportModules m)
     validateOhsBindings name (ohsBindings m)
-    (decls', declKeys', byKey', next', declMap) <- resolveDecls st m
+    (decls', declKeys', byKey', regDecls', regHeads', unspecHeads', next', declMap) <- resolveDecls refs st m
     levelMap <- resolveGlobals name (lsGlobals st) (ohsGlobalImports m)
     -- Recompute every binding's ABI hash from decoded syntax and reject disk mismatches.
     recompBindHashes <- computeBindingAbiHashes (ohsDecls m) (ohsGlobalImports m) (ohsBindings m)
@@ -622,6 +756,9 @@ linkOneModule st m = do
             { lsDecls = decls'
             , lsDeclKeys = declKeys'
             , lsDeclsByKey = byKey'
+            , lsRegisteredDecls = regDecls'
+            , lsRegisteredHeads = regHeads'
+            , lsUnspecTyConHeads = unspecHeads'
             , lsNextDecl = next'
             , lsTotalSlots = currentTotal + modWidth
             , lsGlobals = globals'
@@ -674,11 +811,30 @@ packOhsModuleAtWidth ::
     IntMap.IntMap DeclKey ->
     [OhsBinding] ->
     Either String OhsModule
-packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds = do
+packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig declKeys =
+    packOhsModuleAtWidthWithRegistered nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig declKeys IntMap.empty
+
+{- | Like 'packOhsModuleAtWidth', preserving portable registries for
+'DeclRegistered' slots.
+-}
+packOhsModuleAtWidthWithRegistered ::
+    Maybe IntWidth ->
+    ModuleName ->
+    Word8 ->
+    String ->
+    Bool ->
+    Maybe LinkedUpstream ->
+    Sig ->
+    IntMap.IntMap DeclKey ->
+    IntMap.IntMap R.Registry ->
+    [OhsBinding] ->
+    Either String OhsModule
+packOhsModuleAtWidthWithRegistered nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig declKeys regDecls rawBinds = do
     width <- checkTargetWidth curMod nativeWidth (mUp >>= luTargetWidth)
     let rawBaseWidth = maybe 0 luTotalSlots mUp
         upSlotsArr = IntMap.fromList (zip [0 :: Int ..] (maybe [] luSlots mUp))
         upDeclsByKey = maybe Map.empty luDeclsByKey mUp
+        allRegDecls = IntMap.union regDecls (maybe IntMap.empty luRegisteredDecls mUp)
         depModNames = Set.fromList (maybe [] (map lmName . luModules) mUp)
         sigLen = length rawSig
         sigArr = IntMap.fromList (zip [0 :: Int ..] rawSig)
@@ -771,7 +927,14 @@ packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig
                 let dk = declKeys IntMap.! oldIdx
                  in case lookupImportDecl dk of
                         Just (_, upHash, _) -> Right (DeclImport dk upHash)
-                        Nothing -> (\d' -> DeclDef dk d' zeroFingerprint) <$> remapDecl declToPacked (sigArr IntMap.! oldIdx)
+                        Nothing -> case IntMap.lookup oldIdx allRegDecls of
+                            Just reg -> do
+                                validateRegisteredDeclKey dk reg
+                                _ <- validateRegisteredRegistry defaultHeaderPrimitives reg
+                                _ <- remapDecl declToPacked (sigArr IntMap.! oldIdx)
+                                Right (DeclRegistered dk reg zeroFingerprint)
+                            Nothing ->
+                                (\d' -> DeclDef dk d' zeroFingerprint) <$> remapDecl declToPacked (sigArr IntMap.! oldIdx)
             )
             orderedDecls
     packedBinds0 <- mapM (remapBinding declToPacked) reindexedBinds
@@ -785,18 +948,19 @@ packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig
         usedMods = Set.union usedGlobalMods usedDeclMods
         impModules = [lmName lm | lm <- maybe [] luModules mUp, lmName lm `Set.member` usedMods]
     -- 4. Stamp canonical per-item ABI hashes on all DeclDef and OhsBinding entries.
-    let artifact = OhsModule
-            { ohsFileVersion = ohsVersion
-            , ohsTargetWidth = snd <$> width
-            , ohsModuleName = curMod
-            , ohsOptLevel = optLvl
-            , ohsSafeMode = safeMode
-            , ohsImportModules = impModules
-            , ohsDecls = packedDecls0
-            , ohsGlobalImports = packedGlobalImps
-            , ohsBindings = packedBinds0
-            , ohsKernelChecked = kernelChecked
-            }
+    let artifact =
+            OhsModule
+                { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = snd <$> width
+                , ohsModuleName = curMod
+                , ohsOptLevel = optLvl
+                , ohsSafeMode = safeMode
+                , ohsImportModules = impModules
+                , ohsDecls = packedDecls0
+                , ohsGlobalImports = packedGlobalImps
+                , ohsBindings = packedBinds0
+                , ohsKernelChecked = kernelChecked
+                }
     validateOhsTarget artifact
     stampOhsAbiHashes artifact
 
@@ -804,32 +968,46 @@ packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig
 -- Public linking and independent verification API
 -- ---------------------------------------------------------------------------
 
--- | Link a topological list of upstream @.ohs@ modules alone (for exporter seeding).
+{- | Link a topological list of upstream @.ohs@ modules alone (for exporter seeding).
+Refuses any module containing 'DeclRegistered' unless canonical references are supplied.
+-}
 linkUpstreamOhs :: [OhsModule] -> Either String LinkedUpstream
-linkUpstreamOhs ups = do
-    st <- foldM linkOneModule emptyLinkState ups
+linkUpstreamOhs = linkUpstreamOhsWithRefs Map.empty
+
+-- | Like 'linkUpstreamOhs', authenticating 'DeclRegistered' entries against independent canonical references.
+linkUpstreamOhsWithRefs :: RegisteredFamilyRefs -> [OhsModule] -> Either String LinkedUpstream
+linkUpstreamOhsWithRefs refs ups = do
+    st <- foldM (linkOneModule refs) emptyLinkState ups
     Right
         LinkedUpstream
             { luSig = linkStateSig st
             , luDeclKeys = lsDeclKeys st
             , luDeclsByKey = lsDeclsByKey st
+            , luRegisteredDecls = lsRegisteredDecls st
             , luSlots = reverse (lsSlotsRev st)
             , luTargetWidth = lsTargetWidth st
             , luModules = reverse (lsLinkedRev st)
             , luTotalSlots = lsTotalSlots st
             }
 
--- | Link a topological list of upstream @.ohs@ modules with a target @.ohs@ module.
+{- | Link a topological list of upstream @.ohs@ modules with a target @.ohs@ module.
+Refuses any module containing 'DeclRegistered' unless canonical references are supplied.
+-}
 linkOhsModules :: [OhsModule] -> OhsModule -> Either String LinkedOhs
-linkOhsModules ups target = do
-    stUp <- foldM linkOneModule emptyLinkState ups
-    stAll <- linkOneModule stUp target
+linkOhsModules = linkOhsModulesWithRefs Map.empty
+
+-- | Like 'linkOhsModules', authenticating 'DeclRegistered' entries against independent canonical references.
+linkOhsModulesWithRefs :: RegisteredFamilyRefs -> [OhsModule] -> OhsModule -> Either String LinkedOhs
+linkOhsModulesWithRefs refs ups target = do
+    stUp <- foldM (linkOneModule refs) emptyLinkState ups
+    stAll <- linkOneModule refs stUp target
     case lsLinkedRev stAll of
         tMod : revUps ->
             Right
                 LinkedOhs
                     { loSig = linkStateSig stAll
                     , loDeclKeys = lsDeclKeys stAll
+                    , loRegisteredDecls = lsRegisteredDecls stAll
                     , loUpstreams = reverse revUps
                     , loTargetWidth = snd <$> lsTargetWidth stAll
                     , loTarget = tMod
@@ -878,8 +1056,19 @@ verifyUpstreamModules keepBodies evalEnabled trackAssumptions sig ups = do
 @.ohs@ module from scratch into one combined 'CheckedEnv'.
 -}
 checkLinkedOhs :: Bool -> Bool -> Bool -> [OhsModule] -> OhsModule -> Either String (LinkedOhs, CheckedEnv)
-checkLinkedOhs keepBodies evalEnabled trackAssumptions ups target = do
-    linked <- linkOhsModules ups target
+checkLinkedOhs = checkLinkedOhsWithRefs Map.empty
+
+-- | Like 'checkLinkedOhs', authenticating 'DeclRegistered' entries against independent canonical references.
+checkLinkedOhsWithRefs ::
+    RegisteredFamilyRefs ->
+    Bool ->
+    Bool ->
+    Bool ->
+    [OhsModule] ->
+    OhsModule ->
+    Either String (LinkedOhs, CheckedEnv)
+checkLinkedOhsWithRefs refs keepBodies evalEnabled trackAssumptions ups target = do
+    linked <- linkOhsModulesWithRefs refs ups target
     envUp <- verifyLinkedUpstreams keepBodies evalEnabled trackAssumptions linked
     envFinal <- verifyLinkedModule envUp (loTarget linked)
     Right (linked, envFinal)
@@ -973,6 +1162,110 @@ data DiscoverState = DiscoverState
     { dsVisited :: !(Set.Set ModuleName)
     , dsOrderRev :: ![OhsModule]
     }
+
+-- | Portable filename for one canonical registered-family reference.
+registryRefFileName :: DeclKey -> Maybe FilePath
+registryRefFileName (DKRegisteredFamily unit modName occ)
+    | not (null unit) && validModuleName modName && not (null occ) =
+        Just (sanitizePart unit ++ "__" ++ modName ++ "__" ++ sanitizePart occ ++ ".registry")
+  where
+    sanitizePart = map (\c -> if isSafe c then c else '_')
+    isSafe c =
+        (c >= 'a' && c <= 'z')
+            || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9')
+            || c == '.'
+            || c == '-'
+            || c == '_'
+registryRefFileName _ = Nothing
+
+-- | Parse and validate one canonical portable registry reference payload.
+parseRegistryRefBytes :: FilePath -> BS.ByteString -> Either String R.Registry
+parseRegistryRefBytes path bytes = case readEither (BS8.unpack bytes) of
+    Left err -> Left ("invalid registry reference " ++ path ++ ": " ++ err)
+    Right reg -> case validateRegisteredRegistry defaultHeaderPrimitives reg of
+        Left err -> Left ("invalid registry reference " ++ path ++ ": " ++ err)
+        Right _ -> Right reg
+
+-- | Read and validate one canonical portable registry reference file.
+readRegistryRefFile :: FilePath -> IO (Either String R.Registry)
+readRegistryRefFile path = do
+    res <- tryIOError (BS.readFile path)
+    case res of
+        Left err -> pure (Left ("cannot read registry reference " ++ path ++ ": " ++ show err))
+        Right bytes -> pure (parseRegistryRefBytes path bytes)
+
+{- | Load canonical portable registry references from explicit @--registry-ref@
+files and @--registry-ref-dir@ search directories for all 'DeclRegistered'
+entries occurring in the supplied modules.
+-}
+loadRegistryRefs :: [FilePath] -> [FilePath] -> [OhsModule] -> IO (Either String RegisteredFamilyRefs)
+loadRegistryRefs refFiles refDirs mods = do
+    explicitRes <- foldM loadExplicit (Right Map.empty) (dedupOrd refFiles)
+    case explicitRes of
+        Left err -> pure (Left err)
+        Right refs0 ->
+            let dirs = dedupOrd (map trimTrailingSlashes refDirs)
+                needed =
+                    dedupOrd
+                        [ dk
+                        | m <- mods
+                        , DeclRegistered dk _ _ <- ohsDecls m
+                        ]
+             in if null dirs
+                    then pure (Right refs0)
+                    else foldM (loadFromDirs dirs) (Right refs0) needed
+  where
+    insertRef path reg refs =
+        let nameKey = R.registryName reg
+         in case Map.lookup nameKey refs of
+                Just prev
+                    | prev /= reg ->
+                        Left ("conflicting canonical registry reference for " ++ show nameKey ++ " in " ++ path)
+                _ -> Right (Map.insert nameKey reg refs)
+
+    loadExplicit (Left err) _ = pure (Left err)
+    loadExplicit (Right refs) path = do
+        r <- readRegistryRefFile path
+        pure (r >>= \reg -> insertRef path reg refs)
+
+    loadFromDirs _ (Left err) _ = pure (Left err)
+    loadFromDirs dirs (Right refs) dk@(DKRegisteredFamily unit modName occ)
+        | Map.member (R.NameKey R.TypeName unit modName occ) refs = pure (Right refs)
+        | otherwise = case registryRefFileName dk of
+            Nothing -> pure (Right refs)
+            Just rel -> do
+                matchesRes <- collectMatches [joinSearchPath d rel | d <- dirs]
+                case matchesRes of
+                    Left err -> pure (Left err)
+                    Right [] -> pure (Right refs)
+                    Right [(path, lbs)] ->
+                        case parseRegistryRefBytes path (LBS.toStrict lbs) of
+                            Left err -> pure (Left err)
+                            Right reg ->
+                                case validateRegisteredDeclKey dk reg of
+                                    Left err -> pure (Left (path ++ ": " ++ err))
+                                    Right () -> pure (insertRef path reg refs)
+                    Right many ->
+                        pure
+                            ( Left
+                                ( "ambiguous canonical registry reference for "
+                                    ++ show dk
+                                    ++ ": "
+                                    ++ intercalate ", " (map fst many)
+                                )
+                            )
+    loadFromDirs _ (Right refs) _ = pure (Right refs)
+
+    collectMatches [] = pure (Right [])
+    collectMatches (p : ps) = do
+        r <- tryReadCandidate p
+        case r of
+            Left err -> pure (Left err)
+            Right Nothing -> collectMatches ps
+            Right (Just lbs) -> do
+                rest <- collectMatches ps
+                pure (fmap ((p, lbs) :) rest)
 
 {- | Resolve explicit @--dep@ artifacts and transitive @ohsImportModules@ using
 a caller-supplied file reader, returning upstreams in topological order.
@@ -1237,24 +1530,32 @@ bundleLinkedOhs kernelChecked entries linked = do
                 dk <- case IntMap.lookup oldIdx declKeys of
                     Just k -> Right k
                     Nothing -> Left ("bundleLinkedOhs: missing DeclKey for declaration index " ++ show oldIdx)
-                d' <- remapDecl declToPacked (sigArr IntMap.! oldIdx)
-                Right (DeclDef dk d' zeroFingerprint)
+                case IntMap.lookup oldIdx (loRegisteredDecls linked) of
+                    Just reg -> do
+                        validateRegisteredDeclKey dk reg
+                        _ <- remapDecl declToPacked (sigArr IntMap.! oldIdx)
+                        Right (DeclRegistered dk reg zeroFingerprint)
+                    Nothing -> do
+                        d' <- remapDecl declToPacked (sigArr IntMap.! oldIdx)
+                        Right (DeclDef dk d' zeroFingerprint)
             )
             keptDeclIndices
     packedBinds <- mapM (remapBinding declToPacked) compactedBinds
-    stampOhsAbiHashes
-        OhsModule
-            { ohsFileVersion = ohsVersion
-            , ohsTargetWidth = loTargetWidth linked
-            , ohsModuleName = targetMod
-            , ohsOptLevel = lmOptLevel target
-            , ohsSafeMode = lmSafeMode target
-            , ohsImportModules = []
-            , ohsDecls = packedDecls
-            , ohsGlobalImports = []
-            , ohsBindings = packedBinds
-            , ohsKernelChecked = kernelChecked
-            }
+    let bundled =
+            OhsModule
+                { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = loTargetWidth linked
+                , ohsModuleName = targetMod
+                , ohsOptLevel = lmOptLevel target
+                , ohsSafeMode = lmSafeMode target
+                , ohsImportModules = []
+                , ohsDecls = packedDecls
+                , ohsGlobalImports = []
+                , ohsBindings = packedBinds
+                , ohsKernelChecked = kernelChecked
+                }
+    validateOhsTarget bundled
+    stampOhsAbiHashes bundled
   where
     flattenLinked lo =
         let taggedMods = [(False, lm) | lm <- loUpstreams lo] ++ [(True, loTarget lo)]
