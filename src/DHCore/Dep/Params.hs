@@ -75,7 +75,7 @@ import DHCore.Dep.Desc (
     substTm4 (..),
     substTms4 (..),
  )
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Desc (SArg4 (..), STm4 (..), forgetArg4 (..), forgetArgs4 (..), forgetTm4 (..), forgetTms4 (..))
 import DHCore.Dep.Indexed.View (forgetToSDescK, forgetToSDescTy, toSDescK (..), toSDescTy (..))
 import DHCore.Dep.Lemmas
@@ -163,11 +163,6 @@ addNatSuccR :: foreach (d :: Nat) (n :: Nat) -> addNat d (Succ n) :~: Succ (addN
 addNatSuccR Zero _ = Refl
 addNatSuccR (Succ d) n = case addNatSuccR d n of
     Refl -> Refl
-
--- | Length of a list of types.
-lenTys :: List Ty -> Nat
-lenTys [] = Zero
-lenTys (_ : ts) = Succ (lenTys ts)
 
 -- | Shifting preserves 'tagsTmTys'.
 tagsTmTysShift :: foreach (c :: Nat) (ts :: List Ty) -> tagsTmTys (shiftTys c ts) :~: tagsTmTys ts

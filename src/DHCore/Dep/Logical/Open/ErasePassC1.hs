@@ -240,6 +240,7 @@ hasNoFix (ESizeSubApp f _) = hasNoFix f
 hasNoFix (EDelay _ _ _ b) = hasNoFix b
 hasNoFix (EForce _ _ e) = hasNoFix e
 hasNoFix (ECoerceSize e _) = hasNoFix e
+hasNoFix (ECloseCo _ b) = hasNoFix b
 hasNoFix (ECon _ _ _ _ _ _ es) = hasNoFixList es
 hasNoFix (ECase _ e _ alts) = andBool (hasNoFix e) (hasNoFixList alts)
 hasNoFix (ECaseMatch e _ m u) = andBool (hasNoFix e) (andBool (hasNoFix m) (hasNoFix u))

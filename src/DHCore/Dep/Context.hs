@@ -13,6 +13,13 @@ module DHCore.Dep.Context (
     Is (..),
     Is2 (..),
     NoCoer (..),
+    SizeOnlyCtx (..),
+    sizeOnlyNoCoer (..),
+    sizeOnlyNoTerm (..),
+    sizeOnlyNoRet (..),
+    sizeOnlyTypeLookup (..),
+    sizeOnlyNoTypeR (..),
+    sizeOnlyRelCtxNoCoer (..),
     noCoerLookup (..),
     noRCoerLookup (..),
     noSizeOrdLookup (..),
@@ -160,6 +167,47 @@ data NoCoer g where
     NCTerm :: NoCoer g -> NoCoer (ETerm a : g)
     NCRet :: NoCoer g -> NoCoer (ERet a : g)
     NCTypeR :: NoCoer g -> NoCoer (ETypeR d : g)
+
+-- | A context containing only size type variables @EType (KTy TSize)@.
+type SizeOnlyCtx :: List Entry -> Type
+data SizeOnlyCtx g where
+    SCNil :: SizeOnlyCtx []
+    SCCons :: SizeOnlyCtx g -> SizeOnlyCtx (EType (KTy TSize) : g)
+
+-- | Every size-only context is coercion-free.
+sizeOnlyNoCoer :: SizeOnlyCtx g -> NoCoer g
+sizeOnlyNoCoer SCNil = NCNil
+sizeOnlyNoCoer (SCCons sc) = NCType (sizeOnlyNoCoer sc)
+
+-- | The relevant form of a size-only context is coercion-free.
+sizeOnlyRelCtxNoCoer :: SizeOnlyCtx g -> NoCoer (relCtx g)
+sizeOnlyRelCtxNoCoer SCNil = NCNil
+sizeOnlyRelCtxNoCoer (SCCons sc) = NCTypeR (sizeOnlyRelCtxNoCoer sc)
+
+-- | A size-only context has no term variable entries.
+sizeOnlyNoTerm :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (ETerm a) -> b
+sizeOnlyNoTerm [] SCNil l = case l of {}
+sizeOnlyNoTerm (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
+    Is (ETerm _) -> sizeOnlyNoTerm g' sc l'
+
+-- | A size-only context has no retained variable entries.
+sizeOnlyNoRet :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (ERet a) -> b
+sizeOnlyNoRet [] SCNil l = case l of {}
+sizeOnlyNoRet (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
+    Is (ERet _) -> sizeOnlyNoRet g' sc l'
+
+-- | Every type variable in a size-only context has kind @KTy TSize@.
+sizeOnlyTypeLookup :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (EType k) -> k :~: KTy TSize
+sizeOnlyTypeLookup [] SCNil l = case l of {}
+sizeOnlyTypeLookup (_ : _) (SCCons _) EHere = Refl
+sizeOnlyTypeLookup (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
+    Is (EType _) -> case sizeOnlyTypeLookup g' sc l' of Refl -> Refl
+
+-- | A size-only context has no relevant type variable entries.
+sizeOnlyNoTypeR :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (ETypeR a) -> b
+sizeOnlyNoTypeR [] SCNil l = case l of {}
+sizeOnlyNoTypeR (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
+    Is (ETypeR _) -> sizeOnlyNoTypeR g' sc l'
 
 -- | A context with no 'ECoer' entries cannot satisfy a coercion lookup.
 noCoerLookup ::
@@ -688,6 +736,7 @@ typeOfD sig g (EForce j _ d) (TyForce dd _ _) = case delayedParts (typeOfD sig g
     DelayedParts _ _ f -> Is (TApp f j)
 typeOfD sig g (ECoerceSize _ sc) (TyCoerceSize _ dsc) = case sizeSubEnds sig g sc dsc of
     Is2 _ b -> Is b
+typeOfD _ _ (ECloseCo tgt _) TyCloseCo{} = Is (closeCoInftyTy tgt)
 typeOfD sig _ (ETy (TFam _ args)) (TyIdxFamily l _ _) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) -> Is (substParams (revTys args) res)
 typeOfD _ _ (ETy _) d = case d of {}
@@ -1231,6 +1280,8 @@ sizeSubEnds sig g (SubFun tm mf mp s1 s2) (SSubFun _ _ _ _ _ _ d1 d2) = case siz
     Is2 a2 a1 -> case sizeSubEnds sig g s2 d2 of
         Is2 b1 b2 -> Is2 (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
 sizeSubEnds _ _ (SubDelay s i k f h _ _) SSubDelay{} = Is2 (TDelayed s i f) (TDelayed s k h)
+sizeSubEnds _ _ (SubCov _ d pre post i j _) SSubCov{} = Is2 (tConApp d (appendTys pre (i : post))) (tConApp d (appendTys pre (j : post)))
+sizeSubEnds _ _ (SubContra _ d pre post i j _) SSubContra{} = Is2 (tConApp d (appendTys pre (i : post))) (tConApp d (appendTys pre (j : post)))
 
 -- | Retained parts of @TSizeArr p b@.
 type SizeArrParts :: Ty -> Type

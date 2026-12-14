@@ -87,10 +87,24 @@ module DHCore.Dep.Typing (
     RCoArgs (..),
     SubMultHas (..),
     sizeOrdLeftKind (..),
+    sizeOrdLeftSort (..),
     IsSizeOrdPred (..),
     isSizeOrdPredDec (..),
     isSizeOrdPredShift (..),
     isSizeOrdPredSubst (..),
+    FreshSlots (..),
+    FreshBelowTy (..),
+    SizeMono (..),
+    isPrimOrSolo (..),
+    PolarField (..),
+    PolarSlots (..),
+    PolarCons (..),
+    CloseCoSlotsOk (..),
+    CloseCoConsOk (..),
+    CloseCoTargetOk (..),
+    IsCloseCoVal (..),
+    shiftIsCloseCoVal (..),
+    substIsCloseCoVal (..),
     SizeOrdHas (..),
     SizeSubHas (..),
     SlotMultsOk (..),
@@ -165,14 +179,21 @@ module DHCore.Dep.Typing (
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
 import DHCore.Dep.Ends (
+    allFreshPlan (..),
     applyOrd (..),
     conPushTy (..),
     kpushEs (..),
     kpushKos (..),
     kpushParams (..),
     kpushXs (..),
+    planMatchesArgs (..),
+    pushCloseCoEs (..),
+    pushCloseCoKos (..),
+    pushCloseCoXs (..),
     pushEsOrdR (..),
     pushKosOrdR (..),
+    pushSizeSubEs (..),
+    pushSizeSubKos (..),
     pushXsOrdR (..),
     slotsPushTy (..),
  )
@@ -181,7 +202,7 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), execut
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters (..))
 import DHCore.Dep.Family.Select (SelectedAt)
-import DHCore.Dep.Fresh (FreshTy, LetIndexOk (..), Neq)
+import DHCore.Dep.Fresh (FreshK, FreshTy, FreshTys, LetIndexOk (..), Neq, freshFlagTy (..))
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Prim (eqUnliftedRep, litLT (..))
@@ -1236,6 +1257,7 @@ data RoleExpr rt rs e where
     REDelay :: RoleExpr rt rs g -> RoleExpr rt rs (EDelay s i f g)
     REForce :: RoleTy rt rs j RNom -> RoleExpr rt rs d -> RoleExpr rt rs (EForce j ev d)
     RECoerceSize :: RoleExpr rt rs e -> RoleExpr rt rs (ECoerceSize e sc)
+    RECloseCo :: RoleExpr rt (RNom : rs) body -> RoleExpr rt rs (ECloseCo tgt body)
 
 -- | 'RoleExpr' on each expression of a list.
 type RoleExprs :: RoleTable -> List Role -> List Expr -> Type
@@ -1690,6 +1712,196 @@ sizeOrdLeftKind :: SizeOrdRel -> SizeSort -> Kind
 sizeOrdLeftKind SizeLt _ = KTy TSize
 sizeOrdLeftKind SizeLe s = sizeSortKind s
 
+-- | Expected size sort of the left-hand side of a size ordering relation.
+sizeOrdLeftSort :: SizeOrdRel -> SizeSort -> SizeSort
+sizeOrdLeftSort SizeLt _ = SortSize
+sizeOrdLeftSort SizeLe s = s
+
+-- | Index @x@ does not occur free in any slot of a constructor telescope.
+type FreshSlots :: Nat -> List Slot -> Type
+data FreshSlots x slots where
+    FSNil :: FreshSlots x []
+    FSEx :: FreshK x k -> FreshSlots (Succ x) slots -> FreshSlots x (SEx k : slots)
+    FSEq :: FreshTy x l -> FreshTy x r -> FreshSlots (Succ x) slots -> FreshSlots x (SEq (MkEqn l r) : slots)
+    FSEqR :: FreshTy x l -> FreshTy x r -> FreshSlots x slots -> FreshSlots x (SEqR (MkEqn l r) : slots)
+    FSPrim :: FreshSlots x slots -> FreshSlots x (SPrimField p : slots)
+    FSSizeOrd :: FreshTy x l -> FreshTy x r -> FreshSlots x slots -> FreshSlots x (SSizeOrd rel s l r : slots)
+    FSField :: FreshTy x mp -> FreshTy x f -> FreshSlots (Succ x) slots -> FreshSlots x (SField mp f : slots)
+
+-- | Every index strictly below @k@ is fresh in type @t@.
+type FreshBelowTy :: Nat -> Ty -> Type
+data FreshBelowTy k t where
+    FBTZero :: FreshBelowTy Zero t
+    FBTSucc :: FreshTy k t -> FreshBelowTy k t -> FreshBelowTy (Succ k) t
+
+{- | Constructive monotonicity of a size expression @t@ in parameter index @x@
+of sort @sIn@, producing a size expression of sort @sOut@.
+-}
+type SizeMono :: Nat -> SizeSort -> SizeSort -> Ty -> Type
+data SizeMono x sIn sOut t where
+    SMFresh :: FreshTy x t -> SizeMono x sIn sOut t
+    SMVar :: SizeMono x s s (TVar x)
+    SMUp :: SizeMono x sIn SortSize t -> SizeMono x sIn SortSize (TSizeUp t)
+    SMFin :: SizeMono x sIn SortSize t -> SizeMono x sIn SortExtSize (TSizeFin t)
+    SMMax :: SizeMono x sIn SortSize t1 -> SizeMono x sIn SortSize t2 -> SizeMono x sIn SortSize (TSizeMax t1 t2)
+
+-- | True when a type is syntactically an unboxed primitive or native singleton.
+isPrimOrSolo :: Ty -> Bool
+isPrimOrSolo (TPrim _) = True
+isPrimOrSolo (TSolo _) = True
+isPrimOrSolo _ = False
+
+{- | Constructive polarized variance proof for one constructor field type @f@
+with respect to size parameter index @x@ of sort @sIn@ in direction @dir@.
+-}
+type PolarField :: Sig -> Nat -> SizeSort -> VarianceDir -> Ty -> Type
+data PolarField sig x sIn dir f where
+    PFFresh :: FreshTy x f -> PolarField sig x sIn dir f
+    PFArr ::
+        isPrimOrSolo b :~: False ->
+        FreshTy x mf ->
+        FreshTy x mp ->
+        PolarField sig x sIn (flipVarDir dir) a ->
+        PolarField sig x sIn dir b ->
+        PolarField sig x sIn dir (TArr tm mf mp a b)
+    PFDelay ::
+        SizeMono x sIn s bound ->
+        FreshTy x fn ->
+        PolarField sig x sIn VarContra (TDelayed s bound fn)
+    PFConCov ::
+        Lookup sig d' (MkDecl ks' cs') ->
+        Lookup ks' (lenTys pre') (sizeSortKind s') ->
+        sameLenKinds ks' (appendTys pre' (mid' : post')) :~: True ->
+        FreshTys x pre' ->
+        FreshTys x post' ->
+        SizeMono x sIn s' mid' ->
+        freshFlagTy x mid' :~: False ->
+        PolarCons sig (lenTys post') s' VarCov cs' ->
+        PolarField sig x sIn VarCov (tConApp d' (appendTys pre' (mid' : post')))
+    PFConContra ::
+        Lookup sig d' (MkCoDecl ks' cs') ->
+        Lookup ks' (lenTys pre') (sizeSortKind s') ->
+        sameLenKinds ks' (appendTys pre' (mid' : post')) :~: True ->
+        FreshTys x pre' ->
+        FreshTys x post' ->
+        SizeMono x sIn s' mid' ->
+        freshFlagTy x mid' :~: False ->
+        PolarCons sig (lenTys post') s' VarContra cs' ->
+        PolarField sig x sIn VarContra (tConApp d' (appendTys pre' (mid' : post')))
+
+-- | Constructive polarized variance proof across a constructor slot telescope.
+type PolarSlots :: Sig -> Nat -> SizeSort -> VarianceDir -> List Slot -> Type
+data PolarSlots sig x sIn dir slots where
+    PSNil :: PolarSlots sig x sIn dir []
+    PSEx :: FreshK x k -> PolarSlots sig (Succ x) sIn dir slots -> PolarSlots sig x sIn dir (SEx k : slots)
+    PSEq :: FreshTy x l -> FreshTy x r -> PolarSlots sig (Succ x) sIn dir slots -> PolarSlots sig x sIn dir (SEq (MkEqn l r) : slots)
+    PSEqR :: FreshTy x l -> FreshTy x r -> PolarSlots sig x sIn dir slots -> PolarSlots sig x sIn dir (SEqR (MkEqn l r) : slots)
+    PSPrim :: PolarSlots sig x sIn dir slots -> PolarSlots sig x sIn dir (SPrimField p : slots)
+    PSSizeOrdCov ::
+        FreshTy x l ->
+        SizeMono x sIn s r ->
+        PolarSlots sig x sIn VarCov slots ->
+        PolarSlots sig x sIn VarCov (SSizeOrd rel s l r : slots)
+    PSSizeOrdContra ::
+        SizeMono x sIn (sizeOrdLeftSort rel s) l ->
+        FreshTy x r ->
+        PolarSlots sig x sIn VarContra slots ->
+        PolarSlots sig x sIn VarContra (SSizeOrd rel s l r : slots)
+    PSFieldFresh ::
+        FreshTy x mp ->
+        FreshTy x f ->
+        PolarSlots sig (Succ x) sIn dir slots ->
+        PolarSlots sig x sIn dir (SField mp f : slots)
+    PSFieldCoerce ::
+        FreshTy x mp ->
+        PolarField sig x sIn dir f ->
+        FreshSlots Zero slots ->
+        PolarSlots sig (Succ x) sIn dir slots ->
+        PolarSlots sig x sIn dir (SField mp f : slots)
+
+-- | Constructive polarized variance proof across all constructors of a declaration.
+type PolarCons :: Sig -> Nat -> SizeSort -> VarianceDir -> List Con -> Type
+data PolarCons sig x sIn dir cs where
+    PCNil :: PolarCons sig x sIn dir []
+    PCCons ::
+        PolarSlots sig x sIn dir slots ->
+        PolarCons sig x sIn dir cs ->
+        PolarCons sig x sIn dir (MkCon slots : cs)
+
+-- | Slot-level continuity judgment for one field-only constructor under 'ECloseCo'.
+type CloseCoSlotsOk :: Sig -> List Entry -> Nat -> Nat -> List Ty -> List Ty -> List Slot -> List CloseCoSlot -> Type
+data CloseCoSlotsOk sig g k x pre post slots plan where
+    CCSNil :: CloseCoSlotsOk sig g k x pre post [] []
+    CCSPrim ::
+        CloseCoSlotsOk sig g k x pre post slots plan ->
+        CloseCoSlotsOk sig g k x pre post (SPrimField p : slots) (CCSlotFresh : plan)
+    CCSFieldFresh ::
+        FreshBelowTy k mp ->
+        FreshBelowTy k f ->
+        FreshTy (addNat k x) mp ->
+        FreshTy (addNat k x) f ->
+        CloseCoSlotsOk sig g (Succ k) x pre post slots plan ->
+        CloseCoSlotsOk sig g k x pre post (SField mp f : slots) (CCSlotFresh : plan)
+    CCSFieldClose ::
+        FreshBelowTy k mp ->
+        FreshBelowTy k f ->
+        FreshTy (addNat k x) mp ->
+        CloseCoTargetOk sig g tgt ->
+        substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))) f :~: closeCoBodyTy tgt ->
+        substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys pre (TSizeInfty : post))))) f :~: closeCoInftyTy tgt ->
+        CloseCoSlotsOk sig g (Succ k) x pre post slots plan ->
+        CloseCoSlotsOk sig g k x pre post (SField mp f : slots) (CCSlotClose tgt : plan)
+
+-- | Constructor-list continuity judgment for a coinductive 'CCTCon' target.
+type CloseCoConsOk :: Sig -> List Entry -> Nat -> List Ty -> List Ty -> List Con -> List (List CloseCoSlot) -> Type
+data CloseCoConsOk sig g x pre post cs plans where
+    CCCNil :: CloseCoConsOk sig g x pre post [] []
+    CCCConsFresh ::
+        FreshSlots x slots ->
+        CloseCoConsOk sig g x pre post cs plans ->
+        CloseCoConsOk sig g x pre post (MkCon slots : cs) (allFreshPlan slots : plans)
+    CCCConsFields ::
+        CloseCoSlotsOk sig g Zero x pre post slots plan ->
+        CloseCoConsOk sig g x pre post cs plans ->
+        CloseCoConsOk sig g x pre post (MkCon slots : cs) (plan : plans)
+
+-- | Well-formedness and continuity of a 'CloseCoTarget' in context @g@.
+type CloseCoTargetOk :: Sig -> List Entry -> CloseCoTarget -> Type
+data CloseCoTargetOk sig g tgt where
+    CCTOkCon ::
+        Lookup sig d (MkCoDecl ks cs) ->
+        Lookup ks (lenTys pre) (KTy TExtSize) ->
+        sameLenKinds ks (appendTys pre (TSizeInfty : post)) :~: True ->
+        HasKind sig g (tConApp d (appendTys pre (TSizeInfty : post))) KType ->
+        HasKind sig (EType (KTy TSize) : g) (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) KType ->
+        CloseCoConsOk sig g (lenTys post) pre post cs plans ->
+        CloseCoTargetOk sig g (CCTCon d pre post plans)
+    CCTOkDelay ::
+        HasKind sig g fn (KFun mf (KTy TSize) KType) ->
+        CloseCoTargetOk sig g (CCTDelay fn)
+    CCTOkArr ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        CloseCoTargetOk sig g tgt ->
+        CloseCoTargetOk sig g (CCTArr tm mf mp a tgt)
+
+-- | Targets where @ECloseCo tgt v@ is a value when @v@ is a value.
+type IsCloseCoVal :: CloseCoTarget -> Type
+data IsCloseCoVal tgt where
+    ICCVDelay :: IsCloseCoVal (CCTDelay fn)
+    ICCVArr :: IsCloseCoVal (CCTArr tm mf mp a tgt)
+
+-- | Shifting preserves 'IsCloseCoVal'.
+shiftIsCloseCoVal :: foreach (c :: Nat) -> IsCloseCoVal tgt -> IsCloseCoVal (shiftCloseCoTarget c tgt)
+shiftIsCloseCoVal _ ICCVDelay = ICCVDelay
+shiftIsCloseCoVal _ ICCVArr = ICCVArr
+
+-- | Substitution preserves 'IsCloseCoVal'.
+substIsCloseCoVal :: foreach (c :: Nat) (s :: Repl) -> IsCloseCoVal tgt -> IsCloseCoVal (substCloseCoTarget c s tgt)
+substIsCloseCoVal _ _ ICCVDelay = ICCVDelay
+substIsCloseCoVal _ _ ICCVArr = ICCVArr
+
 -- | Witness that a type is a size ordering predicate ('TSizeLt' or 'TSizeLe').
 type IsSizeOrdPred :: Ty -> Type
 data IsSizeOrdPred p where
@@ -1844,6 +2056,28 @@ data SizeSubHas sig g sc a b where
             (TApp (shiftTy Zero (shiftTy Zero f)) (TVar (Succ Zero)))
             (TApp (shiftTy Zero (shiftTy Zero h)) (TVar (Succ Zero))) ->
         SizeSubHas sig g (SubDelay s i k f h le pw) (TDelayed s i f) (TDelayed s k h)
+    SSubCov ::
+        Lookup sig d (MkDecl ks cs) ->
+        Lookup ks (lenTys pre) (sizeSortKind s) ->
+        sameLenKinds ks (appendTys pre (i : post)) :~: True ->
+        HasKind sig g (tConApp d (appendTys pre (i : post))) KType ->
+        HasKind sig g (tConApp d (appendTys pre (j : post))) KType ->
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g j (sizeSortKind s) ->
+        PolarCons sig (lenTys post) s VarCov cs ->
+        SizeOrdHas sig g ev (TSizeLe s i j) ->
+        SizeSubHas sig g (SubCov s d pre post i j ev) (tConApp d (appendTys pre (i : post))) (tConApp d (appendTys pre (j : post)))
+    SSubContra ::
+        Lookup sig d (MkCoDecl ks cs) ->
+        Lookup ks (lenTys pre) (sizeSortKind s) ->
+        sameLenKinds ks (appendTys pre (i : post)) :~: True ->
+        HasKind sig g (tConApp d (appendTys pre (i : post))) KType ->
+        HasKind sig g (tConApp d (appendTys pre (j : post))) KType ->
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g j (sizeSortKind s) ->
+        PolarCons sig (lenTys post) s VarContra cs ->
+        SizeOrdHas sig g ev (TSizeLe s j i) ->
+        SizeSubHas sig g (SubContra s d pre post i j ev) (tConApp d (appendTys pre (i : post))) (tConApp d (appendTys pre (j : post)))
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2193,6 +2427,10 @@ data HasTypeM em sig g e a where
         HasTypeM em sig g e a ->
         SizeSubHas sig g sc a b ->
         HasTypeM em sig g (ECoerceSize e sc) b
+    TyCloseCo ::
+        CloseCoTargetOk sig g tgt ->
+        HasTypeM em sig (EType (KTy TSize) : g) body (closeCoBodyTy tgt) ->
+        HasTypeM em sig g (ECloseCo tgt body) (closeCoInftyTy tgt)
 
 -- | The branch binds its field at multiplicity One or Many.
 data SoloArmMult (q :: Ty) where
@@ -2562,11 +2800,12 @@ data LamValue e where
     LVSizeOrdLam :: LamValue (ESizeOrdLam p b)
     LVSizeSubLam :: LamValue (ESizeSubLam a b e)
 
--- | A value of 'TDelayed' type, either a bare delay or an atomic 'SubDelay' coercion wrapper.
+-- | A value of 'TDelayed' type, either a bare delay, an atomic 'SubDelay' wrapper, or a delayed 'ECloseCo' wrapper.
 type DelayValue :: Sig -> List Entry -> Expr -> Type
 data DelayValue sig g e where
     DVDelay :: DelayValue sig g (EDelay s i f body)
     DVCoerceDelay :: Value sig g v -> DelayValue sig g (ECoerceSize v (SubDelay s i j f h le pw))
+    DVCloseCoDelay :: Value sig (EType (KTy TSize) : g) v -> DelayValue sig g (ECloseCo (CCTDelay fn) v)
 
 -- | Atomic sub-multiplicity coercions whose endpoints are term functions ('TArr' or 'TPi').
 type FunSubMult :: SubMultCo -> Type
@@ -2624,6 +2863,7 @@ data CastRValue sig g v rco where
     CRVSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> CastRValue sig g (ESubMult v sc) rco
     CRVDelay :: CastRValue sig g (EDelay s i f body) rco
     CRVCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> CastRValue sig g (ECoerceSize v sc) rco
+    CRVCloseCo :: IsCloseCoVal tgt -> Value sig (EType (KTy TSize) : g) v -> CastRValue sig g (ECloseCo tgt v) rco
     CRVNew ::
         FieldsReady ELit ord es ->
         Neq d d' ->
@@ -2656,6 +2896,7 @@ data Value sig g e where
     VSizeSubLam :: Value sig g (ESizeSubLam a b e)
     VDelay :: Value sig g (EDelay s i f body)
     VCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> Value sig g (ECoerceSize v sc)
+    VCloseCo :: IsCloseCoVal tgt -> Value sig (EType (KTy TSize) : g) v -> Value sig g (ECloseCo tgt v)
     VSolo :: Value sig g (ESolo e)
     VLit :: Value sig g (ELit l)
     VCon :: FieldsReady ELit ord es -> Value sig g (ECon d i ts ord xs kos es)
@@ -2754,6 +2995,7 @@ castView (ESizeSubApp _ _) = NotCast Refl
 castView (EDelay _ _ _ _) = NotCast Refl
 castView (EForce _ _ _) = NotCast Refl
 castView (ECoerceSize _ _) = NotCast Refl
+castView (ECloseCo _ _) = NotCast Refl
 
 -- | Decide that an expression does not have a cast as its outer constructor.
 isCastNot :: foreach (e :: Expr) -> Maybe (isCast e :~: False)
@@ -2814,6 +3056,7 @@ isCastShift _ (ESizeSubApp _ _) = Refl
 isCastShift _ (EDelay _ _ _ _) = Refl
 isCastShift _ (EForce _ _ _) = Refl
 isCastShift _ (ECoerceSize _ _) = Refl
+isCastShift _ (ECloseCo _ _) = Refl
 
 -- | Substituting into a stepping non-cast expression keeps its outer constructor non-cast.
 isCastSubst ::
@@ -2871,6 +3114,7 @@ isCastSubst _ _ (ESizeSubApp _ _) _ _ = Refl
 isCastSubst _ _ (EDelay _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EForce _ _ _) _ _ = Refl
 isCastSubst _ _ (ECoerceSize _ _) _ _ = Refl
+isCastSubst _ _ (ECloseCo _ _) _ _ = Refl
 
 {- | One contextual call-by-name step in context @g@ (Pico Figure 5.7).
 See Note [Reduction with expressions in types] in "DHCore.Dep.Step".
@@ -3013,6 +3257,10 @@ data Step sig g e e' where
         isAtomSizeSub sc :~: True ->
         Value sig g v ->
         Step sig g (ECast (ECoerceSize v sc) co) (ECastR (ECoerceSize v sc) (RCoSub co))
+    SCastCloseCo ::
+        IsCloseCoVal tgt ->
+        Value sig (EType (KTy TSize) : g) v ->
+        Step sig g (ECast (ECloseCo tgt v) co) (ECastR (ECloseCo tgt v) (RCoSub co))
     SCastCon ::
         FieldsReady ELit ord es ->
         CoHas sig g co u1 u2 ->
@@ -3086,6 +3334,13 @@ data Step sig g e e' where
             g
             (EApp (ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco) e)
             (ECastR (EApp (ECoerceSize v (SubFun tm mf mp s1 s2)) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+    SPushRAppCloseCo ::
+        Value sig (EType (KTy TSize) : g) v ->
+        Step
+            sig
+            g
+            (EApp (ECastR (ECloseCo (CCTArr tm mf mp a tgt) v) rco) e)
+            (ECastR (EApp (ECloseCo (CCTArr tm mf mp a tgt) v) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRTApp ::
         RCoHas sig g rco (TAll tm1 mf1 KType b1) (TAll tm2 mf2 KType b2) ->
         Step
@@ -3190,7 +3445,41 @@ data Step sig g e e' where
             g
             (ECoerceSize e (SubCast sc co))
             (ECast (ECoerceSize (ECast e (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co))
-    SCoerceSizeCong :: isAtomSizeSub sc :~: True -> Step sig g e e' -> Step sig g (ECoerceSize e sc) (ECoerceSize e' sc)
+    SCoerceSizeCong :: needsEvalSizeSub sc :~: True -> Step sig g e e' -> Step sig g (ECoerceSize e sc) (ECoerceSize e' sc)
+    SCoerceSizeConCov ::
+        FieldsReady ELit (slotOrder slots) es ->
+        Lookup sig d (MkDecl ks cs) ->
+        Lookup cs c (MkCon slots) ->
+        Step
+            sig
+            g
+            (ECoerceSize (ECon d c (appendTys pre (i : post)) (slotOrder slots) xs kos es) (SubCov s d pre post i j ev))
+            ( ECon
+                d
+                c
+                (appendTys pre (j : post))
+                (slotOrder slots)
+                xs
+                (pushSizeSubKos VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                (pushSizeSubEs sig VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+            )
+    SCoerceSizeConContra ::
+        FieldsReady ELit (slotOrder slots) es ->
+        Lookup sig d (MkCoDecl ks cs) ->
+        Lookup cs c (MkCon slots) ->
+        Step
+            sig
+            g
+            (ECoerceSize (ECon d c (appendTys pre (i : post)) (slotOrder slots) xs kos es) (SubContra s d pre post i j ev))
+            ( ECon
+                d
+                c
+                (appendTys pre (j : post))
+                (slotOrder slots)
+                xs
+                (pushSizeSubKos VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                (pushSizeSubEs sig VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+            )
     SCoerceSizeAppFun ::
         Value sig g v ->
         Step
@@ -3198,6 +3487,32 @@ data Step sig g e e' where
             g
             (EApp (ECoerceSize v (SubFun tm mf mp s1 s2)) e)
             (ECoerceSize (EApp v (ECoerceSize e s1)) s2)
+    SCloseCoCong ::
+        Step sig (EType (KTy TSize) : g) body body' ->
+        Step sig g (ECloseCo tgt body) (ECloseCo tgt body')
+    SCloseCoCon ::
+        FieldsReady ELit ord es ->
+        Lookup plans c plan ->
+        planMatchesArgs plan ord xs kos es :~: True ->
+        Step
+            sig
+            g
+            (ECloseCo (CCTCon d pre post plans) (ECon d c args ord xs kos es))
+            (ECon d c (appendTys pre (TSizeInfty : post)) ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es))
+    SForceCloseCo ::
+        Value sig (EType (KTy TSize) : g) v ->
+        Step
+            sig
+            g
+            (EForce j ev (ECloseCo (CCTDelay fn) v))
+            (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v))
+    SAppCloseCo ::
+        Value sig (EType (KTy TSize) : g) v ->
+        Step
+            sig
+            g
+            (EApp (ECloseCo (CCTArr tm mf mp a tgt) v) e)
+            (ECloseCo tgt (EApp v (shiftE Zero e)))
     SPushRSizeOrdAppLt ::
         RCoHas sig g rco (TSizeArr (TSizeLt s i1 j1) r1) (TSizeArr (TSizeLt s i2 j2) r2) ->
         Step

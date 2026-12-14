@@ -24,6 +24,8 @@ import DHCore.Dep.Indexed.Desc (
     sshiftTms4 (..),
  )
 import DHCore.Dep.Indexed.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     Expr (..),
     ImageCo (..),
@@ -49,6 +51,10 @@ import DHCore.Dep.Indexed.Syntax (
     SizeSubEv (..),
     SubMultCo (..),
     Ty (..),
+    forgetCloseCoPlans (..),
+    forgetCloseCoSlot (..),
+    forgetCloseCoSlots (..),
+    forgetCloseCoTarget (..),
     forgetCo (..),
     forgetCos (..),
     forgetE (..),
@@ -69,6 +75,10 @@ import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Syntax.Desc (
     SynTag (..),
+    toDescCloseCoPlans (..),
+    toDescCloseCoSlot (..),
+    toDescCloseCoSlots (..),
+    toDescCloseCoTarget (..),
     toDescCo (..),
     toDescCos (..),
     toDescE (..),
@@ -307,6 +317,29 @@ toSDescSizeSub (SubRefl x0) = SDCon SSubRefl (SAOne (toSDescTy x0) : [])
 toSDescSizeSub (SubTrans x0 x1) = SDCon SSubTrans (SAOne (toSDescSizeSub x0) : SAOne (toSDescSizeSub x1) : [])
 toSDescSizeSub (SubFun tm x0 x1 x2 x3) = SDCon (SSubFun tm) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAOne (toSDescSizeSub x2) : SAOne (toSDescSizeSub x3) : [])
 toSDescSizeSub (SubDelay s x0 x1 x2 x3 x4 x5) = SDCon (SSubDelay s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAOne (toSDescTy x2) : SAOne (toSDescTy x3) : SAOne (toSDescSizeOrd x4) : SAUnder (SAUnder (SAOne (toSDescSizeSub x5))) : [])
+toSDescSizeSub (SubCov s d pre post i j ev) = SDCon (SSubCov s d) (SAMany (toSDescTys pre) : SAMany (toSDescTys post) : SAOne (toSDescTy i) : SAOne (toSDescTy j) : SAOne (toSDescSizeOrd ev) : [])
+toSDescSizeSub (SubContra s d pre post i j ev) = SDCon (SSubContra s d) (SAMany (toSDescTys pre) : SAMany (toSDescTys post) : SAOne (toSDescTy i) : SAOne (toSDescTy j) : SAOne (toSDescSizeOrd ev) : [])
+
+-- | Embed scoped 'CloseCoSlot' into 'STm4'.
+toSDescCloseCoSlot :: forall {s :: Scope}. CloseCoSlot s -> STm4 SynTag s
+toSDescCloseCoSlot CCSlotFresh = SDCon SCCSlotFresh []
+toSDescCloseCoSlot (CCSlotClose tgt) = SDCon SCCSlotClose (SAOne (toSDescCloseCoTarget tgt) : [])
+
+-- | Embed scoped 'List (CloseCoSlot s)' into 'STm4'.
+toSDescCloseCoSlots :: forall {s :: Scope}. List (CloseCoSlot s) -> List (STm4 SynTag s)
+toSDescCloseCoSlots [] = []
+toSDescCloseCoSlots (x : xs) = toSDescCloseCoSlot x : toSDescCloseCoSlots xs
+
+-- | Embed scoped 'List (List (CloseCoSlot (Bounds d n)))' into 'STm4'.
+toSDescCloseCoPlans :: forall {d :: Nat} {n :: Nat}. List (List (CloseCoSlot (Bounds d n))) -> List (STm4 SynTag (Bounds d n))
+toSDescCloseCoPlans [] = []
+toSDescCloseCoPlans (p : ps) = SDCon SCCPlan (SAMany (toSDescCloseCoSlots p) : []) : toSDescCloseCoPlans ps
+
+-- | Embed scoped 'CloseCoTarget' into 'STm4'.
+toSDescCloseCoTarget :: forall {s :: Scope}. CloseCoTarget s -> STm4 SynTag s
+toSDescCloseCoTarget (CCTCon d pre post plans) = SDCon (SCCTCon d) (SAMany (toSDescTys pre) : SAMany (toSDescTys post) : SAMany (toSDescCloseCoPlans plans) : [])
+toSDescCloseCoTarget (CCTDelay fn) = SDCon SCCTDelay (SAOne (toSDescTy fn) : [])
+toSDescCloseCoTarget (CCTArr tm mf mp a tgt) = SDCon (SCCTArr tm) (SAOne (toSDescTy mf) : SAOne (toSDescTy mp) : SAOne (toSDescTy a) : SAOne (toSDescCloseCoTarget tgt) : [])
 
 -- | Embed scoped 'Expr' into 'STm4'.
 toSDescE :: forall {s :: Scope}. Expr s -> STm4 SynTag s
@@ -350,6 +383,7 @@ toSDescE (ESizeSubApp x0 x1) = SDCon SESizeSubApp (SAOne (toSDescE x0) : SAOne (
 toSDescE (EDelay s x0 x1 x2) = SDCon (SEDelay s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAOne (toSDescE x2) : [])
 toSDescE (EForce x0 x1 x2) = SDCon SEForce (SAOne (toSDescTy x0) : SAOne (toSDescSizeOrd x1) : SAOne (toSDescE x2) : [])
 toSDescE (ECoerceSize x0 x1) = SDCon SECoerceSize (SAOne (toSDescE x0) : SAOne (toSDescSizeSub x1) : [])
+toSDescE (ECloseCo tgt body) = SDCon SECloseCo (SAOne (toSDescCloseCoTarget tgt) : SAUnder (SAOne (toSDescE body)) : [])
 toSDescE (ECon x0 x1 x2 x3 x4 x5 x6) = SDCon (SECon x0 x1 x3) (SAMany (toSDescTys x2) : SAMany (toSDescTys x4) : SAMany (toSDescRArgs x5) : SAMany (toSDescEs x6) : [])
 toSDescE (ECaseLit x0 x1 x2 x3 x4) = SDCon (SECaseLit x2) (SAOne (toSDescE x0) : SAOne (toSDescTy x1) : SAUnder (SAMany (toSDescEs x3)) : SAUnder (SAOne (toSDescE x4)) : [])
 toSDescE (ECase x0 x1 x2 x3) = SDCon SECase (SAOne (toSDescTy x0) : SAOne (toSDescE x1) : SAOne (toSDescTy x2) : SAMany (toSDescEs x3) : [])
@@ -598,6 +632,25 @@ forgetToSDescSizeSub (SubRefl x0) = case forgetToSDescTy x0 of Refl -> Refl
 forgetToSDescSizeSub (SubTrans x0 x1) = case forgetToSDescSizeSub x0 of Refl -> case forgetToSDescSizeSub x1 of Refl -> Refl
 forgetToSDescSizeSub (SubFun _ x0 x1 x2 x3) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescSizeSub x2 of Refl -> case forgetToSDescSizeSub x3 of Refl -> Refl
 forgetToSDescSizeSub (SubDelay _ x0 x1 x2 x3 x4 x5) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> case forgetToSDescTy x3 of Refl -> case forgetToSDescSizeOrd x4 of Refl -> case forgetToSDescSizeSub x5 of Refl -> Refl
+forgetToSDescSizeSub (SubCov _ _ pre post i j ev) = case forgetToSDescTys pre of Refl -> case forgetToSDescTys post of Refl -> case forgetToSDescTy i of Refl -> case forgetToSDescTy j of Refl -> case forgetToSDescSizeOrd ev of Refl -> Refl
+forgetToSDescSizeSub (SubContra _ _ pre post i j ev) = case forgetToSDescTys pre of Refl -> case forgetToSDescTys post of Refl -> case forgetToSDescTy i of Refl -> case forgetToSDescTy j of Refl -> case forgetToSDescSizeOrd ev of Refl -> Refl
+
+forgetToSDescCloseCoSlot :: forall {s :: Scope}. foreach (x :: CloseCoSlot s) -> forgetTm4 (toSDescCloseCoSlot x) :~: toDescCloseCoSlot (forgetCloseCoSlot x)
+forgetToSDescCloseCoSlot CCSlotFresh = Refl
+forgetToSDescCloseCoSlot (CCSlotClose tgt) = case forgetToSDescCloseCoTarget tgt of Refl -> Refl
+
+forgetToSDescCloseCoSlots :: forall {s :: Scope}. foreach (xs :: List (CloseCoSlot s)) -> forgetTms4 (toSDescCloseCoSlots xs) :~: toDescCloseCoSlots (forgetCloseCoSlots xs)
+forgetToSDescCloseCoSlots [] = Refl
+forgetToSDescCloseCoSlots (x : xs) = case forgetToSDescCloseCoSlot x of Refl -> case forgetToSDescCloseCoSlots xs of Refl -> Refl
+
+forgetToSDescCloseCoPlans :: forall {d :: Nat} {n :: Nat}. foreach (xs :: List (List (CloseCoSlot (Bounds d n)))) -> forgetTms4 (toSDescCloseCoPlans xs) :~: toDescCloseCoPlans (forgetCloseCoPlans xs)
+forgetToSDescCloseCoPlans [] = Refl
+forgetToSDescCloseCoPlans (p : ps) = case forgetToSDescCloseCoSlots p of Refl -> case forgetToSDescCloseCoPlans ps of Refl -> Refl
+
+forgetToSDescCloseCoTarget :: forall {s :: Scope}. foreach (x :: CloseCoTarget s) -> forgetTm4 (toSDescCloseCoTarget x) :~: toDescCloseCoTarget (forgetCloseCoTarget x)
+forgetToSDescCloseCoTarget (CCTCon _ pre post plans) = case forgetToSDescTys pre of Refl -> case forgetToSDescTys post of Refl -> case forgetToSDescCloseCoPlans plans of Refl -> Refl
+forgetToSDescCloseCoTarget (CCTDelay fn) = case forgetToSDescTy fn of Refl -> Refl
+forgetToSDescCloseCoTarget (CCTArr _ mf mp a tgt) = case forgetToSDescTy mf of Refl -> case forgetToSDescTy mp of Refl -> case forgetToSDescTy a of Refl -> case forgetToSDescCloseCoTarget tgt of Refl -> Refl
 
 -- | Forgetting bounds commutes with 'toSDescE'.
 forgetToSDescE :: forall {s :: Scope}. foreach (x :: Expr s) -> forgetTm4 (toSDescE x) :~: toDescE (forgetE x)
@@ -641,6 +694,7 @@ forgetToSDescE (ESizeSubApp x0 x1) = case forgetToSDescE x0 of Refl -> case forg
 forgetToSDescE (EDelay _ x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescE x2 of Refl -> Refl
 forgetToSDescE (EForce x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescSizeOrd x1 of Refl -> case forgetToSDescE x2 of Refl -> Refl
 forgetToSDescE (ECoerceSize x0 x1) = case forgetToSDescE x0 of Refl -> case forgetToSDescSizeSub x1 of Refl -> Refl
+forgetToSDescE (ECloseCo tgt body) = case forgetToSDescCloseCoTarget tgt of Refl -> case forgetToSDescE body of Refl -> Refl
 forgetToSDescE (ECon _ _ x2 _ x4 x5 x6) = case forgetToSDescTys x2 of Refl -> case forgetToSDescTys x4 of Refl -> case forgetToSDescRArgs x5 of Refl -> case forgetToSDescEs x6 of Refl -> Refl
 forgetToSDescE (ECaseLit x0 x1 _ x3 x4) = case forgetToSDescE x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescEs x3 of Refl -> case forgetToSDescE x4 of Refl -> Refl
 forgetToSDescE (ECase x0 x1 x2 x3) = case forgetToSDescTy x0 of Refl -> case forgetToSDescE x1 of Refl -> case forgetToSDescTy x2 of Refl -> case forgetToSDescEs x3 of Refl -> Refl
@@ -683,9 +737,12 @@ data Node
     | NSubMultCo R.SubMultCo
     | NSizeOrd R.SizeOrdEv
     | NSizeSub R.SizeSubEv
+    | NCloseCoSlot R.CloseCoSlot
+    | NCloseCoPlan (List R.CloseCoSlot)
+    | NCloseCoTarget R.CloseCoTarget
     | NE R.Expr
 
--- | Ten-sort scoped syntax sum used as the target of 'fromSDescNode'.
+-- | Scoped syntax sum used as the target of 'fromSDescNode'.
 type SNode :: Scope -> Type
 data SNode s
     = SNK (Kind s)
@@ -697,6 +754,9 @@ data SNode s
     | SNSubMultCo (SubMultCo s)
     | SNSizeOrd (SizeOrdEv s)
     | SNSizeSub (SizeSubEv s)
+    | SNCloseCoSlot (CloseCoSlot s)
+    | SNCloseCoPlan (List (CloseCoSlot s))
+    | SNCloseCoTarget (CloseCoTarget s)
     | SNE (Expr s)
 
 -- | Forget bounds on a decoded node.
@@ -710,6 +770,9 @@ forgetNode (SNRArg x) = NRArg (forgetRArg x)
 forgetNode (SNSubMultCo x) = NSubMultCo (forgetSubMultCo x)
 forgetNode (SNSizeOrd x) = NSizeOrd (forgetSizeOrd x)
 forgetNode (SNSizeSub x) = NSizeSub (forgetSizeSub x)
+forgetNode (SNCloseCoSlot x) = NCloseCoSlot (forgetCloseCoSlot x)
+forgetNode (SNCloseCoPlan x) = NCloseCoPlan (forgetCloseCoSlots x)
+forgetNode (SNCloseCoTarget x) = NCloseCoTarget (forgetCloseCoTarget x)
 forgetNode (SNE x) = NE (forgetE x)
 
 -- | Forget bounds on a decoded node list.
@@ -752,6 +815,9 @@ projK (SNRArg _) = KType
 projK (SNSubMultCo _) = KType
 projK (SNSizeOrd _) = KType
 projK (SNSizeSub _) = KType
+projK (SNCloseCoSlot _) = KType
+projK (SNCloseCoPlan _) = KType
+projK (SNCloseCoTarget _) = KType
 projK (SNE _) = KType
 
 -- | Project a raw 'R.Kind' from 'Node', using the matching closed default.
@@ -765,6 +831,9 @@ rawProjK (NRArg _) = R.KType
 rawProjK (NSubMultCo _) = R.KType
 rawProjK (NSizeOrd _) = R.KType
 rawProjK (NSizeSub _) = R.KType
+rawProjK (NCloseCoSlot _) = R.KType
+rawProjK (NCloseCoPlan _) = R.KType
+rawProjK (NCloseCoTarget _) = R.KType
 rawProjK (NE _) = R.KType
 
 -- | 'projK' commutes with forgetting bounds.
@@ -778,6 +847,9 @@ forgetProjK (SNRArg _) = Refl
 forgetProjK (SNSubMultCo _) = Refl
 forgetProjK (SNSizeOrd _) = Refl
 forgetProjK (SNSizeSub _) = Refl
+forgetProjK (SNCloseCoSlot _) = Refl
+forgetProjK (SNCloseCoPlan _) = Refl
+forgetProjK (SNCloseCoTarget _) = Refl
 forgetProjK (SNE _) = Refl
 
 -- | Project a scoped 'Ty' from 'SNode', using a closed default on other sorts.
@@ -791,6 +863,9 @@ projTy (SNRArg _) = TMatchability
 projTy (SNSubMultCo _) = TMatchability
 projTy (SNSizeOrd _) = TMatchability
 projTy (SNSizeSub _) = TMatchability
+projTy (SNCloseCoSlot _) = TMatchability
+projTy (SNCloseCoPlan _) = TMatchability
+projTy (SNCloseCoTarget _) = TMatchability
 projTy (SNE _) = TMatchability
 
 -- | Project a raw 'R.Ty' from 'Node', using the matching closed default.
@@ -804,6 +879,9 @@ rawProjTy (NRArg _) = R.TMatchability
 rawProjTy (NSubMultCo _) = R.TMatchability
 rawProjTy (NSizeOrd _) = R.TMatchability
 rawProjTy (NSizeSub _) = R.TMatchability
+rawProjTy (NCloseCoSlot _) = R.TMatchability
+rawProjTy (NCloseCoPlan _) = R.TMatchability
+rawProjTy (NCloseCoTarget _) = R.TMatchability
 rawProjTy (NE _) = R.TMatchability
 
 -- | 'projTy' commutes with forgetting bounds.
@@ -817,6 +895,9 @@ forgetProjTy (SNRArg _) = Refl
 forgetProjTy (SNSubMultCo _) = Refl
 forgetProjTy (SNSizeOrd _) = Refl
 forgetProjTy (SNSizeSub _) = Refl
+forgetProjTy (SNCloseCoSlot _) = Refl
+forgetProjTy (SNCloseCoPlan _) = Refl
+forgetProjTy (SNCloseCoTarget _) = Refl
 forgetProjTy (SNE _) = Refl
 
 -- | Project a scoped 'Co' from 'SNode', using a closed default on other sorts.
@@ -830,6 +911,9 @@ projCo (SNRArg _) = CoRefl TMatchability
 projCo (SNSubMultCo _) = CoRefl TMatchability
 projCo (SNSizeOrd _) = CoRefl TMatchability
 projCo (SNSizeSub _) = CoRefl TMatchability
+projCo (SNCloseCoSlot _) = CoRefl TMatchability
+projCo (SNCloseCoPlan _) = CoRefl TMatchability
+projCo (SNCloseCoTarget _) = CoRefl TMatchability
 projCo (SNE _) = CoRefl TMatchability
 
 -- | Project a raw 'R.Co' from 'Node', using the matching closed default.
@@ -843,6 +927,9 @@ rawProjCo (NRArg _) = R.CoRefl R.TMatchability
 rawProjCo (NSubMultCo _) = R.CoRefl R.TMatchability
 rawProjCo (NSizeOrd _) = R.CoRefl R.TMatchability
 rawProjCo (NSizeSub _) = R.CoRefl R.TMatchability
+rawProjCo (NCloseCoSlot _) = R.CoRefl R.TMatchability
+rawProjCo (NCloseCoPlan _) = R.CoRefl R.TMatchability
+rawProjCo (NCloseCoTarget _) = R.CoRefl R.TMatchability
 rawProjCo (NE _) = R.CoRefl R.TMatchability
 
 -- | 'projCo' commutes with forgetting bounds.
@@ -856,6 +943,9 @@ forgetProjCo (SNRArg _) = Refl
 forgetProjCo (SNSubMultCo _) = Refl
 forgetProjCo (SNSizeOrd _) = Refl
 forgetProjCo (SNSizeSub _) = Refl
+forgetProjCo (SNCloseCoSlot _) = Refl
+forgetProjCo (SNCloseCoPlan _) = Refl
+forgetProjCo (SNCloseCoTarget _) = Refl
 forgetProjCo (SNE _) = Refl
 
 -- | Project a scoped 'KCo' from 'SNode', using a closed default on other sorts.
@@ -869,6 +959,9 @@ projKCo (SNRArg _) = KCoRefl KType
 projKCo (SNSubMultCo _) = KCoRefl KType
 projKCo (SNSizeOrd _) = KCoRefl KType
 projKCo (SNSizeSub _) = KCoRefl KType
+projKCo (SNCloseCoSlot _) = KCoRefl KType
+projKCo (SNCloseCoPlan _) = KCoRefl KType
+projKCo (SNCloseCoTarget _) = KCoRefl KType
 projKCo (SNE _) = KCoRefl KType
 
 -- | Project a raw 'R.KCo' from 'Node', using the matching closed default.
@@ -882,6 +975,9 @@ rawProjKCo (NRArg _) = R.KCoRefl R.KType
 rawProjKCo (NSubMultCo _) = R.KCoRefl R.KType
 rawProjKCo (NSizeOrd _) = R.KCoRefl R.KType
 rawProjKCo (NSizeSub _) = R.KCoRefl R.KType
+rawProjKCo (NCloseCoSlot _) = R.KCoRefl R.KType
+rawProjKCo (NCloseCoPlan _) = R.KCoRefl R.KType
+rawProjKCo (NCloseCoTarget _) = R.KCoRefl R.KType
 rawProjKCo (NE _) = R.KCoRefl R.KType
 
 -- | 'projKCo' commutes with forgetting bounds.
@@ -895,6 +991,9 @@ forgetProjKCo (SNRArg _) = Refl
 forgetProjKCo (SNSubMultCo _) = Refl
 forgetProjKCo (SNSizeOrd _) = Refl
 forgetProjKCo (SNSizeSub _) = Refl
+forgetProjKCo (SNCloseCoSlot _) = Refl
+forgetProjKCo (SNCloseCoPlan _) = Refl
+forgetProjKCo (SNCloseCoTarget _) = Refl
 forgetProjKCo (SNE _) = Refl
 
 -- | Project a scoped 'RCo' from 'SNode', using a closed default on other sorts.
@@ -908,6 +1007,9 @@ projRCo (SNRArg _) = RCoRefl TMatchability
 projRCo (SNSubMultCo _) = RCoRefl TMatchability
 projRCo (SNSizeOrd _) = RCoRefl TMatchability
 projRCo (SNSizeSub _) = RCoRefl TMatchability
+projRCo (SNCloseCoSlot _) = RCoRefl TMatchability
+projRCo (SNCloseCoPlan _) = RCoRefl TMatchability
+projRCo (SNCloseCoTarget _) = RCoRefl TMatchability
 projRCo (SNE _) = RCoRefl TMatchability
 
 -- | Project a raw 'R.RCo' from 'Node', using the matching closed default.
@@ -921,6 +1023,9 @@ rawProjRCo (NRArg _) = R.RCoRefl R.TMatchability
 rawProjRCo (NSubMultCo _) = R.RCoRefl R.TMatchability
 rawProjRCo (NSizeOrd _) = R.RCoRefl R.TMatchability
 rawProjRCo (NSizeSub _) = R.RCoRefl R.TMatchability
+rawProjRCo (NCloseCoSlot _) = R.RCoRefl R.TMatchability
+rawProjRCo (NCloseCoPlan _) = R.RCoRefl R.TMatchability
+rawProjRCo (NCloseCoTarget _) = R.RCoRefl R.TMatchability
 rawProjRCo (NE _) = R.RCoRefl R.TMatchability
 
 -- | 'projRCo' commutes with forgetting bounds.
@@ -934,6 +1039,9 @@ forgetProjRCo (SNRArg _) = Refl
 forgetProjRCo (SNSubMultCo _) = Refl
 forgetProjRCo (SNSizeOrd _) = Refl
 forgetProjRCo (SNSizeSub _) = Refl
+forgetProjRCo (SNCloseCoSlot _) = Refl
+forgetProjRCo (SNCloseCoPlan _) = Refl
+forgetProjRCo (SNCloseCoTarget _) = Refl
 forgetProjRCo (SNE _) = Refl
 
 -- | Project a scoped 'RArg' from 'SNode', using a closed default on other sorts.
@@ -947,6 +1055,9 @@ projRArg (SNRArg x) = x
 projRArg (SNSubMultCo _) = RAPhant TMatchability TMatchability
 projRArg (SNSizeOrd _) = RAPhant TMatchability TMatchability
 projRArg (SNSizeSub _) = RAPhant TMatchability TMatchability
+projRArg (SNCloseCoSlot _) = RAPhant TMatchability TMatchability
+projRArg (SNCloseCoPlan _) = RAPhant TMatchability TMatchability
+projRArg (SNCloseCoTarget _) = RAPhant TMatchability TMatchability
 projRArg (SNE _) = RAPhant TMatchability TMatchability
 
 -- | Project a raw 'R.RArg' from 'Node', using the matching closed default.
@@ -960,6 +1071,9 @@ rawProjRArg (NRArg x) = x
 rawProjRArg (NSubMultCo _) = R.RAPhant R.TMatchability R.TMatchability
 rawProjRArg (NSizeOrd _) = R.RAPhant R.TMatchability R.TMatchability
 rawProjRArg (NSizeSub _) = R.RAPhant R.TMatchability R.TMatchability
+rawProjRArg (NCloseCoSlot _) = R.RAPhant R.TMatchability R.TMatchability
+rawProjRArg (NCloseCoPlan _) = R.RAPhant R.TMatchability R.TMatchability
+rawProjRArg (NCloseCoTarget _) = R.RAPhant R.TMatchability R.TMatchability
 rawProjRArg (NE _) = R.RAPhant R.TMatchability R.TMatchability
 
 -- | 'projRArg' commutes with forgetting bounds.
@@ -973,6 +1087,9 @@ forgetProjRArg (SNRArg _) = Refl
 forgetProjRArg (SNSubMultCo _) = Refl
 forgetProjRArg (SNSizeOrd _) = Refl
 forgetProjRArg (SNSizeSub _) = Refl
+forgetProjRArg (SNCloseCoSlot _) = Refl
+forgetProjRArg (SNCloseCoPlan _) = Refl
+forgetProjRArg (SNCloseCoTarget _) = Refl
 forgetProjRArg (SNE _) = Refl
 
 -- | Project a scoped 'SubMultCo' from 'SNode', using a closed default on other sorts.
@@ -986,6 +1103,9 @@ projSubMultCo (SNRArg _) = SMCoRefl TMatchability
 projSubMultCo (SNSubMultCo x) = x
 projSubMultCo (SNSizeOrd _) = SMCoRefl TMatchability
 projSubMultCo (SNSizeSub _) = SMCoRefl TMatchability
+projSubMultCo (SNCloseCoSlot _) = SMCoRefl TMatchability
+projSubMultCo (SNCloseCoPlan _) = SMCoRefl TMatchability
+projSubMultCo (SNCloseCoTarget _) = SMCoRefl TMatchability
 projSubMultCo (SNE _) = SMCoRefl TMatchability
 
 -- | Project a raw 'R.SubMultCo' from 'Node', using the matching closed default.
@@ -999,6 +1119,9 @@ rawProjSubMultCo (NRArg _) = R.SMCoRefl R.TMatchability
 rawProjSubMultCo (NSubMultCo x) = x
 rawProjSubMultCo (NSizeOrd _) = R.SMCoRefl R.TMatchability
 rawProjSubMultCo (NSizeSub _) = R.SMCoRefl R.TMatchability
+rawProjSubMultCo (NCloseCoSlot _) = R.SMCoRefl R.TMatchability
+rawProjSubMultCo (NCloseCoPlan _) = R.SMCoRefl R.TMatchability
+rawProjSubMultCo (NCloseCoTarget _) = R.SMCoRefl R.TMatchability
 rawProjSubMultCo (NE _) = R.SMCoRefl R.TMatchability
 
 -- | 'projSubMultCo' commutes with forgetting bounds.
@@ -1012,6 +1135,9 @@ forgetProjSubMultCo (SNRArg _) = Refl
 forgetProjSubMultCo (SNSubMultCo _) = Refl
 forgetProjSubMultCo (SNSizeOrd _) = Refl
 forgetProjSubMultCo (SNSizeSub _) = Refl
+forgetProjSubMultCo (SNCloseCoSlot _) = Refl
+forgetProjSubMultCo (SNCloseCoPlan _) = Refl
+forgetProjSubMultCo (SNCloseCoTarget _) = Refl
 forgetProjSubMultCo (SNE _) = Refl
 
 -- | Project a scoped 'SizeOrdEv' from 'SNode', using a closed default on other sorts.
@@ -1025,6 +1151,9 @@ projSizeOrd (SNRArg _) = SOrdReflLe R.SortSize TSize0
 projSizeOrd (SNSubMultCo _) = SOrdReflLe R.SortSize TSize0
 projSizeOrd (SNSizeOrd x) = x
 projSizeOrd (SNSizeSub _) = SOrdReflLe R.SortSize TSize0
+projSizeOrd (SNCloseCoSlot _) = SOrdReflLe R.SortSize TSize0
+projSizeOrd (SNCloseCoPlan _) = SOrdReflLe R.SortSize TSize0
+projSizeOrd (SNCloseCoTarget _) = SOrdReflLe R.SortSize TSize0
 projSizeOrd (SNE _) = SOrdReflLe R.SortSize TSize0
 
 -- | Project a raw 'R.SizeOrdEv' from 'Node', using the matching closed default.
@@ -1038,6 +1167,9 @@ rawProjSizeOrd (NRArg _) = R.SOrdReflLe R.SortSize R.TSize0
 rawProjSizeOrd (NSubMultCo _) = R.SOrdReflLe R.SortSize R.TSize0
 rawProjSizeOrd (NSizeOrd x) = x
 rawProjSizeOrd (NSizeSub _) = R.SOrdReflLe R.SortSize R.TSize0
+rawProjSizeOrd (NCloseCoSlot _) = R.SOrdReflLe R.SortSize R.TSize0
+rawProjSizeOrd (NCloseCoPlan _) = R.SOrdReflLe R.SortSize R.TSize0
+rawProjSizeOrd (NCloseCoTarget _) = R.SOrdReflLe R.SortSize R.TSize0
 rawProjSizeOrd (NE _) = R.SOrdReflLe R.SortSize R.TSize0
 
 -- | 'projSizeOrd' commutes with forgetting bounds.
@@ -1051,6 +1183,9 @@ forgetProjSizeOrd (SNRArg _) = Refl
 forgetProjSizeOrd (SNSubMultCo _) = Refl
 forgetProjSizeOrd (SNSizeOrd _) = Refl
 forgetProjSizeOrd (SNSizeSub _) = Refl
+forgetProjSizeOrd (SNCloseCoSlot _) = Refl
+forgetProjSizeOrd (SNCloseCoPlan _) = Refl
+forgetProjSizeOrd (SNCloseCoTarget _) = Refl
 forgetProjSizeOrd (SNE _) = Refl
 
 -- | Project a scoped 'SizeSubEv' from 'SNode', using a closed default on other sorts.
@@ -1064,6 +1199,9 @@ projSizeSub (SNRArg _) = SubRefl TSize
 projSizeSub (SNSubMultCo _) = SubRefl TSize
 projSizeSub (SNSizeOrd _) = SubRefl TSize
 projSizeSub (SNSizeSub x) = x
+projSizeSub (SNCloseCoSlot _) = SubRefl TSize
+projSizeSub (SNCloseCoPlan _) = SubRefl TSize
+projSizeSub (SNCloseCoTarget _) = SubRefl TSize
 projSizeSub (SNE _) = SubRefl TSize
 
 -- | Project a raw 'R.SizeSubEv' from 'Node', using the matching closed default.
@@ -1077,6 +1215,9 @@ rawProjSizeSub (NRArg _) = R.SubRefl R.TSize
 rawProjSizeSub (NSubMultCo _) = R.SubRefl R.TSize
 rawProjSizeSub (NSizeOrd _) = R.SubRefl R.TSize
 rawProjSizeSub (NSizeSub x) = x
+rawProjSizeSub (NCloseCoSlot _) = R.SubRefl R.TSize
+rawProjSizeSub (NCloseCoPlan _) = R.SubRefl R.TSize
+rawProjSizeSub (NCloseCoTarget _) = R.SubRefl R.TSize
 rawProjSizeSub (NE _) = R.SubRefl R.TSize
 
 -- | 'projSizeSub' commutes with forgetting bounds.
@@ -1090,7 +1231,146 @@ forgetProjSizeSub (SNRArg _) = Refl
 forgetProjSizeSub (SNSubMultCo _) = Refl
 forgetProjSizeSub (SNSizeOrd _) = Refl
 forgetProjSizeSub (SNSizeSub _) = Refl
+forgetProjSizeSub (SNCloseCoSlot _) = Refl
+forgetProjSizeSub (SNCloseCoPlan _) = Refl
+forgetProjSizeSub (SNCloseCoTarget _) = Refl
 forgetProjSizeSub (SNE _) = Refl
+
+-- | Project a scoped 'CloseCoSlot' from 'SNode', using a closed default on other sorts.
+projCloseCoSlot :: forall {d :: Nat} {n :: Nat}. SNode (Bounds d n) -> CloseCoSlot (Bounds d n)
+projCloseCoSlot (SNCloseCoSlot x) = x
+projCloseCoSlot (SNK _) = CCSlotFresh
+projCloseCoSlot (SNTy _) = CCSlotFresh
+projCloseCoSlot (SNCo _) = CCSlotFresh
+projCloseCoSlot (SNKCo _) = CCSlotFresh
+projCloseCoSlot (SNRCo _) = CCSlotFresh
+projCloseCoSlot (SNRArg _) = CCSlotFresh
+projCloseCoSlot (SNSubMultCo _) = CCSlotFresh
+projCloseCoSlot (SNSizeOrd _) = CCSlotFresh
+projCloseCoSlot (SNSizeSub _) = CCSlotFresh
+projCloseCoSlot (SNCloseCoPlan _) = CCSlotFresh
+projCloseCoSlot (SNCloseCoTarget _) = CCSlotFresh
+projCloseCoSlot (SNE _) = CCSlotFresh
+
+rawProjCloseCoSlot :: Node -> R.CloseCoSlot
+rawProjCloseCoSlot (NCloseCoSlot x) = x
+rawProjCloseCoSlot (NK _) = R.CCSlotFresh
+rawProjCloseCoSlot (NTy _) = R.CCSlotFresh
+rawProjCloseCoSlot (NCo _) = R.CCSlotFresh
+rawProjCloseCoSlot (NKCo _) = R.CCSlotFresh
+rawProjCloseCoSlot (NRCo _) = R.CCSlotFresh
+rawProjCloseCoSlot (NRArg _) = R.CCSlotFresh
+rawProjCloseCoSlot (NSubMultCo _) = R.CCSlotFresh
+rawProjCloseCoSlot (NSizeOrd _) = R.CCSlotFresh
+rawProjCloseCoSlot (NSizeSub _) = R.CCSlotFresh
+rawProjCloseCoSlot (NCloseCoPlan _) = R.CCSlotFresh
+rawProjCloseCoSlot (NCloseCoTarget _) = R.CCSlotFresh
+rawProjCloseCoSlot (NE _) = R.CCSlotFresh
+
+forgetProjCloseCoSlot :: forall {d :: Nat} {n :: Nat}. foreach (x :: SNode (Bounds d n)) -> forgetCloseCoSlot (projCloseCoSlot x) :~: rawProjCloseCoSlot (forgetNode x)
+forgetProjCloseCoSlot (SNK _) = Refl
+forgetProjCloseCoSlot (SNTy _) = Refl
+forgetProjCloseCoSlot (SNCo _) = Refl
+forgetProjCloseCoSlot (SNKCo _) = Refl
+forgetProjCloseCoSlot (SNRCo _) = Refl
+forgetProjCloseCoSlot (SNRArg _) = Refl
+forgetProjCloseCoSlot (SNSubMultCo _) = Refl
+forgetProjCloseCoSlot (SNSizeOrd _) = Refl
+forgetProjCloseCoSlot (SNSizeSub _) = Refl
+forgetProjCloseCoSlot (SNCloseCoSlot _) = Refl
+forgetProjCloseCoSlot (SNCloseCoPlan _) = Refl
+forgetProjCloseCoSlot (SNCloseCoTarget _) = Refl
+forgetProjCloseCoSlot (SNE _) = Refl
+
+projCloseCoPlan :: forall {d :: Nat} {n :: Nat}. SNode (Bounds d n) -> List (CloseCoSlot (Bounds d n))
+projCloseCoPlan (SNCloseCoPlan x) = x
+projCloseCoPlan (SNK _) = []
+projCloseCoPlan (SNTy _) = []
+projCloseCoPlan (SNCo _) = []
+projCloseCoPlan (SNKCo _) = []
+projCloseCoPlan (SNRCo _) = []
+projCloseCoPlan (SNRArg _) = []
+projCloseCoPlan (SNSubMultCo _) = []
+projCloseCoPlan (SNSizeOrd _) = []
+projCloseCoPlan (SNSizeSub _) = []
+projCloseCoPlan (SNCloseCoSlot _) = []
+projCloseCoPlan (SNCloseCoTarget _) = []
+projCloseCoPlan (SNE _) = []
+
+rawProjCloseCoPlan :: Node -> List R.CloseCoSlot
+rawProjCloseCoPlan (NCloseCoPlan x) = x
+rawProjCloseCoPlan (NK _) = []
+rawProjCloseCoPlan (NTy _) = []
+rawProjCloseCoPlan (NCo _) = []
+rawProjCloseCoPlan (NKCo _) = []
+rawProjCloseCoPlan (NRCo _) = []
+rawProjCloseCoPlan (NRArg _) = []
+rawProjCloseCoPlan (NSubMultCo _) = []
+rawProjCloseCoPlan (NSizeOrd _) = []
+rawProjCloseCoPlan (NSizeSub _) = []
+rawProjCloseCoPlan (NCloseCoSlot _) = []
+rawProjCloseCoPlan (NCloseCoTarget _) = []
+rawProjCloseCoPlan (NE _) = []
+
+forgetProjCloseCoPlan :: forall {d :: Nat} {n :: Nat}. foreach (x :: SNode (Bounds d n)) -> forgetCloseCoSlots (projCloseCoPlan x) :~: rawProjCloseCoPlan (forgetNode x)
+forgetProjCloseCoPlan (SNK _) = Refl
+forgetProjCloseCoPlan (SNTy _) = Refl
+forgetProjCloseCoPlan (SNCo _) = Refl
+forgetProjCloseCoPlan (SNKCo _) = Refl
+forgetProjCloseCoPlan (SNRCo _) = Refl
+forgetProjCloseCoPlan (SNRArg _) = Refl
+forgetProjCloseCoPlan (SNSubMultCo _) = Refl
+forgetProjCloseCoPlan (SNSizeOrd _) = Refl
+forgetProjCloseCoPlan (SNSizeSub _) = Refl
+forgetProjCloseCoPlan (SNCloseCoSlot _) = Refl
+forgetProjCloseCoPlan (SNCloseCoPlan _) = Refl
+forgetProjCloseCoPlan (SNCloseCoTarget _) = Refl
+forgetProjCloseCoPlan (SNE _) = Refl
+
+projCloseCoTarget :: forall {d :: Nat} {n :: Nat}. SNode (Bounds d n) -> CloseCoTarget (Bounds d n)
+projCloseCoTarget (SNCloseCoTarget x) = x
+projCloseCoTarget (SNK _) = CCTDelay TMatchability
+projCloseCoTarget (SNTy _) = CCTDelay TMatchability
+projCloseCoTarget (SNCo _) = CCTDelay TMatchability
+projCloseCoTarget (SNKCo _) = CCTDelay TMatchability
+projCloseCoTarget (SNRCo _) = CCTDelay TMatchability
+projCloseCoTarget (SNRArg _) = CCTDelay TMatchability
+projCloseCoTarget (SNSubMultCo _) = CCTDelay TMatchability
+projCloseCoTarget (SNSizeOrd _) = CCTDelay TMatchability
+projCloseCoTarget (SNSizeSub _) = CCTDelay TMatchability
+projCloseCoTarget (SNCloseCoSlot _) = CCTDelay TMatchability
+projCloseCoTarget (SNCloseCoPlan _) = CCTDelay TMatchability
+projCloseCoTarget (SNE _) = CCTDelay TMatchability
+
+rawProjCloseCoTarget :: Node -> R.CloseCoTarget
+rawProjCloseCoTarget (NCloseCoTarget x) = x
+rawProjCloseCoTarget (NK _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NTy _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NCo _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NKCo _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NRCo _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NRArg _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NSubMultCo _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NSizeOrd _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NSizeSub _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NCloseCoSlot _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NCloseCoPlan _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NE _) = R.CCTDelay R.TMatchability
+
+forgetProjCloseCoTarget :: forall {d :: Nat} {n :: Nat}. foreach (x :: SNode (Bounds d n)) -> forgetCloseCoTarget (projCloseCoTarget x) :~: rawProjCloseCoTarget (forgetNode x)
+forgetProjCloseCoTarget (SNK _) = Refl
+forgetProjCloseCoTarget (SNTy _) = Refl
+forgetProjCloseCoTarget (SNCo _) = Refl
+forgetProjCloseCoTarget (SNKCo _) = Refl
+forgetProjCloseCoTarget (SNRCo _) = Refl
+forgetProjCloseCoTarget (SNRArg _) = Refl
+forgetProjCloseCoTarget (SNSubMultCo _) = Refl
+forgetProjCloseCoTarget (SNSizeOrd _) = Refl
+forgetProjCloseCoTarget (SNSizeSub _) = Refl
+forgetProjCloseCoTarget (SNCloseCoSlot _) = Refl
+forgetProjCloseCoTarget (SNCloseCoPlan _) = Refl
+forgetProjCloseCoTarget (SNCloseCoTarget _) = Refl
+forgetProjCloseCoTarget (SNE _) = Refl
 
 -- | Project a scoped 'Expr' from 'SNode', using a closed default on other sorts.
 projE :: forall {d :: Nat} {n :: Nat}. SNode (Bounds d n) -> Expr (Bounds d n)
@@ -1103,6 +1383,9 @@ projE (SNRArg _) = EMatch R.Matchable
 projE (SNSubMultCo _) = EMatch R.Matchable
 projE (SNSizeOrd _) = EMatch R.Matchable
 projE (SNSizeSub _) = EMatch R.Matchable
+projE (SNCloseCoSlot _) = EMatch R.Matchable
+projE (SNCloseCoPlan _) = EMatch R.Matchable
+projE (SNCloseCoTarget _) = EMatch R.Matchable
 projE (SNE x) = x
 
 -- | Project a raw 'R.Expr' from 'Node', using the matching closed default.
@@ -1116,6 +1399,9 @@ rawProjE (NRArg _) = R.EMatch R.Matchable
 rawProjE (NSubMultCo _) = R.EMatch R.Matchable
 rawProjE (NSizeOrd _) = R.EMatch R.Matchable
 rawProjE (NSizeSub _) = R.EMatch R.Matchable
+rawProjE (NCloseCoSlot _) = R.EMatch R.Matchable
+rawProjE (NCloseCoPlan _) = R.EMatch R.Matchable
+rawProjE (NCloseCoTarget _) = R.EMatch R.Matchable
 rawProjE (NE x) = x
 
 -- | 'projE' commutes with forgetting bounds.
@@ -1129,7 +1415,34 @@ forgetProjE (SNRArg _) = Refl
 forgetProjE (SNSubMultCo _) = Refl
 forgetProjE (SNSizeOrd _) = Refl
 forgetProjE (SNSizeSub _) = Refl
+forgetProjE (SNCloseCoSlot _) = Refl
+forgetProjE (SNCloseCoPlan _) = Refl
+forgetProjE (SNCloseCoTarget _) = Refl
 forgetProjE (SNE _) = Refl
+
+projCloseCoSlots :: forall {d :: Nat} {n :: Nat}. List (SNode (Bounds d n)) -> List (CloseCoSlot (Bounds d n))
+projCloseCoSlots [] = []
+projCloseCoSlots (x : xs) = projCloseCoSlot x : projCloseCoSlots xs
+
+rawProjCloseCoSlots :: List Node -> List R.CloseCoSlot
+rawProjCloseCoSlots [] = []
+rawProjCloseCoSlots (x : xs) = rawProjCloseCoSlot x : rawProjCloseCoSlots xs
+
+forgetProjCloseCoSlots :: forall {d :: Nat} {n :: Nat}. foreach (xs :: List (SNode (Bounds d n))) -> forgetCloseCoSlots (projCloseCoSlots xs) :~: rawProjCloseCoSlots (forgetNodes xs)
+forgetProjCloseCoSlots [] = Refl
+forgetProjCloseCoSlots (x : xs) = case forgetProjCloseCoSlot x of Refl -> case forgetProjCloseCoSlots xs of Refl -> Refl
+
+projCloseCoPlans :: forall {d :: Nat} {n :: Nat}. List (SNode (Bounds d n)) -> List (List (CloseCoSlot (Bounds d n)))
+projCloseCoPlans [] = []
+projCloseCoPlans (x : xs) = projCloseCoPlan x : projCloseCoPlans xs
+
+rawProjCloseCoPlans :: List Node -> List (List R.CloseCoSlot)
+rawProjCloseCoPlans [] = []
+rawProjCloseCoPlans (x : xs) = rawProjCloseCoPlan x : rawProjCloseCoPlans xs
+
+forgetProjCloseCoPlans :: forall {d :: Nat} {n :: Nat}. foreach (xs :: List (SNode (Bounds d n))) -> forgetCloseCoPlans (projCloseCoPlans xs) :~: rawProjCloseCoPlans (forgetNodes xs)
+forgetProjCloseCoPlans [] = Refl
+forgetProjCloseCoPlans (x : xs) = case forgetProjCloseCoPlan x of Refl -> case forgetProjCloseCoPlans xs of Refl -> Refl
 
 -- | Project a list of scoped 'Ty' values from 'List (SNode s)'.
 projTys :: forall {d :: Nat} {n :: Nat}. List (SNode (Bounds d n)) -> List (Ty (Bounds d n))
@@ -1428,6 +1741,27 @@ rawPSizeSub a = rawProjSizeSub (rawGetOne a)
 forgetPSizeSub :: forall {d :: Nat} {n :: Nat}. foreach (a :: SArgNode (Bounds d n)) -> forgetSizeSub (pSizeSub a) :~: rawPSizeSub (forgetArgNode a)
 forgetPSizeSub a = case forgetGetOne a of Refl -> forgetProjSizeSub (getOne a)
 
+pCloseCoSlots :: forall {d :: Nat} {n :: Nat}. SArgNode (Bounds d n) -> List (CloseCoSlot (Bounds d n))
+pCloseCoSlots a = projCloseCoSlots (getMany a)
+rawPCloseCoSlots :: ArgNode -> List R.CloseCoSlot
+rawPCloseCoSlots a = rawProjCloseCoSlots (rawGetMany a)
+forgetPCloseCoSlots :: forall {d :: Nat} {n :: Nat}. foreach (a :: SArgNode (Bounds d n)) -> forgetCloseCoSlots (pCloseCoSlots a) :~: rawPCloseCoSlots (forgetArgNode a)
+forgetPCloseCoSlots a = case forgetGetMany a of Refl -> forgetProjCloseCoSlots (getMany a)
+
+pCloseCoPlans :: forall {d :: Nat} {n :: Nat}. SArgNode (Bounds d n) -> List (List (CloseCoSlot (Bounds d n)))
+pCloseCoPlans a = projCloseCoPlans (getMany a)
+rawPCloseCoPlans :: ArgNode -> List (List R.CloseCoSlot)
+rawPCloseCoPlans a = rawProjCloseCoPlans (rawGetMany a)
+forgetPCloseCoPlans :: forall {d :: Nat} {n :: Nat}. foreach (a :: SArgNode (Bounds d n)) -> forgetCloseCoPlans (pCloseCoPlans a) :~: rawPCloseCoPlans (forgetArgNode a)
+forgetPCloseCoPlans a = case forgetGetMany a of Refl -> forgetProjCloseCoPlans (getMany a)
+
+pCloseCoTarget :: forall {d :: Nat} {n :: Nat}. SArgNode (Bounds d n) -> CloseCoTarget (Bounds d n)
+pCloseCoTarget a = projCloseCoTarget (getOne a)
+rawPCloseCoTarget :: ArgNode -> R.CloseCoTarget
+rawPCloseCoTarget a = rawProjCloseCoTarget (rawGetOne a)
+forgetPCloseCoTarget :: forall {d :: Nat} {n :: Nat}. foreach (a :: SArgNode (Bounds d n)) -> forgetCloseCoTarget (pCloseCoTarget a) :~: rawPCloseCoTarget (forgetArgNode a)
+forgetPCloseCoTarget a = case forgetGetOne a of Refl -> forgetProjCloseCoTarget (getOne a)
+
 pSizeSub2 :: forall {d :: Nat} {n :: Nat}. SArgNode (Bounds d n) -> SizeSubEv (Bounds (Succ (Succ d)) (Succ (Succ n)))
 pSizeSub2 a = projSizeSub (getUnder2One a)
 rawPSizeSub2 :: ArgNode -> R.SizeSubEv
@@ -1707,6 +2041,14 @@ fromSDescTag SSubRefl as = SNSizeSub (SubRefl (pTy (atArg0 as)))
 fromSDescTag SSubTrans as = SNSizeSub (SubTrans (pSizeSub (atArg0 as)) (pSizeSub (atArg1 as)))
 fromSDescTag (SSubFun tm) as = SNSizeSub (SubFun tm (pTy (atArg0 as)) (pTy (atArg1 as)) (pSizeSub (atArg2 as)) (pSizeSub (atArg3 as)))
 fromSDescTag (SSubDelay s) as = SNSizeSub (SubDelay s (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy (atArg2 as)) (pTy (atArg3 as)) (pSizeOrd (atArg4 as)) (pSizeSub2 (atArg5 as)))
+fromSDescTag (SSubCov s d) as = SNSizeSub (SubCov s d (pTys (atArg0 as)) (pTys (atArg1 as)) (pTy (atArg2 as)) (pTy (atArg3 as)) (pSizeOrd (atArg4 as)))
+fromSDescTag (SSubContra s d) as = SNSizeSub (SubContra s d (pTys (atArg0 as)) (pTys (atArg1 as)) (pTy (atArg2 as)) (pTy (atArg3 as)) (pSizeOrd (atArg4 as)))
+fromSDescTag SCCSlotFresh _ = SNCloseCoSlot CCSlotFresh
+fromSDescTag SCCSlotClose as = SNCloseCoSlot (CCSlotClose (pCloseCoTarget (atArg0 as)))
+fromSDescTag SCCPlan as = SNCloseCoPlan (pCloseCoSlots (atArg0 as))
+fromSDescTag (SCCTCon d) as = SNCloseCoTarget (CCTCon d (pTys (atArg0 as)) (pTys (atArg1 as)) (pCloseCoPlans (atArg2 as)))
+fromSDescTag SCCTDelay as = SNCloseCoTarget (CCTDelay (pTy (atArg0 as)))
+fromSDescTag (SCCTArr tm) as = SNCloseCoTarget (CCTArr tm (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy (atArg2 as)) (pCloseCoTarget (atArg3 as)))
 fromSDescTag (SEMatch s0) _ = SNE (EMatch s0)
 fromSDescTag SEMultOne _ = SNE EMultOne
 fromSDescTag SEMultMany _ = SNE EMultMany
@@ -1746,6 +2088,7 @@ fromSDescTag SESizeSubApp as = SNE (ESizeSubApp (pE (atArg0 as)) (pSizeSub (atAr
 fromSDescTag (SEDelay s) as = SNE (EDelay s (pTy (atArg0 as)) (pTy (atArg1 as)) (pE (atArg2 as)))
 fromSDescTag SEForce as = SNE (EForce (pTy (atArg0 as)) (pSizeOrd (atArg1 as)) (pE (atArg2 as)))
 fromSDescTag SECoerceSize as = SNE (ECoerceSize (pE (atArg0 as)) (pSizeSub (atArg1 as)))
+fromSDescTag SECloseCo as = SNE (ECloseCo (pCloseCoTarget (atArg0 as)) (pE1 (atArg1 as)))
 fromSDescTag (SECon s0 s1 s3) as = SNE (ECon s0 s1 (pTys (atArg0 as)) s3 (pTys (atArg1 as)) (pRArgs (atArg2 as)) (pEs (atArg3 as)))
 fromSDescTag (SECaseLit s2) as = SNE (ECaseLit (pE (atArg0 as)) (pTy (atArg1 as)) s2 (pEs1 (atArg2 as)) (pE1 (atArg3 as)))
 fromSDescTag SECase as = SNE (ECase (pTy (atArg0 as)) (pE (atArg1 as)) (pTy (atArg2 as)) (pEs (atArg3 as)))
@@ -1945,6 +2288,14 @@ fromDescTag SSubRefl as = NSizeSub (R.SubRefl (rawPTy (rawAtArg0 as)))
 fromDescTag SSubTrans as = NSizeSub (R.SubTrans (rawPSizeSub (rawAtArg0 as)) (rawPSizeSub (rawAtArg1 as)))
 fromDescTag (SSubFun tm) as = NSizeSub (R.SubFun tm (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPSizeSub (rawAtArg2 as)) (rawPSizeSub (rawAtArg3 as)))
 fromDescTag (SSubDelay s) as = NSizeSub (R.SubDelay s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPTy (rawAtArg3 as)) (rawPSizeOrd (rawAtArg4 as)) (rawPSizeSub2 (rawAtArg5 as)))
+fromDescTag (SSubCov s d) as = NSizeSub (R.SubCov s d (rawPTys (rawAtArg0 as)) (rawPTys (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPTy (rawAtArg3 as)) (rawPSizeOrd (rawAtArg4 as)))
+fromDescTag (SSubContra s d) as = NSizeSub (R.SubContra s d (rawPTys (rawAtArg0 as)) (rawPTys (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPTy (rawAtArg3 as)) (rawPSizeOrd (rawAtArg4 as)))
+fromDescTag SCCSlotFresh _ = NCloseCoSlot R.CCSlotFresh
+fromDescTag SCCSlotClose as = NCloseCoSlot (R.CCSlotClose (rawPCloseCoTarget (rawAtArg0 as)))
+fromDescTag SCCPlan as = NCloseCoPlan (rawPCloseCoSlots (rawAtArg0 as))
+fromDescTag (SCCTCon d) as = NCloseCoTarget (R.CCTCon d (rawPTys (rawAtArg0 as)) (rawPTys (rawAtArg1 as)) (rawPCloseCoPlans (rawAtArg2 as)))
+fromDescTag SCCTDelay as = NCloseCoTarget (R.CCTDelay (rawPTy (rawAtArg0 as)))
+fromDescTag (SCCTArr tm) as = NCloseCoTarget (R.CCTArr tm (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPCloseCoTarget (rawAtArg3 as)))
 fromDescTag (SEMatch s0) _ = NE (R.EMatch s0)
 fromDescTag SEMultOne _ = NE R.EMultOne
 fromDescTag SEMultMany _ = NE R.EMultMany
@@ -1984,6 +2335,7 @@ fromDescTag SESizeSubApp as = NE (R.ESizeSubApp (rawPE (rawAtArg0 as)) (rawPSize
 fromDescTag (SEDelay s) as = NE (R.EDelay s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPE (rawAtArg2 as)))
 fromDescTag SEForce as = NE (R.EForce (rawPTy (rawAtArg0 as)) (rawPSizeOrd (rawAtArg1 as)) (rawPE (rawAtArg2 as)))
 fromDescTag SECoerceSize as = NE (R.ECoerceSize (rawPE (rawAtArg0 as)) (rawPSizeSub (rawAtArg1 as)))
+fromDescTag SECloseCo as = NE (R.ECloseCo (rawPCloseCoTarget (rawAtArg0 as)) (rawPE1 (rawAtArg1 as)))
 fromDescTag (SECon s0 s1 s3) as = NE (R.ECon s0 s1 (rawPTys (rawAtArg0 as)) s3 (rawPTys (rawAtArg1 as)) (rawPRArgs (rawAtArg2 as)) (rawPEs (rawAtArg3 as)))
 fromDescTag (SECaseLit s2) as = NE (R.ECaseLit (rawPE (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) s2 (rawPEs1 (rawAtArg2 as)) (rawPE1 (rawAtArg3 as)))
 fromDescTag SECase as = NE (R.ECase (rawPTy (rawAtArg0 as)) (rawPE (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPEs (rawAtArg3 as)))
@@ -2183,6 +2535,14 @@ forgetFromSDescTag SSubRefl as = case forgetAtArg0 as of Refl -> case forgetPTy 
 forgetFromSDescTag SSubTrans as = case forgetAtArg0 as of Refl -> case forgetPSizeSub (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPSizeSub (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (SSubFun _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPSizeSub (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPSizeSub (atArg3 as) of Refl -> Refl
 forgetFromSDescTag (SSubDelay _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPTy (atArg3 as) of Refl -> case forgetAtArg4 as of Refl -> case forgetPSizeOrd (atArg4 as) of Refl -> case forgetAtArg5 as of Refl -> case forgetPSizeSub2 (atArg5 as) of Refl -> Refl
+forgetFromSDescTag (SSubCov _ _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPTy (atArg3 as) of Refl -> case forgetAtArg4 as of Refl -> case forgetPSizeOrd (atArg4 as) of Refl -> Refl
+forgetFromSDescTag (SSubContra _ _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPTy (atArg3 as) of Refl -> case forgetAtArg4 as of Refl -> case forgetPSizeOrd (atArg4 as) of Refl -> Refl
+forgetFromSDescTag SCCSlotFresh _ = Refl
+forgetFromSDescTag SCCSlotClose as = case forgetAtArg0 as of Refl -> case forgetPCloseCoTarget (atArg0 as) of Refl -> Refl
+forgetFromSDescTag SCCPlan as = case forgetAtArg0 as of Refl -> case forgetPCloseCoSlots (atArg0 as) of Refl -> Refl
+forgetFromSDescTag (SCCTCon _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCloseCoPlans (atArg2 as) of Refl -> Refl
+forgetFromSDescTag SCCTDelay as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> Refl
+forgetFromSDescTag (SCCTArr _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPCloseCoTarget (atArg3 as) of Refl -> Refl
 forgetFromSDescTag (SEMatch _) _ = Refl
 forgetFromSDescTag SEMultOne _ = Refl
 forgetFromSDescTag SEMultMany _ = Refl
@@ -2219,6 +2579,7 @@ forgetFromSDescTag SESizeSubApp as = case forgetAtArg0 as of Refl -> case forget
 forgetFromSDescTag (SEDelay _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPE (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SEForce as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPSizeOrd (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPE (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SECoerceSize as = case forgetAtArg0 as of Refl -> case forgetPE (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPSizeSub (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SECloseCo as = case forgetAtArg0 as of Refl -> case forgetPCloseCoTarget (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPE1 (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (SECon _ _ _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPRArgs (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPEs (atArg3 as) of Refl -> Refl
 forgetFromSDescTag (SEIntAdd _) as =
     case forgetAtArg0 as of Refl -> case forgetPE (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPE (atArg1 as) of Refl -> Refl
@@ -2635,6 +2996,25 @@ fromDescNodeToSizeSub (R.SubRefl x0) = case fromDescNodeToTy x0 of Refl -> Refl
 fromDescNodeToSizeSub (R.SubTrans x0 x1) = case fromDescNodeToSizeSub x0 of Refl -> case fromDescNodeToSizeSub x1 of Refl -> Refl
 fromDescNodeToSizeSub (R.SubFun _ x0 x1 x2 x3) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToSizeSub x2 of Refl -> case fromDescNodeToSizeSub x3 of Refl -> Refl
 fromDescNodeToSizeSub (R.SubDelay _ x0 x1 x2 x3 x4 x5) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> case fromDescNodeToTy x3 of Refl -> case fromDescNodeToSizeOrd x4 of Refl -> case fromDescNodeToSizeSub x5 of Refl -> Refl
+fromDescNodeToSizeSub (R.SubCov _ _ pre post i j ev) = case fromDescNodeToTys pre of Refl -> case fromDescNodeToTys post of Refl -> case fromDescNodeToTy i of Refl -> case fromDescNodeToTy j of Refl -> case fromDescNodeToSizeOrd ev of Refl -> Refl
+fromDescNodeToSizeSub (R.SubContra _ _ pre post i j ev) = case fromDescNodeToTys pre of Refl -> case fromDescNodeToTys post of Refl -> case fromDescNodeToTy i of Refl -> case fromDescNodeToTy j of Refl -> case fromDescNodeToSizeOrd ev of Refl -> Refl
+
+fromDescNodeToCloseCoSlot :: foreach (raw :: R.CloseCoSlot) -> fromDescNode (toDescCloseCoSlot raw) :~: NCloseCoSlot raw
+fromDescNodeToCloseCoSlot R.CCSlotFresh = Refl
+fromDescNodeToCloseCoSlot (R.CCSlotClose tgt) = case fromDescNodeToCloseCoTarget tgt of Refl -> Refl
+
+fromDescNodeToCloseCoSlots :: foreach (raw :: List R.CloseCoSlot) -> rawProjCloseCoSlots (fromDescTms4 (toDescCloseCoSlots raw)) :~: raw
+fromDescNodeToCloseCoSlots [] = Refl
+fromDescNodeToCloseCoSlots (x : xs) = case fromDescNodeToCloseCoSlot x of Refl -> case fromDescNodeToCloseCoSlots xs of Refl -> Refl
+
+fromDescNodeToCloseCoPlans :: foreach (raw :: List (List R.CloseCoSlot)) -> rawProjCloseCoPlans (fromDescTms4 (toDescCloseCoPlans raw)) :~: raw
+fromDescNodeToCloseCoPlans [] = Refl
+fromDescNodeToCloseCoPlans (p : ps) = case fromDescNodeToCloseCoSlots p of Refl -> case fromDescNodeToCloseCoPlans ps of Refl -> Refl
+
+fromDescNodeToCloseCoTarget :: foreach (raw :: R.CloseCoTarget) -> fromDescNode (toDescCloseCoTarget raw) :~: NCloseCoTarget raw
+fromDescNodeToCloseCoTarget (R.CCTCon _ pre post plans) = case fromDescNodeToTys pre of Refl -> case fromDescNodeToTys post of Refl -> case fromDescNodeToCloseCoPlans plans of Refl -> Refl
+fromDescNodeToCloseCoTarget (R.CCTDelay fn) = case fromDescNodeToTy fn of Refl -> Refl
+fromDescNodeToCloseCoTarget (R.CCTArr _ mf mp a tgt) = case fromDescNodeToTy mf of Refl -> case fromDescNodeToTy mp of Refl -> case fromDescNodeToTy a of Refl -> case fromDescNodeToCloseCoTarget tgt of Refl -> Refl
 
 -- | 'fromDescNode' inverts 'toDescE'.
 fromDescNodeToE :: foreach (raw :: R.Expr) -> fromDescNode (toDescE raw) :~: NE raw
@@ -2678,6 +3058,7 @@ fromDescNodeToE (R.ESizeSubApp x0 x1) = case fromDescNodeToE x0 of Refl -> case 
 fromDescNodeToE (R.EDelay _ x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToE x2 of Refl -> Refl
 fromDescNodeToE (R.EForce x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToSizeOrd x1 of Refl -> case fromDescNodeToE x2 of Refl -> Refl
 fromDescNodeToE (R.ECoerceSize x0 x1) = case fromDescNodeToE x0 of Refl -> case fromDescNodeToSizeSub x1 of Refl -> Refl
+fromDescNodeToE (R.ECloseCo tgt body) = case fromDescNodeToCloseCoTarget tgt of Refl -> case fromDescNodeToE body of Refl -> Refl
 fromDescNodeToE (R.ECon _ _ x2 _ x4 x5 x6) = case fromDescNodeToTys x2 of Refl -> case fromDescNodeToTys x4 of Refl -> case fromDescNodeToRArgs x5 of Refl -> case fromDescNodeToEs x6 of Refl -> Refl
 fromDescNodeToE (R.ECaseLit x0 x1 _ x3 x4) = case fromDescNodeToE x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToEs x3 of Refl -> case fromDescNodeToE x4 of Refl -> Refl
 fromDescNodeToE (R.ECase x0 x1 x2 x3) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToE x1 of Refl -> case fromDescNodeToTy x2 of Refl -> case fromDescNodeToEs x3 of Refl -> Refl

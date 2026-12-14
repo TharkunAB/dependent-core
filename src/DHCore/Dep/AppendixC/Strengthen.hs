@@ -136,11 +136,42 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     tConSpineSound,
  )
-import DHCore.Dep.Ends (applyOrd (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (
+    allFreshPlan (..),
+    applyOrd (..),
+    conPushTy (..),
+    kpushEs (..),
+    kpushKos (..),
+    kpushParams (..),
+    kpushXs (..),
+    planMatchesArgsShift,
+    pushCloseCoEs (..),
+    pushCloseCoKos (..),
+    pushCloseCoXs (..),
+    pushEsOrdR (..),
+    pushKosOrdR (..),
+    pushSizeSubEs (..),
+    pushSizeSubKos (..),
+    pushXsOrdR (..),
+ )
 import DHCore.Dep.Erase (eraseShiftTys, eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshCo, FreshE, FreshK, FreshRCo, FreshSubMultCo, FreshTy, LetIndexOk (..), letIndexSubst)
-import DHCore.Dep.Lemmas (isAtomSizeSubShift, shiftInstK, shiftInstTy, shiftShiftTy, shiftShiftTys, substShiftE, substShiftSubMultCo, substShiftTy)
+import DHCore.Dep.Lemmas (
+    isAtomSizeSubShift,
+    needsEvalSizeSubShift,
+    shiftAppendTys,
+    shiftCloseCoBodyTy,
+    shiftCloseCoInftyTy,
+    shiftInstK,
+    shiftInstTy,
+    shiftShiftTy,
+    shiftShiftTys,
+    shiftTConApp,
+    substShiftE,
+    substShiftSubMultCo,
+    substShiftTy,
+ )
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (..), UnliftedRep (..), litType (..), primRep (..))
@@ -152,6 +183,7 @@ import DHCore.Dep.Sig (
     Con (..),
     Decl (..),
     Eqn (..),
+    Lookup (..),
     LookupAlg (..),
     MultProd (..),
     Slot (..),
@@ -176,6 +208,7 @@ import DHCore.Dep.Step (
  )
 import DHCore.Dep.StepLemmas (
     funSubMultSubst,
+    lenTysShift,
     shiftAllDRight,
     shiftApplyTyArgs,
     shiftCall,
@@ -183,6 +216,7 @@ import DHCore.Dep.StepLemmas (
     shiftCoArrRight,
     shiftCoLamBody,
     shiftCohRepl,
+    shiftDummyArgs,
     shiftFixBody,
     shiftKCoFunRight,
     shiftKFunRight,
@@ -203,6 +237,8 @@ import DHCore.Dep.StepLemmas (
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax (
     Arg (..),
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     Expr (..),
     KCo (..),
@@ -218,6 +254,7 @@ import DHCore.Dep.Syntax (
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    VarianceDir (..),
     adjustAllBody (..),
     adjustCoLamBody (..),
     adjustFixBody (..),
@@ -226,10 +263,14 @@ import DHCore.Dep.Syntax (
     adjustPackWitness (..),
     adjustTLamBody (..),
     altTy (..),
+    appendTys (..),
     applyArgs (..),
     caseTerm (..),
+    closeCoBodyTy (..),
+    closeCoInftyTy (..),
     coerRepl (..),
     cohEvidence (..),
+    dummyArgs (..),
     instCo (..),
     instKindCo (..),
     instRCo (..),
@@ -238,6 +279,7 @@ import DHCore.Dep.Syntax (
     instTy (..),
     isAtomSizeSub (..),
     isAtomSubMult (..),
+    lenTys (..),
     lowerTy (..),
     openPackArms (..),
     openPackBody (..),
@@ -246,6 +288,9 @@ import DHCore.Dep.Syntax (
     retainedCaseTerm (..),
     revTys (..),
     shiftArgs (..),
+    shiftCloseCoPlans (..),
+    shiftCloseCoSlots (..),
+    shiftCloseCoTarget (..),
     shiftCo (..),
     shiftCos (..),
     shiftE (..),
@@ -287,6 +332,9 @@ import DHCore.Dep.Syntax (
 import DHCore.Dep.Typing (
     AltsOkM (..),
     AltsROkM (..),
+    CloseCoConsOk (..),
+    CloseCoSlotsOk (..),
+    CloseCoTargetOk (..),
     CoArgs (..),
     CoHas (..),
     Entry (..),
@@ -294,6 +342,7 @@ import DHCore.Dep.Typing (
     FieldMultsOk (..),
     HasKind (..),
     HasTypeM (..),
+    IsCloseCoVal (..),
     IsSizeOrdPred (..),
     KArgs (..),
     KCoHas (..),
@@ -319,7 +368,7 @@ import DHCore.Dep.Typing (
     sameLenKindsShift,
     shiftEntry (..),
  )
-import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltTy, shiftSizeOrdPred, stepWk)
+import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltTy, shiftSizeOrdPred, shiftSizeSortKind, stepWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -1182,6 +1231,7 @@ matchHeadStrengthenShift sig c g f ins (MHTyped hk) = case kindStrengthenShift s
     StrengthenKind (Is (KFun (TTm (EDelay _ _ _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (EForce _ _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ECoerceSize _ _)) _ _)) eq _ -> case eq of {}
+    StrengthenKind (Is (KFun (TTm (ECloseCo _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TVar _) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun TMatchability _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun TMultiplicity _ _)) eq _ -> case eq of {}
@@ -3171,6 +3221,193 @@ sizeSubStrengthenShift sig c g (SubDelay s i k f h le pw) ins (SSubDelay ki kk k
                                                                                                 Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero h) of
                                                                                                     Refl -> case shiftTyInj (Succ (Succ c)) (TApp (shiftTy Zero (shiftTy Zero h)) (TVar (Succ Zero))) p2 Refl of
                                                                                                         Refl -> StrengthenSizeSub (Is (TDelayed s i f)) (Is (TDelayed s k h)) Refl Refl (SSubDelay ki0 kk0 kf0 kh0 dle0 dpw0)
+sizeSubStrengthenShift sig c g (SubCov s d pre post i j ev) ins (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
+    case lookupVal sig ld of
+        Is (MkDecl ks _) -> case shiftSizeSortKind c s of
+            Refl -> case lenTysShift c pre of
+                Refl -> case lenTysShift c post of
+                    Refl -> case shiftAppendTys c pre (i : post) of
+                        Refl -> case shiftAppendTys c pre (j : post) of
+                            Refl -> case sameLenKindsShift c ks (appendTys pre (i : post)) of
+                                Refl -> case shiftTConApp c d (appendTys pre (i : post)) of
+                                    Refl -> case shiftTConApp c d (appendTys pre (j : post)) of
+                                        Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (i : post))) ins ka1 of
+                                            StrengthenKind (Is k1) eq1 ka10 -> case expectKType c k1 eq1 of
+                                                Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (j : post))) ins ka2 of
+                                                    StrengthenKind (Is k2) eq2 ka20 -> case expectKType c k2 eq2 of
+                                                        Refl -> case kindStrengthenShift sig c g i ins ki of
+                                                            StrengthenKind (Is kik) eqi ki0 -> case expectKSizeSort c s kik eqi of
+                                                                Refl -> case kindStrengthenShift sig c g j ins kj of
+                                                                    StrengthenKind (Is kjk) eqj kj0 -> case expectKSizeSort c s kjk eqj of
+                                                                        Refl -> case sizeOrdStrengthenShift sig c g ev ins dev of
+                                                                            StrengthenSizeOrd (Is w) Refl dev0 -> case w of
+                                                                                TSizeLe _ i' j' -> case shiftTyInj c i i' Refl of
+                                                                                    Refl -> case shiftTyInj c j j' Refl of
+                                                                                        Refl ->
+                                                                                            StrengthenSizeSub
+                                                                                                (Is (tConApp d (appendTys pre (i : post))))
+                                                                                                (Is (tConApp d (appendTys pre (j : post))))
+                                                                                                Refl
+                                                                                                Refl
+                                                                                                (SSubCov ld lk sl ka10 ka20 ki0 kj0 pc dev0)
+sizeSubStrengthenShift sig c g (SubContra s d pre post i j ev) ins (SSubContra ld lk sl ka1 ka2 ki kj pc dev) =
+    case lookupVal sig ld of
+        Is (MkCoDecl ks _) -> case shiftSizeSortKind c s of
+            Refl -> case lenTysShift c pre of
+                Refl -> case lenTysShift c post of
+                    Refl -> case shiftAppendTys c pre (i : post) of
+                        Refl -> case shiftAppendTys c pre (j : post) of
+                            Refl -> case sameLenKindsShift c ks (appendTys pre (i : post)) of
+                                Refl -> case shiftTConApp c d (appendTys pre (i : post)) of
+                                    Refl -> case shiftTConApp c d (appendTys pre (j : post)) of
+                                        Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (i : post))) ins ka1 of
+                                            StrengthenKind (Is k1) eq1 ka10 -> case expectKType c k1 eq1 of
+                                                Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (j : post))) ins ka2 of
+                                                    StrengthenKind (Is k2) eq2 ka20 -> case expectKType c k2 eq2 of
+                                                        Refl -> case kindStrengthenShift sig c g i ins ki of
+                                                            StrengthenKind (Is kik) eqi ki0 -> case expectKSizeSort c s kik eqi of
+                                                                Refl -> case kindStrengthenShift sig c g j ins kj of
+                                                                    StrengthenKind (Is kjk) eqj kj0 -> case expectKSizeSort c s kjk eqj of
+                                                                        Refl -> case sizeOrdStrengthenShift sig c g ev ins dev of
+                                                                            StrengthenSizeOrd (Is w) Refl dev0 -> case w of
+                                                                                TSizeLe _ j' i' -> case shiftTyInj c j j' Refl of
+                                                                                    Refl -> case shiftTyInj c i i' Refl of
+                                                                                        Refl ->
+                                                                                            StrengthenSizeSub
+                                                                                                (Is (tConApp d (appendTys pre (i : post))))
+                                                                                                (Is (tConApp d (appendTys pre (j : post))))
+                                                                                                Refl
+                                                                                                Refl
+                                                                                                (SSubContra ld lk sl ka10 ka20 ki0 kj0 pc dev0)
+
+-- | Invert @shiftCloseCoSlots c plan :~: allFreshPlan slots@.
+shiftCloseCoSlotsAllFreshInv ::
+    foreach (c :: Nat) (slots :: List Slot) (plan :: List CloseCoSlot) ->
+    shiftCloseCoSlots c plan :~: allFreshPlan slots ->
+    plan :~: allFreshPlan slots
+shiftCloseCoSlotsAllFreshInv _ [] [] Refl = Refl
+shiftCloseCoSlotsAllFreshInv c (_ : ss) (CCSlotFresh : ps) Refl =
+    case shiftCloseCoSlotsAllFreshInv c ss ps Refl of Refl -> Refl
+shiftCloseCoSlotsAllFreshInv _ (_ : _) (CCSlotClose _ : _) eq = case eq of {}
+shiftCloseCoSlotsAllFreshInv _ [] (_ : _) eq = case eq of {}
+shiftCloseCoSlotsAllFreshInv _ (_ : _) [] eq = case eq of {}
+
+-- | Unshift the finite-size field equality inside 'CCSFieldClose'.
+closeCoSlotsUnshiftEqB ::
+    foreach (c :: Nat) (k :: Nat) (pre :: List Ty) (post :: List Ty) (f :: Ty) (tgt :: CloseCoTarget) ->
+    substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys (shiftTys Zero (shiftTys c pre)) (TSizeFin (TVar Zero) : shiftTys Zero (shiftTys c post)))))) f :~: closeCoBodyTy (shiftCloseCoTarget c tgt) ->
+    substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))) f :~: closeCoBodyTy tgt
+closeCoSlotsUnshiftEqB c k pre post f tgt eq =
+    let env = dummyArgs k (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))
+     in case shiftParamsDTy Zero (Succ c) env f of
+            Refl -> case shiftDummyArgs (Succ c) k (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))) of
+                Refl -> case shiftTyArgs (Succ c) (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) of
+                    Refl -> case shiftRevTys (Succ c) (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+                        Refl -> case shiftAppendTys (Succ c) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+                            Refl -> case shiftShiftTys (LEZero :: LE Zero c) pre of
+                                Refl -> case shiftShiftTys (LEZero :: LE Zero c) post of
+                                    Refl -> case shiftCloseCoBodyTy c tgt of
+                                        Refl -> shiftTyInj (Succ c) (substParamsD Zero env f) (closeCoBodyTy tgt) eq
+
+-- | Unshift the infinity-size field equality inside 'CCSFieldClose'.
+closeCoSlotsUnshiftEqI ::
+    foreach (c :: Nat) (k :: Nat) (pre :: List Ty) (post :: List Ty) (f :: Ty) (tgt :: CloseCoTarget) ->
+    substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys (shiftTys c pre) (TSizeInfty : shiftTys c post))))) f :~: closeCoInftyTy (shiftCloseCoTarget c tgt) ->
+    substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys pre (TSizeInfty : post))))) f :~: closeCoInftyTy tgt
+closeCoSlotsUnshiftEqI c k pre post f tgt eq =
+    let env = dummyArgs k (tyArgs (revTys (appendTys pre (TSizeInfty : post))))
+     in case shiftParamsDTy Zero c env f of
+            Refl -> case shiftDummyArgs c k (tyArgs (revTys (appendTys pre (TSizeInfty : post)))) of
+                Refl -> case shiftTyArgs c (revTys (appendTys pre (TSizeInfty : post))) of
+                    Refl -> case shiftRevTys c (appendTys pre (TSizeInfty : post)) of
+                        Refl -> case shiftAppendTys c pre (TSizeInfty : post) of
+                            Refl -> case shiftCloseCoInftyTy c tgt of
+                                Refl -> shiftTyInj c (substParamsD Zero env f) (closeCoInftyTy tgt) eq
+
+-- | Strengthen 'CloseCoSlotsOk' past 'Insert'.
+closeCoSlotsOkStrengthenShift ::
+    forall en g' x.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (k :: Nat) (pre :: List Ty) (post :: List Ty) (slots :: List Slot) (plan :: List CloseCoSlot) ->
+    Insert c en g g' ->
+    CloseCoSlotsOk sig g' k x (shiftTys c pre) (shiftTys c post) slots (shiftCloseCoSlots c plan) ->
+    CloseCoSlotsOk sig g k x pre post slots plan
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ [] [] _ CCSNil = CCSNil
+closeCoSlotsOkStrengthenShift sig c g k pre post (SPrimField _ : slots) (CCSlotFresh : plan) ins (CCSPrim rest) =
+    CCSPrim (closeCoSlotsOkStrengthenShift sig c g k pre post slots plan ins rest)
+closeCoSlotsOkStrengthenShift sig c g k pre post (SField _ _ : slots) (CCSlotFresh : plan) ins (CCSFieldFresh fbmp fbf frmp frf rest) =
+    CCSFieldFresh fbmp fbf frmp frf (closeCoSlotsOkStrengthenShift sig c g (Succ k) pre post slots plan ins rest)
+closeCoSlotsOkStrengthenShift sig c g k pre post (SField _ f : slots) (CCSlotClose tgt : plan) ins (CCSFieldClose fbmp fbf frmp okTgt eqB eqI rest) =
+    CCSFieldClose
+        fbmp
+        fbf
+        frmp
+        (closeCoTargetOkStrengthenShift sig c g tgt ins okTgt)
+        (closeCoSlotsUnshiftEqB c k pre post f tgt eqB)
+        (closeCoSlotsUnshiftEqI c k pre post f tgt eqI)
+        (closeCoSlotsOkStrengthenShift sig c g (Succ k) pre post slots plan ins rest)
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ [] (_ : _) _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (_ : _) [] _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (SEx _ : _) (_ : _) _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (SEq _ : _) (_ : _) _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (SEqR _ : _) (_ : _) _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (SSizeOrd _ _ _ _ : _) (_ : _) _ ok = case ok of {}
+closeCoSlotsOkStrengthenShift _ _ _ _ _ _ (SPrimField _ : _) (CCSlotClose _ : _) _ ok = case ok of {}
+
+-- | Strengthen 'CloseCoConsOk' past 'Insert'.
+closeCoConsOkStrengthenShift ::
+    forall en g' x.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (pre :: List Ty) (post :: List Ty) (cs :: List Con) (plans :: List (List CloseCoSlot)) ->
+    Insert c en g g' ->
+    CloseCoConsOk sig g' x (shiftTys c pre) (shiftTys c post) cs (shiftCloseCoPlans c plans) ->
+    CloseCoConsOk sig g x pre post cs plans
+closeCoConsOkStrengthenShift _ _ _ _ _ [] [] _ CCCNil = CCCNil
+closeCoConsOkStrengthenShift sig c g pre post (MkCon slots : cs) (plan : plans) ins ok = case ok of
+    CCCConsFresh fs rest -> case shiftCloseCoSlotsAllFreshInv c slots plan Refl of
+        Refl -> CCCConsFresh fs (closeCoConsOkStrengthenShift sig c g pre post cs plans ins rest)
+    CCCConsFields slotsOk rest ->
+        CCCConsFields
+            (closeCoSlotsOkStrengthenShift sig c g Zero pre post slots plan ins slotsOk)
+            (closeCoConsOkStrengthenShift sig c g pre post cs plans ins rest)
+closeCoConsOkStrengthenShift _ _ _ _ _ [] (_ : _) _ ok = case ok of {}
+closeCoConsOkStrengthenShift _ _ _ _ _ (_ : _) [] _ ok = case ok of {}
+
+-- | Strengthen 'CloseCoTargetOk' past 'Insert'.
+closeCoTargetOkStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (tgt :: CloseCoTarget) ->
+    Insert c en g g' ->
+    CloseCoTargetOk sig g' (shiftCloseCoTarget c tgt) ->
+    CloseCoTargetOk sig g tgt
+closeCoTargetOkStrengthenShift sig c g (CCTCon d pre post plans) ins (CCTOkCon ld lk sl kInf kFin csOk) =
+    case lookupVal sig ld of
+        Is (MkCoDecl ks cs) -> case lenTysShift c pre of
+            Refl -> case lenTysShift c post of
+                Refl -> case shiftAppendTys c pre (TSizeInfty : post) of
+                    Refl -> case sameLenKindsShift c ks (appendTys pre (TSizeInfty : post)) of
+                        Refl -> case shiftTConApp c d (appendTys pre (TSizeInfty : post)) of
+                            Refl -> case shiftAppendTys (Succ c) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+                                Refl -> case shiftShiftTys (LEZero :: LE Zero c) pre of
+                                    Refl -> case shiftShiftTys (LEZero :: LE Zero c) post of
+                                        Refl -> case shiftTConApp (Succ c) d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+                                            Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (TSizeInfty : post))) ins kInf of
+                                                StrengthenKind (Is ki1) eq1 kInf0 -> case expectKType c ki1 eq1 of
+                                                    Refl -> case kindStrengthenShift sig (Succ c) (EType (KTy TSize) : g) (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) (InsS ins) kFin of
+                                                        StrengthenKind (Is ki2) eq2 kFin0 -> case expectKType (Succ c) ki2 eq2 of
+                                                            Refl -> CCTOkCon ld lk sl kInf0 kFin0 (closeCoConsOkStrengthenShift sig c g pre post cs plans ins csOk)
+closeCoTargetOkStrengthenShift sig c g (CCTDelay fn) ins (CCTOkDelay kfn) =
+    case kindStrengthenShift sig c g fn ins kfn of
+        StrengthenKind (Is kfk) Refl kfn0 -> case kfk of
+            KFun _ dom res -> case shiftKindInj c (KTy TSize) dom Refl of
+                Refl -> case expectKType (Succ c) res Refl of
+                    Refl -> CCTOkDelay kfn0
+closeCoTargetOkStrengthenShift sig c g (CCTArr _ mf mp a tgt) ins (CCTOkArr kmf kmp ka okTgt) =
+    case kindStrengthenShift sig c g mf ins kmf of
+        StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
+            Refl -> case kindStrengthenShift sig c g mp ins kmp of
+                StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
+                    Refl -> case kindStrengthenShift sig c g a ins ka of
+                        StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
+                            Refl -> CCTOkArr kmf0 kmp0 ka0 (closeCoTargetOkStrengthenShift sig c g tgt ins okTgt)
 
 -- | Exact shifted-endpoints corollary of 'sizeSubStrengthenShift'.
 sizeSubStrengthenShiftEq ::
@@ -3732,6 +3969,12 @@ tyStrengthenShift sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
         StrengthenTy (Is a) Refl de0 -> case sizeSubStrengthenShift sig c g sc ins dsc of
             StrengthenSizeSub (Is a') (Is b) eqa Refl dsc0 -> case shiftTyInj c a a' eqa of
                 Refl -> StrengthenTy (Is b) Refl (TyCoerceSize de0 dsc0)
+tyStrengthenShift sig c g (ECloseCo tgt body) ins (TyCloseCo okTgt db) =
+    case shiftCloseCoInftyTy c tgt of
+        Refl -> case shiftCloseCoBodyTy c tgt of
+            Refl -> case tyStrengthenShift sig (Succ c) (EType (KTy TSize) : g) body (InsS ins) db of
+                StrengthenTy (Is tb) eqb db0 -> case shiftTyInj (Succ c) (closeCoBodyTy tgt) tb eqb of
+                    Refl -> StrengthenTy (Is (closeCoInftyTy tgt)) Refl (TyCloseCo (closeCoTargetOkStrengthenShift sig c g tgt ins okTgt) db0)
 
 -- | Strengthen 'AltsOk' past 'Insert'.
 altsStrengthenShift ::
@@ -4098,6 +4341,31 @@ expectTPrim _ (TCApp _ _) eq = case eq of {}
 expectTPrim _ (TPro _ _ _ _) eq = case eq of {}
 expectTPrim _ (TTm _) eq = case eq of {}
 
+-- | 'IsCloseCoVal' strengthens past a shift.
+isCloseCoValUnshift :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> IsCloseCoVal (shiftCloseCoTarget c tgt) -> IsCloseCoVal tgt
+isCloseCoValUnshift _ (CCTDelay _) ICCVDelay = ICCVDelay
+isCloseCoValUnshift _ (CCTArr _ _ _ _ _) ICCVArr = ICCVArr
+isCloseCoValUnshift _ (CCTCon _ _ _ _) icv = case icv of {}
+
+-- | Outcome of inverting a 'Lookup' inside @shiftCloseCoPlans c plans@.
+type LookupShiftPlansInv :: Nat -> List (List CloseCoSlot) -> Nat -> List CloseCoSlot -> Type
+data LookupShiftPlansInv c plans idx plan' where
+    LookupShiftPlansInv ::
+        Is plan ->
+        plan' :~: shiftCloseCoSlots c plan ->
+        Lookup plans idx plan ->
+        LookupShiftPlansInv c plans idx plan'
+
+-- | Invert a 'Lookup' inside @shiftCloseCoPlans c plans@.
+lookupShiftCloseCoPlansInv ::
+    forall idx plan'.
+    foreach (c :: Nat) (plans :: List (List CloseCoSlot)) ->
+    Lookup (shiftCloseCoPlans c plans) idx plan' ->
+    LookupShiftPlansInv c plans idx plan'
+lookupShiftCloseCoPlansInv _ (p : _) LHere = LookupShiftPlansInv (Is p) Refl LHere
+lookupShiftCloseCoPlansInv c (_ : ps) (LThere l) = case lookupShiftCloseCoPlansInv c ps l of
+    LookupShiftPlansInv p Refl l0 -> LookupShiftPlansInv p Refl (LThere l0)
+
 -- | Contextual 'Value' strengthens past a shift.
 valueStrengthenShift ::
     forall en g'.
@@ -4131,6 +4399,8 @@ valueStrengthenShift sig c g (ESubMult v sc) ins (VSubMult eq vv) = case isAtomS
     Refl -> VSubMult eq (valueStrengthenShift sig c g v ins vv)
 valueStrengthenShift sig c g (ECoerceSize v sc) ins (VCoerceSize eq vv) = case isAtomSizeSubShift c sc of
     Refl -> VCoerceSize eq (valueStrengthenShift sig c g v ins vv)
+valueStrengthenShift sig c g (ECloseCo tgt v) ins (VCloseCo icv vv) =
+    VCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv)
 valueStrengthenShift sig c g (ECastR body rco) ins (VCastR crv) = VCastR (castRValStrengthenShift sig c g body rco ins crv)
 valueStrengthenShift _ _ _ (EVar _) _ val = case val of {}
 valueStrengthenShift _ _ _ (EIntAdd _ _ _) _ val = case val of {}
@@ -4190,6 +4460,10 @@ castRValStrengthenShift sig c g v rco ins crv = case crv of
         Refl -> case v of
             ECoerceSize v0 sc -> case isAtomSizeSubShift c sc of
                 Refl -> CRVCoerceSize eq (valueStrengthenShift sig c g v0 ins vv)
+    CRVCloseCo icv vv -> case unshiftE c v Refl of
+        Refl -> case v of
+            ECloseCo tgt v0 ->
+                CRVCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v0 (InsS ins) vv)
     CRVNew ready neq drco eq -> case unshiftE c v Refl of
         Refl -> case v of
             ECon _ _ _ _ _ _ es -> case rcoStrengthenShift sig c g rco ins drco of
@@ -4709,6 +4983,12 @@ stepStrengthenCore sig c g e ins st = case st of
         Refl -> case e of
             ECast (ECoerceSize v sc) co -> case isAtomSizeSubShift c sc of
                 Refl -> StepFrom (ECastR (ECoerceSize v sc) (RCoSub co)) (SCastCoerceSize eq (valueStrengthenShift sig c g v ins vv))
+    SCastCloseCo icv vv -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ECloseCo tgt v) co ->
+                StepFrom
+                    (ECastR (ECloseCo tgt v) (RCoSub co))
+                    (SCastCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
     SSizeOrdBeta -> case unshiftE c e Refl of
         Refl -> case e of
             ESizeOrdApp (ESizeOrdLam _ b) ev -> StepFrom (substE Zero (sizeOrdRepl ev) b) SSizeOrdBeta
@@ -4745,19 +5025,86 @@ stepStrengthenCore sig c g e ins st = case st of
             ECoerceSize e0 (SubCast sc co) -> StepFrom (ECast (ECoerceSize (ECast e0 (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co)) SCoerceSizeCast
     SCoerceSizeCong eq st1 -> case unshiftE c e Refl of
         Refl -> case e of
-            ECoerceSize e0 sc -> case isAtomSizeSubShift c sc of
+            ECoerceSize e0 sc -> case needsEvalSizeSubShift c sc of
                 Refl -> case stepStrengthenCore sig c g e0 ins st1 of
                     StepFrom e1 st0 -> StepFrom (ECoerceSize e1 sc) (SCoerceSizeCong eq st0)
+    SCoerceSizeConCov ready ld lc -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoerceSize (ECon d con ts _ xs kos es) (SubCov _ _ pre post i j ev) -> case shiftAppendTys c pre (i : post) of
+                Refl -> case shiftTysInj c ts (appendTys pre (i : post)) Refl of
+                    Refl -> case lookupVal sig ld of
+                        Is (MkDecl _ cs) -> case lookupVal cs lc of
+                            Is (MkCon slots) ->
+                                StepFrom
+                                    ( ECon
+                                        d
+                                        con
+                                        (appendTys pre (j : post))
+                                        (slotOrder slots)
+                                        xs
+                                        (pushSizeSubKos VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                        (pushSizeSubEs sig VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                    )
+                                    (SCoerceSizeConCov (readyUnshift c es ready) ld lc)
+    SCoerceSizeConContra ready ld lc -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoerceSize (ECon d con ts _ xs kos es) (SubContra _ _ pre post i j ev) -> case shiftAppendTys c pre (i : post) of
+                Refl -> case shiftTysInj c ts (appendTys pre (i : post)) Refl of
+                    Refl -> case lookupVal sig ld of
+                        Is (MkCoDecl _ cs) -> case lookupVal cs lc of
+                            Is (MkCon slots) ->
+                                StepFrom
+                                    ( ECon
+                                        d
+                                        con
+                                        (appendTys pre (j : post))
+                                        (slotOrder slots)
+                                        xs
+                                        (pushSizeSubKos VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                        (pushSizeSubEs sig VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                    )
+                                    (SCoerceSizeConContra (readyUnshift c es ready) ld lc)
     SCoerceSizeAppFun vv -> case unshiftE c e Refl of
         Refl -> case e of
             EApp (ECoerceSize v (SubFun _ _ _ s1 s2)) arg ->
                 StepFrom (ECoerceSize (EApp v (ECoerceSize arg s1)) s2) (SCoerceSizeAppFun (valueStrengthenShift sig c g v ins vv))
+    SCloseCoCong st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECloseCo tgt body -> case stepStrengthenCore sig (Succ c) (EType (KTy TSize) : g) body (InsS ins) st1 of
+                StepFrom body0 st0 -> StepFrom (ECloseCo tgt body0) (SCloseCoCong st0)
+    SCloseCoCon ready lp pma -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECloseCo (CCTCon d pre post plans) (ECon _ con _ ord xs kos es) ->
+                case lookupShiftCloseCoPlansInv c plans lp of
+                    LookupShiftPlansInv (Is plan) Refl lp0 -> case planMatchesArgsShift c (Succ c) plan ord xs kos es of
+                        Refl ->
+                            StepFrom
+                                (ECon d con (appendTys pre (TSizeInfty : post)) ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es))
+                                (SCloseCoCon (readyUnshift (Succ c) es ready) lp0 pma)
+    SForceCloseCo vv -> case unshiftE c e Refl of
+        Refl -> case e of
+            EForce j _ (ECloseCo (CCTDelay _) v) ->
+                StepFrom
+                    (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v))
+                    (SForceCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
+    SAppCloseCo vv -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ECloseCo (CCTArr _ _ _ _ tgt) v) arg ->
+                StepFrom
+                    (ECloseCo tgt (EApp v (shiftE Zero arg)))
+                    (SAppCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
     SPushRAppCS vv -> case unshiftE c e Refl of
         Refl -> case e of
             EApp (ECastR (ECoerceSize v sc@(SubFun _ _ _ _ _)) rco) x ->
                 StepFrom
                     (ECastR (EApp (ECoerceSize v sc) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x))
                     (SPushRAppCS (valueStrengthenShift sig c g v ins vv))
+    SPushRAppCloseCo vv -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ECastR (ECloseCo tgt@(CCTArr _ _ _ _ _) v) rco) x ->
+                StepFrom
+                    (ECastR (EApp (ECloseCo tgt v) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x))
+                    (SPushRAppCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
     SPushRSizeOrdAppLt drco -> case unshiftE c e Refl of
         Refl -> case e of
             ESizeOrdApp (ECastR (ESizeOrdLam (TSizeLt s i1 j1) b) rco) ev -> case rcoStrengthenShift sig c g rco ins drco of
@@ -4808,6 +5155,11 @@ stepStrengthenCore sig c g e ins st = case st of
                                         StepFrom
                                             (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
                                             (SPushRForce (DVCoerceDelay (valueStrengthenShift sig c g v0 ins vv)) drco0)
+                            DVCloseCoDelay vv -> case v of
+                                ECloseCo (CCTDelay _) v0 ->
+                                    StepFrom
+                                        (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
+                                        (SPushRForce (DVCloseCoDelay (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v0 (InsS ins) vv)) drco0)
 
 -- | Lemma C.11 part 7 (shifted form): a contextual step from @shiftE c e@ comes from a step from @e@.
 stepStrengthenShift ::

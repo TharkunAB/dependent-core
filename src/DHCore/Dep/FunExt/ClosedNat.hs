@@ -41,7 +41,7 @@ typedNominalSteps _ _ _ typed StarRefl = (typed, StarRefl)
 typedNominalSteps sig ws e typed (StarStep step rest) =
     case stepTarget sig [] e step of
         Is next -> case typedNominalSteps sig ws next (preserve sig ws e typed step) rest of
-            (typedEnd, trace) -> (typedEnd, StarStep (stepParNom sig e step) trace)
+            (typedEnd, trace) -> (typedEnd, starTrans (stepParNom sig e step) trace)
 
 -- | Recursively settle the predecessor after forcing the outer constructor.
 settleMuNat ::

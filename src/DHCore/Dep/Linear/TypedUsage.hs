@@ -1560,6 +1560,7 @@ checkTypedUsageRes sig g e d = case e of
     EDelay _ _ _ _ -> Nothing
     EForce _ _ _ -> Nothing
     ECoerceSize _ _ -> Nothing
+    ECloseCo _ _ -> Nothing
     ETy _ -> case d of {}
 
 -- | Check graded usage over a verified 'HasType' derivation in context @g@.

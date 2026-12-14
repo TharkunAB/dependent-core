@@ -69,14 +69,14 @@ import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme 
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecksM (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Context (Insert (InsZ), Relax (RSame), coEnds, coEndsArgs, kcoEnds, kindOfD, rcoEnds, relaxAll, tConSpineConApp, tConSpineSound, typeOfD)
 import DHCore.Dep.ContextRelevance (relWfCtx)
-import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (allFreshPlan (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), planMatchesArgs (..), pushCloseCoEs (..), pushCloseCoKos (..), pushCloseCoXs (..), pushEsOrdR (..), pushKosOrdR (..), pushSizeSubEs (..), pushSizeSubKos (..), pushXsOrdR (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters (..), sameRegistryParameters)
 import DHCore.Dep.Family.Select (selectAt)
-import DHCore.Dep.Fresh (freshDecTy, letIndexDec, neqDec)
+import DHCore.Dep.Fresh (FreshK (..), FreshTy (..), FreshTys (..), freshDecK, freshDecTy, freshDecTys, freshFlagTy (..), letIndexDec, neqDec)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Indexed.Params qualified as IP
@@ -98,6 +98,7 @@ import DHCore.Dep.Syntax hiding (instKind)
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (kindWk, wfKindWk)
 import DHCore.Type (decEqNat)
+import Data.Bool (Bool (..))
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -1288,8 +1289,9 @@ fieldsReady ord es = case scanFields onlyLiteral ord es of
 
 -- | Scan constructor fields in strict evaluation order without coercion premises.
 scanPureFields ::
+    forall g.
     foreach (sig :: Sig) (ord :: List SlotTag) (es :: List Expr) ->
-    Maybe (FieldProgress ELit (PrimFieldReduction sig []) ord es)
+    Maybe (FieldProgress ELit (PrimFieldReduction sig g) ord es)
 scanPureFields _ [] [] = Just (AllReady ReadyEnd)
 scanPureFields _ [] (_ : _) = Nothing
 scanPureFields sig (TagTy : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseTy res)
@@ -1299,9 +1301,15 @@ scanPureFields sig (TagCo : ord) es = scanPureFields sig ord es >>=? \res -> Jus
 scanPureFields sig (TagTm : ord) (e : es) = scanPureFields sig ord es >>=? \res -> Just (skipLazy e LazyTm res)
 scanPureFields sig (TagPrim : ord) (e : es) = case e of
     ELit l -> scanPureFields sig ord es >>=? \res -> Just (skipLiteral l e Refl res)
-    _ -> stepPure sig e >>=? \(Stepped v st) -> Just (NextField (Is (v : es)) (FieldHere (FieldReduces st)))
+    _ -> stepPureIn sig e >>=? \(Stepped v st) -> Just (NextField (Is (v : es)) (FieldHere (FieldReduces st)))
 scanPureFields _ (TagTm : _) [] = Nothing
 scanPureFields _ (TagPrim : _) [] = Nothing
+
+-- | Decide whether a 'CloseCoTarget' yields a value when wrapping a value.
+isCloseCoValDec :: foreach (tgt :: CloseCoTarget) -> Maybe (IsCloseCoVal tgt)
+isCloseCoValDec (CCTDelay _) = Just ICCVDelay
+isCloseCoValDec (CCTArr _ _ _ _ _) = Just ICCVArr
+isCloseCoValDec (CCTCon _ _ _ _) = Nothing
 
 -- | Recognize premise-free values polymorphically in any context @g@.
 valuePure :: forall g. foreach (sig :: Sig) (e :: Expr) -> Maybe (Value sig g e)
@@ -1323,6 +1331,7 @@ valuePure _ (ESizeOrdLam _ _) = Just VSizeOrdLam
 valuePure _ (ESizeSubLam _ _ _) = Just VSizeSubLam
 valuePure _ (EDelay _ _ _ _) = Just VDelay
 valuePure sig (ECoerceSize v sc) = isTrue (isAtomSizeSub sc) Refl >>=? \eq -> valuePure sig v >>=? \vv -> Just (VCoerceSize eq vv)
+valuePure sig (ECloseCo tgt v) = isCloseCoValDec tgt >>=? \iccv -> valuePure sig v >>=? \vv -> Just (VCloseCo iccv vv)
 valuePure _ (ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord es
 valuePure _ (ESolo _) = Just VSolo
 valuePure _ (ELit _) = Just VLit
@@ -1353,6 +1362,7 @@ castRValPure _ (ESizeOrdLam _ _) _ = Just (CRVLam LVSizeOrdLam)
 castRValPure _ (ESizeSubLam _ _ _) _ = Just (CRVLam LVSizeSubLam)
 castRValPure _ (EDelay _ _ _ _) _ = Just CRVDelay
 castRValPure sig (ECoerceSize v sc) _ = isTrue (isAtomSizeSub sc) Refl >>=? \eq -> valuePure sig v >>=? \vv -> Just (CRVCoerceSize eq vv)
+castRValPure sig (ECloseCo tgt v) _ = isCloseCoValDec tgt >>=? \iccv -> valuePure sig v >>=? \vv -> Just (CRVCloseCo iccv vv)
 castRValPure sig (EPack _ _ payload) _ = valuePure sig payload >>=? \vp -> Just (CRVPack vp)
 castRValPure sig (ESubMult v sc) _ = isTrue (isAtomSubMult sc) Refl >>=? \eq -> valuePure sig v >>=? \vv -> Just (CRVSubMult eq vv)
 castRValPure _ _ _ = Nothing
@@ -1368,145 +1378,158 @@ funSubMultDec _ = Nothing
 coercion typing premise use 'stepOf' or 'stepOfIn'.
 -}
 stepPure :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Stepped sig [] e)
-stepPure _ (EMatch _) = Nothing
-stepPure _ EMultOne = Nothing
-stepPure _ EMultMany = Nothing
-stepPure _ (EMultMul _ _) = Nothing
-stepPure _ ESize0 = Nothing
-stepPure _ (ESizeUp _) = Nothing
-stepPure _ (ESizeMax _ _) = Nothing
-stepPure _ (ESizeFin _) = Nothing
-stepPure _ ESizeInfty = Nothing
-stepPure _ (ELit _) = Nothing
-stepPure _ (ESolo _) = Nothing
-stepPure _ (EApp (ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
-stepPure _ (EApp (ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
-stepPure sig (EApp f@(ESubMult v sc) x) = case sc of
+stepPure = stepPureIn @[]
+
+-- | Context-polymorphic premise-free single-step reduction on raw syntax.
+stepPureIn :: forall g. foreach (sig :: Sig) (e :: Expr) -> Maybe (Stepped sig g e)
+stepPureIn _ (EMatch _) = Nothing
+stepPureIn _ EMultOne = Nothing
+stepPureIn _ EMultMany = Nothing
+stepPureIn _ (EMultMul _ _) = Nothing
+stepPureIn _ ESize0 = Nothing
+stepPureIn _ (ESizeUp _) = Nothing
+stepPureIn _ (ESizeMax _ _) = Nothing
+stepPureIn _ (ESizeFin _) = Nothing
+stepPureIn _ ESizeInfty = Nothing
+stepPureIn _ (ELit _) = Nothing
+stepPureIn _ (ESolo _) = Nothing
+stepPureIn _ (EApp (ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
+stepPureIn _ (EApp (ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
+stepPureIn sig (EApp f@(ESubMult v sc) x) = case sc of
     SMCoOne _ _ _ _ _ -> case valuePure sig v of
         Just vv -> Just (Stepped (EApp v x) (SSubMultAppOne vv))
-        Nothing -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+        Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
     SMCoArr _ _ _ sc1 sc2 -> case valuePure sig v of
         Just vv -> Just (Stepped (ESubMult (EApp v (ESubMult x sc1)) sc2) (SSubMultAppArr vv))
-        Nothing -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+        Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
     SMCoPi _ _ _ _ scb -> case valuePure sig v of
         Just vv -> Just (Stepped (ESubMult (EApp v x) (substSubMultCo Zero (termRepl x) scb)) (SSubMultAppPi vv))
-        Nothing -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-    _ -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepPure _ (EApp (ECastR (ELam tm mp a b) rco) x) =
+        Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+    _ -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn _ (EApp (ECastR (ELam tm mp a b) rco) x) =
     Just (Stepped (ECastR (EApp (ELam tm mp a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRApp)
-stepPure _ (EApp (ECastR (ELamR tm vis mp a b) rco) x) =
+stepPureIn _ (EApp (ECastR (ELamR tm vis mp a b) rco) x) =
     Just (Stepped (ECastR (EApp (ELamR tm vis mp a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRAppR)
-stepPure sig (EApp f@(ECastR (ESubMult v sc) rco) x) = case (funSubMultDec sc, valuePure sig v) of
+stepPureIn sig (EApp f@(ECastR (ESubMult v sc) rco) x) = case (funSubMultDec sc, valuePure sig v) of
     (Just fsm, Just vv) ->
         Just (Stepped (ECastR (EApp (ESubMult v sc) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) (SPushRAppSM fsm vv))
-    _ -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepPure sig (EApp f@(ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco) x) = case valuePure sig v of
+    _ -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn sig (EApp f@(ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco) x) = case valuePure sig v of
     Just vv -> Just (Stepped (ECastR (EApp (ECoerceSize v (SubFun tm mf mp s1 s2)) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) (SPushRAppCS vv))
-    Nothing -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepPure sig (EApp f@(ECoerceSize v (SubFun _ _ _ s1 s2)) x) = case valuePure sig v of
+    Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn sig (EApp f@(ECastR (ECloseCo (CCTArr tm mf mp a tgt) v) rco) x) = case valuePure sig v of
+    Just vv -> Just (Stepped (ECastR (EApp (ECloseCo (CCTArr tm mf mp a tgt) v) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) (SPushRAppCloseCo vv))
+    Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn sig (EApp f@(ECoerceSize v (SubFun _ _ _ s1 s2)) x) = case valuePure sig v of
     Just vv -> Just (Stepped (ECoerceSize (EApp v (ECoerceSize x s1)) s2) (SCoerceSizeAppFun vv))
-    Nothing -> stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepPure sig (EApp f x) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepPure _ (ETApp (ETLam _ _ b) t) = Just (Stepped (substE Zero (typeRepl t) b) STBeta)
-stepPure sig (ETApp e@(ESubMult v (SMCoAll _ _ _ sc)) t) = case valuePure sig v of
+    Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn sig (EApp f@(ECloseCo (CCTArr _ _ _ _ tgt) v) x) = case valuePure sig v of
+    Just vv -> Just (Stepped (ECloseCo tgt (EApp v (shiftE Zero x))) (SAppCloseCo vv))
+    Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn sig (EApp f x) = stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPureIn _ (ETApp (ETLam _ _ b) t) = Just (Stepped (substE Zero (typeRepl t) b) STBeta)
+stepPureIn sig (ETApp e@(ESubMult v (SMCoAll _ _ _ sc)) t) = case valuePure sig v of
     Just vv -> Just (Stepped (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc)) (SSubMultTApp vv))
-    Nothing -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
-stepPure sig (ETApp e t) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
-stepPure _ (ECoApp (ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl co) b) SCoBeta)
-stepPure _ (ECoAppR (ECoLamR _ _ b) co) = Just (Stepped (substE Zero (repRepl co) b) SCoBetaR)
-stepPure _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
+    Nothing -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
+stepPureIn sig (ETApp e t) = stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
+stepPureIn _ (ECoApp (ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl co) b) SCoBeta)
+stepPureIn _ (ECoAppR (ECoLamR _ _ b) co) = Just (Stepped (substE Zero (repRepl co) b) SCoBetaR)
+stepPureIn _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
     Just
         ( Stepped
             (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
             SPushRCoApp
         )
-stepPure _ (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co) =
+stepPureIn _ (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co) =
     Just
         ( Stepped
             (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
             SPushRCoAppR
         )
-stepPure sig (ECoApp f co) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoApp f' co) (SCoAppL st))
-stepPure sig (ECoAppR f co) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoAppR f' co) (SCoAppLR st))
-stepPure _ (ESubMult e (SMCoRefl _)) = Just (Stepped e SSubMultRefl)
-stepPure _ (ESubMult e (SMCoTrans c1 c2)) = Just (Stepped (ESubMult (ESubMult e c1) c2) SSubMultTrans)
-stepPure sig (ESubMult e sc) = isTrue (isAtomSubMult sc) Refl >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' sc) (SSubMultCong eq st))
-stepPure _ (ECast (EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub co)) SCastMatch)
-stepPure _ (ECast EMultOne co) = Just (Stepped (ECastR EMultOne (RCoSub co)) SCastMultOne)
-stepPure _ (ECast EMultMany co) = Just (Stepped (ECastR EMultMany (RCoSub co)) SCastMultMany)
-stepPure _ (ECast (EMultMul p q) co) = Just (Stepped (ECastR (EMultMul p q) (RCoSub co)) SCastMultMul)
-stepPure _ (ECast ESize0 co) = Just (Stepped (ECastR ESize0 (RCoSub co)) SCastSize0)
-stepPure _ (ECast (ESizeUp i) co) = Just (Stepped (ECastR (ESizeUp i) (RCoSub co)) SCastSizeUp)
-stepPure _ (ECast (ESizeMax i j) co) = Just (Stepped (ECastR (ESizeMax i j) (RCoSub co)) SCastSizeMax)
-stepPure _ (ECast (ESizeFin i) co) = Just (Stepped (ECastR (ESizeFin i) (RCoSub co)) SCastSizeFin)
-stepPure _ (ECast ESizeInfty co) = Just (Stepped (ECastR ESizeInfty (RCoSub co)) SCastSizeInfty)
-stepPure _ (ECast (ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub co)) SCastLit)
-stepPure _ (ECast (ESolo l) co) = Just (Stepped (ECastR (ESolo l) (RCoSub co)) SCastSolo)
-stepPure _ (ECast (ELam tm mp a b) co) = Just (Stepped (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
-stepPure _ (ECast (ELamR tm vis mp a b) co) = Just (Stepped (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))
-stepPure _ (ECast (ETLam tm k b) co) = Just (Stepped (ECastR (ETLam tm k b) (RCoSub co)) (SCastLam LVTLam))
-stepPure _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
-stepPure _ (ECast (ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR t1 t2 b) (RCoSub co)) (SCastLam LVCoLamR))
-stepPure _ (ECast (ESizeOrdLam p b) co) = Just (Stepped (ECastR (ESizeOrdLam p b) (RCoSub co)) (SCastLam LVSizeOrdLam))
-stepPure _ (ECast (ESizeSubLam a b e) co) = Just (Stepped (ECastR (ESizeSubLam a b e) (RCoSub co)) (SCastLam LVSizeSubLam))
-stepPure _ (ECast (EDelay s i f b) co) = Just (Stepped (ECastR (EDelay s i f b) (RCoSub co)) SCastDelay)
-stepPure sig (ECast e@(ECoerceSize v sc) co) = case (isTrue (isAtomSizeSub sc) Refl, valuePure sig v) of
+stepPureIn sig (ECoApp f co) = stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoApp f' co) (SCoAppL st))
+stepPureIn sig (ECoAppR f co) = stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoAppR f' co) (SCoAppLR st))
+stepPureIn _ (ESubMult e (SMCoRefl _)) = Just (Stepped e SSubMultRefl)
+stepPureIn _ (ESubMult e (SMCoTrans c1 c2)) = Just (Stepped (ESubMult (ESubMult e c1) c2) SSubMultTrans)
+stepPureIn sig (ESubMult e sc) = isTrue (isAtomSubMult sc) Refl >>=? \eq -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' sc) (SSubMultCong eq st))
+stepPureIn _ (ECast (EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub co)) SCastMatch)
+stepPureIn _ (ECast EMultOne co) = Just (Stepped (ECastR EMultOne (RCoSub co)) SCastMultOne)
+stepPureIn _ (ECast EMultMany co) = Just (Stepped (ECastR EMultMany (RCoSub co)) SCastMultMany)
+stepPureIn _ (ECast (EMultMul p q) co) = Just (Stepped (ECastR (EMultMul p q) (RCoSub co)) SCastMultMul)
+stepPureIn _ (ECast ESize0 co) = Just (Stepped (ECastR ESize0 (RCoSub co)) SCastSize0)
+stepPureIn _ (ECast (ESizeUp i) co) = Just (Stepped (ECastR (ESizeUp i) (RCoSub co)) SCastSizeUp)
+stepPureIn _ (ECast (ESizeMax i j) co) = Just (Stepped (ECastR (ESizeMax i j) (RCoSub co)) SCastSizeMax)
+stepPureIn _ (ECast (ESizeFin i) co) = Just (Stepped (ECastR (ESizeFin i) (RCoSub co)) SCastSizeFin)
+stepPureIn _ (ECast ESizeInfty co) = Just (Stepped (ECastR ESizeInfty (RCoSub co)) SCastSizeInfty)
+stepPureIn _ (ECast (ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub co)) SCastLit)
+stepPureIn _ (ECast (ESolo l) co) = Just (Stepped (ECastR (ESolo l) (RCoSub co)) SCastSolo)
+stepPureIn _ (ECast (ELam tm mp a b) co) = Just (Stepped (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
+stepPureIn _ (ECast (ELamR tm vis mp a b) co) = Just (Stepped (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))
+stepPureIn _ (ECast (ETLam tm k b) co) = Just (Stepped (ECastR (ETLam tm k b) (RCoSub co)) (SCastLam LVTLam))
+stepPureIn _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
+stepPureIn _ (ECast (ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR t1 t2 b) (RCoSub co)) (SCastLam LVCoLamR))
+stepPureIn _ (ECast (ESizeOrdLam p b) co) = Just (Stepped (ECastR (ESizeOrdLam p b) (RCoSub co)) (SCastLam LVSizeOrdLam))
+stepPureIn _ (ECast (ESizeSubLam a b e) co) = Just (Stepped (ECastR (ESizeSubLam a b e) (RCoSub co)) (SCastLam LVSizeSubLam))
+stepPureIn _ (ECast (EDelay s i f b) co) = Just (Stepped (ECastR (EDelay s i f b) (RCoSub co)) SCastDelay)
+stepPureIn sig (ECast e@(ECoerceSize v sc) co) = case (isTrue (isAtomSizeSub sc) Refl, valuePure sig v) of
     (Just eq, Just vv) -> Just (Stepped (ECastR (ECoerceSize v sc) (RCoSub co)) (SCastCoerceSize eq vv))
-    _ -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong Refl st))
-stepPure sig (ECast (EPack schema w payload) co) = case valuePure sig payload of
+    _ -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong Refl st))
+stepPureIn sig (ECast e@(ECloseCo tgt v) co) = case (isCloseCoValDec tgt, valuePure sig v) of
+    (Just iccv, Just vv) -> Just (Stepped (ECastR (ECloseCo tgt v) (RCoSub co)) (SCastCloseCo iccv vv))
+    _ -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong Refl st))
+stepPureIn sig (ECast (EPack schema w payload) co) = case valuePure sig payload of
     Just vp -> Just (Stepped (ECastR (EPack schema w payload) (RCoSub co)) (SCastPack vp))
-    Nothing -> stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong Refl (SPackCong st)))
-stepPure sig (ECast e@(ESubMult v sc) co) = case (isTrue (isAtomSubMult sc) Refl, valuePure sig v) of
+    Nothing -> stepPureIn sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong Refl (SPackCong st)))
+stepPureIn sig (ECast e@(ESubMult v sc) co) = case (isTrue (isAtomSubMult sc) Refl, valuePure sig v) of
     (Just eq, Just vv) -> Just (Stepped (ECastR (ESubMult v sc) (RCoSub co)) (SCastSubMult eq vv))
-    _ -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong Refl st))
-stepPure _ (ECast (ECast v c1) c2) = Just (Stepped (ECast v (CoTrans c1 c2)) SCastTrans)
-stepPure _ (ECast (ECastR v rco) co) = Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) SCastNomR)
-stepPure sig (ECast (ECon d j ts ord xs kos es) co) =
+    _ -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong Refl st))
+stepPureIn _ (ECast (ECast v c1) c2) = Just (Stepped (ECast v (CoTrans c1 c2)) SCastTrans)
+stepPureIn _ (ECast (ECastR v rco) co) = Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) SCastNomR)
+stepPureIn sig (ECast (ECon d j ts ord xs kos es) co) =
     scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECast (ECon d j ts ord xs kos fs) co) (SCastCong Refl (SConField st)))
-stepPure sig (ECast e co) = isCastNot e >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong eq st))
-stepPure sig (ECastR (ECon d j ts ord xs kos es) rco) =
+stepPureIn sig (ECast e co) = isCastNot e >>=? \eq -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong eq st))
+stepPureIn sig (ECastR (ECon d j ts ord xs kos es) rco) =
     scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j ts ord xs kos fs) rco) (SCastRCong Refl (SConField st)))
-stepPure _ (ECastR (ECast v c1) r2) = Just (Stepped (ECastR v (RCoTrans (RCoSub c1) r2)) SCastRNom)
-stepPure _ (ECastR (ECastR v r1) r2) = Just (Stepped (ECastR v (RCoTrans r1 r2)) SCastRTrans)
-stepPure sig (ECastR e rco) = isCastNot e >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong eq st))
-stepPure _ (ECaseMatch (EMatch Matchable) _ m _) = Just (Stepped m SCaseMatchM)
-stepPure _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU)
-stepPure _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
-stepPure _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
-stepPure sig (ECaseMatch e r m u) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
-stepPure _ (ECaseSolo (ESolo e) arm) = Just (Stepped (EApp arm e) SCaseSolo)
-stepPure sig (ECaseSolo e arm) =
-    stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseSolo e' arm) (SCaseSoloScrut st))
-stepPure _ (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) = Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
-stepPure sig (EIntAdd w (ELit (LInt a)) b) =
-    stepPure sig b >>=? \(Stepped b' s) -> Just (Stepped (EIntAdd w (ELit (LInt a)) b') (SIntAddRight (FieldReduces s)))
-stepPure sig (EIntAdd w a b) =
-    stepPure sig a >>=? \(Stepped a' s) -> Just (Stepped (EIntAdd w a' b) (SIntAddLeft (FieldReduces s)))
-stepPure _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
-stepPure sig (ECaseLit e r keys alts def) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
-stepPure sig (ECase q (ECon d i ts ord xs kos es) r alts) =
+stepPureIn _ (ECastR (ECast v c1) r2) = Just (Stepped (ECastR v (RCoTrans (RCoSub c1) r2)) SCastRNom)
+stepPureIn _ (ECastR (ECastR v r1) r2) = Just (Stepped (ECastR v (RCoTrans r1 r2)) SCastRTrans)
+stepPureIn sig (ECastR e rco) = isCastNot e >>=? \eq -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong eq st))
+stepPureIn _ (ECaseMatch (EMatch Matchable) _ m _) = Just (Stepped m SCaseMatchM)
+stepPureIn _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU)
+stepPureIn _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
+stepPureIn _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
+stepPureIn sig (ECaseMatch e r m u) = stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
+stepPureIn _ (ECaseSolo (ESolo e) arm) = Just (Stepped (EApp arm e) SCaseSolo)
+stepPureIn sig (ECaseSolo e arm) =
+    stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseSolo e' arm) (SCaseSoloScrut st))
+stepPureIn _ (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) = Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
+stepPureIn sig (EIntAdd w (ELit (LInt a)) b) =
+    stepPureIn sig b >>=? \(Stepped b' s) -> Just (Stepped (EIntAdd w (ELit (LInt a)) b') (SIntAddRight (FieldReduces s)))
+stepPureIn sig (EIntAdd w a b) =
+    stepPureIn sig a >>=? \(Stepped a' s) -> Just (Stepped (EIntAdd w a' b) (SIntAddLeft (FieldReduces s)))
+stepPureIn _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
+stepPureIn sig (ECaseLit e r keys alts def) = stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
+stepPureIn sig (ECase q (ECon d i ts ord xs kos es) r alts) =
     scanPureFields sig ord es >>=? \case
         AllReady ready -> lookupAt alts i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase ready la))
         NextField (Is fs) st -> Just (Stepped (ECase q (ECon d i ts ord xs kos fs) r alts) (SCaseScrut (SConField st)))
-stepPure sig (ECase q e r alts) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase q e' r alts) (SCaseScrut st))
-stepPure sig (ECaseR q i e@(ECon d j ts ord [] [] es) co r alts) =
+stepPureIn sig (ECase q e r alts) = stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase q e' r alts) (SCaseScrut st))
+stepPureIn sig (ECaseR q i e@(ECon d j ts ord [] [] es) co r alts) =
     scanPureFields sig ord es >>=? \case
         AllReady ready -> lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la))
         NextField (Is fs) st ->
             let e' = ECon d j ts ord [] [] fs
              in Just (Stepped (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut (SConField st)))
-stepPure sig (ECaseR q i e co r alts) =
-    stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
-stepPure sig (EPack schema w payload) =
-    stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
-stepPure _ (EUnpack _ schema@(TExists _ k _) p _ body) = typeRetKindDec k >>=? \trk -> Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk))
-stepPure _ (EUnpack _ _ _ _ _) = Nothing
-stepPure sig (EPrivateField schema orig cur) = case valuePure sig cur of
-    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
+stepPureIn sig (ECaseR q i e co r alts) =
+    stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
+stepPureIn sig (EPack schema w payload) =
+    stepPureIn sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
+stepPureIn _ (EUnpack _ schema@(TExists _ k _) p _ body) = typeRetKindDec k >>=? \trk -> Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk))
+stepPureIn _ (EUnpack _ _ _ _ _) = Nothing
+stepPureIn sig (EPrivateField schema orig cur) = case valuePure sig cur of
+    Nothing -> stepPureIn sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
     Just (VPack v) -> case schema of
         TExists _ k b ->
             typeRetKindDec k >>=? \trk -> case cur of
@@ -1522,7 +1545,7 @@ stepPure sig (EPrivateField schema orig cur) = case valuePure sig cur of
                     _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-stepPure sig (EObservedCase schema orig cur r arms) = case valuePure sig cur of
+stepPureIn sig (EObservedCase schema orig cur r arms) = case valuePure sig cur of
     Just (VPack v) -> case cur of EPack _ w e -> Just (Stepped (ECase TMultMany e r (openPackArms w (EObservedField schema orig cur) arms)) (SObservedPack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case cur of
@@ -1533,8 +1556,8 @@ stepPure sig (EObservedCase schema orig cur r arms) = case valuePure sig cur of
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase schema orig q r arms) (SObservedScrut st))
-stepPure sig (EObservedField schema cur end) = case valuePure sig cur of
+    Nothing -> stepPureIn sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase schema orig q r arms) (SObservedScrut st))
+stepPureIn sig (EObservedField schema cur end) = case valuePure sig cur of
     Just (VPack v) -> case cur of EPack _ _ e -> Just (Stepped e (SObservedFieldPack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case cur of
@@ -1545,8 +1568,8 @@ stepPure sig (EObservedField schema cur end) = case valuePure sig cur of
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField schema q end) (SObservedFieldScrut st))
-stepPure sig (EUnpackNested schema p r arms) = case valuePure sig p of
+    Nothing -> stepPureIn sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField schema q end) (SObservedFieldScrut st))
+stepPureIn sig (EUnpackNested schema p r arms) = case valuePure sig p of
     Just (VPack v) -> case schema of
         TExists _ _ inner -> case p of EPack _ w e -> Just (Stepped (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v))
         _ -> Nothing
@@ -1559,8 +1582,8 @@ stepPure sig (EUnpackNested schema p r arms) = case valuePure sig p of
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepPure sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested schema p' r arms) (SNestedScrut st))
-stepPure sig (EUnpackCase schema p r arms) = case valuePure sig p of
+    Nothing -> stepPureIn sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested schema p' r arms) (SNestedScrut st))
+stepPureIn sig (EUnpackCase schema p r arms) = case valuePure sig p of
     Just (VPack v) -> case p of EPack _ w e -> Just (Stepped (ECase TMultMany e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case p of
@@ -1571,38 +1594,103 @@ stepPure sig (EUnpackCase schema p r arms) = case valuePure sig p of
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepPure sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase schema p' r arms) (SOpenCaseScrut st))
-stepPure _ (EUnpackPack _ _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
-stepPure _ (ELet _ _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
-stepPure _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
-stepPure _ (EVar _) = Nothing
-stepPure _ (ELam _ _ _ _) = Nothing
-stepPure _ (ELamR _ _ _ _ _) = Nothing
-stepPure _ (ETLam _ _ _) = Nothing
-stepPure _ (ECoLam _ _ _) = Nothing
-stepPure _ (ECoLamR _ _ _) = Nothing
-stepPure sig (ECon d i ts ord xs kos es) =
+    Nothing -> stepPureIn sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase schema p' r arms) (SOpenCaseScrut st))
+stepPureIn _ (EUnpackPack _ _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
+stepPureIn _ (ELet _ _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
+stepPureIn _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
+stepPureIn _ (EVar _) = Nothing
+stepPureIn _ (ELam _ _ _ _) = Nothing
+stepPureIn _ (ELamR _ _ _ _ _) = Nothing
+stepPureIn _ (ETLam _ _ _) = Nothing
+stepPureIn _ (ECoLam _ _ _) = Nothing
+stepPureIn _ (ECoLamR _ _ _) = Nothing
+stepPureIn sig (ECon d i ts ord xs kos es) =
     scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECon d i ts ord xs kos fs) (SConField st))
-stepPure _ (ETy _) = Nothing
-stepPure _ (EAbsurd _ _) = Nothing
-stepPure _ (ESizeOrdLam _ _) = Nothing
-stepPure _ (ESizeSubLam _ _ _) = Nothing
-stepPure _ (ESizeOrdApp (ESizeOrdLam _ b) ev) = Just (Stepped (substE Zero (sizeOrdRepl ev) b) SSizeOrdBeta)
-stepPure sig (ESizeOrdApp f ev) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ESizeOrdApp f' ev) (SSizeOrdAppL st))
-stepPure _ (ESizeSubApp (ESizeSubLam _ _ b) sc) = Just (Stepped (substE Zero (sizeSubRepl sc) b) SSizeSubBeta)
-stepPure sig (ESizeSubApp f sc) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ESizeSubApp f' sc) (SSizeSubAppL st))
-stepPure _ (EDelay _ _ _ _) = Nothing
-stepPure _ (EForce j ev (EDelay _ _ _ body)) = Just (Stepped (ESizeOrdApp (ETApp body j) ev) SForceBeta)
-stepPure sig (EForce j ev d@(ECoerceSize v (SubDelay s _ _ _ _ le pw))) = case valuePure sig v of
+stepPureIn _ (ETy _) = Nothing
+stepPureIn _ (EAbsurd _ _) = Nothing
+stepPureIn _ (ESizeOrdLam _ _) = Nothing
+stepPureIn _ (ESizeSubLam _ _ _) = Nothing
+stepPureIn _ (ESizeOrdApp (ESizeOrdLam _ b) ev) = Just (Stepped (substE Zero (sizeOrdRepl ev) b) SSizeOrdBeta)
+stepPureIn sig (ESizeOrdApp f ev) = stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (ESizeOrdApp f' ev) (SSizeOrdAppL st))
+stepPureIn _ (ESizeSubApp (ESizeSubLam _ _ b) sc) = Just (Stepped (substE Zero (sizeSubRepl sc) b) SSizeSubBeta)
+stepPureIn sig (ESizeSubApp f sc) = stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (ESizeSubApp f' sc) (SSizeSubAppL st))
+stepPureIn _ (EDelay _ _ _ _) = Nothing
+stepPureIn _ (EForce j ev (EDelay _ _ _ body)) = Just (Stepped (ESizeOrdApp (ETApp body j) ev) SForceBeta)
+stepPureIn sig (EForce j ev d@(ECoerceSize v (SubDelay s _ _ _ _ le pw))) = case valuePure sig v of
     Just vv -> Just (Stepped (ECoerceSize (EForce j (SOrdTransLtLe s ev le) v) (instSizeSubDelay pw j ev)) (SForceSubDelay vv))
-    Nothing -> stepPure sig d >>=? \(Stepped d' st) -> Just (Stepped (EForce j ev d') (SForceCong st))
-stepPure sig (EForce j ev d) = stepPure sig d >>=? \(Stepped d' st) -> Just (Stepped (EForce j ev d') (SForceCong st))
-stepPure _ (ECoerceSize e (SubRefl _)) = Just (Stepped e SCoerceSizeRefl)
-stepPure _ (ECoerceSize e (SubTrans s1 s2)) = Just (Stepped (ECoerceSize (ECoerceSize e s1) s2) SCoerceSizeTrans)
-stepPure _ (ECoerceSize e (SubCast sc co)) = Just (Stepped (ECast (ECoerceSize (ECast e (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co)) SCoerceSizeCast)
-stepPure sig (ECoerceSize e sc) = isTrue (isAtomSizeSub sc) Refl >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' sc) (SCoerceSizeCong eq st))
+    Nothing -> stepPureIn sig d >>=? \(Stepped d' st) -> Just (Stepped (EForce j ev d') (SForceCong st))
+stepPureIn sig (EForce j ev d@(ECloseCo (CCTDelay _) v)) = case valuePure sig v of
+    Just vv -> Just (Stepped (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v)) (SForceCloseCo vv))
+    Nothing -> stepPureIn sig d >>=? \(Stepped d' st) -> Just (Stepped (EForce j ev d') (SForceCong st))
+stepPureIn sig (EForce j ev d) = stepPureIn sig d >>=? \(Stepped d' st) -> Just (Stepped (EForce j ev d') (SForceCong st))
+stepPureIn _ (ECoerceSize e (SubRefl _)) = Just (Stepped e SCoerceSizeRefl)
+stepPureIn _ (ECoerceSize e (SubTrans s1 s2)) = Just (Stepped (ECoerceSize (ECoerceSize e s1) s2) SCoerceSizeTrans)
+stepPureIn _ (ECoerceSize e (SubCast sc co)) = Just (Stepped (ECast (ECoerceSize (ECast e (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co)) SCoerceSizeCast)
+stepPureIn sig (ECoerceSize (ECon d c ts ord xs kos es) sc@(SubCov _ d' pre post i j ev)) =
+    scanPureFields sig ord es >>=? \case
+        AllReady ready ->
+            bindDecMaybe (decEqNat d d') $ \Refl ->
+                eqTys ts (appendTys pre (i : post)) >>=? \Refl ->
+                    lookupAt sig d >>=? \case
+                        Found (MkDecl _ cs) ld ->
+                            lookupAt cs c >>=? \(Found (MkCon slots) lc) ->
+                                eqTags ord (slotOrder slots) >>=? \Refl ->
+                                    Just
+                                        ( Stepped
+                                            ( ECon
+                                                d
+                                                c
+                                                (appendTys pre (j : post))
+                                                (slotOrder slots)
+                                                xs
+                                                (pushSizeSubKos VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                                (pushSizeSubEs sig VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                            )
+                                            (SCoerceSizeConCov ready ld lc)
+                                        )
+                        _ -> Nothing
+        NextField (Is fs) st -> Just (Stepped (ECoerceSize (ECon d c ts ord xs kos fs) sc) (SCoerceSizeCong Refl (SConField st)))
+stepPureIn sig (ECoerceSize (ECon d c ts ord xs kos es) sc@(SubContra _ d' pre post i j ev)) =
+    scanPureFields sig ord es >>=? \case
+        AllReady ready ->
+            bindDecMaybe (decEqNat d d') $ \Refl ->
+                eqTys ts (appendTys pre (i : post)) >>=? \Refl ->
+                    lookupAt sig d >>=? \case
+                        Found (MkCoDecl _ cs) ld ->
+                            lookupAt cs c >>=? \(Found (MkCon slots) lc) ->
+                                eqTags ord (slotOrder slots) >>=? \Refl ->
+                                    Just
+                                        ( Stepped
+                                            ( ECon
+                                                d
+                                                c
+                                                (appendTys pre (j : post))
+                                                (slotOrder slots)
+                                                xs
+                                                (pushSizeSubKos VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                                (pushSizeSubEs sig VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                                            )
+                                            (SCoerceSizeConContra ready ld lc)
+                                        )
+                        _ -> Nothing
+        NextField (Is fs) st -> Just (Stepped (ECoerceSize (ECon d c ts ord xs kos fs) sc) (SCoerceSizeCong Refl (SConField st)))
+stepPureIn sig (ECoerceSize e sc) = isTrue (needsEvalSizeSub sc) Refl >>=? \eq -> stepPureIn sig e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' sc) (SCoerceSizeCong eq st))
+stepPureIn sig (ECloseCo tgt@(CCTCon d pre post plans) (ECon d' c args ord xs kos es)) =
+    scanPureFields sig ord es >>=? \case
+        AllReady ready ->
+            bindDecMaybe (decEqNat d d') $ \Refl ->
+                lookupAt plans c >>=? \(Found plan lp) ->
+                    isTrue (planMatchesArgs plan ord xs kos es) Refl >>=? \pm ->
+                        Just
+                            ( Stepped
+                                (ECon d c (appendTys pre (TSizeInfty : post)) ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es))
+                                (SCloseCoCon ready lp pm)
+                            )
+        NextField (Is fs) st -> Just (Stepped (ECloseCo tgt (ECon d' c args ord xs kos fs)) (SCloseCoCong (SConField st)))
+stepPureIn sig (ECloseCo tgt body) =
+    stepPureIn sig body >>=? \(Stepped body' st) -> Just (Stepped (ECloseCo tgt body') (SCloseCoCong st))
 
 -- | Full contextual single-step reduction in a closed context.
 stepOf :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (e :: Expr) -> Maybe (Stepped sig [] e)
@@ -1699,6 +1787,10 @@ valueFiniteIn _ _ _ _ (I.ESizeOrdLam _ _) = Just VSizeOrdLam
 valueFiniteIn _ _ _ _ (I.ESizeSubLam _ _ _) = Just VSizeSubLam
 valueFiniteIn _ _ _ _ (I.EDelay _ _ _ _) = Just VDelay
 valueFiniteIn sig cr g wg (I.ECoerceSize v sc) = isTrue (isAtomSizeSub (I.forgetSizeSub sc)) Refl >>=? \eq -> valueFiniteIn sig cr g wg v >>=? \vv -> Just (VCoerceSize eq vv)
+valueFiniteIn sig cr g wg (I.ECloseCo tgt v) =
+    isCloseCoValDec (I.forgetCloseCoTarget tgt) >>=? \iccv ->
+        valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v >>=? \vv ->
+            Just (VCloseCo iccv vv)
 valueFiniteIn _ _ _ _ (I.ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord (I.forgetEs es)
 valueFiniteIn _ _ _ _ (I.ESolo _) = Just VSolo
 valueFiniteIn _ _ _ _ (I.ELit _) = Just VLit
@@ -1735,6 +1827,10 @@ castRValFiniteIn _ _ _ _ (I.ESizeOrdLam _ _) _ = Just (CRVLam LVSizeOrdLam)
 castRValFiniteIn _ _ _ _ (I.ESizeSubLam _ _ _) _ = Just (CRVLam LVSizeSubLam)
 castRValFiniteIn _ _ _ _ (I.EDelay _ _ _ _) _ = Just CRVDelay
 castRValFiniteIn sig cr g wg (I.ECoerceSize v sc) _ = isTrue (isAtomSizeSub (I.forgetSizeSub sc)) Refl >>=? \eq -> valueFiniteIn sig cr g wg v >>=? \vv -> Just (CRVCoerceSize eq vv)
+castRValFiniteIn sig cr g wg (I.ECloseCo tgt v) _ =
+    isCloseCoValDec (I.forgetCloseCoTarget tgt) >>=? \iccv ->
+        valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v >>=? \vv ->
+            Just (CRVCloseCo iccv vv)
 castRValFiniteIn sig cr g wg (I.EPack _ _ payload) _ = valueFiniteIn sig cr g wg payload >>=? \vp -> Just (CRVPack vp)
 castRValFiniteIn sig cr g wg (I.ESubMult v sc) _ = isTrue (isAtomSubMult (I.forgetSubMultCo sc)) Refl >>=? \eq -> valueFiniteIn sig cr g wg v >>=? \vv -> Just (CRVSubMult eq vv)
 castRValFiniteIn sig cr g wg (I.ECon d _ _ ord _ _ es) rco =
@@ -1848,10 +1944,20 @@ stepFiniteIn sig cr g wg (I.EApp f@(I.ECastR (I.ECoerceSize v (I.SubFun tm mf mp
     Just vv ->
         Just (Stepped (ECastR (EApp (ECoerceSize (I.forgetE v) (SubFun tm (I.forgetTy mf) (I.forgetTy mp) (I.forgetSizeSub s1) (I.forgetSizeSub s2))) (ECastR (I.forgetE x) (RCoSym (RCoFunDom (I.forgetRCo rco))))) (RCoFunInst (I.forgetRCo rco) (I.forgetE x))) (SPushRAppCS vv))
     Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
+stepFiniteIn sig cr g wg (I.EApp f@(I.ECastR (I.ECloseCo (I.CCTArr tm mf mp a tgt) v) rco) x) =
+    case valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v of
+        Just vv ->
+            Just (Stepped (ECastR (EApp (ECloseCo (CCTArr tm (I.forgetTy mf) (I.forgetTy mp) (I.forgetTy a) (I.forgetCloseCoTarget tgt)) (I.forgetE v)) (ECastR (I.forgetE x) (RCoSym (RCoFunDom (I.forgetRCo rco))))) (RCoFunInst (I.forgetRCo rco) (I.forgetE x))) (SPushRAppCloseCo vv))
+        Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
 stepFiniteIn sig cr g wg (I.EApp f@(I.ECoerceSize v (I.SubFun _ _ _ s1 s2)) x) = case valueFiniteIn sig cr g wg v of
     Just vv ->
         Just (Stepped (ECoerceSize (EApp (I.forgetE v) (ECoerceSize (I.forgetE x) (I.forgetSizeSub s1))) (I.forgetSizeSub s2)) (SCoerceSizeAppFun vv))
     Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
+stepFiniteIn sig cr g wg (I.EApp f@(I.ECloseCo (I.CCTArr _ _ _ _ tgt) v) x) =
+    case valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v of
+        Just vv ->
+            Just (Stepped (ECloseCo (I.forgetCloseCoTarget tgt) (EApp (I.forgetE v) (shiftE Zero (I.forgetE x)))) (SAppCloseCo vv))
+        Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
 stepFiniteIn sig cr g wg (I.EApp f x) =
     stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
 stepFiniteIn _ _ _ _ (I.ETApp (I.ETLam _ _ b) t) = Just (Stepped (substE Zero (typeRepl (I.forgetTy t)) (I.forgetE b)) STBeta)
@@ -1978,6 +2084,10 @@ stepFiniteIn _ _ _ _ (I.ECast (I.EDelay s i f b) co) = Just (Stepped (ECastR (ED
 stepFiniteIn sig cr g wg (I.ECast e@(I.ECoerceSize v sc) co) = case (isTrue (isAtomSizeSub (I.forgetSizeSub sc)) Refl, valueFiniteIn sig cr g wg v) of
     (Just eq, Just vv) -> Just (Stepped (ECastR (ECoerceSize (I.forgetE v) (I.forgetSizeSub sc)) (RCoSub (I.forgetCo co))) (SCastCoerceSize eq vv))
     _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong Refl st))
+stepFiniteIn sig cr g wg (I.ECast e@(I.ECloseCo tgt v) co) =
+    case (isCloseCoValDec (I.forgetCloseCoTarget tgt), valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v) of
+        (Just iccv, Just vv) -> Just (Stepped (ECastR (ECloseCo (I.forgetCloseCoTarget tgt) (I.forgetE v)) (RCoSub (I.forgetCo co))) (SCastCloseCo iccv vv))
+        _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong Refl st))
 stepFiniteIn sig cr g wg (I.ECast (I.EPack schema w payload) co) = case valueFiniteIn sig cr g wg payload of
     Just vp -> Just (Stepped (ECastR (EPack (I.forgetTy schema) (I.forgetTy w) (I.forgetE payload)) (RCoSub (I.forgetCo co))) (SCastPack vp))
     Nothing -> stepFiniteIn sig cr g wg payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack (I.forgetTy schema) (I.forgetTy w) e') (I.forgetCo co)) (SCastCong Refl (SPackCong st)))
@@ -2203,6 +2313,10 @@ stepFiniteIn _ _ _ _ (I.EForce j ev (I.EDelay _ _ _ body)) = Just (Stepped (ESiz
 stepFiniteIn sig cr g wg (I.EForce j ev d@(I.ECoerceSize v (I.SubDelay s _ _ _ _ le pw))) = case valueFiniteIn sig cr g wg v of
     Just vv -> Just (Stepped (ECoerceSize (EForce (I.forgetTy j) (SOrdTransLtLe s (I.forgetSizeOrd ev) (I.forgetSizeOrd le)) (I.forgetE v)) (instSizeSubDelay (I.forgetSizeSub pw) (I.forgetTy j) (I.forgetSizeOrd ev))) (SForceSubDelay vv))
     Nothing -> stepFiniteIn sig cr g wg d >>=? \(Stepped d' st) -> Just (Stepped (EForce (I.forgetTy j) (I.forgetSizeOrd ev) d') (SForceCong st))
+stepFiniteIn sig cr g wg (I.EForce j ev d@(I.ECloseCo (I.CCTDelay _) v)) =
+    case valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v of
+        Just vv -> Just (Stepped (EForce (I.forgetTy j) (SOrdFinLt (SOrdUpLt (I.forgetTy j))) (substE Zero (typeRepl (TSizeUp (I.forgetTy j))) (I.forgetE v))) (SForceCloseCo vv))
+        Nothing -> stepFiniteIn sig cr g wg d >>=? \(Stepped d' st) -> Just (Stepped (EForce (I.forgetTy j) (I.forgetSizeOrd ev) d') (SForceCong st))
 stepFiniteIn sig cr g wg (I.EForce j ev d@(I.ECastR v rco)) = case delayValueFiniteIn sig cr g wg v of
     Just dv ->
         rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) -> case u1 of
@@ -2221,7 +2335,79 @@ stepFiniteIn sig cr g wg (I.ECoerceSize e sc) = case sc of
     I.SubCast sc0 co -> Just (Stepped (ECast (ECoerceSize (ECast (I.forgetE e) (CoSym (CoSizeSubL (I.forgetCo co)))) (I.forgetSizeSub sc0)) (CoSizeSubR (I.forgetCo co))) SCoerceSizeCast)
     I.SubFun _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' (I.forgetSizeSub sc)) (SCoerceSizeCong Refl st))
     I.SubDelay _ _ _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' (I.forgetSizeSub sc)) (SCoerceSizeCong Refl st))
+    I.SubCov _ d' pre post i j ev -> case e of
+        I.ECon d c ts ord xs kos es ->
+            scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+                AllReady ready ->
+                    bindDecMaybe (decEqNat d d') $ \Refl ->
+                        eqTys (I.forgetTys ts) (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)) >>=? \Refl ->
+                            lookupAt sig d >>=? \case
+                                Found (MkDecl _ cs) ld ->
+                                    lookupAt cs c >>=? \(Found (MkCon slots) lc) ->
+                                        eqTags ord (slotOrder slots) >>=? \Refl ->
+                                            Just
+                                                ( Stepped
+                                                    ( ECon
+                                                        d
+                                                        c
+                                                        (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post))
+                                                        (slotOrder slots)
+                                                        (I.forgetTys xs)
+                                                        (pushSizeSubKos VarCov (lenTys (I.forgetTys post)) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)))) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post)))) (I.forgetSizeOrd ev) slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es))
+                                                        (pushSizeSubEs sig VarCov (lenTys (I.forgetTys post)) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)))) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post)))) (I.forgetSizeOrd ev) slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es))
+                                                    )
+                                                    (SCoerceSizeConCov ready ld lc)
+                                                )
+                                _ -> Nothing
+                NextField (Is fs) st -> Just (Stepped (ECoerceSize (ECon d c (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetSizeSub sc)) (SCoerceSizeCong Refl (SConField st)))
+        _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' (I.forgetSizeSub sc)) (SCoerceSizeCong Refl st))
+    I.SubContra _ d' pre post i j ev -> case e of
+        I.ECon d c ts ord xs kos es ->
+            scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+                AllReady ready ->
+                    bindDecMaybe (decEqNat d d') $ \Refl ->
+                        eqTys (I.forgetTys ts) (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)) >>=? \Refl ->
+                            lookupAt sig d >>=? \case
+                                Found (MkCoDecl _ cs) ld ->
+                                    lookupAt cs c >>=? \(Found (MkCon slots) lc) ->
+                                        eqTags ord (slotOrder slots) >>=? \Refl ->
+                                            Just
+                                                ( Stepped
+                                                    ( ECon
+                                                        d
+                                                        c
+                                                        (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post))
+                                                        (slotOrder slots)
+                                                        (I.forgetTys xs)
+                                                        (pushSizeSubKos VarContra (lenTys (I.forgetTys post)) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)))) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post)))) (I.forgetSizeOrd ev) slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es))
+                                                        (pushSizeSubEs sig VarContra (lenTys (I.forgetTys post)) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy i : I.forgetTys post)))) (tyArgs (revTys (appendTys (I.forgetTys pre) (I.forgetTy j : I.forgetTys post)))) (I.forgetSizeOrd ev) slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es))
+                                                    )
+                                                    (SCoerceSizeConContra ready ld lc)
+                                                )
+                                _ -> Nothing
+                NextField (Is fs) st -> Just (Stepped (ECoerceSize (ECon d c (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetSizeSub sc)) (SCoerceSizeCong Refl (SConField st)))
+        _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECoerceSize e' (I.forgetSizeSub sc)) (SCoerceSizeCong Refl st))
     I.SSubVar _ -> Nothing
+stepFiniteIn sig cr g wg (I.ECloseCo tgt body) =
+    let g1 = EType (KTy TSize) : g
+        wg1 = ExtendCtx (TypeEntry (WfKTy KSize)) wg
+     in case tgt of
+            I.CCTCon d pre post plans -> case body of
+                I.ECon d' c args ord xs kos es ->
+                    scanFiniteFieldsIn sig cr g1 wg1 ord es >>=? \case
+                        AllReady ready ->
+                            bindDecMaybe (decEqNat d d') $ \Refl ->
+                                lookupAt (I.forgetCloseCoPlans plans) c >>=? \(Found plan lp) ->
+                                    isTrue (planMatchesArgs plan ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es)) Refl >>=? \pm ->
+                                        Just
+                                            ( Stepped
+                                                (ECon d c (appendTys (I.forgetTys pre) (TSizeInfty : I.forgetTys post)) ord (pushCloseCoXs plan ord (I.forgetTys xs)) (pushCloseCoKos plan ord (I.forgetRArgs kos)) (pushCloseCoEs plan ord (I.forgetEs es)))
+                                                (SCloseCoCon ready lp pm)
+                                            )
+                        NextField (Is fs) st ->
+                            Just (Stepped (ECloseCo (I.forgetCloseCoTarget tgt) (ECon d' c (I.forgetTys args) ord (I.forgetTys xs) (I.forgetRArgs kos) fs)) (SCloseCoCong (SConField st)))
+                _ -> stepFiniteIn sig cr g1 wg1 body >>=? \(Stepped body' st) -> Just (Stepped (ECloseCo (I.forgetCloseCoTarget tgt) body') (SCloseCoCong st))
+            _ -> stepFiniteIn sig cr g1 wg1 body >>=? \(Stepped body' st) -> Just (Stepped (ECloseCo (I.forgetCloseCoTarget tgt) body') (SCloseCoCong st))
 
 -- | Recognize a 'DelayValue' in a validated context @g@.
 delayValueFiniteIn ::
@@ -2233,6 +2419,8 @@ delayValueFiniteIn ::
     Maybe (DelayValue sig g (I.forgetE v))
 delayValueFiniteIn _ _ _ _ (I.EDelay _ _ _ _) = Just DVDelay
 delayValueFiniteIn sig cr g wg (I.ECoerceSize v (I.SubDelay _ _ _ _ _ _ _)) = DVCoerceDelay <$> valueFiniteIn sig cr g wg v
+delayValueFiniteIn sig cr g wg (I.ECloseCo (I.CCTDelay _) v) =
+    DVCloseCoDelay <$> valueFiniteIn sig cr (EType (KTy TSize) : g) (ExtendCtx (TypeEntry (WfKTy KSize)) wg) v
 delayValueFiniteIn _ _ _ _ _ = Nothing
 
 -- | A coercion with its two types.
@@ -3529,6 +3717,13 @@ synthScoped mode sig cr g wg (I.ECoerceSize e sc) =
         eqTy t1 u1 >>=? \Refl ->
             sizeSubEndKind sig g wg (I.forgetSizeSub sc) dsc RightEnd >>=? \ku2 ->
                 Just (TypedSynth u2 (TyCoerceSize de dsc) (LiftedResult ku2))
+synthScoped mode sig cr g wg (I.ECloseCo tgt body) =
+    closeCoTargetOkDec sig cr g wg tgt >>=? \dok ->
+        let g1 = EType (KTy TSize) : g
+            wg1 = ExtendCtx (TypeEntry (WfKTy KSize)) wg
+         in synthScoped mode sig cr g1 wg1 body >>=? \(TypedSynth tBody dbody _) ->
+                eqTy tBody (closeCoBodyTy (I.forgetCloseCoTarget tgt)) >>=? \Refl ->
+                    Just (TypedSynth (closeCoInftyTy (I.forgetCloseCoTarget tgt)) (TyCloseCo dok dbody) (LiftedResult (closeCoTargetInftyKind dok)))
 
 -- | Accept the two multiplicities supported by the singleton branch rule.
 checkSoloArmMult :: foreach (q :: Ty) -> Maybe (SoloArmMult q)
@@ -3586,6 +3781,11 @@ castRIn t u source de dc target = case u of
 isTrue :: foreach (b :: Bool) -> b :~: ok -> Maybe (ok :~: True)
 isTrue True Refl = Just Refl
 isTrue False _ = Nothing
+
+-- | Keep evidence that a computed condition is false.
+isFalse :: foreach (b :: Bool) -> b :~: ok -> Maybe (ok :~: False)
+isFalse False Refl = Just Refl
+isFalse True _ = Nothing
 
 -- | Check a lifted type or a concrete primitive result.
 checkRuntimeType :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (r :: I.Ty (LocalScope g)) -> Maybe (RuntimeType sig g (I.forgetTy r))
@@ -5193,6 +5393,409 @@ sizeSubEndKind _ _ _ (SubFun _ _ _ _ _) (SSubFun km kmp ka1 _ kb1 _ _ _) LeftEnd
 sizeSubEndKind _ _ _ (SubFun _ _ _ _ _) (SSubFun km kmp _ ka2 _ kb2 _ _) RightEnd = Just (KArr km kmp ka2 kb2)
 sizeSubEndKind _ _ _ (SubDelay _ _ _ _ _ _ _) (SSubDelay ki _ kf _ _ _) LeftEnd = Just (KDelayed ki kf)
 sizeSubEndKind _ _ _ (SubDelay _ _ _ _ _ _ _) (SSubDelay _ kk _ kh _ _) RightEnd = Just (KDelayed kk kh)
+sizeSubEndKind _ _ _ (SubCov _ _ _ _ _ _ _) (SSubCov _ _ _ ka1 _ _ _ _ _) LeftEnd = Just ka1
+sizeSubEndKind _ _ _ (SubCov _ _ _ _ _ _ _) (SSubCov _ _ _ _ ka2 _ _ _ _) RightEnd = Just ka2
+sizeSubEndKind _ _ _ (SubContra _ _ _ _ _ _ _) (SSubContra _ _ _ ka1 _ _ _ _ _) LeftEnd = Just ka1
+sizeSubEndKind _ _ _ (SubContra _ _ _ _ _ _ _) (SSubContra _ _ _ _ ka2 _ _ _ _) RightEnd = Just ka2
+
+-- | Count declarations in a signature to bound recursive variance proof search.
+lenDecls :: Sig -> Nat
+lenDecls [] = Zero
+lenDecls (_ : ds) = Succ (lenDecls ds)
+
+-- | Decide whether index @x@ is fresh across all slots in a telescope.
+freshSlotsDec :: foreach (x :: Nat) (slots :: List Slot) -> Maybe (FreshSlots x slots)
+freshSlotsDec _ [] = Just FSNil
+freshSlotsDec x (SEx k : slots) =
+    freshDecK x k >>=? \fk ->
+        freshSlotsDec (Succ x) slots >>=? \fs ->
+            Just (FSEx fk fs)
+freshSlotsDec x (SEq (MkEqn l r) : slots) =
+    freshDecTy x l >>=? \fl ->
+        freshDecTy x r >>=? \fr ->
+            freshSlotsDec (Succ x) slots >>=? \fs ->
+                Just (FSEq fl fr fs)
+freshSlotsDec x (SEqR (MkEqn l r) : slots) =
+    freshDecTy x l >>=? \fl ->
+        freshDecTy x r >>=? \fr ->
+            freshSlotsDec x slots >>=? \fs ->
+                Just (FSEqR fl fr fs)
+freshSlotsDec x (SPrimField _ : slots) = FSPrim <$> freshSlotsDec x slots
+freshSlotsDec x (SSizeOrd _ _ l r : slots) =
+    freshDecTy x l >>=? \fl ->
+        freshDecTy x r >>=? \fr ->
+            freshSlotsDec x slots >>=? \fs ->
+                Just (FSSizeOrd fl fr fs)
+freshSlotsDec x (SField mp f : slots) =
+    freshDecTy x mp >>=? \fmp ->
+        freshDecTy x f >>=? \ff ->
+            freshSlotsDec (Succ x) slots >>=? \fs ->
+                Just (FSField fmp ff fs)
+
+-- | Decide whether every index strictly below @k@ is fresh in type @t@.
+freshBelowTyDec :: foreach (k :: Nat) (t :: Ty) -> Maybe (FreshBelowTy k t)
+freshBelowTyDec Zero _ = Just FBTZero
+freshBelowTyDec (Succ k) t =
+    freshDecTy k t >>=? \ft ->
+        freshBelowTyDec k t >>=? \fb ->
+            Just (FBTSucc ft fb)
+
+-- | Decide monotonicity of a @Size@-sorted expression @t@ in @Size@ parameter @x@.
+sizeMonoSizeDec :: foreach (x :: Nat) (t :: Ty) -> Maybe (SizeMono x SortSize SortSize t)
+sizeMonoSizeDec x t = case freshDecTy x t of
+    Just fr -> Just (SMFresh fr)
+    Nothing -> case t of
+        TVar y -> bindDecMaybe (decEqNat x y) $ \Refl -> Just SMVar
+        TSizeUp t0 -> SMUp <$> sizeMonoSizeDec x t0
+        TSizeMax t1 t2 ->
+            sizeMonoSizeDec x t1 >>=? \m1 ->
+                sizeMonoSizeDec x t2 >>=? \m2 ->
+                    Just (SMMax m1 m2)
+        _ -> Nothing
+
+-- | Decide monotonicity of size expression @t@ in parameter @x@ of sort @sIn@.
+sizeMonoDec :: foreach (x :: Nat) (sIn :: SizeSort) (sOut :: SizeSort) (t :: Ty) -> Maybe (SizeMono x sIn sOut t)
+sizeMonoDec x sIn sOut t = case freshDecTy x t of
+    Just fr -> Just (SMFresh fr)
+    Nothing -> case sIn of
+        SortSize -> case sOut of
+            SortSize -> sizeMonoSizeDec x t
+            SortExtSize -> case t of
+                TSizeFin t0 -> SMFin <$> sizeMonoSizeDec x t0
+                _ -> Nothing
+        SortExtSize -> case sOut of
+            SortExtSize -> case t of
+                TVar y -> bindDecMaybe (decEqNat x y) $ \Refl -> Just SMVar
+                _ -> Nothing
+            SortSize -> Nothing
+
+-- | Witness splitting a type list at the unique argument mentioning index @x@.
+data SplitVaryingHit (x :: Nat) (ts :: List Ty) where
+    SplitVaryingHit ::
+        foreach (pre :: List Ty) (mid :: Ty) (post :: List Ty) ->
+        ts :~: appendTys pre (mid : post) ->
+        FreshTys x pre ->
+        freshFlagTy x mid :~: False ->
+        FreshTys x post ->
+        SplitVaryingHit x ts
+
+-- | Split a type list at its unique non-fresh argument for index @x@.
+splitVaryingDec :: foreach (x :: Nat) (ts :: List Ty) -> Maybe (SplitVaryingHit x ts)
+splitVaryingDec _ [] = Nothing
+splitVaryingDec x (t : ts) = case freshDecTy x t of
+    Just _ ->
+        splitVaryingDec x ts >>=? \(SplitVaryingHit pre mid post eq _ midNF fpost) ->
+            freshDecTys x (t : pre) >>=? \ftpre ->
+                case eq of
+                    Refl -> Just (SplitVaryingHit (t : pre) mid post Refl ftpre midNF fpost)
+    Nothing ->
+        isFalse (freshFlagTy x t) Refl >>=? \midNF ->
+            freshDecTys x [] >>=? \fnil ->
+                freshDecTys x ts >>=? \fpost ->
+                    Just (SplitVaryingHit [] t ts Refl fnil midNF fpost)
+
+-- | Extract a constructor-application spine @t :~: tConApp d ts@.
+data ConSpineHit (t :: Ty) where
+    ConSpineHit :: foreach (d :: Nat) (ts :: List Ty) -> t :~: tConApp d ts -> ConSpineHit t
+
+tConSpineHit :: foreach (t :: Ty) -> Maybe (ConSpineHit t)
+tConSpineHit t = go (tConSpine t) Refl
+  where
+    go :: foreach (sp :: ConSpine) -> sp :~: tConSpine t -> Maybe (ConSpineHit t)
+    go (IsConSpine d ts) Refl = case tConSpineSound t Refl of
+        Refl -> Just (ConSpineHit d ts Refl)
+    go IsCastSpine _ = Nothing
+    go NoConSpine _ = Nothing
+
+-- | Decide the size sort of a parameter kind.
+sizeSortOfKind :: foreach (k :: Kind) -> Maybe (SizeSortHit k)
+sizeSortOfKind (KTy TSize) = Just (SizeSortHit SortSize Refl)
+sizeSortOfKind (KTy TExtSize) = Just (SizeSortHit SortExtSize Refl)
+sizeSortOfKind _ = Nothing
+
+data SizeSortHit (k :: Kind) where
+    SizeSortHit :: foreach (s :: SizeSort) -> k :~: sizeSortKind s -> SizeSortHit k
+
+-- | Decide polarized variance for one constructor field type with structural depth fuel.
+polarFieldDec ::
+    foreach (fuel :: Nat) (sig :: Sig) (x :: Nat) (sIn :: SizeSort) (dir :: VarianceDir) (f :: Ty) ->
+    Maybe (PolarField sig x sIn dir f)
+polarFieldDec fuel sig x sIn dir f = case freshDecTy x f of
+    Just fr -> Just (PFFresh fr)
+    Nothing -> case f of
+        TArr _ mf mp a b ->
+            isFalse (isPrimOrSolo b) Refl >>=? \notPS ->
+                freshDecTy x mf >>=? \frMf ->
+                    freshDecTy x mp >>=? \frMp ->
+                        polarFieldDec fuel sig x sIn (flipVarDir dir) a >>=? \pa ->
+                            polarFieldDec fuel sig x sIn dir b >>=? \pb ->
+                                Just (PFArr notPS frMf frMp pa pb)
+        TDelayed s bound fn -> case dir of
+            VarContra ->
+                sizeMonoDec x sIn s bound >>=? \mb ->
+                    freshDecTy x fn >>=? \frFn ->
+                        Just (PFDelay mb frFn)
+            VarCov -> Nothing
+        _ -> case fuel of
+            Zero -> Nothing
+            Succ fuel' ->
+                tConSpineHit f >>=? \(ConSpineHit d' ts eqF) ->
+                    case eqF of
+                        Refl ->
+                            splitVaryingDec x ts >>=? \(SplitVaryingHit pre' mid' post' eqTs frPre' midNF frPost') ->
+                                case eqTs of
+                                    Refl -> case dir of
+                                        VarCov ->
+                                            lookupAt sig d' >>=? \case
+                                                Found (MkDecl ks' cs') ld' ->
+                                                    lookupAt ks' (lenTys pre') >>=? \(Found k' lk') ->
+                                                        sizeSortOfKind k' >>=? \(SizeSortHit s' eqK) -> case eqK of
+                                                            Refl ->
+                                                                isTrue (sameLenKinds ks' (appendTys pre' (mid' : post'))) Refl >>=? \sl' ->
+                                                                    sizeMonoDec x sIn s' mid' >>=? \monoMid' ->
+                                                                        polarConsDec fuel' sig (lenTys post') s' VarCov cs' >>=? \pcons' ->
+                                                                            Just (PFConCov ld' lk' sl' frPre' frPost' monoMid' midNF pcons')
+                                                _ -> Nothing
+                                        VarContra ->
+                                            lookupAt sig d' >>=? \case
+                                                Found (MkCoDecl ks' cs') ld' ->
+                                                    lookupAt ks' (lenTys pre') >>=? \(Found k' lk') ->
+                                                        sizeSortOfKind k' >>=? \(SizeSortHit s' eqK) -> case eqK of
+                                                            Refl ->
+                                                                isTrue (sameLenKinds ks' (appendTys pre' (mid' : post'))) Refl >>=? \sl' ->
+                                                                    sizeMonoDec x sIn s' mid' >>=? \monoMid' ->
+                                                                        polarConsDec fuel' sig (lenTys post') s' VarContra cs' >>=? \pcons' ->
+                                                                            Just (PFConContra ld' lk' sl' frPre' frPost' monoMid' midNF pcons')
+                                                _ -> Nothing
+
+-- | Decide polarized variance across a constructor slot telescope.
+polarSlotsDec ::
+    foreach (fuel :: Nat) (sig :: Sig) (x :: Nat) (sIn :: SizeSort) (dir :: VarianceDir) (slots :: List Slot) ->
+    Maybe (PolarSlots sig x sIn dir slots)
+polarSlotsDec _ _ _ _ _ [] = Just PSNil
+polarSlotsDec fuel sig x sIn dir (SEx k : slots) =
+    freshDecK x k >>=? \fk ->
+        polarSlotsDec fuel sig (Succ x) sIn dir slots >>=? \ps ->
+            Just (PSEx fk ps)
+polarSlotsDec fuel sig x sIn dir (SEq (MkEqn l r) : slots) =
+    freshDecTy x l >>=? \fl ->
+        freshDecTy x r >>=? \fr ->
+            polarSlotsDec fuel sig (Succ x) sIn dir slots >>=? \ps ->
+                Just (PSEq fl fr ps)
+polarSlotsDec fuel sig x sIn dir (SEqR (MkEqn l r) : slots) =
+    freshDecTy x l >>=? \fl ->
+        freshDecTy x r >>=? \fr ->
+            polarSlotsDec fuel sig x sIn dir slots >>=? \ps ->
+                Just (PSEqR fl fr ps)
+polarSlotsDec fuel sig x sIn dir (SPrimField _ : slots) = PSPrim <$> polarSlotsDec fuel sig x sIn dir slots
+polarSlotsDec fuel sig x sIn dir (SSizeOrd rel s l r : slots) = case dir of
+    VarCov ->
+        freshDecTy x l >>=? \fl ->
+            sizeMonoDec x sIn s r >>=? \mr ->
+                polarSlotsDec fuel sig x sIn VarCov slots >>=? \ps ->
+                    Just (PSSizeOrdCov fl mr ps)
+    VarContra ->
+        sizeMonoDec x sIn (sizeOrdLeftSort rel s) l >>=? \ml ->
+            freshDecTy x r >>=? \fr ->
+                polarSlotsDec fuel sig x sIn VarContra slots >>=? \ps ->
+                    Just (PSSizeOrdContra ml fr ps)
+polarSlotsDec fuel sig x sIn dir (SField mp f : slots) =
+    freshDecTy x mp >>=? \fmp ->
+        case freshDecTy x f of
+            Just ff ->
+                polarSlotsDec fuel sig (Succ x) sIn dir slots >>=? \ps ->
+                    Just (PSFieldFresh fmp ff ps)
+            Nothing ->
+                polarFieldDec fuel sig x sIn dir f >>=? \pf ->
+                    freshSlotsDec Zero slots >>=? \fslots ->
+                        polarSlotsDec fuel sig (Succ x) sIn dir slots >>=? \ps ->
+                            Just (PSFieldCoerce fmp pf fslots ps)
+
+-- | Decide polarized variance across all constructors of a declaration.
+polarConsDec ::
+    foreach (fuel :: Nat) (sig :: Sig) (x :: Nat) (sIn :: SizeSort) (dir :: VarianceDir) (cs :: List Con) ->
+    Maybe (PolarCons sig x sIn dir cs)
+polarConsDec _ _ _ _ _ [] = Just PCNil
+polarConsDec fuel sig x sIn dir (MkCon slots : cs) =
+    polarSlotsDec fuel sig x sIn dir slots >>=? \ps ->
+        polarConsDec fuel sig x sIn dir cs >>=? \pcs ->
+            Just (PCCons ps pcs)
+
+-- | Check whether a plan equals 'allFreshPlan' for a slot list.
+isAllFreshPlanDec :: foreach (slots :: List Slot) (plan :: List CloseCoSlot) -> Maybe (plan :~: allFreshPlan slots)
+isAllFreshPlanDec [] [] = Just Refl
+isAllFreshPlanDec (_ : slots) (CCSlotFresh : plan) = isAllFreshPlanDec slots plan >>=? \Refl -> Just Refl
+isAllFreshPlanDec _ _ = Nothing
+
+-- | Recover the lifted kind of @closeCoInftyTy tgt@ from a 'CloseCoTargetOk' derivation.
+closeCoTargetInftyKind :: CloseCoTargetOk sig g tgt -> HasKind sig g (closeCoInftyTy tgt) KType
+closeCoTargetInftyKind (CCTOkCon _ _ _ kInf _ _) = kInf
+closeCoTargetInftyKind (CCTOkDelay kf) = KDelayed KSizeInfty kf
+closeCoTargetInftyKind (CCTOkArr kmf kmp ka dok) = KArr kmf kmp ka (closeCoTargetInftyKind dok)
+
+-- | Append distributes over 'applyTyArgs'.
+applyTyArgsAppend :: foreach (f :: Ty) (xs :: List Ty) (ys :: List Ty) -> applyTyArgs f (appendTys xs ys) :~: applyTyArgs (applyTyArgs f xs) ys
+applyTyArgsAppend _ [] _ = Refl
+applyTyArgsAppend f (x : xs) ys = applyTyArgsAppend (TApp f x) xs ys
+
+-- | Check a list of scope-indexed constructor arguments against an iterated function kind.
+checkFiniteArgs ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (ts :: List (I.Ty (LocalScope g))) (f :: Ty) ->
+    SynthKind sig g f ->
+    Maybe (SynthKind sig g (applyTyArgs f (I.forgetTys ts)))
+checkFiniteArgs _ _ _ _ [] _ k = Just k
+checkFiniteArgs sig cr g wg (t : ts) f k =
+    applicationKind (I.forgetTy t) (Just k) (\dom -> checkFiniteKind sig cr g wg t dom) >>=? \k' ->
+        checkFiniteArgs sig cr g wg ts (TApp f (I.forgetTy t)) k'
+
+-- | Check a list of scope-indexed constructor arguments weakened under one @EType (KTy TSize)@ binder.
+checkFiniteArgsShifted ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (ts :: List (I.Ty (LocalScope g))) (f :: Ty) ->
+    SynthKind sig (EType (KTy TSize) : g) f ->
+    Maybe (SynthKind sig (EType (KTy TSize) : g) (applyTyArgs f (shiftTys Zero (I.forgetTys ts))))
+checkFiniteArgsShifted _ _ _ _ [] _ k = Just k
+checkFiniteArgsShifted sig cr g wg (t : ts) f k =
+    applicationKind
+        (shiftTy Zero (I.forgetTy t))
+        (Just k)
+        (\dom -> synthFiniteKind sig cr g wg t >>=? \(SynthKind kt dt) -> eqKind (shiftKind Zero kt) dom >>=? \Refl -> Just (kindWk sig Zero g (I.forgetTy t) InsZ dt))
+        >>=? \k' ->
+            checkFiniteArgsShifted sig cr g wg ts (TApp f (shiftTy Zero (I.forgetTy t))) k'
+
+-- | Check a split datatype application @tConApp d (pre ++ mid : post) :: Type@ structurally on @pre@ and @post@.
+checkConAppSplitFinite ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (d :: Nat) (pre :: List (I.Ty (LocalScope g))) (mid :: Ty) (post :: List (I.Ty (LocalScope g))) ->
+    (foreach (dom :: Kind) -> Maybe (HasKind sig g mid dom)) ->
+    Maybe (HasKind sig g (tConApp d (appendTys (I.forgetTys pre) (mid : I.forgetTys post))) KType)
+checkConAppSplitFinite sig cr g wg d pre mid post checkMid =
+    constructorKind sig cr d >>=? \kd ->
+        checkFiniteArgs sig cr g wg pre (TCon d) kd >>=? \kPre ->
+            applicationKind mid (Just kPre) checkMid >>=? \kMid ->
+                checkFiniteArgs sig cr g wg post (TApp (applyTyArgs (TCon d) (I.forgetTys pre)) mid) kMid >>=? \(SynthKind kRes hk) ->
+                    eqKind kRes KType >>=? \Refl ->
+                        case applyTyArgsAppend (TCon d) (I.forgetTys pre) (mid : I.forgetTys post) of
+                            Refl -> Just hk
+
+-- | Check a split datatype application weakened under @EType (KTy TSize)@ structurally on @pre@ and @post@.
+checkConAppSplitShiftedFinite ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (d :: Nat) (pre :: List (I.Ty (LocalScope g))) (mid :: Ty) (post :: List (I.Ty (LocalScope g))) ->
+    (foreach (dom :: Kind) -> Maybe (HasKind sig (EType (KTy TSize) : g) mid dom)) ->
+    Maybe (HasKind sig (EType (KTy TSize) : g) (tConApp d (appendTys (shiftTys Zero (I.forgetTys pre)) (mid : shiftTys Zero (I.forgetTys post)))) KType)
+checkConAppSplitShiftedFinite sig cr g wg d pre mid post checkMid =
+    constructorKind sig cr d >>=? \kd ->
+        checkFiniteArgsShifted sig cr g wg pre (TCon d) kd >>=? \kPre ->
+            applicationKind mid (Just kPre) checkMid >>=? \kMid ->
+                checkFiniteArgsShifted sig cr g wg post (TApp (applyTyArgs (TCon d) (shiftTys Zero (I.forgetTys pre))) mid) kMid >>=? \(SynthKind kRes hk) ->
+                    eqKind kRes KType >>=? \Refl ->
+                        case applyTyArgsAppend (TCon d) (shiftTys Zero (I.forgetTys pre)) (mid : shiftTys Zero (I.forgetTys post)) of
+                            Refl -> Just hk
+
+-- | Decide continuity of a 'CloseCoTarget' in context @g@.
+closeCoTargetOkDec ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (tgt :: I.CloseCoTarget (LocalScope g)) ->
+    Maybe (CloseCoTargetOk sig g (I.forgetCloseCoTarget tgt))
+closeCoTargetOkDec sig cr g wg (I.CCTDelay fn) =
+    synthFiniteKind sig cr g wg fn >>=? \case
+        SynthKind (KFun _ (KTy TSize) KType) kf -> Just (CCTOkDelay kf)
+        _ -> Nothing
+closeCoTargetOkDec sig cr g wg (I.CCTArr _ mf mp a tgt) =
+    checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \kmf ->
+        checkFiniteKind sig cr g wg mp (KTy TMultiplicity) >>=? \kmp ->
+            checkFiniteKind sig cr g wg a KType >>=? \ka ->
+                closeCoTargetOkDec sig cr g wg tgt >>=? \dok ->
+                    Just (CCTOkArr kmf kmp ka dok)
+closeCoTargetOkDec sig cr g wg (I.CCTCon d pre post plans) =
+    let preR = I.forgetTys pre
+        postR = I.forgetTys post
+     in lookupAt sig d >>=? \case
+            Found (MkCoDecl ks cs) ld ->
+                lookupAt ks (lenTys preR) >>=? \(Found k lk) ->
+                    eqKind k (KTy TExtSize) >>=? \Refl ->
+                        isTrue (sameLenKinds ks (appendTys preR (TSizeInfty : postR))) Refl >>=? \sl ->
+                            checkConAppSplitFinite sig cr g wg d pre TSizeInfty post (\dom -> eqKind (KTy TExtSize) dom >>=? \Refl -> Just KSizeInfty) >>=? \kInf ->
+                                checkConAppSplitShiftedFinite sig cr g wg d pre (TSizeFin (TVar Zero)) post (\dom -> eqKind (KTy TExtSize) dom >>=? \Refl -> Just (KSizeFin (KVarT EHere))) >>=? \kFin ->
+                                    closeCoConsOkDec sig cr g wg (lenTys postR) preR postR cs plans >>=? \ccons ->
+                                        Just (CCTOkCon ld lk sl kInf kFin ccons)
+            _ -> Nothing
+
+-- | Decide continuity across all constructors of a coinductive 'CCTCon' target.
+closeCoConsOkDec ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (x :: Nat) (pre :: List Ty) (post :: List Ty) (cs :: List Con) (plans :: List (List (I.CloseCoSlot (LocalScope g)))) ->
+    Maybe (CloseCoConsOk sig g x pre post cs (I.forgetCloseCoPlans plans))
+closeCoConsOkDec _ _ _ _ _ _ _ [] [] = Just CCCNil
+closeCoConsOkDec sig cr g wg x pre post (MkCon slots : cs) (plan : plans) =
+    let asFresh =
+            isAllFreshPlanDec slots (I.forgetCloseCoSlots plan) >>=? \Refl ->
+                freshSlotsDec x slots >>=? \fr ->
+                    closeCoConsOkDec sig cr g wg x pre post cs plans >>=? \rest ->
+                        Just (CCCConsFresh fr rest)
+        asFields =
+            closeCoSlotsOkDec sig cr g wg Zero x pre post slots plan >>=? \cslots ->
+                closeCoConsOkDec sig cr g wg x pre post cs plans >>=? \rest ->
+                    Just (CCCConsFields cslots rest)
+     in asFresh <|> asFields
+closeCoConsOkDec _ _ _ _ _ _ _ _ _ = Nothing
+
+-- | Decide slot-level continuity for one field-only constructor under 'ECloseCo'.
+closeCoSlotsOkDec ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (k :: Nat) (x :: Nat) (pre :: List Ty) (post :: List Ty) (slots :: List Slot) (plan :: List (I.CloseCoSlot (LocalScope g))) ->
+    Maybe (CloseCoSlotsOk sig g k x pre post slots (I.forgetCloseCoSlots plan))
+closeCoSlotsOkDec _ _ _ _ _ _ _ _ [] plan = case plan of
+    [] -> Just CCSNil
+    _ -> Nothing
+closeCoSlotsOkDec sig cr g wg k x pre post (SPrimField _ : slots) plan = case plan of
+    (sl : restPlan) -> case sl of
+        I.CCSlotFresh -> CCSPrim <$> closeCoSlotsOkDec sig cr g wg k x pre post slots restPlan
+        I.CCSlotClose _ -> Nothing
+    [] -> Nothing
+closeCoSlotsOkDec sig cr g wg k x pre post (SField mp f : slots) plan = case plan of
+    (sl : restPlan) -> case sl of
+        I.CCSlotFresh ->
+            freshBelowTyDec k mp >>=? \fbMp ->
+                freshBelowTyDec k f >>=? \fbF ->
+                    freshDecTy (addNat k x) mp >>=? \frMp ->
+                        freshDecTy (addNat k x) f >>=? \frF ->
+                            closeCoSlotsOkDec sig cr g wg (Succ k) x pre post slots restPlan >>=? \rest ->
+                                Just (CCSFieldFresh fbMp fbF frMp frF rest)
+        I.CCSlotClose tgt ->
+            freshBelowTyDec k mp >>=? \fbMp ->
+                freshBelowTyDec k f >>=? \fbF ->
+                    freshDecTy (addNat k x) mp >>=? \frMp ->
+                        closeCoTargetOkDec sig cr g wg tgt >>=? \dok ->
+                            eqTy (substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))) f) (closeCoBodyTy (I.forgetCloseCoTarget tgt)) >>=? \eqBody ->
+                                eqTy (substParamsD Zero (dummyArgs k (tyArgs (revTys (appendTys pre (TSizeInfty : post))))) f) (closeCoInftyTy (I.forgetCloseCoTarget tgt)) >>=? \eqInf ->
+                                    closeCoSlotsOkDec sig cr g wg (Succ k) x pre post slots restPlan >>=? \rest ->
+                                        Just (CCSFieldClose fbMp fbF frMp dok eqBody eqInf rest)
+    [] -> Nothing
+closeCoSlotsOkDec _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Check scope-indexed size subtyping evidence syntax.
 sizeSubSynthFinite ::
@@ -5255,3 +5858,41 @@ sizeSubSynthFinite sig cr g wg (I.SubDelay s i k f h le pw) =
                                                     Just (SizeSubSynth (TDelayed s (I.forgetTy i) (I.forgetTy f)) (TDelayed s (I.forgetTy k) (I.forgetTy h)) (SSubDelay ki kk kf kh dle dpw))
                         _ -> Nothing
                 _ -> Nothing
+sizeSubSynthFinite sig cr g wg (I.SubCov s d pre post i j ev) =
+    let preR = I.forgetTys pre
+        postR = I.forgetTys post
+        iR = I.forgetTy i
+        jR = I.forgetTy j
+     in lookupAt sig d >>=? \case
+            Found (MkDecl ks cs) ld ->
+                lookupAt ks (lenTys preR) >>=? \(Found k lk) ->
+                    eqKind k (sizeSortKind s) >>=? \Refl ->
+                        isTrue (sameLenKinds ks (appendTys preR (iR : postR))) Refl >>=? \sl ->
+                            checkFiniteKind sig cr g wg i (sizeSortKind s) >>=? \ki ->
+                                checkFiniteKind sig cr g wg j (sizeSortKind s) >>=? \kj ->
+                                    checkConAppSplitFinite sig cr g wg d pre iR post (\dom -> eqKind (sizeSortKind s) dom >>=? \Refl -> Just ki) >>=? \ka1 ->
+                                        checkConAppSplitFinite sig cr g wg d pre jR post (\dom -> eqKind (sizeSortKind s) dom >>=? \Refl -> Just kj) >>=? \ka2 ->
+                                            polarConsDec (lenDecls sig) sig (lenTys postR) s VarCov cs >>=? \pcons ->
+                                                sizeOrdSynthFinite sig cr g wg ev >>=? \(SizeOrdSynth p dev) ->
+                                                    eqTy p (TSizeLe s iR jR) >>=? \Refl ->
+                                                        Just (SizeSubSynth (tConApp d (appendTys preR (iR : postR))) (tConApp d (appendTys preR (jR : postR))) (SSubCov ld lk sl ka1 ka2 ki kj pcons dev))
+            _ -> Nothing
+sizeSubSynthFinite sig cr g wg (I.SubContra s d pre post i j ev) =
+    let preR = I.forgetTys pre
+        postR = I.forgetTys post
+        iR = I.forgetTy i
+        jR = I.forgetTy j
+     in lookupAt sig d >>=? \case
+            Found (MkCoDecl ks cs) ld ->
+                lookupAt ks (lenTys preR) >>=? \(Found k lk) ->
+                    eqKind k (sizeSortKind s) >>=? \Refl ->
+                        isTrue (sameLenKinds ks (appendTys preR (iR : postR))) Refl >>=? \sl ->
+                            checkFiniteKind sig cr g wg i (sizeSortKind s) >>=? \ki ->
+                                checkFiniteKind sig cr g wg j (sizeSortKind s) >>=? \kj ->
+                                    checkConAppSplitFinite sig cr g wg d pre iR post (\dom -> eqKind (sizeSortKind s) dom >>=? \Refl -> Just ki) >>=? \ka1 ->
+                                        checkConAppSplitFinite sig cr g wg d pre jR post (\dom -> eqKind (sizeSortKind s) dom >>=? \Refl -> Just kj) >>=? \ka2 ->
+                                            polarConsDec (lenDecls sig) sig (lenTys postR) s VarContra cs >>=? \pcons ->
+                                                sizeOrdSynthFinite sig cr g wg ev >>=? \(SizeOrdSynth p dev) ->
+                                                    eqTy p (TSizeLe s jR iR) >>=? \Refl ->
+                                                        Just (SizeSubSynth (tConApp d (appendTys preR (iR : postR))) (tConApp d (appendTys preR (jR : postR))) (SSubContra ld lk sl ka1 ka2 ki kj pcons dev))
+            _ -> Nothing

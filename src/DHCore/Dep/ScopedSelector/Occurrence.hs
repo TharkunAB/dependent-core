@@ -6,12 +6,12 @@
 -- | Recover a typed source occurrence from its runtime demand path.
 module DHCore.Dep.ScopedSelector.Occurrence (Binding (..), Active (..), Edge (..), Field (..), active, erasedPath) where
 
-import DHCore.Dep.EraseThm.Step (RTerm (RLit), eraseTerm (..), eraseTerms (..))
+import DHCore.Dep.EraseThm.Step (RTerm (..), eraseTerm (..), eraseTerms (..), substRTerm (..), substRTerms (..))
 import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.ScopedSelector.Demand (InField (..), Path (..))
 import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), slotOrder (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax
+import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (..))
@@ -62,6 +62,72 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
 data Active sig g (e :: Expr) (a :: Ty) (i :: Nat) where
     At :: Binding g i a -> Active sig g (EVar i) a i
     Through :: HasType sig g e a -> Edge sig g e sub -> Active sig g sub t i -> Active sig g e a i
+    UnderCloseCo :: HasType sig g (ECloseCo tgt body) a -> Active sig (EType (KTy TSize) : g) body t (Succ i) -> Active sig g (ECloseCo tgt body) a i
+
+substInField :: InField ord es (Succ i) -> InField ord (substRTerms Zero RAbsurd es) i
+substInField (StrictHere p) = StrictHere (substPath p)
+substInField (PastLiteral inf) = PastLiteral (substInField inf)
+substInField (PastLazy tag inf) = PastLazy tag (substInField inf)
+substInField (PastErased tag inf) = PastErased tag (substInField inf)
+
+substPath :: Path r (Succ i) -> Path (substRTerm Zero RAbsurd r) i
+substPath Variable = Variable
+substPath (InApp p) = InApp (substPath p)
+substPath (InUnbox p) = InUnbox (substPath p)
+substPath (InCoApp p) = InCoApp (substPath p)
+substPath (InCase p) = InCase (substPath p)
+substPath (InCaseR p) = InCaseR (substPath p)
+substPath (InIntAddLeft p) = InIntAddLeft (substPath p)
+substPath (InIntAddRight p) = InIntAddRight (substPath p)
+substPath (InCaseLit p) = InCaseLit (substPath p)
+substPath (InConstructor inf) = InConstructor (substInField inf)
+
+unsubstLit :: foreach (r :: RTerm) -> substRTerm Zero RAbsurd r :~: RLit l -> r :~: RLit l
+unsubstLit (RLit _) Refl = Refl
+unsubstLit (RVar Zero) eq = case eq of {}
+unsubstLit (RVar (Succ _)) eq = case eq of {}
+unsubstLit (RLam _) eq = case eq of {}
+unsubstLit (RApp _ _) eq = case eq of {}
+unsubstLit (RBox _) eq = case eq of {}
+unsubstLit (RUnbox _) eq = case eq of {}
+unsubstLit (RCoLam _) eq = case eq of {}
+unsubstLit (RCoApp _) eq = case eq of {}
+unsubstLit (RCon _ _ _ _) eq = case eq of {}
+unsubstLit (RCase _ _) eq = case eq of {}
+unsubstLit (RCaseR _ _) eq = case eq of {}
+unsubstLit (RLet _ _) eq = case eq of {}
+unsubstLit (RFix _) eq = case eq of {}
+unsubstLit (RIntAdd _ _ _) eq = case eq of {}
+unsubstLit (RCaseLit _ _ _ _) eq = case eq of {}
+unsubstLit RAbsurd eq = case eq of {}
+
+unsubstInField :: foreach (es :: List RTerm) -> InField ord (substRTerms Zero RAbsurd es) i -> InField ord es (Succ i)
+unsubstInField (x : _) (StrictHere p) = StrictHere (unsubstPath x p)
+unsubstInField (x : es) (PastLiteral inf) = case unsubstLit x Refl of
+    Refl -> PastLiteral (unsubstInField es inf)
+unsubstInField (_ : es) (PastLazy tag inf) = PastLazy tag (unsubstInField es inf)
+unsubstInField es (PastErased tag inf) = PastErased tag (unsubstInField es inf)
+
+unsubstPath :: foreach (r :: RTerm) -> Path (substRTerm Zero RAbsurd r) i -> Path r (Succ i)
+unsubstPath (RVar Zero) p = case p of {}
+unsubstPath (RVar (Succ _)) Variable = Variable
+unsubstPath (RLam _) p = case p of {}
+unsubstPath (RApp f _) (InApp p) = InApp (unsubstPath f p)
+unsubstPath (RBox _) p = case p of {}
+unsubstPath (RUnbox f) (InUnbox p) = InUnbox (unsubstPath f p)
+unsubstPath (RCoLam _) p = case p of {}
+unsubstPath (RCoApp f) (InCoApp p) = InCoApp (unsubstPath f p)
+unsubstPath (RCon _ _ _ es) (InConstructor inf) = InConstructor (unsubstInField es inf)
+unsubstPath (RCase f _) (InCase p) = InCase (unsubstPath f p)
+unsubstPath (RCaseR f _) (InCaseR p) = InCaseR (unsubstPath f p)
+unsubstPath (RLet _ _) p = case p of {}
+unsubstPath (RFix _) p = case p of {}
+unsubstPath (RIntAdd _ a _) (InIntAddLeft p) = InIntAddLeft (unsubstPath a p)
+unsubstPath (RIntAdd _ a b) (InIntAddRight p) = case unsubstLit a Refl of
+    Refl -> InIntAddRight (unsubstPath b p)
+unsubstPath (RCaseLit f _ _ _) (InCaseLit p) = InCaseLit (unsubstPath f p)
+unsubstPath (RLit _) p = case p of {}
+unsubstPath RAbsurd p = case p of {}
 
 fieldPath :: Field sig g ord es e -> Path (eraseTerm e) i -> InField ord (eraseTerms es) i
 fieldPath Selected = StrictHere
@@ -100,6 +166,7 @@ edgePath (PrimitiveField f) = InConstructor . fieldPath f
 erasedPath :: Active sig g e a i -> Path (eraseTerm e) i
 erasedPath (At _) = Variable
 erasedPath (Through _ edge sub) = edgePath edge (erasedPath sub)
+erasedPath (UnderCloseCo _ sub) = substPath (erasedPath sub)
 
 -- | The selected strict slot provides the type of the original child.
 data SelectedField sig g ord es i where
@@ -163,6 +230,7 @@ active sig (ESizeOrdApp f _) d@(TySizeOrdApp df _) (InCoApp p) = Through d SizeO
 active sig (ESizeSubApp f _) d@(TySizeSubApp df _) (InCoApp p) = Through d SizeSubFunction (active sig f df p)
 active sig (EForce _ _ e) d@(TyForce de _ _) (InCoApp (InUnbox (InUnbox p))) = Through d ForceScrut (active sig e de p)
 active sig (ECoerceSize e _) d@(TyCoerceSize de _) p = Through d SizeSubCast (active sig e de p)
+active sig (ECloseCo _ body) d@(TyCloseCo _ db) p = UnderCloseCo d (active sig body db (unsubstPath (eraseTerm body) p))
 active _ (ELit _) _ p = case p of {}
 active _ (ESolo _) _ p = case p of {}
 active _ (ELam _ _ _ _) _ p = case p of {}

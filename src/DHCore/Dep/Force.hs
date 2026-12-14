@@ -29,7 +29,7 @@ import DHCore.Dep.Desc (freshTm4Size, freshTms4Size)
 import DHCore.Dep.Desc.Mask (maskedTmSize)
 import DHCore.Dep.Family.Match
 import DHCore.Dep.Family.Select (SelectedAt (..))
-import DHCore.Dep.Fresh (FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSizeOrd (..), FreshSizeSub (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
+import DHCore.Dep.Fresh (FreshCloseCoTarget (..), FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSizeOrd (..), FreshSizeSub (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
 import DHCore.Dep.Sig (AlgDecl (..), FieldsOf (..), LookupAlg (..), MultProd (..))
 import DHCore.Dep.Step (CastRValue (..), DelayValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
@@ -106,6 +106,7 @@ derivSize (TySizeSubApp df dsc) = 1 + derivSize df + sizeSubSize dsc
 derivSize (TyDelay ki kf dbody) = 1 + kindSize ki + kindSize kf + derivSize dbody
 derivSize (TyForce dd kj dev) = 1 + derivSize dd + kindSize kj + sizeOrdSize dev
 derivSize (TyCoerceSize de dsc) = 1 + derivSize de + sizeSubSize dsc
+derivSize (TyCloseCo dok dbody) = 1 + closeCoTargetOkSize dok + derivSize dbody
 
 -- | Force a signature well-formedness derivation.
 wfSigSize :: WfSig sig -> Int
@@ -421,6 +422,70 @@ sizeSubSize (SSubRefl ka) = 1 + kindSize ka
 sizeSubSize (SSubTrans d1 d2) = 1 + sizeSubSize d1 + sizeSubSize d2
 sizeSubSize (SSubFun km kmp ka1 ka2 kb1 kb2 d1 d2) = 1 + kindSize km + kindSize kmp + kindSize ka1 + kindSize ka2 + kindSize kb1 + kindSize kb2 + sizeSubSize d1 + sizeSubSize d2
 sizeSubSize (SSubDelay ki kk kf kh dle dpw) = 1 + kindSize ki + kindSize kk + kindSize kf + kindSize kh + sizeOrdSize dle + sizeSubSize dpw
+sizeSubSize (SSubCov ld lk Refl ka1 ka2 ki kj pc dev) = 1 + lookupSize ld + lookupSize lk + kindSize ka1 + kindSize ka2 + kindSize ki + kindSize kj + polarConsSize pc + sizeOrdSize dev
+sizeSubSize (SSubContra ld lk Refl ka1 ka2 ki kj pc dev) = 1 + lookupSize ld + lookupSize lk + kindSize ka1 + kindSize ka2 + kindSize ki + kindSize kj + polarConsSize pc + sizeOrdSize dev
+
+freshBelowTySize :: FreshBelowTy k t -> Int
+freshBelowTySize FBTZero = 1
+freshBelowTySize (FBTSucc fr rest) = 1 + freshTySize fr + freshBelowTySize rest
+
+freshSlotsSize :: FreshSlots x slots -> Int
+freshSlotsSize FSNil = 1
+freshSlotsSize (FSEx fk rest) = 1 + freshKSize fk + freshSlotsSize rest
+freshSlotsSize (FSEq fl fr rest) = 1 + freshTySize fl + freshTySize fr + freshSlotsSize rest
+freshSlotsSize (FSEqR fl fr rest) = 1 + freshTySize fl + freshTySize fr + freshSlotsSize rest
+freshSlotsSize (FSPrim rest) = 1 + freshSlotsSize rest
+freshSlotsSize (FSSizeOrd fl fr rest) = 1 + freshTySize fl + freshTySize fr + freshSlotsSize rest
+freshSlotsSize (FSField fmp ff rest) = 1 + freshTySize fmp + freshTySize ff + freshSlotsSize rest
+
+sizeMonoSize :: SizeMono x sIn sOut t -> Int
+sizeMonoSize (SMFresh fr) = 1 + freshTySize fr
+sizeMonoSize SMVar = 1
+sizeMonoSize (SMUp m) = 1 + sizeMonoSize m
+sizeMonoSize (SMFin m) = 1 + sizeMonoSize m
+sizeMonoSize (SMMax m1 m2) = 1 + sizeMonoSize m1 + sizeMonoSize m2
+
+polarFieldSize :: PolarField sig x sIn dir f -> Int
+polarFieldSize (PFFresh fr) = 1 + freshTySize fr
+polarFieldSize (PFArr Refl fmf fmp pa pb) = 1 + freshTySize fmf + freshTySize fmp + polarFieldSize pa + polarFieldSize pb
+polarFieldSize (PFDelay m fr) = 1 + sizeMonoSize m + freshTySize fr
+polarFieldSize (PFConCov ld lk Refl fpre fpost m Refl pc) = 1 + lookupSize ld + lookupSize lk + freshTysSize fpre + freshTysSize fpost + sizeMonoSize m + polarConsSize pc
+polarFieldSize (PFConContra ld lk Refl fpre fpost m Refl pc) = 1 + lookupSize ld + lookupSize lk + freshTysSize fpre + freshTysSize fpost + sizeMonoSize m + polarConsSize pc
+
+polarSlotsSize :: PolarSlots sig x sIn dir slots -> Int
+polarSlotsSize PSNil = 1
+polarSlotsSize (PSEx fk rest) = 1 + freshKSize fk + polarSlotsSize rest
+polarSlotsSize (PSEq fl fr rest) = 1 + freshTySize fl + freshTySize fr + polarSlotsSize rest
+polarSlotsSize (PSEqR fl fr rest) = 1 + freshTySize fl + freshTySize fr + polarSlotsSize rest
+polarSlotsSize (PSPrim rest) = 1 + polarSlotsSize rest
+polarSlotsSize (PSSizeOrdCov fl mr rest) = 1 + freshTySize fl + sizeMonoSize mr + polarSlotsSize rest
+polarSlotsSize (PSSizeOrdContra ml fr rest) = 1 + sizeMonoSize ml + freshTySize fr + polarSlotsSize rest
+polarSlotsSize (PSFieldFresh fmp ff rest) = 1 + freshTySize fmp + freshTySize ff + polarSlotsSize rest
+polarSlotsSize (PSFieldCoerce fmp pf fs rest) = 1 + freshTySize fmp + polarFieldSize pf + freshSlotsSize fs + polarSlotsSize rest
+
+polarConsSize :: PolarCons sig x sIn dir cs -> Int
+polarConsSize PCNil = 1
+polarConsSize (PCCons ps rest) = 1 + polarSlotsSize ps + polarConsSize rest
+
+closeCoSlotsOkSize :: CloseCoSlotsOk sig g k x pre post slots plan -> Int
+closeCoSlotsOkSize CCSNil = 1
+closeCoSlotsOkSize (CCSPrim rest) = 1 + closeCoSlotsOkSize rest
+closeCoSlotsOkSize (CCSFieldFresh fbMp fbF frMp frF rest) = 1 + freshBelowTySize fbMp + freshBelowTySize fbF + freshTySize frMp + freshTySize frF + closeCoSlotsOkSize rest
+closeCoSlotsOkSize (CCSFieldClose fbMp fbF frMp dok Refl Refl rest) = 1 + freshBelowTySize fbMp + freshBelowTySize fbF + freshTySize frMp + closeCoTargetOkSize dok + closeCoSlotsOkSize rest
+
+closeCoConsOkSize :: CloseCoConsOk sig g x pre post cs plans -> Int
+closeCoConsOkSize CCCNil = 1
+closeCoConsOkSize (CCCConsFresh fs rest) = 1 + freshSlotsSize fs + closeCoConsOkSize rest
+closeCoConsOkSize (CCCConsFields cs rest) = 1 + closeCoSlotsOkSize cs + closeCoConsOkSize rest
+
+closeCoTargetOkSize :: CloseCoTargetOk sig g tgt -> Int
+closeCoTargetOkSize (CCTOkCon ld lk Refl kInf kFin cc) = 1 + lookupSize ld + lookupSize lk + kindSize kInf + kindSize kFin + closeCoConsOkSize cc
+closeCoTargetOkSize (CCTOkDelay kf) = 1 + kindSize kf
+closeCoTargetOkSize (CCTOkArr kmf kmp ka dok) = 1 + kindSize kmf + kindSize kmp + kindSize ka + closeCoTargetOkSize dok
+
+isCloseCoValSize :: IsCloseCoVal tgt -> Int
+isCloseCoValSize ICCVDelay = 1
+isCloseCoValSize ICCVArr = 1
 
 -- | Force a directed sub-multiplicity coercion derivation.
 subMultSize :: SubMultHas sig g sc t1 t2 -> Int
@@ -587,6 +652,7 @@ roleExprSize (RESizeSubApp f) = 1 + roleExprSize f
 roleExprSize (REDelay b) = 1 + roleExprSize b
 roleExprSize (REForce j d) = 1 + roleTySize j + roleExprSize d
 roleExprSize (RECoerceSize e) = 1 + roleExprSize e
+roleExprSize (RECloseCo b) = 1 + roleExprSize b
 
 roleExprsSize :: RoleExprs rt rs es -> Int
 roleExprsSize REsNil = 1
@@ -670,6 +736,7 @@ stepSize SPushRApp = 1
 stepSize SPushRAppR = 1
 stepSize (SPushRAppSM fsm v) = 1 + funSubMultSize fsm + valueSize v
 stepSize (SPushRAppCS v) = 1 + valueSize v
+stepSize (SPushRAppCloseCo v) = 1 + valueSize v
 stepSize (SPushRTApp dr) = 1 + rcoSize dr
 stepSize (SPushRTAppK dr) = 1 + rcoSize dr
 stepSize (SPushRTAppArr shk dr) = 1 + sameHigherKindSize shk + rcoSize dr
@@ -730,11 +797,18 @@ stepSize (SSizeSubAppL st) = 1 + stepSize st
 stepSize (SForceCong st) = 1 + stepSize st
 stepSize SForceBeta = 1
 stepSize (SForceSubDelay v) = 1 + valueSize v
+stepSize (SForceCloseCo v) = 1 + valueSize v
+stepSize (SAppCloseCo v) = 1 + valueSize v
+stepSize (SCastCloseCo icv v) = 1 + isCloseCoValSize icv + valueSize v
 stepSize SCoerceSizeRefl = 1
 stepSize SCoerceSizeTrans = 1
 stepSize SCoerceSizeCast = 1
 stepSize (SCoerceSizeCong Refl st) = 1 + stepSize st
 stepSize (SCoerceSizeAppFun v) = 1 + valueSize v
+stepSize (SCoerceSizeConCov ready ld lc) = 1 + readySize ready + lookupSize ld + lookupSize lc
+stepSize (SCoerceSizeConContra ready ld lc) = 1 + readySize ready + lookupSize ld + lookupSize lc
+stepSize (SCloseCoCong st) = 1 + stepSize st
+stepSize (SCloseCoCon ready lp Refl) = 1 + readySize ready + lookupSize lp
 stepSize (SPushRSizeOrdAppLt dr) = 1 + rcoSize dr
 stepSize (SPushRSizeOrdAppLe dr) = 1 + rcoSize dr
 stepSize (SPushRSizeSubApp dr) = 1 + rcoSize dr
@@ -743,6 +817,7 @@ stepSize (SPushRForce dv dr) = 1 + delayValSize dv + rcoSize dr
 delayValSize :: DelayValue sig g e -> Int
 delayValSize DVDelay = 1
 delayValSize (DVCoerceDelay v) = 1 + valueSize v
+delayValSize (DVCloseCoDelay v) = 1 + valueSize v
 
 lamValSize :: LamValue e -> Int
 lamValSize LVLam = 1
@@ -780,6 +855,7 @@ valueSize VSizeOrdLam = 1
 valueSize VSizeSubLam = 1
 valueSize VDelay = 1
 valueSize (VCoerceSize Refl v) = 1 + valueSize v
+valueSize (VCloseCo icv v) = 1 + isCloseCoValSize icv + valueSize v
 valueSize (VCon ready) = 1 + readySize ready
 valueSize (VPack v) = 1 + valueSize v
 valueSize (VSubMult Refl v) = 1 + valueSize v
@@ -802,6 +878,7 @@ castRValSize (CRVPack v) = 1 + valueSize v
 castRValSize (CRVSubMult Refl v) = 1 + valueSize v
 castRValSize CRVDelay = 1
 castRValSize (CRVCoerceSize Refl v) = 1 + valueSize v
+castRValSize (CRVCloseCo icv v) = 1 + isCloseCoValSize icv + valueSize v
 castRValSize (CRVNew ready neq dr Refl) = 1 + readySize ready + neqSize neq + rcoSize dr
 castRValSize (CRVCast ready dr Refl) = 1 + readySize ready + rcoSize dr
 
@@ -913,6 +990,9 @@ freshSizeOrdSize (FreshSizeOrd _ p) = 1 + freshTm4Size p
 freshSizeSubSize :: FreshSizeSub x sc -> Int
 freshSizeSubSize (FreshSizeSub _ p) = 1 + freshTm4Size p
 
+freshCloseCoTargetSize :: FreshCloseCoTarget x tgt -> Int
+freshCloseCoTargetSize (FreshCloseCoTarget _ p) = 1 + freshTm4Size p
+
 typeUnusedESize :: TypeUnusedE x e -> Int
 typeUnusedESize TUVar = 1
 typeUnusedESize TUMatch = 1
@@ -964,6 +1044,7 @@ typeUnusedESize (TUSizeSubApp f fsc) = 1 + typeUnusedESize f + freshSizeSubSize 
 typeUnusedESize (TUDelay fi ff b) = 1 + freshTySize fi + freshTySize ff + typeUnusedESize b
 typeUnusedESize (TUForce fj fev d) = 1 + freshTySize fj + freshSizeOrdSize fev + typeUnusedESize d
 typeUnusedESize (TUCoerceSize e fsc) = 1 + typeUnusedESize e + freshSizeSubSize fsc
+typeUnusedESize (TUCloseCo ftgt b) = 1 + freshCloseCoTargetSize ftgt + typeUnusedESize b
 
 typeUnusedEsSize :: TypeUnusedEs x es -> Int
 typeUnusedEsSize TUNil = 1

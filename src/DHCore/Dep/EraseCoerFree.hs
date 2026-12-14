@@ -21,16 +21,39 @@ module DHCore.Dep.EraseCoerFree (
     coerUnusedTy,
 ) where
 
-import DHCore.Arith (LE (..), invNeqSucc, ltZeroSucc, neqShiftBelow, neqSucc, neqThickBelow, neqThickShiftSucc)
+import DHCore.Arith (LE (..), invNeqSucc, leRefl, leSuccR, leTrans, ltZeroSucc, neqShiftBelow, neqSucc, neqThickBelow, neqThickShiftSucc)
 import DHCore.Dep.Context (Is (..), lookupVal)
-import DHCore.Dep.Erase (conArgsUOrd (..), eraseE (..), eraseEs (..), eraseKind (..), eraseTy (..), eraseTys (..))
+import DHCore.Dep.Ends (allFreshPlan (..))
+import DHCore.Dep.Erase (
+    addR (..),
+    addRSucc (..),
+    bulletAlts (..),
+    closeCoAltArgs (..),
+    closeCoCaseAlts (..),
+    conArgsUOrd (..),
+    eraseCloseCoU (..),
+    eraseE (..),
+    eraseEs (..),
+    eraseKind (..),
+    eraseTy (..),
+    eraseTys (..),
+    lenPlan (..),
+    planLengths (..),
+    projAlts (..),
+    shiftUN (..),
+    wrapULams (..),
+ )
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
-import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), LookupAlg (..), Sig, Slot (..), slotOrder (..))
-import DHCore.Dep.Syntax (Kind (..), Ty)
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Lookup (..), LookupAlg (..), Sig, Slot (..), slotOrder (..))
+import DHCore.Dep.Syntax (CloseCoSlot (..), CloseCoTarget (..), Kind (..), Ty)
 import DHCore.Dep.Typing (
     AltsOkM (..),
     AltsROkM (..),
+    CloseCoConsOk (..),
+    CloseCoSlotsOk (..),
+    CloseCoTargetOk (..),
     Entry (..),
+    FreshSlots (..),
     HasKind (..),
     HasTypeM (..),
     KArgs (..),
@@ -572,6 +595,212 @@ coerNoVarTy sig c ca (TySizeSubApp df _) = NVApp (coerNoVarTy sig c ca df) (noVa
 coerNoVarTy sig c ca (TyDelay _ _ dbody) = coerNoVarTy sig c ca dbody
 coerNoVarTy sig c ca (TyForce dd kj _) = NVApp (NVApp (coerNoVarTy sig c ca dd) (coerNoVarKind sig c ca kj)) (noVarBullet c)
 coerNoVarTy sig c ca (TyCoerceSize de _) = coerNoVarTy sig c ca de
+coerNoVarTy sig c ca (TyCloseCo dok db) = noVarCloseCoTarget c dok (coerNoVarTy sig (Succ c) (CAThere ca) db)
+
+noVarAddRBound :: foreach (m :: Nat) (c :: Nat) (idx :: Nat) -> LE (Succ idx) m -> LE (Succ idx) (addR m c)
+noVarAddRBound Zero _ _ le = case le of {}
+noVarAddRBound (Succ m) c Zero _ = case addRSucc m c of Refl -> LESucc LEZero
+noVarAddRBound (Succ m) c (Succ idx) (LESucc le) = case addRSucc m c of Refl -> LESucc (noVarAddRBound m c idx le)
+
+noVarWrapULams :: foreach (m :: Nat) (c :: Nat) -> NoVarU (addR m c) u -> NoVarU c (wrapULams m u)
+noVarWrapULams Zero _ nu = nu
+noVarWrapULams (Succ m) c nu = NVLam (noVarWrapULams m (Succ c) nu)
+
+noVarShiftUN1 :: foreach (m :: Nat) (c :: Nat) -> NoVarU (Succ c) u -> NoVarU (Succ (addR m c)) (shiftUN (Succ Zero) m u)
+noVarShiftUN1 Zero _ nu = nu
+noVarShiftUN1 (Succ m) c nu = case addRSucc m c of
+    Refl -> noVarShift (Succ Zero) (Succ (addR m c)) (LESucc LEZero) (noVarShiftUN1 m c nu)
+
+noVarBulletAlts :: foreach (c :: Nat) (ms :: List Nat) -> NoVarUs c (bulletAlts ms)
+noVarBulletAlts _ [] = NVNil
+noVarBulletAlts c (_ : ms) = NVCons (noVarBullet c) (noVarBulletAlts c ms)
+
+noVarProjAlts ::
+    foreach (c0 :: Nat) (arities :: List Nat) (c :: Nat) (idx :: Nat) ->
+    (foreach (m :: Nat) -> Lookup arities c m -> LE (Succ idx) m) ->
+    NoVarUs c0 (projAlts arities c idx)
+noVarProjAlts _ [] _ _ _ = NVNil
+noVarProjAlts c0 (m : ms) Zero idx ok =
+    NVCons
+        (noVarWrapULams m c0 (NVVar (Is idx) (NeqGt (noVarAddRBound m c0 idx (ok m LHere)))))
+        (noVarBulletAlts c0 ms)
+noVarProjAlts c0 (_ : ms) (Succ c) idx ok =
+    NVCons (noVarBullet c0) (noVarProjAlts c0 ms c idx (\m l -> ok m (LThere l)))
+
+noVarFreshLen :: FreshSlots x slots -> Is (lenPlan (allFreshPlan slots))
+noVarFreshLen FSNil = Is Zero
+noVarFreshLen (FSEx _ rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+noVarFreshLen (FSEq _ _ rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+noVarFreshLen (FSEqR _ _ rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+noVarFreshLen (FSPrim rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+noVarFreshLen (FSSizeOrd _ _ rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+noVarFreshLen (FSField _ _ rest) = case noVarFreshLen rest of Is n -> Is (Succ n)
+
+noVarSlotsLen :: CloseCoSlotsOk sig g k x pre post slots plan -> Is (lenPlan plan)
+noVarSlotsLen CCSNil = Is Zero
+noVarSlotsLen (CCSPrim rest) = case noVarSlotsLen rest of Is n -> Is (Succ n)
+noVarSlotsLen (CCSFieldFresh _ _ _ _ rest) = case noVarSlotsLen rest of Is n -> Is (Succ n)
+noVarSlotsLen (CCSFieldClose _ _ _ _ _ _ rest) = case noVarSlotsLen rest of Is n -> Is (Succ n)
+
+noVarPlanLengths :: CloseCoConsOk sig g x pre post cs plans -> Is (planLengths plans)
+noVarPlanLengths CCCNil = Is []
+noVarPlanLengths (CCCConsFresh fs rest) = case noVarFreshLen fs of
+    Is m -> case noVarPlanLengths rest of
+        Is ms -> Is (m : ms)
+noVarPlanLengths (CCCConsFields cs rest) = case noVarSlotsLen cs of
+    Is m -> case noVarPlanLengths rest of
+        Is ms -> Is (m : ms)
+
+noVarAppendNats :: List Nat -> List Nat -> List Nat
+noVarAppendNats [] ys = ys
+noVarAppendNats (x : xs) ys = x : noVarAppendNats xs ys
+
+noVarLenNats :: List Nat -> Nat
+noVarLenNats [] = Zero
+noVarLenNats (_ : xs) = Succ (noVarLenNats xs)
+
+noVarAppendNatsSnoc :: foreach (xs :: List Nat) (x :: Nat) (ys :: List Nat) -> noVarAppendNats (noVarAppendNats xs [x]) ys :~: noVarAppendNats xs (x : ys)
+noVarAppendNatsSnoc [] _ _ = Refl
+noVarAppendNatsSnoc (_ : xs) x ys = case noVarAppendNatsSnoc xs x ys of Refl -> Refl
+
+noVarLenNatsSnoc :: foreach (xs :: List Nat) (x :: Nat) -> noVarLenNats (noVarAppendNats xs [x]) :~: Succ (noVarLenNats xs)
+noVarLenNatsSnoc [] _ = Refl
+noVarLenNatsSnoc (_ : xs) x = case noVarLenNatsSnoc xs x of Refl -> Refl
+
+noVarArityAtTail ::
+    foreach (pre :: List Nat) (m :: Nat) (post :: List Nat) (m' :: Nat) ->
+    Lookup (noVarAppendNats pre (m : post)) (noVarLenNats pre) m' ->
+    m' :~: m
+noVarArityAtTail [] _ _ _ LHere = Refl
+noVarArityAtTail (_ : pre) m post m' (LThere l) = noVarArityAtTail pre m post m' l
+
+noVarFreshAltArgs ::
+    forall x slots u.
+    foreach (c0 :: Nat) (arities :: List Nat) (m :: Nat) (c :: Nat) ->
+    FreshSlots x slots ->
+    LE (lenPlan (allFreshPlan slots)) m ->
+    NoVarUs (addR m c0) (closeCoAltArgs arities m c u (allFreshPlan slots))
+noVarFreshAltArgs _ _ _ _ FSNil _ = NVNil
+noVarFreshAltArgs c0 arities m c (FSEx _ rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+noVarFreshAltArgs c0 arities m c (FSEq _ _ rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+noVarFreshAltArgs c0 arities m c (FSEqR _ _ rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+noVarFreshAltArgs c0 arities m c (FSPrim rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+noVarFreshAltArgs c0 arities m c (FSSizeOrd _ _ rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+noVarFreshAltArgs c0 arities m c (FSField _ _ rest) le = case noVarFreshLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarFreshAltArgs @_ @_ @u c0 arities m c rest (leTrans (leSuccR (leRefl n)) le))
+
+noVarSlotsAltArgs ::
+    foreach (c0 :: Nat) (arities :: List Nat) (m :: Nat) (c :: Nat) ->
+    CloseCoSlotsOk sig g k x pre post slots plan ->
+    LE (lenPlan plan) m ->
+    (foreach (m' :: Nat) -> Lookup arities c m' -> m' :~: m) ->
+    NoVarU (Succ c0) u ->
+    NoVarUs (addR m c0) (closeCoAltArgs arities m c u plan)
+noVarSlotsAltArgs _ _ _ _ CCSNil _ _ _ = NVNil
+noVarSlotsAltArgs c0 arities m c (CCSPrim rest) le ok nu = case noVarSlotsLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarSlotsAltArgs c0 arities m c rest (leTrans (leSuccR (leRefl n)) le) ok nu)
+noVarSlotsAltArgs c0 arities m c (CCSFieldFresh _ _ _ _ rest) le ok nu = case noVarSlotsLen rest of
+    Is n ->
+        NVCons
+            (NVVar (Is n) (NeqGt (noVarAddRBound m c0 n le)))
+            (noVarSlotsAltArgs c0 arities m c rest (leTrans (leSuccR (leRefl n)) le) ok nu)
+noVarSlotsAltArgs c0 arities m c (CCSFieldClose _ _ _ dok _ _ rest) le ok nu = case noVarSlotsLen rest of
+    Is n ->
+        NVCons
+            ( noVarCloseCoTarget
+                (addR m c0)
+                dok
+                ( NVCase
+                    (noVarShiftUN1 m c0 nu)
+                    (noVarProjAlts (Succ (addR m c0)) arities c n (\m' l -> case ok m' l of Refl -> le))
+                )
+            )
+            (noVarSlotsAltArgs c0 arities m c rest (leTrans (leSuccR (leRefl n)) le) ok nu)
+
+noVarWrapULamsCon ::
+    forall d i us.
+    foreach (m :: Nat) (c :: Nat) ->
+    NoVarUs (addR m c) us ->
+    NoVarU c (wrapULams m (UCon d i us))
+noVarWrapULamsCon m c nus = noVarWrapULams m c (NVCon nus :: NoVarU (addR m c) (UCon d i us))
+
+noVarCloseCoCons ::
+    forall d sig g x preT postT cs plans u.
+    foreach (c0 :: Nat) (pre :: List Nat) ->
+    CloseCoConsOk sig g x preT postT cs plans ->
+    NoVarU (Succ c0) u ->
+    NoVarUs c0 (closeCoCaseAlts d (noVarAppendNats pre (planLengths plans)) (noVarLenNats pre) u plans)
+noVarCloseCoCons _ _ CCCNil _ = NVNil
+noVarCloseCoCons c0 pre (CCCConsFresh fs rest) nu = case noVarFreshLen fs of
+    Is m -> case noVarPlanLengths rest of
+        Is ms ->
+            let arities = noVarAppendNats pre (m : ms)
+             in NVCons
+                    (noVarWrapULamsCon @(Succ d) @(noVarLenNats pre) m c0 (noVarFreshAltArgs @_ @_ @u c0 arities m (noVarLenNats pre) fs (leRefl m)))
+                    ( case noVarAppendNatsSnoc pre m ms of
+                        Refl -> case noVarLenNatsSnoc pre m of
+                            Refl -> noVarCloseCoCons @d c0 (noVarAppendNats pre [m]) rest nu
+                    )
+noVarCloseCoCons c0 pre (CCCConsFields cs rest) nu = case noVarSlotsLen cs of
+    Is m -> case noVarPlanLengths rest of
+        Is ms ->
+            let arities = noVarAppendNats pre (m : ms)
+             in NVCons
+                    (noVarWrapULamsCon @(Succ d) @(noVarLenNats pre) m c0 (noVarSlotsAltArgs c0 arities m (noVarLenNats pre) cs (leRefl m) (\m' l -> noVarArityAtTail pre m ms m' l) nu))
+                    ( case noVarAppendNatsSnoc pre m ms of
+                        Refl -> case noVarLenNatsSnoc pre m of
+                            Refl -> noVarCloseCoCons @d c0 (noVarAppendNats pre [m]) rest nu
+                    )
+
+noVarCloseCoTarget ::
+    foreach (c :: Nat) ->
+    CloseCoTargetOk sig g tgt ->
+    NoVarU (Succ c) u ->
+    NoVarU c (eraseCloseCoU tgt u)
+noVarCloseCoTarget c (CCTOkDelay _) nu =
+    NVLam
+        ( NVApp
+            ( NVApp
+                (NVLam (noVarShift (Succ Zero) (Succ c) (LESucc LEZero) nu))
+                (NVNode (NVCons (NVNom (NVVar (Is Zero) (NeqGt ltZeroSucc))) NVNil))
+            )
+            (NVVar (Is Zero) (NeqGt ltZeroSucc))
+        )
+noVarCloseCoTarget c (CCTOkArr _ _ _ dok) nu =
+    NVLam
+        ( noVarCloseCoTarget
+            (Succ c)
+            dok
+            (NVApp (noVarShift (Succ Zero) (Succ c) (LESucc LEZero) nu) (NVVar (Is (Succ Zero)) (NeqGt (LESucc ltZeroSucc))))
+        )
+noVarCloseCoTarget c (CCTOkCon _ _ _ _ _ ccons) nu =
+    NVCase (NVApp (NVLam nu) (NVNode NVNil)) (noVarCloseCoCons c [] ccons nu)
 
 -- | 'coerNoVarKind' and 'coerNoVarTy' on constructor telescope arguments.
 coerNoVarSlots ::

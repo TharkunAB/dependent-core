@@ -21,6 +21,7 @@ module DHCore.Dep.Lemmas (
     substShiftSubMultCo (..),
     substShiftSizeOrd (..),
     substShiftSizeSub (..),
+    substShiftCloseCoTarget (..),
     substShiftE (..),
     substShiftEs (..),
     substShiftRepl (..),
@@ -92,6 +93,18 @@ module DHCore.Dep.Lemmas (
     isAtomSubMultSubst (..),
     isAtomSizeSubShift (..),
     isAtomSizeSubSubst (..),
+    needsEvalSizeSubShift (..),
+    needsEvalSizeSubSubst (..),
+    shiftAppendTys (..),
+    substAppendTys (..),
+    shiftApplyTyArgs (..),
+    substApplyTyArgs (..),
+    shiftTConApp (..),
+    substTConApp (..),
+    shiftCloseCoInftyTy (..),
+    shiftCloseCoBodyTy (..),
+    substCloseCoInftyTy (..),
+    substCloseCoBodyTy (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -817,8 +830,104 @@ isAtomSizeSubShift _ (SubRefl _) = Refl
 isAtomSizeSubShift _ (SubTrans _ _) = Refl
 isAtomSizeSubShift _ (SubFun _ _ _ _ _) = Refl
 isAtomSizeSubShift _ (SubDelay _ _ _ _ _ _ _) = Refl
+isAtomSizeSubShift _ (SubCov _ _ _ _ _ _ _) = Refl
+isAtomSizeSubShift _ (SubContra _ _ _ _ _ _ _) = Refl
 
 -- | Substitution preserves atomic 'isAtomSizeSub' proofs.
 isAtomSizeSubSubst :: foreach (c :: Nat) (s :: Repl) (sc :: SizeSubEv) -> isAtomSizeSub sc :~: True -> isAtomSizeSub (substSizeSub c s sc) :~: True
 isAtomSizeSubSubst _ _ (SubFun _ _ _ _ _) Refl = Refl
 isAtomSizeSubSubst _ _ (SubDelay _ _ _ _ _ _ _) Refl = Refl
+
+-- | Shifting preserves 'needsEvalSizeSub'.
+needsEvalSizeSubShift :: foreach (c :: Nat) (sc :: SizeSubEv) -> needsEvalSizeSub (shiftSizeSub c sc) :~: needsEvalSizeSub sc
+needsEvalSizeSubShift _ (SSubVar _) = Refl
+needsEvalSizeSubShift _ (SubCast _ _) = Refl
+needsEvalSizeSubShift _ (SubRefl _) = Refl
+needsEvalSizeSubShift _ (SubTrans _ _) = Refl
+needsEvalSizeSubShift _ (SubFun _ _ _ _ _) = Refl
+needsEvalSizeSubShift _ (SubDelay _ _ _ _ _ _ _) = Refl
+needsEvalSizeSubShift _ (SubCov _ _ _ _ _ _ _) = Refl
+needsEvalSizeSubShift _ (SubContra _ _ _ _ _ _ _) = Refl
+
+-- | Substitution preserves 'needsEvalSizeSub' true proofs.
+needsEvalSizeSubSubst :: foreach (c :: Nat) (s :: Repl) (sc :: SizeSubEv) -> needsEvalSizeSub sc :~: True -> needsEvalSizeSub (substSizeSub c s sc) :~: True
+needsEvalSizeSubSubst _ _ (SubFun _ _ _ _ _) Refl = Refl
+needsEvalSizeSubSubst _ _ (SubDelay _ _ _ _ _ _ _) Refl = Refl
+needsEvalSizeSubSubst _ _ (SubCov _ _ _ _ _ _ _) Refl = Refl
+needsEvalSizeSubSubst _ _ (SubContra _ _ _ _ _ _ _) Refl = Refl
+
+-- | 'substShiftK' for 'CloseCoTarget'.
+substShiftCloseCoTarget :: foreach (c :: Nat) (s :: Repl) (tgt :: CloseCoTarget) -> substCloseCoTarget c s (shiftCloseCoTarget c tgt) :~: tgt
+substShiftCloseCoTarget c s tgt =
+    toDescCloseCoTargetInj (substCloseCoTarget c s (shiftCloseCoTarget c tgt)) tgt $
+        case toSubstCloseCoTarget c s (shiftCloseCoTarget c tgt) of
+            Refl -> case toShiftCloseCoTarget c tgt of
+                Refl -> substShift4 c (toDescRepl s) (toDescCloseCoTarget tgt)
+
+-- | Shifting commutes with 'appendTys'.
+shiftAppendTys :: foreach (c :: Nat) (xs :: List Ty) (ys :: List Ty) -> shiftTys c (appendTys xs ys) :~: appendTys (shiftTys c xs) (shiftTys c ys)
+shiftAppendTys _ [] _ = Refl
+shiftAppendTys c (_ : xs) ys = case shiftAppendTys c xs ys of Refl -> Refl
+
+-- | Substitution commutes with 'appendTys'.
+substAppendTys :: foreach (c :: Nat) (s :: Repl) (xs :: List Ty) (ys :: List Ty) -> substTys c s (appendTys xs ys) :~: appendTys (substTys c s xs) (substTys c s ys)
+substAppendTys _ _ [] _ = Refl
+substAppendTys c s (_ : xs) ys = case substAppendTys c s xs ys of Refl -> Refl
+
+-- | Shifting commutes with 'applyTyArgs'.
+shiftApplyTyArgs :: foreach (c :: Nat) (f :: Ty) (ts :: List Ty) -> shiftTy c (applyTyArgs f ts) :~: applyTyArgs (shiftTy c f) (shiftTys c ts)
+shiftApplyTyArgs _ _ [] = Refl
+shiftApplyTyArgs c f (t : ts) = shiftApplyTyArgs c (TApp f t) ts
+
+-- | Substitution commutes with 'applyTyArgs'.
+substApplyTyArgs :: foreach (c :: Nat) (s :: Repl) (f :: Ty) (ts :: List Ty) -> substTy c s (applyTyArgs f ts) :~: applyTyArgs (substTy c s f) (substTys c s ts)
+substApplyTyArgs _ _ _ [] = Refl
+substApplyTyArgs c s f (t : ts) = substApplyTyArgs c s (TApp f t) ts
+
+-- | Shifting commutes with 'tConApp'.
+shiftTConApp :: foreach (c :: Nat) (d :: Nat) (ts :: List Ty) -> shiftTy c (tConApp d ts) :~: tConApp d (shiftTys c ts)
+shiftTConApp c d ts = shiftApplyTyArgs c (TCon d) ts
+
+-- | Substitution commutes with 'tConApp'.
+substTConApp :: foreach (c :: Nat) (s :: Repl) (d :: Nat) (ts :: List Ty) -> substTy c s (tConApp d ts) :~: tConApp d (substTys c s ts)
+substTConApp c s d ts = substApplyTyArgs c s (TCon d) ts
+
+-- | Shifting commutes with 'closeCoInftyTy'.
+shiftCloseCoInftyTy :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> shiftTy c (closeCoInftyTy tgt) :~: closeCoInftyTy (shiftCloseCoTarget c tgt)
+shiftCloseCoInftyTy c (CCTCon d pre post _) = case shiftTConApp c d (appendTys pre (TSizeInfty : post)) of
+    Refl -> case shiftAppendTys c pre (TSizeInfty : post) of Refl -> Refl
+shiftCloseCoInftyTy _ (CCTDelay _) = Refl
+shiftCloseCoInftyTy c (CCTArr _ _ _ _ tgt) = case shiftCloseCoInftyTy c tgt of Refl -> Refl
+
+-- | Shifting commutes with 'closeCoBodyTy' under index 0.
+shiftCloseCoBodyTy :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> shiftTy (Succ c) (closeCoBodyTy tgt) :~: closeCoBodyTy (shiftCloseCoTarget c tgt)
+shiftCloseCoBodyTy c (CCTCon d pre post _) = case shiftTConApp (Succ c) d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+    Refl -> case shiftAppendTys (Succ c) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+        Refl -> case shiftShiftTys (LEZero :: LE Zero c) pre of
+            Refl -> case shiftShiftTys (LEZero :: LE Zero c) post of Refl -> Refl
+shiftCloseCoBodyTy c (CCTDelay fn) = case shiftShiftTy (LEZero :: LE Zero c) fn of Refl -> Refl
+shiftCloseCoBodyTy c (CCTArr _ mf mp a tgt) =
+    case shiftShiftTy (LEZero :: LE Zero c) mf of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) mp of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) a of
+                Refl -> case shiftCloseCoBodyTy c tgt of Refl -> Refl
+
+-- | Substitution commutes with 'closeCoInftyTy'.
+substCloseCoInftyTy :: foreach (c :: Nat) (s :: Repl) (tgt :: CloseCoTarget) -> substTy c s (closeCoInftyTy tgt) :~: closeCoInftyTy (substCloseCoTarget c s tgt)
+substCloseCoInftyTy c s (CCTCon d pre post _) = case substTConApp c s d (appendTys pre (TSizeInfty : post)) of
+    Refl -> case substAppendTys c s pre (TSizeInfty : post) of Refl -> Refl
+substCloseCoInftyTy _ _ (CCTDelay _) = Refl
+substCloseCoInftyTy c s (CCTArr _ _ _ _ tgt) = case substCloseCoInftyTy c s tgt of Refl -> Refl
+
+-- | Substitution commutes with 'closeCoBodyTy' under index 0.
+substCloseCoBodyTy :: foreach (c :: Nat) (s :: Repl) (tgt :: CloseCoTarget) -> substTy (Succ c) (shiftRepl Zero s) (closeCoBodyTy tgt) :~: closeCoBodyTy (substCloseCoTarget c s tgt)
+substCloseCoBodyTy c s (CCTCon d pre post _) = case substTConApp (Succ c) (shiftRepl Zero s) d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+    Refl -> case substAppendTys (Succ c) (shiftRepl Zero s) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+        Refl -> case shiftSubstTys Zero c LEZero s pre of
+            Refl -> case shiftSubstTys Zero c LEZero s post of Refl -> Refl
+substCloseCoBodyTy c s (CCTDelay fn) = case shiftSubstTy Zero c LEZero s fn of Refl -> Refl
+substCloseCoBodyTy c s (CCTArr _ mf mp a tgt) =
+    case shiftSubstTy Zero c LEZero s mf of
+        Refl -> case shiftSubstTy Zero c LEZero s mp of
+            Refl -> case shiftSubstTy Zero c LEZero s a of
+                Refl -> case substCloseCoBodyTy c s tgt of Refl -> Refl

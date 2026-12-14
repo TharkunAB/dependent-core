@@ -332,6 +332,67 @@ dhsLinearModule =
         , "def useSmPi :: (foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> (foreach (n %1 :: Nat) -> Tag n %Many -> Tag n) = \\(f :: foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> submult f (smPi req One (n :: Nat) (smOne [Unmatchable] Many (Tag n) (Tag n)));"
         ]
 
+-- | Lossless Slice 10c Phase 2 logical-mode (@%L@/@%P@) and sized-type (@codata@, @Size@, @ExtSize@, @SubCov@, @SubContra@, @ECloseCo@) forms in @.dhs@.
+dhsLogicalAndSizedModule :: String
+dhsLogicalAndSizedModule =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data SList (i :: Size) (a :: Type) where { SNil :: SList i a; SCons :: forall (j :: Size). (j <# i) => a -> SList j a -> SList i a; };"
+        , "codata CoDelay (f :: Size -> Type) (s :: ExtSize) (a :: Type) where { MkCoDelay :: a -> ExtDelayed s f -> CoDelay f s a; };"
+        , "def logId :: forall %L (a :: Type). a %L -> a = /\\ %L (a :: Type) -> \\%L (x :: a) -> x;"
+        , "def logPi :: foreach %L (n :: Nat) -> Nat = \\foreach %L (n :: Nat) -> n;"
+        , "def sizeVal :: ExtSize = Fin (SizeMax Size0 (SizeUp Size0));"
+        , "def singletonSList :: forall (a :: Type). a -> SList (SizeUp Size0) a = /\\(a :: Type) -> \\(x :: a) -> SCons @(SizeUp Size0) @a {@Size0} {~< upLt Size0} x (SNil @Size0 @a);"
+        , "def widenSList :: forall (i :: Size) (j :: Size) (a :: Type). (i <=# j) => SList i a -> SList j a = /\\(i :: Size) -> /\\(j :: Size) -> /\\(a :: Type) -> \\~<(le :: i <=# j) -> \\(xs :: SList i a) -> coerceSize# xs (subCov SList { } { a } i j le);"
+        , "def widenSListOp :: forall (i :: Size) (j :: Size) (a :: Type). (i <=# j) => SList i a -> SList j a = /\\(i :: Size) -> /\\(j :: Size) -> /\\(a :: Type) -> \\~<(le :: i <=# j) -> \\(xs :: SList i a) -> xs |>S subCov SList { } { a } i j le;"
+        , "def narrowCoDelay :: forall (f :: Size -> Type) (i :: ExtSize) (j :: ExtSize) (a :: Type). (i <=#E j) => CoDelay f j a -> CoDelay f i a = /\\(f :: Size -> Type) -> /\\(i :: ExtSize) -> /\\(j :: ExtSize) -> /\\(a :: Type) -> \\~<(le :: i <=#E j) -> \\(st :: CoDelay f j a) -> coerceSize# st (subContraExt CoDelay { f } { a } j i le);"
+        , "def delayBox :: forall (f :: Size -> Type) (s :: ExtSize). (forall (m :: Size). (m <#E s) => f m) -> ExtDelayed s f = /\\(f :: Size -> Type) -> /\\(s :: ExtSize) -> \\(g :: forall (m :: Size). (m <#E s) => f m) -> delayExt# s f g;"
+        , "def closeDelay :: forall (f :: Size -> Type). (forall (i :: Size). ExtDelayed (Fin i) f) -> ExtDelayed Infty f = /\\(f :: Size -> Type) -> \\(d :: forall (i :: Size). ExtDelayed (Fin i) f) -> closeCo# (i) (cctDelay f) (d @i);"
+        , "def closeCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). CoDelay f (Fin i) a) -> CoDelay f Infty a = /\\(f :: Size -> Type) -> /\\(a :: Type) -> \\(d :: forall (i :: Size). CoDelay f (Fin i) a) -> closeCo# (i) (cctCon CoDelay { f } { a } { { fresh; (close cctDelay f) } }) (d @i);"
+        , "def closeArrCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). a -> CoDelay f (Fin i) a) -> (a -> CoDelay f Infty a) = /\\(f :: Size -> Type) -> /\\(a :: Type) -> \\(d :: forall (i :: Size). a -> CoDelay f (Fin i) a) -> closeCo# (i) (cctArr [Unmatchable] Many a (cctCon CoDelay { f } { a } { { fresh; (close cctDelay f) } })) (d @i);"
+        , "def forceClosed :: forall (f :: Size -> Type). (forall (i :: Size). ExtDelayed (Fin i) f) -> f Size0 = /\\(f :: Size -> Type) -> \\(d :: forall (i :: Size). ExtDelayed (Fin i) f) -> force# Size0 (finInf Size0) (closeDelay @f d);"
+        , "def useSubLam :: forall (a :: Type). (SizeSub# a a) => a -> a = /\\(a :: Type) -> \\~S(s :: a, a) -> \\(x :: a) -> coerceSize# x s;"
+        , "def applySubLam :: forall (a :: Type). a -> a = /\\(a :: Type) -> \\(x :: a) -> useSubLam @a {~S subRefl a} x;"
+        ]
+
+-- | Negative @.dhs@ controls for polarized size subtyping and coinductive closing.
+dhsSizedBadCovOnCo, dhsSizedBadContraOnInd, dhsSizedBadCloseOnInd :: String
+dhsSizedBadCovOnCo =
+    unlines
+        [ "codata CoDelay (f :: Size -> Type) (s :: ExtSize) (a :: Type) where { MkCoDelay :: a -> ExtDelayed s f -> CoDelay f s a; };"
+        , "def bad :: forall (f :: Size -> Type) (i :: ExtSize) (j :: ExtSize) (a :: Type). (i <=#E j) => CoDelay f i a -> CoDelay f j a = /\\(f :: Size -> Type) -> /\\(i :: ExtSize) -> /\\(j :: ExtSize) -> /\\(a :: Type) -> \\~<(le :: i <=#E j) -> \\(st :: CoDelay f i a) -> coerceSize# st (subCovExt CoDelay { f } { a } i j le);"
+        ]
+dhsSizedBadContraOnInd =
+    unlines
+        [ "data SList (i :: Size) (a :: Type) where { SNil :: SList i a; SCons :: forall (j :: Size). (j <# i) => a -> SList j a -> SList i a; };"
+        , "def bad :: forall (i :: Size) (j :: Size) (a :: Type). (i <=# j) => SList j a -> SList i a = /\\(i :: Size) -> /\\(j :: Size) -> /\\(a :: Type) -> \\~<(le :: i <=# j) -> \\(xs :: SList j a) -> coerceSize# xs (subContra SList { } { a } j i le);"
+        ]
+dhsSizedBadCloseOnInd =
+    unlines
+        [ "data SList (i :: Size) (a :: Type) where { SNil :: SList i a; SCons :: forall (j :: Size). (j <# i) => a -> SList j a -> SList i a; };"
+        , "def bad :: forall (a :: Type). (forall (i :: Size). SList (Fin i) a) -> SList Infty a = /\\(a :: Type) -> \\(d :: forall (i :: Size). SList (Fin i) a) -> closeCo# (i) (cctCon SList { } { a } { { }; { fresh; fresh; fresh; fresh } }) (d @i);"
+        ]
+
+-- | Check that @%L@/@%P@ and sized-type @.dhs@ modules parse, elaborate, and reject ill-polarized negative controls.
+testLogicalAndSizedSurfaceForms :: Bool
+testLogicalAndSizedSurfaceForms =
+    let posParsed = case parseFile (strToBytes dhsLogicalAndSizedModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        posElab = case elaborateModuleBytes (strToBytes dhsLogicalAndSizedModule) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+        badCovRej = case elaborateModuleBytes (strToBytes dhsSizedBadCovOnCo) of
+            BytesErr (BytesElabErr (ErrDefBodyFailed _)) -> True
+            _ -> False
+        badContraRej = case elaborateModuleBytes (strToBytes dhsSizedBadContraOnInd) of
+            BytesErr (BytesElabErr (ErrDefBodyFailed _)) -> True
+            _ -> False
+        badCloseRej = case elaborateModuleBytes (strToBytes dhsSizedBadCloseOnInd) of
+            BytesErr (BytesElabErr _) -> True
+            _ -> False
+     in posParsed && posElab && badCovRej && badContraRej && badCloseRej
+
 -- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
 testLosslessSurfaceForms :: Bool
 testLosslessSurfaceForms =
@@ -411,4 +472,5 @@ surfaceTests =
     , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on RetainedCmp", checkDhsCombCompile dhsRetainedCmp)
     , ("Surface.Comb end-to-end verified bytes witness on BoolNot", testBoolNotEndToEndTheorems)
     , ("Surface lossless forms: families, caseRaw/caseMatch/caseLit, primitives, and module-only parseFile", testLosslessSurfaceForms)
+    , ("Surface %L and Size/ExtSize/SubCov/SubContra/ECloseCo .dhs parse, elaborate, and reject ill-polarized controls", testLogicalAndSizedSurfaceForms)
     ]

@@ -57,6 +57,9 @@ module DHCore.Dep.Par (
     joinNomSym (..),
     joinNomTrans (..),
     joinNomStep (..),
+    joinNomStar (..),
+    joinNomCloseCoU (..),
+    openNomLeft (..),
     joinNomNode (..),
     joinNomCon (..),
     joinNomFamily (..),
@@ -160,9 +163,9 @@ module DHCore.Dep.Par (
     nomJoinFromRep (..),
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (LE (..), leRefl, leSuccR, leTrans, thickLtE)
 import DHCore.Dep.Context (RolesNewAt (..), rolesNewAt)
-import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), lookupNthMay, nthMay (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), lookupNthMay, nthMay (..), planMatchesArgs (..), pushCloseCoEs (..), pushCloseCoKos (..), pushCloseCoXs (..), pushEsOrdR (..), pushKosOrdR (..), pushSizeSubEs (..), pushSizeSubFieldExpr (..), pushSizeSubKos (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Family.Development
 import DHCore.Dep.Family.Equation
@@ -170,6 +173,7 @@ import DHCore.Dep.Family.Match (MatchGadtSlotsU (..), MatchU (..), MatchesU (..)
 import DHCore.Dep.Family.Pattern (FamilyPat (..), GadtSlotPat (..))
 import DHCore.Dep.Family.Redex (developAtLaw (..))
 import DHCore.Dep.Family.Select
+import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Prim (PrimLit (LInt))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -177,12 +181,14 @@ import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), LookupAlg (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), TermMode (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), coerRepl (..), cohEvidence (..), reflect (..), repRepl (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SizeOrdEv (..), SizeSubEv (..), SlotTag (..), TermMode (..), Ty (..), VarianceDir (..), adjustPackWitness (..), appendTys (..), applyTyArgs (..), coerRepl (..), cohEvidence (..), lenTys (..), reflect (..), repRepl (..), revTys (..), substE (..), substParams (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
+import Data.Bool (Bool (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..), all2Refl)
+import Data.Maybe (Maybe (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), joinTransR, starSingle, starTrans, triangleToConfluentR)
 import Data.Relation.Rewriting.Dependent qualified as Rew
@@ -1346,6 +1352,10 @@ joinNomTrans sig = joinTransR (confluenceNom sig)
 joinNomStep :: ParNom sig a b -> JoinNom sig a b
 joinNomStep p = Rew.MkJoin (starSingle p) StarRefl
 
+-- | Many nominal steps give nominal joinability.
+joinNomStar :: ParNomStar sig a b -> JoinNom sig a b
+joinNomStar s = Rew.MkJoin s StarRefl
+
 -- | Many nominal parallel steps on a list of terms.
 type ParsNomStar sig = Star (ParsNom sig)
 
@@ -1491,9 +1501,9 @@ joinNomPack f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNom
 primitiveParNom ::
     foreach (sig :: Sig) (e :: Expr) ->
     PrimFieldReduction sig g e e' ->
-    ParNom sig (eraseE e) (eraseE e')
+    ParNomStar sig (eraseE e) (eraseE e')
 primitiveParNom sig e (FieldReduces s) = stepParNom sig e s
-primitiveParNom _ (ECastR (ELit _) _) (FieldDropsCast _) = PNLit
+primitiveParNom _ (ECastR (ELit _) _) (FieldDropsCast _) = StarRefl
 
 -- | Join both fields of open expressions.
 joinNomOpen ::
@@ -2036,24 +2046,579 @@ parLitCase l keys arms def = case eraseSubstE Zero (RANom (CoRefl unitBody)) (EL
     Refl -> case eraseBranchAt (findLit l keys) arms def of
         Refl -> PNMatchLit (parNomRefls (eraseEs arms)) (parNomRefl (eraseE def))
 
+-- | Lift nominal steps under a lambda.
+lamNomStar :: ParNomStar sig a b -> ParNomStar sig (ULam a) (ULam b)
+lamNomStar StarRefl = StarRefl
+lamNomStar (StarStep p rest) = StarStep (PNLam p) (lamNomStar rest)
+
+-- | Lift nominal steps on the function of a bullet application.
+appNomLeftBullet :: ParNomStar sig f g -> ParNomStar sig (UApp f uBullet) (UApp g uBullet)
+appNomLeftBullet StarRefl = StarRefl
+appNomLeftBullet (StarStep p rest) = StarStep (PNApp p parNomReflBullet) (appNomLeftBullet rest)
+
+-- | Lift a single 'ParNom' step under 'wrapULams'.
+parNomWrapULams :: foreach (m :: Nat) -> ParNom sig a b -> ParNom sig (wrapULams m a) (wrapULams m b)
+parNomWrapULams Zero p = p
+parNomWrapULams (Succ m) p = PNLam (parNomWrapULams m p)
+
+-- | Lift a single 'ParNom' step under 'shiftUN'.
+parNomShiftUN :: foreach (k :: Nat) (n :: Nat) (u :: U) -> ParNom sig u u' -> ParNom sig (shiftUN k n u) (shiftUN k n u')
+parNomShiftUN _ Zero _ p = p
+parNomShiftUN k (Succ n) u p = parNomShift k (shiftUN k n u) (parNomShiftUN k n u p)
+
+-- | Lift a single 'ParNom' step through 'eraseCloseCoU'.
+parNomCloseCoU ::
+    foreach (tgt :: CloseCoTarget) (u :: U) ->
+    ParNom sig u u' ->
+    ParNom sig (eraseCloseCoU tgt u) (eraseCloseCoU tgt u')
+parNomCloseCoU (CCTDelay _) u p =
+    PNLam
+        ( PNApp
+            ( PNApp
+                (PNLam (parNomShift (Succ Zero) u p))
+                (PNNode (PNCons (PNNom PNVar) PNNil))
+            )
+            PNVar
+        )
+parNomCloseCoU (CCTArr _ _ _ _ tgt) u p =
+    PNLam
+        ( parNomCloseCoU
+            tgt
+            (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero)))
+            (PNApp (parNomShift (Succ Zero) u p) PNVar)
+        )
+parNomCloseCoU (CCTCon d _ _ plans) u p =
+    PNCase
+        (PNApp (PNLam p) (PNNode PNNil))
+        (parNomCloseCoCaseAlts d (planLengths plans) Zero u p plans)
+
+parNomCloseCoAltArgs ::
+    foreach (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) ->
+    ParNom sig u u' ->
+    foreach (plan :: List CloseCoSlot) ->
+    ParsNom sig (closeCoAltArgs arities m c u plan) (closeCoAltArgs arities m c u' plan)
+parNomCloseCoAltArgs _ _ _ _ _ [] = PNNil
+parNomCloseCoAltArgs arities m c u p (CCSlotFresh : rest) =
+    PNCons PNVar (parNomCloseCoAltArgs arities m c u p rest)
+parNomCloseCoAltArgs arities m c u p (CCSlotClose tgt : rest) =
+    PNCons
+        ( parNomCloseCoU
+            tgt
+            (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest)))
+            (PNCase (parNomShiftUN (Succ Zero) m u p) (parNomRefls (projAlts arities c (lenPlan rest))))
+        )
+        (parNomCloseCoAltArgs arities m c u p rest)
+
+parNomCloseCoCaseAlts ::
+    forall sig u'.
+    foreach (d :: Nat) (arities :: List Nat) (c :: Nat) (u :: U) ->
+    ParNom sig u u' ->
+    foreach (plans :: List (List CloseCoSlot)) ->
+    ParsNom sig (closeCoCaseAlts d arities c u plans) (closeCoCaseAlts d arities c u' plans)
+parNomCloseCoCaseAlts _ _ _ _ _ [] = PNNil
+parNomCloseCoCaseAlts d arities c u p (plan : plans) =
+    PNCons
+        ( parNomWrapULams
+            (lenPlan plan)
+            ( PNCon (parNomCloseCoAltArgs arities (lenPlan plan) c u p plan) ::
+                ParNom
+                    sig
+                    (UCon (Succ d) c (closeCoAltArgs arities (lenPlan plan) c u plan))
+                    (UCon (Succ d) c (closeCoAltArgs arities (lenPlan plan) c u' plan))
+            )
+        )
+        (parNomCloseCoCaseAlts d arities (Succ c) u p plans)
+
+-- | Lift a 'ParNomStar' reduction through 'eraseCloseCoU'.
+starNomCloseCoU ::
+    forall sig u'.
+    foreach (tgt :: CloseCoTarget) (u :: U) ->
+    ParNomStar sig u u' ->
+    ParNomStar sig (eraseCloseCoU tgt u) (eraseCloseCoU tgt u')
+starNomCloseCoU _ _ StarRefl = StarRefl
+starNomCloseCoU tgt u (StarStep p rest) = case parNomTarget u p of
+    Is u1 -> StarStep (parNomCloseCoU tgt u p) (starNomCloseCoU tgt u1 rest)
+
+-- | Joinable bodies give a joinable 'eraseCloseCoU' under 'ParNom'.
+joinNomCloseCoU ::
+    foreach (tgt :: CloseCoTarget) (a :: U) (b :: U) ->
+    JoinNom sig a b ->
+    JoinNom sig (eraseCloseCoU tgt a) (eraseCloseCoU tgt b)
+joinNomCloseCoU tgt a b (Rew.MkJoin x y) = Rew.MkJoin (starNomCloseCoU tgt a x) (starNomCloseCoU tgt b y)
+
+-- | Pushing 'SubCov' or 'SubContra' into constructor arguments leaves their erasure unchanged.
+erasePushSizeSubConArgs ::
+    foreach (sig :: Sig) (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    conArgsUOrd (slotOrder slots) xs (pushSizeSubKos dir x envA envB ev slots xs kos es) (pushSizeSubEs sig dir x envA envB ev slots xs kos es)
+        :~: conArgsUOrd (slotOrder slots) xs kos es
+erasePushSizeSubConArgs _ _ _ _ _ _ [] _ _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEx KType : slots) (ty : xs) kos es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEx KType : _) [] _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEx (KUnboxed _) : slots) (ty : xs) kos es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEx (KUnboxed _) : _) [] _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEx (KTy _) : slots) (ty : xs) kos es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEx (KTy _) : _) [] _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEx (KFun _ _ _) : slots) (ty : xs) kos es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEx (KFun _ _ _) : _) [] _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEx (KCoFun _ _ _) : slots) (ty : xs) kos es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEx (KCoFun _ _ _) : _) [] _ _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEq _ : slots) xs (RANom c : kos) es =
+    case erasePushSizeSubConArgs sig dir (Succ x) (ArgCo c : envA) (ArgCo c : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEq _ : slots) xs (RARep _ : kos) es =
+    case erasePushSizeSubConArgs sig dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEq _ : slots) xs (RAPhant _ _ : kos) es =
+    case erasePushSizeSubConArgs sig dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEq _ : slots) xs (RASizeOrd _ : kos) es =
+    case erasePushSizeSubConArgs sig dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEq _ : slots) xs (RASizeSub _ : kos) es =
+    case erasePushSizeSubConArgs sig dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEq _ : _) _ [] _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SEqR _ : _) _ [] _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SPrimField _ : _) _ _ [] = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RANom _ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RARep _ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RAPhant _ _ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RASizeSub _ : kos) es =
+    case erasePushSizeSubConArgs sig dir x envA envB ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SSizeOrd _ _ _ _ : _) _ [] _ = Refl
+erasePushSizeSubConArgs sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) =
+    case freshFlagTy x f of
+        True -> case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+        False -> case erasePushSizeSubConArgs sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+erasePushSizeSubConArgs _ _ _ _ _ _ (SField _ _ : _) _ _ [] = Refl
+
+-- | Length of a list of erased terms.
+lenUs :: List U -> Nat
+lenUs [] = Zero
+lenUs (_ : us) = Succ (lenUs us)
+
+-- | Right identity of 'addR'.
+addRZero :: foreach (n :: Nat) -> addR n Zero :~: n
+addRZero Zero = Refl
+addRZero (Succ n) = case addRSucc n Zero of
+    Refl -> case addRZero n of Refl -> Refl
+
+-- | Thickening an index against itself returns 'Nothing'.
+thickSelf :: foreach (n :: Nat) -> thick n n :~: Nothing
+thickSelf Zero = Refl
+thickSelf (Succ n) = case thickSelf n of Refl -> Refl
+
+-- | 'shiftUN0' coincides with @shiftUN Zero@.
+shiftUN0IsZero :: foreach (n :: Nat) (u :: U) -> shiftUN0 n u :~: shiftUN Zero n u
+shiftUN0IsZero Zero _ = Refl
+shiftUN0IsZero (Succ n) u = case shiftUN0IsZero n u of Refl -> Refl
+
+-- | 'lenUs' is invariant under substitution.
+lenUsSubst :: foreach (c :: Nat) (s :: U) (us :: List U) -> lenUs (substUs c s us) :~: lenUs us
+lenUsSubst _ _ [] = Refl
+lenUsSubst c s (_ : us) = case lenUsSubst c s us of Refl -> Refl
+
+-- | A matched 'CloseCoSlot' plan has the same length as the erased constructor arguments.
+planMatchesLen ::
+    foreach (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    planMatchesArgs plan ord xs kos es :~: True ->
+    lenUs (conArgsUOrd ord xs kos es) :~: lenPlan plan
+planMatchesLen [] [] [] [] [] _ = Refl
+planMatchesLen [] [] (_ : _) _ _ eq = case eq of {}
+planMatchesLen [] [] [] (_ : _) _ eq = case eq of {}
+planMatchesLen [] [] [] [] (_ : _) eq = case eq of {}
+planMatchesLen [] (_ : _) _ _ _ eq = case eq of {}
+planMatchesLen (_ : _) [] _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagTy : ord) (_ : xs) kos es eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagTy : _) [] _ _ eq = case eq of {}
+planMatchesLen (CCSlotClose _ : _) (TagTy : _) _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagTyK : ord) (_ : xs) kos es eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagTyK : _) [] _ _ eq = case eq of {}
+planMatchesLen (CCSlotClose _ : _) (TagTyK : _) _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagTyArr : ord) (_ : xs) kos es eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagTyArr : _) [] _ _ eq = case eq of {}
+planMatchesLen (CCSlotClose _ : _) (TagTyArr : _) _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagCo : ord) xs (_ : kos) es eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagCo : _) _ [] _ eq = case eq of {}
+planMatchesLen (CCSlotClose _ : _) (TagCo : _) _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagPrim : ord) xs kos (_ : es) eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagPrim : _) _ _ [] eq = case eq of {}
+planMatchesLen (CCSlotClose _ : _) (TagPrim : _) _ _ _ eq = case eq of {}
+planMatchesLen (CCSlotFresh : plan) (TagTm : ord) xs kos (_ : es) eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotFresh : _) (TagTm : _) _ _ [] eq = case eq of {}
+planMatchesLen (CCSlotClose _ : plan) (TagTm : ord) xs kos (_ : es) eq = case planMatchesLen plan ord xs kos es eq of Refl -> Refl
+planMatchesLen (CCSlotClose _ : _) (TagTm : _) _ _ [] eq = case eq of {}
+
+-- | Iterated substitution matching beta-reduction of @applyU (wrapULams (lenUs vs) body) vs@.
+substWrapArgs :: List U -> U -> U
+substWrapArgs [] body = body
+substWrapArgs (v : vs) body = substWrapArgs vs (substU (lenUs vs) (shiftUN0 (lenUs vs) v) body)
+
+-- | List version of 'substWrapArgs'.
+substWrapArgsUs :: List U -> List U -> List U
+substWrapArgsUs [] bs = bs
+substWrapArgsUs (v : vs) bs = substWrapArgsUs vs (substUs (lenUs vs) (shiftUN0 (lenUs vs) v) bs)
+
+substWrapArgsCon ::
+    foreach (vs :: List U) (d :: Nat) (c :: Nat) (bs :: List U) ->
+    substWrapArgs vs (UCon d c bs) :~: UCon d c (substWrapArgsUs vs bs)
+substWrapArgsCon [] _ _ _ = Refl
+substWrapArgsCon (v : vs) d c bs = substWrapArgsCon vs d c (substUs (lenUs vs) (shiftUN0 (lenUs vs) v) bs)
+
+substWrapArgsNil :: foreach (vs :: List U) -> substWrapArgsUs vs [] :~: []
+substWrapArgsNil [] = Refl
+substWrapArgsNil (_ : vs) = substWrapArgsNil vs
+
+substWrapArgsCons ::
+    foreach (vs :: List U) (b :: U) (bs :: List U) ->
+    substWrapArgsUs vs (b : bs) :~: substWrapArgs vs b : substWrapArgsUs vs bs
+substWrapArgsCons [] _ _ = Refl
+substWrapArgsCons (v : vs) b bs = substWrapArgsCons vs (substU (lenUs vs) (shiftUN0 (lenUs vs) v) b) (substUs (lenUs vs) (shiftUN0 (lenUs vs) v) bs)
+
+-- | Beta-reduce a multi-lambda wrapper applied to a list of arguments.
+applyWrapULams ::
+    foreach (vs :: List U) (body :: U) ->
+    ParNomStar sig (applyU (wrapULams (lenUs vs) body) vs) (substWrapArgs vs body)
+applyWrapULams [] _ = StarRefl
+applyWrapULams (v : vs) body =
+    case substWrapULams (lenUs vs) Zero v body of
+        Refl -> case addRZero (lenUs vs) of
+            Refl ->
+                starTrans
+                    (applyNomLeft vs (starSingle (PNBeta (parNomRefl (wrapULams (lenUs vs) body)) (parNomRefl v))))
+                    (applyWrapULams vs (substU (lenUs vs) (shiftUN0 (lenUs vs) v) body))
+
+-- | 'substWrapArgs' cancels @lenUs vs@ shifts at zero.
+substWrapArgsShift0 ::
+    foreach (vs :: List U) (w :: U) ->
+    substWrapArgs vs (shiftUN Zero (lenUs vs) w) :~: w
+substWrapArgsShift0 [] _ = Refl
+substWrapArgsShift0 (v : vs) w =
+    case addRZero (lenUs vs) of
+        Refl -> case substShiftUNTop Zero (lenUs vs) (shiftUN0 (lenUs vs) v) w of
+            Refl -> substWrapArgsShift0 vs w
+
+-- | Lower bound on the length of an appended list.
+leLenAppendR :: foreach (pre :: List U) (post :: List U) -> LE (lenUs post) (lenUs (appendUs pre post))
+leLenAppendR [] post = leRefl (lenUs post)
+leLenAppendR (_ : pre) post = leTrans (leLenAppendR pre post) (leSuccR (leRefl (lenUs (appendUs pre post))))
+
+-- | 'substWrapArgs' projects the element at de Bruijn index @lenUs post@.
+substWrapArgsVar ::
+    foreach (pre :: List U) (v :: U) (post :: List U) ->
+    substWrapArgs (appendUs pre (v : post)) (UVar (lenUs post)) :~: v
+substWrapArgsVar [] v post =
+    case thickSelf (lenUs post) of
+        Refl -> case shiftUN0IsZero (lenUs post) v of
+            Refl -> substWrapArgsShift0 post v
+substWrapArgsVar (_ : pre) v post =
+    case thickLtE (leLenAppendR pre (v : post)) of
+        Refl -> substWrapArgsVar pre v post
+
+-- | 'substWrapArgs' cancels the @lenUs vs@ inner shifts inside a 'CCSlotClose' projection.
+substWrapArgsCloseCo ::
+    foreach (vs :: List U) (tgt :: CloseCoTarget) (arities :: List Nat) (c :: Nat) (idx :: Nat) (u :: U) ->
+    (foreach (m' :: Nat) -> Lookup arities c m' -> LE (Succ idx) m') ->
+    substWrapArgs vs (eraseCloseCoU tgt (UCase (shiftUN (Succ Zero) (lenUs vs) u) (projAlts arities c idx)))
+        :~: eraseCloseCoU tgt (UCase u (projAlts arities c idx))
+substWrapArgsCloseCo [] _ _ _ _ _ _ = Refl
+substWrapArgsCloseCo (v : vs) tgt arities c idx u ok =
+    let k = lenUs vs
+        s = shiftUN0 k v
+     in case substEraseCloseCoU k s tgt (UCase (shiftUN (Succ Zero) (Succ k) u) (projAlts arities c idx)) of
+            Refl -> case addRSucc k Zero of
+                Refl -> case addRZero k of
+                    Refl -> case substShiftUNTop (Succ Zero) k (shiftU Zero s) u of
+                        Refl -> case substProjAlts (Succ k) (shiftU Zero s) arities c idx ok of
+                            Refl -> substWrapArgsCloseCo vs tgt arities c idx u ok
+
+-- | Looking up a plan yields the corresponding arity in 'planLengths'.
+lookupPlanLengths ::
+    foreach (plans :: List (List CloseCoSlot)) (c :: Nat) (plan :: List CloseCoSlot) ->
+    Lookup plans c plan ->
+    Lookup (planLengths plans) c (lenPlan plan)
+lookupPlanLengths (_ : _) Zero _ LHere = LHere
+lookupPlanLengths (_ : plans) (Succ c) plan (LThere l) = LThere (lookupPlanLengths plans c plan l)
+
+-- | Looking up constructor @c@ in 'closeCoCaseAlts' yields its wrapped constructor alternative.
+nthCloseCoCaseAlts ::
+    foreach (d :: Nat) (arities :: List Nat) (off :: Nat) (u :: U) (plans :: List (List CloseCoSlot)) (c :: Nat) (plan :: List CloseCoSlot) ->
+    Lookup plans c plan ->
+    nthU (closeCoCaseAlts d arities off u plans) c
+        :~: wrapULams (lenPlan plan) (UCon (Succ d) (addR c off) (closeCoAltArgs arities (lenPlan plan) (addR c off) u plan))
+nthCloseCoCaseAlts _ _ _ _ (_ : _) Zero _ LHere = Refl
+nthCloseCoCaseAlts d arities off u (_ : plans) (Succ c) plan (LThere l) =
+    nthCloseCoCaseAlts d arities (Succ off) u plans c plan l
+
+-- | Looking up constructor @c@ in 'projAlts' yields the projection lambda wrapper.
+nthProjAlts ::
+    foreach (arities :: List Nat) (c :: Nat) (m :: Nat) (idx :: Nat) ->
+    Lookup arities c m ->
+    nthU (projAlts arities c idx) c :~: wrapULams m (UVar idx)
+nthProjAlts (_ : _) Zero _ _ LHere = Refl
+nthProjAlts (_ : arities) (Succ c) m idx (LThere l) = nthProjAlts arities c m idx l
+
+-- | Appending a singleton onto the left prefix shifts one element across 'appendUs'.
+appendUsSnoc :: foreach (pre :: List U) (x :: U) (post :: List U) -> appendUs (appendUs pre [x]) post :~: appendUs pre (x : post)
+appendUsSnoc [] _ _ = Refl
+appendUsSnoc (_ : pre) x post = case appendUsSnoc pre x post of Refl -> Refl
+
+-- | Reduce each field of a 'CCTCon' closing alternative to the pushed constructor fields.
+closeCoAltArgsStar ::
+    foreach (sig :: Sig) (d :: Nat) (c :: Nat) (arities :: List Nat) (m :: Nat) (preU :: List U) (preU0 :: List U) (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    planMatchesArgs plan ord xs kos es :~: True ->
+    lenUs (appendUs preU (conArgsUOrd ord xs kos es)) :~: m ->
+    lenUs (appendUs preU0 (substUs Zero (eraseTy TSize0) (conArgsUOrd ord xs kos es))) :~: m ->
+    Lookup arities c m ->
+    LE (lenPlan plan) m ->
+    StarArgsNom
+        sig
+        ( substWrapArgsUs
+            (appendUs preU0 (substUs Zero (eraseTy TSize0) (conArgsUOrd ord xs kos es)))
+            (closeCoAltArgs arities m c (UCon (Succ d) c (appendUs preU (conArgsUOrd ord xs kos es))) plan)
+        )
+        (conArgsUOrd ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es))
+closeCoAltArgsStar _ _ _ _ _ _ preU0 [] [] [] [] [] _ _ _ _ _ =
+    case substWrapArgsNil (appendUs preU0 []) of Refl -> ANil2
+closeCoAltArgsStar _ _ _ _ _ _ _ [] [] (_ : _) _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ [] [] [] (_ : _) _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ [] [] [] [] (_ : _) eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ [] (_ : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (_ : _) [] _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagTy : ord) (x : xs) kos es eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (eraseTy x : restU)
+        allU0 = appendUs preU0 (substU Zero u0 (eraseTy x) : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                        Refl -> case eraseSubstTy Zero (RANom (CoRefl unitBody)) (unreflect TSize0) x of
+                            Refl -> case appendUsSnoc preU (eraseTy x) restU of
+                                Refl -> case appendUsSnoc preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                                    Refl ->
+                                        ACons2
+                                            StarRefl
+                                            (closeCoAltArgsStar sig d c arities m (appendUs preU [eraseTy x]) (appendUs preU0 [substU Zero u0 (eraseTy x)]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagTy : _) [] _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagTy : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagTyK : ord) (x : xs) kos es eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (eraseTy x : restU)
+        allU0 = appendUs preU0 (substU Zero u0 (eraseTy x) : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                        Refl -> case eraseSubstTy Zero (RANom (CoRefl unitBody)) (unreflect TSize0) x of
+                            Refl -> case appendUsSnoc preU (eraseTy x) restU of
+                                Refl -> case appendUsSnoc preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                                    Refl ->
+                                        ACons2
+                                            StarRefl
+                                            (closeCoAltArgsStar sig d c arities m (appendUs preU [eraseTy x]) (appendUs preU0 [substU Zero u0 (eraseTy x)]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagTyK : _) [] _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagTyK : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagTyArr : ord) (x : xs) kos es eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (eraseTy x : restU)
+        allU0 = appendUs preU0 (substU Zero u0 (eraseTy x) : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                        Refl -> case eraseSubstTy Zero (RANom (CoRefl unitBody)) (unreflect TSize0) x of
+                            Refl -> case appendUsSnoc preU (eraseTy x) restU of
+                                Refl -> case appendUsSnoc preU0 (substU Zero u0 (eraseTy x)) restU0 of
+                                    Refl ->
+                                        ACons2
+                                            StarRefl
+                                            (closeCoAltArgsStar sig d c arities m (appendUs preU [eraseTy x]) (appendUs preU0 [substU Zero u0 (eraseTy x)]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagTyArr : _) [] _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagTyArr : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagCo : ord) xs (_ : kos) es eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        b =
+            UNode
+                (Succ (Succ Zero))
+                Zero
+                [ UNom (UCon Zero (Succ Zero) [])
+                , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+                , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+                ]
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (b : restU)
+        allU0 = appendUs preU0 (b : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 b restU0 of
+                        Refl -> case appendUsSnoc preU b restU of
+                            Refl -> case appendUsSnoc preU0 b restU0 of
+                                Refl ->
+                                    ACons2
+                                        StarRefl
+                                        (closeCoAltArgsStar sig d c arities m (appendUs preU [b]) (appendUs preU0 [b]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagCo : _) _ [] _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagCo : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagPrim : ord) xs kos (e : es) eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        h = ULam (shiftU Zero (eraseE e))
+        h0 = substU Zero u0 h
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (h : restU)
+        allU0 = appendUs preU0 (h0 : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 h0 restU0 of
+                        Refl -> case shiftSubstU Zero Zero LEZero u0 (eraseE e) of
+                            Refl -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect TSize0) e of
+                                Refl -> case appendUsSnoc preU h restU of
+                                    Refl -> case appendUsSnoc preU0 h0 restU0 of
+                                        Refl ->
+                                            ACons2
+                                                StarRefl
+                                                (closeCoAltArgsStar sig d c arities m (appendUs preU [h]) (appendUs preU0 [h0]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagPrim : _) _ _ [] eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagPrim : _) _ _ _ eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotFresh : plan) (TagTm : ord) xs kos (e : es) eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        h = eraseE e
+        h0 = substU Zero u0 h
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (h : restU)
+        allU0 = appendUs preU0 (h0 : restU0)
+     in case substWrapArgsCons allU0 (UVar (lenPlan plan)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case planMatchesLen plan ord xs kos es eq of
+                Refl -> case lenUsSubst Zero u0 restU of
+                    Refl -> case substWrapArgsVar preU0 h0 restU0 of
+                        Refl -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect TSize0) e of
+                            Refl -> case appendUsSnoc preU h restU of
+                                Refl -> case appendUsSnoc preU0 h0 restU0 of
+                                    Refl ->
+                                        ACons2
+                                            StarRefl
+                                            (closeCoAltArgsStar sig d c arities m (appendUs preU [h]) (appendUs preU0 [h0]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl (lenPlan plan))) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotFresh : _) (TagTm : _) _ _ [] eq _ _ _ _ = case eq of {}
+closeCoAltArgsStar sig d c arities m preU preU0 (CCSlotClose tgt : plan) (TagTm : ord) xs kos (e : es) eq lenA lenA0 larity le =
+    let u0 = eraseTy TSize0
+        h = eraseE e
+        h0 = substU Zero u0 h
+        restU = conArgsUOrd ord xs kos es
+        restU0 = substUs Zero u0 restU
+        allU = appendUs preU (h : restU)
+        allU0 = appendUs preU0 (h0 : restU0)
+        idx = lenPlan plan
+        proj = projAlts arities c idx
+     in case substWrapArgsCons allU0 (eraseCloseCoU tgt (UCase (shiftUN (Succ Zero) m (UCon (Succ d) c allU)) proj)) (closeCoAltArgs arities m c (UCon (Succ d) c allU) plan) of
+            Refl -> case appendUsSnoc preU h restU of
+                Refl -> case appendUsSnoc preU0 h0 restU0 of
+                    Refl ->
+                        ACons2
+                            ( case lenA0 of
+                                Refl -> case substWrapArgsCloseCo allU0 tgt arities c idx (UCon (Succ d) c allU) (\m' l' -> case lookupUnique larity l' of Refl -> le) of
+                                    Refl ->
+                                        starNomCloseCoU
+                                            @sig
+                                            @(eraseE e)
+                                            tgt
+                                            (UCase (UCon (Succ d) c allU) proj)
+                                            ( case nthProjAlts arities c m idx larity of
+                                                Refl -> case lenA of
+                                                    Refl -> case planMatchesLen plan ord xs kos es eq of
+                                                        Refl -> case substWrapArgsVar preU h restU of
+                                                            Refl ->
+                                                                StarStep
+                                                                    (PNMatch (parNomRefls allU) (parNomRefls proj))
+                                                                    (applyWrapULams allU (UVar idx))
+                                            )
+                            )
+                            (closeCoAltArgsStar sig d c arities m (appendUs preU [h]) (appendUs preU0 [h0]) plan ord xs kos es eq lenA lenA0 larity (leTrans (leSuccR (leRefl idx)) le))
+closeCoAltArgsStar _ _ _ _ _ _ _ (CCSlotClose _ : _) (TagTm : _) _ _ [] eq _ _ _ _ = case eq of {}
+
+-- | Multi-step nominal erasure proof for 'SCloseCoCon'.
+closeCoConStar ::
+    foreach (sig :: Sig) (d :: Nat) (c :: Nat) (pre :: List Ty) (post :: List Ty) (plans :: List (List CloseCoSlot)) (plan :: List CloseCoSlot) (args :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    Lookup plans c plan ->
+    planMatchesArgs plan ord xs kos es :~: True ->
+    ParNomStar
+        sig
+        (eraseE (ECloseCo (CCTCon d pre post plans) (ECon d c args ord xs kos es)))
+        (eraseE (ECon d c (appendTys pre (TSizeInfty : post)) ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es)))
+closeCoConStar sig d c _ _ plans plan _ ord xs kos es lplan eq =
+    let u0 = eraseTy TSize0
+        us = conArgsUOrd ord xs kos es
+        us0 = substUs Zero u0 us
+        u = UCon (Succ d) c us
+        arities = planLengths plans
+        alts = closeCoCaseAlts d arities Zero u plans
+        m = lenPlan plan
+        larity = lookupPlanLengths plans c plan lplan
+        body = UCon (Succ d) c (closeCoAltArgs arities m c u plan)
+     in case planMatchesLen plan ord xs kos es eq of
+            Refl -> case lenUsSubst Zero u0 us of
+                Refl -> case nthCloseCoCaseAlts d arities Zero u plans c plan lplan of
+                    Refl -> case addRZero c of
+                        Refl -> case substWrapArgsCon us0 (Succ d) c (closeCoAltArgs arities m c u plan) of
+                            Refl ->
+                                StarStep
+                                    (PNCase (PNBeta (parNomRefl u) (PNNode PNNil)) (parNomRefls alts))
+                                    ( StarStep
+                                        (PNMatch (parNomRefls us0) (parNomRefls alts))
+                                        ( starTrans
+                                            (applyWrapULams us0 body)
+                                            ( parsNomStarCon
+                                                ( starArgsNomToPars
+                                                    (substWrapArgsUs us0 (closeCoAltArgs arities m c u plan))
+                                                    (closeCoAltArgsStar sig d c arities m [] [] plan ord xs kos es eq Refl Refl larity (leRefl m))
+                                                )
+                                            )
+                                        )
+                                    )
+
 -- | An observed strict field preserves nominal parallel reduction under its constant function.
 fieldPar ::
     forall g fs.
     foreach (sig :: Sig) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    FieldStep ELit (PrimFieldReduction sig g) ord es fs -> ParsNom sig (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs kos fs)
-fieldPar sig (TagPrim : ord) xs kos (e : es) (FieldHere (FieldReduces st)) = PNCons (PNLam (parNomShift Zero (eraseE e) (stepParNom sig e st))) (parNomRefls (conArgsUOrd ord xs kos es))
-fieldPar sig (TagPrim : ord) xs kos (ECastR (ELit l) _ : es) (FieldHere (FieldDropsCast _)) = parNomRefls (conArgsUOrd (TagPrim : ord) xs kos (ELit l : es))
-fieldPar sig (TagPrim : ord) xs kos (ELit l : es) (FieldPastPrim s) = PNCons (parNomRefl (ULam (shiftU Zero (ULit l)))) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagTm : ord) xs kos (e : es) (FieldPastLazy LazyTm s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagTy : ord) [] kos es (FieldPastErased EraseTy s) = PNNil
-fieldPar sig (TagTy : ord) (x : xs) kos es (FieldPastErased EraseTy s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagTyK : ord) [] kos es (FieldPastErased EraseTyK s) = PNNil
-fieldPar sig (TagTyK : ord) (x : xs) kos es (FieldPastErased EraseTyK s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagTyArr : ord) [] kos es (FieldPastErased EraseTyArr s) = PNNil
-fieldPar sig (TagTyArr : ord) (x : xs) kos es (FieldPastErased EraseTyArr s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagCo : ord) xs [] es (FieldPastErased EraseCo _) = PNNil
-fieldPar sig (TagCo : ord) xs (k : kos) es (FieldPastErased EraseCo s) = case parNomRefls (conArgsUOrd [TagCo] [] [k] []) of
-    PNCons h _ -> PNCons h (fieldPar sig ord xs kos es s)
+    FieldStep ELit (PrimFieldReduction sig g) ord es fs -> ParsNomStar sig (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs kos fs)
+fieldPar sig (TagPrim : ord) xs kos (e : es) (FieldHere (FieldReduces st)) =
+    parsNomStarHead (conArgsUOrd ord xs kos es) (lamNomStar (starNomShift Zero (eraseE e) (stepParNom sig e st)))
+fieldPar _ (TagPrim : _) _ _ (ECastR (ELit _) _ : _) (FieldHere (FieldDropsCast _)) = StarRefl
+fieldPar sig (TagPrim : ord) xs kos (ELit l : es) (FieldPastPrim s) =
+    parsNomStarTail (ULam (shiftU Zero (ULit l))) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagTm : ord) xs kos (e : es) (FieldPastLazy LazyTm s) =
+    parsNomStarTail (eraseE e) (fieldPar sig ord xs kos es s)
+fieldPar _ (TagTy : _) [] _ _ (FieldPastErased EraseTy _) = StarRefl
+fieldPar sig (TagTy : ord) (x : xs) kos es (FieldPastErased EraseTy s) =
+    parsNomStarTail (eraseTy x) (fieldPar sig ord xs kos es s)
+fieldPar _ (TagTyK : _) [] _ _ (FieldPastErased EraseTyK _) = StarRefl
+fieldPar sig (TagTyK : ord) (x : xs) kos es (FieldPastErased EraseTyK s) =
+    parsNomStarTail (eraseTy x) (fieldPar sig ord xs kos es s)
+fieldPar _ (TagTyArr : _) [] _ _ (FieldPastErased EraseTyArr _) = StarRefl
+fieldPar sig (TagTyArr : ord) (x : xs) kos es (FieldPastErased EraseTyArr s) =
+    parsNomStarTail (eraseTy x) (fieldPar sig ord xs kos es s)
+fieldPar _ (TagCo : _) _ [] _ (FieldPastErased EraseCo _) = StarRefl
+fieldPar sig (TagCo : ord) xs (_ : kos) es (FieldPastErased EraseCo s) =
+    parsNomStarTail uBullet (fieldPar sig ord xs kos es s)
 fieldPar _ (TagPrim : _) _ _ _ (FieldPastErased t _) = case t of {}
 fieldPar _ (TagTm : _) _ _ _ (FieldPastErased t _) = case t of {}
 fieldPar _ (TagPrim : _) _ _ _ (FieldPastLazy t _) = case t of {}
@@ -2062,234 +2627,289 @@ fieldPar _ (TagTyK : _) _ _ _ (FieldPastLazy t _) = case t of {}
 fieldPar _ (TagTyArr : _) _ _ _ (FieldPastLazy t _) = case t of {}
 fieldPar _ (TagCo : _) _ _ _ (FieldPastLazy t _) = case t of {}
 
--- | Every evaluation step is one 'ParNom' step of the erasure.
-stepParNom :: forall g e'. foreach (sig :: Sig) (e :: Expr) -> Step sig g e e' -> ParNom sig (eraseE e) (eraseE e')
+-- | Every evaluation step is zero or more 'ParNom' steps of the erasure.
+stepParNom :: forall g e'. foreach (sig :: Sig) (e :: Expr) -> Step sig g e e' -> ParNomStar sig (eraseE e) (eraseE e')
 stepParNom sig e st = case st of
-    SConField change -> case e of ECon _ _ _ ord xs kos es -> PNCon (fieldPar sig ord xs kos es change)
+    SConField change -> case e of ECon _ _ _ ord xs kos es -> parsNomStarCon (fieldPar sig ord xs kos es change)
     SBeta -> case e of
         EApp (ELam _ _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
-            Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a)))
     SBetaR -> case e of
         EApp (ELamR _ _ _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
-            Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a)))
     STBeta -> case e of
         ETApp (ETLam _ _ b) t -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect t) b of
             Refl -> case eraseUnreflect t of
-                Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseTy t))
+                Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseTy t)))
     SCoBeta -> case e of
         ECoApp (ECoLam _ _ b) co -> case eraseSubstE Zero (RANom co) (ETy unitBody) b of
-            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) parNomReflBullet)
     SCoBetaR -> case e of
         ECoAppR (ECoLamR _ _ b) co -> case eraseSubstE Zero (RARep co) (ETy unitBody) b of
-            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) parNomReflBullet)
     SAppL st' -> case e of
-        EApp f a -> PNApp (stepParNom sig f st') (parNomRefl (eraseE a))
+        EApp f a -> appNomLeft (eraseE a) (stepParNom sig f st')
     STAppL st' -> case e of
-        ETApp e0 t -> PNApp (stepParNom sig e0 st') (parNomRefl (eraseTy t))
+        ETApp e0 t -> appNomLeft (eraseTy t) (stepParNom sig e0 st')
     SCoAppL st' -> case e of
-        ECoApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+        ECoApp f _ -> appNomLeftBullet (stepParNom sig f st')
     SCoAppLR st' -> case e of
-        ECoAppR f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+        ECoAppR f _ -> appNomLeftBullet (stepParNom sig f st')
     SCastCong _ st' -> case e of
         ECast e0 _ -> stepParNom sig e0 st'
-    SCastLam _ -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastCon _ _ _ -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastMatch -> PNCon PNNil
-    SCastMultOne -> PNNode PNNil
-    SCastMultMany -> PNNode PNNil
-    SCastMultMul -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastSize0 -> PNNode PNNil
-    SCastSizeUp -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastSizeMax -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastSizeFin -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastSizeInfty -> PNNode PNNil
-    SCastLit -> case e of
-        ECast (ELit _) _ -> PNLit
-    SCastPack _ -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastSubMult _ _ -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastDelay -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastCoerceSize _ _ -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SSubMultRefl -> case e of
-        ESubMult e0 _ -> parNomRefl (eraseE e0)
-    SSubMultTrans -> case e of
-        ESubMult e0 _ -> parNomRefl (eraseE e0)
+    SCastLam _ -> StarRefl
+    SCastCon _ _ _ -> StarRefl
+    SCastMatch -> StarRefl
+    SCastMultOne -> StarRefl
+    SCastMultMany -> StarRefl
+    SCastMultMul -> StarRefl
+    SCastSize0 -> StarRefl
+    SCastSizeUp -> StarRefl
+    SCastSizeMax -> StarRefl
+    SCastSizeFin -> StarRefl
+    SCastSizeInfty -> StarRefl
+    SCastLit -> StarRefl
+    SCastPack _ -> StarRefl
+    SCastSubMult _ _ -> StarRefl
+    SCastDelay -> StarRefl
+    SCastCoerceSize _ _ -> StarRefl
+    SCastCloseCo _ _ -> StarRefl
+    SSubMultRefl -> StarRefl
+    SSubMultTrans -> StarRefl
     SSubMultCong _ st' -> case e of
         ESubMult e0 _ -> stepParNom sig e0 st'
-    SSubMultAppOne _ -> parNomRefl (eraseE e)
-    SSubMultAppArr _ -> parNomRefl (eraseE e)
-    SSubMultTApp _ -> parNomRefl (eraseE e)
-    SSubMultAppPi _ -> parNomRefl (eraseE e)
+    SSubMultAppOne _ -> StarRefl
+    SSubMultAppArr _ -> StarRefl
+    SSubMultTApp _ -> StarRefl
+    SSubMultAppPi _ -> StarRefl
     SPackCong st' -> case e of
-        EPack _ w payload -> PNPack (parNomRefl (eraseTy w)) (stepParNom sig payload st')
-    SObservedScrut st -> case e of EObservedCase _ p q _ arms -> advanceObservation (eraseE p) (eraseE q) (eraseEs arms) (stepParNom sig q st)
+        EPack _ w payload -> packNomRight (eraseTy w) (stepParNom sig payload st')
+    SObservedScrut st -> case e of EObservedCase _ p q _ arms -> advanceObservationStar (eraseE p) (eraseE q) (eraseEs arms) (stepParNom sig q st)
     SObservedPack _ -> case e of
         EObservedCase schema p cur@(EPack _ w x) _ arms -> case eraseOpenArms w (EObservedField schema p cur) arms of
-            Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
+            Refl -> starSingle (releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms))
     SObservedCast _ _ -> case e of
         EObservedCase schema@(TExists _ k2 _) p cur@(ECastR pkg@(EPack (TExists _ k1 _) w x) co) _ arms ->
             let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
-                    Refl -> case eraseOpenArms (adjustPackWitness k2 w mark) (EObservedField schema p cur) arms of Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
-    SObservedFieldScrut st -> case e of EObservedField _ q _ -> PNOpen (stepParNom sig q st) PNVar
-    SObservedFieldPack _ -> case e of EObservedField _ (EPack _ w x) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
-    SObservedFieldCast _ _ -> case e of EObservedField _ (ECastR (EPack _ w x) _) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+                    Refl -> case eraseOpenArms (adjustPackWitness k2 w mark) (EObservedField schema p cur) arms of Refl -> starSingle (releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms))
+    SObservedFieldScrut st -> case e of EObservedField _ q _ -> openNomLeft (UVar Zero) (stepParNom sig q st)
+    SObservedFieldPack _ -> case e of EObservedField _ (EPack _ w x) _ -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar)
+    SObservedFieldCast _ _ -> case e of EObservedField _ (ECastR (EPack _ w x) _) _ -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar)
     SNestedScrut st' -> case e of
-        EUnpackNested _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
+        EUnpackNested _ pkg _ arms -> openNomLeft (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))) (stepParNom sig pkg st')
     SNestedPack _ -> case e of
         EUnpackNested _ (EPack _ w payload) _ arms -> case eraseOuterDemand w (eraseE payload) arms of
-            Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
+            Refl -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))))
     SNestedCast _ _ -> case e of
         EUnpackNested (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
             let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseOuterDemand (adjustPackWitness k2 w mark) (eraseE payload) arms of
-                        Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
+                        Refl -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))))
     SOpenCaseScrut st' -> case e of
-        EUnpackCase _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
+        EUnpackCase _ pkg _ arms -> openNomLeft (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))) (stepParNom sig pkg st')
     SOpenCasePack _ -> case e of
         EUnpackCase _ (EPack _ w payload) _ arms -> case eraseDemandArms w (eraseE payload) arms of
-            Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
+            Refl -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))))
     SOpenCaseCast _ _ -> case e of
         EUnpackCase (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
             let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseDemandArms (adjustPackWitness k2 w mark) (eraseE payload) arms of
-                        Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
+                        Refl -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))))
     SUnpack _ -> case e of
         EUnpack _ schema pkg _ body -> case eraseOpenPackBody (THidden pkg) (EPrivateField schema pkg pkg) body of
-            Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (parNomRefl (UOpen (eraseE pkg) (UVar Zero)))
+            Refl -> starSingle (PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (parNomRefl (UOpen (eraseE pkg) (UVar Zero))))
     SSuspendScrut st -> case e of
-        EPrivateField _ _ cur -> PNOpen (stepParNom sig cur st) PNVar
+        EPrivateField _ _ cur -> openNomLeft (UVar Zero) (stepParNom sig cur st)
     SSuspendPack _ _ -> case e of
-        EPrivateField _ _ (EPack _ w x) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+        EPrivateField _ _ (EPack _ w x) -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar)
     SSuspendCast _ _ _ -> case e of
-        EPrivateField _ _ (ECastR (EPack _ w x) _) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+        EPrivateField _ _ (ECastR (EPack _ w x) _) -> starSingle (PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar)
     SUnpackPack -> case e of
         EUnpackPack _ _ w payload body -> case eraseOpenPackBody w payload body of
-            Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
+            Refl -> starSingle (PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload)))
     SPush (LookupAlg ld alg) lc _ _ _ -> case e of
         ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
             Is decl -> case alg of
                 AlgInd -> case decl of
                     MkDecl ks cs -> case lookupVal cs lc of
                         Is (MkCon slots) ->
-                            PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
+                            starSingle (PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es))
                 AlgCo -> case decl of
                     MkCoDecl ks cs -> case lookupVal cs lc of
                         Is (MkCon slots) ->
-                            PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
-    SCastTrans -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastNomR -> case e of
-        ECast e0 _ -> parNomRefl (eraseE e0)
+                            starSingle (PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es))
+    SCastTrans -> StarRefl
+    SCastNomR -> StarRefl
     SCastRCong _ st' -> case e of
         ECastR e0 _ -> stepParNom sig e0 st'
-    SCastRNom -> case e of
-        ECastR e0 _ -> parNomRefl (eraseE e0)
-    SCastRTrans -> case e of
-        ECastR e0 _ -> parNomRefl (eraseE e0)
+    SCastRNom -> StarRefl
+    SCastRTrans -> StarRefl
     SPushRCon _ _ _ -> case e of
-        ECastR (ECon _ j _ ord xs kos es) rco -> PNCon (parsNomConArgsPushR ord j rco xs kos es xs Zero kos es)
-    SPushRApp -> parNomRefl (eraseE e)
-    SPushRAppR -> parNomRefl (eraseE e)
-    SPushRAppSM _ _ -> parNomRefl (eraseE e)
-    SPushRAppCS _ -> parNomRefl (eraseE e)
-    SPushRTApp _ -> parNomRefl (eraseE e)
+        ECastR (ECon _ j _ ord xs kos es) rco -> starSingle (PNCon (parsNomConArgsPushR ord j rco xs kos es xs Zero kos es))
+    SPushRApp -> StarRefl
+    SPushRAppR -> StarRefl
+    SPushRAppSM _ _ -> StarRefl
+    SPushRAppCS _ -> StarRefl
+    SPushRAppCloseCo _ -> StarRefl
+    SPushRTApp _ -> StarRefl
     SPushRTAppK _ -> case e of
         ETApp _ t -> case eraseUnreflect t of
-            Refl -> parNomRefl (eraseE e)
-    SPushRTAppArr _ _ -> parNomRefl (eraseE e)
-    SPushRTAppSM _ _ -> parNomRefl (eraseE e)
+            Refl -> StarRefl
+    SPushRTAppArr _ _ -> StarRefl
+    SPushRTAppSM _ _ -> StarRefl
     SPushRTAppKSM _ _ -> case e of
         ETApp _ t -> case eraseUnreflect t of
-            Refl -> parNomRefl (eraseE e)
-    SPushRTAppArrSM _ _ _ -> parNomRefl (eraseE e)
-    SPushRCoApp -> parNomRefl (eraseE e)
-    SPushRCoAppR -> parNomRefl (eraseE e)
+            Refl -> StarRefl
+    SPushRTAppArrSM _ _ _ -> StarRefl
+    SPushRCoApp -> StarRefl
+    SPushRCoAppR -> StarRefl
     SCaseMatchScrut st' -> case e of
-        ECaseMatch e0 _ m u -> PNCase (stepParNom sig e0 st') (parNomRefls [eraseE m, eraseE u])
+        ECaseMatch e0 _ m u -> caseNomScrut [eraseE m, eraseE u] (stepParNom sig e0 st')
     SCaseMatchM -> case e of
-        ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
+        ECaseMatch _ _ m u -> starSingle (PNMatch PNNil (parNomRefls [eraseE m, eraseE u]))
     SCaseMatchU -> case e of
-        ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
+        ECaseMatch _ _ m u -> starSingle (PNMatch PNNil (parNomRefls [eraseE m, eraseE u]))
     SCaseMatchCastM -> case e of
-        ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
+        ECaseMatch _ _ m u -> starSingle (PNMatch PNNil (parNomRefls [eraseE m, eraseE u]))
     SCaseMatchCastU -> case e of
-        ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
-    SCastSolo -> parNomRefl (eraseE e)
+        ECaseMatch _ _ m u -> starSingle (PNMatch PNNil (parNomRefls [eraseE m, eraseE u]))
+    SCastSolo -> StarRefl
     SCaseSoloScrut s -> case e of
-        ECaseSolo producer arm -> PNApp (stepParNom sig producer s) (parNomRefl (eraseE arm))
+        ECaseSolo producer arm -> appNomLeft (eraseE arm) (stepParNom sig producer s)
     SCaseSolo -> case e of
         ECaseSolo (ESolo field) arm -> case substShiftU Zero (eraseE arm) (eraseE field) of
-            Refl -> PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm))
+            Refl -> starSingle (PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm)))
     SCaseSoloCast _ -> case e of
         ECaseSolo (ECastR (ESolo field) _) arm -> case substShiftU Zero (eraseE arm) (eraseE field) of
-            Refl -> PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm))
+            Refl -> starSingle (PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm)))
     SIntAddLeft s -> case e of
-        EIntAdd _ a b -> PNIntAdd (primitiveParNom sig a s) (parNomRefl (eraseE b))
+        EIntAdd _ a b -> intAddNomLeft (eraseE b) (primitiveParNom sig a s)
     SIntAddRight s -> case e of
-        EIntAdd _ (ELit (LInt _)) b -> PNIntAdd PNLit (primitiveParNom sig b s)
-    SIntAddValues -> PNIntAddValues
+        EIntAdd _ (ELit (LInt n)) b -> intAddNomRight (ULit (LInt n)) (primitiveParNom sig b s)
+    SIntAddValues -> starSingle PNIntAddValues
     SCaseLitScrut st -> case e of
-        ECaseLit e0 _ _ arms def -> PNCaseLit (stepParNom sig e0 st) (parNomRefls (eraseEs arms)) (parNomRefl (eraseE def))
+        ECaseLit e0 _ _ arms def -> caseLitNomScrut (eraseEs arms) (eraseE def) (stepParNom sig e0 st)
     SLitCase -> case e of
-        ECaseLit (ELit l) _ keys arms def -> parLitCase l keys arms def
+        ECaseLit (ELit l) _ keys arms def -> starSingle (parLitCase l keys arms def)
     SLitCaseCast _ -> case e of
-        ECaseLit (ECastR (ELit l) _) _ keys arms def -> parLitCase l keys arms def
+        ECaseLit (ECastR (ELit l) _) _ keys arms def -> starSingle (parLitCase l keys arms def)
     SCaseScrut st' -> case e of
-        ECase _ e0 _ alts -> PNCase (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
+        ECase _ e0 _ alts -> caseNomScrut (eraseEs alts) (stepParNom sig e0 st')
     SCase _ l -> case e of
         ECase _ (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
             Is alt -> case eraseApplyOrd ord alt xs kos es of
                 Refl -> case eraseLookup alts l of
-                    Refl -> PNMatch (parNomRefls (conArgsUOrd ord xs kos es)) (parNomRefls (eraseEs alts))
+                    Refl -> starSingle (PNMatch (parNomRefls (conArgsUOrd ord xs kos es)) (parNomRefls (eraseEs alts)))
     SCaseRScrut st' -> case e of
-        ECaseR _ _ e0 _ _ alts -> PNCaseR (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
+        ECaseR _ _ e0 _ _ alts -> caseRNomScrut (eraseEs alts) (stepParNom sig e0 st')
     SCaseR _ l -> case e of
         ECaseR _ _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
             Is alt -> case eraseApplyOrd ord alt [] [] es of
                 Refl -> case eraseLookup alts l of
-                    Refl -> PNMatchR (parNomRefls (conArgsUOrd ord [] [] es)) (parNomRefls (eraseEs alts))
+                    Refl -> starSingle (PNMatchR (parNomRefls (conArgsUOrd ord [] [] es)) (parNomRefls (eraseEs alts)))
     SLet -> case e of
         ELet _ _ a b -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
-            Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a)))
     SFix -> case e of
         EFix t e0 -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (EFix t e0) e0 of
-            Refl -> PNUnroll (parNomRefl (eraseE e0))
+            Refl -> starSingle (PNUnroll (parNomRefl (eraseE e0)))
     SSizeOrdBeta -> case e of
         ESizeOrdApp (ESizeOrdLam _ b) ev -> case eraseInstSizeOrdE b ev of
-            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) parNomReflBullet)
     SSizeSubBeta -> case e of
         ESizeSubApp (ESizeSubLam _ _ b) sc -> case eraseInstSizeSubE b sc of
-            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+            Refl -> starSingle (PNBeta (parNomRefl (eraseE b)) parNomReflBullet)
     SSizeOrdAppL st' -> case e of
-        ESizeOrdApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+        ESizeOrdApp f _ -> appNomLeftBullet (stepParNom sig f st')
     SSizeSubAppL st' -> case e of
-        ESizeSubApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+        ESizeSubApp f _ -> appNomLeftBullet (stepParNom sig f st')
     SForceCong st' -> case e of
-        EForce j _ d -> PNApp (PNApp (stepParNom sig d st') (parNomRefl (eraseTy j))) parNomReflBullet
-    SForceBeta -> parNomRefl (eraseE e)
-    SForceSubDelay _ -> parNomRefl (eraseE e)
-    SCoerceSizeRefl -> parNomRefl (eraseE e)
-    SCoerceSizeTrans -> parNomRefl (eraseE e)
-    SCoerceSizeCast -> parNomRefl (eraseE e)
+        EForce j _ d -> appNomLeftBullet (appNomLeft (eraseTy j) (stepParNom sig d st'))
+    SForceBeta -> StarRefl
+    SForceSubDelay _ -> StarRefl
+    SCoerceSizeRefl -> StarRefl
+    SCoerceSizeTrans -> StarRefl
+    SCoerceSizeCast -> StarRefl
     SCoerceSizeCong _ st' -> case e of
         ECoerceSize e0 _ -> stepParNom sig e0 st'
-    SCoerceSizeAppFun _ -> parNomRefl (eraseE e)
-    SPushRSizeOrdAppLt _ -> parNomRefl (eraseE e)
-    SPushRSizeOrdAppLe _ -> parNomRefl (eraseE e)
-    SPushRSizeSubApp _ -> parNomRefl (eraseE e)
-    SPushRForce _ _ -> parNomRefl (eraseE e)
+    SCoerceSizeConCov _ ld lc -> case e of
+        ECoerceSize (ECon _ _ _ _ xs kos es) (SubCov _ _ pre post i j ev) -> case lookupVal sig ld of
+            Is (MkDecl _ cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    case erasePushSizeSubConArgs
+                        sig
+                        VarCov
+                        (lenTys post)
+                        (tyArgs (revTys (appendTys pre (i : post))))
+                        (tyArgs (revTys (appendTys pre (j : post))))
+                        ev
+                        slots
+                        xs
+                        kos
+                        es of
+                        Refl -> StarRefl
+    SCoerceSizeConContra _ ld lc -> case e of
+        ECoerceSize (ECon _ _ _ _ xs kos es) (SubContra _ _ pre post i j ev) -> case lookupVal sig ld of
+            Is (MkCoDecl _ cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    case erasePushSizeSubConArgs
+                        sig
+                        VarContra
+                        (lenTys post)
+                        (tyArgs (revTys (appendTys pre (i : post))))
+                        (tyArgs (revTys (appendTys pre (j : post))))
+                        ev
+                        slots
+                        xs
+                        kos
+                        es of
+                        Refl -> StarRefl
+    SCoerceSizeAppFun _ -> StarRefl
+    SCloseCoCong st' -> case e of
+        ECloseCo tgt body -> starNomCloseCoU tgt (eraseE body) (stepParNom sig body st')
+    SCloseCoCon _ lplan eq -> case e of
+        ECloseCo (CCTCon d pre post plans) (ECon _ c args ord xs kos es) ->
+            case lookupVal plans lplan of
+                Is plan -> closeCoConStar sig d c pre post plans plan args ord xs kos es lplan eq
+    SForceCloseCo _ -> case e of
+        EForce j _ (ECloseCo (CCTDelay _) v) ->
+            let body1 =
+                    UApp
+                        ( UApp
+                            (ULam (shiftU (Succ Zero) (eraseE v)))
+                            (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) Zero [UNom (UVar Zero)])
+                        )
+                        (UVar Zero)
+             in case substShiftU (Succ Zero) (shiftU Zero (eraseTy j)) (eraseE v) of
+                    Refl -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect (TSizeUp j)) v of
+                        Refl -> case eraseUnreflect j of
+                            Refl ->
+                                StarStep
+                                    (PNApp (PNBeta (parNomRefl body1) (parNomRefl (eraseTy j))) parNomReflBullet)
+                                    ( starSingle
+                                        ( PNApp
+                                            (PNApp (PNBeta (parNomRefl (eraseE v)) (parNomRefl (eraseTy (TSizeUp j)))) (parNomRefl (eraseTy j)))
+                                            parNomReflBullet
+                                        )
+                                    )
+    SAppCloseCo _ -> case e of
+        EApp (ECloseCo (CCTArr _ _ _ _ tgt) v) arg ->
+            case substEraseCloseCoU Zero (eraseE arg) tgt (UApp (shiftU (Succ Zero) (eraseE v)) (UVar (Succ Zero))) of
+                Refl -> case substShiftU (Succ Zero) (shiftU Zero (eraseE arg)) (eraseE v) of
+                    Refl -> case eraseShiftE Zero arg of
+                        Refl ->
+                            starSingle
+                                ( PNBeta
+                                    (parNomRefl (eraseCloseCoU tgt (UApp (shiftU (Succ Zero) (eraseE v)) (UVar (Succ Zero)))))
+                                    (parNomRefl (eraseE arg))
+                                )
+    SPushRSizeOrdAppLt _ -> StarRefl
+    SPushRSizeOrdAppLe _ -> StarRefl
+    SPushRSizeSubApp _ -> StarRefl
+    SPushRForce _ _ -> StarRefl
 
 --------------------------------------------------------------------------------
 -- Part 2: Representational parallel reduction (ParRep)
@@ -3733,6 +4353,16 @@ parRoleSubstParamsE sig rt rs bs sl (EForce j _ d) (REForce rj rd) pras =
     PNApp (PNApp (parRoleSubstParamsE sig rt rs bs sl d rd pras) (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) parNomReflBullet
 parRoleSubstParamsE sig rt rs bs sl (ECoerceSize e _) (RECoerceSize re) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
+parRoleSubstParamsE sig rt rs bs sl (ECloseCo tgt body) (RECloseCo rb) pras = case sameLenUShift Zero rs bs of
+    Refl -> case parRoleArgsTarget sig rt rs bs pras of
+        Is cs -> case paramsEraseCloseCoU bs tgt (eraseE body) of
+            Refl -> case paramsEraseCloseCoU cs tgt (eraseE body) of
+                Refl ->
+                    let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+                     in parNomCloseCoU
+                            tgt
+                            (substParamsU (UVar Zero : shiftUs Zero bs) (eraseE body))
+                            (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl body rb pras')
 
 -- | 'parRoleSubstParamsE' on a list of expressions.
 parRoleSubstParamsEs ::
@@ -4964,6 +5594,18 @@ advanceObservation orig cur arms st =
             (PNOpen (parNomRefl orig) PNVar)
             (parNomShift Zero (UOpen cur (UVar (Succ Zero))) (PNOpen st PNVar))
         )
+
+-- | Lift a sequence of package steps through an observed case.
+advanceObservationStar ::
+    foreach (orig :: U) (cur :: U) (arms :: List U) ->
+    ParNomStar sig cur next ->
+    ParNomStar
+        sig
+        (UCase (UOpen cur (UVar Zero)) (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen cur (UVar (Succ Zero)))) arms)))
+        (UCase (UOpen next (UVar Zero)) (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen next (UVar (Succ Zero)))) arms)))
+advanceObservationStar _ _ _ StarRefl = StarRefl
+advanceObservationStar orig cur arms (StarStep st rest) = case parNomTarget cur st of
+    Is mid -> StarStep (advanceObservation orig cur arms st) (advanceObservationStar orig mid arms rest)
 
 -- | A package WHNF contracts both projections; the later field occurrences stay at orig.
 releaseObservation ::

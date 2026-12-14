@@ -126,8 +126,8 @@ import DHCore.Dep.ScopedSelector.OpenReflect (
 import DHCore.Dep.Sig (AlgEq (..), Con, Decl (..), LookupAlg (..), RoleTable, lookupAlgInd, lookupAlgUnique, lookupUnique)
 import DHCore.Dep.Step (CastRValue (..), Eq2 (..), FunSubMult (..), LamValue (..), Step, StepsTo, Value (..), rcoUnique, stepTarget)
 import DHCore.Dep.StrictFields (FieldsReady)
-import DHCore.Dep.Syntax (ConSpine (..), ExistsFlag, Expr (..), Kind, RCo (..), RetVis, SizeSubEv (..), SubMultCo (..), TermMode (..), Ty (..), tConApp (..))
-import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), Lookup, LookupEntry (..), RCoHas (..), Sig, SizeSubHas (..), SubMultHas (..), WfSig)
+import DHCore.Dep.Syntax (CloseCoTarget (..), ConSpine (..), ExistsFlag, Expr (..), Kind, RCo (..), RetVis, SizeSubEv (..), SubMultCo (..), TermMode (..), Ty (..), closeCoInftyTy (..), tConApp (..))
+import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), IsCloseCoVal (..), Lookup, LookupEntry (..), RCoHas (..), Sig, SizeSubHas (..), SubMultHas (..), WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat)
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starTrans)
@@ -167,6 +167,7 @@ irrelNoBinding io (RelevantType l) = case irrelLookupType io l of {}
 irrelNoActive :: IrrelOnly g -> Active sig g e a i -> Absurd
 irrelNoActive io (At b) = irrelNoBinding io b
 irrelNoActive io (Through _ _ sub) = irrelNoActive io sub
+irrelNoActive io (UnderCloseCo _ sub) = irrelNoActive (IOType io) sub
 
 -- | 'NoConSpine' cannot equal 'IsConSpine'.
 absurdConSpine :: NoConSpine :~: IsConSpine d ts -> a
@@ -193,10 +194,12 @@ data CanonArr sig v where
     CanonArrLamR :: CanonArr sig (ELamR tm vis mp a body)
     CanonArrSubMult :: FunSubMult sc -> CanonArr sig (ESubMult v sc)
     CanonArrCoerceSize :: CanonArr sig (ECoerceSize v (SubFun tm mf mp s1 s2))
+    CanonArrCloseCo :: CanonArr sig (ECloseCo (CCTArr tm mf mp a tgt) body)
     CanonArrCastLam :: CanonArr sig (ECastR (ELam tm mp a body) rco)
     CanonArrCastLamR :: CanonArr sig (ECastR (ELamR tm vis mp a body) rco)
     CanonArrCastSubMult :: FunSubMult sc -> CanonArr sig (ECastR (ESubMult v sc) rco)
     CanonArrCastCoerceSize :: CanonArr sig (ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco)
+    CanonArrCastCloseCo :: CanonArr sig (ECastR (ECloseCo (CCTArr tm mf mp a tgt) body) rco)
 
 -- | Canonical form of a value at a dependent retained arrow type @TPi vis mp a b@.
 type CanonPi :: Sig -> Expr -> Type
@@ -207,6 +210,7 @@ data CanonPi sig v where
     CanonPiCastLamR :: CanonPi sig (ECastR (ELamR tm vis mp a body) rco)
     CanonPiCastSubMult :: FunSubMult sc -> CanonPi sig (ECastR (ESubMult v sc) rco)
     CanonPiCastCoerceSize :: CanonPi sig (ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco)
+    CanonPiCastCloseCo :: CanonPi sig (ECastR (ECloseCo (CCTArr tm mf mp a tgt) body) rco)
 
 -- | Canonical form of a value at a universal type @TAll mf k b@.
 type CanonAll :: Sig -> Expr -> Type
@@ -325,6 +329,11 @@ canonArrWith _ _ g _ _ nc (ECoerceSize _ _) (VCoerceSize eq _) (TyCoerceSize _ d
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubFun{} -> CanonArrCoerceSize
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonArrWith _ _ _ _ _ _ (ECloseCo _ _) (VCloseCo iv _) d = case iv of
+    ICCVArr -> CanonArrCloseCo
+    ICCVDelay -> case d of {}
 canonArrWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVLam -> case v of ELam _ _ _ _ -> CanonArrCastLam
@@ -370,6 +379,11 @@ canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
             SSubCast{} -> case eq of {}
             SSubFun{} -> CanonArrCastCoerceSize
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHArr Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case v of ECloseCo (CCTArr _ _ _ _ _) _ -> CanonArrCastCloseCo
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHArr Refl
     CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
@@ -419,6 +433,11 @@ canonPiWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonPiWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonPiWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVLam -> case v of ELam _ _ _ _ -> CanonPiCastLam
@@ -464,6 +483,11 @@ canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = 
             SSubCast{} -> case eq of {}
             SSubFun{} -> CanonPiCastCoerceSize
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHPi Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case v of ECloseCo (CCTArr _ _ _ _ _) _ -> CanonPiCastCloseCo
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHPi Refl
     CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
@@ -513,6 +537,11 @@ canonAllWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc o
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonAllWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonAllWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonAllWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVTLam -> case v of ETLam _ _ _ -> CanonAllCastTLam
@@ -574,6 +603,11 @@ canonAllWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHAll Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHAll Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHAll Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHAll Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
@@ -624,6 +658,11 @@ canonCoArrWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonCoArrWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonCoArrWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonCoArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLam -> case v of ECoLam _ _ _ -> CanonCoArrCastLam
@@ -684,6 +723,11 @@ canonCoArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _)
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArr Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArr Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArr Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArr Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
@@ -734,6 +778,11 @@ canonCoArrRWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case ds
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonCoArrRWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonCoArrRWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonCoArrRWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLamR -> case v of ECoLamR _ _ _ -> CanonCoArrRCastLam
@@ -794,6 +843,11 @@ canonCoArrRWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArrR Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArrR Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArrR Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArrR Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
@@ -870,6 +924,11 @@ canonConWith sig rt g ws lr nc d ts (ECastR v rco) l0 (VCastR crv) (TyCastR dv d
                         SSubCast{} -> case eq of {}
                         SSubFun{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHArr
                         SSubDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHDelayed
+                        SSubCov{} -> case eq of {}
+                        SSubContra{} -> case eq of {}
+                CRVCloseCo iv _ -> case iv of
+                    ICCVArr -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHArr
+                    ICCVDelay -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHDelayed
                 CRVNew _ neq drco' eq1 -> case dv of
                     TyCon l1@(LookupAlg l1' _) _ ka0 _ -> case conPartsKArgs l1' (Is u1) ka0 of
                         Is2 d0 ts0 -> case rcoUnique drco' drco of
@@ -909,6 +968,11 @@ canonConWith _ _ g _ _ nc d ts _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = cas
     SSubCast{} -> case eq of {}
     SSubFun{} -> absurdConSpine (tConSpineConApp d ts)
     SSubDelay{} -> absurdConSpine (tConSpineConApp d ts)
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonConWith _ _ _ _ _ _ d ts _ _ (VCloseCo iv _) dt = case iv of
+    ICCVArr -> case dt of TyCloseCo{} -> absurdConSpine (tConSpineConApp d ts)
+    ICCVDelay -> case dt of TyCloseCo{} -> absurdConSpine (tConSpineConApp d ts)
 canonConWith _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRSolo{} = absurdConSpine (tConSpineConApp d ts)
 canonConWith _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRPrim{} = absurdConSpine (tConSpineConApp d ts)
 canonConWith _ _ _ _ _ _ d ts _ _ VLam TyLam{} = absurdConSpine (tConSpineConApp d ts)
@@ -957,6 +1021,11 @@ canonMatchWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonMatchWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonMatchWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonMatchWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
     CRVMatch -> case v of EMatch _ -> CanonMatchCast
@@ -998,6 +1067,11 @@ canonMatchWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = 
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMatch Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMatch Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
     CRVCast _ _ _ -> case v of
@@ -1041,6 +1115,11 @@ canonMultWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc 
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonMultWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonMultWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonMultWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
     CRVMultOne -> case v of EMultOne -> CanonMultCastOne
@@ -1082,6 +1161,11 @@ canonMultWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = c
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMult Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMult Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMult sig rt g rco tc ts ws lr nc l d
     CRVCast _ _ _ -> case v of
@@ -1126,6 +1210,11 @@ canonPrimWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc 
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+canonPrimWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+    ICCVArr -> case d of {}
+    ICCVDelay -> case d of {}
 canonPrimWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 canonPrimWith _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
 canonPrimWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) = case crv of
@@ -1170,6 +1259,11 @@ canonPrimWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) =
             SSubCast{} -> case eq of {}
             SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHPrim Refl
             SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
+            SSubCov{} -> case eq of {}
+            SSubContra{} -> case eq of {}
+    CRVCloseCo iv _ -> case iv of
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHPrim Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
     CRVCast _ _ _ -> case v of

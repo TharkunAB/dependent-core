@@ -154,6 +154,7 @@ tyUnique (TySizeSubApp df1 _) (TySizeSubApp df2 _) = case tyUnique df1 df2 of Re
 tyUnique (TyDelay _ _ _) (TyDelay _ _ _) = Refl
 tyUnique (TyForce dd1 _ _) (TyForce dd2 _ _) = case tyUnique dd1 dd2 of Refl -> Refl
 tyUnique (TyCoerceSize _ d1) (TyCoerceSize _ d2) = case Step.sizeSubUnique d1 d2 of Eq2 _ eq -> eq
+tyUnique (TyCloseCo _ _) (TyCloseCo _ _) = Refl
 tyUnique TyLit TyLit = Refl
 tyUnique (TyLam _ _ d1 _) (TyLam _ _ d2 _) = case tyUnique d1 d2 of Refl -> Refl
 tyUnique (TyLamR _ _ _ d1) (TyLamR _ _ _ d2) = case tyUnique d1 d2 of Refl -> Refl

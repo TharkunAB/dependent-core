@@ -118,6 +118,7 @@ import DHCore.Dep.Typing (
     HasKind (..),
     HasType,
     HasTypeM (..),
+    IsCloseCoVal (..),
     KArgs (..),
     Lookup (..),
     LookupEntry (..),
@@ -190,6 +191,7 @@ data BareValue sig g e where
     BVSizeSubLam :: BareValue sig g (ESizeSubLam a b e)
     BVDelay :: BareValue sig g (EDelay s i f body)
     BVCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> BareValue sig g (ECoerceSize v sc)
+    BVCloseCo :: IsCloseCoVal tgt -> Value sig (EType (KTy TSize) : g) v -> BareValue sig g (ECloseCo tgt v)
     BVSolo :: BareValue sig g (ESolo e)
     BVLit :: BareValue sig g (ELit l)
     BVCon :: FieldsReady ELit ord es -> BareValue sig g (ECon d i ts ord xs kos es)
@@ -216,6 +218,7 @@ bareValueToValue BVSizeOrdLam = VSizeOrdLam
 bareValueToValue BVSizeSubLam = VSizeSubLam
 bareValueToValue BVDelay = VDelay
 bareValueToValue (BVCoerceSize eq v) = VCoerceSize eq v
+bareValueToValue (BVCloseCo icv v) = VCloseCo icv v
 bareValueToValue BVSolo = VSolo
 bareValueToValue BVLit = VLit
 bareValueToValue (BVCon ready) = VCon ready
@@ -255,6 +258,7 @@ castRInnerBare (CRVPack v) = BVPack v
 castRInnerBare (CRVSubMult eq v) = BVSubMult eq v
 castRInnerBare CRVDelay = BVDelay
 castRInnerBare (CRVCoerceSize eq v) = BVCoerceSize eq v
+castRInnerBare (CRVCloseCo icv v) = BVCloseCo icv v
 castRInnerBare (CRVNew ready _ _ _) = BVCon ready
 castRInnerBare (CRVCast ready _ _) = BVCon ready
 
@@ -283,6 +287,11 @@ bareValueType _ _ (ECoerceSize _ _) (BVCoerceSize eq _) (TyCoerceSize _ dsc) = c
     SSubCast{} -> case eq of {}
     SSubRefl{} -> case eq of {}
     SSubTrans{} -> case eq of {}
+    SSubCov{} -> case eq of {}
+    SSubContra{} -> case eq of {}
+bareValueType _ _ (ECloseCo _ _) (BVCloseCo icv _) (TyCloseCo _ _) = case icv of
+    ICCVDelay -> VTDelayed
+    ICCVArr -> VTArr
 bareValueType _ _ (ESolo _) BVSolo TySolo{} = VTSolo
 bareValueType _ _ (ELit _) BVLit TyLit = VTPrim
 bareValueType _ _ (ECon d _ ts _ _ _ _) (BVCon _) (TyCon ld _ _ _) = VTData (Is d) (Is ts) ld
@@ -330,6 +339,7 @@ valueType sig g v VSizeOrdLam d = IsValueTy (bareValueType sig g v BVSizeOrdLam 
 valueType sig g v VSizeSubLam d = IsValueTy (bareValueType sig g v BVSizeSubLam d)
 valueType sig g v VDelay d = IsValueTy (bareValueType sig g v BVDelay d)
 valueType sig g v (VCoerceSize eq pv) d = IsValueTy (bareValueType sig g v (BVCoerceSize eq pv) d)
+valueType sig g v (VCloseCo icv pv) d = IsValueTy (bareValueType sig g v (BVCloseCo icv pv) d)
 valueType sig g v VSolo d = IsValueTy (bareValueType sig g v BVSolo d)
 valueType sig g v VLit d = IsValueTy (bareValueType sig g v BVLit d)
 valueType sig g v (VCon ready) d = IsValueTy (bareValueType sig g v (BVCon ready) d)

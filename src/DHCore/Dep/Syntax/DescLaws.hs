@@ -21,6 +21,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toShiftSubMultCo,
     toShiftSizeOrd,
     toShiftSizeSub,
+    toShiftCloseCoTarget,
     toShiftE,
     toShiftEs,
     fromShift1K,
@@ -35,6 +36,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromShift1SubMultCo,
     fromShift1SizeOrd,
     fromShift1SizeSub,
+    fromShift1CloseCoTarget,
     fromShift1E,
     fromShift1Es,
     fromShift2K,
@@ -49,6 +51,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromShift2SubMultCo,
     fromShift2SizeOrd,
     fromShift2SizeSub,
+    fromShift2CloseCoTarget,
     fromShift2E,
     fromShift2Es,
     toSubstK,
@@ -63,6 +66,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toSubstSubMultCo,
     toSubstSizeOrd,
     toSubstSizeSub,
+    toSubstCloseCoTarget,
     toSubstE,
     toSubstEs,
     fromSubstFreshK,
@@ -77,6 +81,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromSubstFreshSubMultCo,
     fromSubstFreshSizeOrd,
     fromSubstFreshSizeSub,
+    fromSubstFreshCloseCoTarget,
     fromSubstFreshE,
     fromSubstFreshEs,
     toSubstParamsDK,
@@ -91,6 +96,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toSubstParamsDSubMultCo,
     toSubstParamsDSizeOrd,
     toSubstParamsDSizeSub,
+    toSubstParamsDCloseCoTarget,
     toSubstParamsDE,
     toSubstParamsDEs,
     toIterSubstK,
@@ -358,6 +364,26 @@ toShiftSizeSub c (SubRefl a0) = case toShiftTy c a0 of Refl -> Refl
 toShiftSizeSub c (SubTrans a0 a1) = case toShiftSizeSub c a0 of Refl -> case toShiftSizeSub c a1 of Refl -> Refl
 toShiftSizeSub c (SubFun _ a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftSizeSub c a2 of Refl -> case toShiftSizeSub c a3 of Refl -> Refl
 toShiftSizeSub c (SubDelay _ a0 a1 a2 a3 a4 a5) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftSizeOrd c a4 of Refl -> case toShiftSizeSub (Succ (Succ c)) a5 of Refl -> Refl
+toShiftSizeSub c (SubCov _ _ pre post i j ev) = case toShiftTys c pre of Refl -> case toShiftTys c post of Refl -> case toShiftTy c i of Refl -> case toShiftTy c j of Refl -> case toShiftSizeOrd c ev of Refl -> Refl
+toShiftSizeSub c (SubContra _ _ pre post i j ev) = case toShiftTys c pre of Refl -> case toShiftTys c post of Refl -> case toShiftTy c i of Refl -> case toShiftTy c j of Refl -> case toShiftSizeOrd c ev of Refl -> Refl
+
+toShiftCloseCoSlot :: foreach (c :: Nat) (sl :: CloseCoSlot) -> toDescCloseCoSlot (shiftCloseCoSlot c sl) :~: shiftTm4 c (toDescCloseCoSlot sl)
+toShiftCloseCoSlot _ CCSlotFresh = Refl
+toShiftCloseCoSlot c (CCSlotClose tgt) = case toShiftCloseCoTarget c tgt of Refl -> Refl
+
+toShiftCloseCoSlots :: foreach (c :: Nat) (sls :: List CloseCoSlot) -> toDescCloseCoSlots (shiftCloseCoSlots c sls) :~: shiftTms4 c (toDescCloseCoSlots sls)
+toShiftCloseCoSlots _ [] = Refl
+toShiftCloseCoSlots c (sl : sls) = case toShiftCloseCoSlot c sl of Refl -> case toShiftCloseCoSlots c sls of Refl -> Refl
+
+toShiftCloseCoPlans :: foreach (c :: Nat) (ps :: List (List CloseCoSlot)) -> toDescCloseCoPlans (shiftCloseCoPlans c ps) :~: shiftTms4 c (toDescCloseCoPlans ps)
+toShiftCloseCoPlans _ [] = Refl
+toShiftCloseCoPlans c (p : ps) = case toShiftCloseCoSlots c p of Refl -> case toShiftCloseCoPlans c ps of Refl -> Refl
+
+-- | 'toDescCloseCoTarget' commutes with 'shiftCloseCoTarget'.
+toShiftCloseCoTarget :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> toDescCloseCoTarget (shiftCloseCoTarget c tgt) :~: shiftTm4 c (toDescCloseCoTarget tgt)
+toShiftCloseCoTarget c (CCTCon _ pre post plans) = case toShiftTys c pre of Refl -> case toShiftTys c post of Refl -> case toShiftCloseCoPlans c plans of Refl -> Refl
+toShiftCloseCoTarget c (CCTDelay fn) = case toShiftTy c fn of Refl -> Refl
+toShiftCloseCoTarget c (CCTArr _ mf mp a tgt) = case toShiftTy c mf of Refl -> case toShiftTy c mp of Refl -> case toShiftTy c a of Refl -> case toShiftCloseCoTarget c tgt of Refl -> Refl
 
 -- | 'toDescE' commutes with 'shiftE'.
 toShiftE :: foreach (c :: Nat) (t :: Expr) -> toDescE (shiftE c t) :~: shiftTm4 c (toDescE t)
@@ -401,6 +427,7 @@ toShiftE c (ESizeSubApp a0 a1) = case toShiftE c a0 of Refl -> case toShiftSizeS
 toShiftE c (EDelay _ a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> Refl
 toShiftE c (EForce a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftSizeOrd c a1 of Refl -> case toShiftE c a2 of Refl -> Refl
 toShiftE c (ECoerceSize a0 a1) = case toShiftE c a0 of Refl -> case toShiftSizeSub c a1 of Refl -> Refl
+toShiftE c (ECloseCo tgt body) = case toShiftCloseCoTarget c tgt of Refl -> case toShiftE (Succ c) body of Refl -> Refl
 toShiftE c (ECon _ _ a2 _ a4 a5 a6) = case toShiftTys c a2 of Refl -> case toShiftTys c a4 of Refl -> case toShiftRArgs c a5 of Refl -> case toShiftEs c a6 of Refl -> Refl
 toShiftE c (ECaseLit a0 a1 _ a3 a4) = case toShiftE c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftEs (Succ c) a3 of Refl -> case toShiftE (Succ c) a4 of Refl -> Refl
 toShiftE c (ECase a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftEs c a3 of Refl -> Refl
@@ -659,6 +686,25 @@ fromShift1SizeSub (SubRefl a0) = case fromShift1Ty @a a0 of Refl -> Refl
 fromShift1SizeSub (SubTrans a0 a1) = case fromShift1SizeSub @a a0 of Refl -> case fromShift1SizeSub @a a1 of Refl -> Refl
 fromShift1SizeSub (SubFun _ a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1SizeSub @a a2 of Refl -> case fromShift1SizeSub @a a3 of Refl -> Refl
 fromShift1SizeSub (SubDelay _ a0 a1 a2 a3 a4 a5) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1SizeOrd @a a4 of Refl -> case fromShift1SizeSub @(Succ (Succ a)) a5 of Refl -> Refl
+fromShift1SizeSub (SubCov _ _ pre post i j ev) = case fromShift1Tys @a pre of Refl -> case fromShift1Tys @a post of Refl -> case fromShift1Ty @a i of Refl -> case fromShift1Ty @a j of Refl -> case fromShift1SizeOrd @a ev of Refl -> Refl
+fromShift1SizeSub (SubContra _ _ pre post i j ev) = case fromShift1Tys @a pre of Refl -> case fromShift1Tys @a post of Refl -> case fromShift1Ty @a i of Refl -> case fromShift1Ty @a j of Refl -> case fromShift1SizeOrd @a ev of Refl -> Refl
+
+fromShift1CloseCoSlot :: forall (a :: Nat). foreach (sl :: CloseCoSlot) -> fromDescCloseCoSlot (shiftTm4 a (toDescCloseCoSlot sl)) :~: shiftCloseCoSlot a sl
+fromShift1CloseCoSlot CCSlotFresh = Refl
+fromShift1CloseCoSlot (CCSlotClose tgt) = case fromShift1CloseCoTarget @a tgt of Refl -> Refl
+
+fromShift1CloseCoSlots :: forall (a :: Nat). foreach (sls :: List CloseCoSlot) -> fromDescCloseCoSlots (shiftTms4 a (toDescCloseCoSlots sls)) :~: shiftCloseCoSlots a sls
+fromShift1CloseCoSlots [] = Refl
+fromShift1CloseCoSlots (sl : sls) = case fromShift1CloseCoSlot @a sl of Refl -> case fromShift1CloseCoSlots @a sls of Refl -> Refl
+
+fromShift1CloseCoPlans :: forall (a :: Nat). foreach (ps :: List (List CloseCoSlot)) -> fromDescCloseCoPlans (shiftTms4 a (toDescCloseCoPlans ps)) :~: shiftCloseCoPlans a ps
+fromShift1CloseCoPlans [] = Refl
+fromShift1CloseCoPlans (p : ps) = case fromShift1CloseCoSlots @a p of Refl -> case fromShift1CloseCoPlans @a ps of Refl -> Refl
+
+fromShift1CloseCoTarget :: forall (a :: Nat). foreach (tgt :: CloseCoTarget) -> fromDescCloseCoTarget (shiftTm4 a (toDescCloseCoTarget tgt)) :~: shiftCloseCoTarget a tgt
+fromShift1CloseCoTarget (CCTCon _ pre post plans) = case fromShift1Tys @a pre of Refl -> case fromShift1Tys @a post of Refl -> case fromShift1CloseCoPlans @a plans of Refl -> Refl
+fromShift1CloseCoTarget (CCTDelay fn) = case fromShift1Ty @a fn of Refl -> Refl
+fromShift1CloseCoTarget (CCTArr _ mf mp a0 tgt) = case fromShift1Ty @a mf of Refl -> case fromShift1Ty @a mp of Refl -> case fromShift1Ty @a a0 of Refl -> case fromShift1CloseCoTarget @a tgt of Refl -> Refl
 
 fromShift1E :: forall (a :: Nat). foreach (t :: Expr) -> fromDescE (shiftTm4 a (toDescE t)) :~: shiftE a t
 fromShift1E (EVar _) = Refl
@@ -701,6 +747,7 @@ fromShift1E (ESizeSubApp a0 a1) = case fromShift1E @a a0 of Refl -> case fromShi
 fromShift1E (EDelay _ a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> Refl
 fromShift1E (EForce a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1SizeOrd @a a1 of Refl -> case fromShift1E @a a2 of Refl -> Refl
 fromShift1E (ECoerceSize a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1SizeSub @a a1 of Refl -> Refl
+fromShift1E (ECloseCo tgt body) = case fromShift1CloseCoTarget @a tgt of Refl -> case fromShift1E @(Succ a) body of Refl -> Refl
 fromShift1E (ECon _ _ a2 _ a4 a5 a6) = case fromShift1Tys @a a2 of Refl -> case fromShift1Tys @a a4 of Refl -> case fromShift1RArgs @a a5 of Refl -> case fromShift1Es @a a6 of Refl -> Refl
 fromShift1E (ECaseLit a0 a1 _ a3 a4) = case fromShift1E @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Es @(Succ a) a3 of Refl -> case fromShift1E @(Succ a) a4 of Refl -> Refl
 fromShift1E (ECase a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Es @a a3 of Refl -> Refl
@@ -936,6 +983,25 @@ fromShift2SizeSub (SubRefl a0) = case fromShift2Ty @a @b a0 of Refl -> Refl
 fromShift2SizeSub (SubTrans a0 a1) = case fromShift2SizeSub @a @b a0 of Refl -> case fromShift2SizeSub @a @b a1 of Refl -> Refl
 fromShift2SizeSub (SubFun _ a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2SizeSub @a @b a2 of Refl -> case fromShift2SizeSub @a @b a3 of Refl -> Refl
 fromShift2SizeSub (SubDelay _ a0 a1 a2 a3 a4 a5) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2SizeOrd @a @b a4 of Refl -> case fromShift2SizeSub @(Succ (Succ a)) @(Succ (Succ b)) a5 of Refl -> Refl
+fromShift2SizeSub (SubCov _ _ pre post i j ev) = case fromShift2Tys @a @b pre of Refl -> case fromShift2Tys @a @b post of Refl -> case fromShift2Ty @a @b i of Refl -> case fromShift2Ty @a @b j of Refl -> case fromShift2SizeOrd @a @b ev of Refl -> Refl
+fromShift2SizeSub (SubContra _ _ pre post i j ev) = case fromShift2Tys @a @b pre of Refl -> case fromShift2Tys @a @b post of Refl -> case fromShift2Ty @a @b i of Refl -> case fromShift2Ty @a @b j of Refl -> case fromShift2SizeOrd @a @b ev of Refl -> Refl
+
+fromShift2CloseCoSlot :: forall (a :: Nat) (b :: Nat). foreach (sl :: CloseCoSlot) -> fromDescCloseCoSlot (shiftTm4 a (shiftTm4 b (toDescCloseCoSlot sl))) :~: shiftCloseCoSlot a (shiftCloseCoSlot b sl)
+fromShift2CloseCoSlot CCSlotFresh = Refl
+fromShift2CloseCoSlot (CCSlotClose tgt) = case fromShift2CloseCoTarget @a @b tgt of Refl -> Refl
+
+fromShift2CloseCoSlots :: forall (a :: Nat) (b :: Nat). foreach (sls :: List CloseCoSlot) -> fromDescCloseCoSlots (shiftTms4 a (shiftTms4 b (toDescCloseCoSlots sls))) :~: shiftCloseCoSlots a (shiftCloseCoSlots b sls)
+fromShift2CloseCoSlots [] = Refl
+fromShift2CloseCoSlots (sl : sls) = case fromShift2CloseCoSlot @a @b sl of Refl -> case fromShift2CloseCoSlots @a @b sls of Refl -> Refl
+
+fromShift2CloseCoPlans :: forall (a :: Nat) (b :: Nat). foreach (ps :: List (List CloseCoSlot)) -> fromDescCloseCoPlans (shiftTms4 a (shiftTms4 b (toDescCloseCoPlans ps))) :~: shiftCloseCoPlans a (shiftCloseCoPlans b ps)
+fromShift2CloseCoPlans [] = Refl
+fromShift2CloseCoPlans (p : ps) = case fromShift2CloseCoSlots @a @b p of Refl -> case fromShift2CloseCoPlans @a @b ps of Refl -> Refl
+
+fromShift2CloseCoTarget :: forall (a :: Nat) (b :: Nat). foreach (tgt :: CloseCoTarget) -> fromDescCloseCoTarget (shiftTm4 a (shiftTm4 b (toDescCloseCoTarget tgt))) :~: shiftCloseCoTarget a (shiftCloseCoTarget b tgt)
+fromShift2CloseCoTarget (CCTCon _ pre post plans) = case fromShift2Tys @a @b pre of Refl -> case fromShift2Tys @a @b post of Refl -> case fromShift2CloseCoPlans @a @b plans of Refl -> Refl
+fromShift2CloseCoTarget (CCTDelay fn) = case fromShift2Ty @a @b fn of Refl -> Refl
+fromShift2CloseCoTarget (CCTArr _ mf mp a0 tgt) = case fromShift2Ty @a @b mf of Refl -> case fromShift2Ty @a @b mp of Refl -> case fromShift2Ty @a @b a0 of Refl -> case fromShift2CloseCoTarget @a @b tgt of Refl -> Refl
 
 fromShift2E :: forall (a :: Nat) (b :: Nat). foreach (t :: Expr) -> fromDescE (shiftTm4 a (shiftTm4 b (toDescE t))) :~: shiftE a (shiftE b t)
 fromShift2E (EVar _) = Refl
@@ -978,6 +1044,7 @@ fromShift2E (ESizeSubApp a0 a1) = case fromShift2E @a @b a0 of Refl -> case from
 fromShift2E (EDelay _ a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> Refl
 fromShift2E (EForce a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2SizeOrd @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> Refl
 fromShift2E (ECoerceSize a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2SizeSub @a @b a1 of Refl -> Refl
+fromShift2E (ECloseCo tgt body) = case fromShift2CloseCoTarget @a @b tgt of Refl -> case fromShift2E @(Succ a) @(Succ b) body of Refl -> Refl
 fromShift2E (ECon _ _ a2 _ a4 a5 a6) = case fromShift2Tys @a @b a2 of Refl -> case fromShift2Tys @a @b a4 of Refl -> case fromShift2RArgs @a @b a5 of Refl -> case fromShift2Es @a @b a6 of Refl -> Refl
 fromShift2E (ECaseLit a0 a1 _ a3 a4) = case fromShift2E @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Es @(Succ a) @(Succ b) a3 of Refl -> case fromShift2E @(Succ a) @(Succ b) a4 of Refl -> Refl
 fromShift2E (ECase a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Es @a @b a3 of Refl -> Refl
@@ -1274,6 +1341,25 @@ toSubstSizeSubWith c s r eqS (SubRefl a0) = case toSubstTyWith c s r eqS a0 of R
 toSubstSizeSubWith c s r eqS (SubTrans a0 a1) = case toSubstSizeSubWith c s r eqS a0 of Refl -> case toSubstSizeSubWith c s r eqS a1 of Refl -> Refl
 toSubstSizeSubWith c s r eqS (SubFun _ a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstSizeSubWith c s r eqS a2 of Refl -> case toSubstSizeSubWith c s r eqS a3 of Refl -> Refl
 toSubstSizeSubWith c s r eqS (SubDelay _ a0 a1 a2 a3 a4 a5) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> case toSubstSizeOrdWith c s r eqS a4 of Refl -> case toSubstSizeSubWith (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl4 Zero (shiftRepl4 Zero r)) (toShiftReplWith (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS)) a5 of Refl -> Refl
+toSubstSizeSubWith c s r eqS (SubCov _ _ pre post i j ev) = case toSubstTysWith c s r eqS pre of Refl -> case toSubstTysWith c s r eqS post of Refl -> case toSubstTyWith c s r eqS i of Refl -> case toSubstTyWith c s r eqS j of Refl -> case toSubstSizeOrdWith c s r eqS ev of Refl -> Refl
+toSubstSizeSubWith c s r eqS (SubContra _ _ pre post i j ev) = case toSubstTysWith c s r eqS pre of Refl -> case toSubstTysWith c s r eqS post of Refl -> case toSubstTyWith c s r eqS i of Refl -> case toSubstTyWith c s r eqS j of Refl -> case toSubstSizeOrdWith c s r eqS ev of Refl -> Refl
+
+toSubstCloseCoSlotWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (sl :: CloseCoSlot) -> toDescCloseCoSlot (substCloseCoSlot c s sl) :~: substTm4 c r (toDescCloseCoSlot sl)
+toSubstCloseCoSlotWith _ _ _ _ CCSlotFresh = Refl
+toSubstCloseCoSlotWith c s r eqS (CCSlotClose tgt) = case toSubstCloseCoTargetWith c s r eqS tgt of Refl -> Refl
+
+toSubstCloseCoSlotsWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (sls :: List CloseCoSlot) -> toDescCloseCoSlots (substCloseCoSlots c s sls) :~: substTms4 c r (toDescCloseCoSlots sls)
+toSubstCloseCoSlotsWith _ _ _ _ [] = Refl
+toSubstCloseCoSlotsWith c s r eqS (sl : sls) = case toSubstCloseCoSlotWith c s r eqS sl of Refl -> case toSubstCloseCoSlotsWith c s r eqS sls of Refl -> Refl
+
+toSubstCloseCoPlansWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (ps :: List (List CloseCoSlot)) -> toDescCloseCoPlans (substCloseCoPlans c s ps) :~: substTms4 c r (toDescCloseCoPlans ps)
+toSubstCloseCoPlansWith _ _ _ _ [] = Refl
+toSubstCloseCoPlansWith c s r eqS (p : ps) = case toSubstCloseCoSlotsWith c s r eqS p of Refl -> case toSubstCloseCoPlansWith c s r eqS ps of Refl -> Refl
+
+toSubstCloseCoTargetWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (tgt :: CloseCoTarget) -> toDescCloseCoTarget (substCloseCoTarget c s tgt) :~: substTm4 c r (toDescCloseCoTarget tgt)
+toSubstCloseCoTargetWith c s r eqS (CCTCon _ pre post plans) = case toSubstTysWith c s r eqS pre of Refl -> case toSubstTysWith c s r eqS post of Refl -> case toSubstCloseCoPlansWith c s r eqS plans of Refl -> Refl
+toSubstCloseCoTargetWith c s r eqS (CCTDelay fn) = case toSubstTyWith c s r eqS fn of Refl -> Refl
+toSubstCloseCoTargetWith c s r eqS (CCTArr _ mf mp a tgt) = case toSubstTyWith c s r eqS mf of Refl -> case toSubstTyWith c s r eqS mp of Refl -> case toSubstTyWith c s r eqS a of Refl -> case toSubstCloseCoTargetWith c s r eqS tgt of Refl -> Refl
 
 -- | 'toDescE' commutes with 'substE' (lazy in binder shifts).
 toSubstEWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: Expr) -> toDescE (substE c s t) :~: substTm4 c r (toDescE t)
@@ -1317,6 +1403,7 @@ toSubstEWith c s r eqS (ESizeSubApp a0 a1) = case toSubstEWith c s r eqS a0 of R
 toSubstEWith c s r eqS (EDelay _ a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> Refl
 toSubstEWith c s r eqS (EForce a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstSizeOrdWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> Refl
 toSubstEWith c s r eqS (ECoerceSize a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstSizeSubWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECloseCo tgt body) = case toSubstCloseCoTargetWith c s r eqS tgt of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) body of Refl -> Refl
 toSubstEWith c s r eqS (ECon _ _ a2 _ a4 a5 a6) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstTysWith c s r eqS a4 of Refl -> case toSubstRArgsWith c s r eqS a5 of Refl -> case toSubstEsWith c s r eqS a6 of Refl -> Refl
 toSubstEWith c s r eqS (ECaseLit a0 a1 _ a3 a4) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEsWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
 toSubstEWith c s r eqS (ECase a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEsWith c s r eqS a3 of Refl -> Refl
@@ -1379,6 +1466,10 @@ toSubstSizeOrd c s t = toSubstSizeOrdWith c s (toDescRepl s) Refl t
 -- | 'toDescSizeSub' commutes with 'substSizeSub'.
 toSubstSizeSub :: foreach (c :: Nat) (s :: Repl) (t :: SizeSubEv) -> toDescSizeSub (substSizeSub c s t) :~: substTm4 c (toDescRepl s) (toDescSizeSub t)
 toSubstSizeSub c s t = toSubstSizeSubWith c s (toDescRepl s) Refl t
+
+-- | 'toDescCloseCoTarget' commutes with 'substCloseCoTarget'.
+toSubstCloseCoTarget :: foreach (c :: Nat) (s :: Repl) (tgt :: CloseCoTarget) -> toDescCloseCoTarget (substCloseCoTarget c s tgt) :~: substTm4 c (toDescRepl s) (toDescCloseCoTarget tgt)
+toSubstCloseCoTarget c s tgt = toSubstCloseCoTargetWith c s (toDescRepl s) Refl tgt
 
 -- | 'toDescE' commutes with 'substE'.
 toSubstE :: foreach (c :: Nat) (s :: Repl) (t :: Expr) -> toDescE (substE c s t) :~: substTm4 c (toDescRepl s) (toDescE t)
@@ -1621,6 +1712,25 @@ fromSubstFreshSizeSub (SubRefl a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4)
 fromSubstFreshSizeSub (SubTrans a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshSizeSub @c @s a0 p0 of Refl -> case fromSubstFreshSizeSub @c @s a1 p1 of Refl -> Refl
 fromSubstFreshSizeSub (SubFun _ a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshSizeSub @c @s a2 p2 of Refl -> case fromSubstFreshSizeSub @c @s a3 p3 of Refl -> Refl
 fromSubstFreshSizeSub (SubDelay _ a0 a1 a2 a3 a4 a5) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrOne4 p5))) (FrArgsNil4)))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshSizeOrd @c @s a4 p4 of Refl -> case fromSubstFreshSizeSub @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a5 p5 of Refl -> Refl
+fromSubstFreshSizeSub (SubCov _ _ pre post i j ev) (FrCon4 (FrArgsCons4 (FrMany4 p0) (FrArgsCons4 (FrMany4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) FrArgsNil4)))))) = case fromSubstFreshTys @c @s pre p0 of Refl -> case fromSubstFreshTys @c @s post p1 of Refl -> case fromSubstFreshTy @c @s i p2 of Refl -> case fromSubstFreshTy @c @s j p3 of Refl -> case fromSubstFreshSizeOrd @c @s ev p4 of Refl -> Refl
+fromSubstFreshSizeSub (SubContra _ _ pre post i j ev) (FrCon4 (FrArgsCons4 (FrMany4 p0) (FrArgsCons4 (FrMany4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) FrArgsNil4)))))) = case fromSubstFreshTys @c @s pre p0 of Refl -> case fromSubstFreshTys @c @s post p1 of Refl -> case fromSubstFreshTy @c @s i p2 of Refl -> case fromSubstFreshTy @c @s j p3 of Refl -> case fromSubstFreshSizeOrd @c @s ev p4 of Refl -> Refl
+
+fromSubstFreshCloseCoSlot :: forall (c :: Nat) (s :: Repl). foreach (sl :: CloseCoSlot) -> FreshTm4 c (toDescCloseCoSlot sl) -> fromDescCloseCoSlot (substTm4 c DummyRepl4 (toDescCloseCoSlot sl)) :~: substCloseCoSlot c s sl
+fromSubstFreshCloseCoSlot CCSlotFresh (FrCon4 FrArgsNil4) = Refl
+fromSubstFreshCloseCoSlot (CCSlotClose tgt) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4)) = case fromSubstFreshCloseCoTarget @c @s tgt p0 of Refl -> Refl
+
+fromSubstFreshCloseCoSlots :: forall (c :: Nat) (s :: Repl). foreach (sls :: List CloseCoSlot) -> FreshTms4 c (toDescCloseCoSlots sls) -> fromDescCloseCoSlots (substTms4 c DummyRepl4 (toDescCloseCoSlots sls)) :~: substCloseCoSlots c s sls
+fromSubstFreshCloseCoSlots [] FrTmsNil4 = Refl
+fromSubstFreshCloseCoSlots (sl : sls) (FrTmsCons4 p q) = case fromSubstFreshCloseCoSlot @c @s sl p of Refl -> case fromSubstFreshCloseCoSlots @c @s sls q of Refl -> Refl
+
+fromSubstFreshCloseCoPlans :: forall (c :: Nat) (s :: Repl). foreach (ps :: List (List CloseCoSlot)) -> FreshTms4 c (toDescCloseCoPlans ps) -> fromDescCloseCoPlans (substTms4 c DummyRepl4 (toDescCloseCoPlans ps)) :~: substCloseCoPlans c s ps
+fromSubstFreshCloseCoPlans [] FrTmsNil4 = Refl
+fromSubstFreshCloseCoPlans (p : ps) (FrTmsCons4 (FrCon4 (FrArgsCons4 (FrMany4 p0) FrArgsNil4)) q) = case fromSubstFreshCloseCoSlots @c @s p p0 of Refl -> case fromSubstFreshCloseCoPlans @c @s ps q of Refl -> Refl
+
+fromSubstFreshCloseCoTarget :: forall (c :: Nat) (s :: Repl). foreach (tgt :: CloseCoTarget) -> FreshTm4 c (toDescCloseCoTarget tgt) -> fromDescCloseCoTarget (substTm4 c DummyRepl4 (toDescCloseCoTarget tgt)) :~: substCloseCoTarget c s tgt
+fromSubstFreshCloseCoTarget (CCTCon _ pre post plans) (FrCon4 (FrArgsCons4 (FrMany4 p0) (FrArgsCons4 (FrMany4 p1) (FrArgsCons4 (FrMany4 p2) FrArgsNil4)))) = case fromSubstFreshTys @c @s pre p0 of Refl -> case fromSubstFreshTys @c @s post p1 of Refl -> case fromSubstFreshCloseCoPlans @c @s plans p2 of Refl -> Refl
+fromSubstFreshCloseCoTarget (CCTDelay fn) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4)) = case fromSubstFreshTy @c @s fn p0 of Refl -> Refl
+fromSubstFreshCloseCoTarget (CCTArr _ mf mp a tgt) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) FrArgsNil4))))) = case fromSubstFreshTy @c @s mf p0 of Refl -> case fromSubstFreshTy @c @s mp p1 of Refl -> case fromSubstFreshTy @c @s a p2 of Refl -> case fromSubstFreshCloseCoTarget @c @s tgt p3 of Refl -> Refl
 
 fromSubstFreshE :: forall (c :: Nat) (s :: Repl). foreach (t :: Expr) -> FreshTm4 c (toDescE t) -> fromDescE (substTm4 c DummyRepl4 (toDescE t)) :~: substE c s t
 fromSubstFreshE (EVar _) (FrVar4 n) = case neqThick4 n of Thicked4 Refl -> Refl
@@ -1663,6 +1773,7 @@ fromSubstFreshE (ESizeSubApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons
 fromSubstFreshE (EDelay _ a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> Refl
 fromSubstFreshE (EForce a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshSizeOrd @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> Refl
 fromSubstFreshE (ECoerceSize a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshSizeSub @c @s a1 p1 of Refl -> Refl
+fromSubstFreshE (ECloseCo tgt body) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) = case fromSubstFreshCloseCoTarget @c @s tgt p0 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) body p1 of Refl -> Refl
 fromSubstFreshE (ECon _ _ a2 _ a4 a5 a6) (FrCon4 (FrArgsCons4 (FrMany4 p2) (FrArgsCons4 (FrMany4 p4) (FrArgsCons4 (FrMany4 p5) (FrArgsCons4 (FrMany4 p6) (FrArgsNil4)))))) = case fromSubstFreshTys @c @s a2 p2 of Refl -> case fromSubstFreshTys @c @s a4 p4 of Refl -> case fromSubstFreshRArgs @c @s a5 p5 of Refl -> case fromSubstFreshEs @c @s a6 p6 of Refl -> Refl
 fromSubstFreshE (ECaseLit a0 a1 _ a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrMany4 p3)) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4)))))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshEs @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
 fromSubstFreshE (ECase a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrMany4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshEs @c @s a3 p3 of Refl -> Refl
@@ -1898,6 +2009,25 @@ toSubstParamsDSizeSub d ts (SubRefl a0) = case toSubstParamsDTy d ts a0 of Refl 
 toSubstParamsDSizeSub d ts (SubTrans a0 a1) = case toSubstParamsDSizeSub d ts a0 of Refl -> case toSubstParamsDSizeSub d ts a1 of Refl -> Refl
 toSubstParamsDSizeSub d ts (SubFun _ a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDSizeSub d ts a2 of Refl -> case toSubstParamsDSizeSub d ts a3 of Refl -> Refl
 toSubstParamsDSizeSub d ts (SubDelay _ a0 a1 a2 a3 a4 a5) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDSizeOrd d ts a4 of Refl -> case toSubstParamsDSizeSub (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a5 of Refl -> Refl
+toSubstParamsDSizeSub d ts (SubCov _ _ pre post i j ev) = case toSubstParamsDTys d ts pre of Refl -> case toSubstParamsDTys d ts post of Refl -> case toSubstParamsDTy d ts i of Refl -> case toSubstParamsDTy d ts j of Refl -> case toSubstParamsDSizeOrd d ts ev of Refl -> Refl
+toSubstParamsDSizeSub d ts (SubContra _ _ pre post i j ev) = case toSubstParamsDTys d ts pre of Refl -> case toSubstParamsDTys d ts post of Refl -> case toSubstParamsDTy d ts i of Refl -> case toSubstParamsDTy d ts j of Refl -> case toSubstParamsDSizeOrd d ts ev of Refl -> Refl
+
+toSubstParamsDCloseCoSlot :: foreach (d :: Nat) (ts :: List Arg) (sl :: CloseCoSlot) -> toDescCloseCoSlot (substParamsCloseCoSlotD d ts sl) :~: substParamsTm4 d ts (toDescCloseCoSlot sl)
+toSubstParamsDCloseCoSlot _ _ CCSlotFresh = Refl
+toSubstParamsDCloseCoSlot d ts (CCSlotClose tgt) = case toSubstParamsDCloseCoTarget d ts tgt of Refl -> Refl
+
+toSubstParamsDCloseCoSlots :: foreach (d :: Nat) (ts :: List Arg) (sls :: List CloseCoSlot) -> toDescCloseCoSlots (substParamsCloseCoSlotsD d ts sls) :~: substParamsTms4 d ts (toDescCloseCoSlots sls)
+toSubstParamsDCloseCoSlots _ _ [] = Refl
+toSubstParamsDCloseCoSlots d ts (sl : sls) = case toSubstParamsDCloseCoSlot d ts sl of Refl -> case toSubstParamsDCloseCoSlots d ts sls of Refl -> Refl
+
+toSubstParamsDCloseCoPlans :: foreach (d :: Nat) (ts :: List Arg) (ps :: List (List CloseCoSlot)) -> toDescCloseCoPlans (substParamsCloseCoPlansD d ts ps) :~: substParamsTms4 d ts (toDescCloseCoPlans ps)
+toSubstParamsDCloseCoPlans _ _ [] = Refl
+toSubstParamsDCloseCoPlans d ts (p : ps) = case toSubstParamsDCloseCoSlots d ts p of Refl -> case toSubstParamsDCloseCoPlans d ts ps of Refl -> Refl
+
+toSubstParamsDCloseCoTarget :: foreach (d :: Nat) (ts :: List Arg) (tgt :: CloseCoTarget) -> toDescCloseCoTarget (substParamsCloseCoTargetD d ts tgt) :~: substParamsTm4 d ts (toDescCloseCoTarget tgt)
+toSubstParamsDCloseCoTarget d ts (CCTCon _ pre post plans) = case toSubstParamsDTys d ts pre of Refl -> case toSubstParamsDTys d ts post of Refl -> case toSubstParamsDCloseCoPlans d ts plans of Refl -> Refl
+toSubstParamsDCloseCoTarget d ts (CCTDelay fn) = case toSubstParamsDTy d ts fn of Refl -> Refl
+toSubstParamsDCloseCoTarget d ts (CCTArr _ mf mp a tgt) = case toSubstParamsDTy d ts mf of Refl -> case toSubstParamsDTy d ts mp of Refl -> case toSubstParamsDTy d ts a of Refl -> case toSubstParamsDCloseCoTarget d ts tgt of Refl -> Refl
 
 toSubstParamsDE :: foreach (d :: Nat) (ts :: List Arg) (t :: Expr) -> toDescE (substParamsED d ts t) :~: substParamsTm4 d ts (toDescE t)
 toSubstParamsDE _ _ (EVar _) = Refl
@@ -1940,6 +2070,7 @@ toSubstParamsDE d ts (ESizeSubApp a0 a1) = case toSubstParamsDE d ts a0 of Refl 
 toSubstParamsDE d ts (EDelay _ a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> Refl
 toSubstParamsDE d ts (EForce a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDSizeOrd d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> Refl
 toSubstParamsDE d ts (ECoerceSize a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDSizeSub d ts a1 of Refl -> Refl
+toSubstParamsDE d ts (ECloseCo tgt body) = case toSubstParamsDCloseCoTarget d ts tgt of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) body of Refl -> Refl
 toSubstParamsDE d ts (ECon _ _ a2 _ a4 a5 a6) = case toSubstParamsDTys d ts a2 of Refl -> case toSubstParamsDTys d ts a4 of Refl -> case toSubstParamsDRArgs d ts a5 of Refl -> case toSubstParamsDEs d ts a6 of Refl -> Refl
 toSubstParamsDE d ts (ECaseLit a0 a1 _ a3 a4) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDEs (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
 toSubstParamsDE d ts (ECase a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDEs d ts a3 of Refl -> Refl

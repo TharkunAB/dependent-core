@@ -39,7 +39,7 @@ eraseClosedSteps ::
 eraseClosedSteps _ _ StarRefl = StarRefl
 eraseClosedSteps sig e (StarStep step rest) =
     case stepTarget sig [] e step of
-        Is next -> StarStep (stepParNom sig e step) (eraseClosedSteps sig next rest)
+        Is next -> starTrans (stepParNom sig e step) (eraseClosedSteps sig next rest)
 
 -- | The erasure of a closed logical Bool reaches one of its two constructors.
 logicalBoolSettlement ::

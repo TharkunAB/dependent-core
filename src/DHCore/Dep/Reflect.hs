@@ -65,6 +65,7 @@ shiftReflect _ (ESizeSubApp _ _) = Refl
 shiftReflect _ (EDelay _ _ _ _) = Refl
 shiftReflect _ (EForce _ _ _) = Refl
 shiftReflect _ (ECoerceSize _ _) = Refl
+shiftReflect _ (ECloseCo _ _) = Refl
 shiftReflect _ (ECaseMatch _ _ _ _) = Refl
 shiftReflect _ (ECaseLit _ _ _ _ _) = Refl
 shiftReflect _ (ECase _ _ _ _) = Refl

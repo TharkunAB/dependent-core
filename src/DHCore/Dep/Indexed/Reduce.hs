@@ -12,18 +12,18 @@ carry typing premises and live in "DHCore.Dep.Check" ('stepOfIn').
 module DHCore.Dep.Indexed.Reduce (Reduced (..), reduce, reduceBinder (..), value) where
 
 import DHCore.Dep.Indexed
-import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed.Operations qualified as O
 import DHCore.Dep.Indexed.Reduce.Arm
 import DHCore.Dep.Indexed.Reduce.Binder
-import qualified DHCore.Dep.Indexed.Reduce.Fields as F
+import DHCore.Dep.Indexed.Reduce.Fields qualified as F
 import DHCore.Dep.Indexed.Reduce.Package (observedCase, observedField, openCase, openNested, releaseField)
 import DHCore.Dep.Indexed.Reduce.Value (value)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (FunSubMult (..), LamValue (..), PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields (Observation (..))
-import qualified DHCore.Dep.Syntax as R
-import DHCore.Dep.Typing (Entry, isCastNot)
+import DHCore.Dep.Syntax qualified as R
+import DHCore.Dep.Typing (Entry, IsCloseCoVal (..), isCastNot)
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -56,6 +56,11 @@ reduce d n sig (EApp f x) = case f of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppCS vv))
                 Nothing -> appLeft d n sig f x
             _ -> appLeft d n sig f x
+        ECloseCo tgt0 inner -> case tgt0 of
+            CCTArr _ _ _ _ _ -> case value sig inner of
+                Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppCloseCo vv))
+                Nothing -> appLeft d n sig f x
+            _ -> appLeft d n sig f x
         ESubMult inner sc -> case sc of
             SMCoOne _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMOne vv))
@@ -71,6 +76,12 @@ reduce d n sig (EApp f x) = case f of
     ECoerceSize v sc -> case sc of
         SubFun _ _ _ s1 s2 -> case value sig v of
             Just vv -> Just (Reduced (ECoerceSize (EApp v (ECoerceSize x s1)) s2) (SCoerceSizeAppFun vv))
+            Nothing -> appLeft d n sig f x
+        _ -> appLeft d n sig f x
+    ECloseCo tgt0 v -> case tgt0 of
+        CCTArr _ _ _ _ tgt -> case value sig v of
+            Just vv -> case O.forgetShiftE FZ FZ Refl x of
+                Refl -> Just (Reduced (ECloseCo tgt (EApp v (O.shiftE FZ FZ x))) (SAppCloseCo vv))
             Nothing -> appLeft d n sig f x
         _ -> appLeft d n sig f x
     _ -> appLeft d n sig f x
@@ -108,6 +119,13 @@ reduce d n sig (EForce j ev e) = case e of
             Just vv -> Just (instantiateSizeSubDelay (EForce j (SOrdTransLtLe s ev le) v) j ev pw (SForceSubDelay vv))
             Nothing -> forceLeft d n sig j ev e
         _ -> forceLeft d n sig j ev e
+    ECloseCo tgt0 v -> case tgt0 of
+        CCTDelay _ -> case value sig v of
+            Just vv -> case typeAt (TSizeUp j) of
+                At r Refl -> case O.forgetSubstE FZ FZ Refl r v of
+                    Refl -> Just (Reduced (EForce j (SOrdFinLt (SOrdUpLt j)) (O.substE FZ FZ r v)) (SForceCloseCo vv))
+            Nothing -> forceLeft d n sig j ev e
+        _ -> forceLeft d n sig j ev e
     _ -> forceLeft d n sig j ev e
 reduce d n sig (ECoerceSize v sc) = case sc of
     SubRefl _ -> Just (Reduced v SCoerceSizeRefl)
@@ -119,7 +137,18 @@ reduce d n sig (ECoerceSize v sc) = case sc of
     SubDelay _ _ _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
+    SubCov _ _ _ _ _ _ _ -> Nothing
+    SubContra _ _ _ _ _ _ _ -> Nothing
     SSubVar _ -> Nothing
+reduce d n sig (ECloseCo tgt body) = case tgt of
+    CCTCon _ _ _ _ -> case body of
+        ECon{} -> Nothing
+        _ -> do
+            Reduced target st <- reduce (Succ d) (Succ n) sig body
+            pure (Reduced (ECloseCo tgt target) (SCloseCoCong st))
+    _ -> do
+        Reduced target st <- reduce (Succ d) (Succ n) sig body
+        pure (Reduced (ECloseCo tgt target) (SCloseCoCong st))
 reduce d n sig (ECon tag j ts ord xs ks es) = do
     F.Field fs st <- F.scan (observe d n sig) ord es
     pure (Reduced (ECon tag j ts ord xs ks fs) (SConField st))
@@ -193,6 +222,14 @@ reduce d n sig (ECast v co) = case v of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCoerceSize Refl val))
             Nothing -> castCong d n sig v co
         _ -> castCong d n sig v co
+    ECloseCo tgt inner -> case tgt of
+        CCTDelay _ -> case value sig inner of
+            Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCloseCo ICCVDelay val))
+            Nothing -> castCong d n sig v co
+        CCTArr _ _ _ _ _ -> case value sig inner of
+            Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCloseCo ICCVArr val))
+            Nothing -> castCong d n sig v co
+        CCTCon _ _ _ _ -> castCong d n sig v co
     EPack t w b -> case value sig b of
         Just val -> Just (Reduced (ECastR (EPack t w b) (RCoSub co)) (SCastPack val))
         Nothing -> castCong d n sig v co

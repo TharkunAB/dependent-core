@@ -1629,6 +1629,27 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EForce j _ d) sl ja (REForce rj rd) =
         joinNomRefl
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoerceSize e _) sl ja (RECoerceSize re) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECloseCo tgt body) sl ja (RECloseCo rb) =
+    case sameLenUShift Zero rs bs1 of
+        Refl -> case paramsEraseCloseCoU bs1 tgt (eraseE body) of
+            Refl -> case paramsEraseCloseCoU bs2 tgt (eraseE body) of
+                Refl ->
+                    let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
+                     in joinNomCloseCoU
+                            tgt
+                            (substParamsU (UVar Zero : shiftUs Zero bs1) (eraseE body))
+                            (substParamsU (UVar Zero : shiftUs Zero bs2) (eraseE body))
+                            ( joinRoleSubstParamsEU
+                                sig
+                                rt
+                                (RNom : rs)
+                                (UVar Zero : shiftUs Zero bs1)
+                                (UVar Zero : shiftUs Zero bs2)
+                                body
+                                sl
+                                ja'
+                                rb
+                            )
 
 -- | 'joinRoleSubstParamsEU' on a list of expressions.
 joinRoleSubstParamsEsU ::
@@ -2031,7 +2052,7 @@ completeNDevoid sig rt g (CoAppR co) ws lr (DCAppR ad) (CAppR _ _ d) = case coEn
 completeNDevoid sig rt g (CoPro d i _ kos) ws lr (DCPro ads) (CPro cs _ _) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> joinNomCon (Succ d) i (eraseTys fs1) (eraseTys fs2) (completeNArgsDevoid sig rt g kos ws lr ads cs)
 completeNDevoid sig _ _ (CoStep e e') _ _ _ (CStep st _ _) = case eraseReflect e' of
-    Refl -> joinNomStep (stepParNom sig e st)
+    Refl -> joinNomStar (stepParNom sig e st)
 completeNDevoid sig rt g (CoNth k co) ws lr (DCNth ad) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of
         Is2 d1 ts1 -> case isConSpineVal (tConSpine u2) eq2 of

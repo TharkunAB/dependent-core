@@ -49,7 +49,7 @@ import DHCore.Dep.EraseThm.CallByNeed (NeedStep (NBeta))
 import DHCore.Dep.Fresh (FreshDecision (ProvenFresh), FreshTy, LetIndexOk (LetIndexMany), freshDecisionTy)
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Linear.Mult (Mult (MMany), SubMult (SMMany), SubUsage (SUBot, SUMult, SUZeroMany), Usage (UBot, UMult, UZero))
-import qualified DHCore.Dep.Linear.Mult as LM
+import DHCore.Dep.Linear.Mult qualified as LM
 import DHCore.Dep.Linear.Preserve (sameLenR)
 import DHCore.Dep.Linear.TypedNeed (
     ErasedBetaForm (ErasedBetaBase),
@@ -603,6 +603,29 @@ demoteSizeSub r (SSubFun km kpi ka1 ka2 kb1 kb2 d1 d2) =
     SSubFun (demoteKind r km) (demoteKind r kpi) (demoteKind r ka1) (demoteKind r ka2) (demoteKind r kb1) (demoteKind r kb2) (demoteSizeSub r d1) (demoteSizeSub r d2)
 demoteSizeSub r (SSubDelay ki kk kf kh dle dpw) =
     SSubDelay (demoteKind r ki) (demoteKind r kk) (demoteKind r kf) (demoteKind r kh) (demoteSizeOrd r dle) (demoteSizeSub (DRSame (DRSame r)) dpw)
+demoteSizeSub r (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
+    SSubCov ld lk sl (demoteKind r ka1) (demoteKind r ka2) (demoteKind r ki) (demoteKind r kj) pc (demoteSizeOrd r dev)
+demoteSizeSub r (SSubContra ld lk sl ka1 ka2 ki kj pc dev) =
+    SSubContra ld lk sl (demoteKind r ka1) (demoteKind r ka2) (demoteKind r ki) (demoteKind r kj) pc (demoteSizeOrd r dev)
+
+demoteCloseCoSlotsOk :: DemoteRet g g' -> CloseCoSlotsOk sig g k x pre post slots plan -> CloseCoSlotsOk sig g' k x pre post slots plan
+demoteCloseCoSlotsOk _ CCSNil = CCSNil
+demoteCloseCoSlotsOk r (CCSPrim rest) = CCSPrim (demoteCloseCoSlotsOk r rest)
+demoteCloseCoSlotsOk r (CCSFieldFresh fbMp fbF frMp frF rest) = CCSFieldFresh fbMp fbF frMp frF (demoteCloseCoSlotsOk r rest)
+demoteCloseCoSlotsOk r (CCSFieldClose fbMp fbF frMp dok eq1 eq2 rest) =
+    CCSFieldClose fbMp fbF frMp (demoteCloseCoTargetOk r dok) eq1 eq2 (demoteCloseCoSlotsOk r rest)
+
+demoteCloseCoConsOk :: DemoteRet g g' -> CloseCoConsOk sig g x pre post cs plans -> CloseCoConsOk sig g' x pre post cs plans
+demoteCloseCoConsOk _ CCCNil = CCCNil
+demoteCloseCoConsOk r (CCCConsFresh fs rest) = CCCConsFresh fs (demoteCloseCoConsOk r rest)
+demoteCloseCoConsOk r (CCCConsFields cs rest) = CCCConsFields (demoteCloseCoSlotsOk r cs) (demoteCloseCoConsOk r rest)
+
+demoteCloseCoTargetOk :: DemoteRet g g' -> CloseCoTargetOk sig g tgt -> CloseCoTargetOk sig g' tgt
+demoteCloseCoTargetOk r (CCTOkCon ld lk sl kInf kFin cc) =
+    CCTOkCon ld lk sl (demoteKind r kInf) (demoteKind (DRSame r) kFin) (demoteCloseCoConsOk r cc)
+demoteCloseCoTargetOk r (CCTOkDelay kf) = CCTOkDelay (demoteKind r kf)
+demoteCloseCoTargetOk r (CCTOkArr kmf kmp ka dok) =
+    CCTOkArr (demoteKind r kmf) (demoteKind r kmp) (demoteKind r ka) (demoteCloseCoTargetOk r dok)
 
 -- | Transport typing derivations across 'DemoteRet'.
 demoteTy :: DemoteRet g g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
@@ -669,6 +692,7 @@ demoteTy r (TySizeSubApp df dsc) = TySizeSubApp (demoteTy r df) (demoteSizeSub r
 demoteTy r (TyDelay ki kf dg) = TyDelay (demoteKind r ki) (demoteKind r kf) (demoteTy r dg)
 demoteTy r (TyForce dd kj dev) = TyForce (demoteTy r dd) (demoteKind r kj) (demoteSizeOrd r dev)
 demoteTy r (TyCoerceSize de dsc) = TyCoerceSize (demoteTy r de) (demoteSizeSub r dsc)
+demoteTy r (TyCloseCo dok dbody) = TyCloseCo (demoteCloseCoTargetOk r dok) (demoteTy (DRSame r) dbody)
 demoteTy r (TyIdxFamily l ka kr) = TyIdxFamily l (demoteKArgs r ka) (demoteKind r kr)
 
 -- | Transport ordinary case alternatives across 'DemoteRet'.
@@ -703,6 +727,7 @@ demoteValue _ VSizeOrdLam = VSizeOrdLam
 demoteValue _ VSizeSubLam = VSizeSubLam
 demoteValue _ VDelay = VDelay
 demoteValue r (VCoerceSize eq v) = VCoerceSize eq (demoteValue r v)
+demoteValue r (VCloseCo icv v) = VCloseCo icv (demoteValue (DRSame r) v)
 demoteValue _ VSolo = VSolo
 demoteValue _ VLit = VLit
 demoteValue _ (VCon ready) = VCon ready
@@ -723,6 +748,7 @@ demoteValue r (VCastR cv) = VCastR (demoteCastRVal r cv)
 demoteDelayValue :: DemoteRet g g' -> DelayValue sig g e -> DelayValue sig g' e
 demoteDelayValue _ DVDelay = DVDelay
 demoteDelayValue r (DVCoerceDelay v) = DVCoerceDelay (demoteValue r v)
+demoteDelayValue r (DVCloseCoDelay v) = DVCloseCoDelay (demoteValue (DRSame r) v)
 
 -- | Transport representational-cast values across 'DemoteRet'.
 demoteCastRVal :: DemoteRet g g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
@@ -742,6 +768,7 @@ demoteCastRVal r (CRVPack v) = CRVPack (demoteValue r v)
 demoteCastRVal r (CRVSubMult eq v) = CRVSubMult eq (demoteValue r v)
 demoteCastRVal _ CRVDelay = CRVDelay
 demoteCastRVal r (CRVCoerceSize eq v) = CRVCoerceSize eq (demoteValue r v)
+demoteCastRVal r (CRVCloseCo icv v) = CRVCloseCo icv (demoteValue (DRSame r) v)
 demoteCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (demoteRCo r d) eq
 demoteCastRVal r (CRVCast ready d eq) = CRVCast ready (demoteRCo r d) eq
 
@@ -815,6 +842,7 @@ demoteStep r (SCastPack v) = SCastPack (demoteValue r v)
 demoteStep r (SCastSubMult eq v) = SCastSubMult eq (demoteValue r v)
 demoteStep _ SCastDelay = SCastDelay
 demoteStep r (SCastCoerceSize eq v) = SCastCoerceSize eq (demoteValue r v)
+demoteStep r (SCastCloseCo icv v) = SCastCloseCo icv (demoteValue (DRSame r) v)
 demoteStep r (SCastCon ready d eq) = SCastCon ready (demoteCo r d) eq
 demoteStep _ SCastTrans = SCastTrans
 demoteStep _ SCastNomR = SCastNomR
@@ -827,6 +855,7 @@ demoteStep _ SPushRApp = SPushRApp
 demoteStep _ SPushRAppR = SPushRAppR
 demoteStep r (SPushRAppSM fsm v) = SPushRAppSM fsm (demoteValue r v)
 demoteStep r (SPushRAppCS v) = SPushRAppCS (demoteValue r v)
+demoteStep r (SPushRAppCloseCo v) = SPushRAppCloseCo (demoteValue (DRSame r) v)
 demoteStep r (SPushRTApp d) = SPushRTApp (demoteRCo r d)
 demoteStep r (SPushRTAppK d) = SPushRTAppK (demoteRCo r d)
 demoteStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (demoteRCo r d)
@@ -863,11 +892,17 @@ demoteStep r (SSizeSubAppL st) = SSizeSubAppL (demoteStep r st)
 demoteStep r (SForceCong st) = SForceCong (demoteStep r st)
 demoteStep _ SForceBeta = SForceBeta
 demoteStep r (SForceSubDelay v) = SForceSubDelay (demoteValue r v)
+demoteStep r (SForceCloseCo v) = SForceCloseCo (demoteValue (DRSame r) v)
+demoteStep r (SAppCloseCo v) = SAppCloseCo (demoteValue (DRSame r) v)
 demoteStep _ SCoerceSizeRefl = SCoerceSizeRefl
 demoteStep _ SCoerceSizeTrans = SCoerceSizeTrans
 demoteStep _ SCoerceSizeCast = SCoerceSizeCast
 demoteStep r (SCoerceSizeCong eq st) = SCoerceSizeCong eq (demoteStep r st)
 demoteStep r (SCoerceSizeAppFun v) = SCoerceSizeAppFun (demoteValue r v)
+demoteStep _ (SCoerceSizeConCov ready ld lc) = SCoerceSizeConCov ready ld lc
+demoteStep _ (SCoerceSizeConContra ready ld lc) = SCoerceSizeConContra ready ld lc
+demoteStep r (SCloseCoCong st) = SCloseCoCong (demoteStep (DRSame r) st)
+demoteStep _ (SCloseCoCon ready lp pm) = SCloseCoCon ready lp pm
 demoteStep r (SPushRSizeOrdAppLt d) = SPushRSizeOrdAppLt (demoteRCo r d)
 demoteStep r (SPushRSizeOrdAppLe d) = SPushRSizeOrdAppLe (demoteRCo r d)
 demoteStep r (SPushRSizeSubApp d) = SPushRSizeSubApp (demoteRCo r d)

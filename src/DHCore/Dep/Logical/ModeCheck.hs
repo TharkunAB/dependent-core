@@ -78,6 +78,8 @@ import DHCore.Dep.Syntax (
     TermMode (..),
     Ty (..),
     altTy (..),
+    closeCoBodyTy (..),
+    closeCoInftyTy (..),
     instCo (..),
     instRCo (..),
     instTm (..),
@@ -98,6 +100,7 @@ import DHCore.Dep.Typing (
     AltsOkM (..),
     AltsROk,
     AltsROkM (..),
+    CloseCoTargetOk,
     CoHas,
     Entry (..),
     FieldMultsOk,
@@ -387,6 +390,10 @@ data ModeOk sig g ms m e a where
         ModeOk sig g ms ModeP e a ->
         SizeSubHas sig g sc a b ->
         ModeOk sig g ms ModeP (ECoerceSize e sc) b
+    MO_CloseCoP ::
+        CloseCoTargetOk sig g tgt ->
+        ModeOk sig (EType (KTy TSize) : g) (ModeP : ms) ModeP body (closeCoBodyTy tgt) ->
+        ModeOk sig g ms ModeP (ECloseCo tgt body) (closeCoInftyTy tgt)
     MO_SizeOrdLamP ::
         IsSizeOrdPred p ->
         HasKind sig g p (KUnboxed ZeroBitRep) ->
@@ -473,6 +480,7 @@ modeOkToHasType (MO_FixP ka db) = TyFix ka (modeOkToHasType db)
 modeOkToHasType (MO_DelayP ki kf db) = TyDelay ki kf (modeOkToHasType db)
 modeOkToHasType (MO_ForceP dd kj ev) = TyForce (modeOkToHasType dd) kj ev
 modeOkToHasType (MO_CoerceSizeP de sc) = TyCoerceSize (modeOkToHasType de) sc
+modeOkToHasType (MO_CloseCoP dok db) = TyCloseCo dok (modeOkToHasType db)
 modeOkToHasType (MO_SizeOrdLamP sp kp ir kb db) = TySizeOrdLam sp kp ir kb (modeOkToHasType db)
 modeOkToHasType (MO_SizeOrdAppP df ev) = TySizeOrdApp (modeOkToHasType df) ev
 modeOkToHasType (MO_SizeSubLamP ka kb ir kr db) = TySizeSubLam ka kb ir kr (modeOkToHasType db)

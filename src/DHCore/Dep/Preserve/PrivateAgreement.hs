@@ -23,7 +23,7 @@ projectTrace ::
     ParNomStar sig (UOpen (eraseE p) arm) (UOpen (eraseE q) arm)
 projectTrace _ _ _ _ StarRefl = StarRefl
 projectTrace sig g p arm (StarStep s rest) = case stepTarget sig g p s of
-    Is next -> StarStep (PNOpen (stepParNom sig p s) (parNomRefl arm)) (projectTrace sig g next arm rest)
+    Is next -> starTrans (openNomLeft arm (stepParNom sig p s)) (projectTrace sig g next arm rest)
 
 -- | A trace to an actual package determines the nominal private witness.
 revealedWitness ::

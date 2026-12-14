@@ -42,7 +42,13 @@ module DHCore.Dep.AppendixC.Scoping (
 import DHCore.Arith (LE (..), LTNat, ltZeroSucc)
 import DHCore.Dep.Context (Is (..), Is2 (..), coEnds, conPartsKArgs, rcoEnds, sizeSubEnds, subMultEnds, typeOfD)
 import DHCore.Dep.Erase (
+    addR (..),
+    addRSucc,
+    bulletAlts (..),
+    closeCoAltArgs (..),
+    closeCoCaseAlts (..),
     conArgsUOrd (..),
+    eraseCloseCoU (..),
     eraseE (..),
     eraseEs (..),
     eraseInstCo,
@@ -55,6 +61,11 @@ import DHCore.Dep.Erase (
     eraseTy (..),
     eraseTys (..),
     erasedPackWitness,
+    lenPlan (..),
+    planLengths (..),
+    projAlts (..),
+    shiftUN (..),
+    wrapULams (..),
  )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..), eraseTerms (..))
@@ -66,6 +77,8 @@ import DHCore.Dep.Retained (FunView (..), RetFunView (..), mkRetFun (..), retFun
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), LookupAlg (..), Slot (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step (PackedWitness (..), witnessOfPack)
 import DHCore.Dep.Syntax (
+    CloseCoSlot (..),
+    CloseCoTarget (..),
     Co (..),
     Expr (..),
     Kind (..),
@@ -78,7 +91,9 @@ import DHCore.Dep.Syntax (
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    appendTys (..),
     applyTyArgs (..),
+    closeCoInftyTy (..),
     instCo (..),
     instRCo (..),
     instTm (..),
@@ -95,6 +110,7 @@ import DHCore.Dep.Typing (
     AltsOkM (..),
     AltsROk,
     AltsROkM (..),
+    CloseCoTargetOk (..),
     CoHas (..),
     Entry (..),
     HasKind (..),
@@ -401,6 +417,8 @@ eraseTermScoped sig g (ESizeSubApp f _) (TySizeSubApp df _) = SRCoApp (eraseTerm
 eraseTermScoped sig g (EDelay _ _ _ body) (TyDelay _ _ db) = SRBox (scopedRTermShift Zero (eraseTerm body) (eraseTermScoped sig g body db))
 eraseTermScoped sig g (EForce _ _ d) (TyForce dd _ _) = SRCoApp (SRUnbox (SRUnbox (eraseTermScoped sig g d dd)))
 eraseTermScoped sig g (ECoerceSize e _) (TyCoerceSize de _) = eraseTermScoped sig g e de
+eraseTermScoped sig g (ECloseCo _ body) (TyCloseCo _ db) =
+    scopedRTermSubst Zero (lenCtx g) RAbsurd (eraseTerm body) LEZero SRAbsurd (eraseTermScoped sig (EType (KTy TSize) : g) body db)
 eraseTermScoped _ _ (ETy _) d = case d of {}
 
 -- | Runtime-erased scoping on ordinary case alternatives.
@@ -948,8 +966,127 @@ tyExprScopedU sig g (ESizeSubApp f _) (TySizeSubApp df _) = SUApp (tyExprScopedU
 tyExprScopedU sig g (EDelay _ _ _ body) (TyDelay _ _ db) = tyExprScopedU sig g body db
 tyExprScopedU sig g (EForce j _ d) (TyForce dd kj _) = SUApp (SUApp (tyExprScopedU sig g d dd) (kindTyScopedU sig g j kj)) scopedUBullet
 tyExprScopedU sig g (ECoerceSize e _) (TyCoerceSize de _) = tyExprScopedU sig g e de
+tyExprScopedU sig g (ECloseCo tgt body) (TyCloseCo _ db) =
+    eraseCloseCoUScopedU (lenCtx g) tgt (eraseE body) (tyExprScopedU sig (EType (KTy TSize) : g) body db)
 tyExprScopedU sig g (ETy (TFam _ args)) (TyIdxFamily _ ka _) = SUFam (kargsScopedU sig g args ka)
 tyExprScopedU _ _ (ETy _) d = case d of {}
+
+wrapULamsScopedU ::
+    foreach (m :: Nat) (n :: Nat) (u :: U) ->
+    ScopedU (addR m n) u ->
+    ScopedU n (wrapULams m u)
+wrapULamsScopedU Zero _ _ su = su
+wrapULamsScopedU (Succ m) n u su = SULam (wrapULamsScopedU m (Succ n) u su)
+
+shiftUNScopedU ::
+    foreach (k :: Nat) (m :: Nat) (n :: Nat) (u :: U) ->
+    ScopedU n u ->
+    ScopedU (addR m n) (shiftUN k m u)
+shiftUNScopedU _ Zero _ _ su = su
+shiftUNScopedU k (Succ m) n u su = case addRSucc m n of
+    Refl -> scopedUShift k (shiftUN k m u) (shiftUNScopedU k m n u su)
+
+bulletAltsScopedU :: foreach (n :: Nat) (ms :: List Nat) -> ScopedUs n (bulletAlts ms)
+bulletAltsScopedU _ [] = SUsNil
+bulletAltsScopedU n (_ : ms) = SUsCons scopedUBullet (bulletAltsScopedU n ms)
+
+ltAddRLeft :: foreach (m :: Nat) (n :: Nat) (idx :: Nat) -> LTNat idx m -> LTNat idx (addR m n)
+ltAddRLeft Zero _ _ lt = case lt of {}
+ltAddRLeft (Succ m) n Zero _ = case addRSucc m n of Refl -> ltZeroSucc
+ltAddRLeft (Succ m) n (Succ idx) (LESucc lt) = case addRSucc m n of Refl -> LESucc (ltAddRLeft m n idx lt)
+
+projAltsScopedU ::
+    foreach (n :: Nat) (arities :: List Nat) (c :: Nat) (idx :: Nat) ->
+    Lookup arities c m ->
+    LTNat idx m ->
+    ScopedUs n (projAlts arities c idx)
+projAltsScopedU _ [] _ _ l _ = case l of {}
+projAltsScopedU n (m : ms) Zero idx LHere lt =
+    SUsCons (wrapULamsScopedU m n (UVar idx) (SUVar (ltAddRLeft m n idx lt))) (bulletAltsScopedU n ms)
+projAltsScopedU n (_ : ms) (Succ c) idx (LThere l) lt =
+    SUsCons scopedUBullet (projAltsScopedU n ms c idx l lt)
+
+leSuccR :: foreach (a :: Nat) (b :: Nat) -> LE a b -> LE a (Succ b)
+leSuccR Zero _ LEZero = LEZero
+leSuccR (Succ a) (Succ b) (LESucc le) = LESucc (leSuccR a b le)
+
+leReflLocal :: foreach (a :: Nat) -> LE a a
+leReflLocal Zero = LEZero
+leReflLocal (Succ a) = LESucc (leReflLocal a)
+
+closeCoAltArgsScopedU ::
+    foreach (n :: Nat) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    Lookup arities c m ->
+    LE (lenPlan plan) m ->
+    ScopedU (Succ n) u ->
+    ScopedUs (addR m n) (closeCoAltArgs arities m c u plan)
+closeCoAltArgsScopedU _ _ _ _ _ [] _ _ _ = SUsNil
+closeCoAltArgsScopedU n arities m c u (CCSlotFresh : rest) l le su =
+    SUsCons
+        (SUVar (ltAddRLeft m n (lenPlan rest) le))
+        (closeCoAltArgsScopedU n arities m c u rest l (leTransLocal (leSuccR (lenPlan rest) (lenPlan rest) (leReflLocal (lenPlan rest))) le) su)
+closeCoAltArgsScopedU n arities m c u (CCSlotClose tgt : rest) l le su =
+    SUsCons
+        ( eraseCloseCoUScopedU
+            (addR m n)
+            tgt
+            (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest)))
+            ( case addRSucc m n of
+                Refl ->
+                    SUCase
+                        (shiftUNScopedU (Succ Zero) m (Succ n) u su)
+                        (projAltsScopedU (Succ (addR m n)) arities c (lenPlan rest) l le)
+            )
+        )
+        (closeCoAltArgsScopedU n arities m c u rest l (leTransLocal (leSuccR (lenPlan rest) (lenPlan rest) (leReflLocal (lenPlan rest))) le) su)
+
+leTransLocal :: LE a b -> LE b c -> LE a c
+leTransLocal LEZero _ = LEZero
+leTransLocal (LESucc ab) (LESucc bc) = LESucc (leTransLocal ab bc)
+
+type PlanLookups :: List Nat -> Nat -> List (List CloseCoSlot) -> Type
+data PlanLookups arities c plans where
+    PLNil :: PlanLookups arities c []
+    PLCons :: Lookup arities c (lenPlan p) -> PlanLookups arities (Succ c) ps -> PlanLookups arities c (p : ps)
+
+planLookupsShift :: PlanLookups arities c plans -> PlanLookups (m : arities) (Succ c) plans
+planLookupsShift PLNil = PLNil
+planLookupsShift (PLCons l rest) = PLCons (LThere l) (planLookupsShift rest)
+
+planLookupsSelf :: foreach (plans :: List (List CloseCoSlot)) -> PlanLookups (planLengths plans) Zero plans
+planLookupsSelf [] = PLNil
+planLookupsSelf (_ : ps) = PLCons LHere (planLookupsShift (planLookupsSelf ps))
+
+closeCoCaseAltsScopedU ::
+    foreach (n :: Nat) (d :: Nat) (arities :: List Nat) (c :: Nat) (u :: U) (plans :: List (List CloseCoSlot)) ->
+    PlanLookups arities c plans ->
+    ScopedU (Succ n) u ->
+    ScopedUs n (closeCoCaseAlts d arities c u plans)
+closeCoCaseAltsScopedU _ _ _ _ _ [] PLNil _ = SUsNil
+closeCoCaseAltsScopedU n d arities c u (plan : plans) (PLCons l rest) su =
+    SUsCons
+        (wrapULamsScopedU (lenPlan plan) n (UCon (Succ d) c (closeCoAltArgs arities (lenPlan plan) c u plan)) (SUCon (closeCoAltArgsScopedU n arities (lenPlan plan) c u plan l (leReflLocal (lenPlan plan)) su)))
+        (closeCoCaseAltsScopedU n d arities (Succ c) u plans rest su)
+
+eraseCloseCoUScopedU ::
+    foreach (n :: Nat) (tgt :: CloseCoTarget) (u :: U) ->
+    ScopedU (Succ n) u ->
+    ScopedU n (eraseCloseCoU tgt u)
+eraseCloseCoUScopedU n (CCTDelay _) u su =
+    SULam
+        ( SUApp
+            ( SUApp
+                (SULam (scopedUShift (Succ Zero) u su))
+                (SUNode (SUsCons (SUNom (SUVar ltZeroSucc)) SUsNil))
+            )
+            (SUVar ltZeroSucc)
+        )
+eraseCloseCoUScopedU n (CCTArr _ _ _ _ tgt) u su =
+    SULam (eraseCloseCoUScopedU (Succ n) tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) (SUApp (scopedUShift (Succ Zero) u su) (SUVar (LESucc ltZeroSucc))))
+eraseCloseCoUScopedU n (CCTCon d _ _ plans) u su =
+    SUCase
+        (SUApp (SULam su) (SUNode SUsNil))
+        (closeCoCaseAltsScopedU n d (planLengths plans) Zero u plans (planLookupsSelf plans) su)
 
 -- | Coercion-erased scoping of the target type of a directional sub-multiplicity coercion.
 subMultTargetScopedU ::
@@ -1171,9 +1308,31 @@ tyTypeScopedU sig g (EDelay _ i f _) _ (TyDelay ki kf _) =
 tyTypeScopedU sig g (EForce j _ d) wg (TyForce dd kj _) = case tyTypeScopedU sig g d wg dd of
     SUNode (SUsCons _ (SUsCons (SUNom sf) SUsNil)) -> SUTyApp sf (kindTyScopedU sig g j kj)
 tyTypeScopedU sig g (ECoerceSize _ sc) wg (TyCoerceSize _ dsc) = sizeSubTargetScopedU sig g sc wg dsc
+tyTypeScopedU sig g (ECloseCo tgt _) _ (TyCloseCo dok _) = closeCoTargetScopedU sig g tgt dok
 tyTypeScopedU sig g (ETy (TFam _ args)) _ (TyIdxFamily l _ kr) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) -> kindTyScopedU sig g (substParams (revTys args) res) kr
 tyTypeScopedU _ _ (ETy _) _ d = case d of {}
+
+closeCoTargetScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (tgt :: CloseCoTarget) ->
+    CloseCoTargetOk sig g tgt ->
+    ScopedU (lenCtx g) (eraseTy (closeCoInftyTy tgt))
+closeCoTargetScopedU sig g (CCTCon d pre post _) (CCTOkCon _ _ _ kInf _ _) =
+    kindTyScopedU sig g (tConApp d (appendTys pre (TSizeInfty : post))) kInf
+closeCoTargetScopedU sig g (CCTDelay fn) (CCTOkDelay kf) =
+    SUNode (SUsCons (SUNom (SUNode SUsNil)) (SUsCons (SUNom (kindTyScopedU sig g fn kf)) SUsNil))
+closeCoTargetScopedU sig g (CCTArr _ mf mp a tgt) (CCTOkArr kmf kmp ka dok) =
+    SUNode
+        ( SUsCons
+            SUVis
+            ( SUsCons
+                (SUNom (kindTyScopedU sig g mf kmf))
+                ( SUsCons
+                    (SUNom (kindTyScopedU sig g mp kmp))
+                    (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (closeCoInftyTy tgt)) (closeCoTargetScopedU sig g tgt dok))) SUsNil))
+                )
+            )
+        )
 
 sizeSubTargetScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (sc :: SizeSubEv) ->
@@ -1203,6 +1362,10 @@ sizeSubTargetScopedU sig g (SubFun _ mf mp s1 s2) wg (SSubFun km kmp _ ka2 _ _ d
                 )
 sizeSubTargetScopedU sig g (SubDelay _ _ k _ h _ _) _ (SSubDelay _ kk _ kh _ _) =
     SUNode (SUsCons (SUNom (kindTyScopedU sig g k kk)) (SUsCons (SUNom (kindTyScopedU sig g h kh)) SUsNil))
+sizeSubTargetScopedU sig g (SubCov _ d pre post _ j _) _ (SSubCov _ _ _ _ ka2 _ _ _ _) =
+    kindTyScopedU sig g (tConApp d (appendTys pre (j : post))) ka2
+sizeSubTargetScopedU sig g (SubContra _ d pre post _ j _) _ (SSubContra _ _ _ _ ka2 _ _ _ _) =
+    kindTyScopedU sig g (tConApp d (appendTys pre (j : post))) ka2
 
 -- | Lemma C.12 part 1 (combined coercion-erased scoping for 'HasType').
 tyScopedU ::

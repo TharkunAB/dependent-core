@@ -52,8 +52,17 @@ module DHCore.Dep.Syntax (
     SubMultCo (..),
     isAtomSubMult (..),
     SizeOrdEv (..),
+    VarianceDir (..),
+    flipVarDir (..),
+    CloseCoSlot (..),
+    CloseCoTarget (..),
+    lenTys (..),
+    dummyArgs (..),
+    closeCoBodyTy (..),
+    closeCoInftyTy (..),
     SizeSubEv (..),
     isAtomSizeSub (..),
+    needsEvalSizeSub (..),
     RArg (..),
     SlotTag (..),
     tagsTmTys (..),
@@ -130,6 +139,14 @@ module DHCore.Dep.Syntax (
     shiftSizeSub (..),
     substSizeSubVar (..),
     substSizeSub (..),
+    shiftCloseCoSlot (..),
+    shiftCloseCoSlots (..),
+    shiftCloseCoPlans (..),
+    shiftCloseCoTarget (..),
+    substCloseCoSlot (..),
+    substCloseCoSlots (..),
+    substCloseCoPlans (..),
+    substCloseCoTarget (..),
     shiftE (..),
     shiftEs (..),
     substEVar (..),
@@ -182,6 +199,10 @@ module DHCore.Dep.Syntax (
     substParamsSubMultCoD (..),
     substParamsSizeOrdD (..),
     substParamsSizeSubD (..),
+    substParamsCloseCoSlotD (..),
+    substParamsCloseCoSlotsD (..),
+    substParamsCloseCoPlansD (..),
+    substParamsCloseCoTargetD (..),
     substParamsArgD (..),
     substParamsArgsD (..),
     substParamsED (..),
@@ -201,6 +222,10 @@ module DHCore.Dep.Syntax (
     iterSubstSubMultCo (..),
     iterSubstSizeOrd (..),
     iterSubstSizeSub (..),
+    iterSubstCloseCoSlot (..),
+    iterSubstCloseCoSlots (..),
+    iterSubstCloseCoPlans (..),
+    iterSubstCloseCoTarget (..),
     iterSubstE (..),
     iterSubstEs (..),
     revAppendTys (..),
@@ -925,6 +950,66 @@ data SizeOrdEv
     | SOrdExtMaxLubLe SizeOrdEv SizeOrdEv
     deriving (Eq, Show)
 
+{- | Direction of polarized size variance for datatype subtyping:
+covariant on inductive declarations ('MkDecl') and contravariant on
+coinductive declarations ('MkCoDecl').
+-}
+data VarianceDir = VarCov | VarContra
+    deriving (Eq, Show)
+
+-- | Flip a variance direction across a contravariant position.
+flipVarDir :: VarianceDir -> VarianceDir
+flipVarDir VarCov = VarContra
+flipVarDir VarContra = VarCov
+
+-- | Slot-level limit-closure plan for one constructor slot of 'ECloseCo'.
+data CloseCoSlot
+    = -- | Slot does not mention the closed 'ExtSize' parameter; instantiate at 'TSize0'.
+      CCSlotFresh
+    | -- | Field slot is continuous in the closed 'ExtSize' parameter; push 'ECloseCo'.
+      CCSlotClose CloseCoTarget
+    deriving (Eq, Show)
+
+-- | Constructive continuous target shape for coinductive limit introduction ('ECloseCo').
+data CloseCoTarget
+    = {- | Coinductive datatype @d@ with fixed prefix @pre@, fixed suffix @post@,
+      and one per-slot plan list per constructor in @d@.
+      -}
+      CCTCon Nat (List Ty) (List Ty) (List (List CloseCoSlot))
+    | -- | Delayed computation @Delayed ExtSize s fn@ with @s@ fresh in @fn@.
+      CCTDelay Ty
+    | -- | Function arrow @a -> b@ with @s@ fresh in @a@ and continuous codomain @tgt@.
+      CCTArr TermMode Ty Ty Ty CloseCoTarget
+    deriving (Eq, Show)
+
+-- | Length of a list of types.
+lenTys :: List Ty -> Nat
+lenTys [] = Zero
+lenTys (_ : ts) = Succ (lenTys ts)
+
+-- | Prepend @n@ closed dummy type arguments onto a parameter environment.
+dummyArgs :: Nat -> List Arg -> List Arg
+dummyArgs Zero env = env
+dummyArgs (Succ n) env = ArgTy TSize0 : dummyArgs n env
+
+-- | Body type expected under @EType (KTy TSize)@ for a 'CloseCoTarget'.
+closeCoBodyTy :: CloseCoTarget -> Ty
+closeCoBodyTy (CCTCon d pre post _) =
+    tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))
+closeCoBodyTy (CCTDelay fn) =
+    TDelayed SortExtSize (TSizeFin (TVar Zero)) (shiftTy Zero fn)
+closeCoBodyTy (CCTArr tm mf mp a tgt) =
+    TArr tm (shiftTy Zero mf) (shiftTy Zero mp) (shiftTy Zero a) (closeCoBodyTy tgt)
+
+-- | Result type at @Infty@ produced by a 'CloseCoTarget'.
+closeCoInftyTy :: CloseCoTarget -> Ty
+closeCoInftyTy (CCTCon d pre post _) =
+    tConApp d (appendTys pre (TSizeInfty : post))
+closeCoInftyTy (CCTDelay fn) =
+    TDelayed SortExtSize TSizeInfty fn
+closeCoInftyTy (CCTArr tm mf mp a tgt) =
+    TArr tm mf mp a (closeCoInftyTy tgt)
+
 {- | Zero-bit directed size subtyping evidence (@SizeSub# a b@).
 Has no symmetry rule.
 -}
@@ -935,6 +1020,16 @@ data SizeSubEv
     | SubTrans SizeSubEv SizeSubEv
     | SubFun TermMode Ty Ty SizeSubEv SizeSubEv
     | SubDelay SizeSort Ty Ty Ty Ty SizeOrdEv SizeSubEv
+    | {- | Covariant inductive datatype subtyping (@sizeSubCov#@):
+      @SubCov s d pre post i j ev :: SizeSub# (d pre i post) (d pre j post)@
+      from @ev :: i <=# j@.
+      -}
+      SubCov SizeSort Nat (List Ty) (List Ty) Ty Ty SizeOrdEv
+    | {- | Contravariant coinductive datatype subtyping (@sizeSubContra#@):
+      @SubContra s d pre post i j ev :: SizeSub# (d pre i post) (d pre j post)@
+      from @ev :: j <=# i@.
+      -}
+      SubContra SizeSort Nat (List Ty) (List Ty) Ty Ty SizeOrdEv
     deriving (Eq, Show)
 
 -- | True when a 'SizeSubEv' is a single-head atomic subtyping witness (a value wrapper under 'ECoerceSize').
@@ -945,6 +1040,19 @@ isAtomSizeSub (SubRefl _) = False
 isAtomSizeSub (SubTrans _ _) = False
 isAtomSizeSub (SubFun _ _ _ _ _) = True
 isAtomSizeSub (SubDelay _ _ _ _ _ _ _) = True
+isAtomSizeSub (SubCov _ _ _ _ _ _ _) = False
+isAtomSizeSub (SubContra _ _ _ _ _ _ _) = False
+
+-- | True when 'ECoerceSize' evaluates its scrutinee before reducing or forming a value.
+needsEvalSizeSub :: SizeSubEv -> Bool
+needsEvalSizeSub (SSubVar _) = False
+needsEvalSizeSub (SubCast _ _) = False
+needsEvalSizeSub (SubRefl _) = False
+needsEvalSizeSub (SubTrans _ _) = False
+needsEvalSizeSub (SubFun _ _ _ _ _) = True
+needsEvalSizeSub (SubDelay _ _ _ _ _ _ _) = True
+needsEvalSizeSub (SubCov _ _ _ _ _ _ _) = True
+needsEvalSizeSub (SubContra _ _ _ _ _ _ _) = True
 
 -- | One argument of 'RCoCon' or constructor evidence slot, tagged by its sort.
 data RArg
@@ -1052,6 +1160,10 @@ data Expr
       EForce Ty SizeOrdEv Expr
     | -- | Directed, non-symmetric size subtyping cast (@coerceSize# ev e@).
       ECoerceSize Expr SizeSubEv
+    | {- | Coinductive limit introduction (@closeCo#@).
+      The body binds index 0 of kind @KTy TSize@.
+      -}
+      ECloseCo CloseCoTarget Expr
     | {- | A saturated constructor: datatype, constructor, type arguments
       (types and index terms), the tags of the telescope in order,
       existential types, a coercion for each equation, and fields. The
@@ -1828,6 +1940,10 @@ shiftSizeSub c (SubTrans s1 s2) = SubTrans (shiftSizeSub c s1) (shiftSizeSub c s
 shiftSizeSub c (SubFun tm mf mp sd sc) = SubFun tm (shiftTy c mf) (shiftTy c mp) (shiftSizeSub c sd) (shiftSizeSub c sc)
 shiftSizeSub c (SubDelay sz i j f g le pw) =
     SubDelay sz (shiftTy c i) (shiftTy c j) (shiftTy c f) (shiftTy c g) (shiftSizeOrd c le) (shiftSizeSub (Succ (Succ c)) pw)
+shiftSizeSub c (SubCov sz d pre post i j ev) =
+    SubCov sz d (shiftTys c pre) (shiftTys c post) (shiftTy c i) (shiftTy c j) (shiftSizeOrd c ev)
+shiftSizeSub c (SubContra sz d pre post i j ev) =
+    SubContra sz d (shiftTys c pre) (shiftTys c post) (shiftTy c i) (shiftTy c j) (shiftSizeOrd c ev)
 
 -- | Select the size subtyping replacement when the variable matches the cutoff.
 substSizeSubVar :: Repl -> Maybe Nat -> SizeSubEv
@@ -1850,6 +1966,56 @@ substSizeSub c s (SubDelay sz i j f g le pw) =
         (substTy c s g)
         (substSizeOrd c s le)
         (substSizeSub (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) pw)
+substSizeSub c s (SubCov sz d pre post i j ev) =
+    SubCov sz d (substTys c s pre) (substTys c s post) (substTy c s i) (substTy c s j) (substSizeOrd c s ev)
+substSizeSub c s (SubContra sz d pre post i j ev) =
+    SubContra sz d (substTys c s pre) (substTys c s post) (substTy c s i) (substTy c s j) (substSizeOrd c s ev)
+
+-- | Shift a 'CloseCoSlot' above cutoff @c@.
+shiftCloseCoSlot :: Nat -> CloseCoSlot -> CloseCoSlot
+shiftCloseCoSlot _ CCSlotFresh = CCSlotFresh
+shiftCloseCoSlot c (CCSlotClose tgt) = CCSlotClose (shiftCloseCoTarget c tgt)
+
+-- | Shift a list of 'CloseCoSlot' entries above cutoff @c@.
+shiftCloseCoSlots :: Nat -> List CloseCoSlot -> List CloseCoSlot
+shiftCloseCoSlots _ [] = []
+shiftCloseCoSlots c (sl : sls) = shiftCloseCoSlot c sl : shiftCloseCoSlots c sls
+
+-- | Shift a list of per-constructor 'CloseCoSlot' plans above cutoff @c@.
+shiftCloseCoPlans :: Nat -> List (List CloseCoSlot) -> List (List CloseCoSlot)
+shiftCloseCoPlans _ [] = []
+shiftCloseCoPlans c (p : ps) = shiftCloseCoSlots c p : shiftCloseCoPlans c ps
+
+-- | Shift a 'CloseCoTarget' above cutoff @c@.
+shiftCloseCoTarget :: Nat -> CloseCoTarget -> CloseCoTarget
+shiftCloseCoTarget c (CCTCon d pre post plans) =
+    CCTCon d (shiftTys c pre) (shiftTys c post) (shiftCloseCoPlans c plans)
+shiftCloseCoTarget c (CCTDelay fn) = CCTDelay (shiftTy c fn)
+shiftCloseCoTarget c (CCTArr tm mf mp a tgt) =
+    CCTArr tm (shiftTy c mf) (shiftTy c mp) (shiftTy c a) (shiftCloseCoTarget c tgt)
+
+-- | Substitute into a 'CloseCoSlot'.
+substCloseCoSlot :: Nat -> Repl -> CloseCoSlot -> CloseCoSlot
+substCloseCoSlot _ _ CCSlotFresh = CCSlotFresh
+substCloseCoSlot c s (CCSlotClose tgt) = CCSlotClose (substCloseCoTarget c s tgt)
+
+-- | Substitute into a list of 'CloseCoSlot' entries.
+substCloseCoSlots :: Nat -> Repl -> List CloseCoSlot -> List CloseCoSlot
+substCloseCoSlots _ _ [] = []
+substCloseCoSlots c s (sl : sls) = substCloseCoSlot c s sl : substCloseCoSlots c s sls
+
+-- | Substitute into a list of per-constructor 'CloseCoSlot' plans.
+substCloseCoPlans :: Nat -> Repl -> List (List CloseCoSlot) -> List (List CloseCoSlot)
+substCloseCoPlans _ _ [] = []
+substCloseCoPlans c s (p : ps) = substCloseCoSlots c s p : substCloseCoPlans c s ps
+
+-- | Substitute into a 'CloseCoTarget'.
+substCloseCoTarget :: Nat -> Repl -> CloseCoTarget -> CloseCoTarget
+substCloseCoTarget c s (CCTCon d pre post plans) =
+    CCTCon d (substTys c s pre) (substTys c s post) (substCloseCoPlans c s plans)
+substCloseCoTarget c s (CCTDelay fn) = CCTDelay (substTy c s fn)
+substCloseCoTarget c s (CCTArr tm mf mp a tgt) =
+    CCTArr tm (substTy c s mf) (substTy c s mp) (substTy c s a) (substCloseCoTarget c s tgt)
 
 -- | Make a gap for a new variable at position @c@ in an expression.
 shiftE :: Nat -> Expr -> Expr
@@ -1892,6 +2058,7 @@ shiftE c (ESizeSubApp f ev) = ESizeSubApp (shiftE c f) (shiftSizeSub c ev)
 shiftE c (EDelay s i f g) = EDelay s (shiftTy c i) (shiftTy c f) (shiftE c g)
 shiftE c (EForce j ev d) = EForce (shiftTy c j) (shiftSizeOrd c ev) (shiftE c d)
 shiftE c (ECoerceSize e sub) = ECoerceSize (shiftE c e) (shiftSizeSub c sub)
+shiftE c (ECloseCo tgt body) = ECloseCo (shiftCloseCoTarget c tgt) (shiftE (Succ c) body)
 shiftE c (ECon d i ts ord xs kos es) = ECon d i (shiftTys c ts) ord (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
 shiftE c (ECaseMatch e r m u) = ECaseMatch (shiftE c e) (shiftTy c r) (shiftE c m) (shiftE c u)
 shiftE c (ECaseLit e r keys alts def) = ECaseLit (shiftE c e) (shiftTy c r) keys (shiftEs (Succ c) alts) (shiftE (Succ c) def)
@@ -1967,6 +2134,7 @@ substE c s (ESizeSubApp f ev) = ESizeSubApp (substE c s f) (substSizeSub c s ev)
 substE c s (EDelay sz i f g) = EDelay sz (substTy c s i) (substTy c s f) (substE c s g)
 substE c s (EForce j ev d) = EForce (substTy c s j) (substSizeOrd c s ev) (substE c s d)
 substE c s (ECoerceSize e sub) = ECoerceSize (substE c s e) (substSizeSub c s sub)
+substE c s (ECloseCo tgt body) = ECloseCo (substCloseCoTarget c s tgt) (substE (Succ c) (shiftRepl Zero s) body)
 substE c s (ECon d i ts ord xs kos es) = ECon d i (substTys c s ts) ord (substTys c s xs) (substRArgs c s kos) (substEs c s es)
 substE c s (ECaseMatch e r m u) = ECaseMatch (substE c s e) (substTy c s r) (substE c s m) (substE c s u)
 substE c s (ECaseLit e r keys alts def) = ECaseLit (substE c s e) (substTy c s r) keys (substEs (Succ c) (shiftRepl Zero s) alts) (substE (Succ c) (shiftRepl Zero s) def)
@@ -2045,6 +2213,7 @@ reflect (ESizeSubApp f ev) = TTm (ESizeSubApp f ev)
 reflect (EDelay s i f g) = TTm (EDelay s i f g)
 reflect (EForce j ev d) = TTm (EForce j ev d)
 reflect (ECoerceSize e sub) = TTm (ECoerceSize e sub)
+reflect (ECloseCo tgt body) = TTm (ECloseCo tgt body)
 reflect (ECaseMatch e r m u) = TTm (ECaseMatch e r m u)
 reflect (ECaseLit e r keys alts def) = TTm (ECaseLit e r keys alts def)
 reflect (ECase q e r alts) = TTm (ECase q e r alts)
@@ -2544,6 +2713,33 @@ substParamsSizeSubD d ts (SubDelay sz i j f g le pw) =
         (substParamsD d ts g)
         (substParamsSizeOrdD d ts le)
         (substParamsSizeSubD (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) pw)
+substParamsSizeSubD d ts (SubCov sz d0 pre post i j ev) =
+    SubCov sz d0 (substParamsListD d ts pre) (substParamsListD d ts post) (substParamsD d ts i) (substParamsD d ts j) (substParamsSizeOrdD d ts ev)
+substParamsSizeSubD d ts (SubContra sz d0 pre post i j ev) =
+    SubContra sz d0 (substParamsListD d ts pre) (substParamsListD d ts post) (substParamsD d ts i) (substParamsD d ts j) (substParamsSizeOrdD d ts ev)
+
+-- | 'substParamsD' on a 'CloseCoSlot'.
+substParamsCloseCoSlotD :: Nat -> List Arg -> CloseCoSlot -> CloseCoSlot
+substParamsCloseCoSlotD _ _ CCSlotFresh = CCSlotFresh
+substParamsCloseCoSlotD d ts (CCSlotClose tgt) = CCSlotClose (substParamsCloseCoTargetD d ts tgt)
+
+-- | 'substParamsD' on a list of 'CloseCoSlot' entries.
+substParamsCloseCoSlotsD :: Nat -> List Arg -> List CloseCoSlot -> List CloseCoSlot
+substParamsCloseCoSlotsD _ _ [] = []
+substParamsCloseCoSlotsD d ts (sl : sls) = substParamsCloseCoSlotD d ts sl : substParamsCloseCoSlotsD d ts sls
+
+-- | 'substParamsD' on a list of per-constructor 'CloseCoSlot' plans.
+substParamsCloseCoPlansD :: Nat -> List Arg -> List (List CloseCoSlot) -> List (List CloseCoSlot)
+substParamsCloseCoPlansD _ _ [] = []
+substParamsCloseCoPlansD d ts (p : ps) = substParamsCloseCoSlotsD d ts p : substParamsCloseCoPlansD d ts ps
+
+-- | 'substParamsD' on a 'CloseCoTarget'.
+substParamsCloseCoTargetD :: Nat -> List Arg -> CloseCoTarget -> CloseCoTarget
+substParamsCloseCoTargetD d ts (CCTCon d0 pre post plans) =
+    CCTCon d0 (substParamsListD d ts pre) (substParamsListD d ts post) (substParamsCloseCoPlansD d ts plans)
+substParamsCloseCoTargetD d ts (CCTDelay fn) = CCTDelay (substParamsD d ts fn)
+substParamsCloseCoTargetD d ts (CCTArr tm mf mp a tgt) =
+    CCTArr tm (substParamsD d ts mf) (substParamsD d ts mp) (substParamsD d ts a) (substParamsCloseCoTargetD d ts tgt)
 
 -- | 'substParamsD' on an expression.
 substParamsED :: Nat -> List Arg -> Expr -> Expr
@@ -2604,6 +2800,8 @@ substParamsED d ts (ESizeSubApp f ev) = ESizeSubApp (substParamsED d ts f) (subs
 substParamsED d ts (EDelay s i f g) = EDelay s (substParamsD d ts i) (substParamsD d ts f) (substParamsED d ts g)
 substParamsED d ts (EForce j ev d0) = EForce (substParamsD d ts j) (substParamsSizeOrdD d ts ev) (substParamsED d ts d0)
 substParamsED d ts (ECoerceSize e sub) = ECoerceSize (substParamsED d ts e) (substParamsSizeSubD d ts sub)
+substParamsED d ts (ECloseCo tgt body) =
+    ECloseCo (substParamsCloseCoTargetD d ts tgt) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) body)
 substParamsED d ts (ECon d0 i us ord xs kos es) =
     ECon d0 i (substParamsListD d ts us) ord (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es)
 substParamsED d ts (ECaseMatch e r m u) = ECaseMatch (substParamsED d ts e) (substParamsD d ts r) (substParamsED d ts m) (substParamsED d ts u)
@@ -2708,6 +2906,26 @@ iterSubstSizeOrd c (u : us) ev = substSizeOrd c (shiftReplN c (argRepl u)) (iter
 iterSubstSizeSub :: Nat -> List Arg -> SizeSubEv -> SizeSubEv
 iterSubstSizeSub _ [] ev = ev
 iterSubstSizeSub c (u : us) ev = substSizeSub c (shiftReplN c (argRepl u)) (iterSubstSizeSub (Succ c) us ev)
+
+-- | Iterated single-variable substitution on a 'CloseCoSlot' from cutoff @c@.
+iterSubstCloseCoSlot :: Nat -> List Arg -> CloseCoSlot -> CloseCoSlot
+iterSubstCloseCoSlot _ [] sl = sl
+iterSubstCloseCoSlot c (u : us) sl = substCloseCoSlot c (shiftReplN c (argRepl u)) (iterSubstCloseCoSlot (Succ c) us sl)
+
+-- | Iterated single-variable substitution on a list of 'CloseCoSlot' entries.
+iterSubstCloseCoSlots :: Nat -> List Arg -> List CloseCoSlot -> List CloseCoSlot
+iterSubstCloseCoSlots _ [] sls = sls
+iterSubstCloseCoSlots c (u : us) sls = substCloseCoSlots c (shiftReplN c (argRepl u)) (iterSubstCloseCoSlots (Succ c) us sls)
+
+-- | Iterated single-variable substitution on a list of 'CloseCoSlot' plans.
+iterSubstCloseCoPlans :: Nat -> List Arg -> List (List CloseCoSlot) -> List (List CloseCoSlot)
+iterSubstCloseCoPlans _ [] ps = ps
+iterSubstCloseCoPlans c (u : us) ps = substCloseCoPlans c (shiftReplN c (argRepl u)) (iterSubstCloseCoPlans (Succ c) us ps)
+
+-- | Iterated single-variable substitution on a 'CloseCoTarget' from cutoff @c@.
+iterSubstCloseCoTarget :: Nat -> List Arg -> CloseCoTarget -> CloseCoTarget
+iterSubstCloseCoTarget _ [] tgt = tgt
+iterSubstCloseCoTarget c (u : us) tgt = substCloseCoTarget c (shiftReplN c (argRepl u)) (iterSubstCloseCoTarget (Succ c) us tgt)
 
 -- | Iterated single-variable substitution on an expression from cutoff @c@.
 iterSubstE :: Nat -> List Arg -> Expr -> Expr

@@ -101,6 +101,7 @@ occReflect e@(ESizeSubApp _ _) o = occTTm e o
 occReflect e@(EDelay _ _ _ _) o = occTTm e o
 occReflect e@(EForce _ _ _) o = occTTm e o
 occReflect e@(ECoerceSize _ _) o = occTTm e o
+occReflect e@(ECloseCo _ _) o = occTTm e o
 occReflect e@(ECaseMatch _ _ _ _) o = occTTm e o
 occReflect e@(ECaseLit _ _ _ _ _) o = occTTm e o
 occReflect e@(ECase _ _ _ _) o = occTTm e o

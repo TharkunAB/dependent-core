@@ -122,14 +122,38 @@ module DHCore.Dep.StepLemmas (
     substObservedArms (..),
     shiftInstSizeSubDelay (..),
     substInstSizeSubDelay (..),
+    lenTysShift (..),
+    lenTysSubst (..),
+    shiftDummyArgs (..),
+    substDummyArgs (..),
+    shiftLiftSizeMonoEv (..),
+    substLiftSizeMonoEv (..),
+    shiftPushSizeSubOrd (..),
+    substPushSizeSubOrd (..),
+    shiftPushSizeSubTy (..),
+    substPushSizeSubTy (..),
+    shiftPushSizeSubKos (..),
+    substPushSizeSubKos (..),
+    shiftPushSizeSubEs (..),
+    substPushSizeSubEs (..),
+    shiftPushCloseCoXs (..),
+    substPushCloseCoXs (..),
+    shiftPushCloseCoKos (..),
+    substPushCloseCoKos (..),
+    shiftPushCloseCoEs (..),
+    substPushCloseCoEs (..),
+    lookupShiftCloseCoPlans (..),
+    lookupSubstCloseCoPlans (..),
 ) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends
+import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (
     shiftParamsDK (..),
     shiftParamsDTy (..),
+    shiftParamsDTys (..),
     shiftParamsKindU (..),
     shiftParamsListU (..),
     shiftParamsU (..),
@@ -141,6 +165,7 @@ import DHCore.Dep.Params (
     shiftUnreflects (..),
     substParamsDUK (..),
     substParamsDUTy (..),
+    substParamsDUTys (..),
     substParamsKindU (..),
     substParamsListU (..),
     substParamsU (..),
@@ -213,6 +238,7 @@ substReflect _ _ _ (ESizeSubApp _ _) = Refl
 substReflect _ _ _ (EDelay _ _ _ _) = Refl
 substReflect _ _ _ (EForce _ _ _) = Refl
 substReflect _ _ _ (ECoerceSize _ _) = Refl
+substReflect _ _ _ (ECloseCo _ _) = Refl
 substReflect _ _ _ (ECaseMatch _ _ _ _) = Refl
 substReflect _ _ _ (EIntAdd _ _ _) = Refl
 substReflect _ _ _ (ECaseLit _ _ _ _ _) = Refl
@@ -317,20 +343,6 @@ substApplyArgs ::
 substApplyArgs _ _ _ [] = Refl
 substApplyArgs c s f (e : es) = case substApplyArgs c s (EApp f e) es of
     Refl -> Refl
-
--- | A shift moves into a curried type application to many arguments.
-shiftApplyTyArgs ::
-    foreach (c :: Nat) (f :: Ty) (ts :: List Ty) ->
-    shiftTy c (applyTyArgs f ts) :~: applyTyArgs (shiftTy c f) (shiftTys c ts)
-shiftApplyTyArgs _ _ [] = Refl
-shiftApplyTyArgs c f (t : ts) = shiftApplyTyArgs c (TApp f t) ts
-
--- | A substitution moves into a curried type application to many arguments.
-substApplyTyArgs ::
-    foreach (c :: Nat) (s :: Repl) (f :: Ty) (ts :: List Ty) ->
-    substTy c s (applyTyArgs f ts) :~: applyTyArgs (substTy c s f) (substTys c s ts)
-substApplyTyArgs _ _ _ [] = Refl
-substApplyTyArgs c s f (t : ts) = substApplyTyArgs c s (TApp f t) ts
 
 -- | A shift moves into 'tConSpineAcc' when it finds a constructor spine.
 shiftTConSpineAcc ::
@@ -2079,3 +2091,625 @@ substInstSizeSubDelay c k0 e0 pw j ev ur =
                         Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect j) of
                             Refl -> case substUnreflect c k0 e0 j ur of
                                 Refl -> Refl
+
+-- | Shifting preserves 'lenTys'.
+lenTysShift :: foreach (c :: Nat) (ts :: List Ty) -> lenTys (shiftTys c ts) :~: lenTys ts
+lenTysShift _ [] = Refl
+lenTysShift c (_ : ts) = case lenTysShift c ts of Refl -> Refl
+
+-- | Substitution preserves 'lenTys'.
+lenTysSubst :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> lenTys (substTys c s ts) :~: lenTys ts
+lenTysSubst _ _ [] = Refl
+lenTysSubst c s (_ : ts) = case lenTysSubst c s ts of Refl -> Refl
+
+-- | Shifting commutes with 'dummyArgs'.
+shiftDummyArgs :: foreach (c :: Nat) (k :: Nat) (env :: List Arg) -> shiftArgs c (dummyArgs k env) :~: dummyArgs k (shiftArgs c env)
+shiftDummyArgs _ Zero _ = Refl
+shiftDummyArgs c (Succ k) env = case shiftDummyArgs c k env of Refl -> Refl
+
+-- | Substitution commutes with 'dummyArgs'.
+substDummyArgs :: foreach (c :: Nat) (s :: Repl) (k :: Nat) (env :: List Arg) -> substArgs c s (dummyArgs k env) :~: dummyArgs k (substArgs c s env)
+substDummyArgs _ _ Zero _ = Refl
+substDummyArgs c s (Succ k) env = case substDummyArgs c s k env of Refl -> Refl
+
+-- | Shifting commutes with 'liftSizeMonoEv'.
+shiftLiftSizeMonoEv ::
+    foreach (c :: Nat) (x :: Nat) (sOut :: SizeSort) (envLo :: List Arg) (envHi :: List Arg) (ev :: SizeOrdEv) (t :: Ty) ->
+    shiftSizeOrd c (liftSizeMonoEv x sOut envLo envHi ev t)
+        :~: liftSizeMonoEv x sOut (shiftArgs c envLo) (shiftArgs c envHi) (shiftSizeOrd c ev) t
+shiftLiftSizeMonoEv c x _ envLo _ _ (TVar y) = case freshFlagTy x (TVar y) of
+    True -> case shiftParamsDTy Zero c envLo (TVar y) of Refl -> Refl
+    False -> Refl
+shiftLiftSizeMonoEv c x _ envLo envHi ev (TSizeUp t0) = case freshFlagTy x (TSizeUp t0) of
+    True -> case shiftParamsDTy Zero c envLo (TSizeUp t0) of Refl -> Refl
+    False -> case shiftLiftSizeMonoEv c x SortSize envLo envHi ev t0 of Refl -> Refl
+shiftLiftSizeMonoEv c x _ envLo envHi ev (TSizeFin t0) = case freshFlagTy x (TSizeFin t0) of
+    True -> case shiftParamsDTy Zero c envLo (TSizeFin t0) of Refl -> Refl
+    False -> case shiftLiftSizeMonoEv c x SortSize envLo envHi ev t0 of Refl -> Refl
+shiftLiftSizeMonoEv c x _ envLo envHi ev (TSizeMax t1 t2) = case freshFlagTy x (TSizeMax t1 t2) of
+    True -> case shiftParamsDTy Zero c envLo (TSizeMax t1 t2) of Refl -> Refl
+    False ->
+        case shiftLiftSizeMonoEv c x SortSize envLo envHi ev t1 of
+            Refl -> case shiftLiftSizeMonoEv c x SortSize envLo envHi ev t2 of
+                Refl -> case shiftParamsDTy Zero c envHi t1 of
+                    Refl -> case shiftParamsDTy Zero c envHi t2 of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TMatchability = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TMultiplicity = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TMultOne = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TMultMany = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TMultMul p q) = case shiftParamsDTy Zero c envLo (TMultMul p q) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TSize = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TExtSize = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TSize0 = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TSizeInfty = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeLt s i j) = case shiftParamsDTy Zero c envLo (TSizeLt s i j) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeLe s i j) = case shiftParamsDTy Zero c envLo (TSizeLe s i j) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeSub a b) = case shiftParamsDTy Zero c envLo (TSizeSub a b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TDelayed s i f) = case shiftParamsDTy Zero c envLo (TDelayed s i f) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeArr p b) = case shiftParamsDTy Zero c envLo (TSizeArr p b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TArr tm mf mp a b) = case shiftParamsDTy Zero c envLo (TArr tm mf mp a b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TAll tm mf k b) = case shiftParamsDTy Zero c envLo (TAll tm mf k b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TExists fl k b) = case shiftParamsDTy Zero c envLo (TExists fl k b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TPi tm vis mp a b) = case shiftParamsDTy Zero c envLo (TPi tm vis mp a b) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TCoArr a b d) = case shiftParamsDTy Zero c envLo (TCoArr a b d) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TCoArrR a b d) = case shiftParamsDTy Zero c envLo (TCoArrR a b d) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ (TCon _) = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TFam f as) = case shiftParamsDTy Zero c envLo (TFam f as) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (THidden e) = case shiftParamsDTy Zero c envLo (THidden e) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ (TPrim _) = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TSolo a) = case shiftParamsDTy Zero c envLo (TSolo a) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TApp f a) = case shiftParamsDTy Zero c envLo (TApp f a) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TCast t kc) = case shiftParamsDTy Zero c envLo (TCast t kc) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TCApp t co) = case shiftParamsDTy Zero c envLo (TCApp t co) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TPro d j ps fs) = case shiftParamsDTy Zero c envLo (TPro d j ps fs) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TTm e) = case shiftParamsDTy Zero c envLo (TTm e) of Refl -> Refl
+
+-- | Coherent substitution commutes with 'liftSizeMonoEv'.
+substLiftSizeMonoEv ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (x :: Nat) (sOut :: SizeSort) (envLo :: List Arg) (envHi :: List Arg) (ev :: SizeOrdEv) (t :: Ty) ->
+    substSizeOrd c (cohEvidence k0 e0) (liftSizeMonoEv x sOut envLo envHi ev t)
+        :~: liftSizeMonoEv x sOut (substArgs c (cohEvidence k0 e0) envLo) (substArgs c (cohEvidence k0 e0) envHi) (substSizeOrd c (cohEvidence k0 e0) ev) t
+substLiftSizeMonoEv c k0 e0 ur x _ envLo _ _ (TVar y) = case freshFlagTy x (TVar y) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envLo (TVar y) of Refl -> Refl
+    False -> Refl
+substLiftSizeMonoEv c k0 e0 ur x _ envLo envHi ev (TSizeUp t0) = case freshFlagTy x (TSizeUp t0) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envLo (TSizeUp t0) of Refl -> Refl
+    False -> case substLiftSizeMonoEv c k0 e0 ur x SortSize envLo envHi ev t0 of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur x _ envLo envHi ev (TSizeFin t0) = case freshFlagTy x (TSizeFin t0) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envLo (TSizeFin t0) of Refl -> Refl
+    False -> case substLiftSizeMonoEv c k0 e0 ur x SortSize envLo envHi ev t0 of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur x _ envLo envHi ev (TSizeMax t1 t2) = case freshFlagTy x (TSizeMax t1 t2) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envLo (TSizeMax t1 t2) of Refl -> Refl
+    False ->
+        case substLiftSizeMonoEv c k0 e0 ur x SortSize envLo envHi ev t1 of
+            Refl -> case substLiftSizeMonoEv c k0 e0 ur x SortSize envLo envHi ev t2 of
+                Refl -> case substParamsDUTy Zero c k0 e0 ur envHi t1 of
+                    Refl -> case substParamsDUTy Zero c k0 e0 ur envHi t2 of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TMatchability = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TMultiplicity = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TMultOne = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TMultMany = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TMultMul p q) = case substParamsDUTy Zero c k0 e0 ur envLo (TMultMul p q) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TSize = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TExtSize = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TSize0 = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TSizeInfty = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeLt s i j) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeLt s i j) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeLe s i j) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeLe s i j) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeSub a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeSub a b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TDelayed s i f) = case substParamsDUTy Zero c k0 e0 ur envLo (TDelayed s i f) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeArr p b) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeArr p b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TArr tm mf mp a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TArr tm mf mp a b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TAll tm mf k b) = case substParamsDUTy Zero c k0 e0 ur envLo (TAll tm mf k b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TExists fl k b) = case substParamsDUTy Zero c k0 e0 ur envLo (TExists fl k b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TPi tm vis mp a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TPi tm vis mp a b) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TCoArr a b d) = case substParamsDUTy Zero c k0 e0 ur envLo (TCoArr a b d) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TCoArrR a b d) = case substParamsDUTy Zero c k0 e0 ur envLo (TCoArrR a b d) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ (TCon _) = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TFam f as) = case substParamsDUTy Zero c k0 e0 ur envLo (TFam f as) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (THidden e) = case substParamsDUTy Zero c k0 e0 ur envLo (THidden e) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ (TPrim _) = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSolo a) = case substParamsDUTy Zero c k0 e0 ur envLo (TSolo a) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TApp f a) = case substParamsDUTy Zero c k0 e0 ur envLo (TApp f a) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TCast t kc) = case substParamsDUTy Zero c k0 e0 ur envLo (TCast t kc) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TCApp t co) = case substParamsDUTy Zero c k0 e0 ur envLo (TCApp t co) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TPro d j ps fs) = case substParamsDUTy Zero c k0 e0 ur envLo (TPro d j ps fs) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TTm e) = case substParamsDUTy Zero c k0 e0 ur envLo (TTm e) of Refl -> Refl
+
+-- | Shifting commutes with 'pushSizeSubOrd'.
+shiftPushSizeSubOrd ::
+    foreach (c :: Nat) (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (rel :: SizeOrdRel) (s :: SizeSort) (l :: Ty) (r :: Ty) (ordEv :: SizeOrdEv) ->
+    shiftSizeOrd c (pushSizeSubOrd dir x envA envB ev rel s l r ordEv)
+        :~: pushSizeSubOrd dir x (shiftArgs c envA) (shiftArgs c envB) (shiftSizeOrd c ev) rel s l r (shiftSizeOrd c ordEv)
+shiftPushSizeSubOrd c VarCov x envA envB ev SizeLt s _ r _ = case shiftLiftSizeMonoEv c x s envA envB ev r of Refl -> Refl
+shiftPushSizeSubOrd c VarCov x envA envB ev SizeLe s _ r _ = case shiftLiftSizeMonoEv c x s envA envB ev r of Refl -> Refl
+shiftPushSizeSubOrd c VarContra x envA envB ev SizeLt _ l _ _ = case shiftLiftSizeMonoEv c x SortSize envB envA ev l of Refl -> Refl
+shiftPushSizeSubOrd c VarContra x envA envB ev SizeLe s l _ _ = case shiftLiftSizeMonoEv c x s envB envA ev l of Refl -> Refl
+
+-- | Coherent substitution commutes with 'pushSizeSubOrd'.
+substPushSizeSubOrd ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (rel :: SizeOrdRel) (s :: SizeSort) (l :: Ty) (r :: Ty) (ordEv :: SizeOrdEv) ->
+    substSizeOrd c (cohEvidence k0 e0) (pushSizeSubOrd dir x envA envB ev rel s l r ordEv)
+        :~: pushSizeSubOrd dir x (substArgs c (cohEvidence k0 e0) envA) (substArgs c (cohEvidence k0 e0) envB) (substSizeOrd c (cohEvidence k0 e0) ev) rel s l r (substSizeOrd c (cohEvidence k0 e0) ordEv)
+substPushSizeSubOrd c k0 e0 ur VarCov x envA envB ev SizeLt s _ r _ = case substLiftSizeMonoEv c k0 e0 ur x s envA envB ev r of Refl -> Refl
+substPushSizeSubOrd c k0 e0 ur VarCov x envA envB ev SizeLe s _ r _ = case substLiftSizeMonoEv c k0 e0 ur x s envA envB ev r of Refl -> Refl
+substPushSizeSubOrd c k0 e0 ur VarContra x envA envB ev SizeLt _ l _ _ = case substLiftSizeMonoEv c k0 e0 ur x SortSize envB envA ev l of Refl -> Refl
+substPushSizeSubOrd c k0 e0 ur VarContra x envA envB ev SizeLe s l _ _ = case substLiftSizeMonoEv c k0 e0 ur x s envB envA ev l of Refl -> Refl
+
+-- | Shifting commutes with 'pushSizeSubTy'.
+shiftPushSizeSubTy ::
+    foreach (c :: Nat) (sig :: Sig) (x :: Nat) (dir :: VarianceDir) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (f :: Ty) ->
+    shiftSizeSub c (pushSizeSubTy sig x dir envA envB ev f)
+        :~: pushSizeSubTy sig x dir (shiftArgs c envA) (shiftArgs c envB) (shiftSizeOrd c ev) f
+shiftPushSizeSubTy c sig x dir envA envB ev (TArr tm mf mp a b) = case freshFlagTy x (TArr tm mf mp a b) of
+    True -> case shiftParamsDTy Zero c envA (TArr tm mf mp a b) of Refl -> Refl
+    False ->
+        case shiftParamsDTy Zero c envA mf of
+            Refl -> case shiftParamsDTy Zero c envA mp of
+                Refl -> case shiftPushSizeSubTy c sig x (flipVarDir dir) envB envA ev a of
+                    Refl -> case shiftPushSizeSubTy c sig x dir envA envB ev b of Refl -> Refl
+shiftPushSizeSubTy c _ x _ envA envB ev (TDelayed s bound fn) = case freshFlagTy x (TDelayed s bound fn) of
+    True -> case shiftParamsDTy Zero c envA (TDelayed s bound fn) of Refl -> Refl
+    False ->
+        case shiftParamsDTy Zero c envA bound of
+            Refl -> case shiftParamsDTy Zero c envB bound of
+                Refl -> case shiftParamsDTy Zero c envA fn of
+                    Refl -> case shiftLiftSizeMonoEv c x s envB envA ev bound of
+                        Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero (substParamsD Zero envA fn)) of
+                            Refl -> case shiftShiftTy (LEZero :: LE Zero c) (substParamsD Zero envA fn) of Refl -> Refl
+shiftPushSizeSubTy c sig x dir envA envB ev (TApp f1 f2) = case freshFlagTy x (TApp f1 f2) of
+    True -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+    False -> case tConSpine (TApp f1 f2) of
+        IsConSpine d' args -> case splitVaryingArg x args of
+            Just sp -> case sp of
+                VaryingArgSplit pre' mid' post' -> case declSizeSortAt sig d' (lenTys pre') of
+                    Just s' -> case dir of
+                        VarCov ->
+                            case shiftParamsDTys Zero c envA pre' of
+                                Refl -> case shiftParamsDTys Zero c envA post' of
+                                    Refl -> case shiftParamsDTy Zero c envA mid' of
+                                        Refl -> case shiftParamsDTy Zero c envB mid' of
+                                            Refl -> case shiftLiftSizeMonoEv c x s' envA envB ev mid' of Refl -> Refl
+                        VarContra ->
+                            case shiftParamsDTys Zero c envA pre' of
+                                Refl -> case shiftParamsDTys Zero c envA post' of
+                                    Refl -> case shiftParamsDTy Zero c envA mid' of
+                                        Refl -> case shiftParamsDTy Zero c envB mid' of
+                                            Refl -> case shiftLiftSizeMonoEv c x s' envB envA ev mid' of Refl -> Refl
+                    Nothing -> case dir of
+                        VarCov -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+                        VarContra -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+            Nothing -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+        IsCastSpine -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+        NoConSpine -> case shiftParamsDTy Zero c envA (TApp f1 f2) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TVar y) = case shiftParamsDTy Zero c envA (TVar y) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TMatchability = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TMultiplicity = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TMultOne = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TMultMany = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TMultMul p q) = case shiftParamsDTy Zero c envA (TMultMul p q) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TSize = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TExtSize = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TSize0 = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeUp i) = case shiftParamsDTy Zero c envA (TSizeUp i) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeMax i j) = case shiftParamsDTy Zero c envA (TSizeMax i j) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeFin i) = case shiftParamsDTy Zero c envA (TSizeFin i) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TSizeInfty = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeLt s i j) = case shiftParamsDTy Zero c envA (TSizeLt s i j) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeLe s i j) = case shiftParamsDTy Zero c envA (TSizeLe s i j) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeSub a b) = case shiftParamsDTy Zero c envA (TSizeSub a b) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeArr p b) = case shiftParamsDTy Zero c envA (TSizeArr p b) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TAll tm mf k b) = case shiftParamsDTy Zero c envA (TAll tm mf k b) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TExists fl k b) = case shiftParamsDTy Zero c envA (TExists fl k b) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TPi tm vis mp a b) = case shiftParamsDTy Zero c envA (TPi tm vis mp a b) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TCoArr a b d) = case shiftParamsDTy Zero c envA (TCoArr a b d) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TCoArrR a b d) = case shiftParamsDTy Zero c envA (TCoArrR a b d) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ (TCon _) = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TFam f as) = case shiftParamsDTy Zero c envA (TFam f as) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (THidden e) = case shiftParamsDTy Zero c envA (THidden e) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ (TPrim _) = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TSolo a) = case shiftParamsDTy Zero c envA (TSolo a) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TCast t kc) = case shiftParamsDTy Zero c envA (TCast t kc) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TCApp t co) = case shiftParamsDTy Zero c envA (TCApp t co) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TPro d j ps fs) = case shiftParamsDTy Zero c envA (TPro d j ps fs) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TTm e) = case shiftParamsDTy Zero c envA (TTm e) of Refl -> Refl
+
+-- | Coherent substitution commutes with 'pushSizeSubTy'.
+substPushSizeSubTy ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (sig :: Sig) (x :: Nat) (dir :: VarianceDir) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (f :: Ty) ->
+    substSizeSub c (cohEvidence k0 e0) (pushSizeSubTy sig x dir envA envB ev f)
+        :~: pushSizeSubTy sig x dir (substArgs c (cohEvidence k0 e0) envA) (substArgs c (cohEvidence k0 e0) envB) (substSizeOrd c (cohEvidence k0 e0) ev) f
+substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev (TArr tm mf mp a b) = case freshFlagTy x (TArr tm mf mp a b) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envA (TArr tm mf mp a b) of Refl -> Refl
+    False ->
+        case substParamsDUTy Zero c k0 e0 ur envA mf of
+            Refl -> case substParamsDUTy Zero c k0 e0 ur envA mp of
+                Refl -> case substPushSizeSubTy c k0 e0 ur sig x (flipVarDir dir) envB envA ev a of
+                    Refl -> case substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev b of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ x _ envA envB ev (TDelayed s bound fn) = case freshFlagTy x (TDelayed s bound fn) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envA (TDelayed s bound fn) of Refl -> Refl
+    False ->
+        case substParamsDUTy Zero c k0 e0 ur envA bound of
+            Refl -> case substParamsDUTy Zero c k0 e0 ur envB bound of
+                Refl -> case substParamsDUTy Zero c k0 e0 ur envA fn of
+                    Refl -> case substLiftSizeMonoEv c k0 e0 ur x s envB envA ev bound of
+                        Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k0 e0)) (shiftTy Zero (substParamsD Zero envA fn)) of
+                            Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) (substParamsD Zero envA fn) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev (TApp f1 f2) = case freshFlagTy x (TApp f1 f2) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+    False -> case tConSpine (TApp f1 f2) of
+        IsConSpine d' args -> case splitVaryingArg x args of
+            Just sp -> case sp of
+                VaryingArgSplit pre' mid' post' -> case declSizeSortAt sig d' (lenTys pre') of
+                    Just s' -> case dir of
+                        VarCov ->
+                            case substParamsDUTys Zero c k0 e0 ur envA pre' of
+                                Refl -> case substParamsDUTys Zero c k0 e0 ur envA post' of
+                                    Refl -> case substParamsDUTy Zero c k0 e0 ur envA mid' of
+                                        Refl -> case substParamsDUTy Zero c k0 e0 ur envB mid' of
+                                            Refl -> case substLiftSizeMonoEv c k0 e0 ur x s' envA envB ev mid' of Refl -> Refl
+                        VarContra ->
+                            case substParamsDUTys Zero c k0 e0 ur envA pre' of
+                                Refl -> case substParamsDUTys Zero c k0 e0 ur envA post' of
+                                    Refl -> case substParamsDUTy Zero c k0 e0 ur envA mid' of
+                                        Refl -> case substParamsDUTy Zero c k0 e0 ur envB mid' of
+                                            Refl -> case substLiftSizeMonoEv c k0 e0 ur x s' envB envA ev mid' of Refl -> Refl
+                    Nothing -> case dir of
+                        VarCov -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+                        VarContra -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+            Nothing -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+        IsCastSpine -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+        NoConSpine -> case substParamsDUTy Zero c k0 e0 ur envA (TApp f1 f2) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TVar y) = case substParamsDUTy Zero c k0 e0 ur envA (TVar y) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TMatchability = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TMultiplicity = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TMultOne = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TMultMany = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TMultMul p q) = case substParamsDUTy Zero c k0 e0 ur envA (TMultMul p q) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TSize = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TExtSize = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TSize0 = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeUp i) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeUp i) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeMax i j) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeMax i j) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeFin i) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeFin i) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TSizeInfty = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeLt s i j) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeLt s i j) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeLe s i j) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeLe s i j) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeSub a b) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeSub a b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeArr p b) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeArr p b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TAll tm mf k b) = case substParamsDUTy Zero c k0 e0 ur envA (TAll tm mf k b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TExists fl k b) = case substParamsDUTy Zero c k0 e0 ur envA (TExists fl k b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TPi tm vis mp a b) = case substParamsDUTy Zero c k0 e0 ur envA (TPi tm vis mp a b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TCoArr a b d) = case substParamsDUTy Zero c k0 e0 ur envA (TCoArr a b d) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TCoArrR a b d) = case substParamsDUTy Zero c k0 e0 ur envA (TCoArrR a b d) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ (TCon _) = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TFam f as) = case substParamsDUTy Zero c k0 e0 ur envA (TFam f as) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (THidden e) = case substParamsDUTy Zero c k0 e0 ur envA (THidden e) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ (TPrim _) = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSolo a) = case substParamsDUTy Zero c k0 e0 ur envA (TSolo a) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TCast t kc) = case substParamsDUTy Zero c k0 e0 ur envA (TCast t kc) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TCApp t co) = case substParamsDUTy Zero c k0 e0 ur envA (TCApp t co) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TPro d j ps fs) = case substParamsDUTy Zero c k0 e0 ur envA (TPro d j ps fs) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TTm e) = case substParamsDUTy Zero c k0 e0 ur envA (TTm e) of Refl -> Refl
+
+-- | Shifting commutes with 'pushSizeSubKos'.
+shiftPushSizeSubKos ::
+    foreach (c :: Nat) (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    shiftRArgs c (pushSizeSubKos dir x envA envB ev slots xs kos es)
+        :~: pushSizeSubKos dir x (shiftArgs c envA) (shiftArgs c envB) (shiftSizeOrd c ev) slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
+shiftPushSizeSubKos _ _ _ _ _ _ [] _ _ _ = Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    shiftPushSizeSubKos c dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+shiftPushSizeSubKos c dir x envA envB ev (SEx _ : slots) [] kos es =
+    shiftPushSizeSubKos c dir (Succ x) envA envB ev slots [] kos es
+shiftPushSizeSubKos c dir x envA envB ev (SEq _ : slots) xs (RANom co : kos) es =
+    case shiftPushSizeSubKos c dir (Succ x) (ArgCo co : envA) (ArgCo co : envB) ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEq _ : slots) xs (RARep _ : kos) es =
+    case shiftPushSizeSubKos c dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEq _ : slots) xs (RAPhant _ _ : kos) es =
+    case shiftPushSizeSubKos c dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEq _ : slots) xs (RASizeOrd _ : kos) es =
+    case shiftPushSizeSubKos c dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEq _ : slots) xs (RASizeSub _ : kos) es =
+    case shiftPushSizeSubKos c dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos _ _ _ _ _ _ (SEq _ : _) _ [] _ = Refl
+shiftPushSizeSubKos c dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos _ _ _ _ _ _ (SEqR _ : _) _ [] _ = Refl
+shiftPushSizeSubKos c dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    shiftPushSizeSubKos c dir x envA envB ev slots xs kos es
+shiftPushSizeSubKos c dir x envA envB ev (SPrimField _ : slots) xs kos [] =
+    shiftPushSizeSubKos c dir x envA envB ev slots xs kos []
+shiftPushSizeSubKos c dir x envA envB ev (SSizeOrd rel s l r : slots) xs (RASizeOrd ordEv : kos) es =
+    case shiftPushSizeSubOrd c dir x envA envB ev rel s l r ordEv of
+        Refl -> case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RANom _ : kos) es =
+    case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RARep _ : kos) es =
+    case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RAPhant _ _ : kos) es =
+    case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos c dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RASizeSub _ : kos) es =
+    case shiftPushSizeSubKos c dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubKos _ _ _ _ _ _ (SSizeOrd _ _ _ _ : _) _ [] _ = Refl
+shiftPushSizeSubKos c dir x envA envB ev (SField _ _ : slots) xs kos (e : es) =
+    case shiftReflect c e of
+        Refl -> shiftPushSizeSubKos c dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es
+shiftPushSizeSubKos c dir x envA envB ev (SField _ _ : slots) xs kos [] =
+    shiftPushSizeSubKos c dir (Succ x) envA envB ev slots xs kos []
+
+-- | Coherent substitution commutes with 'pushSizeSubKos'.
+substPushSizeSubKos ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    substRArgs c (cohEvidence k0 e0) (pushSizeSubKos dir x envA envB ev slots xs kos es)
+        :~: pushSizeSubKos dir x (substArgs c (cohEvidence k0 e0) envA) (substArgs c (cohEvidence k0 e0) envB) (substSizeOrd c (cohEvidence k0 e0) ev) slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es)
+substPushSizeSubKos _ _ _ _ _ _ _ _ _ [] _ _ _ = Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    substPushSizeSubKos c k0 e0 ur dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEx _ : slots) [] kos es =
+    substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots [] kos es
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEq _ : slots) xs (RANom co : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir (Succ x) (ArgCo co : envA) (ArgCo co : envB) ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEq _ : slots) xs (RARep _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEq _ : slots) xs (RAPhant _ _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEq _ : slots) xs (RASizeOrd _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEq _ : slots) xs (RASizeSub _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos _ _ _ _ _ _ _ _ _ (SEq _ : _) _ [] _ = Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos _ _ _ _ _ _ _ _ _ (SEqR _ : _) _ [] _ = Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SPrimField _ : slots) xs kos [] =
+    substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos []
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SSizeOrd rel s l r : slots) xs (RASizeOrd ordEv : kos) es =
+    case substPushSizeSubOrd c k0 e0 ur dir x envA envB ev rel s l r ordEv of
+        Refl -> case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RANom _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RARep _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RAPhant _ _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (RASizeSub _ : kos) es =
+    case substPushSizeSubKos c k0 e0 ur dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubKos _ _ _ _ _ _ _ _ _ (SSizeOrd _ _ _ _ : _) _ [] _ = Refl
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SField _ _ : slots) xs kos (e : es) =
+    case substReflect c k0 e0 e of
+        Refl -> substPushSizeSubKos c k0 e0 ur dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es
+substPushSizeSubKos c k0 e0 ur dir x envA envB ev (SField _ _ : slots) xs kos [] =
+    substPushSizeSubKos c k0 e0 ur dir (Succ x) envA envB ev slots xs kos []
+
+-- | Shifting commutes with 'pushSizeSubEs'.
+shiftPushSizeSubEs ::
+    foreach (c :: Nat) (sig :: Sig) (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    shiftEs c (pushSizeSubEs sig dir x envA envB ev slots xs kos es)
+        :~: pushSizeSubEs sig dir x (shiftArgs c envA) (shiftArgs c envB) (shiftSizeOrd c ev) slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
+shiftPushSizeSubEs _ _ _ _ _ _ _ [] _ _ _ = Refl
+shiftPushSizeSubEs c sig dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    shiftPushSizeSubEs c sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEx _ : slots) [] kos es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots [] kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs (RANom co : kos) es =
+    shiftPushSizeSubEs c sig dir (Succ x) (ArgCo co : envA) (ArgCo co : envB) ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs (RARep _ : kos) es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs (RAPhant _ _ : kos) es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs (RASizeOrd _ : kos) es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs (RASizeSub _ : kos) es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEq _ : slots) xs [] es =
+    shiftPushSizeSubEs c sig dir (Succ x) envA envB ev slots xs [] es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    shiftPushSizeSubEs c sig dir x envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SEqR _ : slots) xs [] es =
+    shiftPushSizeSubEs c sig dir x envA envB ev slots xs [] es
+shiftPushSizeSubEs c sig dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    case shiftPushSizeSubEs c sig dir x envA envB ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubEs _ _ _ _ _ _ _ (SPrimField _ : _) _ _ [] = Refl
+shiftPushSizeSubEs c sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es =
+    shiftPushSizeSubEs c sig dir x envA envB ev slots xs kos es
+shiftPushSizeSubEs c sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs [] es =
+    shiftPushSizeSubEs c sig dir x envA envB ev slots xs [] es
+shiftPushSizeSubEs c sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) =
+    case freshFlagTy x f of
+        True -> case shiftReflect c e of
+            Refl -> case shiftPushSizeSubEs c sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+        False -> case shiftPushSizeSubTy c sig x dir envA envB ev f of
+            Refl -> case shiftReflect c e of
+                Refl -> case shiftPushSizeSubEs c sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+shiftPushSizeSubEs _ _ _ _ _ _ _ (SField _ _ : _) _ _ [] = Refl
+
+-- | Coherent substitution commutes with 'pushSizeSubEs'.
+substPushSizeSubEs ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (sig :: Sig) (dir :: VarianceDir) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    substEs c (cohEvidence k0 e0) (pushSizeSubEs sig dir x envA envB ev slots xs kos es)
+        :~: pushSizeSubEs sig dir x (substArgs c (cohEvidence k0 e0) envA) (substArgs c (cohEvidence k0 e0) envB) (substSizeOrd c (cohEvidence k0 e0) ev) slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es)
+substPushSizeSubEs _ _ _ _ _ _ _ _ _ _ [] _ _ _ = Refl
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEx _ : slots) [] kos es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots [] kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs (RANom co : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) (ArgCo co : envA) (ArgCo co : envB) ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs (RARep _ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs (RAPhant _ _ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs (RASizeOrd _ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs (RASizeSub _ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEq _ : slots) xs [] es =
+    substPushSizeSubEs c k0 e0 ur sig dir (Succ x) envA envB ev slots xs [] es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SEqR _ : slots) xs [] es =
+    substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev slots xs [] es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    case substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev slots xs kos es of Refl -> Refl
+substPushSizeSubEs _ _ _ _ _ _ _ _ _ _ (SPrimField _ : _) _ _ [] = Refl
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es =
+    substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev slots xs kos es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs [] es =
+    substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev slots xs [] es
+substPushSizeSubEs c k0 e0 ur sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) =
+    case freshFlagTy x f of
+        True -> case substReflect c k0 e0 e of
+            Refl -> case substPushSizeSubEs c k0 e0 ur sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+        False -> case substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev f of
+            Refl -> case substReflect c k0 e0 e of
+                Refl -> case substPushSizeSubEs c k0 e0 ur sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es of Refl -> Refl
+substPushSizeSubEs _ _ _ _ _ _ _ _ _ _ (SField _ _ : _) _ _ [] = Refl
+
+-- | Shifting commutes with 'pushCloseCoXs'.
+shiftPushCloseCoXs ::
+    foreach (c :: Nat) (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) ->
+    shiftTys c (pushCloseCoXs plan ord xs) :~: pushCloseCoXs (shiftCloseCoSlots c plan) ord (shiftTys (Succ c) xs)
+shiftPushCloseCoXs _ [] _ _ = Refl
+shiftPushCloseCoXs _ (_ : _) [] _ = Refl
+shiftPushCloseCoXs c (_ : plan) (TagTy : ord) (x : xs) =
+    case shiftInstTy Zero c LEZero (typeRepl TSize0) x of
+        Refl -> case shiftPushCloseCoXs c plan ord xs of Refl -> Refl
+shiftPushCloseCoXs c (_ : plan) (TagTy : ord) [] = shiftPushCloseCoXs c plan ord []
+shiftPushCloseCoXs c (_ : plan) (TagTyK : ord) (x : xs) =
+    case shiftInstTy Zero c LEZero (typeRepl TSize0) x of
+        Refl -> case shiftPushCloseCoXs c plan ord xs of Refl -> Refl
+shiftPushCloseCoXs c (_ : plan) (TagTyK : ord) [] = shiftPushCloseCoXs c plan ord []
+shiftPushCloseCoXs c (_ : plan) (TagTyArr : ord) (x : xs) =
+    case shiftInstTy Zero c LEZero (typeRepl TSize0) x of
+        Refl -> case shiftPushCloseCoXs c plan ord xs of Refl -> Refl
+shiftPushCloseCoXs c (_ : plan) (TagTyArr : ord) [] = shiftPushCloseCoXs c plan ord []
+shiftPushCloseCoXs c (_ : plan) (TagCo : ord) xs = shiftPushCloseCoXs c plan ord xs
+shiftPushCloseCoXs c (_ : plan) (TagTm : ord) xs = shiftPushCloseCoXs c plan ord xs
+shiftPushCloseCoXs c (_ : plan) (TagPrim : ord) xs = shiftPushCloseCoXs c plan ord xs
+
+-- | Substitution commutes with 'pushCloseCoXs'.
+substPushCloseCoXs ::
+    foreach (c :: Nat) (s :: Repl) (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) ->
+    substTys c s (pushCloseCoXs plan ord xs) :~: pushCloseCoXs (substCloseCoSlots c s plan) ord (substTys (Succ c) (shiftRepl Zero s) xs)
+substPushCloseCoXs _ _ [] _ _ = Refl
+substPushCloseCoXs _ _ (_ : _) [] _ = Refl
+substPushCloseCoXs c s (_ : plan) (TagTy : ord) (x : xs) =
+    case substSubstTy Zero c LEZero s (typeRepl TSize0) x of
+        Refl -> case substPushCloseCoXs c s plan ord xs of Refl -> Refl
+substPushCloseCoXs c s (_ : plan) (TagTy : ord) [] = substPushCloseCoXs c s plan ord []
+substPushCloseCoXs c s (_ : plan) (TagTyK : ord) (x : xs) =
+    case substSubstTy Zero c LEZero s (typeRepl TSize0) x of
+        Refl -> case substPushCloseCoXs c s plan ord xs of Refl -> Refl
+substPushCloseCoXs c s (_ : plan) (TagTyK : ord) [] = substPushCloseCoXs c s plan ord []
+substPushCloseCoXs c s (_ : plan) (TagTyArr : ord) (x : xs) =
+    case substSubstTy Zero c LEZero s (typeRepl TSize0) x of
+        Refl -> case substPushCloseCoXs c s plan ord xs of Refl -> Refl
+substPushCloseCoXs c s (_ : plan) (TagTyArr : ord) [] = substPushCloseCoXs c s plan ord []
+substPushCloseCoXs c s (_ : plan) (TagCo : ord) xs = substPushCloseCoXs c s plan ord xs
+substPushCloseCoXs c s (_ : plan) (TagTm : ord) xs = substPushCloseCoXs c s plan ord xs
+substPushCloseCoXs c s (_ : plan) (TagPrim : ord) xs = substPushCloseCoXs c s plan ord xs
+
+-- | Shifting commutes with 'pushCloseCoKos'.
+shiftPushCloseCoKos ::
+    foreach (c :: Nat) (plan :: List CloseCoSlot) (ord :: List SlotTag) (kos :: List RArg) ->
+    shiftRArgs c (pushCloseCoKos plan ord kos) :~: pushCloseCoKos (shiftCloseCoSlots c plan) ord (shiftRArgs (Succ c) kos)
+shiftPushCloseCoKos _ [] _ _ = Refl
+shiftPushCloseCoKos _ (_ : _) [] _ = Refl
+shiftPushCloseCoKos c (_ : plan) (TagTy : ord) kos = shiftPushCloseCoKos c plan ord kos
+shiftPushCloseCoKos c (_ : plan) (TagTyK : ord) kos = shiftPushCloseCoKos c plan ord kos
+shiftPushCloseCoKos c (_ : plan) (TagTyArr : ord) kos = shiftPushCloseCoKos c plan ord kos
+shiftPushCloseCoKos c (_ : plan) (TagCo : ord) (k : kos) =
+    case shiftInstRArg Zero c LEZero (typeRepl TSize0) k of
+        Refl -> case shiftPushCloseCoKos c plan ord kos of Refl -> Refl
+shiftPushCloseCoKos c (_ : plan) (TagCo : ord) [] = shiftPushCloseCoKos c plan ord []
+shiftPushCloseCoKos c (_ : plan) (TagTm : ord) kos = shiftPushCloseCoKos c plan ord kos
+shiftPushCloseCoKos c (_ : plan) (TagPrim : ord) kos = shiftPushCloseCoKos c plan ord kos
+
+-- | Substitution commutes with 'pushCloseCoKos'.
+substPushCloseCoKos ::
+    foreach (c :: Nat) (s :: Repl) (plan :: List CloseCoSlot) (ord :: List SlotTag) (kos :: List RArg) ->
+    substRArgs c s (pushCloseCoKos plan ord kos) :~: pushCloseCoKos (substCloseCoSlots c s plan) ord (substRArgs (Succ c) (shiftRepl Zero s) kos)
+substPushCloseCoKos _ _ [] _ _ = Refl
+substPushCloseCoKos _ _ (_ : _) [] _ = Refl
+substPushCloseCoKos c s (_ : plan) (TagTy : ord) kos = substPushCloseCoKos c s plan ord kos
+substPushCloseCoKos c s (_ : plan) (TagTyK : ord) kos = substPushCloseCoKos c s plan ord kos
+substPushCloseCoKos c s (_ : plan) (TagTyArr : ord) kos = substPushCloseCoKos c s plan ord kos
+substPushCloseCoKos c s (_ : plan) (TagCo : ord) (k : kos) =
+    case substSubstRArg Zero c LEZero s (typeRepl TSize0) k of
+        Refl -> case substPushCloseCoKos c s plan ord kos of Refl -> Refl
+substPushCloseCoKos c s (_ : plan) (TagCo : ord) [] = substPushCloseCoKos c s plan ord []
+substPushCloseCoKos c s (_ : plan) (TagTm : ord) kos = substPushCloseCoKos c s plan ord kos
+substPushCloseCoKos c s (_ : plan) (TagPrim : ord) kos = substPushCloseCoKos c s plan ord kos
+
+-- | Shifting commutes with 'pushCloseCoEs'.
+shiftPushCloseCoEs ::
+    foreach (c :: Nat) (plan :: List CloseCoSlot) (ord :: List SlotTag) (es :: List Expr) ->
+    shiftEs c (pushCloseCoEs plan ord es) :~: pushCloseCoEs (shiftCloseCoSlots c plan) ord (shiftEs (Succ c) es)
+shiftPushCloseCoEs _ [] _ _ = Refl
+shiftPushCloseCoEs _ (_ : _) [] _ = Refl
+shiftPushCloseCoEs c (_ : plan) (TagTy : ord) es = shiftPushCloseCoEs c plan ord es
+shiftPushCloseCoEs c (_ : plan) (TagTyK : ord) es = shiftPushCloseCoEs c plan ord es
+shiftPushCloseCoEs c (_ : plan) (TagTyArr : ord) es = shiftPushCloseCoEs c plan ord es
+shiftPushCloseCoEs c (_ : plan) (TagCo : ord) es = shiftPushCloseCoEs c plan ord es
+shiftPushCloseCoEs c (_ : plan) (TagPrim : ord) (e : es) =
+    case shiftInstE Zero c LEZero (typeRepl TSize0) e of
+        Refl -> case shiftPushCloseCoEs c plan ord es of Refl -> Refl
+shiftPushCloseCoEs c (_ : plan) (TagPrim : ord) [] = shiftPushCloseCoEs c plan ord []
+shiftPushCloseCoEs c (CCSlotFresh : plan) (TagTm : ord) (e : es) =
+    case shiftInstE Zero c LEZero (typeRepl TSize0) e of
+        Refl -> case shiftPushCloseCoEs c plan ord es of Refl -> Refl
+shiftPushCloseCoEs c (CCSlotClose _ : plan) (TagTm : ord) (_ : es) =
+    case shiftPushCloseCoEs c plan ord es of Refl -> Refl
+shiftPushCloseCoEs c (CCSlotFresh : plan) (TagTm : ord) [] = shiftPushCloseCoEs c plan ord []
+shiftPushCloseCoEs c (CCSlotClose _ : plan) (TagTm : ord) [] = shiftPushCloseCoEs c plan ord []
+
+-- | Substitution commutes with 'pushCloseCoEs'.
+substPushCloseCoEs ::
+    foreach (c :: Nat) (s :: Repl) (plan :: List CloseCoSlot) (ord :: List SlotTag) (es :: List Expr) ->
+    substEs c s (pushCloseCoEs plan ord es) :~: pushCloseCoEs (substCloseCoSlots c s plan) ord (substEs (Succ c) (shiftRepl Zero s) es)
+substPushCloseCoEs _ _ [] _ _ = Refl
+substPushCloseCoEs _ _ (_ : _) [] _ = Refl
+substPushCloseCoEs c s (_ : plan) (TagTy : ord) es = substPushCloseCoEs c s plan ord es
+substPushCloseCoEs c s (_ : plan) (TagTyK : ord) es = substPushCloseCoEs c s plan ord es
+substPushCloseCoEs c s (_ : plan) (TagTyArr : ord) es = substPushCloseCoEs c s plan ord es
+substPushCloseCoEs c s (_ : plan) (TagCo : ord) es = substPushCloseCoEs c s plan ord es
+substPushCloseCoEs c s (_ : plan) (TagPrim : ord) (e : es) =
+    case substSubstE Zero c LEZero s (typeRepl TSize0) e of
+        Refl -> case substPushCloseCoEs c s plan ord es of Refl -> Refl
+substPushCloseCoEs c s (_ : plan) (TagPrim : ord) [] = substPushCloseCoEs c s plan ord []
+substPushCloseCoEs c s (CCSlotFresh : plan) (TagTm : ord) (e : es) =
+    case substSubstE Zero c LEZero s (typeRepl TSize0) e of
+        Refl -> case substPushCloseCoEs c s plan ord es of Refl -> Refl
+substPushCloseCoEs c s (CCSlotClose _ : plan) (TagTm : ord) (_ : es) =
+    case substPushCloseCoEs c s plan ord es of Refl -> Refl
+substPushCloseCoEs c s (CCSlotFresh : plan) (TagTm : ord) [] = substPushCloseCoEs c s plan ord []
+substPushCloseCoEs c s (CCSlotClose _ : plan) (TagTm : ord) [] = substPushCloseCoEs c s plan ord []
+
+-- | Shifting preserves 'Lookup' in a 'CCTCon' plan table.
+lookupShiftCloseCoPlans ::
+    foreach (c0 :: Nat) ->
+    Lookup plans c plan ->
+    Lookup (shiftCloseCoPlans c0 plans) c (shiftCloseCoSlots c0 plan)
+lookupShiftCloseCoPlans _ LHere = LHere
+lookupShiftCloseCoPlans c0 (LThere l) = LThere (lookupShiftCloseCoPlans c0 l)
+
+-- | Substitution preserves 'Lookup' in a 'CCTCon' plan table.
+lookupSubstCloseCoPlans ::
+    foreach (c0 :: Nat) (s :: Repl) ->
+    Lookup plans c plan ->
+    Lookup (substCloseCoPlans c0 s plans) c (substCloseCoSlots c0 s plan)
+lookupSubstCloseCoPlans _ _ LHere = LHere
+lookupSubstCloseCoPlans c0 s (LThere l) = LThere (lookupSubstCloseCoPlans c0 s l)

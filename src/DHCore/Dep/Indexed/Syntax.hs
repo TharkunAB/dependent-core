@@ -274,6 +274,21 @@ data SizeSubEv s where
     SubTrans :: SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n)
     SubFun :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n)
     SubDelay :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeSubEv (Bounds (Succ (Succ d)) (Succ (Succ n))) -> SizeSubEv (Bounds d n)
+    SubCov :: R.SizeSort -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeSubEv (Bounds d n)
+    SubContra :: R.SizeSort -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeSubEv (Bounds d n)
+
+-- | The scope-indexed form of 'R.CloseCoSlot'.
+type CloseCoSlot :: Scope -> Type
+data CloseCoSlot s where
+    CCSlotFresh :: CloseCoSlot (Bounds d n)
+    CCSlotClose :: CloseCoTarget (Bounds d n) -> CloseCoSlot (Bounds d n)
+
+-- | The scope-indexed form of 'R.CloseCoTarget'.
+type CloseCoTarget :: Scope -> Type
+data CloseCoTarget s where
+    CCTCon :: Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> List (List (CloseCoSlot (Bounds d n))) -> CloseCoTarget (Bounds d n)
+    CCTDelay :: Ty (Bounds d n) -> CloseCoTarget (Bounds d n)
+    CCTArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> CloseCoTarget (Bounds d n) -> CloseCoTarget (Bounds d n)
 
 -- | The scope-indexed form of 'R.Expr'.
 type Expr :: Scope -> Type
@@ -318,6 +333,7 @@ data Expr s where
     EDelay :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EForce :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     ECoerceSize :: Expr (Bounds d n) -> SizeSubEv (Bounds d n) -> Expr (Bounds d n)
+    ECloseCo :: CloseCoTarget (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECon :: Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
     ECaseLit :: Expr (Bounds d n) -> Ty (Bounds d n) -> List R.PrimLit -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
@@ -546,6 +562,29 @@ forgetSizeSub (SubRefl x0) = R.SubRefl (forgetTy x0)
 forgetSizeSub (SubTrans x0 x1) = R.SubTrans (forgetSizeSub x0) (forgetSizeSub x1)
 forgetSizeSub (SubFun tm x0 x1 x2 x3) = R.SubFun tm (forgetTy x0) (forgetTy x1) (forgetSizeSub x2) (forgetSizeSub x3)
 forgetSizeSub (SubDelay s x0 x1 x2 x3 x4 x5) = R.SubDelay s (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3) (forgetSizeOrd x4) (forgetSizeSub x5)
+forgetSizeSub (SubCov s d pre post i j ev) = R.SubCov s d (forgetTys pre) (forgetTys post) (forgetTy i) (forgetTy j) (forgetSizeOrd ev)
+forgetSizeSub (SubContra s d pre post i j ev) = R.SubContra s d (forgetTys pre) (forgetTys post) (forgetTy i) (forgetTy j) (forgetSizeOrd ev)
+
+-- | Forget the finite bounds of CloseCoSlot.
+forgetCloseCoSlot :: forall {s :: Scope}. CloseCoSlot s -> R.CloseCoSlot
+forgetCloseCoSlot CCSlotFresh = R.CCSlotFresh
+forgetCloseCoSlot (CCSlotClose tgt) = R.CCSlotClose (forgetCloseCoTarget tgt)
+
+-- | Forget the finite bounds of CloseCoSlots.
+forgetCloseCoSlots :: forall {s :: Scope}. List (CloseCoSlot s) -> List R.CloseCoSlot
+forgetCloseCoSlots [] = []
+forgetCloseCoSlots (x : xs) = forgetCloseCoSlot x : forgetCloseCoSlots xs
+
+-- | Forget the finite bounds of CloseCoPlans.
+forgetCloseCoPlans :: forall {s :: Scope}. List (List (CloseCoSlot s)) -> List (List R.CloseCoSlot)
+forgetCloseCoPlans [] = []
+forgetCloseCoPlans (x : xs) = forgetCloseCoSlots x : forgetCloseCoPlans xs
+
+-- | Forget the finite bounds of CloseCoTarget.
+forgetCloseCoTarget :: forall {s :: Scope}. CloseCoTarget s -> R.CloseCoTarget
+forgetCloseCoTarget (CCTCon d pre post plans) = R.CCTCon d (forgetTys pre) (forgetTys post) (forgetCloseCoPlans plans)
+forgetCloseCoTarget (CCTDelay fn) = R.CCTDelay (forgetTy fn)
+forgetCloseCoTarget (CCTArr tm mf mp a tgt) = R.CCTArr tm (forgetTy mf) (forgetTy mp) (forgetTy a) (forgetCloseCoTarget tgt)
 
 -- | Forget the finite bounds of E.
 forgetE :: forall {s :: Scope}. Expr s -> R.Expr
@@ -589,6 +628,7 @@ forgetE (ESizeSubApp x0 x1) = R.ESizeSubApp (forgetE x0) (forgetSizeSub x1)
 forgetE (EDelay s x0 x1 x2) = R.EDelay s (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EForce x0 x1 x2) = R.EForce (forgetTy x0) (forgetSizeOrd x1) (forgetE x2)
 forgetE (ECoerceSize x0 x1) = R.ECoerceSize (forgetE x0) (forgetSizeSub x1)
+forgetE (ECloseCo tgt body) = R.ECloseCo (forgetCloseCoTarget tgt) (forgetE body)
 forgetE (ECon x0 x1 x2 x3 x4 x5 x6) = R.ECon x0 x1 (forgetTys x2) x3 (forgetTys x4) (forgetRArgs x5) (forgetEs x6)
 forgetE (ECaseLit x0 x1 x2 x3 x4) = R.ECaseLit (forgetE x0) (forgetTy x1) x2 (forgetEs x3) (forgetE x4)
 forgetE (ECase x0 x1 x2 x3) = R.ECase (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)

@@ -2133,6 +2133,7 @@ decodeEncodeExprOnly (ESizeSubApp _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EDelay _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EForce _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ECoerceSize _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ECloseCo _ _) _ eq = case eq of {}
 
 decodeEncodeExprsOnly :: foreach (es :: List Expr) (es' :: List Expr) -> decodeExprs (encodeExprs es) :~: Just es' -> es :~: es'
 decodeEncodeExprsOnly [] _ eq = justInj eq

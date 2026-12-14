@@ -5,11 +5,11 @@
 module DHCore.Dep.Indexed.Reduce.Value (value, castValue) where
 
 import DHCore.Dep.Indexed
-import qualified DHCore.Dep.Indexed.Reduce.Fields as F
+import DHCore.Dep.Indexed.Reduce.Fields qualified as F
 import DHCore.Dep.Sig (Sig)
-import qualified DHCore.Dep.Step as R
-import qualified DHCore.Dep.Syntax as RS
-import DHCore.Dep.Typing (Entry)
+import DHCore.Dep.Step qualified as R
+import DHCore.Dep.Syntax qualified as RS
+import DHCore.Dep.Typing (Entry, IsCloseCoVal (..))
 import Data.Nat.Dependent (Nat)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -31,6 +31,14 @@ isAtomSizeSubDec (SSubVar _) = Nothing
 isAtomSizeSubDec (SubCast _ _) = Nothing
 isAtomSizeSubDec (SubRefl _) = Nothing
 isAtomSizeSubDec (SubTrans _ _) = Nothing
+isAtomSizeSubDec (SubCov _ _ _ _ _ _ _) = Nothing
+isAtomSizeSubDec (SubContra _ _ _ _ _ _ _) = Nothing
+
+-- | Recognize whether a finite close-co target yields a value.
+isCloseCoValDec :: forall {s}. foreach (tgt :: CloseCoTarget s) -> Maybe (IsCloseCoVal (forgetCloseCoTarget tgt))
+isCloseCoValDec (CCTDelay _) = Just ICCVDelay
+isCloseCoValDec (CCTArr _ _ _ _ _) = Just ICCVArr
+isCloseCoValDec (CCTCon _ _ _ _) = Nothing
 
 -- | Recognize premise-free finite values, including constructors with ready strict fields.
 value :: forall {d :: Nat} {n :: Nat} (g :: List Entry). foreach (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (R.Value sig g (forgetE e))
@@ -57,6 +65,10 @@ value sig (ECoerceSize v sc) = do
     eq <- isAtomSizeSubDec sc
     vv <- value sig v
     pure (R.VCoerceSize eq vv)
+value sig (ECloseCo tgt v) = do
+    iccv <- isCloseCoValDec tgt
+    vv <- value sig v
+    pure (R.VCloseCo iccv vv)
 value _ (ECon _ _ _ ord _ _ es) = R.VCon <$> F.ready ord es
 value sig (ESubMult v sc) = do
     eq <- isAtomSubMultDec sc
@@ -91,6 +103,10 @@ castValue sig (ECoerceSize v sc) _ = do
     eq <- isAtomSizeSubDec sc
     vv <- value sig v
     pure (R.CRVCoerceSize eq vv)
+castValue sig (ECloseCo tgt v) _ = do
+    iccv <- isCloseCoValDec tgt
+    vv <- value sig v
+    pure (R.CRVCloseCo iccv vv)
 castValue sig (EPack _ _ v) _ = R.CRVPack <$> value sig v
 castValue sig (ESubMult v sc) _ = do
     eq <- isAtomSubMultDec sc

@@ -29,6 +29,10 @@ import DHCore.Dep.Syntax (
     ltNat (..),
     shiftKind (..),
     shiftTys (..),
+    substParamsCloseCoPlansD (..),
+    substParamsCloseCoSlotD (..),
+    substParamsCloseCoSlotsD (..),
+    substParamsCloseCoTargetD (..),
     substParamsCoD (..),
     substParamsCosD (..),
     substParamsD (..),
@@ -646,6 +650,56 @@ substParamsIdSizeSub d p (I.SubDelay _ i j f g le pw) = case substParamsIdTy d p
                 Refl -> case substParamsIdSizeOrd d p le of
                     Refl -> case substParamsIdSizeSub (Succ (Succ d)) p pw of
                         Refl -> Refl
+substParamsIdSizeSub d p (I.SubCov _ _ pre post i j ev) = case substParamsIdTys d p pre of
+    Refl -> case substParamsIdTys d p post of
+        Refl -> case substParamsIdTy d p i of
+            Refl -> case substParamsIdTy d p j of
+                Refl -> case substParamsIdSizeOrd d p ev of
+                    Refl -> Refl
+substParamsIdSizeSub d p (I.SubContra _ _ pre post i j ev) = case substParamsIdTys d p pre of
+    Refl -> case substParamsIdTys d p post of
+        Refl -> case substParamsIdTy d p i of
+            Refl -> case substParamsIdTy d p j of
+                Refl -> case substParamsIdSizeOrd d p ev of
+                    Refl -> Refl
+
+substParamsIdCloseCoSlot ::
+    foreach (d :: Nat) (p :: Nat) (s :: I.CloseCoSlot (I.Bounds d (addNat d p))) ->
+    substParamsCloseCoSlotD d (idVarsPrefix (addNat d p) []) (I.forgetCloseCoSlot s) :~: I.forgetCloseCoSlot s
+substParamsIdCloseCoSlot _ _ I.CCSlotFresh = Refl
+substParamsIdCloseCoSlot d p (I.CCSlotClose tgt) = case substParamsIdCloseCoTarget d p tgt of
+    Refl -> Refl
+
+substParamsIdCloseCoSlots ::
+    foreach (d :: Nat) (p :: Nat) (ss :: List (I.CloseCoSlot (I.Bounds d (addNat d p)))) ->
+    substParamsCloseCoSlotsD d (idVarsPrefix (addNat d p) []) (I.forgetCloseCoSlots ss) :~: I.forgetCloseCoSlots ss
+substParamsIdCloseCoSlots _ _ [] = Refl
+substParamsIdCloseCoSlots d p (s : ss) = case substParamsIdCloseCoSlot d p s of
+    Refl -> case substParamsIdCloseCoSlots d p ss of
+        Refl -> Refl
+
+substParamsIdCloseCoPlans ::
+    foreach (d :: Nat) (p :: Nat) (ps :: List (List (I.CloseCoSlot (I.Bounds d (addNat d p))))) ->
+    substParamsCloseCoPlansD d (idVarsPrefix (addNat d p) []) (I.forgetCloseCoPlans ps) :~: I.forgetCloseCoPlans ps
+substParamsIdCloseCoPlans _ _ [] = Refl
+substParamsIdCloseCoPlans d p (pl : pls) = case substParamsIdCloseCoSlots d p pl of
+    Refl -> case substParamsIdCloseCoPlans d p pls of
+        Refl -> Refl
+
+substParamsIdCloseCoTarget ::
+    foreach (d :: Nat) (p :: Nat) (tgt :: I.CloseCoTarget (I.Bounds d (addNat d p))) ->
+    substParamsCloseCoTargetD d (idVarsPrefix (addNat d p) []) (I.forgetCloseCoTarget tgt) :~: I.forgetCloseCoTarget tgt
+substParamsIdCloseCoTarget d p (I.CCTCon _ pre post plans) = case substParamsIdTys d p pre of
+    Refl -> case substParamsIdTys d p post of
+        Refl -> case substParamsIdCloseCoPlans d p plans of
+            Refl -> Refl
+substParamsIdCloseCoTarget d p (I.CCTDelay fn) = case substParamsIdTy d p fn of
+    Refl -> Refl
+substParamsIdCloseCoTarget d p (I.CCTArr _ mf mp a tgt) = case substParamsIdTy d p mf of
+    Refl -> case substParamsIdTy d p mp of
+        Refl -> case substParamsIdTy d p a of
+            Refl -> case substParamsIdCloseCoTarget d p tgt of
+                Refl -> Refl
 
 -- | Identity parameter substitution on a list of scoped role arguments.
 substParamsIdRArgs ::
@@ -811,6 +865,9 @@ substParamsIdE d p (I.EForce x0 x1 x2) = case substParamsIdTy d p x0 of
             Refl -> Refl
 substParamsIdE d p (I.ECoerceSize x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdSizeSub d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.ECloseCo tgt body) = case substParamsIdCloseCoTarget d p tgt of
+    Refl -> case substParamsIdE (Succ d) p body of
         Refl -> Refl
 substParamsIdE d p (I.ECon _ _ x2 _ x4 x5 x6) = case substParamsIdTys d p x2 of
     Refl -> case substParamsIdTys d p x4 of

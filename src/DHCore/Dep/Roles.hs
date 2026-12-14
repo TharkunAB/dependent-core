@@ -403,6 +403,7 @@ bumpExpr rt d (ESizeSubApp f _) rs = bumpExpr rt d f rs
 bumpExpr rt d (EDelay _ _ _ g) rs = bumpExpr rt d g rs
 bumpExpr rt d (EForce j _ e) rs = bumpTy rt d j RNom (bumpExpr rt d e rs)
 bumpExpr rt d (ECoerceSize e _) rs = bumpExpr rt d e rs
+bumpExpr rt d (ECloseCo _ body) rs = bumpExpr rt (Succ d) body rs
 
 -- | 'bumpExpr' on a list of expressions.
 bumpExprs :: RoleTable -> Nat -> List Expr -> List Role -> List Role
@@ -806,6 +807,7 @@ bumpExprMono rt d (EDelay _ _ _ g) rs = bumpExprMono rt d g rs
 bumpExprMono rt d (EForce j _ e) rs =
     rolesLeTrans (bumpExprMono rt d e rs) (bumpTyMono rt d j RNom (bumpExpr rt d e rs))
 bumpExprMono rt d (ECoerceSize e _) rs = bumpExprMono rt d e rs
+bumpExprMono rt d (ECloseCo _ body) rs = bumpExprMono rt (Succ d) body rs
 
 -- | Monotonicity of 'bumpExprs'.
 bumpExprsMono ::
@@ -1259,6 +1261,7 @@ bumpExprLe rt d (EDelay _ _ _ g) rs rtle le (REDelay rg) = bumpExprLe rt d g rs 
 bumpExprLe rt d (EForce j _ e) rs rtle le (REForce rj re) =
     bumpTyLe rt d j RNom (bumpExpr rt d e rs) rtle (bumpExprLe rt d e rs rtle le re) RGNom rj
 bumpExprLe rt d (ECoerceSize e _) rs rtle le (RECoerceSize re) = bumpExprLe rt d e rs rtle le re
+bumpExprLe rt d (ECloseCo _ body) rs rtle le (RECloseCo rb) = bumpExprLe rt (Succ d) body rs rtle le rb
 
 -- | 'bumpExprs' stays below any sound role table.
 bumpExprsLe ::
@@ -1929,6 +1932,8 @@ bumpExprOk rt d (EForce j _ e) rs sh cl (TyForce he hj _) le =
      in REForce (bumpTyOk rt d j RNom rs1 sh cl hj le) (bumpExprOk rt d e rs sh cl he le1)
 bumpExprOk rt d (ECoerceSize e _) rs sh cl (TyCoerceSize he _) le =
     RECoerceSize (bumpExprOk rt d e rs sh cl he le)
+bumpExprOk rt d (ECloseCo _ body) rs sh cl (TyCloseCo _ hb) le =
+    RECloseCo (bumpExprOk rt (Succ d) body rs sh (CLCons cl) hb le)
 
 -- | Soundness of 'bumpTys' on existential arguments from 'SlotsOk'.
 bumpSlotsOkXs ::

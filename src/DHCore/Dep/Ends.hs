@@ -31,8 +31,33 @@ module DHCore.Dep.Ends (
     applyEvidence (..),
     applySlots (..),
     applyOrd (..),
+    allFreshPlan (..),
+    planMatchesArgs (..),
+    planMatchesArgsShift (..),
+    planMatchesArgsSubst (..),
+    pushCloseCoXs (..),
+    pushCloseCoKos (..),
+    pushCloseCoEs (..),
+    VaryingArgSplit (..),
+    splitVaryingArg (..),
+    splitVaryingArgCombine (..),
+    declSizeSortAt (..),
+    declSizeSortOf (..),
+    kindSizeSort (..),
+    liftSizeMonoOrRefl (..),
+    liftSizeMonoEv (..),
+    pushSizeSubOrd (..),
+    pushSizeSubOrRefl (..),
+    pushSizeSubSpine (..),
+    pushSizeSubSplit (..),
+    pushSizeSubSort (..),
+    pushSizeSubTy (..),
+    pushSizeSubKos (..),
+    pushSizeSubFieldExpr (..),
+    pushSizeSubEs (..),
 ) where
 
+import DHCore.Dep.Fresh (freshFlagTy (..), freshFlagTys (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import Data.Nat.Dependent (Nat (..))
@@ -344,3 +369,402 @@ applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
 applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 applyOrd (TagTm : _) f _ _ [] = f
 applyOrd (TagPrim : _) f _ _ [] = f
+
+-- | Build an all-fresh 'CloseCoSlot' plan matching a constructor slot list.
+allFreshPlan :: List Slot -> List CloseCoSlot
+allFreshPlan [] = []
+allFreshPlan (_ : ss) = CCSlotFresh : allFreshPlan ss
+
+-- | Check that a 'CloseCoSlot' plan aligns in shape and arity with constructor arguments.
+planMatchesArgs :: List CloseCoSlot -> List SlotTag -> List Ty -> List RArg -> List Expr -> Bool
+planMatchesArgs [] [] [] [] [] = True
+planMatchesArgs [] [] (_ : _) _ _ = False
+planMatchesArgs [] [] [] (_ : _) _ = False
+planMatchesArgs [] [] [] [] (_ : _) = False
+planMatchesArgs [] (_ : _) _ _ _ = False
+planMatchesArgs (_ : _) [] _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagTy : ord) (_ : xs) kos es = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagTy : _) [] _ _ = False
+planMatchesArgs (CCSlotClose _ : _) (TagTy : _) _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagTyK : ord) (_ : xs) kos es = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagTyK : _) [] _ _ = False
+planMatchesArgs (CCSlotClose _ : _) (TagTyK : _) _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagTyArr : ord) (_ : xs) kos es = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagTyArr : _) [] _ _ = False
+planMatchesArgs (CCSlotClose _ : _) (TagTyArr : _) _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagCo : ord) xs (_ : kos) es = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagCo : _) _ [] _ = False
+planMatchesArgs (CCSlotClose _ : _) (TagCo : _) _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagPrim : ord) xs kos (_ : es) = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagPrim : _) _ _ [] = False
+planMatchesArgs (CCSlotClose _ : _) (TagPrim : _) _ _ _ = False
+planMatchesArgs (CCSlotFresh : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotFresh : _) (TagTm : _) _ _ [] = False
+planMatchesArgs (CCSlotClose _ : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgs plan ord xs kos es
+planMatchesArgs (CCSlotClose _ : _) (TagTm : _) _ _ [] = False
+
+-- | Shifting preserves 'planMatchesArgs'.
+planMatchesArgsShift ::
+    foreach (c :: Nat) (d :: Nat) (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    planMatchesArgs (shiftCloseCoSlots c plan) ord (shiftTys d xs) (shiftRArgs d kos) (shiftEs d es) :~: planMatchesArgs plan ord xs kos es
+planMatchesArgsShift _ _ [] [] [] [] [] = Refl
+planMatchesArgsShift _ _ [] [] (_ : _) _ _ = Refl
+planMatchesArgsShift _ _ [] [] [] (_ : _) _ = Refl
+planMatchesArgsShift _ _ [] [] [] [] (_ : _) = Refl
+planMatchesArgsShift _ _ [] (_ : _) _ _ _ = Refl
+planMatchesArgsShift _ _ (_ : _) [] _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagTy : ord) (_ : xs) kos es = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagTy : _) [] _ _ = Refl
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagTy : _) _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagTyK : ord) (_ : xs) kos es = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagTyK : _) [] _ _ = Refl
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagTyK : _) _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagTyArr : ord) (_ : xs) kos es = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagTyArr : _) [] _ _ = Refl
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagTyArr : _) _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagCo : ord) xs (_ : kos) es = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagCo : _) _ [] _ = Refl
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagCo : _) _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagPrim : ord) xs kos (_ : es) = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagPrim : _) _ _ [] = Refl
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagPrim : _) _ _ _ = Refl
+planMatchesArgsShift c d (CCSlotFresh : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotFresh : _) (TagTm : _) _ _ [] = Refl
+planMatchesArgsShift c d (CCSlotClose _ : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgsShift c d plan ord xs kos es
+planMatchesArgsShift _ _ (CCSlotClose _ : _) (TagTm : _) _ _ [] = Refl
+
+-- | Substitution preserves 'planMatchesArgs'.
+planMatchesArgsSubst ::
+    foreach (c :: Nat) (r1 :: Repl) (d :: Nat) (r2 :: Repl) (plan :: List CloseCoSlot) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    planMatchesArgs (substCloseCoSlots c r1 plan) ord (substTys d r2 xs) (substRArgs d r2 kos) (substEs d r2 es) :~: planMatchesArgs plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ [] [] [] [] [] = Refl
+planMatchesArgsSubst _ _ _ _ [] [] (_ : _) _ _ = Refl
+planMatchesArgsSubst _ _ _ _ [] [] [] (_ : _) _ = Refl
+planMatchesArgsSubst _ _ _ _ [] [] [] [] (_ : _) = Refl
+planMatchesArgsSubst _ _ _ _ [] (_ : _) _ _ _ = Refl
+planMatchesArgsSubst _ _ _ _ (_ : _) [] _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagTy : ord) (_ : xs) kos es = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagTy : _) [] _ _ = Refl
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagTy : _) _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagTyK : ord) (_ : xs) kos es = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagTyK : _) [] _ _ = Refl
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagTyK : _) _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagTyArr : ord) (_ : xs) kos es = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagTyArr : _) [] _ _ = Refl
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagTyArr : _) _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagCo : ord) xs (_ : kos) es = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagCo : _) _ [] _ = Refl
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagCo : _) _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagPrim : ord) xs kos (_ : es) = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagPrim : _) _ _ [] = Refl
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagPrim : _) _ _ _ = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotFresh : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotFresh : _) (TagTm : _) _ _ [] = Refl
+planMatchesArgsSubst c r1 d r2 (CCSlotClose _ : plan) (TagTm : ord) xs kos (_ : es) = planMatchesArgsSubst c r1 d r2 plan ord xs kos es
+planMatchesArgsSubst _ _ _ _ (CCSlotClose _ : _) (TagTm : _) _ _ [] = Refl
+
+-- | Push 'ECloseCo' across the existential type arguments of a constructor.
+pushCloseCoXs :: List CloseCoSlot -> List SlotTag -> List Ty -> List Ty
+pushCloseCoXs [] _ _ = []
+pushCloseCoXs (_ : _) [] _ = []
+pushCloseCoXs (_ : plan) (TagTy : ord) (x : xs) = substTy Zero (typeRepl TSize0) x : pushCloseCoXs plan ord xs
+pushCloseCoXs (_ : plan) (TagTy : ord) [] = pushCloseCoXs plan ord []
+pushCloseCoXs (_ : plan) (TagTyK : ord) (x : xs) = substTy Zero (typeRepl TSize0) x : pushCloseCoXs plan ord xs
+pushCloseCoXs (_ : plan) (TagTyK : ord) [] = pushCloseCoXs plan ord []
+pushCloseCoXs (_ : plan) (TagTyArr : ord) (x : xs) = substTy Zero (typeRepl TSize0) x : pushCloseCoXs plan ord xs
+pushCloseCoXs (_ : plan) (TagTyArr : ord) [] = pushCloseCoXs plan ord []
+pushCloseCoXs (_ : plan) (TagCo : ord) xs = pushCloseCoXs plan ord xs
+pushCloseCoXs (_ : plan) (TagTm : ord) xs = pushCloseCoXs plan ord xs
+pushCloseCoXs (_ : plan) (TagPrim : ord) xs = pushCloseCoXs plan ord xs
+
+-- | Push 'ECloseCo' across the coercion and size-ordering arguments of a constructor.
+pushCloseCoKos :: List CloseCoSlot -> List SlotTag -> List RArg -> List RArg
+pushCloseCoKos [] _ _ = []
+pushCloseCoKos (_ : _) [] _ = []
+pushCloseCoKos (_ : plan) (TagTy : ord) kos = pushCloseCoKos plan ord kos
+pushCloseCoKos (_ : plan) (TagTyK : ord) kos = pushCloseCoKos plan ord kos
+pushCloseCoKos (_ : plan) (TagTyArr : ord) kos = pushCloseCoKos plan ord kos
+pushCloseCoKos (_ : plan) (TagCo : ord) (k : kos) = substRArg Zero (typeRepl TSize0) k : pushCloseCoKos plan ord kos
+pushCloseCoKos (_ : plan) (TagCo : ord) [] = pushCloseCoKos plan ord []
+pushCloseCoKos (_ : plan) (TagTm : ord) kos = pushCloseCoKos plan ord kos
+pushCloseCoKos (_ : plan) (TagPrim : ord) kos = pushCloseCoKos plan ord kos
+
+-- | Push 'ECloseCo' across the term and primitive field expressions of a constructor.
+pushCloseCoEs :: List CloseCoSlot -> List SlotTag -> List Expr -> List Expr
+pushCloseCoEs [] _ _ = []
+pushCloseCoEs (_ : _) [] _ = []
+pushCloseCoEs (_ : plan) (TagTy : ord) es = pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagTyK : ord) es = pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagTyArr : ord) es = pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagCo : ord) es = pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagPrim : ord) (e : es) = substE Zero (typeRepl TSize0) e : pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagPrim : ord) [] = pushCloseCoEs plan ord []
+pushCloseCoEs (CCSlotFresh : plan) (TagTm : ord) (e : es) = substE Zero (typeRepl TSize0) e : pushCloseCoEs plan ord es
+pushCloseCoEs (CCSlotClose tgt : plan) (TagTm : ord) (e : es) = ECloseCo tgt e : pushCloseCoEs plan ord es
+pushCloseCoEs (_ : plan) (TagTm : ord) [] = pushCloseCoEs plan ord []
+
+-- | Decomposition of a type-argument list into a single slot mentioning index @x@.
+data VaryingArgSplit = VaryingArgSplit (List Ty) Ty (List Ty)
+    deriving (Eq, Show)
+
+-- | Split a type-argument list around the unique argument mentioning @x@.
+splitVaryingArg :: Nat -> List Ty -> Maybe VaryingArgSplit
+splitVaryingArg _ [] = Nothing
+splitVaryingArg x (a : as) =
+    splitVaryingArgCombine a as (freshFlagTy x a) (freshFlagTys x as) (splitVaryingArg x as)
+
+splitVaryingArgCombine :: Ty -> List Ty -> Bool -> Bool -> Maybe VaryingArgSplit -> Maybe VaryingArgSplit
+splitVaryingArgCombine a _ True _ (Just (VaryingArgSplit pre mid post)) = Just (VaryingArgSplit (a : pre) mid post)
+splitVaryingArgCombine _ _ True _ Nothing = Nothing
+splitVaryingArgCombine a as False True _ = Just (VaryingArgSplit [] a as)
+splitVaryingArgCombine _ _ False False _ = Nothing
+
+-- | Extract the 'SizeSort' of parameter @k@ of declaration @d@, if it is a size parameter.
+declSizeSortAt :: Sig -> Nat -> Nat -> Maybe SizeSort
+declSizeSortAt sig d k = declSizeSortOf (nthMay sig d) k
+
+declSizeSortOf :: Maybe Decl -> Nat -> Maybe SizeSort
+declSizeSortOf (Just (MkDecl ks _)) k = kindSizeSort (nthMay ks k)
+declSizeSortOf (Just (MkCoDecl ks _)) k = kindSizeSort (nthMay ks k)
+declSizeSortOf _ _ = Nothing
+
+kindSizeSort :: Maybe Kind -> Maybe SizeSort
+kindSizeSort (Just (KTy TSize)) = Just SortSize
+kindSizeSort (Just (KTy TExtSize)) = Just SortExtSize
+kindSizeSort _ = Nothing
+
+-- | Return reflexivity when @x@ is fresh in @t@, otherwise the synthesized monotonicity witness.
+liftSizeMonoOrRefl :: SizeSort -> List Arg -> Ty -> SizeOrdEv -> Bool -> SizeOrdEv
+liftSizeMonoOrRefl sOut envLo t _ True = SOrdReflLe sOut (substParamsD Zero envLo t)
+liftSizeMonoOrRefl _ _ _ ev False = ev
+
+{- | Lift a monotone size inequality @envLo[x] <=# envHi[x]@ through a size
+expression @t@ of output sort @sOut@.
+-}
+liftSizeMonoEv :: Nat -> SizeSort -> List Arg -> List Arg -> SizeOrdEv -> Ty -> SizeOrdEv
+liftSizeMonoEv x sOut envLo _ ev (TVar y) =
+    liftSizeMonoOrRefl sOut envLo (TVar y) ev (freshFlagTy x (TVar y))
+liftSizeMonoEv x _ envLo envHi ev (TSizeUp t0) =
+    liftSizeMonoOrRefl SortSize envLo (TSizeUp t0) (SOrdUpMonoLe (liftSizeMonoEv x SortSize envLo envHi ev t0)) (freshFlagTy x (TSizeUp t0))
+liftSizeMonoEv x _ envLo envHi ev (TSizeFin t0) =
+    liftSizeMonoOrRefl SortExtSize envLo (TSizeFin t0) (SOrdFinMonoLe (liftSizeMonoEv x SortSize envLo envHi ev t0)) (freshFlagTy x (TSizeFin t0))
+liftSizeMonoEv x _ envLo envHi ev (TSizeMax t1 t2) =
+    liftSizeMonoOrRefl
+        SortSize
+        envLo
+        (TSizeMax t1 t2)
+        ( SOrdMaxLubLe
+            (SOrdTransLe SortSize (liftSizeMonoEv x SortSize envLo envHi ev t1) (SOrdMaxL (substParamsD Zero envHi t1) (substParamsD Zero envHi t2)))
+            (SOrdTransLe SortSize (liftSizeMonoEv x SortSize envLo envHi ev t2) (SOrdMaxR (substParamsD Zero envHi t1) (substParamsD Zero envHi t2)))
+        )
+        (freshFlagTy x (TSizeMax t1 t2))
+liftSizeMonoEv _ sOut envLo _ _ TMatchability = SOrdReflLe sOut (substParamsD Zero envLo TMatchability)
+liftSizeMonoEv _ sOut envLo _ _ TMultiplicity = SOrdReflLe sOut (substParamsD Zero envLo TMultiplicity)
+liftSizeMonoEv _ sOut envLo _ _ TMultOne = SOrdReflLe sOut (substParamsD Zero envLo TMultOne)
+liftSizeMonoEv _ sOut envLo _ _ TMultMany = SOrdReflLe sOut (substParamsD Zero envLo TMultMany)
+liftSizeMonoEv _ sOut envLo _ _ (TMultMul p q) = SOrdReflLe sOut (substParamsD Zero envLo (TMultMul p q))
+liftSizeMonoEv _ sOut envLo _ _ TSize = SOrdReflLe sOut (substParamsD Zero envLo TSize)
+liftSizeMonoEv _ sOut envLo _ _ TExtSize = SOrdReflLe sOut (substParamsD Zero envLo TExtSize)
+liftSizeMonoEv _ sOut envLo _ _ TSize0 = SOrdReflLe sOut (substParamsD Zero envLo TSize0)
+liftSizeMonoEv _ sOut envLo _ _ TSizeInfty = SOrdReflLe sOut (substParamsD Zero envLo TSizeInfty)
+liftSizeMonoEv _ sOut envLo _ _ (TSizeLt s i j) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeLt s i j))
+liftSizeMonoEv _ sOut envLo _ _ (TSizeLe s i j) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeLe s i j))
+liftSizeMonoEv _ sOut envLo _ _ (TSizeSub a b) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeSub a b))
+liftSizeMonoEv _ sOut envLo _ _ (TDelayed s i f) = SOrdReflLe sOut (substParamsD Zero envLo (TDelayed s i f))
+liftSizeMonoEv _ sOut envLo _ _ (TSizeArr p b) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeArr p b))
+liftSizeMonoEv _ sOut envLo _ _ (TArr tm mf mp a b) = SOrdReflLe sOut (substParamsD Zero envLo (TArr tm mf mp a b))
+liftSizeMonoEv _ sOut envLo _ _ (TAll tm mf k b) = SOrdReflLe sOut (substParamsD Zero envLo (TAll tm mf k b))
+liftSizeMonoEv _ sOut envLo _ _ (TExists fl k b) = SOrdReflLe sOut (substParamsD Zero envLo (TExists fl k b))
+liftSizeMonoEv _ sOut envLo _ _ (TPi tm vis mp a b) = SOrdReflLe sOut (substParamsD Zero envLo (TPi tm vis mp a b))
+liftSizeMonoEv _ sOut envLo _ _ (TCoArr a b c) = SOrdReflLe sOut (substParamsD Zero envLo (TCoArr a b c))
+liftSizeMonoEv _ sOut envLo _ _ (TCoArrR a b c) = SOrdReflLe sOut (substParamsD Zero envLo (TCoArrR a b c))
+liftSizeMonoEv _ sOut envLo _ _ (TCon d) = SOrdReflLe sOut (substParamsD Zero envLo (TCon d))
+liftSizeMonoEv _ sOut envLo _ _ (TFam f as) = SOrdReflLe sOut (substParamsD Zero envLo (TFam f as))
+liftSizeMonoEv _ sOut envLo _ _ (THidden e) = SOrdReflLe sOut (substParamsD Zero envLo (THidden e))
+liftSizeMonoEv _ sOut envLo _ _ (TPrim p) = SOrdReflLe sOut (substParamsD Zero envLo (TPrim p))
+liftSizeMonoEv _ sOut envLo _ _ (TSolo a) = SOrdReflLe sOut (substParamsD Zero envLo (TSolo a))
+liftSizeMonoEv _ sOut envLo _ _ (TApp f a) = SOrdReflLe sOut (substParamsD Zero envLo (TApp f a))
+liftSizeMonoEv _ sOut envLo _ _ (TCast t kc) = SOrdReflLe sOut (substParamsD Zero envLo (TCast t kc))
+liftSizeMonoEv _ sOut envLo _ _ (TCApp t co) = SOrdReflLe sOut (substParamsD Zero envLo (TCApp t co))
+liftSizeMonoEv _ sOut envLo _ _ (TPro d c ps fs) = SOrdReflLe sOut (substParamsD Zero envLo (TPro d c ps fs))
+liftSizeMonoEv _ sOut envLo _ _ (TTm e) = SOrdReflLe sOut (substParamsD Zero envLo (TTm e))
+
+-- | Transport a constructor 'SSizeOrd' witness across polarized size subtyping.
+pushSizeSubOrd :: VarianceDir -> Nat -> List Arg -> List Arg -> SizeOrdEv -> SizeOrdRel -> SizeSort -> Ty -> Ty -> SizeOrdEv -> SizeOrdEv
+pushSizeSubOrd VarCov x envA envB ev SizeLt s _ r ordEv =
+    SOrdTransLtLe s ordEv (liftSizeMonoEv x s envA envB ev r)
+pushSizeSubOrd VarCov x envA envB ev SizeLe s _ r ordEv =
+    SOrdTransLe s ordEv (liftSizeMonoEv x s envA envB ev r)
+pushSizeSubOrd VarContra x envA envB ev SizeLt s l _ ordEv =
+    SOrdTransLeLt s (liftSizeMonoEv x SortSize envB envA ev l) ordEv
+pushSizeSubOrd VarContra x envA envB ev SizeLe s l _ ordEv =
+    SOrdTransLe s (liftSizeMonoEv x s envB envA ev l) ordEv
+
+-- | Return reflexivity when @x@ is fresh in @f@, otherwise the synthesized subtyping witness.
+pushSizeSubOrRefl :: List Arg -> Ty -> SizeSubEv -> Bool -> SizeSubEv
+pushSizeSubOrRefl envA f _ True = SubRefl (substParamsD Zero envA f)
+pushSizeSubOrRefl _ _ sc False = sc
+
+pushSizeSubSpine :: Sig -> Nat -> VarianceDir -> List Arg -> List Arg -> SizeOrdEv -> Ty -> ConSpine -> SizeSubEv
+pushSizeSubSpine sig x dir envA envB ev f (IsConSpine d' args) =
+    pushSizeSubSplit sig x dir envA envB ev f d' (splitVaryingArg x args)
+pushSizeSubSpine _ _ _ envA _ _ f IsCastSpine = SubRefl (substParamsD Zero envA f)
+pushSizeSubSpine _ _ _ envA _ _ f NoConSpine = SubRefl (substParamsD Zero envA f)
+
+pushSizeSubSplit :: Sig -> Nat -> VarianceDir -> List Arg -> List Arg -> SizeOrdEv -> Ty -> Nat -> Maybe VaryingArgSplit -> SizeSubEv
+pushSizeSubSplit sig x dir envA envB ev f d' (Just (VaryingArgSplit pre' mid' post')) =
+    pushSizeSubSort x dir envA envB ev f d' pre' mid' post' (declSizeSortAt sig d' (lenTys pre'))
+pushSizeSubSplit _ _ _ envA _ _ f _ Nothing = SubRefl (substParamsD Zero envA f)
+
+pushSizeSubSort :: Nat -> VarianceDir -> List Arg -> List Arg -> SizeOrdEv -> Ty -> Nat -> List Ty -> Ty -> List Ty -> Maybe SizeSort -> SizeSubEv
+pushSizeSubSort x VarCov envA envB ev _ d' pre' mid' post' (Just s') =
+    SubCov
+        s'
+        d'
+        (substParamsListD Zero envA pre')
+        (substParamsListD Zero envA post')
+        (substParamsD Zero envA mid')
+        (substParamsD Zero envB mid')
+        (liftSizeMonoEv x s' envA envB ev mid')
+pushSizeSubSort x VarContra envA envB ev _ d' pre' mid' post' (Just s') =
+    SubContra
+        s'
+        d'
+        (substParamsListD Zero envA pre')
+        (substParamsListD Zero envA post')
+        (substParamsD Zero envA mid')
+        (substParamsD Zero envB mid')
+        (liftSizeMonoEv x s' envB envA ev mid')
+pushSizeSubSort _ _ envA _ _ f _ _ _ _ Nothing = SubRefl (substParamsD Zero envA f)
+
+{- | Synthesize the polarized 'SizeSubEv' coercing @substParamsD Zero envA f@
+to @substParamsD Zero envB f@ along @ev@ (which witnesses @envA[x] <=# envB[x]@
+under 'VarCov' and @envB[x] <=# envA[x]@ under 'VarContra').
+-}
+pushSizeSubTy :: Sig -> Nat -> VarianceDir -> List Arg -> List Arg -> SizeOrdEv -> Ty -> SizeSubEv
+pushSizeSubTy sig x dir envA envB ev (TArr tm mf mp a b) =
+    pushSizeSubOrRefl
+        envA
+        (TArr tm mf mp a b)
+        ( SubFun
+            tm
+            (substParamsD Zero envA mf)
+            (substParamsD Zero envA mp)
+            (pushSizeSubTy sig x (flipVarDir dir) envB envA ev a)
+            (pushSizeSubTy sig x dir envA envB ev b)
+        )
+        (freshFlagTy x (TArr tm mf mp a b))
+pushSizeSubTy _ x _ envA envB ev (TDelayed s bound fn) =
+    pushSizeSubOrRefl
+        envA
+        (TDelayed s bound fn)
+        ( SubDelay
+            s
+            (substParamsD Zero envA bound)
+            (substParamsD Zero envB bound)
+            (substParamsD Zero envA fn)
+            (substParamsD Zero envA fn)
+            (liftSizeMonoEv x s envB envA ev bound)
+            (SubRefl (TApp (shiftTy Zero (shiftTy Zero (substParamsD Zero envA fn))) (TVar (Succ Zero))))
+        )
+        (freshFlagTy x (TDelayed s bound fn))
+pushSizeSubTy sig x dir envA envB ev (TApp f1 f2) =
+    pushSizeSubOrRefl
+        envA
+        (TApp f1 f2)
+        (pushSizeSubSpine sig x dir envA envB ev (TApp f1 f2) (tConSpine (TApp f1 f2)))
+        (freshFlagTy x (TApp f1 f2))
+pushSizeSubTy _ _ _ envA _ _ (TVar y) = SubRefl (substParamsD Zero envA (TVar y))
+pushSizeSubTy _ _ _ envA _ _ TMatchability = SubRefl (substParamsD Zero envA TMatchability)
+pushSizeSubTy _ _ _ envA _ _ TMultiplicity = SubRefl (substParamsD Zero envA TMultiplicity)
+pushSizeSubTy _ _ _ envA _ _ TMultOne = SubRefl (substParamsD Zero envA TMultOne)
+pushSizeSubTy _ _ _ envA _ _ TMultMany = SubRefl (substParamsD Zero envA TMultMany)
+pushSizeSubTy _ _ _ envA _ _ (TMultMul p q) = SubRefl (substParamsD Zero envA (TMultMul p q))
+pushSizeSubTy _ _ _ envA _ _ TSize = SubRefl (substParamsD Zero envA TSize)
+pushSizeSubTy _ _ _ envA _ _ TExtSize = SubRefl (substParamsD Zero envA TExtSize)
+pushSizeSubTy _ _ _ envA _ _ TSize0 = SubRefl (substParamsD Zero envA TSize0)
+pushSizeSubTy _ _ _ envA _ _ (TSizeUp i) = SubRefl (substParamsD Zero envA (TSizeUp i))
+pushSizeSubTy _ _ _ envA _ _ (TSizeMax i j) = SubRefl (substParamsD Zero envA (TSizeMax i j))
+pushSizeSubTy _ _ _ envA _ _ (TSizeFin i) = SubRefl (substParamsD Zero envA (TSizeFin i))
+pushSizeSubTy _ _ _ envA _ _ TSizeInfty = SubRefl (substParamsD Zero envA TSizeInfty)
+pushSizeSubTy _ _ _ envA _ _ (TSizeLt s i j) = SubRefl (substParamsD Zero envA (TSizeLt s i j))
+pushSizeSubTy _ _ _ envA _ _ (TSizeLe s i j) = SubRefl (substParamsD Zero envA (TSizeLe s i j))
+pushSizeSubTy _ _ _ envA _ _ (TSizeSub a b) = SubRefl (substParamsD Zero envA (TSizeSub a b))
+pushSizeSubTy _ _ _ envA _ _ (TSizeArr p b) = SubRefl (substParamsD Zero envA (TSizeArr p b))
+pushSizeSubTy _ _ _ envA _ _ (TAll tm mf k b) = SubRefl (substParamsD Zero envA (TAll tm mf k b))
+pushSizeSubTy _ _ _ envA _ _ (TExists fl k b) = SubRefl (substParamsD Zero envA (TExists fl k b))
+pushSizeSubTy _ _ _ envA _ _ (TPi tm vis mp a b) = SubRefl (substParamsD Zero envA (TPi tm vis mp a b))
+pushSizeSubTy _ _ _ envA _ _ (TCoArr a b c) = SubRefl (substParamsD Zero envA (TCoArr a b c))
+pushSizeSubTy _ _ _ envA _ _ (TCoArrR a b c) = SubRefl (substParamsD Zero envA (TCoArrR a b c))
+pushSizeSubTy _ _ _ envA _ _ (TCon d) = SubRefl (substParamsD Zero envA (TCon d))
+pushSizeSubTy _ _ _ envA _ _ (TFam f as) = SubRefl (substParamsD Zero envA (TFam f as))
+pushSizeSubTy _ _ _ envA _ _ (THidden e) = SubRefl (substParamsD Zero envA (THidden e))
+pushSizeSubTy _ _ _ envA _ _ (TPrim p) = SubRefl (substParamsD Zero envA (TPrim p))
+pushSizeSubTy _ _ _ envA _ _ (TSolo a) = SubRefl (substParamsD Zero envA (TSolo a))
+pushSizeSubTy _ _ _ envA _ _ (TCast t kc) = SubRefl (substParamsD Zero envA (TCast t kc))
+pushSizeSubTy _ _ _ envA _ _ (TCApp t co) = SubRefl (substParamsD Zero envA (TCApp t co))
+pushSizeSubTy _ _ _ envA _ _ (TPro d c ps fs) = SubRefl (substParamsD Zero envA (TPro d c ps fs))
+pushSizeSubTy _ _ _ envA _ _ (TTm e) = SubRefl (substParamsD Zero envA (TTm e))
+
+-- | Push 'SubCov' or 'SubContra' across a constructor's evidence list @kos@.
+pushSizeSubKos :: VarianceDir -> Nat -> List Arg -> List Arg -> SizeOrdEv -> List Slot -> List Ty -> List RArg -> List Expr -> List RArg
+pushSizeSubKos _ _ _ _ _ [] _ _ _ = []
+pushSizeSubKos dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    pushSizeSubKos dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+pushSizeSubKos dir x envA envB ev (SEx _ : slots) [] kos es =
+    pushSizeSubKos dir (Succ x) envA envB ev slots [] kos es
+pushSizeSubKos dir x envA envB ev (SEq _ : slots) xs (ko@(RANom c) : kos) es =
+    ko : pushSizeSubKos dir (Succ x) (ArgCo c : envA) (ArgCo c : envB) ev slots xs kos es
+pushSizeSubKos dir x envA envB ev (SEq _ : slots) xs (ko : kos) es =
+    ko : pushSizeSubKos dir (Succ x) envA envB ev slots xs kos es
+pushSizeSubKos _ _ _ _ _ (SEq _ : _) _ [] _ = []
+pushSizeSubKos dir x envA envB ev (SEqR _ : slots) xs (ko : kos) es =
+    ko : pushSizeSubKos dir x envA envB ev slots xs kos es
+pushSizeSubKos _ _ _ _ _ (SEqR _ : _) _ [] _ = []
+pushSizeSubKos dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es) =
+    pushSizeSubKos dir x envA envB ev slots xs kos es
+pushSizeSubKos dir x envA envB ev (SPrimField _ : slots) xs kos [] =
+    pushSizeSubKos dir x envA envB ev slots xs kos []
+pushSizeSubKos dir x envA envB ev (SSizeOrd rel s l r : slots) xs (RASizeOrd ordEv : kos) es =
+    RASizeOrd (pushSizeSubOrd dir x envA envB ev rel s l r ordEv) : pushSizeSubKos dir x envA envB ev slots xs kos es
+pushSizeSubKos dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (ko : kos) es =
+    ko : pushSizeSubKos dir x envA envB ev slots xs kos es
+pushSizeSubKos _ _ _ _ _ (SSizeOrd _ _ _ _ : _) _ [] _ = []
+pushSizeSubKos dir x envA envB ev (SField _ _ : slots) xs kos (e : es) =
+    pushSizeSubKos dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es
+pushSizeSubKos dir x envA envB ev (SField _ _ : slots) xs kos [] =
+    pushSizeSubKos dir (Succ x) envA envB ev slots xs kos []
+
+-- | Wrap a constructor field expression with its polarized size coercion unless index @x@ is fresh.
+pushSizeSubFieldExpr :: Sig -> Nat -> VarianceDir -> List Arg -> List Arg -> SizeOrdEv -> Ty -> Expr -> Bool -> Expr
+pushSizeSubFieldExpr _ _ _ _ _ _ _ e True = e
+pushSizeSubFieldExpr sig x dir envA envB ev f e False = ECoerceSize e (pushSizeSubTy sig x dir envA envB ev f)
+
+-- | Push 'SubCov' or 'SubContra' across a constructor's field expression list @es@.
+pushSizeSubEs :: Sig -> VarianceDir -> Nat -> List Arg -> List Arg -> SizeOrdEv -> List Slot -> List Ty -> List RArg -> List Expr -> List Expr
+pushSizeSubEs _ _ _ _ _ _ [] _ _ _ = []
+pushSizeSubEs sig dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
+    pushSizeSubEs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
+pushSizeSubEs sig dir x envA envB ev (SEx _ : slots) [] kos es =
+    pushSizeSubEs sig dir (Succ x) envA envB ev slots [] kos es
+pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs (RANom c : kos) es =
+    pushSizeSubEs sig dir (Succ x) (ArgCo c : envA) (ArgCo c : envB) ev slots xs kos es
+pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs (_ : kos) es =
+    pushSizeSubEs sig dir (Succ x) envA envB ev slots xs kos es
+pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs [] es =
+    pushSizeSubEs sig dir (Succ x) envA envB ev slots xs [] es
+pushSizeSubEs sig dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
+    pushSizeSubEs sig dir x envA envB ev slots xs kos es
+pushSizeSubEs sig dir x envA envB ev (SEqR _ : slots) xs [] es =
+    pushSizeSubEs sig dir x envA envB ev slots xs [] es
+pushSizeSubEs sig dir x envA envB ev (SPrimField _ : slots) xs kos (e : es) =
+    e : pushSizeSubEs sig dir x envA envB ev slots xs kos es
+pushSizeSubEs _ _ _ _ _ _ (SPrimField _ : _) _ _ [] = []
+pushSizeSubEs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es =
+    pushSizeSubEs sig dir x envA envB ev slots xs kos es
+pushSizeSubEs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs [] es =
+    pushSizeSubEs sig dir x envA envB ev slots xs [] es
+pushSizeSubEs sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) =
+    pushSizeSubFieldExpr sig x dir envA envB ev f e (freshFlagTy x f)
+        : pushSizeSubEs sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es
+pushSizeSubEs _ _ _ _ _ _ (SField _ _ : _) _ _ [] = []

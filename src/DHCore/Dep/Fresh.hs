@@ -55,6 +55,7 @@ import DHCore.Dep.Desc (
     unsubstFreshList4,
  )
 import DHCore.Dep.Lemmas (
+    substShiftCloseCoTarget,
     substShiftCo,
     substShiftK,
     substShiftRArgs,
@@ -67,6 +68,10 @@ import DHCore.Dep.Lemmas (
  )
 import DHCore.Dep.Syntax
 import DHCore.Dep.Syntax.Desc (
+    toDescCloseCoPlans (..),
+    toDescCloseCoSlot (..),
+    toDescCloseCoSlots (..),
+    toDescCloseCoTarget (..),
     toDescCo (..),
     toDescCos (..),
     toDescE (..),
@@ -84,6 +89,7 @@ import DHCore.Dep.Syntax.Desc (
     toDescTys (..),
  )
 import DHCore.Dep.Syntax.DescLaws (
+    fromShift1CloseCoTarget,
     fromShift1Co,
     fromShift1Cos,
     fromShift1E,
@@ -97,6 +103,7 @@ import DHCore.Dep.Syntax.DescLaws (
     fromShift1SubMultCo,
     fromShift1Ty,
     fromShift1Tys,
+    fromSubstFreshCloseCoTarget,
     fromSubstFreshCo,
     fromSubstFreshCos,
     fromSubstFreshE,
@@ -110,6 +117,7 @@ import DHCore.Dep.Syntax.DescLaws (
     fromSubstFreshSubMultCo,
     fromSubstFreshTy,
     fromSubstFreshTys,
+    toShiftCloseCoTarget,
     toShiftCo,
     toShiftCos,
     toShiftE,
@@ -123,6 +131,7 @@ import DHCore.Dep.Syntax.DescLaws (
     toShiftSubMultCo,
     toShiftTy,
     toShiftTys,
+    toSubstCloseCoTarget,
     toSubstCo,
     toSubstCos,
     toSubstE,
@@ -260,6 +269,11 @@ data FreshSizeOrd x t where
 type FreshSizeSub :: Nat -> SizeSubEv -> Type
 data FreshSizeSub x t where
     FreshSizeSub :: foreach (t :: SizeSubEv) -> FreshTm4 x (toDescSizeSub t) -> FreshSizeSub x t
+
+-- | See 'FreshTy'.
+type FreshCloseCoTarget :: Nat -> CloseCoTarget -> Type
+data FreshCloseCoTarget x t where
+    FreshCloseCoTarget :: foreach (t :: CloseCoTarget) -> FreshTm4 x (toDescCloseCoTarget t) -> FreshCloseCoTarget x t
 
 -- | See 'FreshTy'.
 type FreshE :: Nat -> Expr -> Type
@@ -532,6 +546,12 @@ adjacentShiftSizeSub (FreshSizeSub t p) = case fromShift1SizeSub @(Succ c) t of
     Refl -> case fromShift1SizeSub @c t of
         Refl -> case adjacentShift4 p of Refl -> Refl
 
+-- | 'adjacentShiftTy' for 'CloseCoTarget'.
+adjacentShiftCloseCoTarget :: forall c t. FreshCloseCoTarget c t -> shiftCloseCoTarget (Succ c) t :~: shiftCloseCoTarget c t
+adjacentShiftCloseCoTarget (FreshCloseCoTarget t p) = case fromShift1CloseCoTarget @(Succ c) t of
+    Refl -> case fromShift1CloseCoTarget @c t of
+        Refl -> case adjacentShift4 p of Refl -> Refl
+
 -- | 'adjacentShiftTy' for 'Expr'.
 adjacentShiftE :: forall c t. FreshE c t -> shiftE (Succ c) t :~: shiftE c t
 adjacentShiftE (FreshE t p) = case fromShift1E @(Succ c) t of
@@ -599,6 +619,11 @@ freshShiftSizeOrd c (FreshSizeOrd t p) = case toShiftSizeOrd c t of
 freshShiftSizeSub :: forall x t. foreach (c :: Nat) -> FreshSizeSub x t -> FreshSizeSub (shiftVar c x) (shiftSizeSub c t)
 freshShiftSizeSub c (FreshSizeSub t p) = case toShiftSizeSub c t of
     Refl -> FreshSizeSub (shiftSizeSub c t) (freshShift4 c p)
+
+-- | 'freshShiftTy' for 'CloseCoTarget'.
+freshShiftCloseCoTarget :: forall x t. foreach (c :: Nat) -> FreshCloseCoTarget x t -> FreshCloseCoTarget (shiftVar c x) (shiftCloseCoTarget c t)
+freshShiftCloseCoTarget c (FreshCloseCoTarget t p) = case toShiftCloseCoTarget c t of
+    Refl -> FreshCloseCoTarget (shiftCloseCoTarget c t) (freshShift4 c p)
 
 -- | 'freshShiftTy' for 'Expr'.
 freshShiftE :: forall x t. foreach (c :: Nat) -> FreshE x t -> FreshE (shiftVar c x) (shiftE c t)
@@ -807,6 +832,12 @@ freshSubstSizeSub :: forall x s. foreach (c :: Nat) (t :: SizeSubEv) -> LTNat x 
 freshSubstSizeSub c t lt fr (FreshSizeSub _ p) = case toFreshRepl4 fr of
     FreshRepl4View s Refl Refl fr4 -> case toSubstSizeSub c s t of
         Refl -> FreshSizeSub (substSizeSub c s t) (freshSubst4 c (toDescSizeSub t) lt fr4 p)
+
+-- | 'freshSubstTy' for 'CloseCoTarget'.
+freshSubstCloseCoTarget :: forall x s. foreach (c :: Nat) (t :: CloseCoTarget) -> LTNat x c -> FreshRepl x s -> FreshCloseCoTarget x t -> FreshCloseCoTarget x (substCloseCoTarget c s t)
+freshSubstCloseCoTarget c t lt fr (FreshCloseCoTarget _ p) = case toFreshRepl4 fr of
+    FreshRepl4View s Refl Refl fr4 -> case toSubstCloseCoTarget c s t of
+        Refl -> FreshCloseCoTarget (substCloseCoTarget c s t) (freshSubst4 c (toDescCloseCoTarget t) lt fr4 p)
 
 -- | 'freshSubstTy' for 'Expr'.
 freshSubstE :: forall x s. foreach (c :: Nat) (t :: Expr) -> LTNat x c -> FreshRepl x s -> FreshE x t -> FreshE x (substE c s t)
@@ -1091,6 +1122,29 @@ freshFlagSizeSub x (SubRefl a0) = freshFlagTy x a0
 freshFlagSizeSub x (SubTrans a0 a1) = freshBoth (freshFlagSizeSub x a0) (freshFlagSizeSub x a1)
 freshFlagSizeSub x (SubFun _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagSizeSub x a2) (freshFlagSizeSub x a3)))
 freshFlagSizeSub x (SubDelay _ a0 a1 a2 a3 a4 a5) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshBoth (freshFlagTy x a3) (freshBoth (freshFlagSizeOrd x a4) (freshFlagSizeSub (Succ (Succ x)) a5)))))
+freshFlagSizeSub x (SubCov _ _ pre post i j ev) = freshBoth (freshFlagTys x pre) (freshBoth (freshFlagTys x post) (freshBoth (freshFlagTy x i) (freshBoth (freshFlagTy x j) (freshFlagSizeOrd x ev))))
+freshFlagSizeSub x (SubContra _ _ pre post i j ev) = freshBoth (freshFlagTys x pre) (freshBoth (freshFlagTys x post) (freshBoth (freshFlagTy x i) (freshBoth (freshFlagTy x j) (freshFlagSizeOrd x ev))))
+
+-- | The free-variable test for 'CloseCoSlot'.
+freshFlagCloseCoSlot :: Nat -> CloseCoSlot -> Bool
+freshFlagCloseCoSlot _ CCSlotFresh = True
+freshFlagCloseCoSlot x (CCSlotClose tgt) = freshFlagCloseCoTarget x tgt
+
+-- | The free-variable test for 'List CloseCoSlot'.
+freshFlagCloseCoSlots :: Nat -> List CloseCoSlot -> Bool
+freshFlagCloseCoSlots _ [] = True
+freshFlagCloseCoSlots x (sl : sls) = freshBoth (freshFlagCloseCoSlot x sl) (freshFlagCloseCoSlots x sls)
+
+-- | The free-variable test for 'List (List CloseCoSlot)'.
+freshFlagCloseCoPlans :: Nat -> List (List CloseCoSlot) -> Bool
+freshFlagCloseCoPlans _ [] = True
+freshFlagCloseCoPlans x (p : ps) = freshBoth (freshFlagCloseCoSlots x p) (freshFlagCloseCoPlans x ps)
+
+-- | The free-variable test for 'CloseCoTarget'.
+freshFlagCloseCoTarget :: Nat -> CloseCoTarget -> Bool
+freshFlagCloseCoTarget x (CCTCon _ pre post plans) = freshBoth (freshFlagTys x pre) (freshBoth (freshFlagTys x post) (freshFlagCloseCoPlans x plans))
+freshFlagCloseCoTarget x (CCTDelay fn) = freshFlagTy x fn
+freshFlagCloseCoTarget x (CCTArr _ mf mp a tgt) = freshBoth (freshFlagTy x mf) (freshBoth (freshFlagTy x mp) (freshBoth (freshFlagTy x a) (freshFlagCloseCoTarget x tgt)))
 
 -- | The free-variable test for 'Expr'.
 freshFlagE :: Nat -> Expr -> Bool
@@ -1134,6 +1188,7 @@ freshFlagE x (ESizeSubApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagSizeSub
 freshFlagE x (EDelay _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE x a2))
 freshFlagE x (EForce a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagSizeOrd x a1) (freshFlagE x a2))
 freshFlagE x (ECoerceSize a0 a1) = freshBoth (freshFlagE x a0) (freshFlagSizeSub x a1)
+freshFlagE x (ECloseCo tgt body) = freshBoth (freshFlagCloseCoTarget x tgt) (freshFlagE (Succ x) body)
 freshFlagE x (ECon _ _ a2 _ a4 a5 a6) = freshBoth (freshFlagTys x a2) (freshBoth (freshFlagTys x a4) (freshBoth (freshFlagRArgs x a5) (freshFlagEs x a6)))
 freshFlagE x (ECaseLit a0 a1 _ a3 a4) = freshBoth (freshFlagE x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagEs (Succ x) a3) (freshFlagE (Succ x) a4)))
 freshFlagE x (ECase a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagEs x a3)))
@@ -1390,6 +1445,25 @@ freshFlagToDescSizeSub x (SubRefl a0) = case freshFlagToDescTy x a0 of Refl -> c
 freshFlagToDescSizeSub x (SubTrans a0 a1) = case freshFlagToDescSizeSub x a0 of Refl -> case freshFlagToDescSizeSub x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescSizeSub a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescSizeSub a0)) (freshFlag4 x (toDescSizeSub a1)) of Refl -> Refl
 freshFlagToDescSizeSub x (SubFun _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescSizeSub x a2 of Refl -> case freshFlagToDescSizeSub x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescSizeSub a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescSizeSub a2)) (freshFlag4 x (toDescSizeSub a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSizeSub a2)) (freshFlag4 x (toDescSizeSub a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSizeSub a2)) (freshFlag4 x (toDescSizeSub a3)))) of Refl -> Refl
 freshFlagToDescSizeSub x (SubDelay _ a0 a1 a2 a3 a4 a5) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshFlagToDescSizeOrd x a4 of Refl -> case freshFlagToDescSizeSub (Succ (Succ x)) a5 of Refl -> case freshBoth4True (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5)) of Refl -> case freshBothEq (freshFlag4 x (toDescSizeOrd a4)) (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a3)) (freshBoth4 (freshFlag4 x (toDescSizeOrd a4)) (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshBoth4 (freshFlag4 x (toDescSizeOrd a4)) (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5)))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshBoth4 (freshFlag4 x (toDescSizeOrd a4)) (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5))))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshBoth4 (freshFlag4 x (toDescSizeOrd a4)) (freshFlag4 (Succ (Succ x)) (toDescSizeSub a5)))))) of Refl -> Refl
+freshFlagToDescSizeSub x (SubCov _ _ pre post i j ev) = case freshFlagToDescTys x pre of Refl -> case freshFlagToDescTys x post of Refl -> case freshFlagToDescTy x i of Refl -> case freshFlagToDescTy x j of Refl -> case freshFlagToDescSizeOrd x ev of Refl -> case freshBoth4True (freshFlag4 x (toDescSizeOrd ev)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev))) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys post)) (freshBoth4 (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev)))) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys pre)) (freshBoth4 (freshFlagList4 x (toDescTys post)) (freshBoth4 (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev))))) of Refl -> Refl
+freshFlagToDescSizeSub x (SubContra _ _ pre post i j ev) = case freshFlagToDescTys x pre of Refl -> case freshFlagToDescTys x post of Refl -> case freshFlagToDescTy x i of Refl -> case freshFlagToDescTy x j of Refl -> case freshFlagToDescSizeOrd x ev of Refl -> case freshBoth4True (freshFlag4 x (toDescSizeOrd ev)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev))) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys post)) (freshBoth4 (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev)))) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys pre)) (freshBoth4 (freshFlagList4 x (toDescTys post)) (freshBoth4 (freshFlag4 x (toDescTy i)) (freshBoth4 (freshFlag4 x (toDescTy j)) (freshFlag4 x (toDescSizeOrd ev))))) of Refl -> Refl
+
+freshFlagToDescCloseCoSlot :: foreach (x :: Nat) (sl :: CloseCoSlot) -> freshFlagCloseCoSlot x sl :~: freshFlag4 x (toDescCloseCoSlot sl)
+freshFlagToDescCloseCoSlot _ CCSlotFresh = Refl
+freshFlagToDescCloseCoSlot x (CCSlotClose tgt) = case freshFlagToDescCloseCoTarget x tgt of Refl -> case freshBoth4True (freshFlag4 x (toDescCloseCoTarget tgt)) of Refl -> Refl
+
+freshFlagToDescCloseCoSlots :: foreach (x :: Nat) (sls :: List CloseCoSlot) -> freshFlagCloseCoSlots x sls :~: freshFlagList4 x (toDescCloseCoSlots sls)
+freshFlagToDescCloseCoSlots _ [] = Refl
+freshFlagToDescCloseCoSlots x (sl : sls) = case freshFlagToDescCloseCoSlot x sl of Refl -> case freshFlagToDescCloseCoSlots x sls of Refl -> freshBothEq (freshFlag4 x (toDescCloseCoSlot sl)) (freshFlagList4 x (toDescCloseCoSlots sls))
+
+freshFlagToDescCloseCoPlans :: foreach (x :: Nat) (ps :: List (List CloseCoSlot)) -> freshFlagCloseCoPlans x ps :~: freshFlagList4 x (toDescCloseCoPlans ps)
+freshFlagToDescCloseCoPlans _ [] = Refl
+freshFlagToDescCloseCoPlans x (p : ps) = case freshFlagToDescCloseCoSlots x p of Refl -> case freshFlagToDescCloseCoPlans x ps of Refl -> case freshBoth4True (freshFlagList4 x (toDescCloseCoSlots p)) of Refl -> freshBothEq (freshFlagList4 x (toDescCloseCoSlots p)) (freshFlagList4 x (toDescCloseCoPlans ps))
+
+freshFlagToDescCloseCoTarget :: foreach (x :: Nat) (tgt :: CloseCoTarget) -> freshFlagCloseCoTarget x tgt :~: freshFlag4 x (toDescCloseCoTarget tgt)
+freshFlagToDescCloseCoTarget x (CCTCon _ pre post plans) = case freshFlagToDescTys x pre of Refl -> case freshFlagToDescTys x post of Refl -> case freshFlagToDescCloseCoPlans x plans of Refl -> case freshBoth4True (freshFlagList4 x (toDescCloseCoPlans plans)) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys post)) (freshFlagList4 x (toDescCloseCoPlans plans)) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys pre)) (freshBoth4 (freshFlagList4 x (toDescTys post)) (freshFlagList4 x (toDescCloseCoPlans plans))) of Refl -> Refl
+freshFlagToDescCloseCoTarget x (CCTDelay fn) = case freshFlagToDescTy x fn of Refl -> case freshBoth4True (freshFlag4 x (toDescTy fn)) of Refl -> Refl
+freshFlagToDescCloseCoTarget x (CCTArr _ mf mp a tgt) = case freshFlagToDescTy x mf of Refl -> case freshFlagToDescTy x mp of Refl -> case freshFlagToDescTy x a of Refl -> case freshFlagToDescCloseCoTarget x tgt of Refl -> case freshBoth4True (freshFlag4 x (toDescCloseCoTarget tgt)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a)) (freshFlag4 x (toDescCloseCoTarget tgt)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy mp)) (freshBoth4 (freshFlag4 x (toDescTy a)) (freshFlag4 x (toDescCloseCoTarget tgt))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy mf)) (freshBoth4 (freshFlag4 x (toDescTy mp)) (freshBoth4 (freshFlag4 x (toDescTy a)) (freshFlag4 x (toDescCloseCoTarget tgt)))) of Refl -> Refl
 
 freshFlagToDescE :: foreach (x :: Nat) (t :: Expr) -> freshFlagE x t :~: freshFlag4 x (toDescE t)
 freshFlagToDescE x (EVar y) = freshIndexEq x y
@@ -1432,6 +1506,7 @@ freshFlagToDescE x (ESizeSubApp a0 a1) = case freshFlagToDescE x a0 of Refl -> c
 freshFlagToDescE x (EDelay _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE x a2 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 x (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 x (toDescE a2))) of Refl -> Refl
 freshFlagToDescE x (EForce a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescSizeOrd x a1 of Refl -> case freshFlagToDescE x a2 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescSizeOrd a1)) (freshFlag4 x (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescSizeOrd a1)) (freshFlag4 x (toDescE a2))) of Refl -> Refl
 freshFlagToDescE x (ECoerceSize a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescSizeSub x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescSizeSub a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescSizeSub a1)) of Refl -> Refl
+freshFlagToDescE x (ECloseCo tgt body) = case freshFlagToDescCloseCoTarget x tgt of Refl -> case freshFlagToDescE (Succ x) body of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE body)) of Refl -> case freshBothEq (freshFlag4 x (toDescCloseCoTarget tgt)) (freshFlag4 (Succ x) (toDescE body)) of Refl -> Refl
 freshFlagToDescE x (ECon _ _ a2 _ a4 a5 a6) = case freshFlagToDescTys x a2 of Refl -> case freshFlagToDescTys x a4 of Refl -> case freshFlagToDescRArgs x a5 of Refl -> case freshFlagToDescEs x a6 of Refl -> case freshBoth4True (freshFlagList4 x (toDescEs a6)) of Refl -> case freshBothEq (freshFlagList4 x (toDescRArgs a5)) (freshFlagList4 x (toDescEs a6)) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys a4)) (freshBoth4 (freshFlagList4 x (toDescRArgs a5)) (freshFlagList4 x (toDescEs a6))) of Refl -> case freshBothEq (freshFlagList4 x (toDescTys a2)) (freshBoth4 (freshFlagList4 x (toDescTys a4)) (freshBoth4 (freshFlagList4 x (toDescRArgs a5)) (freshFlagList4 x (toDescEs a6)))) of Refl -> Refl
 freshFlagToDescE x (ECaseLit a0 a1 _ a3 a4) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescEs (Succ x) a3 of Refl -> case freshFlagToDescE (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a4)) of Refl -> case freshBothEq (freshFlagList4 (Succ x) (toDescEs a3)) (freshFlag4 (Succ x) (toDescE a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlagList4 (Succ x) (toDescEs a3)) (freshFlag4 (Succ x) (toDescE a4))) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlagList4 (Succ x) (toDescEs a3)) (freshFlag4 (Succ x) (toDescE a4)))) of Refl -> Refl
 freshFlagToDescE x (ECase a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescEs x a3 of Refl -> case freshBoth4True (freshFlagList4 x (toDescEs a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlagList4 x (toDescEs a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlagList4 x (toDescEs a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescE a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlagList4 x (toDescEs a3)))) of Refl -> Refl
@@ -1593,6 +1668,19 @@ freshDecSizeSub x t = case freshDecisionSizeSub x t of
     ProvenFresh proof -> Just proof
     Mentioned _ -> Nothing
 
+-- | Decide freshness and retain its Boolean result for 'CloseCoTarget'.
+freshDecisionCloseCoTarget :: foreach (x :: Nat) (t :: CloseCoTarget) -> FreshDecision (freshFlagCloseCoTarget x t) (FreshCloseCoTarget x t)
+freshDecisionCloseCoTarget x t = case freshFlagToDescCloseCoTarget x t of
+    Refl -> case freshDecision4 x (toDescCloseCoTarget t) of
+        FreshYes4 p -> ProvenFresh (FreshCloseCoTarget t p)
+        FreshNo4 refute -> Mentioned (\(FreshCloseCoTarget _ p) -> refute p)
+
+-- | Decide whether an index is fresh in 'CloseCoTarget'.
+freshDecCloseCoTarget :: foreach (x :: Nat) (t :: CloseCoTarget) -> Maybe (FreshCloseCoTarget x t)
+freshDecCloseCoTarget x t = case freshDecisionCloseCoTarget x t of
+    ProvenFresh proof -> Just proof
+    Mentioned _ -> Nothing
+
 -- | Decide freshness and retain its Boolean result for 'Expr'.
 freshDecisionE :: foreach (x :: Nat) (t :: Expr) -> FreshDecision (freshFlagE x t) (FreshE x t)
 freshDecisionE x t = case freshFlagToDescE x t of
@@ -1744,6 +1832,7 @@ data TypeUnusedE x e where
     TUDelay :: FreshTy x i -> FreshTy x f -> TypeUnusedE x g -> TypeUnusedE x (EDelay s i f g)
     TUForce :: FreshTy x j -> FreshSizeOrd x ev -> TypeUnusedE x d -> TypeUnusedE x (EForce j ev d)
     TUCoerceSize :: TypeUnusedE x e -> FreshSizeSub x ev -> TypeUnusedE x (ECoerceSize e ev)
+    TUCloseCo :: FreshCloseCoTarget x tgt -> TypeUnusedE (Succ x) body -> TypeUnusedE x (ECloseCo tgt body)
     TUCon :: FreshTys x ts -> FreshTys x xs -> FreshRArgs x kos -> TypeUnusedEs x es -> TypeUnusedE x (ECon d i ts ord xs kos es)
     TUCaseLit :: TypeUnusedE x e -> FreshTy x r -> TypeUnusedEs (Succ x) alts -> TypeUnusedE (Succ x) def -> TypeUnusedE x (ECaseLit e r ks alts def)
     TUCase :: FreshTy x q -> TypeUnusedE x e -> FreshTy x r -> TypeUnusedEs x alts -> TypeUnusedE x (ECase q e r alts)
@@ -1840,6 +1929,8 @@ freshToTypeUnusedEGo (EForce j ev d) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCon
     TUForce (FreshTy j p0) (FreshSizeOrd ev p1) (freshToTypeUnusedEGo d p2)
 freshToTypeUnusedEGo (ECoerceSize e ev) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUCoerceSize (freshToTypeUnusedEGo e p0) (FreshSizeSub ev p1)
+freshToTypeUnusedEGo (ECloseCo tgt body) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) =
+    TUCloseCo (FreshCloseCoTarget tgt p0) (freshToTypeUnusedEGo body p1)
 freshToTypeUnusedEGo (ECon _ _ ts _ xs kos es) (FrCon4 (FrArgsCons4 (FrMany4 p0) (FrArgsCons4 (FrMany4 p1) (FrArgsCons4 (FrMany4 p2) (FrArgsCons4 (FrMany4 p3) FrArgsNil4))))) =
     TUCon (FreshTys ts p0) (FreshTys xs p1) (FreshRArgs kos p2) (freshToTypeUnusedEsGo es p3)
 freshToTypeUnusedEGo (ECaseLit e r _ alts def) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrMany4 p2)) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) FrArgsNil4))))) =
@@ -1919,6 +2010,7 @@ typeUnusedShiftE c (TUSizeSubApp pf pev) = TUSizeSubApp (typeUnusedShiftE c pf) 
 typeUnusedShiftE c (TUDelay pi pf pg) = TUDelay (freshShiftTy c pi) (freshShiftTy c pf) (typeUnusedShiftE c pg)
 typeUnusedShiftE c (TUForce pj pev pd) = TUForce (freshShiftTy c pj) (freshShiftSizeOrd c pev) (typeUnusedShiftE c pd)
 typeUnusedShiftE c (TUCoerceSize pe pev) = TUCoerceSize (typeUnusedShiftE c pe) (freshShiftSizeSub c pev)
+typeUnusedShiftE c (TUCloseCo ptgt pb) = TUCloseCo (freshShiftCloseCoTarget c ptgt) (typeUnusedShiftE (Succ c) pb)
 typeUnusedShiftE c (TUCon pts pxs pkos pes) = TUCon (freshShiftTys c pts) (freshShiftTys c pxs) (freshShiftRArgs c pkos) (typeUnusedShiftEs c pes)
 typeUnusedShiftE c (TUCaseLit pe pr palts pdef) =
     TUCaseLit (typeUnusedShiftE c pe) (freshShiftTy c pr) (typeUnusedShiftEs (Succ c) palts) (typeUnusedShiftE (Succ c) pdef)
@@ -2073,6 +2165,10 @@ typeUnusedSubstAbove c s (EForce j ev d) lt fr (TUForce pj pev pd) =
     TUForce (freshSubstTy c j lt fr pj) (freshSubstSizeOrd c ev lt fr pev) (typeUnusedSubstAbove c s d lt fr pd)
 typeUnusedSubstAbove c s (ECoerceSize e ev) lt fr (TUCoerceSize pe pev) =
     TUCoerceSize (typeUnusedSubstAbove c s e lt fr pe) (freshSubstSizeSub c ev lt fr pev)
+typeUnusedSubstAbove c s (ECloseCo tgt body) lt fr (TUCloseCo ptgt pb) =
+    TUCloseCo
+        (freshSubstCloseCoTarget c tgt lt fr ptgt)
+        (typeUnusedSubstAbove (Succ c) (shiftRepl Zero s) body (LESucc lt) (freshShiftRepl fr) pb)
 typeUnusedSubstAbove c s (ECon _ _ ts _ xs kos es) lt fr (TUCon pts pxs pkos pes) =
     TUCon
         (freshSubstTys c ts lt fr pts)
@@ -2158,6 +2254,9 @@ substShiftAdjSizeOrd c s t ft = case adjacentShiftSizeOrd ft of Refl -> substShi
 
 substShiftAdjSizeSub :: foreach (c :: Nat) (s :: Repl) (t :: SizeSubEv) -> FreshSizeSub c t -> substSizeSub c s (shiftSizeSub (Succ c) t) :~: t
 substShiftAdjSizeSub c s t ft = case adjacentShiftSizeSub ft of Refl -> substShiftSizeSub c s t
+
+substShiftAdjCloseCoTarget :: foreach (c :: Nat) (s :: Repl) (t :: CloseCoTarget) -> FreshCloseCoTarget c t -> substCloseCoTarget c s (shiftCloseCoTarget (Succ c) t) :~: t
+substShiftAdjCloseCoTarget c s t ft = case adjacentShiftCloseCoTarget ft of Refl -> substShiftCloseCoTarget c s t
 
 typeUnusedAdjustVar ::
     foreach (c :: Nat) (co :: Co) (y :: Nat) (r :: Maybe Nat) ->
@@ -2316,6 +2415,9 @@ typeUnusedAdjustAt c co (EForce j ev d) fco (TUForce pj pev pd) =
 typeUnusedAdjustAt c co (ECoerceSize e ev) fco (TUCoerceSize pe pev) =
     case substShiftAdjSizeSub c (termRepl (ECast (EVar c) co)) ev pev of
         Refl -> TUCoerceSize (typeUnusedAdjustAt c co e fco pe) pev
+typeUnusedAdjustAt c co (ECloseCo tgt body) fco (TUCloseCo ptgt pb) =
+    case substShiftAdjCloseCoTarget c (termRepl (ECast (EVar c) co)) tgt ptgt of
+        Refl -> TUCloseCo ptgt (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) body (freshShiftCo Zero fco) pb)
 typeUnusedAdjustAt c co (ECon _ _ ts _ xs kos es) fco (TUCon pts pxs pkos pes) =
     case substShiftAdjTys c (termRepl (ECast (EVar c) co)) ts pts of
         Refl -> case substShiftAdjTys c (termRepl (ECast (EVar c) co)) xs pxs of
@@ -2490,6 +2592,8 @@ typeUnusedEDec x (EForce j ev d) =
             typeUnusedEDec x d >>=? \pd -> Just (TUForce pj pev pd)
 typeUnusedEDec x (ECoerceSize e ev) =
     typeUnusedEDec x e >>=? \pe -> freshDecSizeSub x ev >>=? \pev -> Just (TUCoerceSize pe pev)
+typeUnusedEDec x (ECloseCo tgt body) =
+    freshDecCloseCoTarget x tgt >>=? \ptgt -> typeUnusedEDec (Succ x) body >>=? \pb -> Just (TUCloseCo ptgt pb)
 typeUnusedEDec x (ECon _ _ ts _ xs kos es) =
     freshDecTys x ts >>=? \pts ->
         freshDecTys x xs >>=? \pxs ->

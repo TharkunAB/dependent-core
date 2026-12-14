@@ -213,7 +213,7 @@ import DHCore.Dep.Indexed.View (
     toSDescTys (..),
  )
 import DHCore.Dep.Prim
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Syntax.Desc (SynTag (..), toDescRepl (..))
 import DHCore.Dep.Syntax.DescLaws (
     toShiftCo,
@@ -322,6 +322,7 @@ reflect (ESizeSubApp x0 x1) = TTm (ESizeSubApp x0 x1)
 reflect (EDelay s x0 x1 x2) = TTm (EDelay s x0 x1 x2)
 reflect (EForce x0 x1 x2) = TTm (EForce x0 x1 x2)
 reflect (ECoerceSize x0 x1) = TTm (ECoerceSize x0 x1)
+reflect (ECloseCo x0 x1) = TTm (ECloseCo x0 x1)
 reflect (ECon x0 x1 x2 x3 x4 x5 x6) = reflectCon x0 x1 x2 x3 x4 x5 x6
 reflect (ECaseLit x0 x1 x2 x3 x4) = TTm (ECaseLit x0 x1 x2 x3 x4)
 reflect (ECase x0 x1 x2 x3) = TTm (ECase x0 x1 x2 x3)
@@ -402,6 +403,7 @@ forgetReflect (ESizeSubApp _ _) = Refl
 forgetReflect (EDelay _ _ _ _) = Refl
 forgetReflect (EForce _ _ _) = Refl
 forgetReflect (ECoerceSize _ _) = Refl
+forgetReflect (ECloseCo _ _) = Refl
 forgetReflect (ECon x0 x1 x2 x3 x4 x5 x6) = forgetReflectCon x0 x1 x2 x3 x4 x5 x6
 forgetReflect (ECaseLit _ _ _ _ _) = Refl
 forgetReflect (ECase _ _ _ _) = Refl

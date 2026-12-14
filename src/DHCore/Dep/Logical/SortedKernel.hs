@@ -55,6 +55,7 @@ module DHCore.Dep.Logical.SortedKernel (
 
 import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
+import DHCore.Dep.Ends (allFreshPlan (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), gadtCoArgs (..), gadtExArgsFrom (..), gadtFieldArgsFrom (..), nextVar (..), paramPatTy (..), paramPatTys (..), patternArgs (..), patternArgsFrom (..), patternTy (..), remainingVars (..))
 import DHCore.Dep.Family.Pattern (FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
@@ -68,13 +69,15 @@ import DHCore.Dep.Logical.SortedSubstAll (dummyTySorted (..), instCoSorted (..),
 import DHCore.Dep.Logical.SortedSubstKernel (sortedUnreflect (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (
+    Con (..),
     Decl (..),
     Is2 (..),
     Sig,
+    Slot (..),
     lookupVal (..),
  )
 import DHCore.Dep.Syntax
-import DHCore.Dep.Syntax.Desc (SynTag (STSolo), toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
+import DHCore.Dep.Syntax.Desc (SynTag (STSolo), toDescCloseCoPlans (..), toDescCloseCoSlots (..), toDescCloseCoTarget (..), toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
 import DHCore.Dep.Syntax.DescLaws (toShiftTy (..))
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -1051,6 +1054,94 @@ sizeSubS sig g cx (SubDelay s i k f hh le pw) (SSubDelay di dk df dh dle dpw) =
                 SizeSubSorted
                     (sCon (aO (hkS sig g cx i di) (aO sk (aO (hkS sig g cx f df) (aO (hkS sig g cx hh dh) (aO (sizeOrdS sig g cx le dle) (aUU (sTail (sTail sp)) (nl g))))))))
                     (sCon (aO sk (aO (hkS sig g cx hh dh) (nl g))))
+sizeSubS sig g cx (SubCov _ d pre post i j ev) (SSubCov _ _ _ ka1 ka2 di dj _ dev) =
+    let s1 = hkS sig g cx (tConApp d (appendTys pre (i : post))) ka1
+        s2 = hkS sig g cx (tConApp d (appendTys pre (j : post))) ka2
+     in case tConAppInv (clsList g) (TCon d) (appendTys pre (i : post)) s1 of
+            (_, sArgs) -> case splitAppendTmsS (clsList g) pre (i : post) sArgs of
+                (sPre, sRest) ->
+                    SizeSubSorted
+                        (sCon (aM sPre (aM (tmsTl sRest) (aO (hkS sig g cx i di) (aO (hkS sig g cx j dj) (aO (sizeOrdS sig g cx ev dev) (nl g)))))))
+                        s2
+sizeSubS sig g cx (SubContra _ d pre post i j ev) (SSubContra _ _ _ ka1 ka2 di dj _ dev) =
+    let s1 = hkS sig g cx (tConApp d (appendTys pre (i : post))) ka1
+        s2 = hkS sig g cx (tConApp d (appendTys pre (j : post))) ka2
+     in case tConAppInv (clsList g) (TCon d) (appendTys pre (i : post)) s1 of
+            (_, sArgs) -> case splitAppendTmsS (clsList g) pre (i : post) sArgs of
+                (sPre, sRest) ->
+                    SizeSubSorted
+                        (sCon (aM sPre (aM (tmsTl sRest) (aO (hkS sig g cx i di) (aO (hkS sig g cx j dj) (aO (sizeOrdS sig g cx ev dev) (nl g)))))))
+                        s2
+
+splitAppendTmsS ::
+    foreach (cs :: List Cls) (xs :: List Ty) (ys :: List Ty) ->
+    SortedTms Zero cs (toDescTys (appendTys xs ys)) ->
+    Tuple2 (SortedTms Zero cs (toDescTys xs)) (SortedTms Zero cs (toDescTys ys))
+splitAppendTmsS cs [] _ s = (tmsNil cs, s)
+splitAppendTmsS cs (_ : xs) ys s = case splitAppendTmsS cs xs ys (tmsTl s) of
+    (sXs, sYs) -> (tmsCons (tmsHead s) sXs, sYs)
+
+allFreshPlanS ::
+    foreach (cs :: List Cls) (slots :: List Slot) ->
+    SortedTms Zero cs (toDescCloseCoSlots (allFreshPlan slots))
+allFreshPlanS cs [] = tmsNil cs
+allFreshPlanS cs (_ : slots) = tmsCons (k0 cs) (allFreshPlanS cs slots)
+
+closeCoSlotsS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (slots :: List Slot) (plan :: List CloseCoSlot) ->
+    CloseCoSlotsOk sig g k x pre post slots plan ->
+    SortedTms Zero (clsList g) (toDescCloseCoSlots plan)
+closeCoSlotsS _ g _ [] [] CCSNil = tmsNil (clsList g)
+closeCoSlotsS sig g cx (_ : slots) (CCSlotFresh : plan) (CCSPrim rest) =
+    tmsCons (k0 (clsList g)) (closeCoSlotsS sig g cx slots plan rest)
+closeCoSlotsS sig g cx (_ : slots) (CCSlotFresh : plan) (CCSFieldFresh _ _ _ _ rest) =
+    tmsCons (k0 (clsList g)) (closeCoSlotsS sig g cx slots plan rest)
+closeCoSlotsS sig g cx (_ : slots) (CCSlotClose tgt : plan) (CCSFieldClose _ _ _ dok _ _ rest) =
+    case closeCoTargetS sig g cx tgt dok of
+        (stgt, _) -> tmsCons (sCon (aO stgt (nl g))) (closeCoSlotsS sig g cx slots plan rest)
+
+closeCoConsS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (cs :: List Con) (plans :: List (List CloseCoSlot)) ->
+    CloseCoConsOk sig g x pre post cs plans ->
+    SortedTms Zero (clsList g) (toDescCloseCoPlans plans)
+closeCoConsS _ g _ [] [] CCCNil = tmsNil (clsList g)
+closeCoConsS sig g cx (MkCon slots : cs) (_ : plans) (CCCConsFresh _ rest) =
+    tmsCons (sCon (aM (allFreshPlanS (clsList g) slots) (nl g))) (closeCoConsS sig g cx cs plans rest)
+closeCoConsS sig g cx (MkCon slots : cs) (plan : plans) (CCCConsFields cslots rest) =
+    tmsCons (sCon (aM (closeCoSlotsS sig g cx slots plan cslots) (nl g))) (closeCoConsS sig g cx cs plans rest)
+
+closeCoTargetS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (tgt :: CloseCoTarget) ->
+    CloseCoTargetOk sig g tgt ->
+    Tuple2 (SortedL Zero (clsList g) (toDescCloseCoTarget tgt)) (SortedL Zero (clsList g) (toDescTy (closeCoInftyTy tgt)))
+closeCoTargetS sig g cx (CCTCon d pre post plans) (CCTOkCon ld _ _ kInf _ ccons) =
+    case lookupVal sig ld of
+        Is (MkCoDecl _ cs) ->
+            let sInf = hkS sig g cx (tConApp d (appendTys pre (TSizeInfty : post))) kInf
+             in case tConAppInv (clsList g) (TCon d) (appendTys pre (TSizeInfty : post)) sInf of
+                    (_, sArgs) -> case splitAppendTmsS (clsList g) pre (TSizeInfty : post) sArgs of
+                        (sPre, sRest) ->
+                            ( sCon (aM sPre (aM (tmsTl sRest) (aM (closeCoConsS sig g cx cs plans ccons) (nl g))))
+                            , sInf
+                            )
+closeCoTargetS sig g cx (CCTDelay fn) (CCTOkDelay kf) =
+    let sfn = hkS sig g cx fn kf
+     in (sCon (aO sfn (nl g)), sCon (aO (k0 (clsList g)) (aO sfn (nl g))))
+closeCoTargetS sig g cx (CCTArr _ mf mp a tgt) (CCTOkArr kmf kmp ka dok) =
+    let smf = hkS sig g cx mf kmf
+        smp = hkS sig g cx mp kmp
+        sa = hkS sig g cx a ka
+     in case closeCoTargetS sig g cx tgt dok of
+            (stgt, sinf) ->
+                ( sCon (aO smf (aO smp (aO sa (aO stgt (nl g)))))
+                , sCon (aO smf (aO smp (aO sa (aO sinf (nl g)))))
+                )
 
 -- | A typing judgment has a sorted expression and a sorted type.
 tyS :: forall m res. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasTypeM m sig g e res -> TyS g e res
@@ -1353,6 +1444,12 @@ tyS sig g cx (EForce j ev d) (TyForce dd dj dev) = case tyS sig g cx d dd of
                 (sCon (aO (argOneInv (argsHead (argsTail (sConInv td)))) (aO sjj (nl g))))
 tyS sig g cx (ECoerceSize e sc) (TyCoerceSize de dsc) = case sizeSubS sig g cx sc dsc of
     SizeSubSorted s sb -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO s (nl g)))) sb
+tyS sig g cx (ECloseCo tgt body) (TyCloseCo dok db) =
+    let skd = sCon (aO (k0 (clsList g)) (nl g))
+        cx1 :: SortedCtx (EType (KTy TSize) : g)
+        cx1 = cTy skd cx
+     in case closeCoTargetS sig g cx tgt dok of
+            (stgt, sinf) -> TyS (sCon (aO stgt (aU (sTail (sj (tyS sig (EType (KTy TSize) : g) cx1 body db))) (nl g)))) sinf
 tyS sig g cx (ETy (TFam _ args)) (TyIdxFamily l ka kr) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) ->
         TyS (sCon (aO (sCon (aM (kargsS sig g cx args ka) (nl g))) (nl g))) (hkS sig g cx (substParams (revTys args) res) kr)

@@ -35,6 +35,10 @@ module DHCore.Dep.Syntax.Desc (
     toDescSubMultCo (..),
     toDescSizeOrd (..),
     toDescSizeSub (..),
+    toDescCloseCoSlot (..),
+    toDescCloseCoSlots (..),
+    toDescCloseCoPlans (..),
+    toDescCloseCoTarget (..),
     toDescE (..),
     toDescEs (..),
     toDescRepl (..),
@@ -50,6 +54,10 @@ module DHCore.Dep.Syntax.Desc (
     fromDescSubMultCo (..),
     fromDescSizeOrd (..),
     fromDescSizeSub (..),
+    fromDescCloseCoSlot (..),
+    fromDescCloseCoSlots (..),
+    fromDescCloseCoPlans (..),
+    fromDescCloseCoTarget (..),
     fromDescE (..),
     fromDescEs (..),
 
@@ -78,6 +86,11 @@ module DHCore.Dep.Syntax.Desc (
     toDescSizeOrdInj,
     fromToSizeSub,
     toDescSizeSubInj,
+    fromToCloseCoSlot,
+    fromToCloseCoSlots,
+    fromToCloseCoPlans,
+    fromToCloseCoTarget,
+    toDescCloseCoTargetInj,
     fromToE,
     toDescEInj,
     fromToEs,
@@ -352,6 +365,14 @@ data SynTag
     | SSubTrans
     | SSubFun TermMode
     | SSubDelay SizeSort
+    | SSubCov SizeSort Nat
+    | SSubContra SizeSort Nat
+    | SCCSlotFresh
+    | SCCSlotClose
+    | SCCPlan
+    | SCCTCon Nat
+    | SCCTDelay
+    | SCCTArr TermMode
     | SEMatch MatchFlag
     | SEMultOne
     | SEMultMany
@@ -391,6 +412,7 @@ data SynTag
     | SEDelay SizeSort
     | SEForce
     | SECoerceSize
+    | SECloseCo
     | SECon Nat Nat (List SlotTag)
     | SECaseLit (List PrimLit)
     | SECase
@@ -786,6 +808,30 @@ eqSynTag (SSubDelay s0) (SSubDelay s1) =
     case eqSizeSort s0 s1 of
         Just Refl -> Just Refl
         Nothing -> Nothing
+eqSynTag (SSubCov s0 d0) (SSubCov s1 d1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> case eqNatMaybe d0 d1 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+eqSynTag (SSubContra s0 d0) (SSubContra s1 d1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> case eqNatMaybe d0 d1 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+eqSynTag SCCSlotFresh SCCSlotFresh = Just Refl
+eqSynTag SCCSlotClose SCCSlotClose = Just Refl
+eqSynTag SCCPlan SCCPlan = Just Refl
+eqSynTag (SCCTCon d0) (SCCTCon d1) =
+    case eqNatMaybe d0 d1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCCTDelay SCCTDelay = Just Refl
+eqSynTag (SCCTArr m0) (SCCTArr m1) =
+    case eqTermMode m0 m1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
 eqSynTag (SEMatch x0) (SEMatch y0) =
     case eqMatchFlag x0 y0 of
         Just Refl -> Just Refl
@@ -845,6 +891,7 @@ eqSynTag (SEDelay s0) (SEDelay s1) =
         Nothing -> Nothing
 eqSynTag SEForce SEForce = Just Refl
 eqSynTag SECoerceSize SECoerceSize = Just Refl
+eqSynTag SECloseCo SECloseCo = Just Refl
 eqSynTag (SECon x0 x1 x2) (SECon y0 y1 y2) =
     case eqNatMaybe x0 y0 of
         Just Refl -> case eqNatMaybe x1 y1 of
@@ -1088,6 +1135,33 @@ toDescSizeSub (SubTrans a0 a1) = DCon SSubTrans [AOne (toDescSizeSub a0), AOne (
 toDescSizeSub (SubFun tm a0 a1 a2 a3) = DCon (SSubFun tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescSizeSub a2), AOne (toDescSizeSub a3)]
 toDescSizeSub (SubDelay s a0 a1 a2 a3 a4 a5) =
     DCon (SSubDelay s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3), AOne (toDescSizeOrd a4), AUnder (AUnder (AOne (toDescSizeSub a5)))]
+toDescSizeSub (SubCov s d pre post i j ev) =
+    DCon (SSubCov s d) [AMany (toDescTys pre), AMany (toDescTys post), AOne (toDescTy i), AOne (toDescTy j), AOne (toDescSizeOrd ev)]
+toDescSizeSub (SubContra s d pre post i j ev) =
+    DCon (SSubContra s d) [AMany (toDescTys pre), AMany (toDescTys post), AOne (toDescTy i), AOne (toDescTy j), AOne (toDescSizeOrd ev)]
+
+-- | Embed 'CloseCoSlot' into 'Tm4'.
+toDescCloseCoSlot :: CloseCoSlot -> Tm4 SynTag
+toDescCloseCoSlot CCSlotFresh = DCon SCCSlotFresh []
+toDescCloseCoSlot (CCSlotClose tgt) = DCon SCCSlotClose [AOne (toDescCloseCoTarget tgt)]
+
+-- | Embed 'List CloseCoSlot' into 'List (Tm4 SynTag)'.
+toDescCloseCoSlots :: List CloseCoSlot -> List (Tm4 SynTag)
+toDescCloseCoSlots [] = []
+toDescCloseCoSlots (sl : sls) = toDescCloseCoSlot sl : toDescCloseCoSlots sls
+
+-- | Embed 'List (List CloseCoSlot)' into 'List (Tm4 SynTag)'.
+toDescCloseCoPlans :: List (List CloseCoSlot) -> List (Tm4 SynTag)
+toDescCloseCoPlans [] = []
+toDescCloseCoPlans (p : ps) = DCon SCCPlan [AMany (toDescCloseCoSlots p)] : toDescCloseCoPlans ps
+
+-- | Embed 'CloseCoTarget' into 'Tm4'.
+toDescCloseCoTarget :: CloseCoTarget -> Tm4 SynTag
+toDescCloseCoTarget (CCTCon d pre post plans) =
+    DCon (SCCTCon d) [AMany (toDescTys pre), AMany (toDescTys post), AMany (toDescCloseCoPlans plans)]
+toDescCloseCoTarget (CCTDelay fn) = DCon SCCTDelay [AOne (toDescTy fn)]
+toDescCloseCoTarget (CCTArr tm mf mp a tgt) =
+    DCon (SCCTArr tm) [AOne (toDescTy mf), AOne (toDescTy mp), AOne (toDescTy a), AOne (toDescCloseCoTarget tgt)]
 
 -- | Embed 'Expr' into 'Tm4'.
 toDescE :: Expr -> Tm4 SynTag
@@ -1131,6 +1205,7 @@ toDescE (ESizeSubApp a0 a1) = DCon SESizeSubApp [AOne (toDescE a0), AOne (toDesc
 toDescE (EDelay s a0 a1 a2) = DCon (SEDelay s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescE a2)]
 toDescE (EForce a0 a1 a2) = DCon SEForce [AOne (toDescTy a0), AOne (toDescSizeOrd a1), AOne (toDescE a2)]
 toDescE (ECoerceSize a0 a1) = DCon SECoerceSize [AOne (toDescE a0), AOne (toDescSizeSub a1)]
+toDescE (ECloseCo tgt body) = DCon SECloseCo [AOne (toDescCloseCoTarget tgt), AUnder (AOne (toDescE body))]
 toDescE (ECon a0 a1 a2 a3 a4 a5 a6) = DCon (SECon a0 a1 a3) [AMany (toDescTys a2), AMany (toDescTys a4), AMany (toDescRArgs a5), AMany (toDescEs a6)]
 toDescE (ECaseLit a0 a1 a2 a3 a4) = DCon (SECaseLit a2) [AOne (toDescE a0), AOne (toDescTy a1), AUnder (AMany (toDescEs a3)), AUnder (AOne (toDescE a4))]
 toDescE (ECase a0 a1 a2 a3) = DCon SECase [AOne (toDescTy a0), AOne (toDescE a1), AOne (toDescTy a2), AMany (toDescEs a3)]
@@ -1425,7 +1500,37 @@ fromDescSizeSub (DCon SSubTrans [AOne a0, AOne a1]) = SubTrans (fromDescSizeSub 
 fromDescSizeSub (DCon (SSubFun tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = SubFun tm (fromDescTy a0) (fromDescTy a1) (fromDescSizeSub a2) (fromDescSizeSub a3)
 fromDescSizeSub (DCon (SSubDelay s) [AOne a0, AOne a1, AOne a2, AOne a3, AOne a4, AUnder (AUnder (AOne a5))]) =
     SubDelay s (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3) (fromDescSizeOrd a4) (fromDescSizeSub a5)
+fromDescSizeSub (DCon (SSubCov s d) [AMany pre, AMany post, AOne i, AOne j, AOne ev]) =
+    SubCov s d (fromDescTys pre) (fromDescTys post) (fromDescTy i) (fromDescTy j) (fromDescSizeOrd ev)
+fromDescSizeSub (DCon (SSubContra s d) [AMany pre, AMany post, AOne i, AOne j, AOne ev]) =
+    SubContra s d (fromDescTys pre) (fromDescTys post) (fromDescTy i) (fromDescTy j) (fromDescSizeOrd ev)
 fromDescSizeSub _ = SubRefl TSize
+
+-- | Left inverse of 'toDescCloseCoSlot'.
+fromDescCloseCoSlot :: Tm4 SynTag -> CloseCoSlot
+fromDescCloseCoSlot (DCon SCCSlotFresh []) = CCSlotFresh
+fromDescCloseCoSlot (DCon SCCSlotClose [AOne tgt]) = CCSlotClose (fromDescCloseCoTarget tgt)
+fromDescCloseCoSlot _ = CCSlotFresh
+
+-- | Left inverse of 'toDescCloseCoSlots'.
+fromDescCloseCoSlots :: List (Tm4 SynTag) -> List CloseCoSlot
+fromDescCloseCoSlots [] = []
+fromDescCloseCoSlots (x : xs) = fromDescCloseCoSlot x : fromDescCloseCoSlots xs
+
+-- | Left inverse of 'toDescCloseCoPlans'.
+fromDescCloseCoPlans :: List (Tm4 SynTag) -> List (List CloseCoSlot)
+fromDescCloseCoPlans [] = []
+fromDescCloseCoPlans (DCon SCCPlan [AMany p] : ps) = fromDescCloseCoSlots p : fromDescCloseCoPlans ps
+fromDescCloseCoPlans (_ : ps) = [] : fromDescCloseCoPlans ps
+
+-- | Left inverse of 'toDescCloseCoTarget'.
+fromDescCloseCoTarget :: Tm4 SynTag -> CloseCoTarget
+fromDescCloseCoTarget (DCon (SCCTCon d) [AMany pre, AMany post, AMany plans]) =
+    CCTCon d (fromDescTys pre) (fromDescTys post) (fromDescCloseCoPlans plans)
+fromDescCloseCoTarget (DCon SCCTDelay [AOne fn]) = CCTDelay (fromDescTy fn)
+fromDescCloseCoTarget (DCon (SCCTArr tm) [AOne mf, AOne mp, AOne a, AOne tgt]) =
+    CCTArr tm (fromDescTy mf) (fromDescTy mp) (fromDescTy a) (fromDescCloseCoTarget tgt)
+fromDescCloseCoTarget _ = CCTDelay TSize
 
 -- | Left inverse of 'toDescE'.
 fromDescE :: Tm4 SynTag -> Expr
@@ -1469,6 +1574,7 @@ fromDescE (DCon SESizeSubApp [AOne a0, AOne a1]) = ESizeSubApp (fromDescE a0) (f
 fromDescE (DCon (SEDelay s) [AOne a0, AOne a1, AOne a2]) = EDelay s (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
 fromDescE (DCon SEForce [AOne a0, AOne a1, AOne a2]) = EForce (fromDescTy a0) (fromDescSizeOrd a1) (fromDescE a2)
 fromDescE (DCon SECoerceSize [AOne a0, AOne a1]) = ECoerceSize (fromDescE a0) (fromDescSizeSub a1)
+fromDescE (DCon SECloseCo [AOne tgt, AUnder (AOne body)]) = ECloseCo (fromDescCloseCoTarget tgt) (fromDescE body)
 fromDescE (DCon (SECon a0 a1 a3) [AMany a2, AMany a4, AMany a5, AMany a6]) = ECon a0 a1 (fromDescTys a2) a3 (fromDescTys a4) (fromDescRArgs a5) (fromDescEs a6)
 fromDescE (DCon (SECaseLit a2) [AOne a0, AOne a1, AUnder (AMany a3), AUnder (AOne a4)]) = ECaseLit (fromDescE a0) (fromDescTy a1) a2 (fromDescEs a3) (fromDescE a4)
 fromDescE (DCon SECase [AOne a0, AOne a1, AOne a2, AMany a3]) = ECase (fromDescTy a0) (fromDescE a1) (fromDescTy a2) (fromDescEs a3)
@@ -1772,11 +1878,59 @@ fromToSizeSub (SubDelay _ a0 a1 a2 a3 a4 a5) =
                 Refl -> case fromToTy a3 of
                     Refl -> case fromToSizeOrd a4 of
                         Refl -> case fromToSizeSub a5 of Refl -> Refl
+fromToSizeSub (SubCov _ _ pre post i j ev) =
+    case fromToTys pre of
+        Refl -> case fromToTys post of
+            Refl -> case fromToTy i of
+                Refl -> case fromToTy j of
+                    Refl -> case fromToSizeOrd ev of Refl -> Refl
+fromToSizeSub (SubContra _ _ pre post i j ev) =
+    case fromToTys pre of
+        Refl -> case fromToTys post of
+            Refl -> case fromToTy i of
+                Refl -> case fromToTy j of
+                    Refl -> case fromToSizeOrd ev of Refl -> Refl
 
 -- | Injectivity of 'toDescSizeSub'.
 toDescSizeSubInj :: foreach (a :: SizeSubEv) (b :: SizeSubEv) -> toDescSizeSub a :~: toDescSizeSub b -> a :~: b
 toDescSizeSubInj a b eq = case fromToSizeSub a of
     Refl -> case fromToSizeSub b of
+        Refl -> case eq of Refl -> Refl
+
+-- | Left-inverse identity for 'CloseCoSlot'.
+fromToCloseCoSlot :: foreach (sl :: CloseCoSlot) -> fromDescCloseCoSlot (toDescCloseCoSlot sl) :~: sl
+fromToCloseCoSlot CCSlotFresh = Refl
+fromToCloseCoSlot (CCSlotClose tgt) = case fromToCloseCoTarget tgt of Refl -> Refl
+
+-- | Left-inverse identity for 'List CloseCoSlot'.
+fromToCloseCoSlots :: foreach (sls :: List CloseCoSlot) -> fromDescCloseCoSlots (toDescCloseCoSlots sls) :~: sls
+fromToCloseCoSlots [] = Refl
+fromToCloseCoSlots (sl : sls) = case fromToCloseCoSlot sl of
+    Refl -> case fromToCloseCoSlots sls of Refl -> Refl
+
+-- | Left-inverse identity for 'List (List CloseCoSlot)'.
+fromToCloseCoPlans :: foreach (ps :: List (List CloseCoSlot)) -> fromDescCloseCoPlans (toDescCloseCoPlans ps) :~: ps
+fromToCloseCoPlans [] = Refl
+fromToCloseCoPlans (p : ps) = case fromToCloseCoSlots p of
+    Refl -> case fromToCloseCoPlans ps of Refl -> Refl
+
+-- | Left-inverse identity for 'CloseCoTarget'.
+fromToCloseCoTarget :: foreach (tgt :: CloseCoTarget) -> fromDescCloseCoTarget (toDescCloseCoTarget tgt) :~: tgt
+fromToCloseCoTarget (CCTCon _ pre post plans) =
+    case fromToTys pre of
+        Refl -> case fromToTys post of
+            Refl -> case fromToCloseCoPlans plans of Refl -> Refl
+fromToCloseCoTarget (CCTDelay fn) = case fromToTy fn of Refl -> Refl
+fromToCloseCoTarget (CCTArr _ mf mp a tgt) =
+    case fromToTy mf of
+        Refl -> case fromToTy mp of
+            Refl -> case fromToTy a of
+                Refl -> case fromToCloseCoTarget tgt of Refl -> Refl
+
+-- | Injectivity of 'toDescCloseCoTarget'.
+toDescCloseCoTargetInj :: foreach (a :: CloseCoTarget) (b :: CloseCoTarget) -> toDescCloseCoTarget a :~: toDescCloseCoTarget b -> a :~: b
+toDescCloseCoTargetInj a b eq = case fromToCloseCoTarget a of
+    Refl -> case fromToCloseCoTarget b of
         Refl -> case eq of Refl -> Refl
 
 -- | Left-inverse identity for 'Expr'.
@@ -1821,6 +1975,7 @@ fromToE (ESizeSubApp a0 a1) = case fromToE a0 of Refl -> case fromToSizeSub a1 o
 fromToE (EDelay _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (EForce a0 a1 a2) = case fromToTy a0 of Refl -> case fromToSizeOrd a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (ECoerceSize a0 a1) = case fromToE a0 of Refl -> case fromToSizeSub a1 of Refl -> Refl
+fromToE (ECloseCo tgt body) = case fromToCloseCoTarget tgt of Refl -> case fromToE body of Refl -> Refl
 fromToE (ECon _ _ a2 _ a4 a5 a6) = case fromToTys a2 of Refl -> case fromToTys a4 of Refl -> case fromToRArgs a5 of Refl -> case fromToEs a6 of Refl -> Refl
 fromToE (ECaseLit a0 a1 _ a3 a4) = case fromToE a0 of Refl -> case fromToTy a1 of Refl -> case fromToEs a3 of Refl -> case fromToE a4 of Refl -> Refl
 fromToE (ECase a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToE a1 of Refl -> case fromToTy a2 of Refl -> case fromToEs a3 of Refl -> Refl

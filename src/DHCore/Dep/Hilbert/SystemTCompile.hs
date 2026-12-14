@@ -5034,6 +5034,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     EDelay _ _ _ _ -> Nothing
     EForce _ _ _ -> Nothing
     ECoerceSize _ _ -> Nothing
+    ECloseCo _ _ -> Nothing
     EPrivateField _ _ _ -> Nothing
     EObservedCase _ _ _ _ _ -> Nothing
     EObservedField _ _ _ -> Nothing

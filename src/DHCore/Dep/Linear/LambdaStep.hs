@@ -116,7 +116,9 @@ preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) SPushRApp = case f of {}
 preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) SPushRAppR = case f of {}
 preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppSM _ _) = case f of {}
 preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCS _) = case f of {}
+preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCloseCo _) = case f of {}
 preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SCoerceSizeAppFun _) = case f of {}
+preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SAppCloseCo _) = case f of {}
 
 -- | Preserve the ordinary lambda derivation and its usage bound through a Core trace.
 preserveLambdaSteps ::

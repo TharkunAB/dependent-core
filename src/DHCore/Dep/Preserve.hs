@@ -1,7 +1,7 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns -fmax-pmcheck-models=100 #-}
 
 {- | Preservation for the second kernel (Pico Theorem C.46): a contextual step
 keeps the type of an expression in every context @g@, without a coercion-free
@@ -19,24 +19,28 @@ module DHCore.Dep.Preserve (
     observeCaseR,
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (LE (..), invNeqSucc)
 import DHCore.Dep.Context
+import DHCore.Dep.Desc (Arg4 (..), FreshArg4 (..), FreshArgs4 (..), FreshTm4 (..), FreshTms4 (..), Tm4 (..), VarSort (..))
 import DHCore.Dep.Ends
-import DHCore.Dep.Fresh (freshIndepTy)
+import DHCore.Dep.Fresh (FreshK (..), FreshTy (..), FreshTyView (..), FreshTys (..), Neq (..), freshFlagTy (..), freshFlagTys (..), freshIndepTy, freshTyView, neqIrrefl, refuteFreshTy)
 import DHCore.Dep.Indexed (indexTypeScope)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Fixed (fixedBoundK, fixedK, fixedTy, recoverK)
-import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy, substShiftTys)
+import DHCore.Dep.Lemmas (shiftSubstTy, substAppendTys, substShiftTy, substShiftTys, substTConApp)
 import DHCore.Dep.Meta (applyAlt, applyFunction, applyGAlt, fieldsOfAllTagTm, kindedCanon, reflectKind, typedCanon, unreflectTyping)
 import DHCore.Dep.Params (
     AllCanonArgs,
     addNatSuccR,
     addNatZeroR,
     shiftReplNCoh,
+    substParamsDUTy,
+    substParamsDUTys,
     substParamsEqIterKind,
     substParamsEqIterTy,
     substParamsInstDK,
     substShiftArgs,
+    substTyArgs,
  )
 import DHCore.Dep.Params qualified as Params
 import DHCore.Dep.Preserve.Inversion (
@@ -68,14 +72,32 @@ import DHCore.Dep.StepLemmas (
     pushEsOrdRSlotOrder,
     pushKosOrdRSlotOrder,
     pushXsOrdRSlotOrder,
+    substRevTys,
  )
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Subst
 import DHCore.Dep.Syntax
+import DHCore.Dep.Syntax.Desc (
+    SynTag,
+    substParamsArg4 (..),
+    substParamsArgs4 (..),
+    substParamsTm4 (..),
+    substParamsTms4 (..),
+    substParamsVar4 (..),
+    toDescK (..),
+    toDescKInj,
+    toDescTy (..),
+    toDescTyInj,
+    toDescTys (..),
+    toDescTysInj,
+ )
+import DHCore.Dep.Syntax.DescLaws (toSubstParamsDK, toSubstParamsDTy, toSubstParamsDTys)
 import DHCore.Dep.Trace (observedTerminal, remainingTrace)
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (kindWk)
+import DHCore.Dep.Weaken (kindWk, tyWk)
+import Data.Bool (Bool (..))
 import Data.Kind (Type)
+import Data.Maybe (Maybe (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
@@ -1534,6 +1556,7 @@ stepReflect (ESizeSubApp _ _) _ = Refl
 stepReflect (EDelay _ _ _ _) _ = Refl
 stepReflect (EForce _ _ _) _ = Refl
 stepReflect (ECoerceSize _ _) _ = Refl
+stepReflect (ECloseCo _ _) _ = Refl
 
 -- | @Plus n m k@: @n + m = k@.
 type Plus :: Nat -> Nat -> Nat -> Type
@@ -1667,6 +1690,1406 @@ instSizeSubDelayHas sig g s k f h j ev pw kj dev dpw =
                                                         (SZ (Is (ESizeOrd (TSizeLt s j k))) (HitSizeOrd (Is ev) dev))
                                                         d1
 
+-- ---------------------------------------------------------------------------
+-- Polarized size subtyping and coinductive closing preservation helpers
+-- ---------------------------------------------------------------------------
+
+-- | Two argument environments agree at every index except @x@, where they hold @a@ and @b@.
+type EnvDiffAt :: Nat -> Arg -> Arg -> List Arg -> List Arg -> Type
+data EnvDiffAt x a b envA envB where
+    EDHere :: EnvDiffAt Zero a b (a : env) (b : env)
+    EDThere :: EnvDiffAt x a b envA envB -> EnvDiffAt (Succ x) a b (u : envA) (u : envB)
+
+-- | Symmetry of 'EnvDiffAt'.
+envDiffSym :: EnvDiffAt x a b envA envB -> EnvDiffAt x b a envB envA
+envDiffSym EDHere = EDHere
+envDiffSym (EDThere ed) = EDThere (envDiffSym ed)
+
+-- | Shifting both environments preserves 'EnvDiffAt'.
+envDiffShift :: foreach (c :: Nat) -> EnvDiffAt x a b envA envB -> EnvDiffAt x (shiftArg c a) (shiftArg c b) (shiftArgs c envA) (shiftArgs c envB)
+envDiffShift _ EDHere = EDHere
+envDiffShift c (EDThere ed) = EDThere (envDiffShift c ed)
+
+-- | Lookup at the differing index recovers the left argument.
+argAtEnvDiffL :: foreach (x :: Nat) -> EnvDiffAt x a b envA envB -> argAt envA x :~: a
+argAtEnvDiffL Zero EDHere = Refl
+argAtEnvDiffL (Succ x) (EDThere ed) = argAtEnvDiffL x ed
+
+-- | Lookup at the differing index recovers the right argument.
+argAtEnvDiffR :: foreach (x :: Nat) -> EnvDiffAt x a b envA envB -> argAt envB x :~: b
+argAtEnvDiffR Zero EDHere = Refl
+argAtEnvDiffR (Succ x) (EDThere ed) = argAtEnvDiffR x ed
+
+-- | Lookup at any other index agrees between both environments.
+argAtEnvDiffNeq :: foreach (x :: Nat) (y :: Nat) -> Neq x y -> EnvDiffAt x a b envA envB -> argAt envA y :~: argAt envB y
+argAtEnvDiffNeq Zero Zero neq _ = neqIrrefl neq
+argAtEnvDiffNeq Zero (Succ _) _ EDHere = Refl
+argAtEnvDiffNeq (Succ _) Zero _ (EDThere _) = Refl
+argAtEnvDiffNeq (Succ x) (Succ y) neq (EDThere ed) = argAtEnvDiffNeq x y (invNeqSucc neq) ed
+
+-- | Generic 'substParamsTm4' agrees on environments differing only at a fresh index.
+freshTm4EnvDiff ::
+    foreach (d :: Nat) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (t :: Tm4 SynTag) ->
+    FreshTm4 x t ->
+    EnvDiffAt x a b envA envB ->
+    substParamsTm4 d envA t :~: substParamsTm4 d envB t
+freshTm4EnvDiff d x envA envB (DVar v y) (FrVar4 neq) ed =
+    case argAtEnvDiffNeq x y neq ed of
+        Refl -> case v of
+            VTy -> Refl
+            VCo -> case ltNat y d of
+                True -> Refl
+                False -> Refl
+            VRCo -> case ltNat y d of
+                True -> Refl
+                False -> Refl
+            VEx -> Refl
+            VSizeOrd -> Refl
+            VSizeSub -> Refl
+freshTm4EnvDiff d x envA envB (DCon _ args) (FrCon4 fa) ed =
+    case freshArgs4EnvDiff d x envA envB args fa ed of Refl -> Refl
+
+freshTms4EnvDiff ::
+    foreach (d :: Nat) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ts :: List (Tm4 SynTag)) ->
+    FreshTms4 x ts ->
+    EnvDiffAt x a b envA envB ->
+    substParamsTms4 d envA ts :~: substParamsTms4 d envB ts
+freshTms4EnvDiff _ _ _ _ [] FrTmsNil4 _ = Refl
+freshTms4EnvDiff d x envA envB (t : ts) (FrTmsCons4 ft fts) ed =
+    case freshTm4EnvDiff d x envA envB t ft ed of
+        Refl -> case freshTms4EnvDiff d x envA envB ts fts ed of Refl -> Refl
+
+freshArg4EnvDiff ::
+    foreach (d :: Nat) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ar :: Arg4 SynTag) ->
+    FreshArg4 x ar ->
+    EnvDiffAt x a b envA envB ->
+    substParamsArg4 d envA ar :~: substParamsArg4 d envB ar
+freshArg4EnvDiff d x envA envB (AOne t) (FrOne4 ft) ed =
+    case freshTm4EnvDiff d x envA envB t ft ed of Refl -> Refl
+freshArg4EnvDiff d x envA envB (AMany ts) (FrMany4 fts) ed =
+    case freshTms4EnvDiff d x envA envB ts fts ed of Refl -> Refl
+freshArg4EnvDiff d x envA envB (AUnder ar) (FrUnder4 far) ed =
+    case freshArg4EnvDiff (Succ d) (Succ x) (ArgTy (TVar Zero) : shiftArgs Zero envA) (ArgTy (TVar Zero) : shiftArgs Zero envB) ar far (EDThere (envDiffShift Zero ed)) of
+        Refl -> Refl
+
+freshArgs4EnvDiff ::
+    foreach (d :: Nat) (x :: Nat) (envA :: List Arg) (envB :: List Arg) (ars :: List (Arg4 SynTag)) ->
+    FreshArgs4 x ars ->
+    EnvDiffAt x a b envA envB ->
+    substParamsArgs4 d envA ars :~: substParamsArgs4 d envB ars
+freshArgs4EnvDiff _ _ _ _ [] FrArgsNil4 _ = Refl
+freshArgs4EnvDiff d x envA envB (ar : ars) (FrArgsCons4 far fars) ed =
+    case freshArg4EnvDiff d x envA envB ar far ed of
+        Refl -> case freshArgs4EnvDiff d x envA envB ars fars ed of Refl -> Refl
+
+-- | Parameter substitution on a type ignores an index that is fresh in the type.
+freshEnvDiffTy ::
+    foreach (x :: Nat) (envA :: List Arg) (envB :: List Arg) ->
+    FreshTy x t ->
+    EnvDiffAt x a b envA envB ->
+    substParamsD Zero envA t :~: substParamsD Zero envB t
+freshEnvDiffTy x envA envB fr ed = case freshTyView fr of
+    FreshTyView t ft ->
+        toDescTyInj
+            (substParamsD Zero envA t)
+            (substParamsD Zero envB t)
+            ( case toSubstParamsDTy Zero envA t of
+                Refl -> case toSubstParamsDTy Zero envB t of
+                    Refl -> freshTm4EnvDiff Zero x envA envB (toDescTy t) ft ed
+            )
+
+-- | Parameter substitution on a kind ignores an index that is fresh in the kind.
+freshEnvDiffK ::
+    foreach (x :: Nat) (envA :: List Arg) (envB :: List Arg) ->
+    FreshK x k ->
+    EnvDiffAt x a b envA envB ->
+    substParamsKindD Zero envA k :~: substParamsKindD Zero envB k
+freshEnvDiffK x envA envB (FreshK k fk) ed =
+    toDescKInj
+        (substParamsKindD Zero envA k)
+        (substParamsKindD Zero envB k)
+        ( case toSubstParamsDK Zero envA k of
+            Refl -> case toSubstParamsDK Zero envB k of
+                Refl -> freshTm4EnvDiff Zero x envA envB (toDescK k) fk ed
+        )
+
+-- | Parameter substitution on a type list ignores an index that is fresh in the list.
+freshEnvDiffTys ::
+    foreach (x :: Nat) (envA :: List Arg) (envB :: List Arg) ->
+    FreshTys x ts ->
+    EnvDiffAt x a b envA envB ->
+    substParamsListD Zero envA ts :~: substParamsListD Zero envB ts
+freshEnvDiffTys x envA envB (FreshTys ts fts) ed =
+    toDescTysInj
+        (substParamsListD Zero envA ts)
+        (substParamsListD Zero envB ts)
+        ( case toSubstParamsDTys Zero envA ts of
+            Refl -> case toSubstParamsDTys Zero envB ts of
+                Refl -> freshTms4EnvDiff Zero x envA envB (toDescTys ts) fts ed
+        )
+
+-- | Mask tracking which positions may differ between two environments.
+type EnvMask :: List Bool -> List Arg -> List Arg -> Type
+data EnvMask m env1 env2 where
+    EMNil :: EnvMask [] env env
+    EMSame :: EnvMask m env1 env2 -> EnvMask (False : m) (u : env1) (u : env2)
+    EMDiff :: EnvMask m env1 env2 -> EnvMask (True : m) (u1 : env1) (u2 : env2)
+
+-- | Every position marked 'True' in mask @m@ is fresh in type @t@.
+type FreshMaskTy :: Nat -> List Bool -> Ty -> Type
+data FreshMaskTy k m t where
+    FMTNil :: FreshMaskTy k [] t
+    FMTFalse :: FreshMaskTy (Succ k) m t -> FreshMaskTy k (False : m) t
+    FMTTrue :: FreshTy k t -> FreshMaskTy (Succ k) m t -> FreshMaskTy k (True : m) t
+
+-- | Every position marked 'True' in mask @m@ is fresh in slot list @slots@.
+type FreshMaskSlots :: Nat -> List Bool -> List Slot -> Type
+data FreshMaskSlots k m slots where
+    FMSNil :: FreshMaskSlots k [] slots
+    FMSFalse :: FreshMaskSlots (Succ k) m slots -> FreshMaskSlots k (False : m) slots
+    FMSTrue :: FreshSlots k slots -> FreshMaskSlots (Succ k) m slots -> FreshMaskSlots k (True : m) slots
+
+-- | Parameter substitution on a type agrees across any masked environment pair.
+freshMaskEqTyAux ::
+    foreach (k :: Nat) (pre :: List Arg) (env1 :: List Arg) (env2 :: List Arg) (t :: Ty) ->
+    lenArgs pre :~: k ->
+    FreshMaskTy k m t ->
+    EnvMask m env1 env2 ->
+    substParamsD Zero (appendArgs pre env1) t :~: substParamsD Zero (appendArgs pre env2) t
+freshMaskEqTyAux k pre env1 env2 t eq fm em = case fm of
+    FMTNil -> case em of
+        EMNil -> Refl
+    FMTFalse fm' -> case em of
+        EMSame em' -> case env1 of
+            u : env1' -> case env2 of
+                _ : env2' -> case appendArgsSnoc pre u env1' of
+                    Refl -> case appendArgsSnoc pre u env2' of
+                        Refl -> case lenArgsSnoc pre u of
+                            Refl -> case eq of
+                                Refl -> freshMaskEqTyAux (Succ k) (appendArgs pre [u]) env1' env2' t Refl fm' em'
+    FMTTrue fr fm' -> case em of
+        EMDiff em' -> case env1 of
+            u1 : env1' -> case env2 of
+                u2 : env2' -> case eq of
+                    Refl -> case freshEnvDiffTy (lenArgs pre) (appendArgs pre (u1 : env1')) (appendArgs pre (u2 : env1')) fr (envDiffAtPre pre u1 u2 env1') of
+                        Refl -> case appendArgsSnoc pre u2 env1' of
+                            Refl -> case appendArgsSnoc pre u2 env2' of
+                                Refl -> case lenArgsSnoc pre u2 of
+                                    Refl -> freshMaskEqTyAux (Succ (lenArgs pre)) (appendArgs pre [u2]) env1' env2' t Refl fm' em'
+
+appendArgs :: List Arg -> List Arg -> List Arg
+appendArgs [] ys = ys
+appendArgs (x : xs) ys = x : appendArgs xs ys
+
+appendArgsSnoc :: foreach (pre :: List Arg) (u :: Arg) (post :: List Arg) -> appendArgs (appendArgs pre [u]) post :~: appendArgs pre (u : post)
+appendArgsSnoc [] _ _ = Refl
+appendArgsSnoc (_ : pre) u post = case appendArgsSnoc pre u post of Refl -> Refl
+
+lenArgsSnoc :: foreach (pre :: List Arg) (u :: Arg) -> lenArgs (appendArgs pre [u]) :~: Succ (lenArgs pre)
+lenArgsSnoc [] _ = Refl
+lenArgsSnoc (_ : pre) u = case lenArgsSnoc pre u of Refl -> Refl
+
+envDiffAtPre :: foreach (pre :: List Arg) (u1 :: Arg) (u2 :: Arg) (post :: List Arg) -> EnvDiffAt (lenArgs pre) u1 u2 (appendArgs pre (u1 : post)) (appendArgs pre (u2 : post))
+envDiffAtPre [] _ _ _ = EDHere
+envDiffAtPre (_ : pre) u1 u2 post = EDThere (envDiffAtPre pre u1 u2 post)
+
+-- | Masked environment agreement at offset zero.
+freshMaskEqTy ::
+    foreach (env1 :: List Arg) (env2 :: List Arg) (t :: Ty) ->
+    FreshMaskTy Zero m t ->
+    EnvMask m env1 env2 ->
+    substParamsD Zero env1 t :~: substParamsD Zero env2 t
+freshMaskEqTy env1 env2 t = freshMaskEqTyAux Zero [] env1 env2 t Refl
+
+-- | Project 'FreshMaskTy' on the field type and tail from 'FreshMaskSlots' on 'SField'.
+freshMaskSlotsField ::
+    FreshMaskSlots k m (SField mp f : slots) ->
+    FreshMaskTy k m f
+freshMaskSlotsField FMSNil = FMTNil
+freshMaskSlotsField (FMSFalse rest) = FMTFalse (freshMaskSlotsField rest)
+freshMaskSlotsField (FMSTrue (FSField _ frF _) rest) = FMTTrue frF (freshMaskSlotsField rest)
+
+freshMaskSlotsFieldTail ::
+    FreshMaskSlots k m (SField mp f : slots) ->
+    FreshMaskSlots (Succ k) m slots
+freshMaskSlotsFieldTail FMSNil = FMSNil
+freshMaskSlotsFieldTail (FMSFalse rest) = FMSFalse (freshMaskSlotsFieldTail rest)
+freshMaskSlotsFieldTail (FMSTrue (FSField _ _ fs) rest) = FMSTrue fs (freshMaskSlotsFieldTail rest)
+
+freshMaskSlotsExTail ::
+    FreshMaskSlots k m (SEx k0 : slots) ->
+    FreshMaskSlots (Succ k) m slots
+freshMaskSlotsExTail FMSNil = FMSNil
+freshMaskSlotsExTail (FMSFalse rest) = FMSFalse (freshMaskSlotsExTail rest)
+freshMaskSlotsExTail (FMSTrue (FSEx _ fs) rest) = FMSTrue fs (freshMaskSlotsExTail rest)
+
+freshMaskSlotsEqTail ::
+    FreshMaskSlots k m (SEq (MkEqn l r) : slots) ->
+    FreshMaskSlots (Succ k) m slots
+freshMaskSlotsEqTail FMSNil = FMSNil
+freshMaskSlotsEqTail (FMSFalse rest) = FMSFalse (freshMaskSlotsEqTail rest)
+freshMaskSlotsEqTail (FMSTrue (FSEq _ _ fs) rest) = FMSTrue fs (freshMaskSlotsEqTail rest)
+
+freshMaskSlotsEqRTail ::
+    FreshMaskSlots k m (SEqR (MkEqn l r) : slots) ->
+    FreshMaskSlots k m slots
+freshMaskSlotsEqRTail FMSNil = FMSNil
+freshMaskSlotsEqRTail (FMSFalse rest) = FMSFalse (freshMaskSlotsEqRTail rest)
+freshMaskSlotsEqRTail (FMSTrue (FSEqR _ _ fs) rest) = FMSTrue fs (freshMaskSlotsEqRTail rest)
+
+freshMaskSlotsPrimTail ::
+    FreshMaskSlots k m (SPrimField p : slots) ->
+    FreshMaskSlots k m slots
+freshMaskSlotsPrimTail FMSNil = FMSNil
+freshMaskSlotsPrimTail (FMSFalse rest) = FMSFalse (freshMaskSlotsPrimTail rest)
+freshMaskSlotsPrimTail (FMSTrue (FSPrim fs) rest) = FMSTrue fs (freshMaskSlotsPrimTail rest)
+
+freshMaskSlotsSizeOrdL ::
+    FreshMaskSlots k m (SSizeOrd rel s l r : slots) ->
+    FreshMaskTy k m l
+freshMaskSlotsSizeOrdL FMSNil = FMTNil
+freshMaskSlotsSizeOrdL (FMSFalse rest) = FMTFalse (freshMaskSlotsSizeOrdL rest)
+freshMaskSlotsSizeOrdL (FMSTrue (FSSizeOrd frL _ _) rest) = FMTTrue frL (freshMaskSlotsSizeOrdL rest)
+
+freshMaskSlotsSizeOrdR ::
+    FreshMaskSlots k m (SSizeOrd rel s l r : slots) ->
+    FreshMaskTy k m r
+freshMaskSlotsSizeOrdR FMSNil = FMTNil
+freshMaskSlotsSizeOrdR (FMSFalse rest) = FMTFalse (freshMaskSlotsSizeOrdR rest)
+freshMaskSlotsSizeOrdR (FMSTrue (FSSizeOrd _ frR _) rest) = FMTTrue frR (freshMaskSlotsSizeOrdR rest)
+
+freshMaskSlotsSizeOrdTail ::
+    FreshMaskSlots k m (SSizeOrd rel s l r : slots) ->
+    FreshMaskSlots k m slots
+freshMaskSlotsSizeOrdTail FMSNil = FMSNil
+freshMaskSlotsSizeOrdTail (FMSFalse rest) = FMSFalse (freshMaskSlotsSizeOrdTail rest)
+freshMaskSlotsSizeOrdTail (FMSTrue (FSSizeOrd _ _ fs) rest) = FMSTrue fs (freshMaskSlotsSizeOrdTail rest)
+
+-- | Split 'FreshMaskTy' across an ordinary arrow into domain and codomain masks.
+freshMaskTyArrDom :: FreshMaskTy k m (TArr tm mf mp a b) -> FreshMaskTy k m a
+freshMaskTyArrDom FMTNil = FMTNil
+freshMaskTyArrDom (FMTFalse rest) = FMTFalse (freshMaskTyArrDom rest)
+freshMaskTyArrDom (FMTTrue fr rest) = case freshTyView fr of
+    FreshTyView (TArr _ _ _ a _) (FrCon4 (FrArgsCons4 _ (FrArgsCons4 _ (FrArgsCons4 (FrOne4 pa) (FrArgsCons4 _ FrArgsNil4))))) ->
+        FMTTrue (FreshTy a pa) (freshMaskTyArrDom rest)
+
+freshMaskTyArrCod :: FreshMaskTy k m (TArr tm mf mp a b) -> FreshMaskTy k m b
+freshMaskTyArrCod FMTNil = FMTNil
+freshMaskTyArrCod (FMTFalse rest) = FMTFalse (freshMaskTyArrCod rest)
+freshMaskTyArrCod (FMTTrue fr rest) = case freshTyView fr of
+    FreshTyView (TArr _ _ _ _ b) (FrCon4 (FrArgsCons4 _ (FrArgsCons4 _ (FrArgsCons4 _ (FrArgsCons4 (FrOne4 pb) FrArgsNil4))))) ->
+        FMTTrue (FreshTy b pb) (freshMaskTyArrCod rest)
+
+-- | Transport 'SlotsOk' across two environments differing only at an index fresh in all slots.
+slotsOkEnvDiff ::
+    foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env1 :: List Arg) (env2 :: List Arg) ->
+    FreshSlots x slots ->
+    EnvDiffAt x a b env1 env2 ->
+    SlotsOk sig g slots xs kos es env1 ->
+    SlotsOk sig g slots xs kos es env2
+slotsOkEnvDiff _ _ _ [] [] [] [] _ _ FSNil _ SlotsNil = SlotsNil
+slotsOkEnvDiff sig g x (SEx _ : slots) (ty : xs) kos es env1 env2 (FSEx frK fs) ed (SlotsEx kx rest) =
+    case freshEnvDiffK x env1 env2 frK ed of
+        Refl -> SlotsEx kx (slotsOkEnvDiff sig g (Succ x) slots xs kos es (ArgTy ty : env1) (ArgTy ty : env2) fs (EDThere ed) rest)
+slotsOkEnvDiff sig g x (SEq (MkEqn _ _) : slots) xs (RANom co : kos) es env1 env2 (FSEq frL frR fs) ed (SlotsEq dco rest) =
+    case freshEnvDiffTy x env1 env2 frL ed of
+        Refl -> case freshEnvDiffTy x env1 env2 frR ed of
+            Refl -> SlotsEq dco (slotsOkEnvDiff sig g (Succ x) slots xs kos es (ArgCo co : env1) (ArgCo co : env2) fs (EDThere ed) rest)
+slotsOkEnvDiff sig g x (SEqR (MkEqn _ _) : slots) xs (RARep _ : kos) es env1 env2 (FSEqR frL frR fs) ed (SlotsEqR drco rest) =
+    case freshEnvDiffTy x env1 env2 frL ed of
+        Refl -> case freshEnvDiffTy x env1 env2 frR ed of
+            Refl -> SlotsEqR drco (slotsOkEnvDiff sig g x slots xs kos es env1 env2 fs ed rest)
+slotsOkEnvDiff sig g x (SPrimField _ : slots) xs kos (_ : es) env1 env2 (FSPrim fs) ed (SlotsPrim de rest) =
+    SlotsPrim de (slotsOkEnvDiff sig g x slots xs kos es env1 env2 fs ed rest)
+slotsOkEnvDiff sig g x (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env1 env2 (FSSizeOrd frL frR fs) ed (SlotsSizeOrd dord rest) =
+    case freshEnvDiffTy x env1 env2 frL ed of
+        Refl -> case freshEnvDiffTy x env1 env2 frR ed of
+            Refl -> SlotsSizeOrd dord (slotsOkEnvDiff sig g x slots xs kos es env1 env2 fs ed rest)
+slotsOkEnvDiff sig g x (SField _ _ : slots) xs kos (e : es) env1 env2 (FSField _ frF fs) ed (SlotsField de rest) =
+    case freshEnvDiffTy x env1 env2 frF ed of
+        Refl -> SlotsField de (slotsOkEnvDiff sig g (Succ x) slots xs kos es (ArgTy (reflect e) : env1) (ArgTy (reflect e) : env2) fs (EDThere ed) rest)
+
+-- | Masked kind instantiation.
+paramsKindMasked ::
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) (envReal :: List Arg) (f :: Ty) ->
+    EnvOk sig g ps envReal ->
+    EnvMask m env envReal ->
+    FreshMaskTy Zero m f ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    HasKind sig ps f KType ->
+    HasKind sig g (substParamsD Zero env f) KType
+paramsKindMasked sig g ps env envReal f eok em fm scF hk =
+    case freshMaskEqTy env envReal f fm em of
+        Refl -> paramsKind sig g ps envReal f eok scF hk
+
+-- | Masked size-sort kind instantiation.
+paramsSizeSortKindMasked ::
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) (envReal :: List Arg) (f :: Ty) (s :: SizeSort) ->
+    EnvOk sig g ps envReal ->
+    EnvMask m env envReal ->
+    FreshMaskTy Zero m f ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    HasKind sig ps f (sizeSortKind s) ->
+    HasKind sig g (substParamsD Zero env f) (sizeSortKind s)
+paramsSizeSortKindMasked sig g ps env envReal f s eok em fm scF hk =
+    case freshMaskEqTy env envReal f fm em of
+        Refl -> paramsSizeSortKind sig g ps envReal f s eok scF hk
+
+-- | Masked size-order left-operand kind instantiation.
+paramsSizeOrdLeftKindMasked ::
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (env :: List Arg) (envReal :: List Arg) (f :: Ty) (rel :: SizeOrdRel) (s :: SizeSort) ->
+    EnvOk sig g ps envReal ->
+    EnvMask m env envReal ->
+    FreshMaskTy Zero m f ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    HasKind sig ps f (sizeOrdLeftKind rel s) ->
+    HasKind sig g (substParamsD Zero env f) (sizeOrdLeftKind rel s)
+paramsSizeOrdLeftKindMasked sig g ps env envReal f SizeLt _ eok em fm scF hk =
+    paramsSizeSortKindMasked sig g ps env envReal f SortSize eok em fm scF hk
+paramsSizeOrdLeftKindMasked sig g ps env envReal f SizeLe s eok em fm scF hk =
+    paramsSizeSortKindMasked sig g ps env envReal f s eok em fm scF hk
+
+-- | Reverse-append expresses reversal followed by list append.
+revAppendIsAppend :: foreach (xs :: List Ty) (ys :: List Ty) -> revAppendTys xs ys :~: appendTys (revTys xs) ys
+revAppendIsAppend xs ys = revAppendIsAppendAcc xs [] ys
+
+revAppendIsAppendAcc :: foreach (xs :: List Ty) (acc :: List Ty) (ys :: List Ty) -> revAppendTys xs (appendTys acc ys) :~: appendTys (revAppendTys xs acc) ys
+revAppendIsAppendAcc [] _ _ = Refl
+revAppendIsAppendAcc (x : xs) acc ys = revAppendIsAppendAcc xs (x : acc) ys
+
+-- | Reversing a type list preserves its length.
+lenRevAppendTys :: foreach (xs :: List Ty) (acc :: List Ty) -> lenTys (revAppendTys xs acc) :~: addNat (lenTys xs) (lenTys acc)
+lenRevAppendTys [] _ = Refl
+lenRevAppendTys (x : xs) acc = case lenRevAppendTys xs (x : acc) of
+    Refl -> case addNatSuccR (lenTys xs) (lenTys acc) of Refl -> Refl
+
+lenRevTys :: foreach (xs :: List Ty) -> lenTys (revTys xs) :~: lenTys xs
+lenRevTys xs = case lenRevAppendTys xs [] of
+    Refl -> addNatZeroR (lenTys xs)
+
+-- | Reverse-append splits over 'appendTys'.
+revAppendAppendTys :: foreach (xs :: List Ty) (ys :: List Ty) (acc :: List Ty) -> revAppendTys (appendTys xs ys) acc :~: revAppendTys ys (revAppendTys xs acc)
+revAppendAppendTys [] _ _ = Refl
+revAppendAppendTys (x : xs) ys acc = revAppendAppendTys xs ys (x : acc)
+
+-- | 'tyArgs' distributes over 'appendTys'.
+tyArgsAppend :: foreach (xs :: List Ty) (ys :: List Ty) -> tyArgs (appendTys xs ys) :~: appendArgs (tyArgs xs) (tyArgs ys)
+tyArgsAppend [] _ = Refl
+tyArgsAppend (_ : xs) ys = case tyArgsAppend xs ys of Refl -> Refl
+
+-- | Length of 'tyArgs' equals length of the type list.
+lenTyArgs :: foreach (xs :: List Ty) -> lenArgs (tyArgs xs) :~: lenTys xs
+lenTyArgs [] = Refl
+lenTyArgs (_ : xs) = case lenTyArgs xs of Refl -> Refl
+
+-- | Environments for @appendTys pre (i : post)@ and @appendTys pre (j : post)@ differ only at @lenTys post@.
+envDiffConParams ::
+    foreach (pre :: List Ty) (post :: List Ty) (i :: Ty) (j :: Ty) ->
+    EnvDiffAt
+        (lenTys post)
+        (ArgTy i)
+        (ArgTy j)
+        (tyArgs (revTys (appendTys pre (i : post))))
+        (tyArgs (revTys (appendTys pre (j : post))))
+envDiffConParams pre post i j =
+    case revAppendAppendTys pre (i : post) [] of
+        Refl -> case revAppendAppendTys pre (j : post) [] of
+            Refl -> case revAppendIsAppend post (i : revTys pre) of
+                Refl -> case revAppendIsAppend post (j : revTys pre) of
+                    Refl -> case tyArgsAppend (revTys post) (i : revTys pre) of
+                        Refl -> case tyArgsAppend (revTys post) (j : revTys pre) of
+                            Refl -> case lenTyArgs (revTys post) of
+                                Refl -> case lenRevTys post of
+                                    Refl -> envDiffAtPre (tyArgs (revTys post)) (ArgTy i) (ArgTy j) (tyArgs (revTys pre))
+
+-- | Size ordering predicate oriented by 'VarianceDir'.
+sizeLeByDir :: VarianceDir -> SizeSort -> Ty -> Ty -> Ty
+sizeLeByDir VarCov s a b = TSizeLe s a b
+sizeLeByDir VarContra s a b = TSizeLe s b a
+
+-- | Self-freshness of a variable is always 'False'.
+freshFlagSelfVar :: foreach (x :: Nat) -> freshFlagTy x (TVar x) :~: False
+freshFlagSelfVar Zero = Refl
+freshFlagSelfVar (Succ x) = freshFlagSelfVar x
+
+-- | 'FreshTy' forces 'freshFlagTy' to 'True'.
+freshFlagTyOf :: foreach (x :: Nat) (t :: Ty) -> FreshTy x t -> freshFlagTy x t :~: True
+freshFlagTyOf x t fr = case freshFlagTy x t of
+    True -> Refl
+    False -> case refuteFreshTy x t Refl fr of {}
+
+-- | 'FreshTys' forces 'freshFlagTys' to 'True'.
+freshFlagTysOf :: foreach (x :: Nat) (ts :: List Ty) -> FreshTys x ts -> freshFlagTys x ts :~: True
+freshFlagTysOf _ [] _ = Refl
+freshFlagTysOf x (t : ts) (FreshTys _ (FrTmsCons4 ft fts)) =
+    case freshFlagTyOf x t (FreshTy t ft) of
+        Refl -> freshFlagTysOf x ts (FreshTys ts fts)
+
+-- | 'splitVaryingArg' finds the exact triple witnessed by 'FreshTys' and non-freshness.
+splitVaryingArgHit ::
+    foreach (x :: Nat) (pre :: List Ty) (mid :: Ty) (post :: List Ty) ->
+    FreshTys x pre ->
+    freshFlagTy x mid :~: False ->
+    FreshTys x post ->
+    splitVaryingArg x (appendTys pre (mid : post)) :~: Just ('VaryingArgSplit pre mid post)
+splitVaryingArgHit x [] mid post _ midNF frPost =
+    case midNF of
+        Refl -> case freshFlagTysOf x post frPost of Refl -> Refl
+splitVaryingArgHit x (a : pre) mid post (FreshTys _ (FrTmsCons4 fa fpre)) midNF frPost =
+    case freshFlagTyOf x a (FreshTy a fa) of
+        Refl -> case splitVaryingArgHit x pre mid post (FreshTys pre fpre) midNF frPost of Refl -> Refl
+
+-- | 'declSizeSortAt' recovers @Just s@ from a declaration lookup and size parameter lookup.
+declSizeSortAtInd ::
+    foreach (sig :: Sig) (d :: Nat) (ks :: List Kind) (cs :: List Con) (k :: Nat) (s :: SizeSort) ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup ks k (sizeSortKind s) ->
+    declSizeSortAt sig d k :~: Just s
+declSizeSortAtInd _ _ _ _ _ s ld lk = case s of
+    SortSize -> case lookupNthMay ld of
+        Refl -> case lookupNthMay lk of Refl -> Refl
+    SortExtSize -> case lookupNthMay ld of
+        Refl -> case lookupNthMay lk of Refl -> Refl
+
+declSizeSortAtCo ::
+    foreach (sig :: Sig) (d :: Nat) (ks :: List Kind) (cs :: List Con) (k :: Nat) (s :: SizeSort) ->
+    Lookup sig d (MkCoDecl ks cs) ->
+    Lookup ks k (sizeSortKind s) ->
+    declSizeSortAt sig d k :~: Just s
+declSizeSortAtCo _ _ _ _ _ s ld lk = case s of
+    SortSize -> case lookupNthMay ld of
+        Refl -> case lookupNthMay lk of Refl -> Refl
+    SortExtSize -> case lookupNthMay ld of
+        Refl -> case lookupNthMay lk of Refl -> Refl
+
+-- | Witness that a non-empty 'tConApp' is a curried 'TApp'.
+type IsTApp :: Ty -> Type
+data IsTApp t where
+    MkIsTApp :: foreach (f1 :: Ty) (f2 :: Ty) -> IsTApp (TApp f1 f2)
+
+applyTyArgsIsTApp :: foreach (f1 :: Ty) (f2 :: Ty) (as :: List Ty) -> IsTApp (applyTyArgs (TApp f1 f2) as)
+applyTyArgsIsTApp f1 f2 [] = MkIsTApp f1 f2
+applyTyArgsIsTApp f1 f2 (a : as) = applyTyArgsIsTApp (TApp f1 f2) a as
+
+tConAppNonEmptyIsTApp :: foreach (d :: Nat) (pre :: List Ty) (mid :: Ty) (post :: List Ty) -> IsTApp (tConApp d (appendTys pre (mid : post)))
+tConAppNonEmptyIsTApp d [] mid post = applyTyArgsIsTApp (TCon d) mid post
+tConAppNonEmptyIsTApp d (a : pre) mid post = applyTyArgsIsTApp (TCon d) a (appendTys pre (mid : post))
+
+-- | Parameter substitution commutes with 'applyTyArgs'.
+substParamsApplyTyArgs ::
+    foreach (d :: Nat) (env :: List Arg) (f :: Ty) (as :: List Ty) ->
+    substParamsD d env (applyTyArgs f as) :~: applyTyArgs (substParamsD d env f) (substParamsListD d env as)
+substParamsApplyTyArgs _ _ _ [] = Refl
+substParamsApplyTyArgs d env f (a : as) = substParamsApplyTyArgs d env (TApp f a) as
+
+-- | Parameter substitution commutes with 'tConApp'.
+substParamsTConApp ::
+    foreach (d :: Nat) (env :: List Arg) (con :: Nat) (as :: List Ty) ->
+    substParamsD d env (tConApp con as) :~: tConApp con (substParamsListD d env as)
+substParamsTConApp d env con as = substParamsApplyTyArgs d env (TCon con) as
+
+-- | Parameter substitution commutes with 'appendTys'.
+substParamsAppendTys ::
+    foreach (d :: Nat) (env :: List Arg) (as :: List Ty) (bs :: List Ty) ->
+    substParamsListD d env (appendTys as bs) :~: appendTys (substParamsListD d env as) (substParamsListD d env bs)
+substParamsAppendTys _ _ [] _ = Refl
+substParamsAppendTys d env (_ : as) bs = case substParamsAppendTys d env as bs of Refl -> Refl
+
+-- | Parameter substitution preserves 'lenTys'.
+lenTysSubstParams :: foreach (d :: Nat) (env :: List Arg) (ts :: List Ty) -> lenTys (substParamsListD d env ts) :~: lenTys ts
+lenTysSubstParams _ _ [] = Refl
+lenTysSubstParams d env (_ : ts) = case lenTysSubstParams d env ts of Refl -> Refl
+
+-- | Parameter substitution preserves 'sameLenKinds'.
+sameLenKindsSubstParams ::
+    foreach (d :: Nat) (env :: List Arg) (ks :: List Kind) (ts :: List Ty) ->
+    sameLenKinds ks (substParamsListD d env ts) :~: sameLenKinds ks ts
+sameLenKindsSubstParams _ _ [] [] = Refl
+sameLenKindsSubstParams _ _ [] (_ : _) = Refl
+sameLenKindsSubstParams _ _ (_ : _) [] = Refl
+sameLenKindsSubstParams d env (_ : ks) (_ : ts) = sameLenKindsSubstParams d env ks ts
+
+-- | Extract the kind derivation of the varying size argument from 'KArgs'.
+kargsAtSize ::
+    foreach (pre :: List Ty) (mid :: Ty) (post :: List Ty) (ks :: List Kind) (env :: List Ty) (s :: SizeSort) ->
+    KArgs sig g (appendTys pre (mid : post)) ks env ->
+    Lookup ks (lenTys pre) (sizeSortKind s) ->
+    HasKind sig g mid (sizeSortKind s)
+kargsAtSize [] _ _ (_ : _) _ s (KArgsCons km _) LHere = case s of
+    SortSize -> km
+    SortExtSize -> km
+kargsAtSize (a : pre) mid post (_ : ks) env s (KArgsCons _ rest) (LThere l) =
+    kargsAtSize pre mid post ks (a : env) s rest l
+
+-- | 'liftSizeMonoEv' produces a valid 'SizeOrdHas' derivation from a 'SizeMono' witness.
+liftSizeMonoSound ::
+    foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (sIn :: SizeSort) (sOut :: SizeSort) (lo :: Ty) (hi :: Ty) (envLo :: List Arg) (envHi :: List Arg) (ev :: SizeOrdEv) (t :: Ty) ->
+    EnvDiffAt x (ArgTy lo) (ArgTy hi) envLo envHi ->
+    SizeOrdHas sig g ev (TSizeLe sIn lo hi) ->
+    SizeMono x sIn sOut t ->
+    HasKind sig g (substParamsD Zero envLo t) (sizeSortKind sOut) ->
+    HasKind sig g (substParamsD Zero envHi t) (sizeSortKind sOut) ->
+    SizeOrdHas sig g (liftSizeMonoEv x sOut envLo envHi ev t) (TSizeLe sOut (substParamsD Zero envLo t) (substParamsD Zero envHi t))
+liftSizeMonoSound _ _ x _ sOut _ _ envLo envHi _ t ed _ (SMFresh fr) kLo _ =
+    case freshEnvDiffTy x envLo envHi fr ed of
+        Refl -> case freshFlagTyOf x t fr of
+            Refl -> case t of
+                TVar _ -> SO_ReflLe kLo
+                TSizeUp _ -> case sOut of
+                    SortSize -> SO_ReflLe kLo
+                    SortExtSize -> case kLo of {}
+                TSizeFin _ -> case sOut of
+                    SortSize -> case kLo of {}
+                    SortExtSize -> SO_ReflLe kLo
+                TSizeMax _ _ -> case sOut of
+                    SortSize -> SO_ReflLe kLo
+                    SortExtSize -> case kLo of {}
+                TMatchability -> SO_ReflLe kLo
+                TMultiplicity -> SO_ReflLe kLo
+                TMultOne -> SO_ReflLe kLo
+                TMultMany -> SO_ReflLe kLo
+                TMultMul _ _ -> SO_ReflLe kLo
+                TSize -> SO_ReflLe kLo
+                TExtSize -> SO_ReflLe kLo
+                TSize0 -> SO_ReflLe kLo
+                TSizeInfty -> SO_ReflLe kLo
+                TSizeLt _ _ _ -> SO_ReflLe kLo
+                TSizeLe _ _ _ -> SO_ReflLe kLo
+                TSizeSub _ _ -> SO_ReflLe kLo
+                TDelayed _ _ _ -> SO_ReflLe kLo
+                TSizeArr _ _ -> SO_ReflLe kLo
+                TArr _ _ _ _ _ -> SO_ReflLe kLo
+                TAll _ _ _ _ -> SO_ReflLe kLo
+                TExists _ _ _ -> SO_ReflLe kLo
+                TPi _ _ _ _ _ -> SO_ReflLe kLo
+                TCoArr _ _ _ -> SO_ReflLe kLo
+                TCoArrR _ _ _ -> SO_ReflLe kLo
+                TCon _ -> SO_ReflLe kLo
+                TFam _ _ -> SO_ReflLe kLo
+                THidden _ -> SO_ReflLe kLo
+                TPrim _ -> SO_ReflLe kLo
+                TSolo _ -> SO_ReflLe kLo
+                TApp _ _ -> SO_ReflLe kLo
+                TCast _ _ -> SO_ReflLe kLo
+                TCApp _ _ -> SO_ReflLe kLo
+                TPro _ _ _ _ -> SO_ReflLe kLo
+                TTm _ -> SO_ReflLe kLo
+liftSizeMonoSound _ _ x _ _ _ _ envLo envHi _ (TVar _) ed dev SMVar _ _ =
+    case freshFlagSelfVar x of
+        Refl -> case argAtEnvDiffL x ed of
+            Refl -> case argAtEnvDiffR x ed of
+                Refl -> dev
+liftSizeMonoSound sig g x sIn _ lo hi envLo envHi ev (TSizeUp t0) ed dev (SMUp m0) kLo kHi =
+    case freshFlagTy x (TSizeUp t0) of
+        True -> case freshEnvDiffTy x envLo envHi (FreshTyFlag x (TSizeUp t0) Refl) ed of
+            Refl -> SO_ReflLe kLo
+        False -> case kLo of
+            KSizeUp kLo0 -> case kHi of
+                KSizeUp kHi0 -> SO_UpMonoLe (liftSizeMonoSound sig g x sIn SortSize lo hi envLo envHi ev t0 ed dev m0 kLo0 kHi0)
+liftSizeMonoSound sig g x sIn _ lo hi envLo envHi ev (TSizeFin t0) ed dev (SMFin m0) kLo kHi =
+    case freshFlagTy x (TSizeFin t0) of
+        True -> case freshEnvDiffTy x envLo envHi (FreshTyFlag x (TSizeFin t0) Refl) ed of
+            Refl -> SO_ReflLe kLo
+        False -> case kLo of
+            KSizeFin kLo0 -> case kHi of
+                KSizeFin kHi0 -> SO_FinMonoLe (liftSizeMonoSound sig g x sIn SortSize lo hi envLo envHi ev t0 ed dev m0 kLo0 kHi0)
+liftSizeMonoSound sig g x sIn _ lo hi envLo envHi ev (TSizeMax t1 t2) ed dev (SMMax m1 m2) kLo kHi =
+    case freshFlagTy x (TSizeMax t1 t2) of
+        True -> case freshEnvDiffTy x envLo envHi (FreshTyFlag x (TSizeMax t1 t2) Refl) ed of
+            Refl -> SO_ReflLe kLo
+        False -> case kLo of
+            KSizeMax kLo1 kLo2 -> case kHi of
+                KSizeMax kHi1 kHi2 ->
+                    SO_MaxLubLe
+                        (SO_TransLe (liftSizeMonoSound sig g x sIn SortSize lo hi envLo envHi ev t1 ed dev m1 kLo1 kHi1) (SO_MaxL kHi1 kHi2))
+                        (SO_TransLe (liftSizeMonoSound sig g x sIn SortSize lo hi envLo envHi ev t2 ed dev m2 kLo2 kHi2) (SO_MaxR kHi1 kHi2))
+
+-- | Flipping 'VarianceDir' swaps the endpoints of 'sizeLeByDir'.
+sizeLeFlipDir :: foreach (dir :: VarianceDir) (s :: SizeSort) (a :: Ty) (b :: Ty) -> sizeLeByDir (flipVarDir dir) s b a :~: sizeLeByDir dir s a b
+sizeLeFlipDir VarCov _ _ _ = Refl
+sizeLeFlipDir VarContra _ _ _ = Refl
+
+-- | Recover the runtime index of a 'Lookup' witness.
+lookupIdx :: Lookup xs i a -> Is i
+lookupIdx LHere = Is Zero
+lookupIdx (LThere l) = case lookupIdx l of Is i -> Is (Succ i)
+
+-- | Recover the runtime size sort of a non-fresh 'SizeMono' witness.
+sizeMonoNonFreshSort ::
+    foreach (x :: Nat) (sIn :: SizeSort) (t :: Ty) ->
+    SizeMono x sIn sOut t ->
+    freshFlagTy x t :~: False ->
+    Is sOut
+sizeMonoNonFreshSort x _ t (SMFresh fr) nf = case freshFlagTyOf x t fr of
+    Refl -> case nf of {}
+sizeMonoNonFreshSort _ sIn _ SMVar _ = Is sIn
+sizeMonoNonFreshSort _ _ _ (SMUp _) _ = Is SortSize
+sizeMonoNonFreshSort _ _ _ (SMFin _) _ = Is SortExtSize
+sizeMonoNonFreshSort _ _ _ (SMMax _ _) _ = Is SortSize
+
+-- | Recover the runtime type of a 'SizeMono' witness.
+sizeMonoVal :: foreach (x :: Nat) -> SizeMono x sIn sOut t -> Is t
+sizeMonoVal _ (SMFresh fr) = case freshTyView fr of FreshTyView t _ -> Is t
+sizeMonoVal x SMVar = Is (TVar x)
+sizeMonoVal x (SMUp m) = case sizeMonoVal x m of Is t -> Is (TSizeUp t)
+sizeMonoVal x (SMFin m) = case sizeMonoVal x m of Is t -> Is (TSizeFin t)
+sizeMonoVal x (SMMax m1 m2) = case sizeMonoVal x m1 of
+    Is t1 -> case sizeMonoVal x m2 of Is t2 -> Is (TSizeMax t1 t2)
+
+-- | Split a scoped image of an ordinary arrow into domain and codomain images.
+type ImageArrSplit :: I.Scope -> Ty -> Ty -> Type
+data ImageArrSplit sc a b where
+    ImageArrSplit :: I.ImageTy sc a -> I.ImageTy sc b -> ImageArrSplit sc a b
+
+imageTyArrSplitGo ::
+    foreach (d :: Nat) (n :: Nat) (v :: I.Ty (I.Bounds d n)) ->
+    I.forgetTy v :~: TArr tm mf mp a b ->
+    ImageArrSplit (I.Bounds d n) a b
+imageTyArrSplitGo _ _ (I.TArr _ _ _ scA scB) Refl =
+    ImageArrSplit (I.ImageTy (Is scA) Refl) (I.ImageTy (Is scB) Refl)
+imageTyArrSplitGo _ _ (I.TVar _) eq = case eq of {}
+imageTyArrSplitGo _ _ I.TMatchability eq = case eq of {}
+imageTyArrSplitGo _ _ I.TMultiplicity eq = case eq of {}
+imageTyArrSplitGo _ _ I.TMultOne eq = case eq of {}
+imageTyArrSplitGo _ _ I.TMultMany eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TMultMul _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ I.TSize eq = case eq of {}
+imageTyArrSplitGo _ _ I.TExtSize eq = case eq of {}
+imageTyArrSplitGo _ _ I.TSize0 eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeUp _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSolo _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeMax _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeFin _) eq = case eq of {}
+imageTyArrSplitGo _ _ I.TSizeInfty eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeLt _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeLe _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeSub _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TDelayed _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TSizeArr _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.THidden _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TAll _ _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TExists _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TPi _ _ _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TCoArr _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TCoArrR _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TCon _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TFam _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TPrim _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TApp _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TCast _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TCApp _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TPro _ _ _ _) eq = case eq of {}
+imageTyArrSplitGo _ _ (I.TTm _) eq = case eq of {}
+
+imageTyArrSplit ::
+    foreach (d :: Nat) (n :: Nat) ->
+    I.ImageTy (I.Bounds d n) (TArr tm mf mp a b) ->
+    ImageArrSplit (I.Bounds d n) a b
+imageTyArrSplit d n (I.ImageTy (Is sc) eq) = imageTyArrSplitGo d n sc eq
+
+-- | 'pushSizeSubTy' produces a valid 'SizeSubHas' derivation from a 'PolarField' witness.
+pushSizeSubTySound ::
+    forall mA mB.
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (x :: Nat) (sIn :: SizeSort) (dir :: VarianceDir) (a :: Ty) (b :: Ty) (envA :: List Arg) (envAReal :: List Arg) (envB :: List Arg) (envBReal :: List Arg) (ev :: SizeOrdEv) (f :: Ty) ->
+    EnvOk sig g ps envAReal ->
+    EnvMask mA envA envAReal ->
+    FreshMaskTy Zero mA f ->
+    EnvOk sig g ps envBReal ->
+    EnvMask mB envB envBReal ->
+    FreshMaskTy Zero mB f ->
+    EnvDiffAt x (ArgTy a) (ArgTy b) envA envB ->
+    SizeOrdHas sig g ev (sizeLeByDir dir sIn a b) ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    HasKind sig ps f KType ->
+    PolarField sig x sIn dir f ->
+    SizeSubHas sig g (pushSizeSubTy sig x dir envA envB ev f) (substParamsD Zero envA f) (substParamsD Zero envB f)
+pushSizeSubTySound sig g ps x sIn dir a b envA envAReal envB envBReal ev f eokA emA fmA eokB emB fmB ed dev scF wfF pf =
+    let kA = paramsKindMasked sig g ps envA envAReal f eokA emA fmA scF wfF
+        kB = paramsKindMasked sig g ps envB envBReal f eokB emB fmB scF wfF
+     in case pf of
+            PFFresh fr ->
+                case freshEnvDiffTy x envA envB fr ed of
+                    Refl -> case freshFlagTyOf x f fr of
+                        Refl -> case f of
+                            TArr _ _ _ _ _ -> SSubRefl kA
+                            TDelayed _ _ _ -> SSubRefl kA
+                            TApp _ _ -> SSubRefl kA
+                            TVar _ -> SSubRefl kA
+                            TMatchability -> SSubRefl kA
+                            TMultiplicity -> SSubRefl kA
+                            TMultOne -> SSubRefl kA
+                            TMultMany -> SSubRefl kA
+                            TMultMul _ _ -> SSubRefl kA
+                            TSize -> SSubRefl kA
+                            TExtSize -> SSubRefl kA
+                            TSize0 -> SSubRefl kA
+                            TSizeUp _ -> SSubRefl kA
+                            TSizeMax _ _ -> SSubRefl kA
+                            TSizeFin _ -> SSubRefl kA
+                            TSizeInfty -> SSubRefl kA
+                            TSizeLt _ _ _ -> SSubRefl kA
+                            TSizeLe _ _ _ -> SSubRefl kA
+                            TSizeSub _ _ -> SSubRefl kA
+                            TSizeArr _ _ -> SSubRefl kA
+                            TAll _ _ _ _ -> SSubRefl kA
+                            TExists _ _ _ -> SSubRefl kA
+                            TPi _ _ _ _ _ -> SSubRefl kA
+                            TCoArr _ _ _ -> SSubRefl kA
+                            TCoArrR _ _ _ -> SSubRefl kA
+                            TCon _ -> SSubRefl kA
+                            TFam _ _ -> SSubRefl kA
+                            THidden _ -> SSubRefl kA
+                            TPrim _ -> SSubRefl kA
+                            TSolo _ -> SSubRefl kA
+                            TCast _ _ -> SSubRefl kA
+                            TCApp _ _ -> SSubRefl kA
+                            TPro _ _ _ _ -> SSubRefl kA
+                            TTm _ -> SSubRefl kA
+            PFArr notPS frMf frMp pa pb -> case wfF of
+                KArrPrim{} -> case notPS of {}
+                KArrSolo{} -> case notPS of {}
+                KArr _ _ wfA wfB -> case f of
+                    TArr tm mf mp a0 b0 ->
+                        case freshFlagTy x (TArr tm mf mp a0 b0) of
+                            True -> case freshEnvDiffTy x envA envB (FreshTyFlag x (TArr tm mf mp a0 b0) Refl) ed of
+                                Refl -> SSubRefl kA
+                            False -> case imageTyArrSplit (lenCtx ps) (lenCtx ps) scF of
+                                ImageArrSplit scA0 scB0 ->
+                                    let kA0A = paramsKindMasked sig g ps envA envAReal a0 eokA emA (freshMaskTyArrDom fmA) scA0 wfA
+                                        kA0B = paramsKindMasked sig g ps envB envBReal a0 eokB emB (freshMaskTyArrDom fmB) scA0 wfA
+                                        kB0A = paramsKindMasked sig g ps envA envAReal b0 eokA emA (freshMaskTyArrCod fmA) scB0 wfB
+                                        kB0B = paramsKindMasked sig g ps envB envBReal b0 eokB emB (freshMaskTyArrCod fmB) scB0 wfB
+                                     in case kA of
+                                            KArr kmfA kmpA _ _ -> case freshEnvDiffTy x envA envB frMf ed of
+                                                Refl -> case freshEnvDiffTy x envA envB frMp ed of
+                                                    Refl -> case sizeLeFlipDir dir sIn a b of
+                                                        Refl ->
+                                                            SSubFun
+                                                                kmfA
+                                                                kmpA
+                                                                kA0A
+                                                                kA0B
+                                                                kB0A
+                                                                kB0B
+                                                                (pushSizeSubTySound sig g ps x sIn (flipVarDir dir) b a envB envBReal envA envAReal ev a0 eokB emB (freshMaskTyArrDom fmB) eokA emA (freshMaskTyArrDom fmA) (envDiffSym ed) dev scA0 wfA pa)
+                                                                (pushSizeSubTySound sig g ps x sIn dir a b envA envAReal envB envBReal ev b0 eokA emA (freshMaskTyArrCod fmA) eokB emB (freshMaskTyArrCod fmB) ed dev scB0 wfB pb)
+                                            KArrPrim{} -> case kB0A of {}
+                                            KArrSolo{} -> case kB0A of {}
+            PFDelay monoB frFn -> case f of
+                TDelayed s bound fn ->
+                    case freshFlagTy x f of
+                        True -> case freshEnvDiffTy x envA envB (FreshTyFlag x f Refl) ed of
+                            Refl -> SSubRefl kA
+                        False -> case kA of
+                            KDelayed kBoundA kFnA -> case kB of
+                                KDelayed kBoundB _ -> case freshEnvDiffTy x envA envB frFn ed of
+                                    Refl ->
+                                        let fnA = substParamsD Zero envA fn
+                                            kFnW = kindWk @(ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero (substParamsD Zero envB bound)))) sig Zero (EType (KTy TSize) : g) (shiftTy Zero fnA) InsZ (kindWk @(EType (KTy TSize)) sig Zero g fnA InsZ kFnA)
+                                            kPw = KApp kFnW (KVarT (EThere EHere)) TRKType
+                                         in SSubDelay
+                                                kBoundA
+                                                kBoundB
+                                                kFnA
+                                                kFnA
+                                                (liftSizeMonoSound sig g x sIn s b a envB envA ev bound (envDiffSym ed) dev monoB kBoundB kBoundA)
+                                                (SSubRefl kPw)
+            PFConCov ld' lk' sl' frPre'@(FreshTys pre' _) frPost'@(FreshTys post' _) monoMid' midNF pcons' ->
+                case lookupIdx ld' of
+                    Is d' -> case lookupVal sig ld' of
+                        Is (MkDecl ks' cs') -> case sizeMonoVal x monoMid' of
+                            Is mid' -> case sizeMonoNonFreshSort x sIn mid' monoMid' midNF of
+                                Is s' -> case tConAppNonEmptyIsTApp d' pre' mid' post' of
+                                    MkIsTApp f1 f2 -> case freshFlagTy x (TApp f1 f2) of
+                                        True -> case freshEnvDiffTy x envA envB (FreshTyFlag x (TApp f1 f2) Refl) ed of
+                                            Refl -> SSubRefl kA
+                                        False -> case tConSpineConApp d' (appendTys pre' (mid' : post')) of
+                                            Refl -> case splitVaryingArgHit x pre' mid' post' frPre' midNF frPost' of
+                                                Refl -> case declSizeSortAtInd sig d' ks' cs' (lenTys pre') s' ld' lk' of
+                                                    Refl -> case substParamsTConApp Zero envA d' (appendTys pre' (mid' : post')) of
+                                                        Refl -> case substParamsTConApp Zero envB d' (appendTys pre' (mid' : post')) of
+                                                            Refl -> case substParamsAppendTys Zero envA pre' (mid' : post') of
+                                                                Refl -> case substParamsAppendTys Zero envB pre' (mid' : post') of
+                                                                    Refl -> case freshEnvDiffTys x envA envB frPre' ed of
+                                                                        Refl -> case freshEnvDiffTys x envA envB frPost' ed of
+                                                                            Refl -> case lenTysSubstParams Zero envA pre' of
+                                                                                Refl -> case lenTysSubstParams Zero envA post' of
+                                                                                    Refl -> case sameLenKindsSubstParams Zero envA ks' (appendTys pre' (mid' : post')) of
+                                                                                        Refl -> case splitAppKind (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envA mid' : substParamsListD Zero envA post')) kA of
+                                                                                            SplitAppKind (KCon ldA) chainA -> case lookupUnique ld' ldA of
+                                                                                                Refl -> case splitAppKind (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envB mid' : substParamsListD Zero envA post')) kB of
+                                                                                                    SplitAppKind (KCon ldB) chainB -> case lookupUnique ld' ldB of
+                                                                                                        Refl ->
+                                                                                                            let kaA = appChainToKArgs (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envA mid' : substParamsListD Zero envA post')) ks' [] chainA
+                                                                                                                kaB = appChainToKArgs (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envB mid' : substParamsListD Zero envA post')) ks' [] chainB
+                                                                                                                kMidA = kargsAtSize (substParamsListD Zero envA pre') (substParamsD Zero envA mid') (substParamsListD Zero envA post') ks' [] s' kaA lk'
+                                                                                                                kMidB = kargsAtSize (substParamsListD Zero envA pre') (substParamsD Zero envB mid') (substParamsListD Zero envA post') ks' [] s' kaB lk'
+                                                                                                             in SSubCov
+                                                                                                                    ld'
+                                                                                                                    lk'
+                                                                                                                    sl'
+                                                                                                                    kA
+                                                                                                                    kB
+                                                                                                                    kMidA
+                                                                                                                    kMidB
+                                                                                                                    pcons'
+                                                                                                                    (liftSizeMonoSound sig g x sIn s' a b envA envB ev mid' ed dev monoMid' kMidA kMidB)
+            PFConContra ld' lk' sl' frPre'@(FreshTys pre' _) frPost'@(FreshTys post' _) monoMid' midNF pcons' ->
+                case lookupIdx ld' of
+                    Is d' -> case lookupVal sig ld' of
+                        Is (MkCoDecl ks' cs') -> case sizeMonoVal x monoMid' of
+                            Is mid' -> case sizeMonoNonFreshSort x sIn mid' monoMid' midNF of
+                                Is s' -> case tConAppNonEmptyIsTApp d' pre' mid' post' of
+                                    MkIsTApp f1 f2 -> case freshFlagTy x (TApp f1 f2) of
+                                        True -> case freshEnvDiffTy x envA envB (FreshTyFlag x (TApp f1 f2) Refl) ed of
+                                            Refl -> SSubRefl kA
+                                        False -> case tConSpineConApp d' (appendTys pre' (mid' : post')) of
+                                            Refl -> case splitVaryingArgHit x pre' mid' post' frPre' midNF frPost' of
+                                                Refl -> case declSizeSortAtCo sig d' ks' cs' (lenTys pre') s' ld' lk' of
+                                                    Refl -> case substParamsTConApp Zero envA d' (appendTys pre' (mid' : post')) of
+                                                        Refl -> case substParamsTConApp Zero envB d' (appendTys pre' (mid' : post')) of
+                                                            Refl -> case substParamsAppendTys Zero envA pre' (mid' : post') of
+                                                                Refl -> case substParamsAppendTys Zero envB pre' (mid' : post') of
+                                                                    Refl -> case freshEnvDiffTys x envA envB frPre' ed of
+                                                                        Refl -> case freshEnvDiffTys x envA envB frPost' ed of
+                                                                            Refl -> case lenTysSubstParams Zero envA pre' of
+                                                                                Refl -> case lenTysSubstParams Zero envA post' of
+                                                                                    Refl -> case sameLenKindsSubstParams Zero envA ks' (appendTys pre' (mid' : post')) of
+                                                                                        Refl -> case splitAppKind (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envA mid' : substParamsListD Zero envA post')) kA of
+                                                                                            SplitAppKind (KCon ldA) chainA -> case lookupUnique ld' ldA of
+                                                                                                Refl -> case splitAppKind (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envB mid' : substParamsListD Zero envA post')) kB of
+                                                                                                    SplitAppKind (KCon ldB) chainB -> case lookupUnique ld' ldB of
+                                                                                                        Refl ->
+                                                                                                            let kaA = appChainToKArgs (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envA mid' : substParamsListD Zero envA post')) ks' [] chainA
+                                                                                                                kaB = appChainToKArgs (TCon d') (appendTys (substParamsListD Zero envA pre') (substParamsD Zero envB mid' : substParamsListD Zero envA post')) ks' [] chainB
+                                                                                                                kMidA = kargsAtSize (substParamsListD Zero envA pre') (substParamsD Zero envA mid') (substParamsListD Zero envA post') ks' [] s' kaA lk'
+                                                                                                                kMidB = kargsAtSize (substParamsListD Zero envA pre') (substParamsD Zero envB mid') (substParamsListD Zero envA post') ks' [] s' kaB lk'
+                                                                                                             in SSubContra
+                                                                                                                    ld'
+                                                                                                                    lk'
+                                                                                                                    sl'
+                                                                                                                    kA
+                                                                                                                    kB
+                                                                                                                    kMidA
+                                                                                                                    kMidB
+                                                                                                                    pcons'
+                                                                                                                    (liftSizeMonoSound sig g x sIn s' b a envB envA ev mid' (envDiffSym ed) dev monoMid' kMidB kMidA)
+
+-- | Extract 'PolarSlots' for constructor @c@ from 'PolarCons'.
+polarConsAt ::
+    Lookup cs c (MkCon slots) ->
+    PolarCons sig x sIn dir cs ->
+    PolarSlots sig x sIn dir slots
+polarConsAt LHere (PCCons ps _) = ps
+polarConsAt (LThere l) (PCCons _ rest) = polarConsAt l rest
+
+-- | 'pushSizeSubKos' and 'pushSizeSubEs' preserve 'SlotsOk' along a 'PolarSlots' derivation.
+pushSizeSubSlotsSound ::
+    forall mB.
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (x :: Nat) (sIn :: SizeSort) (dir :: VarianceDir) (a :: Ty) (b :: Ty) (envA :: List Arg) (envB :: List Arg) (envBReal :: List Arg) (ev :: SizeOrdEv) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    EnvOk sig g ps envA ->
+    EnvOk sig g ps envBReal ->
+    EnvMask mB envB envBReal ->
+    FreshMaskSlots Zero mB slots ->
+    EnvDiffAt x (ArgTy a) (ArgTy b) envA envB ->
+    SizeOrdHas sig g ev (sizeLeByDir dir sIn a b) ->
+    WfSlots sig ps slots ->
+    PolarSlots sig x sIn dir slots ->
+    SlotsOk sig g slots xs kos es envA ->
+    SlotsOk
+        sig
+        g
+        slots
+        xs
+        (pushSizeSubKos dir x envA envB ev slots xs kos es)
+        (pushSizeSubEs sig dir x envA envB ev slots xs kos es)
+        envBReal
+pushSizeSubSlotsSound _ _ _ _ _ _ _ _ _ _ _ _ [] [] [] [] _ _ _ _ _ _ WfSlotsNil PSNil SlotsNil = SlotsNil
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SEx k : slots) (ty : xs) kos es eokA eokB em fm ed dev (WfSlotsEx _ scK wfRest) (PSEx frK pRest) (SlotsEx kx sRest) =
+    case freshEnvDiffK x envA envB frK ed of
+        Refl -> case freshMaskEqK envB envBReal k (freshMaskSlotsExK fm) em of
+            Refl ->
+                SlotsEx
+                    kx
+                    ( pushSizeSubSlotsSound
+                        sig
+                        g
+                        (EType k : ps)
+                        (Succ x)
+                        sIn
+                        dir
+                        a
+                        b
+                        (ArgTy ty : envA)
+                        (ArgTy ty : envB)
+                        (ArgTy ty : envBReal)
+                        ev
+                        slots
+                        xs
+                        kos
+                        es
+                        (EnvType kx scK eokA)
+                        (EnvType kx scK eokB)
+                        (EMSame em)
+                        (FMSFalse (freshMaskSlotsExTail fm))
+                        (EDThere ed)
+                        dev
+                        wfRest
+                        pRest
+                        sRest
+                    )
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SEq (MkEqn l r) : slots) xs (RANom co : kos) es eokA eokB em fm ed dev (WfSlotsEq _ _ scL scR wfRest) (PSEq frL frR pRest) (SlotsEq dco sRest) =
+    case freshEnvDiffTy x envA envB frL ed of
+        Refl -> case freshEnvDiffTy x envA envB frR ed of
+            Refl -> case freshMaskEqTy envB envBReal l (freshMaskSlotsEqL fm) em of
+                Refl -> case freshMaskEqTy envB envBReal r (freshMaskSlotsEqR fm) em of
+                    Refl ->
+                        SlotsEq
+                            dco
+                            ( pushSizeSubSlotsSound
+                                sig
+                                g
+                                (ECoer l r : ps)
+                                (Succ x)
+                                sIn
+                                dir
+                                a
+                                b
+                                (ArgCo co : envA)
+                                (ArgCo co : envB)
+                                (ArgCo co : envBReal)
+                                ev
+                                slots
+                                xs
+                                kos
+                                es
+                                (EnvCo (Is co) dco scL scR eokA)
+                                (EnvCo (Is co) dco scL scR eokB)
+                                (EMSame em)
+                                (FMSFalse (freshMaskSlotsEqTail fm))
+                                (EDThere ed)
+                                dev
+                                wfRest
+                                pRest
+                                sRest
+                            )
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SEqR (MkEqn l r) : slots) xs (RARep _ : kos) es eokA eokB em fm ed dev (WfSlotsEqR _ _ _ _ wfRest) (PSEqR frL frR pRest) (SlotsEqR drco sRest) =
+    case freshEnvDiffTy x envA envB frL ed of
+        Refl -> case freshEnvDiffTy x envA envB frR ed of
+            Refl -> case freshMaskEqTy envB envBReal l (freshMaskSlotsEqRL fm) em of
+                Refl -> case freshMaskEqTy envB envBReal r (freshMaskSlotsEqRR fm) em of
+                    Refl ->
+                        SlotsEqR
+                            drco
+                            (pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsEqRTail fm) ed dev wfRest pRest sRest)
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SPrimField _ : slots) xs kos (_ : es) eokA eokB em fm ed dev (WfSlotsPrim wfRest) (PSPrim pRest) (SlotsPrim de sRest) =
+    SlotsPrim
+        de
+        (pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsPrimTail fm) ed dev wfRest pRest sRest)
+pushSizeSubSlotsSound sig g ps x sIn VarCov a b envA envB envBReal ev (SSizeOrd rel s l r : slots) xs (RASizeOrd _ : kos) es eokA eokB em fm ed dev (WfSlotsSizeOrd _ kr _ scR wfRest) (PSSizeOrdCov frL monoR pRest) (SlotsSizeOrd dord sRest) =
+    let kRA = paramsSizeSortKind sig g ps envA r s eokA scR kr
+        kRB = paramsSizeSortKindMasked sig g ps envB envBReal r s eokB em (freshMaskSlotsSizeOrdR fm) scR kr
+        dle = liftSizeMonoSound sig g x sIn s a b envA envB ev r ed dev monoR kRA kRB
+     in case freshEnvDiffTy x envA envB frL ed of
+            Refl -> case freshMaskEqTy envB envBReal l (freshMaskSlotsSizeOrdL fm) em of
+                Refl -> case freshMaskEqTy envB envBReal r (freshMaskSlotsSizeOrdR fm) em of
+                    Refl -> case rel of
+                        SizeLt ->
+                            SlotsSizeOrd
+                                (SO_TransLtLe dord dle)
+                                (pushSizeSubSlotsSound sig g ps x sIn VarCov a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsSizeOrdTail fm) ed dev wfRest pRest sRest)
+                        SizeLe ->
+                            SlotsSizeOrd
+                                (SO_TransLe dord dle)
+                                (pushSizeSubSlotsSound sig g ps x sIn VarCov a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsSizeOrdTail fm) ed dev wfRest pRest sRest)
+pushSizeSubSlotsSound sig g ps x sIn VarContra a b envA envB envBReal ev (SSizeOrd rel s l r : slots) xs (RASizeOrd _ : kos) es eokA eokB em fm ed dev (WfSlotsSizeOrd kl _ scL _ wfRest) (PSSizeOrdContra monoL frR pRest) (SlotsSizeOrd dord sRest) =
+    case freshEnvDiffTy x envA envB frR ed of
+        Refl -> case freshMaskEqTy envB envBReal l (freshMaskSlotsSizeOrdL fm) em of
+            Refl -> case freshMaskEqTy envB envBReal r (freshMaskSlotsSizeOrdR fm) em of
+                Refl -> case rel of
+                    SizeLt ->
+                        let kLA = paramsSizeSortKind sig g ps envA l SortSize eokA scL kl
+                            kLB = paramsSizeSortKindMasked sig g ps envB envBReal l SortSize eokB em (freshMaskSlotsSizeOrdL fm) scL kl
+                         in SlotsSizeOrd
+                                (SO_TransLeLt (liftSizeMonoSound sig g x sIn SortSize b a envB envA ev l (envDiffSym ed) dev monoL kLB kLA) dord)
+                                (pushSizeSubSlotsSound sig g ps x sIn VarContra a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsSizeOrdTail fm) ed dev wfRest pRest sRest)
+                    SizeLe ->
+                        let kLA = paramsSizeSortKind sig g ps envA l s eokA scL kl
+                            kLB = paramsSizeSortKindMasked sig g ps envB envBReal l s eokB em (freshMaskSlotsSizeOrdL fm) scL kl
+                         in SlotsSizeOrd
+                                (SO_TransLe (liftSizeMonoSound sig g x sIn s b a envB envA ev l (envDiffSym ed) dev monoL kLB kLA) dord)
+                                (pushSizeSubSlotsSound sig g ps x sIn VarContra a b envA envB envBReal ev slots xs kos es eokA eokB em (freshMaskSlotsSizeOrdTail fm) ed dev wfRest pRest sRest)
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SField _ f : slots) xs kos (e : es) eokA eokB em fm ed dev (WfSlotsField _ _ _ scF wfRest) (PSFieldFresh _ frF pRest) (SlotsField de sRest) =
+    case freshFlagTyOf x f frF of
+        Refl -> case freshEnvDiffTy x envA envB frF ed of
+            Refl -> case freshMaskEqTy envB envBReal f (freshMaskSlotsField fm) em of
+                Refl ->
+                    SlotsField
+                        de
+                        ( pushSizeSubSlotsSound
+                            sig
+                            g
+                            (ERet f : ps)
+                            (Succ x)
+                            sIn
+                            dir
+                            a
+                            b
+                            (ArgTy (reflect e) : envA)
+                            (ArgTy (reflect e) : envB)
+                            (ArgTy (reflect e) : envBReal)
+                            ev
+                            slots
+                            xs
+                            kos
+                            es
+                            (EnvRet (Is e) de scF eokA)
+                            (EnvRet (Is e) de scF eokB)
+                            (EMSame em)
+                            (FMSFalse (freshMaskSlotsFieldTail fm))
+                            (EDThere ed)
+                            dev
+                            wfRest
+                            pRest
+                            sRest
+                        )
+pushSizeSubSlotsSound sig g ps x sIn dir a b envA envB envBReal ev (SField _ f : slots) xs kos (e : es) eokA eokB em fm ed dev (WfSlotsField _ _ wfF scF wfRest) (PSFieldCoerce _ pf fslots pRest) (SlotsField de sRest) =
+    case freshMaskEqTy envB envBReal f (freshMaskSlotsField fm) em of
+        Refl -> case freshFlagTy x f of
+            True -> case freshEnvDiffTy x envA envB (FreshTyFlag x f Refl) ed of
+                Refl ->
+                    SlotsField
+                        de
+                        ( pushSizeSubSlotsSound
+                            sig
+                            g
+                            (ERet f : ps)
+                            (Succ x)
+                            sIn
+                            dir
+                            a
+                            b
+                            (ArgTy (reflect e) : envA)
+                            (ArgTy (reflect e) : envB)
+                            (ArgTy (reflect e) : envBReal)
+                            ev
+                            slots
+                            xs
+                            kos
+                            es
+                            (EnvRet (Is e) de scF eokA)
+                            (EnvRet (Is e) de scF eokB)
+                            (EMSame em)
+                            (FMSFalse (freshMaskSlotsFieldTail fm))
+                            (EDThere ed)
+                            dev
+                            wfRest
+                            pRest
+                            sRest
+                        )
+            False ->
+                let dsc = pushSizeSubTySound sig g ps x sIn dir a b envA envA envB envBReal ev f eokA EMNil FMTNil eokB em (freshMaskSlotsField fm) ed dev scF wfF pf
+                    e' = ECoerceSize e (pushSizeSubTy sig x dir envA envB ev f)
+                    de' = TyCoerceSize de dsc
+                 in SlotsField
+                        de'
+                        ( pushSizeSubSlotsSound
+                            sig
+                            g
+                            (ERet f : ps)
+                            (Succ x)
+                            sIn
+                            dir
+                            a
+                            b
+                            (ArgTy (reflect e) : envA)
+                            (ArgTy (reflect e) : envB)
+                            (ArgTy (reflect e') : envBReal)
+                            ev
+                            slots
+                            xs
+                            kos
+                            es
+                            (EnvRet (Is e) de scF eokA)
+                            (EnvRet (Is e') de' scF eokB)
+                            (EMDiff em)
+                            (FMSTrue fslots (freshMaskSlotsFieldTail fm))
+                            (EDThere ed)
+                            dev
+                            wfRest
+                            pRest
+                            sRest
+                        )
+
+-- | Masked kind agreement helper for 'SEx'.
+type FreshMaskK :: Nat -> List Bool -> Kind -> Type
+data FreshMaskK k m k0 where
+    FMKNil :: FreshMaskK k [] k0
+    FMKFalse :: FreshMaskK (Succ k) m k0 -> FreshMaskK k (False : m) k0
+    FMKTrue :: FreshK k k0 -> FreshMaskK (Succ k) m k0 -> FreshMaskK k (True : m) k0
+
+freshMaskEqKAux ::
+    foreach (k :: Nat) (pre :: List Arg) (env1 :: List Arg) (env2 :: List Arg) (k0 :: Kind) ->
+    lenArgs pre :~: k ->
+    FreshMaskK k m k0 ->
+    EnvMask m env1 env2 ->
+    substParamsKindD Zero (appendArgs pre env1) k0 :~: substParamsKindD Zero (appendArgs pre env2) k0
+freshMaskEqKAux k pre env1 env2 k0 eq fm em = case fm of
+    FMKNil -> case em of
+        EMNil -> Refl
+    FMKFalse fm' -> case em of
+        EMSame em' -> case env1 of
+            u : env1' -> case env2 of
+                _ : env2' -> case appendArgsSnoc pre u env1' of
+                    Refl -> case appendArgsSnoc pre u env2' of
+                        Refl -> case lenArgsSnoc pre u of
+                            Refl -> case eq of
+                                Refl -> freshMaskEqKAux (Succ k) (appendArgs pre [u]) env1' env2' k0 Refl fm' em'
+    FMKTrue fr fm' -> case em of
+        EMDiff em' -> case env1 of
+            u1 : env1' -> case env2 of
+                u2 : env2' -> case eq of
+                    Refl -> case freshEnvDiffK (lenArgs pre) (appendArgs pre (u1 : env1')) (appendArgs pre (u2 : env1')) fr (envDiffAtPre pre u1 u2 env1') of
+                        Refl -> case appendArgsSnoc pre u2 env1' of
+                            Refl -> case appendArgsSnoc pre u2 env2' of
+                                Refl -> case lenArgsSnoc pre u2 of
+                                    Refl -> freshMaskEqKAux (Succ (lenArgs pre)) (appendArgs pre [u2]) env1' env2' k0 Refl fm' em'
+
+freshMaskEqK ::
+    foreach (env1 :: List Arg) (env2 :: List Arg) (k0 :: Kind) ->
+    FreshMaskK Zero m k0 ->
+    EnvMask m env1 env2 ->
+    substParamsKindD Zero env1 k0 :~: substParamsKindD Zero env2 k0
+freshMaskEqK env1 env2 k0 = freshMaskEqKAux Zero [] env1 env2 k0 Refl
+
+freshMaskSlotsExK :: FreshMaskSlots k m (SEx k0 : slots) -> FreshMaskK k m k0
+freshMaskSlotsExK FMSNil = FMKNil
+freshMaskSlotsExK (FMSFalse rest) = FMKFalse (freshMaskSlotsExK rest)
+freshMaskSlotsExK (FMSTrue (FSEx frK _) rest) = FMKTrue frK (freshMaskSlotsExK rest)
+
+freshMaskSlotsEqL :: FreshMaskSlots k m (SEq (MkEqn l r) : slots) -> FreshMaskTy k m l
+freshMaskSlotsEqL FMSNil = FMTNil
+freshMaskSlotsEqL (FMSFalse rest) = FMTFalse (freshMaskSlotsEqL rest)
+freshMaskSlotsEqL (FMSTrue (FSEq frL _ _) rest) = FMTTrue frL (freshMaskSlotsEqL rest)
+
+freshMaskSlotsEqR :: FreshMaskSlots k m (SEq (MkEqn l r) : slots) -> FreshMaskTy k m r
+freshMaskSlotsEqR FMSNil = FMTNil
+freshMaskSlotsEqR (FMSFalse rest) = FMTFalse (freshMaskSlotsEqR rest)
+freshMaskSlotsEqR (FMSTrue (FSEq _ frR _) rest) = FMTTrue frR (freshMaskSlotsEqR rest)
+
+freshMaskSlotsEqRL :: FreshMaskSlots k m (SEqR (MkEqn l r) : slots) -> FreshMaskTy k m l
+freshMaskSlotsEqRL FMSNil = FMTNil
+freshMaskSlotsEqRL (FMSFalse rest) = FMTFalse (freshMaskSlotsEqRL rest)
+freshMaskSlotsEqRL (FMSTrue (FSEqR frL _ _) rest) = FMTTrue frL (freshMaskSlotsEqRL rest)
+
+freshMaskSlotsEqRR :: FreshMaskSlots k m (SEqR (MkEqn l r) : slots) -> FreshMaskTy k m r
+freshMaskSlotsEqRR FMSNil = FMTNil
+freshMaskSlotsEqRR (FMSFalse rest) = FMTFalse (freshMaskSlotsEqRR rest)
+freshMaskSlotsEqRR (FMSTrue (FSEqR _ frR _) rest) = FMTTrue frR (freshMaskSlotsEqRR rest)
+
+-- | Lookup result pairing a constructor in @cs@ with its plan in @plans@ under 'CloseCoConsOk'.
+type CloseCoConHit :: Sig -> List Entry -> Nat -> List Ty -> List Ty -> List Slot -> List CloseCoSlot -> Type
+data CloseCoConHit sig g x pre post slots plan where
+    CCCHitFresh :: FreshSlots x slots -> CloseCoConHit sig g x pre post slots (allFreshPlan slots)
+    CCCHitFields :: CloseCoSlotsOk sig g Zero x pre post slots plan -> CloseCoConHit sig g x pre post slots plan
+
+closeCoConsAt ::
+    Lookup cs c (MkCon slots) ->
+    Lookup plans c plan ->
+    CloseCoConsOk sig g x pre post cs plans ->
+    CloseCoConHit sig g x pre post slots plan
+closeCoConsAt LHere LHere (CCCConsFresh fs _) = CCCHitFresh fs
+closeCoConsAt LHere LHere (CCCConsFields cs _) = CCCHitFields cs
+closeCoConsAt (LThere lc) (LThere lp) (CCCConsFresh _ rest) = closeCoConsAt lc lp rest
+closeCoConsAt (LThere lc) (LThere lp) (CCCConsFields _ rest) = closeCoConsAt lc lp rest
+
+-- | Triple of propositional equalities (avoids tuple puns under NoListTuplePuns).
+data Eq3 a1 b1 a2 b2 a3 b3 where
+    Eq3 :: a1 :~: b1 -> a2 :~: b2 -> a3 :~: b3 -> Eq3 a1 b1 a2 b2 a3 b3
+
+-- | Pushing 'ECloseCo' with an all-fresh plan equals substituting @TSize0@.
+pushCloseCoFreshEq ::
+    foreach (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    SlotsOk sig g slots xs kos es env ->
+    Eq3
+        (pushCloseCoXs (allFreshPlan slots) (slotOrder slots) xs)
+        (substTys Zero (typeRepl TSize0) xs)
+        (pushCloseCoKos (allFreshPlan slots) (slotOrder slots) kos)
+        (substRArgs Zero (typeRepl TSize0) kos)
+        (pushCloseCoEs (allFreshPlan slots) (slotOrder slots) es)
+        (substEs Zero (typeRepl TSize0) es)
+pushCloseCoFreshEq [] [] [] [] SlotsNil = Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SEx k : slots) (_ : xs) kos es (SlotsEx _ rest) = case k of
+    KType -> case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+    KUnboxed _ -> case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+    KTy _ -> case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+    KFun _ _ _ -> case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+    KCoFun _ _ _ -> case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SEq _ : slots) xs (_ : kos) es (SlotsEq _ rest) =
+    case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SEqR _ : slots) xs (_ : kos) es (SlotsEqR _ rest) =
+    case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SPrimField _ : slots) xs kos (_ : es) (SlotsPrim _ rest) =
+    case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ rest) =
+    case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+pushCloseCoFreshEq (SField _ _ : slots) xs kos (_ : es) (SlotsField _ rest) =
+    case pushCloseCoFreshEq slots xs kos es rest of Eq3 Refl Refl Refl -> Eq3 Refl Refl Refl
+
+-- | Helper: any two environments agreeing after index @k@ agree on a 'FreshBelowTy k' type.
+freshBelowEqDirect ::
+    foreach (k :: Nat) (pre1 :: List Arg) (pre2 :: List Arg) (base :: List Arg) (t :: Ty) ->
+    lenArgs pre1 :~: k ->
+    lenArgs pre2 :~: k ->
+    FreshBelowTy k t ->
+    substParamsD Zero (appendArgs pre1 base) t :~: substParamsD Zero (appendArgs pre2 base) t
+freshBelowEqDirect k pre1 pre2 base t eq1 eq2 fb =
+    freshBelowBuildMask k Zero [] pre1 pre2 base t Refl eq1 eq2 fb
+
+freshBelowBuildMask ::
+    foreach (k :: Nat) (off :: Nat) (acc :: List Arg) (pre1 :: List Arg) (pre2 :: List Arg) (base :: List Arg) (t :: Ty) ->
+    lenArgs acc :~: off ->
+    lenArgs pre1 :~: k ->
+    lenArgs pre2 :~: k ->
+    FreshBelowTy (addNat off k) t ->
+    substParamsD Zero (appendArgs acc (appendArgs pre1 base)) t :~: substParamsD Zero (appendArgs acc (appendArgs pre2 base)) t
+freshBelowBuildMask Zero _ _ [] [] _ _ _ _ _ _ = Refl
+freshBelowBuildMask Zero _ _ (_ : _) _ _ _ _ eq1 _ _ = case eq1 of {}
+freshBelowBuildMask Zero _ _ [] (_ : _) _ _ _ _ eq2 _ = case eq2 of {}
+freshBelowBuildMask (Succ _) _ _ [] _ _ _ _ eq1 _ _ = case eq1 of {}
+freshBelowBuildMask (Succ _) _ _ (_ : _) [] _ _ _ _ eq2 _ = case eq2 of {}
+freshBelowBuildMask (Succ k) off acc (u1 : pre1) (u2 : pre2) base t eqAcc eq1 eq2 fb =
+    case addNatSuccR off k of
+        Refl ->
+            let frOff = freshBelowAt off (addNat off (Succ k)) (leAddRight off k) fb
+             in case eqAcc of
+                    Refl -> case freshEnvDiffTy (lenArgs acc) (appendArgs acc (u1 : appendArgs pre1 base)) (appendArgs acc (u2 : appendArgs pre1 base)) frOff (envDiffAtPre acc u1 u2 (appendArgs pre1 base)) of
+                        Refl -> case appendArgsSnoc acc u2 (appendArgs pre1 base) of
+                            Refl -> case appendArgsSnoc acc u2 (appendArgs pre2 base) of
+                                Refl -> case lenArgsSnoc acc u2 of
+                                    Refl -> case eq1 of
+                                        Refl -> case eq2 of
+                                            Refl -> freshBelowBuildMask k (Succ (lenArgs acc)) (appendArgs acc [u2]) pre1 pre2 base t Refl Refl Refl fb
+
+leAddRight :: foreach (off :: Nat) (k :: Nat) -> LE (Succ off) (addNat off (Succ k))
+leAddRight Zero _ = LESucc LEZero
+leAddRight (Succ off) k = LESucc (leAddRight off k)
+
+leCases :: foreach (a :: Nat) (b :: Nat) -> LE a b -> Either (a :~: b) (LE (Succ a) b)
+leCases Zero Zero LEZero = Left Refl
+leCases Zero (Succ _) LEZero = Right (LESucc LEZero)
+leCases (Succ a) (Succ b) (LESucc le) = case leCases a b le of
+    Left Refl -> Left Refl
+    Right lt -> Right (LESucc lt)
+
+freshBelowAt :: foreach (i :: Nat) (n :: Nat) -> LE (Succ i) n -> FreshBelowTy n t -> FreshTy i t
+freshBelowAt _ Zero le _ = case le of {}
+freshBelowAt i (Succ n) (LESucc le) (FBTSucc fr fb) = case leCases i n le of
+    Left Refl -> fr
+    Right lt -> freshBelowAt i n lt fb
+
+-- | 'dummyArgs k base' is @appendArgs (dummyPrefix k) base@ with prefix length @k@.
+dummyPrefix :: Nat -> List Arg
+dummyPrefix Zero = []
+dummyPrefix (Succ k) = ArgTy TSize0 : dummyPrefix k
+
+dummyArgsAsAppend :: foreach (k :: Nat) (base :: List Arg) -> dummyArgs k base :~: appendArgs (dummyPrefix k) base
+dummyArgsAsAppend Zero _ = Refl
+dummyArgsAsAppend (Succ k) base = case dummyArgsAsAppend k base of Refl -> Refl
+
+lenDummyPrefix :: foreach (k :: Nat) -> lenArgs (dummyPrefix k) :~: k
+lenDummyPrefix Zero = Refl
+lenDummyPrefix (Succ k) = case lenDummyPrefix k of Refl -> Refl
+
+-- | Build 'SlotsOk' for a 'CCCConsFields' constructor under 'SCloseCoCon'.
+closeCoFieldsSlotsSound ::
+    foreach (sig :: Sig) (g :: List Entry) (k :: Nat) (pre :: List Ty) (post :: List Ty) (slots :: List Slot) (plan :: List CloseCoSlot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (preFin :: List Arg) (preInf :: List Arg) ->
+    lenArgs preFin :~: k ->
+    lenArgs preInf :~: k ->
+    CloseCoSlotsOk sig g k (lenTys post) pre post slots plan ->
+    SlotsOk
+        sig
+        (EType (KTy TSize) : g)
+        slots
+        xs
+        kos
+        es
+        (appendArgs preFin (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))) ->
+    SlotsOk
+        sig
+        g
+        slots
+        (pushCloseCoXs plan (slotOrder slots) xs)
+        (pushCloseCoKos plan (slotOrder slots) kos)
+        (pushCloseCoEs plan (slotOrder slots) es)
+        (appendArgs preInf (tyArgs (revTys (appendTys pre (TSizeInfty : post)))))
+closeCoFieldsSlotsSound _ _ _ _ _ [] [] [] [] [] _ _ _ _ CCSNil SlotsNil = SlotsNil
+closeCoFieldsSlotsSound sig g k pre post (SPrimField _ : slots) (CCSlotFresh : plan) xs kos (e : es) preFin preInf lenF lenI (CCSPrim rest) (SlotsPrim de sRest) =
+    let de' = tySubst sig Zero (EType (KTy TSize) : g) g (RANom (CoRefl unitBody)) (unreflect TSize0) e (SZ (Is (EType (KTy TSize))) (HitType (Is TSize0) KSize0)) de
+     in SlotsPrim de' (closeCoFieldsSlotsSound sig g k pre post slots plan xs kos es preFin preInf lenF lenI rest sRest)
+closeCoFieldsSlotsSound sig g k pre post (SField _ f : slots) (CCSlotFresh : plan) xs kos (e : es) preFin preInf lenF lenI (CCSFieldFresh _ fbF _ frF rest) (SlotsField de sRest) =
+    let baseFin = tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
+        base0 = tyArgs (revTys (appendTys pre (TSizeFin TSize0 : post)))
+        baseInf = tyArgs (revTys (appendTys pre (TSizeInfty : post)))
+        de0 = tySubst sig Zero (EType (KTy TSize) : g) g (RANom (CoRefl unitBody)) (unreflect TSize0) e (SZ (Is (EType (KTy TSize))) (HitType (Is TSize0) KSize0)) de
+        e0 = substE Zero (typeRepl TSize0) e
+        preFin0 = substArgs Zero (typeRepl TSize0) preFin
+     in case substParamsDUTy Zero Zero (RANom (CoRefl unitBody)) (unreflect TSize0) Refl (appendArgs preFin baseFin) f of
+            Refl -> case substArgsAppend Zero (typeRepl TSize0) preFin baseFin of
+                Refl -> case substBaseFinTo0 pre post of
+                    Refl -> case lenArgsSubst Zero (typeRepl TSize0) preFin of
+                        Refl -> case freshBelowEqDirect k preFin0 preInf base0 f (case lenF of Refl -> Refl) lenI fbF of
+                            Refl -> case freshEnvDiffTy (addNat k (lenTys post)) (appendArgs preInf base0) (appendArgs preInf baseInf) frF (envDiffUnderPre preInf pre post (TSizeFin TSize0) TSizeInfty lenI) of
+                                Refl ->
+                                    SlotsField
+                                        de0
+                                        (closeCoFieldsSlotsSound sig g (Succ k) pre post slots plan xs kos es (ArgTy (reflect e) : preFin) (ArgTy (reflect e0) : preInf) (case lenF of Refl -> Refl) (case lenI of Refl -> Refl) rest sRest)
+closeCoFieldsSlotsSound sig g k pre post (SField _ f : slots) (CCSlotClose tgt : plan) xs kos (e : es) preFin preInf lenF lenI (CCSFieldClose _ fbF _ dok eqB eqI rest) (SlotsField de sRest) =
+    let baseFin = tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
+        baseInf = tyArgs (revTys (appendTys pre (TSizeInfty : post)))
+     in case dummyArgsAsAppend k baseFin of
+            Refl -> case dummyArgsAsAppend k baseInf of
+                Refl -> case freshBelowEqDirect k preFin (dummyPrefix k) baseFin f lenF (lenDummyPrefix k) fbF of
+                    Refl -> case freshBelowEqDirect k preInf (dummyPrefix k) baseInf f lenI (lenDummyPrefix k) fbF of
+                        Refl -> case eqB of
+                            Refl -> case eqI of
+                                Refl ->
+                                    let de' = TyCloseCo dok de
+                                     in SlotsField
+                                            de'
+                                            (closeCoFieldsSlotsSound sig g (Succ k) pre post slots plan xs kos es (ArgTy (reflect e) : preFin) (ArgTy (reflect (ECloseCo tgt e)) : preInf) (case lenF of Refl -> Refl) (case lenI of Refl -> Refl) rest sRest)
+
+substArgsAppend :: foreach (c :: Nat) (s :: Repl) (xs :: List Arg) (ys :: List Arg) -> substArgs c s (appendArgs xs ys) :~: appendArgs (substArgs c s xs) (substArgs c s ys)
+substArgsAppend _ _ [] _ = Refl
+substArgsAppend c s (_ : xs) ys = case substArgsAppend c s xs ys of Refl -> Refl
+
+lenArgsSubst :: foreach (c :: Nat) (s :: Repl) (xs :: List Arg) -> lenArgs (substArgs c s xs) :~: lenArgs xs
+lenArgsSubst _ _ [] = Refl
+lenArgsSubst c s (_ : xs) = case lenArgsSubst c s xs of Refl -> Refl
+
+substBaseFinTo0 ::
+    foreach (pre :: List Ty) (post :: List Ty) ->
+    substArgs Zero (typeRepl TSize0) (tyArgs (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))))
+        :~: tyArgs (revTys (appendTys pre (TSizeFin TSize0 : post)))
+substBaseFinTo0 pre post =
+    case substTyArgs Zero (typeRepl TSize0) (revTys (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) of
+        Refl -> case substRevTys Zero (typeRepl TSize0) (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+            Refl -> case substAppendTys Zero (typeRepl TSize0) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+                Refl -> case substShiftTys Zero (typeRepl TSize0) pre of
+                    Refl -> case substShiftTys Zero (typeRepl TSize0) post of Refl -> Refl
+
+envDiffUnderPre ::
+    foreach (preInf :: List Arg) (pre :: List Ty) (post :: List Ty) (i :: Ty) (j :: Ty) ->
+    lenArgs preInf :~: k ->
+    EnvDiffAt
+        (addNat k (lenTys post))
+        (ArgTy i)
+        (ArgTy j)
+        (appendArgs preInf (tyArgs (revTys (appendTys pre (i : post)))))
+        (appendArgs preInf (tyArgs (revTys (appendTys pre (j : post)))))
+envDiffUnderPre [] pre post i j Refl = envDiffConParams pre post i j
+envDiffUnderPre (_ : preInf) pre post i j Refl = EDThere (envDiffUnderPre preInf pre post i j Refl)
+
 -- | Extract the size and function kind derivations of a 'DelayValue'.
 type DelayKinds :: Sig -> List Entry -> SizeSort -> Ty -> Ty -> Type
 data DelayKinds sig g s i f where
@@ -1678,6 +3101,7 @@ delayValueKinds ::
     DelayKinds sig g s i f
 delayValueKinds DVDelay (TyDelay ki kf _) = DelayKinds ki kf
 delayValueKinds (DVCoerceDelay _) (TyCoerceSize _ (SSubDelay _ kk _ kh _ _)) = DelayKinds kk kh
+delayValueKinds (DVCloseCoDelay _) (TyCloseCo (CCTOkDelay kf) _) = DelayKinds KSizeInfty kf
 
 -- | Preservation (Pico Theorem C.46): a contextual step keeps the type of an expression in every context @g@.
 preserveOpen ::
@@ -1725,6 +3149,13 @@ preserveOpen sig g _ (EApp (ECastR (ECoerceSize _ (SubFun _ _ _ _ _)) rco) e) (T
     pushOrdinary sig g rco e OrdinaryFun ka df dc kf de
 preserveOpen sig g _ (EApp (ECastR (ECoerceSize _ (SubFun _ _ _ _ _)) rco) e) (TyAppR (TyCastR df@(TyCoerceSize _ (SSubFun _ _ _ ka _ _ _ _)) dc kf) de) (SPushRAppCS _) =
     pushRetained sig g rco e OrdinaryFun ka df dc kf de
+preserveOpen sig g _ (EApp (ECastR (ECloseCo (CCTArr _ _ _ _ _) _) rco) e) (TyApp (TyCastR df@(TyCloseCo (CCTOkArr _ _ ka _) _) dc kf) de) (SPushRAppCloseCo _) =
+    pushOrdinary sig g rco e OrdinaryFun ka df dc kf de
+preserveOpen sig g _ (EApp (ECastR (ECloseCo (CCTArr _ _ _ _ _) _) rco) e) (TyAppR (TyCastR df@(TyCloseCo (CCTOkArr _ _ ka _) _) dc kf) de) (SPushRAppCloseCo _) =
+    pushRetained sig g rco e OrdinaryFun ka df dc kf de
+preserveOpen sig g _ (EApp (ECloseCo (CCTArr _ _ _ _ _) _) arg) (TyApp (TyCloseCo (CCTOkArr _ _ _ dok) dv) de) (SAppCloseCo _) =
+    TyCloseCo dok (TyApp dv (tyWk @(EType (KTy TSize)) sig Zero g arg InsZ de))
+preserveOpen _ _ _ (EApp (ECloseCo (CCTArr _ _ _ _ _) _) _) (TyAppR df _) (SAppCloseCo _) = case df of {}
 preserveOpen _ _ _ (EApp (ECoerceSize _ (SubFun _ _ _ _ _)) _) (TyApp (TyCoerceSize dv (SSubFun _ _ _ _ _ _ d1 d2)) de) (SCoerceSizeAppFun _) =
     TyCoerceSize (TyApp dv (TyCoerceSize de d1)) d2
 preserveOpen _ _ _ (EApp (ECoerceSize _ (SubFun _ _ _ _ _)) _) (TyAppR (TyCoerceSize _ dsc) _) (SCoerceSizeAppFun _) = case dsc of {}
@@ -1861,6 +3292,7 @@ preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSizeInfty = TyCastRSo
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastSubMult _ _) = TyCastRSolo dv (RCSub dco) kf
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastDelay = TyCastRSolo dv (RCSub dco) kf
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastCoerceSize _ _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastCloseCo _ _) = TyCastRSolo dv (RCSub dco) kf
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastLit = TyCastRSolo dv (RCSub dco) kf
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSolo = TyCastRSolo dv (RCSub dco) kf
 preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastLam _) = TyCastRSolo dv (RCSub dco) kf
@@ -1906,6 +3338,7 @@ preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastSizeInfty = TyCastR dv (R
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastSubMult _ _) = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastDelay = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastCoerceSize _ _) = TyCastR dv (RCSub dco) kt
+preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastCloseCo _ _) = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastLit = TyCastR dv (RCSub dco) kt
 preserveOpen sig g ws (ECast e _) (TyCastPrim de dco) (SCastCong _ st) = TyCastPrim (preserveOpen sig g ws e de st) dco
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastMatch = TyCastRPrim dv (RCSub dco)
@@ -1920,6 +3353,7 @@ preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastSizeInfty = TyCastRPrim 
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastSubMult _ _) = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastDelay = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastCoerceSize _ _) = TyCastRPrim dv (RCSub dco)
+preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastCloseCo _ _) = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastLit = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastLam _) = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastPack _) = TyCastRPrim dv (RCSub dco)
@@ -2236,6 +3670,14 @@ preserveOpen sig g _ (EForce j ev (ECoerceSize _ (SubDelay s _ k f h _ pw))) (Ty
     TyCoerceSize
         (TyForce dv kj (SO_TransLtLe dev dle))
         (instSizeSubDelayHas sig g s k f h j ev pw kj dev dpw)
+preserveOpen sig g _ (EForce j _ (ECloseCo (CCTDelay fn) v)) (TyForce (TyCloseCo (CCTOkDelay _) dv) kj _) (SForceCloseCo _) =
+    case kindedCanon j kj of
+        Refl -> case substShiftTy Zero (typeRepl (TSizeUp j)) fn of
+            Refl ->
+                TyForce
+                    (tySubst sig Zero (EType (KTy TSize) : g) g (RANom (CoRefl unitBody)) (unreflect (TSizeUp j)) v (SZ (Is (EType (KTy TSize))) (HitType (Is (TSizeUp j)) (KSizeUp kj))) dv)
+                    kj
+                    (SO_FinLt (SO_UpLt kj))
 preserveOpen sig g _ (EForce _ _ (ECastR _ _)) (TyForce (TyCastR dv drco (KDelayed _ kf2)) kj dev) (SPushRForce dvVal drcoStep) =
     case rcoUnique drco drcoStep of
         Eq2 Refl Refl -> case delayValueKinds dvVal dv of
@@ -2253,6 +3695,153 @@ preserveOpen _ _ _ (ECoerceSize _ _) (TyCoerceSize de (SSubCast dsc dco ka1 _ kb
     TyCast (TyCoerceSize (TyCast de (CSym (CSizeSubL dco)) ka1) dsc) (CSizeSubR dco) kb2
 preserveOpen sig g ws (ECoerceSize e0 _) (TyCoerceSize de dsc) (SCoerceSizeCong _ st) =
     TyCoerceSize (preserveOpen sig g ws e0 de st) dsc
+preserveOpen sig g ws (ECoerceSize (ECon d _ _ _ xs kos es) (SubCov s _ pre post i j ev)) (TyCoerceSize (TyCon ld' lc' ka1 slotsOk1) (SSubCov ld _ _ _ kt2 _ _ pcons dev)) (SCoerceSizeConCov _ ldStep lcStep) =
+    case lookupUnique ld ldStep of
+        Refl -> case lookupAlgUnique (LookupAlg ld AlgInd) ld' of
+            AlgEq Refl Refl -> case lookupUnique lc' lcStep of
+                Refl -> case lookupVal sig ld of
+                    Is (MkDecl ks cs) -> case lookupVal cs lc' of
+                        Is (MkCon slots) -> case splitAppKind (TCon d) (appendTys pre (j : post)) kt2 of
+                            SplitAppKind (KCon ld2) chain2 -> case lookupUnique ld ld2 of
+                                Refl ->
+                                    let lAlg = LookupAlg ld AlgInd
+                                        wfKs = wfKindsAt ws lAlg
+                                        ka2 = appChainToKArgs (TCon d) (appendTys pre (j : post)) ks [] chain2
+                                        eok1 = kargsToEnvOk [] ks wfKs EnvNil ka1
+                                        eok2 = kargsToEnvOk [] ks wfKs EnvNil ka2
+                                        ps = paramCtx ks
+                                     in case wfConAt (wfAlgAt ws lAlg) lc' of
+                                            WfCon wfSlots ->
+                                                TyCon
+                                                    lAlg
+                                                    lc'
+                                                    ka2
+                                                    ( pushSizeSubSlotsSound
+                                                        sig
+                                                        g
+                                                        ps
+                                                        (lenTys post)
+                                                        s
+                                                        VarCov
+                                                        i
+                                                        j
+                                                        (tyArgs (revTys (appendTys pre (i : post))))
+                                                        (tyArgs (revTys (appendTys pre (j : post))))
+                                                        (tyArgs (revTys (appendTys pre (j : post))))
+                                                        ev
+                                                        slots
+                                                        xs
+                                                        kos
+                                                        es
+                                                        eok1
+                                                        eok2
+                                                        EMNil
+                                                        FMSNil
+                                                        (envDiffConParams pre post i j)
+                                                        dev
+                                                        wfSlots
+                                                        (polarConsAt lc' pcons)
+                                                        slotsOk1
+                                                    )
+preserveOpen sig g ws (ECoerceSize (ECon d _ _ _ xs kos es) (SubContra s _ pre post i j ev)) (TyCoerceSize (TyCon ld' lc' ka1 slotsOk1) (SSubContra ld _ _ _ kt2 _ _ pcons dev)) (SCoerceSizeConContra _ ldStep lcStep) =
+    case lookupUnique ld ldStep of
+        Refl -> case lookupAlgUnique (LookupAlg ld AlgCo) ld' of
+            AlgEq Refl Refl -> case lookupUnique lc' lcStep of
+                Refl -> case lookupVal sig ld of
+                    Is (MkCoDecl ks cs) -> case lookupVal cs lc' of
+                        Is (MkCon slots) -> case splitAppKind (TCon d) (appendTys pre (j : post)) kt2 of
+                            SplitAppKind (KCon ld2) chain2 -> case lookupUnique ld ld2 of
+                                Refl ->
+                                    let lAlg = LookupAlg ld AlgCo
+                                        wfKs = wfKindsAt ws lAlg
+                                        ka2 = appChainToKArgs (TCon d) (appendTys pre (j : post)) ks [] chain2
+                                        eok1 = kargsToEnvOk [] ks wfKs EnvNil ka1
+                                        eok2 = kargsToEnvOk [] ks wfKs EnvNil ka2
+                                        ps = paramCtx ks
+                                     in case wfConAt (wfAlgAt ws lAlg) lc' of
+                                            WfCon wfSlots ->
+                                                TyCon
+                                                    lAlg
+                                                    lc'
+                                                    ka2
+                                                    ( pushSizeSubSlotsSound
+                                                        sig
+                                                        g
+                                                        ps
+                                                        (lenTys post)
+                                                        s
+                                                        VarContra
+                                                        i
+                                                        j
+                                                        (tyArgs (revTys (appendTys pre (i : post))))
+                                                        (tyArgs (revTys (appendTys pre (j : post))))
+                                                        (tyArgs (revTys (appendTys pre (j : post))))
+                                                        ev
+                                                        slots
+                                                        xs
+                                                        kos
+                                                        es
+                                                        eok1
+                                                        eok2
+                                                        EMNil
+                                                        FMSNil
+                                                        (envDiffConParams pre post i j)
+                                                        dev
+                                                        wfSlots
+                                                        (polarConsAt lc' pcons)
+                                                        slotsOk1
+                                                    )
+preserveOpen sig g ws (ECloseCo _ body) (TyCloseCo dok dbody) (SCloseCoCong st) =
+    TyCloseCo dok (preserveOpen sig (EType (KTy TSize) : g) ws body dbody st)
+preserveOpen sig g _ (ECloseCo (CCTCon d pre post plans) eCon@(ECon _ _ args _ xs kos es)) (TyCloseCo (CCTOkCon ld _ _ kInf _ ccons) dcon@(TyCon ld' lc' _ slotsOkFin)) (SCloseCoCon _ lplan _) =
+    let lAlg = LookupAlg ld AlgCo
+     in case lookupAlgUnique lAlg ld' of
+            AlgEq Refl Refl -> case tConSpineConApp d args of
+                Refl -> case tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+                    Refl -> case lookupVal sig ld of
+                        Is (MkCoDecl ks cs) -> case lookupVal cs lc' of
+                            Is (MkCon slots) -> case lookupVal plans lplan of
+                                Is plan -> case splitAppKind (TCon d) (appendTys pre (TSizeInfty : post)) kInf of
+                                    SplitAppKind (KCon ld2) chainInf -> case lookupUnique ld ld2 of
+                                        Refl ->
+                                            let kaInf = appChainToKArgs (TCon d) (appendTys pre (TSizeInfty : post)) ks [] chainInf
+                                             in case closeCoConsAt lc' lplan ccons of
+                                                    CCCHitFresh fslots ->
+                                                        case pushCloseCoFreshEq slots xs kos es slotsOkFin of
+                                                            Eq3 Refl Refl Refl ->
+                                                                case substTConApp Zero (typeRepl TSize0) d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
+                                                                    Refl -> case substAppendTys Zero (typeRepl TSize0) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
+                                                                        Refl -> case substShiftTys Zero (typeRepl TSize0) pre of
+                                                                            Refl -> case substShiftTys Zero (typeRepl TSize0) post of
+                                                                                Refl ->
+                                                                                    case tySubst sig Zero (EType (KTy TSize) : g) g (RANom (CoRefl unitBody)) (unreflect TSize0) eCon (SZ (Is (EType (KTy TSize))) (HitType (Is TSize0) KSize0)) dcon of
+                                                                                        TyCon ld0 lc0 _ slotsOk0 -> case lookupAlgUnique lAlg ld0 of
+                                                                                            AlgEq Refl Refl -> case lookupUnique lc' lc0 of
+                                                                                                Refl ->
+                                                                                                    TyCon
+                                                                                                        lAlg
+                                                                                                        lc'
+                                                                                                        kaInf
+                                                                                                        ( slotsOkEnvDiff
+                                                                                                            sig
+                                                                                                            g
+                                                                                                            (lenTys post)
+                                                                                                            slots
+                                                                                                            (substTys Zero (typeRepl TSize0) xs)
+                                                                                                            (substRArgs Zero (typeRepl TSize0) kos)
+                                                                                                            (substEs Zero (typeRepl TSize0) es)
+                                                                                                            (tyArgs (revTys (appendTys pre (TSizeFin TSize0 : post))))
+                                                                                                            (tyArgs (revTys (appendTys pre (TSizeInfty : post))))
+                                                                                                            fslots
+                                                                                                            (envDiffConParams pre post (TSizeFin TSize0) TSizeInfty)
+                                                                                                            slotsOk0
+                                                                                                        )
+                                                    CCCHitFields cslots ->
+                                                        TyCon
+                                                            lAlg
+                                                            lc'
+                                                            kaInf
+                                                            (closeCoFieldsSlotsSound sig g Zero pre post slots plan xs kos es [] [] Refl Refl cslots slotsOkFin)
 preserveOpen _ _ _ (EAbsurd _ _) _ st = absurdNoStep st
 preserveOpen _ _ _ (ETy _) d _ = case d of {}
 

@@ -8,14 +8,14 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.EraseThm.Step (RStep (RSLet), RTerm (RAbsurd, RLet), eraseOpenPack (..), eraseSubst, eraseTerm (..), substRTerm (..))
 import DHCore.Dep.Lemmas (shiftSubstE, substShiftE)
-import DHCore.Dep.Par (JoinNom, ParNom (..), ParsNom (..), confluenceNom, parNomRefl, stepParNom)
+import DHCore.Dep.Par (JoinNom, ParNom (..), ParNomStar, ParsNom (..), confluenceNom, parNomRefl, stepParNom)
 import DHCore.Dep.Preserve.Open (openVisible (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Step (Step)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (starSingle)
+import Data.Relation.Rewriting.Dependent (Star (..), starSingle)
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Removing the unused witness leaves only the shift for the payload binder.
@@ -69,17 +69,26 @@ packagePeak sig =
             (starSingle (PNUnpack (parNomRefl w) (parNomRefl payload) (parNomRefl body)))
             (starSingle (PNOpen (PNPack (PNBeta PNVar PNVar) (PNBeta PNVar PNVar)) (parNomRefl body)))
 
+liftIndependentField ::
+    foreach (sig :: Sig) (orig :: U) ->
+    ParNomStar sig a b ->
+    ParNomStar
+        sig
+        (UCon (Succ Zero) Zero [UOpen a (UVar Zero), UOpen orig (UVar Zero)])
+        (UCon (Succ Zero) Zero [UOpen b (UVar Zero), UOpen orig (UVar Zero)])
+liftIndependentField _ _ StarRefl = StarRefl
+liftIndependentField sig orig (StarStep st rest) =
+    StarStep
+        (PNCon (PNCons (PNOpen st PNVar) (PNCons (PNOpen (parNomRefl orig) PNVar) PNNil)))
+        (liftIndependentField sig orig rest)
+
 -- | A step of one suspended field preserves the other occurrence's original computation.
 independentFields ::
     foreach (sig :: Sig) (schema :: Ty) (original :: Expr) (current :: Expr) ->
     Step sig g current next ->
-    ParNom
+    ParNomStar
         sig
         (UCon (Succ Zero) Zero [eraseE (EPrivateField schema original current), eraseE (EPrivateField schema original original)])
         (UCon (Succ Zero) Zero [eraseE (EPrivateField schema original next), eraseE (EPrivateField schema original original)])
 independentFields sig _ original current step =
-    PNCon
-        ( PNCons
-            (PNOpen (stepParNom sig current step) PNVar)
-            (PNCons (PNOpen (parNomRefl (eraseE original)) PNVar) PNNil)
-        )
+    liftIndependentField sig (eraseE original) (stepParNom sig current step)

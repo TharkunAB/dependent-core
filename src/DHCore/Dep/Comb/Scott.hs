@@ -98,12 +98,14 @@ import DHCore.Dep.EraseThm.Runtime (
     substRTerm (..),
     substRTerms (..),
  )
-import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
+import DHCore.Dep.EraseThm.RuntimeLemmas (shiftSubstRTerm, substShiftRTerm, substSubstRTerm)
 import DHCore.Dep.EraseThm.Step (
     AtIrrel (..),
     RStep (..),
     RValue (..),
     eraseOpenPack,
+    eraseShift,
+    eraseSubst,
     eraseSubstEs,
     eraseTerm (..),
     eraseTerms (..),
@@ -117,6 +119,7 @@ import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), LookupAlg 
 import DHCore.Dep.Step (Step (..), StepsTo, pushedParts)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..), disjointFields)
 import DHCore.Dep.Syntax (
+    CloseCoTarget (..),
     Expr (..),
     MatchFlag (..),
     SlotTag (..),
@@ -297,6 +300,47 @@ pureRTermsSubst ::
     PureRTerms (substRTerms c s es)
 pureRTermsSubst _ _ [] _ PRTsNil = PRTsNil
 pureRTermsSubst c s (e : es) ps (PRTsCons pe pes) = PRTsCons (pureRTermSubst c s e ps pe) (pureRTermsSubst c s es ps pes)
+
+pureSlotsFromSubst ::
+    foreach (c :: Nat) (ord :: List SlotTag) (es :: List RTerm) ->
+    PureSlots ord (substRTerms c RAbsurd es) ->
+    PureSlots ord es
+pureSlotsFromSubst c ord es ps = case ps of
+    PSEnd -> case es of
+        [] -> PSEnd
+    PSErased et rest -> case ord of
+        (_ : ord') -> PSErased et (pureSlotsFromSubst c ord' es rest)
+    PSTm pe rest -> case ord of
+        (TagTm : ord') -> case es of
+            (e : es') -> PSTm (pureRTermFromSubst c e pe) (pureSlotsFromSubst c ord' es' rest)
+
+pureRTermFromSubst ::
+    foreach (c :: Nat) (e :: RTerm) ->
+    PureRTerm (substRTerm c RAbsurd e) ->
+    PureRTerm e
+pureRTermFromSubst _ (RVar _) _ = PRTVar
+pureRTermFromSubst c (RLam b) (PRTLam pb) = PRTLam (pureRTermFromSubst (Succ c) b pb)
+pureRTermFromSubst c (RApp f a) (PRTApp pf pa) = PRTApp (pureRTermFromSubst c f pf) (pureRTermFromSubst c a pa)
+pureRTermFromSubst c (RBox b) (PRTBox pb) = PRTBox (pureRTermFromSubst (Succ c) b pb)
+pureRTermFromSubst c (RUnbox e) (PRTUnbox pe) = PRTUnbox (pureRTermFromSubst c e pe)
+pureRTermFromSubst c (RCoLam b) (PRTCoLam pb) = PRTCoLam (pureRTermFromSubst (Succ c) b pb)
+pureRTermFromSubst c (RCoApp e) (PRTCoApp pe) = PRTCoApp (pureRTermFromSubst c e pe)
+pureRTermFromSubst c (RCon _ _ ord es) (PRTCon ps) = PRTCon (pureSlotsFromSubst c ord es ps)
+pureRTermFromSubst c (RCase e alts) (PRTCase pe pas) = PRTCase (pureRTermFromSubst c e pe) (pureRTermsFromSubst c alts pas)
+pureRTermFromSubst c (RCaseR e alts) (PRTCaseR pe pas) = PRTCaseR (pureRTermFromSubst c e pe) (pureRTermsFromSubst c alts pas)
+pureRTermFromSubst c (RLet e b) (PRTLet pe pb) = PRTLet (pureRTermFromSubst c e pe) (pureRTermFromSubst (Succ c) b pb)
+pureRTermFromSubst c (RFix e) (PRTFix pe) = PRTFix (pureRTermFromSubst (Succ c) e pe)
+pureRTermFromSubst _ RAbsurd _ = PRTAbsurd
+pureRTermFromSubst _ (RLit _) pe = case pe of {}
+pureRTermFromSubst _ (RIntAdd _ _ _) pe = case pe of {}
+pureRTermFromSubst _ (RCaseLit _ _ _ _) pe = case pe of {}
+
+pureRTermsFromSubst ::
+    foreach (c :: Nat) (es :: List RTerm) ->
+    PureRTerms (substRTerms c RAbsurd es) ->
+    PureRTerms es
+pureRTermsFromSubst _ [] PRTsNil = PRTsNil
+pureRTermsFromSubst c (e : es) (PRTsCons pe pes) = PRTsCons (pureRTermFromSubst c e pe) (pureRTermsFromSubst c es pes)
 
 pureRTermLookup :: PureRTerms alts -> Lookup alts i alt -> PureRTerm alt
 pureRTermLookup PRTsNil hit = case hit of {}
@@ -536,6 +580,58 @@ rtermsToLamLookup ::
     Lookup (rtermsToLam sig xs) i (rtermToLam sig x)
 rtermsToLamLookup _ (x : xs) LHere = LHere
 rtermsToLamLookup sig (x : xs) (LThere hit) = LThere (rtermsToLamLookup sig xs hit)
+
+substLenRTerms :: foreach (c :: Nat) (s :: RTerm) (xs :: List RTerm) -> Len xs n -> Len (substRTerms c s xs) n
+substLenRTerms _ _ [] LenNil = LenNil
+substLenRTerms c s (_ : xs) (LenCons l) = LenCons (substLenRTerms c s xs l)
+
+substLookupRTerm :: foreach (c :: Nat) (s :: RTerm) (xs :: List RTerm) -> Lookup xs i x -> Lookup (substRTerms c s xs) i (substRTerm c s x)
+substLookupRTerm _ _ (_ : _) LHere = LHere
+substLookupRTerm c s (_ : xs) (LThere hit) = LThere (substLookupRTerm c s xs hit)
+
+substRApplyOrdLocal ::
+    foreach (c :: Nat) (s :: RTerm) (ord :: List SlotTag) (alt :: RTerm) (es :: List RTerm) ->
+    substRTerm c s (rApplyOrd ord alt es) :~: rApplyOrd ord (substRTerm c s alt) (substRTerms c s es)
+substRApplyOrdLocal _ _ [] _ _ = Refl
+substRApplyOrdLocal c s (TagTy : ord) alt es = substRApplyOrdLocal c s ord (RUnbox alt) es
+substRApplyOrdLocal c s (TagTyK : ord) alt es = substRApplyOrdLocal c s ord (RUnbox alt) es
+substRApplyOrdLocal c s (TagTyArr : ord) alt es = substRApplyOrdLocal c s ord (RUnbox alt) es
+substRApplyOrdLocal c s (TagCo : ord) alt es = substRApplyOrdLocal c s ord (RCoApp alt) es
+substRApplyOrdLocal _ _ (TagPrim : _) _ [] = Refl
+substRApplyOrdLocal c s (TagPrim : ord) alt (e : es) =
+    case shiftSubstRTerm Zero c LEZero s e of
+        Refl -> substRApplyOrdLocal c s ord (RApp alt (RLam (shiftRTerm Zero e))) es
+substRApplyOrdLocal _ _ (TagTm : _) _ [] = Refl
+substRApplyOrdLocal c s (TagTm : ord) alt (e : es) = substRApplyOrdLocal c s ord (RApp alt e) es
+
+substAritySafeStep ::
+    forall b.
+    foreach (sig :: Sig) (c :: Nat) (s :: RTerm) (a :: RTerm) ->
+    AritySafeStep sig a b ->
+    AritySafeStep sig (substRTerm c s a) (substRTerm c s b)
+substAritySafeStep _ c s (RApp (RLam body) arg) ASBeta =
+    case substSubstRTerm Zero c LEZero s arg body of Refl -> ASBeta
+substAritySafeStep _ c s (RUnbox (RBox body)) ASUnbox =
+    case substSubstRTerm Zero c LEZero s RAbsurd body of Refl -> ASUnbox
+substAritySafeStep _ c s (RCoApp (RCoLam body)) ASCoBeta =
+    case substSubstRTerm Zero c LEZero s RAbsurd body of Refl -> ASCoBeta
+substAritySafeStep sig c s (RApp f _) (ASAppL st) = ASAppL (substAritySafeStep sig c s f st)
+substAritySafeStep sig c s (RUnbox e) (ASUnboxCong st) = ASUnboxCong (substAritySafeStep sig c s e st)
+substAritySafeStep sig c s (RCoApp f) (ASCoAppCong st) = ASCoAppCong (substAritySafeStep sig c s f st)
+substAritySafeStep sig c s (RCase e _) (ASCaseScrut st) = ASCaseScrut (substAritySafeStep sig c s e st)
+substAritySafeStep _ c s (RCase (RCon _ _ ord es) alts) (ASCase hit len) =
+    case lookupAlt alts hit of
+        Is alt -> case substRApplyOrdLocal c s ord alt es of
+            Refl -> ASCase (substLookupRTerm c s alts hit) (substLenRTerms c s alts len)
+substAritySafeStep sig c s (RCaseR e _) (ASCaseRScrut st) = ASCaseRScrut (substAritySafeStep sig c s e st)
+substAritySafeStep _ c s (RCaseR (RCon _ _ ord es) alts) (ASCaseR hit len) =
+    case lookupAlt alts hit of
+        Is alt -> case substRApplyOrdLocal c s ord alt es of
+            Refl -> ASCaseR (substLookupRTerm c s alts hit) (substLenRTerms c s alts len)
+substAritySafeStep _ c s (RLet e body) ASLet =
+    case substSubstRTerm Zero c LEZero s e body of Refl -> ASLet
+substAritySafeStep _ c s (RFix body) ASFix =
+    case substSubstRTerm Zero c LEZero s (RFix body) body of Refl -> ASFix
 
 scottCaseSim ::
     foreach (n :: Nat) (i :: Nat) (args :: List LTerm) (alts :: List LTerm) (alt :: LTerm) ->
@@ -944,11 +1040,39 @@ typedStepToAritySafe sig e d pe st = case st of
         EForce _ _ (EDelay _ _ _ body) -> case substShiftRTerm Zero RAbsurd (eraseTerm body) of
             Refl -> OptOne (ASCoAppCong (ASUnboxCong ASUnbox))
     SForceSubDelay _ -> OptZero
+    SForceCloseCo _ -> case e of
+        EForce j _ (ECloseCo (CCTDelay _) v) -> case d of
+            TyForce (TyCloseCo _ dv) _ _ -> case eraseSubst Zero (typeRepl (TSizeUp j)) v of
+                Refl -> case irrelSubst Zero (eraseTerm (unreflect (TSizeUp j))) v (AtIrrelType EHere) dv of
+                    Refl -> OptZero
+    SAppCloseCo _ -> case e of
+        EApp (ECloseCo (CCTArr _ _ _ _ _) _) arg -> case eraseShift Zero arg of
+            Refl -> case substShiftRTerm Zero RAbsurd (eraseTerm arg) of
+                Refl -> OptZero
     SPushRAppCS _ -> OptZero
+    SPushRAppCloseCo _ -> OptZero
+    SCastCloseCo _ _ -> OptZero
     SCoerceSizeRefl -> OptZero
     SCoerceSizeTrans -> OptZero
     SCoerceSizeCast -> OptZero
     SCoerceSizeAppFun _ -> OptZero
+    SCoerceSizeConCov _ _ _ -> case pe of
+        PRTCon pslots -> case er of
+            OptZero -> OptZero
+            OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
+    SCoerceSizeConContra _ _ _ -> case pe of
+        PRTCon pslots -> case er of
+            OptZero -> OptZero
+            OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
+    SCloseCoCon _ _ _ -> case pe of
+        PRTCon pslots -> case er of
+            OptZero -> OptZero
+            OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
+    SCloseCoCong st' -> case e of
+        ECloseCo _ body -> case d of
+            TyCloseCo _ dbody -> case typedStepToAritySafe sig body dbody (pureRTermFromSubst Zero (eraseTerm body) pe) st' of
+                OptZero -> OptZero
+                OptOne s -> OptOne (substAritySafeStep sig Zero RAbsurd (eraseTerm body) s)
     SCoerceSizeCong _ st' -> case e of
         ECoerceSize e0 _ -> case d of
             TyCoerceSize de0 _ -> typedStepToAritySafe sig e0 de0 pe st'

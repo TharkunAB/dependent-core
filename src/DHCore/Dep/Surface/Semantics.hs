@@ -66,6 +66,12 @@ module DHCore.Dep.Surface.Semantics (
     mapMaybeRApp (..),
     mapMaybeRSolo (..),
     mapMaybeRMultMul (..),
+    mapMaybeRSizeUp (..),
+    mapMaybeRSizeMax (..),
+    mapMaybeRSizeFin (..),
+    mapMaybeRDelay (..),
+    mapMaybeRForce (..),
+    mapMaybeRCloseCo (..),
     mapMaybeRLet (..),
     mapMaybeRUnpack (..),
     mapMaybeRCon (..),
@@ -599,6 +605,31 @@ mapMaybeRUnpack Nothing _ = Nothing
 mapMaybeRUnpack (Just _) Nothing = Nothing
 mapMaybeRUnpack (Just p) (Just body) = Just (RLet p (substRTerm (Succ Zero) RAbsurd body))
 
+mapMaybeRSizeUp :: Maybe RTerm -> Maybe RTerm
+mapMaybeRSizeUp Nothing = Nothing
+mapMaybeRSizeUp (Just r) = Just (RCon Zero (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (TagTm : []) (r : []))
+
+mapMaybeRSizeMax :: Maybe RTerm -> Maybe RTerm -> Maybe RTerm
+mapMaybeRSizeMax Nothing _ = Nothing
+mapMaybeRSizeMax (Just _) Nothing = Nothing
+mapMaybeRSizeMax (Just r1) (Just r2) = Just (RCon Zero (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (TagTm : TagTm : []) (r1 : r2 : []))
+
+mapMaybeRSizeFin :: Maybe RTerm -> Maybe RTerm
+mapMaybeRSizeFin Nothing = Nothing
+mapMaybeRSizeFin (Just r) = Just (RCon Zero (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (TagTm : []) (r : []))
+
+mapMaybeRDelay :: Maybe RTerm -> Maybe RTerm
+mapMaybeRDelay Nothing = Nothing
+mapMaybeRDelay (Just r) = Just (RBox (shiftRTerm Zero r))
+
+mapMaybeRForce :: Maybe RTerm -> Maybe RTerm
+mapMaybeRForce Nothing = Nothing
+mapMaybeRForce (Just r) = Just (RCoApp (RUnbox (RUnbox r)))
+
+mapMaybeRCloseCo :: Maybe RTerm -> Maybe RTerm
+mapMaybeRCloseCo Nothing = Nothing
+mapMaybeRCloseCo (Just r) = Just (substRTerm Zero RAbsurd r)
+
 mapMaybeRCon :: Nat -> Nat -> List SlotTag -> Maybe (List RTerm) -> Maybe RTerm
 mapMaybeRCon _ _ _ Nothing = Nothing
 mapMaybeRCon d j tags (Just es) = Just (RCon d j tags es)
@@ -809,6 +840,8 @@ runtimeConArgs sigEnv sc (TagTyK : tags) (SArgTy _ : args) = runtimeConArgs sigE
 runtimeConArgs sigEnv sc (TagTyArr : tags) (SArgTy _ : args) = runtimeConArgs sigEnv sc tags args
 runtimeConArgs sigEnv sc (TagCo : tags) (SArgCo _ : args) = runtimeConArgs sigEnv sc tags args
 runtimeConArgs sigEnv sc (TagCo : tags) (SArgRCo _ : args) = runtimeConArgs sigEnv sc tags args
+runtimeConArgs sigEnv sc (TagCo : tags) (SArgSizeOrd _ : args) = runtimeConArgs sigEnv sc tags args
+runtimeConArgs sigEnv sc (TagCo : tags) (SArgSizeSub _ : args) = runtimeConArgs sigEnv sc tags args
 runtimeConArgs sigEnv sc (TagTm : tags) (SArgTm se : args) =
     consMaybeRTerm (runtimeResolve sigEnv sc se) (runtimeConArgs sigEnv sc tags args)
 runtimeConArgs sigEnv sc (TagPrim : tags) (SArgTm se : args) =
@@ -845,7 +878,9 @@ runtimeResolve _ _ SEMultOne = Just (RCon Zero (Succ (Succ Zero)) [] [])
 runtimeResolve _ _ SEMultMany = Just (RCon Zero (Succ (Succ (Succ Zero))) [] [])
 runtimeResolve sigEnv sc (SEMultMul se1 se2) = mapMaybeRMultMul (runtimeResolve sigEnv sc se1) (runtimeResolve sigEnv sc se2)
 runtimeResolve sigEnv sc (SELam _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
+runtimeResolve sigEnv sc (SELamMode _ _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SELamR _ _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
+runtimeResolve sigEnv sc (SELamRMode _ _ _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SEIntAdd width left right) =
     mapMaybeRIntAdd width (runtimeResolve sigEnv sc left) (runtimeResolve sigEnv sc right)
 runtimeResolve sigEnv sc (SESolo field) = mapMaybeRSolo (runtimeResolve sigEnv sc field)
@@ -853,6 +888,7 @@ runtimeResolve sigEnv sc (SECaseSolo producer arm) =
     mapMaybeRApp (runtimeResolve sigEnv sc producer) (runtimeResolve sigEnv sc arm)
 runtimeResolve sigEnv sc (SEApp sf sa) = mapMaybeRApp (runtimeResolve sigEnv sc sf) (runtimeResolve sigEnv sc sa)
 runtimeResolve sigEnv sc (SETLam nm _ sb) = mapMaybeRBox (runtimeResolve sigEnv (Just nm : sc) sb)
+runtimeResolve sigEnv sc (SETLamMode _ nm _ sb) = mapMaybeRBox (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SETApp se _) = mapMaybeRUnbox (runtimeResolve sigEnv sc se)
 runtimeResolve sigEnv sc (SECoLam mnm _ _ sb) = mapMaybeRCoLam (runtimeResolve sigEnv (mnm : sc) sb)
 runtimeResolve sigEnv sc (SECoLamR mnm _ _ sb) = mapMaybeRCoLam (runtimeResolve sigEnv (mnm : sc) sb)
@@ -912,6 +948,19 @@ runtimeResolve sigEnv sc (SEObservedCase wnm onm _ sorig scur _ sarms) =
 runtimeResolve sigEnv sc (SEObservedField _ scur _) = runtimeResolve sigEnv sc scur
 runtimeResolve _ _ (SEAbsurd _ _) = Just RAbsurd
 runtimeResolve _ _ (SELit lit) = Just (RLit lit)
+runtimeResolve _ _ SESize0 = Just (RCon Zero (Succ (Succ (Succ (Succ (Succ Zero))))) [] [])
+runtimeResolve sigEnv sc (SESizeUp se) = mapMaybeRSizeUp (runtimeResolve sigEnv sc se)
+runtimeResolve sigEnv sc (SESizeMax se1 se2) = mapMaybeRSizeMax (runtimeResolve sigEnv sc se1) (runtimeResolve sigEnv sc se2)
+runtimeResolve sigEnv sc (SESizeFin se) = mapMaybeRSizeFin (runtimeResolve sigEnv sc se)
+runtimeResolve _ _ SESizeInfty = Just (RCon Zero (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) [] [])
+runtimeResolve sigEnv sc (SESizeOrdLam mnm _ sb) = mapMaybeRCoLam (runtimeResolve sigEnv (mnm : sc) sb)
+runtimeResolve sigEnv sc (SESizeSubLam mnm _ _ sb) = mapMaybeRCoLam (runtimeResolve sigEnv (mnm : sc) sb)
+runtimeResolve sigEnv sc (SESizeOrdApp se _) = mapMaybeRCoApp (runtimeResolve sigEnv sc se)
+runtimeResolve sigEnv sc (SESizeSubApp se _) = mapMaybeRCoApp (runtimeResolve sigEnv sc se)
+runtimeResolve sigEnv sc (SEDelay _ _ _ sg) = mapMaybeRDelay (runtimeResolve sigEnv sc sg)
+runtimeResolve sigEnv sc (SEForce _ _ sd) = mapMaybeRForce (runtimeResolve sigEnv sc sd)
+runtimeResolve sigEnv sc (SECoerceSize se _) = runtimeResolve sigEnv sc se
+runtimeResolve sigEnv sc (SECloseCo nm _ sb) = mapMaybeRCloseCo (runtimeResolve sigEnv (Just nm : sc) sb)
 
 --------------------------------------------------------------------------------
 -- Proof 1: resolveEraseAgree (resolveExpr agrees with runtimeResolve . eraseTerm)
@@ -1126,6 +1175,20 @@ resConArgsWithRuntime sigEnv sc cname (TagCo : tags) (SArgRCo sr : args) =
             ElabErr err -> ElabErr err
             ElabOk (MkConArgsWithRuntime xs kos es eqRest) ->
                 ElabOk (MkConArgsWithRuntime xs (RARep r : kos) es eqRest)
+resConArgsWithRuntime sigEnv sc cname (TagCo : tags) (SArgSizeOrd sev : args) =
+    case resolveSizeOrdEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> case resConArgsWithRuntime sigEnv sc cname tags args of
+            ElabErr err -> ElabErr err
+            ElabOk (MkConArgsWithRuntime xs kos es eqRest) ->
+                ElabOk (MkConArgsWithRuntime xs (RASizeOrd ev : kos) es eqRest)
+resConArgsWithRuntime sigEnv sc cname (TagCo : tags) (SArgSizeSub sev : args) =
+    case resolveSizeSubEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> case resConArgsWithRuntime sigEnv sc cname tags args of
+            ElabErr err -> ElabErr err
+            ElabOk (MkConArgsWithRuntime xs kos es eqRest) ->
+                ElabOk (MkConArgsWithRuntime xs (RASizeSub ev : kos) es eqRest)
 resConArgsWithRuntime sigEnv sc cname (TagTm : tags) (SArgTm se : args) =
     case resolveExprWithRuntime sigEnv sc se of
         ElabErr err -> ElabErr err
@@ -1278,6 +1341,14 @@ resolveExprWithRuntime sigEnv sc (SELam smp nm sa sb) = case resolveTy sigEnv sc
             ElabErr err -> ElabErr err
             ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
                 Refl -> ElabOk (MkResolvedExprWithRuntime (ELam ModeP mp a b) Refl)
+resolveExprWithRuntime sigEnv sc (SELamMode tm smp nm sa sb) = case resolveTy sigEnv sc smp of
+    ElabErr err -> ElabErr err
+    ElabOk mp -> case resolveTy sigEnv sc sa of
+        ElabErr err -> ElabErr err
+        ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELam tm mp a b) Refl)
 resolveExprWithRuntime sigEnv sc (SELamR vis smp nm sa sb) = case resolveTy sigEnv sc smp of
     ElabErr err -> ElabErr err
     ElabOk mp -> case resolveTy sigEnv sc sa of
@@ -1286,6 +1357,14 @@ resolveExprWithRuntime sigEnv sc (SELamR vis smp nm sa sb) = case resolveTy sigE
             ElabErr err -> ElabErr err
             ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
                 Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR ModeP vis mp a b) Refl)
+resolveExprWithRuntime sigEnv sc (SELamRMode tm vis smp nm sa sb) = case resolveTy sigEnv sc smp of
+    ElabErr err -> ElabErr err
+    ElabOk mp -> case resolveTy sigEnv sc sa of
+        ElabErr err -> ElabErr err
+        ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR tm vis mp a b) Refl)
 resolveExprWithRuntime sigEnv sc (SEIntAdd width sf sa) = case resolveExprWithRuntime sigEnv sc sf of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime f eqF) -> case resolveExprWithRuntime sigEnv sc sa of
@@ -1317,6 +1396,12 @@ resolveExprWithRuntime sigEnv sc (SETLam nm sk sb) = case resolveKind sigEnv sc 
         ElabErr err -> ElabErr err
         ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
             Refl -> ElabOk (MkResolvedExprWithRuntime (ETLam ModeP k b) Refl)
+resolveExprWithRuntime sigEnv sc (SETLamMode tm nm sk sb) = case resolveKind sigEnv sc sk of
+    ElabErr err -> ElabErr err
+    ElabOk k -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+        ElabErr err -> ElabErr err
+        ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ETLam tm k b) Refl)
 resolveExprWithRuntime sigEnv sc (SETApp se st) = case resolveExprWithRuntime sigEnv sc se of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveTy sigEnv sc st of
@@ -1635,6 +1720,76 @@ resolveExprWithRuntime sigEnv sc (SEAbsurd sr sco) = case resolveTy sigEnv sc sr
         ElabErr err -> ElabErr err
         ElabOk c -> ElabOk (MkResolvedExprWithRuntime (EAbsurd r c) Refl)
 resolveExprWithRuntime _ _ (SELit lit) = ElabOk (MkResolvedExprWithRuntime (ELit lit) Refl)
+resolveExprWithRuntime _ _ SESize0 = ElabOk (MkResolvedExprWithRuntime ESize0 Refl)
+resolveExprWithRuntime sigEnv sc (SESizeUp se) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case eqE of
+        Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeUp e) Refl)
+resolveExprWithRuntime sigEnv sc (SESizeMax se1 se2) = case resolveExprWithRuntime sigEnv sc se1 of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e1 eq1) -> case resolveExprWithRuntime sigEnv sc se2 of
+        ElabErr err -> ElabErr err
+        ElabOk (MkResolvedExprWithRuntime e2 eq2) -> case eq1 of
+            Refl -> case eq2 of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeMax e1 e2) Refl)
+resolveExprWithRuntime sigEnv sc (SESizeFin se) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case eqE of
+        Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeFin e) Refl)
+resolveExprWithRuntime _ _ SESizeInfty = ElabOk (MkResolvedExprWithRuntime ESizeInfty Refl)
+resolveExprWithRuntime sigEnv sc (SESizeOrdLam mnm sp sb) = case resolveTy sigEnv sc sp of
+    ElabErr err -> ElabErr err
+    ElabOk p -> case resolveExprWithRuntime sigEnv (pushMaybeName mnm sc) sb of
+        ElabErr err -> ElabErr err
+        ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeOrdLam p b) Refl)
+resolveExprWithRuntime sigEnv sc (SESizeSubLam mnm sa sb sbody) = case resolveTy sigEnv sc sa of
+    ElabErr err -> ElabErr err
+    ElabOk a -> case resolveTy sigEnv sc sb of
+        ElabErr err -> ElabErr err
+        ElabOk b -> case resolveExprWithRuntime sigEnv (pushMaybeName mnm sc) sbody of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime body eqB) -> case eqB of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeSubLam a b body) Refl)
+resolveExprWithRuntime sigEnv sc (SESizeOrdApp se sev) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveSizeOrdEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> case eqE of
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeOrdApp e ev) Refl)
+resolveExprWithRuntime sigEnv sc (SESizeSubApp se sev) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveSizeSubEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> case eqE of
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ESizeSubApp e ev) Refl)
+resolveExprWithRuntime sigEnv sc (SEDelay s si sfn sg) = case resolveTy sigEnv sc si of
+    ElabErr err -> ElabErr err
+    ElabOk i -> case resolveTy sigEnv sc sfn of
+        ElabErr err -> ElabErr err
+        ElabOk fn -> case resolveExprWithRuntime sigEnv sc sg of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime g eqG) -> case eqG of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (EDelay s i fn g) Refl)
+resolveExprWithRuntime sigEnv sc (SEForce sj sev sd) = case resolveTy sigEnv sc sj of
+    ElabErr err -> ElabErr err
+    ElabOk j -> case resolveSizeOrdEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> case resolveExprWithRuntime sigEnv sc sd of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime d eqD) -> case eqD of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (EForce j ev d) Refl)
+resolveExprWithRuntime sigEnv sc (SECoerceSize se sev) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveSizeSubEv sigEnv sc sev of
+        ElabErr err -> ElabErr err
+        ElabOk ev -> ElabOk (MkResolvedExprWithRuntime (ECoerceSize e ev) eqE)
+resolveExprWithRuntime sigEnv sc (SECloseCo nm stgt sb) = case resolveCloseCoTarget sigEnv sc stgt of
+    ElabErr err -> ElabErr err
+    ElabOk tgt -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+        ElabErr err -> ElabErr err
+        ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ECloseCo tgt b) Refl)
 
 --------------------------------------------------------------------------------
 -- Closedness, weakening, and named substitution commutation
@@ -1916,6 +2071,8 @@ runtimeConArgsClosed sigEnv sc (TagTyK : tags) (SArgTy _ : args) es eq = runtime
 runtimeConArgsClosed sigEnv sc (TagTyArr : tags) (SArgTy _ : args) es eq = runtimeConArgsClosed sigEnv sc tags args es eq
 runtimeConArgsClosed sigEnv sc (TagCo : tags) (SArgCo _ : args) es eq = runtimeConArgsClosed sigEnv sc tags args es eq
 runtimeConArgsClosed sigEnv sc (TagCo : tags) (SArgRCo _ : args) es eq = runtimeConArgsClosed sigEnv sc tags args es eq
+runtimeConArgsClosed sigEnv sc (TagCo : tags) (SArgSizeOrd _ : args) es eq = runtimeConArgsClosed sigEnv sc tags args es eq
+runtimeConArgsClosed sigEnv sc (TagCo : tags) (SArgSizeSub _ : args) es eq = runtimeConArgsClosed sigEnv sc tags args es eq
 runtimeConArgsClosed sigEnv sc (TagTm : tags) (SArgTm se : args) _ eq = case runtimeResolve sigEnv sc se of
     Nothing -> case eq of {}
     Just r -> case runtimeConArgs sigEnv sc tags args of
@@ -1932,14 +2089,20 @@ runtimeConArgsClosed _ _ [] (_ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTy : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTy : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTy : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTy : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTy : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTy : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyK : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyK : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyK : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTyK : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTyK : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyK : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyArr : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyArr : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyArr : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTyArr : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTyArr : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTyArr : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagCo : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagCo : _) (SArgTy _ : _) _ eq = case eq of {}
@@ -1948,10 +2111,14 @@ runtimeConArgsClosed _ _ (TagTm : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTm : _) (SArgTy _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTm : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagTm : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTm : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagTm : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagPrim : _) [] _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagPrim : _) (SArgTy _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagPrim : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsClosed _ _ (TagPrim : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagPrim : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsClosed _ _ (TagPrim : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 
 runtimeAltsClosed ::
     foreach (sigEnv :: SigEnv) (sc :: NameScope) (cnames :: List Name) (cs :: List Con) (salts :: List SAlt) (xs :: List RuntimeAlt) ->
@@ -2039,7 +2206,13 @@ runtimeResolveClosed sigEnv sc (SEMultMul se1 se2) _ eq = case runtimeResolve si
 runtimeResolveClosed sigEnv sc (SELam _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
+runtimeResolveClosed sigEnv sc (SELamMode _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 runtimeResolveClosed sigEnv sc (SELamR _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
+runtimeResolveClosed sigEnv sc (SELamRMode _ _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 runtimeResolveClosed sigEnv sc (SEIntAdd _ sf sa) _ eq = case runtimeResolve sigEnv sc sf of
@@ -2065,6 +2238,9 @@ runtimeResolveClosed sigEnv sc (SEApp sf sa) _ eq = case runtimeResolve sigEnv s
         Just a -> case eq of
             Refl -> CRApp (runtimeResolveClosed sigEnv sc sf f Refl) (runtimeResolveClosed sigEnv sc sa a Refl)
 runtimeResolveClosed sigEnv sc (SETLam nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> CRBox (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
+runtimeResolveClosed sigEnv sc (SETLamMode _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRBox (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 runtimeResolveClosed sigEnv sc (SETApp se _) _ eq = case runtimeResolve sigEnv sc se of
@@ -2258,6 +2434,43 @@ runtimeResolveClosed sigEnv sc (SEObservedCase wnm onm _ sorig scur _ sarms) _ e
 runtimeResolveClosed sigEnv sc (SEObservedField _ scur _) r eq = runtimeResolveClosed sigEnv sc scur r eq
 runtimeResolveClosed _ _ (SEAbsurd _ _) _ eq = case eq of Refl -> CRAbsurd
 runtimeResolveClosed _ _ (SELit _) _ eq = case eq of Refl -> CRLit
+runtimeResolveClosed _ _ SESize0 _ eq = case eq of Refl -> CRCon CRsNil
+runtimeResolveClosed sigEnv sc (SESizeUp se) _ eq = case runtimeResolve sigEnv sc se of
+    Nothing -> case eq of {}
+    Just r -> case eq of Refl -> CRCon (CRsCons (runtimeResolveClosed sigEnv sc se r Refl) CRsNil)
+runtimeResolveClosed sigEnv sc (SESizeMax se1 se2) _ eq = case runtimeResolve sigEnv sc se1 of
+    Nothing -> case eq of {}
+    Just r1 -> case runtimeResolve sigEnv sc se2 of
+        Nothing -> case eq of {}
+        Just r2 -> case eq of
+            Refl -> CRCon (CRsCons (runtimeResolveClosed sigEnv sc se1 r1 Refl) (CRsCons (runtimeResolveClosed sigEnv sc se2 r2 Refl) CRsNil))
+runtimeResolveClosed sigEnv sc (SESizeFin se) _ eq = case runtimeResolve sigEnv sc se of
+    Nothing -> case eq of {}
+    Just r -> case eq of Refl -> CRCon (CRsCons (runtimeResolveClosed sigEnv sc se r Refl) CRsNil)
+runtimeResolveClosed _ _ SESizeInfty _ eq = case eq of Refl -> CRCon CRsNil
+runtimeResolveClosed sigEnv sc (SESizeOrdLam mnm _ sb) _ eq = case runtimeResolve sigEnv (mnm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> CRCoLam (runtimeResolveClosed sigEnv (mnm : sc) sb b Refl)
+runtimeResolveClosed sigEnv sc (SESizeSubLam mnm _ _ sb) _ eq = case runtimeResolve sigEnv (mnm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> CRCoLam (runtimeResolveClosed sigEnv (mnm : sc) sb b Refl)
+runtimeResolveClosed sigEnv sc (SESizeOrdApp se _) _ eq = case runtimeResolve sigEnv sc se of
+    Nothing -> case eq of {}
+    Just e -> case eq of Refl -> CRCoApp (runtimeResolveClosed sigEnv sc se e Refl)
+runtimeResolveClosed sigEnv sc (SESizeSubApp se _) _ eq = case runtimeResolve sigEnv sc se of
+    Nothing -> case eq of {}
+    Just e -> case eq of Refl -> CRCoApp (runtimeResolveClosed sigEnv sc se e Refl)
+runtimeResolveClosed sigEnv sc (SEDelay _ _ _ sg) _ eq = case runtimeResolve sigEnv sc sg of
+    Nothing -> case eq of {}
+    Just g -> case eq of Refl -> CRBox (closedRShiftAt Zero (lenNameScope sc) g (runtimeResolveClosed sigEnv sc sg g Refl))
+runtimeResolveClosed sigEnv sc (SEForce _ _ sd) _ eq = case runtimeResolve sigEnv sc sd of
+    Nothing -> case eq of {}
+    Just d -> case eq of Refl -> CRCoApp (CRUnbox (CRUnbox (runtimeResolveClosed sigEnv sc sd d Refl)))
+runtimeResolveClosed sigEnv sc (SECoerceSize se _) r eq = runtimeResolveClosed sigEnv sc se r eq
+runtimeResolveClosed sigEnv sc (SECloseCo nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of
+        Refl -> closedRSubstAt Zero (lenNameScope sc) RAbsurd b LEZero CRAbsurd (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 
 -- | Appending outer scope entries preserves an already-successful lookup.
 lookupWeakenRight ::
@@ -2300,6 +2513,8 @@ runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagTyK : tags) (SArgTy _ : args) es eq
 runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagTyArr : tags) (SArgTy _ : args) es eq = runtimeConArgsWeakenRight sigEnv sc1 sc2 tags args es eq
 runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagCo : tags) (SArgCo _ : args) es eq = runtimeConArgsWeakenRight sigEnv sc1 sc2 tags args es eq
 runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagCo : tags) (SArgRCo _ : args) es eq = runtimeConArgsWeakenRight sigEnv sc1 sc2 tags args es eq
+runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagCo : tags) (SArgSizeOrd _ : args) es eq = runtimeConArgsWeakenRight sigEnv sc1 sc2 tags args es eq
+runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagCo : tags) (SArgSizeSub _ : args) es eq = runtimeConArgsWeakenRight sigEnv sc1 sc2 tags args es eq
 runtimeConArgsWeakenRight sigEnv sc1 sc2 (TagTm : tags) (SArgTm se : args) _ eq = case runtimeResolve sigEnv sc1 se of
     Nothing -> case eq of {}
     Just r -> case runtimeConArgs sigEnv sc1 tags args of
@@ -2318,14 +2533,20 @@ runtimeConArgsWeakenRight _ _ _ [] (_ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTy : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTy : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTy : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTy : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTy : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTy : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyK : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyK : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyK : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTyK : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTyK : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyK : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTyArr : _) (SArgTm _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagCo : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagCo : _) (SArgTy _ : _) _ eq = case eq of {}
@@ -2334,10 +2555,14 @@ runtimeConArgsWeakenRight _ _ _ (TagTm : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTm : _) (SArgTy _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTm : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagTm : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTm : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagTm : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagPrim : _) [] _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagPrim : _) (SArgTy _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagPrim : _) (SArgCo _ : _) _ eq = case eq of {}
 runtimeConArgsWeakenRight _ _ _ (TagPrim : _) (SArgRCo _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagPrim : _) (SArgSizeOrd _ : _) _ eq = case eq of {}
+runtimeConArgsWeakenRight _ _ _ (TagPrim : _) (SArgSizeSub _ : _) _ eq = case eq of {}
 
 runtimeAltsWeakenRight ::
     foreach (sigEnv :: SigEnv) (sc1 :: NameScope) (sc2 :: NameScope) (cnames :: List Name) (cs :: List Con) (salts :: List SAlt) (xs :: List RuntimeAlt) ->
@@ -2428,7 +2653,13 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SEMultMul se1 se2) _ eq = case runtime
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SELam _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SELamMode _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SELamR _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SELamRMode _ _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SEIntAdd _ sf sa) _ eq = case runtimeResolve sigEnv sc1 sf of
@@ -2457,6 +2688,9 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SEApp sf sa) _ eq = case runtimeResolv
             Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sf f Refl of
                 Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sa a Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SETLam nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SETLamMode _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SETApp se _) _ eq = case runtimeResolve sigEnv sc1 se of
@@ -2620,6 +2854,43 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SEObservedCase wnm onm _ sorig scur _ 
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SEObservedField _ scur _) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 scur r eq
 runtimeResolveWeakenRight _ _ _ (SEAbsurd _ _) _ eq = eq
 runtimeResolveWeakenRight _ _ _ (SELit _) _ eq = eq
+runtimeResolveWeakenRight _ _ _ SESize0 _ eq = eq
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeUp se) _ eq = case runtimeResolve sigEnv sc1 se of
+    Nothing -> case eq of {}
+    Just r -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se r Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeMax se1 se2) _ eq = case runtimeResolve sigEnv sc1 se1 of
+    Nothing -> case eq of {}
+    Just r1 -> case runtimeResolve sigEnv sc1 se2 of
+        Nothing -> case eq of {}
+        Just r2 -> case eq of
+            Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se1 r1 Refl of
+                Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se2 r2 Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeFin se) _ eq = case runtimeResolve sigEnv sc1 se of
+    Nothing -> case eq of {}
+    Just r -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se r Refl of Refl -> Refl
+runtimeResolveWeakenRight _ _ _ SESizeInfty _ eq = eq
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeOrdLam mnm _ sb) _ eq = case runtimeResolve sigEnv (mnm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (mnm : sc1) sc2 sb b Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeSubLam mnm _ _ sb) _ eq = case runtimeResolve sigEnv (mnm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (mnm : sc1) sc2 sb b Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeOrdApp se _) _ eq = case runtimeResolve sigEnv sc1 se of
+    Nothing -> case eq of {}
+    Just e -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se e Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESizeSubApp se _) _ eq = case runtimeResolve sigEnv sc1 se of
+    Nothing -> case eq of {}
+    Just e -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se e Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SEDelay _ _ _ sg) _ eq = case runtimeResolve sigEnv sc1 sg of
+    Nothing -> case eq of {}
+    Just g -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sg g Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SEForce _ _ sd) _ eq = case runtimeResolve sigEnv sc1 sd of
+    Nothing -> case eq of {}
+    Just d -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sd d Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECoerceSize se _) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECloseCo nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+    Nothing -> case eq of {}
+    Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 
 --------------------------------------------------------------------------------
 -- Direct named substitution on SExpr
@@ -2649,6 +2920,8 @@ substSConArg :: Name -> SExpr -> SConArg -> SConArg
 substSConArg _ _ (SArgTy t) = SArgTy t
 substSConArg _ _ (SArgCo c) = SArgCo c
 substSConArg _ _ (SArgRCo r) = SArgRCo r
+substSConArg _ _ (SArgSizeOrd ev) = SArgSizeOrd ev
+substSConArg _ _ (SArgSizeSub ev) = SArgSizeSub ev
 substSConArg x arg (SArgTm e) = SArgTm (substSExpr x arg e)
 
 substSConArgs :: Name -> SExpr -> List SConArg -> List SConArg
@@ -2682,12 +2955,15 @@ substSExpr _ _ SEMultOne = SEMultOne
 substSExpr _ _ SEMultMany = SEMultMany
 substSExpr x arg (SEMultMul e1 e2) = SEMultMul (substSExpr x arg e1) (substSExpr x arg e2)
 substSExpr x arg (SELam mp nm a b) = SELam mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
+substSExpr x arg (SELamMode tm mp nm a b) = SELamMode tm mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SELamR vis mp nm a b) = SELamR vis mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
+substSExpr x arg (SELamRMode tm vis mp nm a b) = SELamRMode tm vis mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SESolo field) = SESolo (substSExpr x arg field)
 substSExpr x arg (SECaseSolo producer arm) = SECaseSolo (substSExpr x arg producer) (substSExpr x arg arm)
 substSExpr x arg (SEIntAdd w left right) = SEIntAdd w (substSExpr x arg left) (substSExpr x arg right)
 substSExpr x arg (SEApp f e) = SEApp (substSExpr x arg f) (substSExpr x arg e)
 substSExpr x arg (SETLam nm k b) = SETLam nm k (ifSExpr (sameName x nm) b (substSExpr x arg b))
+substSExpr x arg (SETLamMode tm nm k b) = SETLamMode tm nm k (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SETApp e t) = SETApp (substSExpr x arg e) t
 substSExpr x arg (SECoLam mnm l r b) = SECoLam mnm l r (ifSExpr (shadowedMaybe x mnm) b (substSExpr x arg b))
 substSExpr x arg (SECoLamR mnm l r b) = SECoLamR mnm l r (ifSExpr (shadowedMaybe x mnm) b (substSExpr x arg b))
@@ -2743,6 +3019,19 @@ substSExpr x arg (SEObservedField s cur term) =
     SEObservedField s (substSExpr x arg cur) (substSExpr x arg term)
 substSExpr _ _ (SEAbsurd r c) = SEAbsurd r c
 substSExpr _ _ (SELit l) = SELit l
+substSExpr _ _ SESize0 = SESize0
+substSExpr x arg (SESizeUp e) = SESizeUp (substSExpr x arg e)
+substSExpr x arg (SESizeMax e1 e2) = SESizeMax (substSExpr x arg e1) (substSExpr x arg e2)
+substSExpr x arg (SESizeFin e) = SESizeFin (substSExpr x arg e)
+substSExpr _ _ SESizeInfty = SESizeInfty
+substSExpr x arg (SESizeOrdLam mnm p b) = SESizeOrdLam mnm p (ifSExpr (shadowedMaybe x mnm) b (substSExpr x arg b))
+substSExpr x arg (SESizeSubLam mnm a b body) = SESizeSubLam mnm a b (ifSExpr (shadowedMaybe x mnm) body (substSExpr x arg body))
+substSExpr x arg (SESizeOrdApp e ev) = SESizeOrdApp (substSExpr x arg e) ev
+substSExpr x arg (SESizeSubApp e ev) = SESizeSubApp (substSExpr x arg e) ev
+substSExpr x arg (SEDelay s i fn g) = SEDelay s i fn (substSExpr x arg g)
+substSExpr x arg (SEForce j ev d) = SEForce j ev (substSExpr x arg d)
+substSExpr x arg (SECoerceSize e ev) = SECoerceSize (substSExpr x arg e) ev
+substSExpr x arg (SECloseCo nm tgt b) = SECloseCo nm tgt (ifSExpr (sameName x nm) b (substSExpr x arg b))
 
 -- | Substitute for an optional binder name (no-op on anonymous 'Nothing').
 substMaybeSExpr :: Maybe Name -> SExpr -> SExpr -> SExpr
@@ -2767,6 +3056,10 @@ substConArgsUnder extra (b : bs) (SArgTy _ : args) body =
 substConArgsUnder extra (b : bs) (SArgCo _ : args) body =
     substConArgsUnder extra bs args (substUnder (appendNames extra bs) b (SEAbsurd STMatchability (SCoRefl STMatchability)) body)
 substConArgsUnder extra (b : bs) (SArgRCo _ : args) body =
+    substConArgsUnder extra bs args (substUnder (appendNames extra bs) b (SEAbsurd STMatchability (SCoRefl STMatchability)) body)
+substConArgsUnder extra (b : bs) (SArgSizeOrd _ : args) body =
+    substConArgsUnder extra bs args (substUnder (appendNames extra bs) b (SEAbsurd STMatchability (SCoRefl STMatchability)) body)
+substConArgsUnder extra (b : bs) (SArgSizeSub _ : args) body =
     substConArgsUnder extra bs args (substUnder (appendNames extra bs) b (SEAbsurd STMatchability (SCoRefl STMatchability)) body)
 substConArgsUnder extra (b : bs) (SArgTm arg : args) body =
     substConArgsUnder extra bs args (substUnder (appendNames extra bs) b arg body)
@@ -3133,6 +3426,8 @@ runtimeConArgsShadowSubst sigEnv p mx s argR (TagTyK : tags) (SArgTy _ : args) e
 runtimeConArgsShadowSubst sigEnv p mx s argR (TagTyArr : tags) (SArgTy _ : args) es sh cl eq = runtimeConArgsShadowSubst sigEnv p mx s argR tags args es sh cl eq
 runtimeConArgsShadowSubst sigEnv p mx s argR (TagCo : tags) (SArgCo _ : args) es sh cl eq = runtimeConArgsShadowSubst sigEnv p mx s argR tags args es sh cl eq
 runtimeConArgsShadowSubst sigEnv p mx s argR (TagCo : tags) (SArgRCo _ : args) es sh cl eq = runtimeConArgsShadowSubst sigEnv p mx s argR tags args es sh cl eq
+runtimeConArgsShadowSubst sigEnv p mx s argR (TagCo : tags) (SArgSizeOrd _ : args) es sh cl eq = runtimeConArgsShadowSubst sigEnv p mx s argR tags args es sh cl eq
+runtimeConArgsShadowSubst sigEnv p mx s argR (TagCo : tags) (SArgSizeSub _ : args) es sh cl eq = runtimeConArgsShadowSubst sigEnv p mx s argR tags args es sh cl eq
 runtimeConArgsShadowSubst sigEnv p mx s argR (TagTm : tags) (SArgTm se : args) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se of
         Reveal Nothing Refl -> case eq of {}
@@ -3153,14 +3448,20 @@ runtimeConArgsShadowSubst _ _ _ _ _ [] (_ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) (SArgCo _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) (SArgRCo _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) (SArgSizeOrd _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) (SArgSizeSub _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTy : _) (SArgTm _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) (SArgCo _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) (SArgRCo _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) (SArgSizeOrd _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) (SArgSizeSub _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyK : _) (SArgTm _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) (SArgCo _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) (SArgRCo _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) (SArgSizeOrd _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) (SArgSizeSub _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTyArr : _) (SArgTm _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagCo : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagCo : _) (SArgTy _ : _) _ _ _ eq = case eq of {}
@@ -3169,10 +3470,14 @@ runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) (SArgTy _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) (SArgCo _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) (SArgRCo _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) (SArgSizeOrd _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagTm : _) (SArgSizeSub _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) [] _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) (SArgTy _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) (SArgCo _ : _) _ _ _ eq = case eq of {}
 runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) (SArgRCo _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) (SArgSizeOrd _ : _) _ _ _ eq = case eq of {}
+runtimeConArgsShadowSubst _ _ _ _ _ (TagPrim : _) (SArgSizeSub _ : _) _ _ _ eq = case eq of {}
 
 runtimeAltsShadowSubst ::
     foreach (sigEnv :: SigEnv) (prefix :: NameScope) (mx :: Maybe Name) (suffix :: NameScope) (argR :: RTerm) (cnames :: List Name) (cs :: List Con) (salts :: List SAlt) (xs :: List RuntimeAlt) ->
@@ -3294,7 +3599,21 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SELam _ nm _ sb) _ sh cl eq =
             Refl -> case closedRShift Zero argR cl of
                 Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
                     Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SELamMode _ _ nm _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
+                    Refl -> Refl
 runtimeResolveShadowSubst sigEnv p mx s argR (SELamR _ _ nm _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
+                    Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SELamRMode _ _ _ nm _ sb) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3333,6 +3652,13 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SEApp sf sa) _ sh cl eq =
                 Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR sf f sh cl Refl of
                     Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR sa a sh cl Refl of Refl -> Refl
 runtimeResolveShadowSubst sigEnv p mx s argR (SETLam nm _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
+                    Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SETLamMode _ nm _ sb) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3557,6 +3883,72 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SEObservedField _ scur _) r sh cl 
     runtimeResolveShadowSubst sigEnv p mx s argR scur r sh cl eq
 runtimeResolveShadowSubst _ _ _ _ _ (SEAbsurd _ _) _ _ _ eq = case eq of Refl -> Refl
 runtimeResolveShadowSubst _ _ _ _ _ (SELit _) _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveShadowSubst _ _ _ _ _ SESize0 _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeUp se) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeMax se1 se2) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se1 of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r1) Refl -> case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se2 of
+            Reveal Nothing Refl -> case eq of {}
+            Reveal (Just r2) Refl -> case eq of
+                Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se1 r1 sh cl Refl of
+                    Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se2 r2 sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeFin se) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst _ _ _ _ _ SESizeInfty _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeOrdLam mnm _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (mnm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (mnm : p) mx s argR sb b (shadowStep mx mnm p sh) cl Refl of
+                    Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeSubLam mnm _ _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (mnm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (mnm : p) mx s argR sb b (shadowStep mx mnm p sh) cl Refl of
+                    Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeOrdApp se _) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just e) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se e sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SESizeSubApp se _) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just e) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se e sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SEDelay _ _ _ sg) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sg of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just g) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR sg g sh cl Refl of
+                Refl -> case shiftSubstRTerm Zero (lenNameScope p) LEZero argR g of
+                    Refl -> case closedRShift Zero argR cl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SEForce _ _ sd) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sd of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just d) Refl -> case eq of
+            Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR sd d sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SECoerceSize se _) r sh cl eq =
+    runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
+runtimeResolveShadowSubst sigEnv p mx s argR (SECloseCo nm _ sb) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
+                    Refl -> case substSubstRTerm Zero (lenNameScope p) LEZero argR RAbsurd b of
+                        Refl -> Refl
 
 runtimeConArgsSubst ::
     foreach (sigEnv :: SigEnv) (prefix :: NameScope) (x :: Name) (suffix :: NameScope) (arg :: SExpr) (argR :: RTerm) (tags :: List SlotTag) (sargs :: List SConArg) (es :: List RTerm) ->
@@ -3571,6 +3963,8 @@ runtimeConArgsSubst sigEnv p x s arg argR (TagTyK : tags) (SArgTy _ : args) es n
 runtimeConArgsSubst sigEnv p x s arg argR (TagTyArr : tags) (SArgTy _ : args) es nf eqArg cl eq = runtimeConArgsSubst sigEnv p x s arg argR tags args es nf eqArg cl eq
 runtimeConArgsSubst sigEnv p x s arg argR (TagCo : tags) (SArgCo _ : args) es nf eqArg cl eq = runtimeConArgsSubst sigEnv p x s arg argR tags args es nf eqArg cl eq
 runtimeConArgsSubst sigEnv p x s arg argR (TagCo : tags) (SArgRCo _ : args) es nf eqArg cl eq = runtimeConArgsSubst sigEnv p x s arg argR tags args es nf eqArg cl eq
+runtimeConArgsSubst sigEnv p x s arg argR (TagCo : tags) (SArgSizeOrd _ : args) es nf eqArg cl eq = runtimeConArgsSubst sigEnv p x s arg argR tags args es nf eqArg cl eq
+runtimeConArgsSubst sigEnv p x s arg argR (TagCo : tags) (SArgSizeSub _ : args) es nf eqArg cl eq = runtimeConArgsSubst sigEnv p x s arg argR tags args es nf eqArg cl eq
 runtimeConArgsSubst sigEnv p x s arg argR (TagTm : tags) (SArgTm se : args) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se of
         Reveal Nothing Refl -> case eq of {}
@@ -3591,14 +3985,20 @@ runtimeConArgsSubst _ _ _ _ _ _ [] (_ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) (SArgCo _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) (SArgRCo _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) (SArgSizeOrd _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) (SArgSizeSub _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTy : _) (SArgTm _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) (SArgCo _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) (SArgRCo _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) (SArgSizeOrd _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) (SArgSizeSub _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyK : _) (SArgTm _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) (SArgCo _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) (SArgRCo _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) (SArgSizeOrd _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) (SArgSizeSub _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTyArr : _) (SArgTm _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagCo : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagCo : _) (SArgTy _ : _) _ _ _ _ eq = case eq of {}
@@ -3607,10 +4007,14 @@ runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) (SArgTy _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) (SArgCo _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) (SArgRCo _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) (SArgSizeOrd _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagTm : _) (SArgSizeSub _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) [] _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) (SArgTy _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) (SArgCo _ : _) _ _ _ _ eq = case eq of {}
 runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) (SArgRCo _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) (SArgSizeOrd _ : _) _ _ _ _ eq = case eq of {}
+runtimeConArgsSubst _ _ _ _ _ _ (TagPrim : _) (SArgSizeSub _ : _) _ _ _ _ eq = case eq of {}
 
 runtimeAltsSubst ::
     foreach (sigEnv :: SigEnv) (prefix :: NameScope) (x :: Name) (suffix :: NameScope) (arg :: SExpr) (argR :: RTerm) (cnames :: List Name) (cs :: List Con) (salts :: List SAlt) (xs :: List RuntimeAlt) ->
@@ -3774,7 +4178,27 @@ runtimeResolveSubst sigEnv p x s arg argR (SELam _ nm _ sb) _ nf eqArg cl eq =
                         Refl -> Refl
                     False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
                         Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SELamMode _ _ nm _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case sameName x nm of
+                    True -> case runtimeResolveShadowSubst sigEnv (Just nm : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                        Refl -> Refl
+                    False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
+                        Refl -> Refl
 runtimeResolveSubst sigEnv p x s arg argR (SELamR _ _ nm _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case sameName x nm of
+                    True -> case runtimeResolveShadowSubst sigEnv (Just nm : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                        Refl -> Refl
+                    False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
+                        Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SELamRMode _ _ _ nm _ sb) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3816,6 +4240,16 @@ runtimeResolveSubst sigEnv p x s arg argR (SEApp sf sa) _ nf eqArg cl eq =
                 Refl -> case runtimeResolveSubst sigEnv p x s arg argR sf f nf eqArg cl Refl of
                     Refl -> case runtimeResolveSubst sigEnv p x s arg argR sa a nf eqArg cl Refl of Refl -> Refl
 runtimeResolveSubst sigEnv p x s arg argR (SETLam nm _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case sameName x nm of
+                    True -> case runtimeResolveShadowSubst sigEnv (Just nm : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                        Refl -> Refl
+                    False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
+                        Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SETLamMode _ nm _ sb) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -4114,6 +4548,87 @@ runtimeResolveSubst sigEnv p x s arg argR (SEObservedField _ scur _) r nf eqArg 
     runtimeResolveSubst sigEnv p x s arg argR scur r nf eqArg cl eq
 runtimeResolveSubst _ _ _ _ _ _ (SEAbsurd _ _) _ _ _ _ eq = case eq of Refl -> Refl
 runtimeResolveSubst _ _ _ _ _ _ (SELit _) _ _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveSubst _ _ _ _ _ _ SESize0 _ _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeUp se) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeMax se1 se2) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se1 of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r1) Refl -> case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se2 of
+            Reveal Nothing Refl -> case eq of {}
+            Reveal (Just r2) Refl -> case eq of
+                Refl -> case runtimeResolveSubst sigEnv p x s arg argR se1 r1 nf eqArg cl Refl of
+                    Refl -> case runtimeResolveSubst sigEnv p x s arg argR se2 r2 nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeFin se) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst _ _ _ _ _ _ SESizeInfty _ _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeOrdLam mnm _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (mnm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case mnm of
+                    Nothing -> case runtimeResolveSubst sigEnv (Nothing : p) x s arg argR sb b nf eqArg cl Refl of
+                        Refl -> Refl
+                    Just c -> case sameName x c of
+                        True -> case runtimeResolveShadowSubst sigEnv (Just c : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                            Refl -> Refl
+                        False -> case runtimeResolveSubst sigEnv (Just c : p) x s arg argR sb b nf eqArg cl Refl of
+                            Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeSubLam mnm _ _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (mnm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case mnm of
+                    Nothing -> case runtimeResolveSubst sigEnv (Nothing : p) x s arg argR sb b nf eqArg cl Refl of
+                        Refl -> Refl
+                    Just c -> case sameName x c of
+                        True -> case runtimeResolveShadowSubst sigEnv (Just c : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                            Refl -> Refl
+                        False -> case runtimeResolveSubst sigEnv (Just c : p) x s arg argR sb b nf eqArg cl Refl of
+                            Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeOrdApp se _) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just e) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR se e nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SESizeSubApp se _) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just e) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR se e nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SEDelay _ _ _ sg) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sg of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just g) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR sg g nf eqArg cl Refl of
+                Refl -> case shiftSubstRTerm Zero (lenNameScope p) LEZero argR g of
+                    Refl -> case closedRShift Zero argR cl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SEForce _ _ sd) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sd of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just d) Refl -> case eq of
+            Refl -> case runtimeResolveSubst sigEnv p x s arg argR sd d nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SECoerceSize se _) r nf eqArg cl eq =
+    runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
+runtimeResolveSubst sigEnv p x s arg argR (SECloseCo nm _ sb) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just b) Refl -> case eq of
+            Refl -> case closedRShift Zero argR cl of
+                Refl -> case substSubstRTerm Zero (lenNameScope p) LEZero argR RAbsurd b of
+                    Refl -> case sameName x nm of
+                        True -> case runtimeResolveShadowSubst sigEnv (Just nm : p) (Just x) s argR sb b (ShadowBound Refl) cl Refl of
+                            Refl -> Refl
+                        False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
+                            Refl -> Refl
 
 --------------------------------------------------------------------------------
 -- Direct named call-by-name operational semantics (SurfaceStep)
@@ -4266,6 +4781,10 @@ noPrimFieldsReady sigEnv sc (TagCo : tags) (SArgCo _ : args) es (NPTErased e np)
     ReadyErased e (noPrimFieldsReady sigEnv sc tags args es np eq)
 noPrimFieldsReady sigEnv sc (TagCo : tags) (SArgRCo _ : args) es (NPTErased e np) eq =
     ReadyErased e (noPrimFieldsReady sigEnv sc tags args es np eq)
+noPrimFieldsReady sigEnv sc (TagCo : tags) (SArgSizeOrd _ : args) es (NPTErased e np) eq =
+    ReadyErased e (noPrimFieldsReady sigEnv sc tags args es np eq)
+noPrimFieldsReady sigEnv sc (TagCo : tags) (SArgSizeSub _ : args) es (NPTErased e np) eq =
+    ReadyErased e (noPrimFieldsReady sigEnv sc tags args es np eq)
 noPrimFieldsReady sigEnv sc (TagTm : tags) (SArgTm se : args) _ (NPTTm np) eq =
     case runtimeResolve sigEnv sc se of
         Nothing -> case eq of {}
@@ -4277,14 +4796,20 @@ noPrimFieldsReady _ _ [] (_ : _) _ NPTNil eq = case eq of {}
 noPrimFieldsReady _ _ (TagTy : _) [] _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTy : _) (SArgCo _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTy : _) (SArgRCo _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTy : _) (SArgSizeOrd _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTy : _) (SArgSizeSub _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTy : _) (SArgTm _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyK : _) [] _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyK : _) (SArgCo _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyK : _) (SArgRCo _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTyK : _) (SArgSizeOrd _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTyK : _) (SArgSizeSub _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyK : _) (SArgTm _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyArr : _) [] _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyArr : _) (SArgCo _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyArr : _) (SArgRCo _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTyArr : _) (SArgSizeOrd _ : _) _ (NPTErased _ _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTyArr : _) (SArgSizeSub _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTyArr : _) (SArgTm _ : _) _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagCo : _) [] _ (NPTErased _ _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagCo : _) (SArgTy _ : _) _ (NPTErased _ _) eq = case eq of {}
@@ -4293,6 +4818,8 @@ noPrimFieldsReady _ _ (TagTm : _) [] _ (NPTTm _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTm : _) (SArgTy _ : _) _ (NPTTm _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTm : _) (SArgCo _ : _) _ (NPTTm _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTm : _) (SArgRCo _ : _) _ (NPTTm _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTm : _) (SArgSizeOrd _ : _) _ (NPTTm _) eq = case eq of {}
+noPrimFieldsReady _ _ (TagTm : _) (SArgSizeSub _ : _) _ (NPTTm _) eq = case eq of {}
 noPrimFieldsReady _ _ (TagTm : _) _ _ (NPTErased er _) _ = case er of {}
 noPrimFieldsReady _ _ (TagPrim : _) _ _ (NPTErased er _) _ = case er of {}
 
@@ -4482,13 +5009,25 @@ applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgCo _ : args) es body bodyR
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgSizeOrd _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgSizeSub _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgSizeOrd _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgSizeSub _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgSizeOrd _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgSizeSub _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SField _ _ : slots) (b : bs) (SArgTm arg : args) _ body bodyR (NPTTm np) eqArgs eqExt eqBody =
     case inspect (runtimeResolve sigEnv []) arg of
@@ -4523,6 +5062,8 @@ applyAltSlotsSim _ (_ : _) [] _ _ _ _ _ _ eqExt _ = case eqExt of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgSizeOrd _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgSizeSub _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEq _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
@@ -4537,6 +5078,8 @@ applyAltSlotsSim _ (SField _ _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs 
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgSizeOrd _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgSizeSub _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 
 applyAltExSlotSim ::
     foreach (sigEnv :: SigEnv) (slots :: List Slot) (b :: Name) (bs :: List Name) (args :: List SConArg) (es :: List RTerm) (body :: SExpr) (bodyR :: RTerm) ->
@@ -4684,6 +5227,8 @@ applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) [] _ _ _ _ _ eqArgs _ _ = 
 applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgTy _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgSizeOrd _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgSizeSub _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
 
 data ExtractedSAlt binders body where
     MkExtractedSAlt :: foreach (bs :: List Name) (b :: SExpr) -> bs :~: binders -> b :~: body -> ExtractedSAlt binders body

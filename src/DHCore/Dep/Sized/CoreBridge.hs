@@ -684,7 +684,10 @@ tySizePolarity x (TSizeLe _ l r) = joinPol (flipPol (tySizePolarity x l)) (tySiz
 tySizePolarity x (TSizeSub a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b)
 tySizePolarity x (TDelayed _ i f) = joinPol (flipPol (tySizePolarity x i)) (tySizePolarity x f)
 tySizePolarity x (TSizeArr p b) = joinPol (flipPol (tySizePolarity x p)) (tySizePolarity x b)
-tySizePolarity x (TArr _ _ _ a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b)
+tySizePolarity x (TArr _ mf mp a b) =
+    joinPol
+        (invarIfUsed (joinPol (tySizePolarity x mf) (tySizePolarity x mp)))
+        (joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b))
 tySizePolarity x (TPi _ _ _ a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity (Succ x) b)
 tySizePolarity x (TAll _ _ _ b) = tySizePolarity (Succ x) b
 tySizePolarity x (TCoArr t1 t2 b) = joinPol (invarIfUsed (joinPol (tySizePolarity x t1) (tySizePolarity x t2))) (tySizePolarity (Succ x) b)
@@ -706,19 +709,29 @@ tysSizePolarity :: Nat -> List Ty -> Polarity
 tysSizePolarity _ [] = Irr
 tysSizePolarity x (t : ts) = joinPol (tySizePolarity x t) (tysSizePolarity x ts)
 
+-- | Compute the 'Polarity' of a size variable @x@ inside a Core kind.
+kindSizePolarity :: Nat -> Kind -> Polarity
+kindSizePolarity _ KType = Irr
+kindSizePolarity _ (KUnboxed _) = Irr
+kindSizePolarity x (KTy t) = tySizePolarity x t
+kindSizePolarity x (KFun _ k1 k2) = joinPol (invarIfUsed (kindSizePolarity x k1)) (kindSizePolarity (Succ x) k2)
+kindSizePolarity x (KCoFun l r k) =
+    joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (kindSizePolarity (Succ x) k)
+
 -- | Compute the polarity contribution of a constructor slot list for size parameter @x@.
 slotSizePolarity :: Nat -> List Slot -> Polarity
 slotSizePolarity _ [] = Irr
-slotSizePolarity x (SEx _ : slots) = slotSizePolarity (Succ x) slots
+slotSizePolarity x (SEx k : slots) =
+    joinPol (invarIfUsed (kindSizePolarity x k)) (slotSizePolarity (Succ x) slots)
 slotSizePolarity x (SEq (MkEqn l r) : slots) =
     joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity (Succ x) slots)
 slotSizePolarity x (SEqR (MkEqn l r) : slots) =
-    joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity (Succ x) slots)
+    joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity x slots)
 slotSizePolarity x (SPrimField _ : slots) = slotSizePolarity x slots
 slotSizePolarity x (SSizeOrd _ _ l r : slots) =
-    joinPol (joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)) (slotSizePolarity (Succ x) slots)
-slotSizePolarity x (SField _ f : slots) =
-    joinPol (tySizePolarity x f) (slotSizePolarity (Succ x) slots)
+    joinPol (joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)) (slotSizePolarity x slots)
+slotSizePolarity x (SField mp f : slots) =
+    joinPol (joinPol (invarIfUsed (tySizePolarity x mp)) (tySizePolarity x f)) (slotSizePolarity (Succ x) slots)
 
 -- | Polarity of parameter @x@ in a single constructor.
 conSizePolarity :: Nat -> Con -> Polarity

@@ -114,6 +114,7 @@ toIrrel (TySizeSubApp df dsc) = TySizeSubApp (toIrrel df) dsc
 toIrrel (TyDelay ki kf dg) = TyDelay ki kf (toIrrel dg)
 toIrrel (TyForce dd kj dev) = TyForce (toIrrel dd) kj dev
 toIrrel (TyCoerceSize de dsc) = TyCoerceSize (toIrrel de) dsc
+toIrrel (TyCloseCo ok dbody) = TyCloseCo ok (toIrrel dbody)
 
 -- | Lift constructor-slot typing into the erased evaluation mode.
 toIrrelSlots :: SlotsOkM m sig g slots xs kos es env -> SlotsOkM Irrel sig g slots xs kos es env
@@ -546,6 +547,28 @@ rxSizeSub r (SSubFun km kpi ka1 ka2 kb1 kb2 d1 d2) =
     SSubFun (rxKind r km) (rxKind r kpi) (rxKind r ka1) (rxKind r ka2) (rxKind r kb1) (rxKind r kb2) (rxSizeSub r d1) (rxSizeSub r d2)
 rxSizeSub r (SSubDelay ki kk kf kh dle dpw) =
     SSubDelay (rxKind r ki) (rxKind r kk) (rxKind r kf) (rxKind r kh) (rxSizeOrd r dle) (rxSizeSub (RSame (RSame r)) dpw)
+rxSizeSub r (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
+    SSubCov ld lk sl (rxKind r ka1) (rxKind r ka2) (rxKind r ki) (rxKind r kj) pc (rxSizeOrd r dev)
+rxSizeSub r (SSubContra ld lk sl ka1 ka2 ki kj pc dev) =
+    SSubContra ld lk sl (rxKind r ka1) (rxKind r ka2) (rxKind r ki) (rxKind r kj) pc (rxSizeOrd r dev)
+
+rxCloseCoSlotsOk :: Relax g g' -> CloseCoSlotsOk sig g k x pre post slots plan -> CloseCoSlotsOk sig g' k x pre post slots plan
+rxCloseCoSlotsOk _ CCSNil = CCSNil
+rxCloseCoSlotsOk r (CCSPrim rest) = CCSPrim (rxCloseCoSlotsOk r rest)
+rxCloseCoSlotsOk r (CCSFieldFresh a b c d rest) = CCSFieldFresh a b c d (rxCloseCoSlotsOk r rest)
+rxCloseCoSlotsOk r (CCSFieldClose a b c ok eqB eqI rest) = CCSFieldClose a b c (rxCloseCoTargetOk r ok) eqB eqI (rxCloseCoSlotsOk r rest)
+
+rxCloseCoConsOk :: Relax g g' -> CloseCoConsOk sig g x pre post cs plans -> CloseCoConsOk sig g' x pre post cs plans
+rxCloseCoConsOk _ CCCNil = CCCNil
+rxCloseCoConsOk r (CCCConsFresh fs rest) = CCCConsFresh fs (rxCloseCoConsOk r rest)
+rxCloseCoConsOk r (CCCConsFields ok rest) = CCCConsFields (rxCloseCoSlotsOk r ok) (rxCloseCoConsOk r rest)
+
+rxCloseCoTargetOk :: Relax g g' -> CloseCoTargetOk sig g tgt -> CloseCoTargetOk sig g' tgt
+rxCloseCoTargetOk r (CCTOkCon ld lk sl kInf kFin csOk) =
+    CCTOkCon ld lk sl (rxKind r kInf) (rxKind (RSame r) kFin) (rxCloseCoConsOk r csOk)
+rxCloseCoTargetOk r (CCTOkDelay kfn) = CCTOkDelay (rxKind r kfn)
+rxCloseCoTargetOk r (CCTOkArr kmf kmp ka okTgt) =
+    CCTOkArr (rxKind r kmf) (rxKind r kmp) (rxKind r ka) (rxCloseCoTargetOk r okTgt)
 
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
@@ -609,6 +632,7 @@ rxTy r (TySizeSubApp df dsc) = TySizeSubApp (rxTy r df) (rxSizeSub r dsc)
 rxTy r (TyDelay ki kf dg) = TyDelay (rxKind r ki) (rxKind r kf) (rxTy r dg)
 rxTy r (TyForce dd kj dev) = TyForce (rxTy r dd) (rxKind r kj) (rxSizeOrd r dev)
 rxTy r (TyCoerceSize de dsc) = TyCoerceSize (rxTy r de) (rxSizeSub r dsc)
+rxTy r (TyCloseCo ok dbody) = TyCloseCo (rxCloseCoTargetOk r ok) (rxTy (RSame r) dbody)
 
 -- | 'rxTy' on the alternatives of an ordinary match.
 rxAlts :: Relax g g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
@@ -642,6 +666,7 @@ rxValue _ VSizeOrdLam = VSizeOrdLam
 rxValue _ VSizeSubLam = VSizeSubLam
 rxValue _ VDelay = VDelay
 rxValue r (VCoerceSize eq v) = VCoerceSize eq (rxValue r v)
+rxValue r (VCloseCo icv v) = VCloseCo icv (rxValue (RSame r) v)
 rxValue _ VSolo = VSolo
 rxValue _ VLit = VLit
 rxValue _ (VCon ready) = VCon ready
@@ -662,6 +687,7 @@ rxValue r (VCastR cv) = VCastR (rxCastRVal r cv)
 rxDelayValue :: Relax g g' -> DelayValue sig g e -> DelayValue sig g' e
 rxDelayValue _ DVDelay = DVDelay
 rxDelayValue r (DVCoerceDelay v) = DVCoerceDelay (rxValue r v)
+rxDelayValue r (DVCloseCoDelay v) = DVCloseCoDelay (rxValue (RSame r) v)
 
 -- | Representational-cast values in a relaxed context.
 rxCastRVal :: Relax g g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
@@ -681,6 +707,7 @@ rxCastRVal r (CRVPack v) = CRVPack (rxValue r v)
 rxCastRVal r (CRVSubMult eq v) = CRVSubMult eq (rxValue r v)
 rxCastRVal _ CRVDelay = CRVDelay
 rxCastRVal r (CRVCoerceSize eq v) = CRVCoerceSize eq (rxValue r v)
+rxCastRVal r (CRVCloseCo icv v) = CRVCloseCo icv (rxValue (RSame r) v)
 rxCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (rxRCo r d) eq
 rxCastRVal r (CRVCast ready d eq) = CRVCast ready (rxRCo r d) eq
 
@@ -754,6 +781,7 @@ rxStep r (SCastPack v) = SCastPack (rxValue r v)
 rxStep r (SCastSubMult eq v) = SCastSubMult eq (rxValue r v)
 rxStep _ SCastDelay = SCastDelay
 rxStep r (SCastCoerceSize eq v) = SCastCoerceSize eq (rxValue r v)
+rxStep r (SCastCloseCo icv v) = SCastCloseCo icv (rxValue (RSame r) v)
 rxStep r (SCastCon ready d eq) = SCastCon ready (rxCo r d) eq
 rxStep _ SCastTrans = SCastTrans
 rxStep _ SCastNomR = SCastNomR
@@ -766,6 +794,7 @@ rxStep _ SPushRApp = SPushRApp
 rxStep _ SPushRAppR = SPushRAppR
 rxStep r (SPushRAppSM fsm v) = SPushRAppSM fsm (rxValue r v)
 rxStep r (SPushRAppCS v) = SPushRAppCS (rxValue r v)
+rxStep r (SPushRAppCloseCo v) = SPushRAppCloseCo (rxValue (RSame r) v)
 rxStep r (SPushRTApp d) = SPushRTApp (rxRCo r d)
 rxStep r (SPushRTAppK d) = SPushRTAppK (rxRCo r d)
 rxStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (rxRCo r d)
@@ -806,7 +835,13 @@ rxStep _ SCoerceSizeRefl = SCoerceSizeRefl
 rxStep _ SCoerceSizeTrans = SCoerceSizeTrans
 rxStep _ SCoerceSizeCast = SCoerceSizeCast
 rxStep r (SCoerceSizeCong eq st) = SCoerceSizeCong eq (rxStep r st)
+rxStep _ (SCoerceSizeConCov ready ld lc) = SCoerceSizeConCov ready ld lc
+rxStep _ (SCoerceSizeConContra ready ld lc) = SCoerceSizeConContra ready ld lc
 rxStep r (SCoerceSizeAppFun v) = SCoerceSizeAppFun (rxValue r v)
+rxStep r (SCloseCoCong st) = SCloseCoCong (rxStep (RSame r) st)
+rxStep _ (SCloseCoCon ready lp pma) = SCloseCoCon ready lp pma
+rxStep r (SForceCloseCo v) = SForceCloseCo (rxValue (RSame r) v)
+rxStep r (SAppCloseCo v) = SAppCloseCo (rxValue (RSame r) v)
 rxStep r (SPushRSizeOrdAppLt d) = SPushRSizeOrdAppLt (rxRCo r d)
 rxStep r (SPushRSizeOrdAppLe d) = SPushRSizeOrdAppLe (rxRCo r d)
 rxStep r (SPushRSizeSubApp d) = SPushRSizeSubApp (rxRCo r d)

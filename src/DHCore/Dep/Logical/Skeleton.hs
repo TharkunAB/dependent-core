@@ -270,6 +270,7 @@ import DHCore.Dep.Sig (
  )
 import DHCore.Dep.Syntax (
     Arg (..),
+    CloseCoTarget (..),
     Co (..),
     ConSpine (..),
     Expr (..),
@@ -1285,6 +1286,10 @@ termEraseHead (ECast e _) eq = termEraseHead e eq
 termEraseHead (ECastR e _) eq = termEraseHead e eq
 termEraseHead (ESubMult e _) eq = termEraseHead e eq
 termEraseHead (ECoerceSize e _) eq = termEraseHead e eq
+termEraseHead (ECloseCo tgt _) _ = case tgt of
+    CCTCon _ _ _ _ -> TEHCase
+    CCTDelay _ -> TEHLam
+    CCTArr _ _ _ _ _ -> TEHLam
 termEraseHead (EDelay _ _ _ g) eq = termEraseHead g eq
 termEraseHead (EVar x) _ = TEHVar (Is x)
 termEraseHead (EMatch _) _ = TEHCon

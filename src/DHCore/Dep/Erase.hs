@@ -80,9 +80,36 @@ module DHCore.Dep.Erase (
     substSelfShiftVar (..),
     substSelfShiftU (..),
     substSelfShiftUs (..),
+    addR (..),
+    addRSucc (..),
+    lenPlan (..),
+    planLengths (..),
+    wrapULams (..),
+    shiftUN (..),
+    shiftUN0 (..),
+    liftParamsU (..),
+    projAlts (..),
+    bulletAlts (..),
+    closeCoAltArgs (..),
+    closeCoCaseAlts (..),
+    eraseCloseCoU (..),
+    eraseCloseCoUShiftTgt (..),
+    eraseCloseCoUSubstTgt (..),
+    eraseCloseCoUParamsTgt (..),
+    shiftEraseCloseCoU (..),
+    substEraseCloseCoU (..),
+    paramsEraseCloseCoU (..),
+    shiftUNTop (..),
+    substShiftUNTop (..),
+    shiftWrapULams (..),
+    substWrapULams (..),
+    paramsWrapULams (..),
+    substProjAlts (..),
+    shiftProjAlts (..),
+    paramsProjAlts (..),
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (LE (..), leRefl, leSuccR, leTrans, shiftVarLtE, thickLtE)
 import DHCore.Dep.Ends
 import DHCore.Dep.PrimCase (branchAt (..))
 import DHCore.Dep.Reflect (shiftCohEvidence)
@@ -381,6 +408,7 @@ eraseE (EForce j _ d) =
             ]
         )
 eraseE (ECoerceSize e _) = eraseE e
+eraseE (ECloseCo tgt body) = eraseCloseCoU tgt (eraseE body)
 
 -- | 'eraseE' on each expression of a list.
 eraseEs :: List Expr -> List U
@@ -442,6 +470,7 @@ eraseReflect (ESizeSubApp _ _) = Refl
 eraseReflect (EDelay _ _ _ _) = Refl
 eraseReflect (EForce _ _ _) = Refl
 eraseReflect (ECoerceSize _ _) = Refl
+eraseReflect (ECloseCo _ _) = Refl
 
 -- | 'eraseReflect' on a list of expressions whose tags are all 'TagTm'.
 allTagTmConArgs ::
@@ -755,6 +784,9 @@ eraseShiftE c (EDelay _ _ _ g) = eraseShiftE c g
 eraseShiftE c (EForce j _ d) = case eraseShiftE c d of
     Refl -> case eraseShiftTy c j of Refl -> Refl
 eraseShiftE c (ECoerceSize e _) = eraseShiftE c e
+eraseShiftE c (ECloseCo tgt body) = case eraseShiftE (Succ c) body of
+    Refl -> case eraseCloseCoUShiftTgt c tgt (shiftU (Succ c) (eraseE body)) of
+        Refl -> shiftEraseCloseCoU c tgt (eraseE body)
 
 -- | A shift moves into the erasures of the arguments of a constructor.
 shiftConArgsUOrd ::
@@ -1046,6 +1078,9 @@ eraseSubstE c k0 e0 (EDelay _ _ _ g) = eraseSubstE c k0 e0 g
 eraseSubstE c k0 e0 (EForce j _ d) = case eraseSubstE c k0 e0 d of
     Refl -> case eraseSubstTy c k0 e0 j of Refl -> Refl
 eraseSubstE c k0 e0 (ECoerceSize e _) = eraseSubstE c k0 e0 e
+eraseSubstE c k0 e0 (ECloseCo tgt body) = case underE c k0 e0 body of
+    Refl -> case eraseCloseCoUSubstTgt c (cohEvidence k0 e0) tgt (substU (Succ c) (shiftU Zero (eraseE e0)) (eraseE body)) of
+        Refl -> substEraseCloseCoU c (eraseE e0) tgt (eraseE body)
 
 -- | 'eraseSubstE' under one binder.
 underE ::
@@ -1370,6 +1405,10 @@ eraseSubstParamsED d ts (EDelay _ _ _ g) = eraseSubstParamsED d ts g
 eraseSubstParamsED d ts (EForce j _ d0) = case eraseSubstParamsED d ts d0 of
     Refl -> case eraseSubstParamsD d ts j of Refl -> Refl
 eraseSubstParamsED d ts (ECoerceSize e _) = eraseSubstParamsED d ts e
+eraseSubstParamsED d ts (ECloseCo tgt body) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) body of
+    Refl -> case eraseShiftArgs Zero ts of
+        Refl -> case eraseCloseCoUParamsTgt d ts tgt (substParamsU (UVar Zero : shiftUs Zero (eraseArgs ts)) (eraseE body)) of
+            Refl -> paramsEraseCloseCoU (eraseArgs ts) tgt (eraseE body)
 
 -- | A direct payload case substitutes the witness in its alternatives.
 eraseDemandArms ::
@@ -2150,3 +2189,560 @@ eraseOpenArms ::
     eraseEs (openPackArms w p arms) :~: substUs Zero (eraseE p) (substUs (Succ Zero) (shiftU Zero (eraseTy w)) (eraseEs arms))
 eraseOpenArms _ _ [] = Refl
 eraseOpenArms w p (a : as) = case eraseOpenPackBody w p a of Refl -> case eraseOpenArms w p as of Refl -> Refl
+
+-- ---------------------------------------------------------------------------
+-- Consistency erasure for 'ECloseCo'
+-- ---------------------------------------------------------------------------
+
+-- | Tail-recursive addition on natural numbers for binder depth accounting.
+addR :: Nat -> Nat -> Nat
+addR Zero c = c
+addR (Succ m) c = addR m (Succ c)
+
+-- | Adding into a successor produces the successor of the sum.
+addRSucc :: foreach (m :: Nat) (c :: Nat) -> addR m (Succ c) :~: Succ (addR m c)
+addRSucc Zero _ = Refl
+addRSucc (Succ m) c = addRSucc m (Succ c)
+
+-- | Every offset @c@ is at most @addR m c@.
+leAddR :: foreach (m :: Nat) (c :: Nat) -> LE c (addR m c)
+leAddR Zero c = leRefl c
+leAddR (Succ m) c = leTrans (leSuccR (leRefl c)) (leAddR m (Succ c))
+
+-- | An index strictly below @m@ stays strictly below @addR m c@.
+leBoundAddR :: foreach (m :: Nat) (c :: Nat) (idx :: Nat) -> LE (Succ idx) m -> LE (Succ idx) (addR m c)
+leBoundAddR Zero _ _ le = case le of {}
+leBoundAddR (Succ m) c Zero _ = case addRSucc m c of Refl -> LESucc LEZero
+leBoundAddR (Succ m) c (Succ idx) (LESucc le) = case addRSucc m c of
+    Refl -> LESucc (leBoundAddR m c idx le)
+
+-- | Length of one constructor slot plan.
+lenPlan :: List CloseCoSlot -> Nat
+lenPlan [] = Zero
+lenPlan (_ : ps) = Succ (lenPlan ps)
+
+-- | List of constructor arities extracted from a 'CCTCon' plan table.
+planLengths :: List (List CloseCoSlot) -> List Nat
+planLengths [] = []
+planLengths (p : ps) = lenPlan p : planLengths ps
+
+-- | Wrap an erased term in @n@ outer lambdas.
+wrapULams :: Nat -> U -> U
+wrapULams Zero u = u
+wrapULams (Succ n) u = ULam (wrapULams n u)
+
+-- | Apply @shiftU k@ @n@ times to an erased term.
+shiftUN :: Nat -> Nat -> U -> U
+shiftUN _ Zero u = u
+shiftUN k (Succ n) u = shiftU k (shiftUN k n u)
+
+-- | Apply @shiftU Zero@ @n@ times to an erased term.
+shiftUN0 :: Nat -> U -> U
+shiftUN0 Zero u = u
+shiftUN0 (Succ n) u = shiftU Zero (shiftUN0 n u)
+
+-- | 'shiftUN0' commutes with one extra 'shiftU Zero'.
+shiftUN0Step :: foreach (n :: Nat) (u :: U) -> shiftUN0 n (shiftU Zero u) :~: shiftU Zero (shiftUN0 n u)
+shiftUN0Step Zero _ = Refl
+shiftUN0Step (Succ n) u = case shiftUN0Step n u of Refl -> Refl
+
+-- | Lift a parameter substitution list under @n@ binders.
+liftParamsU :: Nat -> List U -> List U
+liftParamsU Zero xs = xs
+liftParamsU (Succ n) xs = UVar Zero : shiftUs Zero (liftParamsU n xs)
+
+-- | Lifting by @n@ after one lift equals lifting by @Succ n@.
+liftParamsUStep :: foreach (n :: Nat) (xs :: List U) -> liftParamsU n (UVar Zero : shiftUs Zero xs) :~: UVar Zero : shiftUs Zero (liftParamsU n xs)
+liftParamsUStep Zero _ = Refl
+liftParamsUStep (Succ n) xs = case liftParamsUStep n xs of Refl -> Refl
+
+-- | Build a list of closed 'uBullet' alternatives matching a list of arities.
+bulletAlts :: List Nat -> List U
+bulletAlts [] = []
+bulletAlts (_ : ms) =
+    UNode
+        (Succ (Succ Zero))
+        Zero
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+        ]
+        : bulletAlts ms
+
+-- | Closed case alternatives that project field index @idx@ (counted from the right) of constructor @c@.
+projAlts :: List Nat -> Nat -> Nat -> List U
+projAlts [] _ _ = []
+projAlts (m : ms) Zero idx = wrapULams m (UVar idx) : bulletAlts ms
+projAlts (_ : ms) (Succ c) idx =
+    UNode
+        (Succ (Succ Zero))
+        Zero
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+        ]
+        : projAlts ms c idx
+
+-- | Erased constructor arguments produced by 'eraseCloseCoU' for one alternative.
+closeCoAltArgs :: List Nat -> Nat -> Nat -> U -> List CloseCoSlot -> List U
+closeCoAltArgs _ _ _ _ [] = []
+closeCoAltArgs arities m c u (CCSlotFresh : rest) = UVar (lenPlan rest) : closeCoAltArgs arities m c u rest
+closeCoAltArgs arities m c u (CCSlotClose tgt : rest) =
+    eraseCloseCoU tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest)))
+        : closeCoAltArgs arities m c u rest
+
+-- | Erased case alternatives produced by 'eraseCloseCoU' for a 'CCTCon' target.
+closeCoCaseAlts :: Nat -> List Nat -> Nat -> U -> List (List CloseCoSlot) -> List U
+closeCoCaseAlts _ _ _ _ [] = []
+closeCoCaseAlts d arities c u (plan : plans) =
+    wrapULams (lenPlan plan) (UCon (Succ d) c (closeCoAltArgs arities (lenPlan plan) c u plan))
+        : closeCoCaseAlts d arities (Succ c) u plans
+
+{- | Consistency erasure of @ECloseCo tgt body@, where @u = eraseE body@ binds
+the size variable at index 0. All three target shapes compile directly to pure
+'U' terms without extending 'U' or 'ParNom'.
+-}
+eraseCloseCoU :: CloseCoTarget -> U -> U
+eraseCloseCoU (CCTDelay _) u =
+    ULam
+        ( UApp
+            ( UApp
+                (ULam (shiftU (Succ Zero) u))
+                (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) Zero [UNom (UVar Zero)])
+            )
+            (UVar Zero)
+        )
+eraseCloseCoU (CCTArr _ _ _ _ tgt) u =
+    ULam (eraseCloseCoU tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))))
+eraseCloseCoU (CCTCon d _ _ plans) u =
+    UCase
+        (UApp (ULam u) (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) Zero []))
+        (closeCoCaseAlts d (planLengths plans) Zero u plans)
+
+-- | Shifting preserves 'lenPlan'.
+lenPlanShift :: foreach (c :: Nat) (plan :: List CloseCoSlot) -> lenPlan (shiftCloseCoSlots c plan) :~: lenPlan plan
+lenPlanShift _ [] = Refl
+lenPlanShift c (_ : ps) = case lenPlanShift c ps of Refl -> Refl
+
+-- | Shifting preserves 'planLengths'.
+planLengthsShift :: foreach (c :: Nat) (plans :: List (List CloseCoSlot)) -> planLengths (shiftCloseCoPlans c plans) :~: planLengths plans
+planLengthsShift _ [] = Refl
+planLengthsShift c (p : ps) = case lenPlanShift c p of
+    Refl -> case planLengthsShift c ps of Refl -> Refl
+
+-- | Substitution preserves 'lenPlan'.
+lenPlanSubst :: foreach (c :: Nat) (r :: Repl) (plan :: List CloseCoSlot) -> lenPlan (substCloseCoSlots c r plan) :~: lenPlan plan
+lenPlanSubst _ _ [] = Refl
+lenPlanSubst c r (_ : ps) = case lenPlanSubst c r ps of Refl -> Refl
+
+-- | Substitution preserves 'planLengths'.
+planLengthsSubst :: foreach (c :: Nat) (r :: Repl) (plans :: List (List CloseCoSlot)) -> planLengths (substCloseCoPlans c r plans) :~: planLengths plans
+planLengthsSubst _ _ [] = Refl
+planLengthsSubst c r (p : ps) = case lenPlanSubst c r p of
+    Refl -> case planLengthsSubst c r ps of Refl -> Refl
+
+-- | Parameter substitution preserves 'lenPlan'.
+lenPlanParams :: foreach (d :: Nat) (ts :: List Arg) (plan :: List CloseCoSlot) -> lenPlan (substParamsCloseCoSlotsD d ts plan) :~: lenPlan plan
+lenPlanParams _ _ [] = Refl
+lenPlanParams d ts (_ : ps) = case lenPlanParams d ts ps of Refl -> Refl
+
+-- | Parameter substitution preserves 'planLengths'.
+planLengthsParams :: foreach (d :: Nat) (ts :: List Arg) (plans :: List (List CloseCoSlot)) -> planLengths (substParamsCloseCoPlansD d ts plans) :~: planLengths plans
+planLengthsParams _ _ [] = Refl
+planLengthsParams d ts (p : ps) = case lenPlanParams d ts p of
+    Refl -> case planLengthsParams d ts ps of Refl -> Refl
+
+-- | Shifting a 'CloseCoTarget' does not change 'eraseCloseCoU'.
+eraseCloseCoUShiftTgt ::
+    foreach (c :: Nat) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU (shiftCloseCoTarget c tgt) u :~: eraseCloseCoU tgt u
+eraseCloseCoUShiftTgt _ (CCTDelay _) _ = Refl
+eraseCloseCoUShiftTgt c (CCTArr _ _ _ _ tgt) u =
+    case eraseCloseCoUShiftTgt c tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of Refl -> Refl
+eraseCloseCoUShiftTgt c (CCTCon d _ _ plans) u =
+    case planLengthsShift c plans of
+        Refl -> case closeCoCaseAltsShiftTgt c d (planLengths plans) Zero u plans of Refl -> Refl
+
+closeCoAltArgsShiftTgt ::
+    foreach (c0 :: Nat) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    closeCoAltArgs arities m c u (shiftCloseCoSlots c0 plan) :~: closeCoAltArgs arities m c u plan
+closeCoAltArgsShiftTgt _ _ _ _ _ [] = Refl
+closeCoAltArgsShiftTgt c0 arities m c u (CCSlotFresh : rest) =
+    case lenPlanShift c0 rest of
+        Refl -> case closeCoAltArgsShiftTgt c0 arities m c u rest of Refl -> Refl
+closeCoAltArgsShiftTgt c0 arities m c u (CCSlotClose tgt : rest) =
+    case lenPlanShift c0 rest of
+        Refl -> case eraseCloseCoUShiftTgt c0 tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+            Refl -> case closeCoAltArgsShiftTgt c0 arities m c u rest of Refl -> Refl
+
+closeCoCaseAltsShiftTgt ::
+    foreach (c0 :: Nat) (d :: Nat) (arities :: List Nat) (c :: Nat) (u :: U) (plans :: List (List CloseCoSlot)) ->
+    closeCoCaseAlts d arities c u (shiftCloseCoPlans c0 plans) :~: closeCoCaseAlts d arities c u plans
+closeCoCaseAltsShiftTgt _ _ _ _ _ [] = Refl
+closeCoCaseAltsShiftTgt c0 d arities c u (plan : plans) =
+    case lenPlanShift c0 plan of
+        Refl -> case closeCoAltArgsShiftTgt c0 arities (lenPlan plan) c u plan of
+            Refl -> case closeCoCaseAltsShiftTgt c0 d arities (Succ c) u plans of Refl -> Refl
+
+-- | Substituting into a 'CloseCoTarget' does not change 'eraseCloseCoU'.
+eraseCloseCoUSubstTgt ::
+    foreach (c :: Nat) (r :: Repl) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU (substCloseCoTarget c r tgt) u :~: eraseCloseCoU tgt u
+eraseCloseCoUSubstTgt _ _ (CCTDelay _) _ = Refl
+eraseCloseCoUSubstTgt c r (CCTArr _ _ _ _ tgt) u =
+    case eraseCloseCoUSubstTgt c r tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of Refl -> Refl
+eraseCloseCoUSubstTgt c r (CCTCon d _ _ plans) u =
+    case planLengthsSubst c r plans of
+        Refl -> case closeCoCaseAltsSubstTgt c r d (planLengths plans) Zero u plans of Refl -> Refl
+
+closeCoAltArgsSubstTgt ::
+    foreach (c0 :: Nat) (r :: Repl) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    closeCoAltArgs arities m c u (substCloseCoSlots c0 r plan) :~: closeCoAltArgs arities m c u plan
+closeCoAltArgsSubstTgt _ _ _ _ _ _ [] = Refl
+closeCoAltArgsSubstTgt c0 r arities m c u (CCSlotFresh : rest) =
+    case lenPlanSubst c0 r rest of
+        Refl -> case closeCoAltArgsSubstTgt c0 r arities m c u rest of Refl -> Refl
+closeCoAltArgsSubstTgt c0 r arities m c u (CCSlotClose tgt : rest) =
+    case lenPlanSubst c0 r rest of
+        Refl -> case eraseCloseCoUSubstTgt c0 r tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+            Refl -> case closeCoAltArgsSubstTgt c0 r arities m c u rest of Refl -> Refl
+
+closeCoCaseAltsSubstTgt ::
+    foreach (c0 :: Nat) (r :: Repl) (d :: Nat) (arities :: List Nat) (c :: Nat) (u :: U) (plans :: List (List CloseCoSlot)) ->
+    closeCoCaseAlts d arities c u (substCloseCoPlans c0 r plans) :~: closeCoCaseAlts d arities c u plans
+closeCoCaseAltsSubstTgt _ _ _ _ _ _ [] = Refl
+closeCoCaseAltsSubstTgt c0 r d arities c u (plan : plans) =
+    case lenPlanSubst c0 r plan of
+        Refl -> case closeCoAltArgsSubstTgt c0 r arities (lenPlan plan) c u plan of
+            Refl -> case closeCoCaseAltsSubstTgt c0 r d arities (Succ c) u plans of Refl -> Refl
+
+-- | Parameter substitution into a 'CloseCoTarget' does not change 'eraseCloseCoU'.
+eraseCloseCoUParamsTgt ::
+    foreach (d0 :: Nat) (ts :: List Arg) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU (substParamsCloseCoTargetD d0 ts tgt) u :~: eraseCloseCoU tgt u
+eraseCloseCoUParamsTgt _ _ (CCTDelay _) _ = Refl
+eraseCloseCoUParamsTgt d0 ts (CCTArr _ _ _ _ tgt) u =
+    case eraseCloseCoUParamsTgt d0 ts tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of Refl -> Refl
+eraseCloseCoUParamsTgt d0 ts (CCTCon d _ _ plans) u =
+    case planLengthsParams d0 ts plans of
+        Refl -> case closeCoCaseAltsParamsTgt d0 ts d (planLengths plans) Zero u plans of Refl -> Refl
+
+closeCoAltArgsParamsTgt ::
+    foreach (d0 :: Nat) (ts :: List Arg) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    closeCoAltArgs arities m c u (substParamsCloseCoSlotsD d0 ts plan) :~: closeCoAltArgs arities m c u plan
+closeCoAltArgsParamsTgt _ _ _ _ _ _ [] = Refl
+closeCoAltArgsParamsTgt d0 ts arities m c u (CCSlotFresh : rest) =
+    case lenPlanParams d0 ts rest of
+        Refl -> case closeCoAltArgsParamsTgt d0 ts arities m c u rest of Refl -> Refl
+closeCoAltArgsParamsTgt d0 ts arities m c u (CCSlotClose tgt : rest) =
+    case lenPlanParams d0 ts rest of
+        Refl -> case eraseCloseCoUParamsTgt d0 ts tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+            Refl -> case closeCoAltArgsParamsTgt d0 ts arities m c u rest of Refl -> Refl
+
+closeCoCaseAltsParamsTgt ::
+    foreach (d0 :: Nat) (ts :: List Arg) (d :: Nat) (arities :: List Nat) (c :: Nat) (u :: U) (plans :: List (List CloseCoSlot)) ->
+    closeCoCaseAlts d arities c u (substParamsCloseCoPlansD d0 ts plans) :~: closeCoCaseAlts d arities c u plans
+closeCoCaseAltsParamsTgt _ _ _ _ _ _ [] = Refl
+closeCoCaseAltsParamsTgt d0 ts d arities c u (plan : plans) =
+    case lenPlanParams d0 ts plan of
+        Refl -> case closeCoAltArgsParamsTgt d0 ts arities (lenPlan plan) c u plan of
+            Refl -> case closeCoCaseAltsParamsTgt d0 ts d arities (Succ c) u plans of Refl -> Refl
+
+-- | One outer shift at @addR n k@ equals the @(Succ n)@-fold shift at @k@.
+shiftUNTop :: foreach (k :: Nat) (n :: Nat) (u :: U) -> shiftUN k (Succ n) u :~: shiftU (addR n k) (shiftUN k n u)
+shiftUNTop _ Zero _ = Refl
+shiftUNTop k (Succ n) u = case shiftUNTop k n u of
+    Refl -> case addRSucc n k of
+        Refl -> case shiftShiftU (leAddR n k) (shiftUN k n u) of Refl -> Refl
+
+-- | Substituting at the top index cancels one layer of 'shiftUN'.
+substShiftUNTop :: foreach (k :: Nat) (n :: Nat) (s :: U) (u :: U) -> substU (addR n k) s (shiftUN k (Succ n) u) :~: shiftUN k n u
+substShiftUNTop k n s u = case shiftUNTop k n u of
+    Refl -> substShiftU (addR n k) s (shiftUN k n u)
+
+-- | 'shiftU' enters 'wrapULams'.
+shiftWrapULams :: foreach (m :: Nat) (c :: Nat) (u :: U) -> shiftU c (wrapULams m u) :~: wrapULams m (shiftU (addR m c) u)
+shiftWrapULams Zero _ _ = Refl
+shiftWrapULams (Succ m) c u = case shiftWrapULams m (Succ c) u of Refl -> Refl
+
+-- | 'substU' enters 'wrapULams'.
+substWrapULams :: foreach (m :: Nat) (c :: Nat) (s :: U) (u :: U) -> substU c s (wrapULams m u) :~: wrapULams m (substU (addR m c) (shiftUN0 m s) u)
+substWrapULams Zero _ _ _ = Refl
+substWrapULams (Succ m) c s u = case substWrapULams m (Succ c) (shiftU Zero s) u of
+    Refl -> case shiftUN0Step m s of Refl -> Refl
+
+-- | 'substParamsU' enters 'wrapULams'.
+paramsWrapULams :: foreach (m :: Nat) (xs :: List U) (u :: U) -> substParamsU xs (wrapULams m u) :~: wrapULams m (substParamsU (liftParamsU m xs) u)
+paramsWrapULams Zero _ _ = Refl
+paramsWrapULams (Succ m) xs u = case paramsWrapULams m (UVar Zero : shiftUs Zero xs) u of
+    Refl -> case liftParamsUStep m xs of Refl -> Refl
+
+-- | Closed 'bulletAlts' are invariant under shifting.
+shiftBulletAlts :: foreach (c :: Nat) (ms :: List Nat) -> shiftUs c (bulletAlts ms) :~: bulletAlts ms
+shiftBulletAlts _ [] = Refl
+shiftBulletAlts c (_ : ms) = case shiftBulletAlts c ms of Refl -> Refl
+
+-- | Closed 'bulletAlts' are invariant under substitution.
+substBulletAlts :: foreach (c :: Nat) (s :: U) (ms :: List Nat) -> substUs c s (bulletAlts ms) :~: bulletAlts ms
+substBulletAlts _ _ [] = Refl
+substBulletAlts c s (_ : ms) = case substBulletAlts c s ms of Refl -> Refl
+
+-- | Closed 'bulletAlts' are invariant under parameter substitution.
+paramsBulletAlts :: foreach (xs :: List U) (ms :: List Nat) -> substParamsUs xs (bulletAlts ms) :~: bulletAlts ms
+paramsBulletAlts _ [] = Refl
+paramsBulletAlts xs (_ : ms) = case paramsBulletAlts xs ms of Refl -> Refl
+
+-- | Looking up a bound variable inside 'liftParamsU' returns the variable itself.
+nthLiftParamsU :: foreach (m :: Nat) (xs :: List U) (idx :: Nat) -> LE (Succ idx) m -> nthU (liftParamsU m xs) idx :~: UVar idx
+nthLiftParamsU Zero _ _ le = case le of {}
+nthLiftParamsU (Succ _) _ Zero _ = Refl
+nthLiftParamsU (Succ m) xs (Succ idx) (LESucc le) =
+    case shiftNthU Zero (liftParamsU m xs) idx of
+        Refl -> case nthLiftParamsU m xs idx le of Refl -> Refl
+
+-- | 'projAlts' is closed whenever the projected slot index is strictly below the target arity.
+shiftProjAlts ::
+    foreach (c0 :: Nat) (arities :: List Nat) (c :: Nat) (idx :: Nat) ->
+    (foreach (m :: Nat) -> Lookup arities c m -> LE (Succ idx) m) ->
+    shiftUs c0 (projAlts arities c idx) :~: projAlts arities c idx
+shiftProjAlts _ [] _ _ _ = Refl
+shiftProjAlts c0 (m : ms) Zero idx ok =
+    case shiftWrapULams m c0 (UVar idx) of
+        Refl -> case shiftVarLtE (leBoundAddR m c0 idx (ok m LHere)) of
+            Refl -> case shiftBulletAlts c0 ms of Refl -> Refl
+shiftProjAlts c0 (_ : ms) (Succ c) idx ok =
+    case shiftProjAlts c0 ms c idx (\m l -> ok m (LThere l)) of Refl -> Refl
+
+-- | 'projAlts' is invariant under substitution.
+substProjAlts ::
+    foreach (c0 :: Nat) (s :: U) (arities :: List Nat) (c :: Nat) (idx :: Nat) ->
+    (foreach (m :: Nat) -> Lookup arities c m -> LE (Succ idx) m) ->
+    substUs c0 s (projAlts arities c idx) :~: projAlts arities c idx
+substProjAlts _ _ [] _ _ _ = Refl
+substProjAlts c0 s (m : ms) Zero idx ok =
+    case substWrapULams m c0 s (UVar idx) of
+        Refl -> case thickLtE (leBoundAddR m c0 idx (ok m LHere)) of
+            Refl -> case substBulletAlts c0 s ms of Refl -> Refl
+substProjAlts c0 s (_ : ms) (Succ c) idx ok =
+    case substProjAlts c0 s ms c idx (\m l -> ok m (LThere l)) of Refl -> Refl
+
+-- | 'projAlts' is invariant under parameter substitution.
+paramsProjAlts ::
+    foreach (xs :: List U) (arities :: List Nat) (c :: Nat) (idx :: Nat) ->
+    (foreach (m :: Nat) -> Lookup arities c m -> LE (Succ idx) m) ->
+    substParamsUs xs (projAlts arities c idx) :~: projAlts arities c idx
+paramsProjAlts _ [] _ _ _ = Refl
+paramsProjAlts xs (m : ms) Zero idx ok =
+    case paramsWrapULams m xs (UVar idx) of
+        Refl -> case nthLiftParamsU m xs idx (ok m LHere) of
+            Refl -> case paramsBulletAlts xs ms of Refl -> Refl
+paramsProjAlts xs (_ : ms) (Succ c) idx ok =
+    case paramsProjAlts xs ms c idx (\m l -> ok m (LThere l)) of Refl -> Refl
+
+-- | Commute an outer shift past @shiftUN (Succ Zero) m@.
+shiftShiftUN1 ::
+    foreach (m :: Nat) (c :: Nat) (u :: U) ->
+    shiftU (addR m (Succ c)) (shiftUN (Succ Zero) m u) :~: shiftUN (Succ Zero) m (shiftU (Succ c) u)
+shiftShiftUN1 Zero _ _ = Refl
+shiftShiftUN1 (Succ m) c u =
+    case addRSucc m (Succ c) of
+        Refl -> case shiftShiftU (LESucc LEZero :: LE (Succ Zero) (Succ (addR m c))) (shiftUN (Succ Zero) m u) of
+            Refl -> case addRSucc m c of
+                Refl -> case shiftShiftUN1 m c u of Refl -> Refl
+
+-- | Commute an outer substitution past @shiftUN (Succ Zero) m@.
+substShiftUN1 ::
+    foreach (m :: Nat) (c :: Nat) (s :: U) (u :: U) ->
+    substU (addR m (Succ c)) (shiftUN0 m (shiftU Zero s)) (shiftUN (Succ Zero) m u)
+        :~: shiftUN (Succ Zero) m (substU (Succ c) (shiftU Zero s) u)
+substShiftUN1 Zero _ _ _ = Refl
+substShiftUN1 (Succ m) c s u =
+    case addRSucc m (Succ c) of
+        Refl -> case addRSucc m c of
+            Refl -> case shiftUN0Step m s of
+                Refl -> case shiftShiftU (LEZero :: LE Zero Zero) (shiftUN0 m s) of
+                    Refl -> case shiftSubstU (Succ Zero) (addR m (Succ c)) (LESucc LEZero) (shiftU Zero (shiftUN0 m s)) (shiftUN (Succ Zero) m u) of
+                        Refl -> case substShiftUN1 m c s u of Refl -> Refl
+
+-- | Insert the outer payload beneath the inner witness during parameter substitution on one term.
+paramsWeakenInnerArm ::
+    foreach (xs :: List U) (u :: U) ->
+    substParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero xs)) (shiftU (Succ Zero) u)
+        :~: shiftU (Succ Zero) (substParamsU (UVar Zero : shiftUs Zero xs) u)
+paramsWeakenInnerArm xs u =
+    let one = Succ Zero
+        xs1 = UVar Zero : shiftUs Zero xs
+     in case shiftShiftUs (LEZero :: LE Zero Zero) xs of
+            Refl -> case paramsShiftInsertedU one (shiftUs one xs1) (UVar Zero : shiftUs Zero xs1) (UVar one) u (InsertThere InsertHere) of
+                Refl -> case shiftParamsU one xs1 u of Refl -> Refl
+
+-- | Commute lifted parameter substitution past @shiftUN (Succ Zero) m@.
+paramsShiftUN1 ::
+    foreach (m :: Nat) (xs :: List U) (u :: U) ->
+    substParamsU (liftParamsU (Succ m) xs) (shiftUN (Succ Zero) m u)
+        :~: shiftUN (Succ Zero) m (substParamsU (UVar Zero : shiftUs Zero xs) u)
+paramsShiftUN1 Zero _ _ = Refl
+paramsShiftUN1 (Succ m) xs u =
+    case paramsWeakenInnerArm (liftParamsU m xs) (shiftUN (Succ Zero) m u) of
+        Refl -> case paramsShiftUN1 m xs u of Refl -> Refl
+
+-- | Lookup uniqueness for a prefix-appended arity list.
+arityAtTail ::
+    foreach (pre :: List Nat) (m :: Nat) (post :: List Nat) (m' :: Nat) ->
+    Lookup (appendNats pre (m : post)) (lenNats pre) m' ->
+    m' :~: m
+arityAtTail [] _ _ _ LHere = Refl
+arityAtTail (_ : pre) m post m' (LThere l) = arityAtTail pre m post m' l
+
+lenNats :: List Nat -> Nat
+lenNats [] = Zero
+lenNats (_ : xs) = Succ (lenNats xs)
+
+appendNats :: List Nat -> List Nat -> List Nat
+appendNats [] ys = ys
+appendNats (x : xs) ys = x : appendNats xs ys
+
+appendNatsNil :: foreach (xs :: List Nat) -> appendNats xs [] :~: xs
+appendNatsNil [] = Refl
+appendNatsNil (_ : xs) = case appendNatsNil xs of Refl -> Refl
+
+appendNatsSnoc ::
+    foreach (xs :: List Nat) (x :: Nat) (ys :: List Nat) ->
+    appendNats (appendNats xs [x]) ys :~: appendNats xs (x : ys)
+appendNatsSnoc [] _ _ = Refl
+appendNatsSnoc (_ : xs) x ys = case appendNatsSnoc xs x ys of Refl -> Refl
+
+lenNatsSnoc :: foreach (xs :: List Nat) (x :: Nat) -> lenNats (appendNats xs [x]) :~: Succ (lenNats xs)
+lenNatsSnoc [] _ = Refl
+lenNatsSnoc (_ : xs) x = case lenNatsSnoc xs x of Refl -> Refl
+
+-- | 'eraseCloseCoU' commutes with shifting.
+shiftEraseCloseCoU ::
+    foreach (c :: Nat) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU tgt (shiftU (Succ c) u) :~: shiftU c (eraseCloseCoU tgt u)
+shiftEraseCloseCoU c (CCTDelay _) u =
+    case shiftShiftU (LESucc LEZero :: LE (Succ Zero) (Succ c)) u of Refl -> Refl
+shiftEraseCloseCoU c (CCTArr _ _ _ _ tgt) u =
+    case shiftEraseCloseCoU (Succ c) tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of
+        Refl -> case shiftShiftU (LESucc LEZero :: LE (Succ Zero) (Succ c)) u of Refl -> Refl
+shiftEraseCloseCoU c (CCTCon d _ _ plans) u =
+    case shiftCloseCoCaseAlts c d [] plans u of Refl -> Refl
+
+shiftCloseCoAltArgs ::
+    foreach (c0 :: Nat) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    LE (lenPlan plan) m ->
+    (foreach (m' :: Nat) -> Lookup arities c m' -> m' :~: m) ->
+    closeCoAltArgs arities m c (shiftU (Succ c0) u) plan
+        :~: shiftUs (addR m c0) (closeCoAltArgs arities m c u plan)
+shiftCloseCoAltArgs _ _ _ _ _ [] _ _ = Refl
+shiftCloseCoAltArgs c0 arities m c u (CCSlotFresh : rest) le ok =
+    case shiftVarLtE (leBoundAddR m c0 (lenPlan rest) le) of
+        Refl -> case shiftCloseCoAltArgs c0 arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+shiftCloseCoAltArgs c0 arities m c u (CCSlotClose tgt : rest) le ok =
+    case shiftEraseCloseCoU (addR m c0) tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+        Refl -> case addRSucc m c0 of
+            Refl -> case shiftShiftUN1 m c0 u of
+                Refl -> case shiftProjAlts (Succ (addR m c0)) arities c (lenPlan rest) (\m' l -> case ok m' l of Refl -> le) of
+                    Refl -> case shiftCloseCoAltArgs c0 arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+
+shiftCloseCoCaseAlts ::
+    foreach (c0 :: Nat) (d :: Nat) (pre :: List Nat) (plans :: List (List CloseCoSlot)) (u :: U) ->
+    closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) (shiftU (Succ c0) u) plans
+        :~: shiftUs c0 (closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) u plans)
+shiftCloseCoCaseAlts _ _ _ [] _ = Refl
+shiftCloseCoCaseAlts c0 d pre (plan : plans) u =
+    let m = lenPlan plan
+        arities = appendNats pre (m : planLengths plans)
+     in case shiftWrapULams m c0 (UCon (Succ d) (lenNats pre) (closeCoAltArgs arities m (lenNats pre) u plan)) of
+            Refl -> case shiftCloseCoAltArgs c0 arities m (lenNats pre) u plan (leRefl m) (\m' l -> arityAtTail pre m (planLengths plans) m' l) of
+                Refl -> case appendNatsSnoc pre m (planLengths plans) of
+                    Refl -> case lenNatsSnoc pre m of
+                        Refl -> case shiftCloseCoCaseAlts c0 d (appendNats pre [m]) plans u of Refl -> Refl
+
+-- | 'eraseCloseCoU' commutes with substitution.
+substEraseCloseCoU ::
+    foreach (c :: Nat) (s :: U) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU tgt (substU (Succ c) (shiftU Zero s) u) :~: substU c s (eraseCloseCoU tgt u)
+substEraseCloseCoU c s (CCTDelay _) u =
+    case shiftShiftU (LEZero :: LE Zero Zero) s of
+        Refl -> case shiftSubstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero s) u of Refl -> Refl
+substEraseCloseCoU c s (CCTArr _ _ _ _ tgt) u =
+    case substEraseCloseCoU (Succ c) (shiftU Zero s) tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of
+        Refl -> case shiftShiftU (LEZero :: LE Zero Zero) s of
+            Refl -> case shiftSubstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero s) u of Refl -> Refl
+substEraseCloseCoU c s (CCTCon d _ _ plans) u =
+    case substCloseCoCaseAlts c s d [] plans u of Refl -> Refl
+
+substCloseCoAltArgs ::
+    foreach (c0 :: Nat) (s :: U) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    LE (lenPlan plan) m ->
+    (foreach (m' :: Nat) -> Lookup arities c m' -> m' :~: m) ->
+    closeCoAltArgs arities m c (substU (Succ c0) (shiftU Zero s) u) plan
+        :~: substUs (addR m c0) (shiftUN0 m s) (closeCoAltArgs arities m c u plan)
+substCloseCoAltArgs _ _ _ _ _ _ [] _ _ = Refl
+substCloseCoAltArgs c0 s arities m c u (CCSlotFresh : rest) le ok =
+    case thickLtE (leBoundAddR m c0 (lenPlan rest) le) of
+        Refl -> case substCloseCoAltArgs c0 s arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+substCloseCoAltArgs c0 s arities m c u (CCSlotClose tgt : rest) le ok =
+    case substEraseCloseCoU (addR m c0) (shiftUN0 m s) tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+        Refl -> case addRSucc m c0 of
+            Refl -> case shiftUN0Step m s of
+                Refl -> case substShiftUN1 m c0 s u of
+                    Refl -> case substProjAlts (Succ (addR m c0)) (shiftU Zero (shiftUN0 m s)) arities c (lenPlan rest) (\m' l -> case ok m' l of Refl -> le) of
+                        Refl -> case substCloseCoAltArgs c0 s arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+
+substCloseCoCaseAlts ::
+    foreach (c0 :: Nat) (s :: U) (d :: Nat) (pre :: List Nat) (plans :: List (List CloseCoSlot)) (u :: U) ->
+    closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) (substU (Succ c0) (shiftU Zero s) u) plans
+        :~: substUs c0 s (closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) u plans)
+substCloseCoCaseAlts _ _ _ _ [] _ = Refl
+substCloseCoCaseAlts c0 s d pre (plan : plans) u =
+    let m = lenPlan plan
+        arities = appendNats pre (m : planLengths plans)
+     in case substWrapULams m c0 s (UCon (Succ d) (lenNats pre) (closeCoAltArgs arities m (lenNats pre) u plan)) of
+            Refl -> case substCloseCoAltArgs c0 s arities m (lenNats pre) u plan (leRefl m) (\m' l -> arityAtTail pre m (planLengths plans) m' l) of
+                Refl -> case appendNatsSnoc pre m (planLengths plans) of
+                    Refl -> case lenNatsSnoc pre m of
+                        Refl -> case substCloseCoCaseAlts c0 s d (appendNats pre [m]) plans u of Refl -> Refl
+
+-- | 'eraseCloseCoU' commutes with simultaneous parameter substitution.
+paramsEraseCloseCoU ::
+    foreach (xs :: List U) (tgt :: CloseCoTarget) (u :: U) ->
+    eraseCloseCoU tgt (substParamsU (UVar Zero : shiftUs Zero xs) u) :~: substParamsU xs (eraseCloseCoU tgt u)
+paramsEraseCloseCoU xs (CCTDelay _) u =
+    case paramsWeakenInnerArm xs u of Refl -> Refl
+paramsEraseCloseCoU xs (CCTArr _ _ _ _ tgt) u =
+    case paramsEraseCloseCoU (UVar Zero : shiftUs Zero xs) tgt (UApp (shiftU (Succ Zero) u) (UVar (Succ Zero))) of
+        Refl -> case paramsWeakenInnerArm xs u of Refl -> Refl
+paramsEraseCloseCoU xs (CCTCon d _ _ plans) u =
+    case paramsCloseCoCaseAlts xs d [] plans u of Refl -> Refl
+
+paramsCloseCoAltArgs ::
+    foreach (xs :: List U) (arities :: List Nat) (m :: Nat) (c :: Nat) (u :: U) (plan :: List CloseCoSlot) ->
+    LE (lenPlan plan) m ->
+    (foreach (m' :: Nat) -> Lookup arities c m' -> m' :~: m) ->
+    closeCoAltArgs arities m c (substParamsU (UVar Zero : shiftUs Zero xs) u) plan
+        :~: substParamsUs (liftParamsU m xs) (closeCoAltArgs arities m c u plan)
+paramsCloseCoAltArgs _ _ _ _ _ [] _ _ = Refl
+paramsCloseCoAltArgs xs arities m c u (CCSlotFresh : rest) le ok =
+    case nthLiftParamsU m xs (lenPlan rest) le of
+        Refl -> case paramsCloseCoAltArgs xs arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+paramsCloseCoAltArgs xs arities m c u (CCSlotClose tgt : rest) le ok =
+    case paramsEraseCloseCoU (liftParamsU m xs) tgt (UCase (shiftUN (Succ Zero) m u) (projAlts arities c (lenPlan rest))) of
+        Refl -> case paramsShiftUN1 m xs u of
+            Refl -> case paramsProjAlts (liftParamsU (Succ m) xs) arities c (lenPlan rest) (\m' l -> case ok m' l of Refl -> le) of
+                Refl -> case paramsCloseCoAltArgs xs arities m c u rest (leTrans (leSuccR (leRefl (lenPlan rest))) le) ok of Refl -> Refl
+
+paramsCloseCoCaseAlts ::
+    foreach (xs :: List U) (d :: Nat) (pre :: List Nat) (plans :: List (List CloseCoSlot)) (u :: U) ->
+    closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) (substParamsU (UVar Zero : shiftUs Zero xs) u) plans
+        :~: substParamsUs xs (closeCoCaseAlts d (appendNats pre (planLengths plans)) (lenNats pre) u plans)
+paramsCloseCoCaseAlts _ _ _ [] _ = Refl
+paramsCloseCoCaseAlts xs d pre (plan : plans) u =
+    let m = lenPlan plan
+        arities = appendNats pre (m : planLengths plans)
+     in case paramsWrapULams m xs (UCon (Succ d) (lenNats pre) (closeCoAltArgs arities m (lenNats pre) u plan)) of
+            Refl -> case paramsCloseCoAltArgs xs arities m (lenNats pre) u plan (leRefl m) (\m' l -> arityAtTail pre m (planLengths plans) m' l) of
+                Refl -> case appendNatsSnoc pre m (planLengths plans) of
+                    Refl -> case lenNatsSnoc pre m of
+                        Refl -> case paramsCloseCoCaseAlts xs d (appendNats pre [m]) plans u of Refl -> Refl

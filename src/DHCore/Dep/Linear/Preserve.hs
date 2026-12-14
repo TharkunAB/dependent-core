@@ -2428,6 +2428,8 @@ usageStep sig e st d = case st of
             Is delta -> UsageStepResult delta (UCastR (UApp (Is pm) df (UCastR da))) (subCtxRefl delta)
     SPushRAppCS _ -> case d of
         UApp _ (UCastR df) _ -> case df of {}
+    SPushRAppCloseCo _ -> case d of
+        UApp _ (UCastR df) _ -> case df of {}
     SPushRTApp _ -> case d of
         UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
     SPushRTAppK _ -> case d of
@@ -2573,6 +2575,9 @@ usageStep sig e st d = case st of
                 UsageStepResult d' df' sub -> UsageStepResult d' (USizeSubApp df') sub
     SForceBeta -> case d of {}
     SForceSubDelay _ -> case d of {}
+    SForceCloseCo _ -> case d of {}
+    SAppCloseCo _ -> case d of
+        UApp _ df _ -> case df of {}
     SForceCong _ -> case d of {}
     SCoerceSizeRefl -> case d of {}
     SCoerceSizeTrans -> case d of {}
@@ -2580,6 +2585,10 @@ usageStep sig e st d = case st of
         UApp _ df _ -> case df of {}
     SCoerceSizeCast -> case d of {}
     SCoerceSizeCong _ _ -> case d of {}
+    SCoerceSizeConCov _ _ _ -> case d of {}
+    SCoerceSizeConContra _ _ _ -> case d of {}
+    SCloseCoCong _ -> case d of {}
+    SCloseCoCon _ _ _ -> case d of {}
     SCastSize0 -> case d of
         UCast de -> case de of {}
     SCastSizeUp -> case d of
@@ -2593,6 +2602,8 @@ usageStep sig e st d = case st of
     SCastDelay -> case d of
         UCast de -> case de of {}
     SCastCoerceSize _ _ -> case d of
+        UCast de -> case de of {}
+    SCastCloseCo _ _ -> case d of
         UCast de -> case de of {}
     SPushRSizeOrdAppLt _ -> case d of
         USizeOrdApp (UCastR df) -> case df of {}

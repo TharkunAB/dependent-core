@@ -28,6 +28,7 @@ module DHCore.Dep.Eq (
     eqSubMultCo,
     eqSizeOrdEv,
     eqSizeSubEv,
+    eqCloseCoTarget,
     eqE,
     eqEs,
 ) where
@@ -35,7 +36,7 @@ module DHCore.Dep.Eq (
 import DHCore.Dep.Desc (eqTm4, eqTms4)
 import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy, eqUnliftedRep)
 import DHCore.Dep.Prim.IntAdd (eqIntWidth)
-import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
+import DHCore.Dep.Syntax (CloseCoTarget, Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
     eqRetVis (..),
@@ -44,6 +45,8 @@ import DHCore.Dep.Syntax.Desc (
     eqSynTag,
     eqTags (..),
     eqTermMode (..),
+    toDescCloseCoTarget (..),
+    toDescCloseCoTargetInj,
     toDescCo (..),
     toDescCoInj,
     toDescCos (..),
@@ -341,6 +344,12 @@ eqSizeSubEv a b = case eqTm4 eqSynTag (toDescSizeSub a) (toDescSizeSub b) of
     Just eq -> Just (toDescSizeSubInj a b eq)
     Nothing -> Nothing
 
+-- | Syntactic equality of coinductive limit closure targets.
+eqCloseCoTarget :: foreach (a :: CloseCoTarget) (b :: CloseCoTarget) -> Maybe (a :~: b)
+eqCloseCoTarget a b = case eqTm4 eqSynTag (toDescCloseCoTarget a) (toDescCloseCoTarget b) of
+    Just eq -> Just (toDescCloseCoTargetInj a b eq)
+    Nothing -> Nothing
+
 -- | Syntactic equality of expressions.
 eqE :: foreach (a :: Expr) (b :: Expr) -> Maybe (a :~: b)
 eqE (EVar x1) (EVar x2) = case eqNatMaybe x1 x2 of
@@ -572,6 +581,11 @@ eqE (EForce j1 ev1 d1) (EForce j2 ev2 d2) = case eqTy j1 j2 of
     Nothing -> Nothing
 eqE (ECoerceSize e1 ev1) (ECoerceSize e2 ev2) = case eqE e1 e2 of
     Just Refl -> case eqSizeSubEv ev1 ev2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECloseCo tgt1 b1) (ECloseCo tgt2 b2) = case eqCloseCoTarget tgt1 tgt2 of
+    Just Refl -> case eqE b1 b2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing

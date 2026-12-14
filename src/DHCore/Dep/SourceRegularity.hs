@@ -119,8 +119,14 @@ sourceRuntime _ _ (EDelay _ _ _ _) _ _ (TyDelay ki kf _) = LiftedResult (KDelaye
 sourceRuntime sig g (EForce _ _ d) wg ok (TyForce dd kj _) = case sourceRuntime sig g d wg ok dd of
     LiftedResult (KDelayed _ kf) -> LiftedResult (KApp kf kj TRKType)
 sourceRuntime sig g (ECoerceSize _ sc) wg _ (TyCoerceSize _ dsc) = LiftedResult (sizeSubTargetKind sig g wg sc dsc)
+sourceRuntime _ _ (ECloseCo _ _) _ _ (TyCloseCo dok _) = LiftedResult (closeCoTargetKind dok)
 sourceRuntime _ _ (ETy (TFam _ _)) _ _ (TyIdxFamily _ _ kr) = LiftedResult kr
 sourceRuntime _ _ (ETy _) _ _ d = case d of {}
+
+closeCoTargetKind :: CloseCoTargetOk sig g tgt -> HasKind sig g (closeCoInftyTy tgt) KType
+closeCoTargetKind (CCTOkCon _ _ _ kInf _ _) = kInf
+closeCoTargetKind (CCTOkDelay kf) = KDelayed KSizeInfty kf
+closeCoTargetKind (CCTOkArr kmf kmp ka dok) = KArr kmf kmp ka (closeCoTargetKind dok)
 
 -- | Extract the target kind of a directed size subtyping witness in a checked context.
 sizeSubTargetKind ::
@@ -136,3 +142,5 @@ sizeSubTargetKind _ _ _ (SubRefl _) (SSubRefl ka) = ka
 sizeSubTargetKind sig g wg (SubTrans _ s2) (SSubTrans _ d2) = sizeSubTargetKind sig g wg s2 d2
 sizeSubTargetKind _ _ _ (SubFun _ _ _ _ _) (SSubFun kmf kmp _ ka2 _ kb2 _ _) = KArr kmf kmp ka2 kb2
 sizeSubTargetKind _ _ _ (SubDelay _ _ _ _ _ _ _) (SSubDelay _ kk _ kh _ _) = KDelayed kk kh
+sizeSubTargetKind _ _ _ (SubCov _ _ _ _ _ _ _) (SSubCov _ _ _ _ ka2 _ _ _ _) = ka2
+sizeSubTargetKind _ _ _ (SubContra _ _ _ _ _ _ _) (SSubContra _ _ _ _ ka2 _ _ _ _) = ka2

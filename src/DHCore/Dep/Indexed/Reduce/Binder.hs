@@ -6,11 +6,11 @@
 module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instantiate, ReplacementAt (..), termAt, typeAt, evidenceAt) where
 
 import DHCore.Dep.Indexed
-import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed.Operations qualified as O
 import DHCore.Dep.Indexed.Reflect (UnitAt (..), forgetUnreflect, unitAt, unreflect (..))
 import DHCore.Dep.Sig (Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Typing (Entry, isCastNot)
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Kind (Type)
@@ -108,6 +108,9 @@ reduceBinder (ECoerceSize e sc@(SubFun _ _ _ _ _)) = do
 reduceBinder (ECoerceSize e sc@(SubDelay _ _ _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
+reduceBinder (ECloseCo tgt body) = do
+    Reduced target st <- reduceBinder body
+    pure (Reduced (ECloseCo tgt target) (SCloseCoCong st))
 reduceBinder (ELet _ _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)
 reduceBinder (EUnpackPack _ _ t x body) = Just (openBody t x body SUnpackPack)

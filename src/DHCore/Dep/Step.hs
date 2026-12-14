@@ -669,6 +669,8 @@ sizeSubUnique (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case siz
     Eq2 Refl Refl -> case sizeSubUnique b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 sizeSubUnique SSubDelay{} SSubDelay{} = Eq2 Refl Refl
+sizeSubUnique SSubCov{} SSubCov{} = Eq2 Refl Refl
+sizeSubUnique SSubContra{} SSubContra{} = Eq2 Refl Refl
 
 -- | A value does not step in any context @g@.
 valueNoStepAgree :: CtxAgree g1 g2 -> Value sig g1 e -> Step sig g2 e e' -> a
@@ -692,7 +694,11 @@ valueNoStepAgree ag VDelay s = case s of {}
 valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeRefl = case eq of {}
 valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeTrans = case eq of {}
 valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeCast = case eq of {}
+valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeConCov{} = case eq of {}
+valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeConContra{} = case eq of {}
 valueNoStepAgree ag (VCoerceSize _ vv) (SCoerceSizeCong _ s) = valueNoStepAgree ag vv s
+valueNoStepAgree ag (VCloseCo _ vv) (SCloseCoCong s) = valueNoStepAgree (CtxAgreeCons ag) vv s
+valueNoStepAgree ag (VCloseCo icv _) SCloseCoCon{} = case icv of {}
 valueNoStepAgree ag (VCon ready) (SConField s) = readyNoFieldStep literalNoReduction ready s
 valueNoStepAgree ag VSolo s = case s of {}
 valueNoStepAgree ag VLit s = case s of {}
@@ -715,6 +721,7 @@ valueNoStepAgree ag (VCastR (CRVPack vp)) (SCastRCong _ (SPackCong s)) = valueNo
 valueNoStepAgree ag (VCastR (CRVSubMult eq vv)) (SCastRCong _ s) = valueNoStepAgree ag (VSubMult eq vv) s
 valueNoStepAgree ag (VCastR CRVDelay) (SCastRCong _ s) = case s of {}
 valueNoStepAgree ag (VCastR (CRVCoerceSize eq vv)) (SCastRCong _ s) = valueNoStepAgree ag (VCoerceSize eq vv) s
+valueNoStepAgree ag (VCastR (CRVCloseCo icv vv)) (SCastRCong _ s) = valueNoStepAgree ag (VCloseCo icv vv) s
 valueNoStepAgree ag (VCastR (CRVLam lv)) (SCastRCong _ s) = lamNoStep lv s
 valueNoStepAgree ag (VCastR (CRVLam lv)) SCastRNom = case lv of {}
 valueNoStepAgree ag (VCastR (CRVLam lv)) SCastRTrans = case lv of {}
@@ -758,6 +765,7 @@ lamNoStep LVSizeSubLam s = case s of {}
 castRDelayNoStepAgree :: CtxAgree g1 g2 -> DelayValue sig g1 v -> Step sig g2 (ECastR v rco) e' -> a
 castRDelayNoStepAgree ag DVDelay s = valueNoStepAgree ag (VCastR CRVDelay) s
 castRDelayNoStepAgree ag (DVCoerceDelay v) s = valueNoStepAgree ag (VCastR (CRVCoerceSize Refl v)) s
+castRDelayNoStepAgree ag (DVCloseCoDelay v) s = valueNoStepAgree ag (VCastR (CRVCloseCo ICCVDelay v)) s
 
 -- | The step relation is deterministic in every context @g@.
 stepUniqueAgree :: CtxAgree g1 g2 -> Step sig g1 e e1 -> Step sig g2 e e2 -> e1 :~: e2
@@ -780,6 +788,12 @@ stepUniqueAgree ag (SAppL s) (SPushRAppSM fsm vv) = valueNoStepAgree (ctxAgreeSy
 stepUniqueAgree ag (SPushRAppCS _) (SPushRAppCS _) = Refl
 stepUniqueAgree ag (SPushRAppCS vv) (SAppL s) = valueNoStepAgree ag (VCastR (CRVCoerceSize Refl vv)) s
 stepUniqueAgree ag (SAppL s) (SPushRAppCS vv) = valueNoStepAgree (ctxAgreeSym ag) (VCastR (CRVCoerceSize Refl vv)) s
+stepUniqueAgree ag (SPushRAppCloseCo _) (SPushRAppCloseCo _) = Refl
+stepUniqueAgree ag (SPushRAppCloseCo vv) (SAppL s) = valueNoStepAgree ag (VCastR (CRVCloseCo ICCVArr vv)) s
+stepUniqueAgree ag (SAppL s) (SPushRAppCloseCo vv) = valueNoStepAgree (ctxAgreeSym ag) (VCastR (CRVCloseCo ICCVArr vv)) s
+stepUniqueAgree ag (SAppCloseCo _) (SAppCloseCo _) = Refl
+stepUniqueAgree ag (SAppCloseCo vv) (SAppL s) = valueNoStepAgree ag (VCloseCo ICCVArr vv) s
+stepUniqueAgree ag (SAppL s) (SAppCloseCo vv) = valueNoStepAgree (ctxAgreeSym ag) (VCloseCo ICCVArr vv) s
 stepUniqueAgree ag (SCoerceSizeAppFun _) (SCoerceSizeAppFun _) = Refl
 stepUniqueAgree ag (SCoerceSizeAppFun vv) (SAppL s) = valueNoStepAgree ag (VCoerceSize Refl vv) s
 stepUniqueAgree ag (SAppL s) (SCoerceSizeAppFun vv) = valueNoStepAgree (ctxAgreeSym ag) (VCoerceSize Refl vv) s
@@ -966,6 +980,11 @@ stepUniqueAgree ag (SCastCoerceSize eq vv) (SCastCong _ s) = valueNoStepAgree ag
 stepUniqueAgree ag (SCastCong _ s) (SCastCoerceSize eq vv) = valueNoStepAgree (ctxAgreeSym ag) (VCoerceSize eq vv) s
 stepUniqueAgree ag (SCastCoerceSize _ _) (SCastLam lv) = case lv of {}
 stepUniqueAgree ag (SCastLam lv) (SCastCoerceSize _ _) = case lv of {}
+stepUniqueAgree ag (SCastCloseCo _ _) (SCastCloseCo _ _) = Refl
+stepUniqueAgree ag (SCastCloseCo icv vv) (SCastCong _ s) = valueNoStepAgree ag (VCloseCo icv vv) s
+stepUniqueAgree ag (SCastCong _ s) (SCastCloseCo icv vv) = valueNoStepAgree (ctxAgreeSym ag) (VCloseCo icv vv) s
+stepUniqueAgree ag (SCastCloseCo _ _) (SCastLam lv) = case lv of {}
+stepUniqueAgree ag (SCastLam lv) (SCastCloseCo _ _) = case lv of {}
 stepUniqueAgree ag (SCastCong _ s) (SCastCong _ t) = case stepUniqueAgree ag s t of
     Refl -> Refl
 stepUniqueAgree ag (SCastCong _ s) (SCastLam v) = lamNoStep v s
@@ -1089,6 +1108,9 @@ stepUniqueAgree ag (SForceCong s) SForceBeta = valueNoStepAgree (ctxAgreeSym ag)
 stepUniqueAgree ag (SForceSubDelay _) (SForceSubDelay _) = Refl
 stepUniqueAgree ag (SForceSubDelay vv) (SForceCong s) = valueNoStepAgree ag (VCoerceSize Refl vv) s
 stepUniqueAgree ag (SForceCong s) (SForceSubDelay vv) = valueNoStepAgree (ctxAgreeSym ag) (VCoerceSize Refl vv) s
+stepUniqueAgree ag (SForceCloseCo _) (SForceCloseCo _) = Refl
+stepUniqueAgree ag (SForceCloseCo vv) (SForceCong s) = valueNoStepAgree ag (VCloseCo ICCVDelay vv) s
+stepUniqueAgree ag (SForceCong s) (SForceCloseCo vv) = valueNoStepAgree (ctxAgreeSym ag) (VCloseCo ICCVDelay vv) s
 stepUniqueAgree ag (SPushRForce _ _) (SPushRForce _ _) = Refl
 stepUniqueAgree ag (SPushRForce dv _) (SForceCong s) = castRDelayNoStepAgree ag dv s
 stepUniqueAgree ag (SForceCong s) (SPushRForce dv _) = castRDelayNoStepAgree (ctxAgreeSym ag) dv s
@@ -1103,6 +1125,18 @@ stepUniqueAgree ag SCoerceSizeCast SCoerceSizeCast = Refl
 stepUniqueAgree ag SCoerceSizeCast (SCoerceSizeCong eq _) = case eq of {}
 stepUniqueAgree ag (SCoerceSizeCong eq _) SCoerceSizeCast = case eq of {}
 stepUniqueAgree ag (SCoerceSizeCong _ s) (SCoerceSizeCong _ t) = case stepUniqueAgree ag s t of Refl -> Refl
+stepUniqueAgree ag (SCoerceSizeConCov _ ld1 lc1) (SCoerceSizeConCov _ ld2 lc2) = case lookupUnique ld1 ld2 of
+    Refl -> case lookupUnique lc1 lc2 of Refl -> Refl
+stepUniqueAgree ag (SCoerceSizeConCov ready _ _) (SCoerceSizeCong _ s) = valueNoStepAgree ag (VCon ready) s
+stepUniqueAgree ag (SCoerceSizeCong _ s) (SCoerceSizeConCov ready _ _) = valueNoStepAgree (ctxAgreeSym ag) (VCon ready) s
+stepUniqueAgree ag (SCoerceSizeConContra _ ld1 lc1) (SCoerceSizeConContra _ ld2 lc2) = case lookupUnique ld1 ld2 of
+    Refl -> case lookupUnique lc1 lc2 of Refl -> Refl
+stepUniqueAgree ag (SCoerceSizeConContra ready _ _) (SCoerceSizeCong _ s) = valueNoStepAgree ag (VCon ready) s
+stepUniqueAgree ag (SCoerceSizeCong _ s) (SCoerceSizeConContra ready _ _) = valueNoStepAgree (ctxAgreeSym ag) (VCon ready) s
+stepUniqueAgree ag (SCloseCoCong s) (SCloseCoCong t) = case stepUniqueAgree (CtxAgreeCons ag) s t of Refl -> Refl
+stepUniqueAgree ag (SCloseCoCong s) (SCloseCoCon ready _ _) = valueNoStepAgree (ctxAgreeSym (CtxAgreeCons ag)) (VCon ready) s
+stepUniqueAgree ag (SCloseCoCon ready _ _) (SCloseCoCong s) = valueNoStepAgree (CtxAgreeCons ag) (VCon ready) s
+stepUniqueAgree ag (SCloseCoCon _ lp1 _) (SCloseCoCon _ lp2 _) = case lookupUnique lp1 lp2 of Refl -> Refl
 
 -- | The step relation is deterministic in every context @g@.
 stepUnique :: Step sig g e e1 -> Step sig g e e2 -> e1 :~: e2
@@ -1162,6 +1196,7 @@ stepTarget sig g e st = case st of
     SCastSubMult _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastDelay -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastCoerceSize _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastCloseCo _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SUnpack _ -> case e of EUnpack _ schema p _ body -> Is (openPackBody (THidden p) (EPrivateField schema p p) body)
     SSuspendScrut s -> case e of EPrivateField schema orig cur -> case stepTarget sig g cur s of Is q -> Is (EPrivateField schema orig q)
     SSuspendPack _ _ -> case e of EPrivateField (TExists _ _ b) orig cur@(EPack _ w field) -> Is (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur))
@@ -1229,6 +1264,8 @@ stepTarget sig g e st = case st of
     SPushRAppSM _ _ -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRAppCS _ -> case e of
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
+    SPushRAppCloseCo _ -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRTApp _ -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
@@ -1308,8 +1345,45 @@ stepTarget sig g e st = case st of
         ECoerceSize e0 (SubCast sc co) -> Is (ECast (ECoerceSize (ECast e0 (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co))
     SCoerceSizeCong _ st' -> case e of
         ECoerceSize e0 sc -> case stepTarget sig g e0 st' of Is e' -> Is (ECoerceSize e' sc)
+    SCoerceSizeConCov _ ld lc -> case e of
+        ECoerceSize (ECon d c _ _ xs kos es) (SubCov _ _ pre post i j ev) -> case lookupVal sig ld of
+            Is (MkDecl _ cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    Is
+                        ( ECon
+                            d
+                            c
+                            (appendTys pre (j : post))
+                            (slotOrder slots)
+                            xs
+                            (pushSizeSubKos VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                            (pushSizeSubEs sig VarCov (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                        )
+    SCoerceSizeConContra _ ld lc -> case e of
+        ECoerceSize (ECon d c _ _ xs kos es) (SubContra _ _ pre post i j ev) -> case lookupVal sig ld of
+            Is (MkCoDecl _ cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    Is
+                        ( ECon
+                            d
+                            c
+                            (appendTys pre (j : post))
+                            (slotOrder slots)
+                            xs
+                            (pushSizeSubKos VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                            (pushSizeSubEs sig VarContra (lenTys post) (tyArgs (revTys (appendTys pre (i : post)))) (tyArgs (revTys (appendTys pre (j : post)))) ev slots xs kos es)
+                        )
     SCoerceSizeAppFun _ -> case e of
         EApp (ECoerceSize v (SubFun _ _ _ s1 s2)) arg -> Is (ECoerceSize (EApp v (ECoerceSize arg s1)) s2)
+    SCloseCoCong st' -> case e of
+        ECloseCo tgt body -> case stepTarget sig (EType (KTy TSize) : g) body st' of Is body' -> Is (ECloseCo tgt body')
+    SCloseCoCon _ lp _ -> case e of
+        ECloseCo (CCTCon d pre post plans) (ECon _ c _ ord xs kos es) -> case lookupVal plans lp of
+            Is plan -> Is (ECon d c (appendTys pre (TSizeInfty : post)) ord (pushCloseCoXs plan ord xs) (pushCloseCoKos plan ord kos) (pushCloseCoEs plan ord es))
+    SForceCloseCo _ -> case e of
+        EForce j _ (ECloseCo _ v) -> Is (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v))
+    SAppCloseCo _ -> case e of
+        EApp (ECloseCo (CCTArr _ _ _ _ tgt) v) arg -> Is (ECloseCo tgt (EApp v (shiftE Zero arg)))
     SPushRSizeOrdAppLt _ -> case e of
         ESizeOrdApp (ECastR v rco) ev ->
             Is (ECastR (ESizeOrdApp v (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))

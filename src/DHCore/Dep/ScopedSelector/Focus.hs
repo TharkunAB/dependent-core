@@ -16,8 +16,28 @@ module DHCore.Dep.ScopedSelector.Focus (
     Context (..),
     fill (..),
     CtxReady (..),
+    runtimeFieldAtAt (..),
     runtimeFieldAt (..),
+    runtimeAtAt (..),
     runtimeAt (..),
+    dropBindersAt (..),
+    dropBindersListAt (..),
+    dropBindersLit,
+    dropBindersIntAdd,
+    dropBindersApp,
+    dropBindersUnbox,
+    dropBindersCoApp,
+    dropBindersCase,
+    dropBindersCaseR,
+    dropBindersCaseLit,
+    dropBindersCon,
+    dropBindersListCons,
+    dropBindersListNil,
+    openFieldPathAt (..),
+    openContextAt (..),
+    openFocusAt,
+    openFieldReadyAt,
+    openCtxReadyAt,
     runtimeStep,
     initialRuntime,
     FieldTyped (..),
@@ -47,29 +67,34 @@ module DHCore.Dep.ScopedSelector.Focus (
 
 import DHCore.Arith (LE (..), invLESucc, leSuccR, leTrans, ltLeTrans, plusAssoc, plusComm, plusSucc)
 import DHCore.Dep.Complete (NonPrimHead (..), rClosedPrimEq, rClosedPrimNotHead)
-import DHCore.Dep.Context (NoCoer (..), noSizeSubLookup)
+import DHCore.Dep.Context (Insert (InsZ), NoCoer (..), noSizeSubLookup)
 import DHCore.Dep.Erase (eraseE (..))
+import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Eval (Progress (..), progress)
+import DHCore.Dep.Lemmas (shiftSubstE)
 import DHCore.Dep.Par (ParNom (..), stepParNom)
 import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
+import DHCore.Dep.Prim (Signed)
+import DHCore.Dep.Reflect (shiftCohRepl)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
-import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.ScopedSelector.OpenReflect (OpenStrippedLit (..), stripLitCastsOpen)
+import DHCore.Dep.ScopedSelector.Release (OpenAt (..), OpenExprAt, OpenedExpr (..), applyOpen, openUnder)
 import DHCore.Dep.Sig (Is (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), under)
 import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (algConsVal)
+import DHCore.Dep.Weaken (algConsVal, stepWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Nat.Order.Dependent (leRefl, ltSuccToLe, notLtZero)
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSnoc, starTrans)
-import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality (sym, (:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Exhaustive lexical focus via typed step lifting]
@@ -139,6 +164,7 @@ data Context
     | CastR Context RCo
     | SubMult Context SubMultCo
     | CoerceSize Context SizeSubEv
+    | CloseCo CloseCoTarget Context
     | Pack Ty Ty Context
     | PrivateField Ty Expr Context
     | ObservedField Ty Context Expr
@@ -169,6 +195,7 @@ fill (Cast q co) e = ECast (fill q e) co
 fill (CastR q rco) e = ECastR (fill q e) rco
 fill (SubMult q sc) e = ESubMult (fill q e) sc
 fill (CoerceSize q sc) e = ECoerceSize (fill q e) sc
+fill (CloseCo tgt q) e = ECloseCo tgt (fill q (shiftE Zero e))
 fill (Pack s w q) e = EPack s w (fill q e)
 fill (PrivateField s orig q) e = EPrivateField s orig (fill q e)
 fill (ObservedField s q end) e = EObservedField s (fill q e) end
@@ -197,6 +224,7 @@ data CtxReady (q :: Context) where
     CRCastR :: CtxReady q -> CtxReady (CastR q rco)
     CRSubMult :: CtxReady q -> CtxReady (SubMult q sc)
     CRCoerceSize :: CtxReady q -> CtxReady (CoerceSize q sc)
+    CRCloseCo :: CtxReady q -> CtxReady (CloseCo tgt q)
     CRPack :: CtxReady q -> CtxReady (Pack s w q)
     CRPrivateField :: CtxReady q -> CtxReady (PrivateField s orig q)
     CRObservedField :: CtxReady q -> CtxReady (ObservedField s q end)
@@ -210,72 +238,198 @@ data CtxReady (q :: Context) where
     CRConField :: FieldReady ord fp -> CtxReady q -> CtxReady (ConField d j ts ord xs ks fp q)
     CRSolo :: CtxReady q -> CtxReady (Solo q arg)
 
+-- | Drop @k@ erased binders at de Bruijn depth @d@ by substituting 'RAbsurd'.
+dropBindersAt :: Nat -> Nat -> RTerm -> RTerm
+dropBindersAt _ Zero r = r
+dropBindersAt d (Succ k) r = dropBindersAt d k (substRTerm d RAbsurd r)
+
+-- | Drop @k@ erased binders across a list of runtime terms.
+dropBindersListAt :: Nat -> Nat -> List RTerm -> List RTerm
+dropBindersListAt _ Zero rs = rs
+dropBindersListAt d (Succ k) rs = dropBindersListAt d k (substRTerms d RAbsurd rs)
+
+dropBindersLit :: foreach (d :: Nat) (k :: Nat) (l :: PrimLit) -> dropBindersAt d k (RLit l) :~: RLit l
+dropBindersLit _ Zero _ = Refl
+dropBindersLit d (Succ k) l = dropBindersLit d k l
+
+litValOf :: foreach (r :: RTerm) -> r :~: RLit l -> Is l
+litValOf (RLit l) Refl = Is l
+
+dropBindersIntAdd ::
+    foreach (d :: Nat) (k :: Nat) (w :: IntWidth) (a :: RTerm) (b :: RTerm) ->
+    dropBindersAt d k (RIntAdd w a b) :~: RIntAdd w (dropBindersAt d k a) (dropBindersAt d k b)
+dropBindersIntAdd _ Zero _ _ _ = Refl
+dropBindersIntAdd d (Succ k) w a b = dropBindersIntAdd d k w (substRTerm d RAbsurd a) (substRTerm d RAbsurd b)
+
+dropBindersApp ::
+    foreach (d :: Nat) (k :: Nat) (f :: RTerm) (a :: RTerm) ->
+    dropBindersAt d k (RApp f a) :~: RApp (dropBindersAt d k f) (dropBindersAt d k a)
+dropBindersApp _ Zero _ _ = Refl
+dropBindersApp d (Succ k) f a = dropBindersApp d k (substRTerm d RAbsurd f) (substRTerm d RAbsurd a)
+
+dropBindersUnbox ::
+    foreach (d :: Nat) (k :: Nat) (f :: RTerm) ->
+    dropBindersAt d k (RUnbox f) :~: RUnbox (dropBindersAt d k f)
+dropBindersUnbox _ Zero _ = Refl
+dropBindersUnbox d (Succ k) f = dropBindersUnbox d k (substRTerm d RAbsurd f)
+
+dropBindersCoApp ::
+    foreach (d :: Nat) (k :: Nat) (f :: RTerm) ->
+    dropBindersAt d k (RCoApp f) :~: RCoApp (dropBindersAt d k f)
+dropBindersCoApp _ Zero _ = Refl
+dropBindersCoApp d (Succ k) f = dropBindersCoApp d k (substRTerm d RAbsurd f)
+
+dropBindersCase ::
+    foreach (d :: Nat) (k :: Nat) (s :: RTerm) (as :: List RTerm) ->
+    dropBindersAt d k (RCase s as) :~: RCase (dropBindersAt d k s) (dropBindersListAt d k as)
+dropBindersCase _ Zero _ _ = Refl
+dropBindersCase d (Succ k) s as = dropBindersCase d k (substRTerm d RAbsurd s) (substRTerms d RAbsurd as)
+
+dropBindersCaseR ::
+    foreach (d :: Nat) (k :: Nat) (s :: RTerm) (as :: List RTerm) ->
+    dropBindersAt d k (RCaseR s as) :~: RCaseR (dropBindersAt d k s) (dropBindersListAt d k as)
+dropBindersCaseR _ Zero _ _ = Refl
+dropBindersCaseR d (Succ k) s as = dropBindersCaseR d k (substRTerm d RAbsurd s) (substRTerms d RAbsurd as)
+
+dropBindersCaseLit ::
+    foreach (d :: Nat) (k :: Nat) (s :: RTerm) (ks :: List PrimLit) (as :: List RTerm) (def :: RTerm) ->
+    dropBindersAt d k (RCaseLit s ks as def)
+        :~: RCaseLit (dropBindersAt d k s) ks (dropBindersListAt (Succ d) k as) (dropBindersAt (Succ d) k def)
+dropBindersCaseLit _ Zero _ _ _ _ = Refl
+dropBindersCaseLit d (Succ k) s ks as def =
+    dropBindersCaseLit d k (substRTerm d RAbsurd s) ks (substRTerms (Succ d) RAbsurd as) (substRTerm (Succ d) RAbsurd def)
+
+dropBindersCon ::
+    foreach (d :: Nat) (k :: Nat) (dc :: Nat) (j :: Nat) (ord :: List SlotTag) (es :: List RTerm) ->
+    dropBindersAt d k (RCon dc j ord es) :~: RCon dc j ord (dropBindersListAt d k es)
+dropBindersCon _ Zero _ _ _ _ = Refl
+dropBindersCon d (Succ k) dc j ord es = dropBindersCon d k dc j ord (substRTerms d RAbsurd es)
+
+dropBindersListCons ::
+    foreach (d :: Nat) (k :: Nat) (x :: RTerm) (xs :: List RTerm) ->
+    dropBindersListAt d k (x : xs) :~: (dropBindersAt d k x : dropBindersListAt d k xs)
+dropBindersListCons _ Zero _ _ = Refl
+dropBindersListCons d (Succ k) x xs = dropBindersListCons d k (substRTerm d RAbsurd x) (substRTerms d RAbsurd xs)
+
+dropBindersListNil :: foreach (d :: Nat) (k :: Nat) -> dropBindersListAt d k [] :~: []
+dropBindersListNil _ Zero = Refl
+dropBindersListNil d (Succ k) = dropBindersListNil d k
+
 -- | Close an inactive runtime expression using the original package @p@.
 type CloseSibling p r = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd r)
 
 -- | Close a list of inactive runtime expressions using the original package @p@.
 type CloseSiblings p rs = substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd rs)
 
+-- | Runtime constructor arguments beneath @k@ erased size binders with @h@ at the active strict slot and inactive copies at @p@.
+runtimeFieldAtAt :: Nat -> Expr -> FieldPath -> RTerm -> List RTerm
+runtimeFieldAtAt k p (FHere rest) h = h : substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (eraseTerms rest)))
+runtimeFieldAtAt k p (FAfterPrim x fp) h = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm x))) : runtimeFieldAtAt k p fp h
+runtimeFieldAtAt k p (FAfterLazy x fp) h = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm x))) : runtimeFieldAtAt k p fp h
+runtimeFieldAtAt k p (FAfterErased fp) h = runtimeFieldAtAt k p fp h
+
 -- | Runtime constructor arguments with @h@ at the active strict slot and inactive copies at @p@.
 runtimeFieldAt :: Expr -> FieldPath -> RTerm -> List RTerm
-runtimeFieldAt p (FHere rest) h = h : substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (eraseTerms rest))
-runtimeFieldAt p (FAfterPrim x fp) h = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm x)) : runtimeFieldAt p fp h
-runtimeFieldAt p (FAfterLazy x fp) h = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm x)) : runtimeFieldAt p fp h
-runtimeFieldAt p (FAfterErased fp) h = runtimeFieldAt p fp h
+runtimeFieldAt p fp h = runtimeFieldAtAt Zero p fp h
+
+-- | Runtime term beneath @k@ erased size binders with @h@ at the active focus and every inactive sibling at @p@.
+runtimeAtAt :: Nat -> Expr -> Context -> RTerm -> RTerm
+runtimeAtAt _ _ Hole h = h
+runtimeAtAt k p (CtxIntAddLeft w q b) h =
+    RIntAdd w (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm b))))
+runtimeAtAt k p (CtxIntAddRight w a q) h =
+    RIntAdd w (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm a)))) (runtimeAtAt k p q h)
+runtimeAtAt k p (Fun q arg) h = RApp (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm arg))))
+runtimeAtAt k p (Solo q arg) h = RApp (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm arg))))
+runtimeAtAt k p (CtxTApp q _) h = RUnbox (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxCoApp q _) h = RCoApp (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxCoAppR q _) h = RCoApp (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxSizeOrdApp q _) h = RCoApp (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxSizeSubApp q _) h = RCoApp (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxForce _ _ q) h = RCoApp (RUnbox (RUnbox (runtimeAtAt k p q h)))
+runtimeAtAt k p (Cast q _) h = runtimeAtAt k p q h
+runtimeAtAt k p (CastR q _) h = runtimeAtAt k p q h
+runtimeAtAt k p (SubMult q _) h = runtimeAtAt k p q h
+runtimeAtAt k p (CoerceSize q _) h = runtimeAtAt k p q h
+runtimeAtAt k p (CloseCo _ q) h = runtimeAtAt (Succ k) p q h
+runtimeAtAt k p (Pack _ _ q) h = runtimeAtAt k p q h
+runtimeAtAt k p (PrivateField _ _ q) h = runtimeAtAt k p q h
+runtimeAtAt k p (ObservedField _ q _) h = runtimeAtAt k p q h
+runtimeAtAt k p (ObservedCase _ orig q _ arms) h =
+    RCase (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))))))
+runtimeAtAt k p (UnpackNested _ q _ arms) h =
+    RCase (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))))))
+runtimeAtAt k p (UnpackCase _ q _ arms) h =
+    RCase (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (substRTerms Zero RAbsurd (eraseTerms arms)))))
+runtimeAtAt k p (Match q _ m u) h =
+    RCase (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm m))) : substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm u))) : [])
+runtimeAtAt k p (CaseLit q _ ks arms def) h =
+    RCaseLit
+        (runtimeAtAt k p q h)
+        ks
+        (substRTerms (Succ Zero) (shiftRTerm Zero (eraseTerm p)) (substRTerms (Succ (Succ Zero)) RAbsurd (dropBindersListAt (Succ Zero) k (eraseTerms arms))))
+        (substRTerm (Succ Zero) (shiftRTerm Zero (eraseTerm p)) (substRTerm (Succ (Succ Zero)) RAbsurd (dropBindersAt (Succ Zero) k (eraseTerm def))))
+runtimeAtAt k p (Case _ q _ arms) h = RCase (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (eraseTerms arms))))
+runtimeAtAt k p (CaseR _ _ q _ _ arms) h = RCaseR (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (eraseTerms arms))))
+runtimeAtAt k p (ConField d j _ ord _ _ fp q) h = RCon (Succ d) j ord (runtimeFieldAtAt k p fp (runtimeAtAt k p q h))
 
 -- | Runtime term with @h@ at the active focus and every inactive sibling at @p@.
 runtimeAt :: Expr -> Context -> RTerm -> RTerm
-runtimeAt _ Hole h = h
-runtimeAt p (CtxIntAddLeft w q b) h =
-    RIntAdd w (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm b)))
-runtimeAt p (CtxIntAddRight w a q) h =
-    RIntAdd w (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm a))) (runtimeAt p q h)
-runtimeAt p (Fun q arg) h = RApp (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm arg)))
-runtimeAt p (Solo q arg) h = RApp (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm arg)))
-runtimeAt p (CtxTApp q _) h = RUnbox (runtimeAt p q h)
-runtimeAt p (CtxCoApp q _) h = RCoApp (runtimeAt p q h)
-runtimeAt p (CtxCoAppR q _) h = RCoApp (runtimeAt p q h)
-runtimeAt p (CtxSizeOrdApp q _) h = RCoApp (runtimeAt p q h)
-runtimeAt p (CtxSizeSubApp q _) h = RCoApp (runtimeAt p q h)
-runtimeAt p (CtxForce _ _ q) h = RCoApp (RUnbox (RUnbox (runtimeAt p q h)))
-runtimeAt p (Cast q _) h = runtimeAt p q h
-runtimeAt p (CastR q _) h = runtimeAt p q h
-runtimeAt p (SubMult q _) h = runtimeAt p q h
-runtimeAt p (CoerceSize q _) h = runtimeAt p q h
-runtimeAt p (Pack _ _ q) h = runtimeAt p q h
-runtimeAt p (PrivateField _ _ q) h = runtimeAt p q h
-runtimeAt p (ObservedField _ q _) h = runtimeAt p q h
-runtimeAt p (ObservedCase _ orig q _ arms) h =
-    RCase (runtimeAt p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))))
-runtimeAt p (UnpackNested _ q _ arms) h =
-    RCase (runtimeAt p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))))
-runtimeAt p (UnpackCase _ q _ arms) h =
-    RCase (runtimeAt p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (substRTerms Zero RAbsurd (eraseTerms arms))))
-runtimeAt p (Match q _ m u) h =
-    RCase (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm m)) : substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm u)) : [])
-runtimeAt p (CaseLit q _ ks arms def) h =
-    RCaseLit
-        (runtimeAt p q h)
-        ks
-        (substRTerms (Succ Zero) (shiftRTerm Zero (eraseTerm p)) (substRTerms (Succ (Succ Zero)) RAbsurd (eraseTerms arms)))
-        (substRTerm (Succ Zero) (shiftRTerm Zero (eraseTerm p)) (substRTerm (Succ (Succ Zero)) RAbsurd (eraseTerm def)))
-runtimeAt p (Case _ q _ arms) h = RCase (runtimeAt p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))
-runtimeAt p (CaseR _ _ q _ _ arms) h = RCaseR (runtimeAt p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))
-runtimeAt p (ConField d j _ ord _ _ fp q) h = RCon (Succ d) j ord (runtimeFieldAt p fp (runtimeAt p q h))
+runtimeAt p q h = runtimeAtAt Zero p q h
 
--- | Lift a runtime step through a constructor field path.
-runtimeFieldStep ::
-    foreach (p :: Expr) (ord :: List SlotTag) (fp :: FieldPath) ->
+-- | Lift a runtime step through a constructor field path beneath @k@ erased binders.
+runtimeFieldStepAt ::
+    foreach (k :: Nat) (p :: Expr) (ord :: List SlotTag) (fp :: FieldPath) ->
     FieldReady ord fp ->
     RStep x y ->
-    FieldStep RLit RStep ord (runtimeFieldAt p fp x) (runtimeFieldAt p fp y)
-runtimeFieldStep _ _ (FHere _) FRHere st = FieldHere st
-runtimeFieldStep p (_ : ord) (FAfterPrim _ fp) (FRAfterPrim Refl rest) st =
-    FieldPastPrim (runtimeFieldStep p ord fp rest st)
-runtimeFieldStep p (_ : ord) (FAfterLazy _ fp) (FRAfterLazy tag rest) st =
-    FieldPastLazy tag (runtimeFieldStep p ord fp rest st)
-runtimeFieldStep p (_ : ord) (FAfterErased fp) (FRAfterErased tag rest) st =
-    FieldPastErased tag (runtimeFieldStep p ord fp rest st)
+    FieldStep RLit RStep ord (runtimeFieldAtAt k p fp x) (runtimeFieldAtAt k p fp y)
+runtimeFieldStepAt _ _ _ (FHere _) FRHere st = FieldHere st
+runtimeFieldStepAt k p (_ : ord) (FAfterPrim x fp) (FRAfterPrim eq rest) st =
+    case litValOf (eraseTerm x) eq of
+        Is l -> case eq of
+            Refl -> case dropBindersLit Zero k l of
+                Refl -> FieldPastPrim (runtimeFieldStepAt k p ord fp rest st)
+runtimeFieldStepAt k p (_ : ord) (FAfterLazy _ fp) (FRAfterLazy tag rest) st =
+    FieldPastLazy tag (runtimeFieldStepAt k p ord fp rest st)
+runtimeFieldStepAt k p (_ : ord) (FAfterErased fp) (FRAfterErased tag rest) st =
+    FieldPastErased tag (runtimeFieldStepAt k p ord fp rest st)
+
+-- | Lift a real runtime step at the unique active focus of any 'Context' beneath @k@ erased binders.
+runtimeStepAt ::
+    foreach (k :: Nat) (p :: Expr) (q :: Context) ->
+    CtxReady q ->
+    RStep x y ->
+    RStep (runtimeAtAt k p q x) (runtimeAtAt k p q y)
+runtimeStepAt _ _ Hole CRHole st = st
+runtimeStepAt k p (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
+    case dropBindersLit Zero k (LInt n) of
+        Refl -> RSIntAddRight (runtimeStepAt k p q rq st)
+runtimeStepAt k p (Fun q _) (CRFun rq) st = RSAppL (runtimeStepAt k p q rq st)
+runtimeStepAt k p (Solo q _) (CRSolo rq) st = RSAppL (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxSizeOrdApp q _) (CRSizeOrdApp rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxSizeSubApp q _) (CRSizeSubApp rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxForce _ _ q) (CRForce rq) st = RSCoAppCong (RSUnboxCong (RSUnboxCong (runtimeStepAt k p q rq st)))
+runtimeStepAt k p (Cast q _) (CRCast rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (CastR q _) (CRCastR rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (SubMult q _) (CRSubMult rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (CoerceSize q _) (CRCoerceSize rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (CloseCo _ q) (CRCloseCo rq) st = runtimeStepAt (Succ k) p q rq st
+runtimeStepAt k p (Pack _ _ q) (CRPack rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (PrivateField _ _ q) (CRPrivateField rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (ObservedField _ q _) (CRObservedField rq) st = runtimeStepAt k p q rq st
+runtimeStepAt k p (ObservedCase _ _ q _ _) (CRObservedCase rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (UnpackNested _ q _ _) (CRUnpackNested rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (UnpackCase _ q _ _) (CRUnpackCase rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (Match q _ _ _) (CRMatch rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CaseLit q _ _ _ _) (CRCaseLit rq) st = RSCaseLitScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (Case _ q _ _) (CRCase rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CaseR _ _ q _ _ _) (CRCaseR rq) st = RSCaseRScrut (runtimeStepAt k p q rq st)
+runtimeStepAt k p (ConField _ _ _ ord _ _ fp q) (CRConField fr rq) st =
+    RSConField (runtimeFieldStepAt k p ord fp fr (runtimeStepAt k p q rq st))
 
 -- | Lift a real runtime step at the unique active focus of any 'Context'.
 runtimeStep ::
@@ -283,374 +437,391 @@ runtimeStep ::
     CtxReady q ->
     RStep x y ->
     RStep (runtimeAt p q x) (runtimeAt p q y)
-runtimeStep _ Hole CRHole st = st
-runtimeStep p (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (runtimeStep p q rq st)
-runtimeStep p (CtxIntAddRight _ _ q) (CRIntAddRight _ Refl rq) st = RSIntAddRight (runtimeStep p q rq st)
-runtimeStep p (Fun q _) (CRFun rq) st = RSAppL (runtimeStep p q rq st)
-runtimeStep p (Solo q _) (CRSolo rq) st = RSAppL (runtimeStep p q rq st)
-runtimeStep p (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStep p q rq st)
-runtimeStep p (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStep p q rq st)
-runtimeStep p (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStep p q rq st)
-runtimeStep p (CtxSizeOrdApp q _) (CRSizeOrdApp rq) st = RSCoAppCong (runtimeStep p q rq st)
-runtimeStep p (CtxSizeSubApp q _) (CRSizeSubApp rq) st = RSCoAppCong (runtimeStep p q rq st)
-runtimeStep p (CtxForce _ _ q) (CRForce rq) st = RSCoAppCong (RSUnboxCong (RSUnboxCong (runtimeStep p q rq st)))
-runtimeStep p (Cast q _) (CRCast rq) st = runtimeStep p q rq st
-runtimeStep p (CastR q _) (CRCastR rq) st = runtimeStep p q rq st
-runtimeStep p (SubMult q _) (CRSubMult rq) st = runtimeStep p q rq st
-runtimeStep p (CoerceSize q _) (CRCoerceSize rq) st = runtimeStep p q rq st
-runtimeStep p (Pack _ _ q) (CRPack rq) st = runtimeStep p q rq st
-runtimeStep p (PrivateField _ _ q) (CRPrivateField rq) st = runtimeStep p q rq st
-runtimeStep p (ObservedField _ q _) (CRObservedField rq) st = runtimeStep p q rq st
-runtimeStep p (ObservedCase _ _ q _ _) (CRObservedCase rq) st = RSCaseScrut (runtimeStep p q rq st)
-runtimeStep p (UnpackNested _ q _ _) (CRUnpackNested rq) st = RSCaseScrut (runtimeStep p q rq st)
-runtimeStep p (UnpackCase _ q _ _) (CRUnpackCase rq) st = RSCaseScrut (runtimeStep p q rq st)
-runtimeStep p (Match q _ _ _) (CRMatch rq) st = RSCaseScrut (runtimeStep p q rq st)
-runtimeStep p (CaseLit q _ _ _ _) (CRCaseLit rq) st = RSCaseLitScrut (runtimeStep p q rq st)
-runtimeStep p (Case _ q _ _) (CRCase rq) st = RSCaseScrut (runtimeStep p q rq st)
-runtimeStep p (CaseR _ _ q _ _ _) (CRCaseR rq) st = RSCaseRScrut (runtimeStep p q rq st)
-runtimeStep p (ConField _ _ _ ord _ _ fp q) (CRConField fr rq) st =
-    RSConField (runtimeFieldStep p ord fp fr (runtimeStep p q rq st))
+runtimeStep = runtimeStepAt Zero
 
--- | Entering a field path matches the ordinary closed runtime list.
-initialFieldRuntime ::
-    foreach (p :: Expr) (fp :: FieldPath) (q :: Context) ->
-    CloseSiblings p (eraseTerms (fillField fp (fill q (EVar Zero))))
-        :~: runtimeFieldAt p fp (runtimeAt p q (eraseTerm p))
-initialFieldRuntime p (FHere _) q = case initialRuntime p q of Refl -> Refl
-initialFieldRuntime p (FAfterPrim _ fp) q = case initialFieldRuntime p fp q of Refl -> Refl
-initialFieldRuntime p (FAfterLazy _ fp) q = case initialFieldRuntime p fp q of Refl -> Refl
-initialFieldRuntime p (FAfterErased fp) q = initialFieldRuntime p fp q
+-- | Distribute 'CloseSibling' and 'dropBindersListAt' across 'eraseFieldCtx'.
+closeSiblingEraseFieldCtxAt ::
+    foreach (p :: Expr) (k :: Nat) (fp :: FieldPath) (h :: RTerm) ->
+    CloseSiblings p (dropBindersListAt Zero k (eraseFieldCtx fp h))
+        :~: runtimeFieldAtAt k p fp (CloseSibling p (dropBindersAt Zero k h))
+closeSiblingEraseFieldCtxAt _ k (FHere rest) h = case dropBindersListCons Zero k h (eraseTerms rest) of Refl -> Refl
+closeSiblingEraseFieldCtxAt p k (FAfterPrim x fp) h =
+    case dropBindersListCons Zero k (eraseTerm x) (eraseFieldCtx fp h) of
+        Refl -> case closeSiblingEraseFieldCtxAt p k fp h of Refl -> Refl
+closeSiblingEraseFieldCtxAt p k (FAfterLazy x fp) h =
+    case dropBindersListCons Zero k (eraseTerm x) (eraseFieldCtx fp h) of
+        Refl -> case closeSiblingEraseFieldCtxAt p k fp h of Refl -> Refl
+closeSiblingEraseFieldCtxAt p k (FAfterErased fp) h = closeSiblingEraseFieldCtxAt p k fp h
+
+-- | Distribute 'CloseSibling' and 'dropBindersAt' across 'eraseCtx'.
+closeSiblingEraseCtxAt ::
+    foreach (p :: Expr) (k :: Nat) (q :: Context) (h :: RTerm) ->
+    CloseSibling p (dropBindersAt Zero k (eraseCtx q h))
+        :~: runtimeAtAt k p q (CloseSibling p (dropBindersAt Zero k h))
+closeSiblingEraseCtxAt _ _ Hole _ = Refl
+closeSiblingEraseCtxAt p k (CtxIntAddLeft w q b) h =
+    case dropBindersIntAdd Zero k w (eraseCtx q h) (eraseTerm b) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxIntAddRight w a q) h =
+    case dropBindersIntAdd Zero k w (eraseTerm a) (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Fun q arg) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Solo q arg) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxTApp q _) h =
+    case dropBindersUnbox Zero k (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxCoApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxCoAppR q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxSizeOrdApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxSizeSubApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxForce _ _ q) h =
+    case dropBindersCoApp Zero k (RUnbox (RUnbox (eraseCtx q h))) of
+        Refl -> case dropBindersUnbox Zero k (RUnbox (eraseCtx q h)) of
+            Refl -> case dropBindersUnbox Zero k (eraseCtx q h) of
+                Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Cast q _) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (CastR q _) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (SubMult q _) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (CoerceSize q _) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (CloseCo _ q) h =
+    case closeSiblingEraseCtxAt p (Succ k) q (shiftRTerm Zero h) of
+        Refl -> case substShiftRTerm Zero RAbsurd h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Pack _ _ q) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (PrivateField _ _ q) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (ObservedField _ q _) h = closeSiblingEraseCtxAt p k q h
+closeSiblingEraseCtxAt p k (ObservedCase _ orig q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (UnpackNested _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (UnpackCase _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero RAbsurd (eraseTerms arms)) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Match q _ m u) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerm m : eraseTerm u : []) of
+        Refl -> case dropBindersListCons Zero k (eraseTerm m) (eraseTerm u : []) of
+            Refl -> case dropBindersListCons Zero k (eraseTerm u) [] of
+                Refl -> case dropBindersListNil Zero k of
+                    Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CaseLit q _ ks arms def) h =
+    case dropBindersCaseLit Zero k (eraseCtx q h) ks (eraseTerms arms) (eraseTerm def) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (Case _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerms arms) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CaseR _ _ q _ _ arms) h =
+    case dropBindersCaseR Zero k (eraseCtx q h) (eraseTerms arms) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (ConField d j _ ord _ _ fp q) h =
+    case dropBindersCon Zero k (Succ d) j ord (eraseFieldCtx fp (eraseCtx q h)) of
+        Refl -> case closeSiblingEraseFieldCtxAt p k fp (eraseCtx q h) of
+            Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
 
 -- | Entering any 'Context' preserves the exact closed runtime term.
 initialRuntime ::
     foreach (p :: Expr) (q :: Context) ->
     CloseSibling p (eraseTerm (fill q (EVar Zero))) :~: runtimeAt p q (eraseTerm p)
-initialRuntime _ Hole = Refl
-initialRuntime p (CtxIntAddLeft _ q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxIntAddRight _ _ q) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (Fun q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (Solo q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxTApp q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxCoApp q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxCoAppR q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxSizeOrdApp q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxSizeSubApp q _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CtxForce _ _ q) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (Cast q _) = initialRuntime p q
-initialRuntime p (CastR q _) = initialRuntime p q
-initialRuntime p (SubMult q _) = initialRuntime p q
-initialRuntime p (CoerceSize q _) = initialRuntime p q
-initialRuntime p (Pack _ _ q) = initialRuntime p q
-initialRuntime p (PrivateField _ _ q) = initialRuntime p q
-initialRuntime p (ObservedField _ q _) = initialRuntime p q
-initialRuntime p (ObservedCase _ _ q _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (UnpackNested _ q _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (UnpackCase _ q _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (Match q _ _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CaseLit q _ _ _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (Case _ q _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (CaseR _ _ q _ _ _) = case initialRuntime p q of Refl -> Refl
-initialRuntime p (ConField _ _ _ _ _ _ fp q) = case initialFieldRuntime p fp q of Refl -> Refl
+initialRuntime p q = case eraseFill q (EVar Zero) of
+    Refl -> closeSiblingEraseCtxAt p Zero q (RVar Zero)
 
--- | Substitute @(w, s)@ in a type or coercion at depth 0/1.
-type OpenTy w s t = substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) t)
+-- | Open inactive siblings in a 'FieldPath' at depth @c@.
+openFieldPathAt :: Nat -> Repl -> Repl -> FieldPath -> FieldPath
+openFieldPathAt c rW rO (FHere rest) = FHere (substEs c rO (substEs (Succ c) rW rest))
+openFieldPathAt c rW rO (FAfterPrim x fp) = FAfterPrim (substE c rO (substE (Succ c) rW x)) (openFieldPathAt c rW rO fp)
+openFieldPathAt c rW rO (FAfterLazy x fp) = FAfterLazy (substE c rO (substE (Succ c) rW x)) (openFieldPathAt c rW rO fp)
+openFieldPathAt c rW rO (FAfterErased fp) = FAfterErased (openFieldPathAt c rW rO fp)
 
-type OpenTys w s ts = substTys Zero (termRepl s) (substTys (Succ Zero) (shiftRepl Zero (typeRepl w)) ts)
-type OpenCo w s co = substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co)
-type OpenRCo w s rco = substRCo Zero (termRepl s) (substRCo (Succ Zero) (shiftRepl Zero (typeRepl w)) rco)
-type OpenRArgs w s kos = substRArgs Zero (termRepl s) (substRArgs (Succ Zero) (shiftRepl Zero (typeRepl w)) kos)
-
--- | Open inactive siblings in a 'FieldPath'.
-openFieldPath :: Ty -> Expr -> FieldPath -> FieldPath
-openFieldPath w s (FHere rest) = FHere (substEs Zero (termRepl s) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) rest))
-openFieldPath w s (FAfterPrim x fp) = FAfterPrim (openPackBody w s x) (openFieldPath w s fp)
-openFieldPath w s (FAfterLazy x fp) = FAfterLazy (openPackBody w s x) (openFieldPath w s fp)
-openFieldPath w s (FAfterErased fp) = FAfterErased (openFieldPath w s fp)
-
--- | Open all inactive annotations and siblings in a 'Context', keeping the unique focus open.
-openContext :: Ty -> Expr -> Context -> Context
-openContext _ _ Hole = Hole
-openContext w s (CtxIntAddLeft n q b) = CtxIntAddLeft n (openContext w s q) (openPackBody w s b)
-openContext w s (CtxIntAddRight n a q) = CtxIntAddRight n (openPackBody w s a) (openContext w s q)
-openContext w s (Fun q a) = Fun (openContext w s q) (openPackBody w s a)
-openContext w s (Solo q a) = Solo (openContext w s q) (openPackBody w s a)
-openContext w s (CtxTApp q t) = CtxTApp (openContext w s q) (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) t))
-openContext w s (CtxCoApp q co) = CtxCoApp (openContext w s q) (substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co))
-openContext w s (CtxCoAppR q rco) = CtxCoAppR (openContext w s q) (substRCo Zero (termRepl s) (substRCo (Succ Zero) (shiftRepl Zero (typeRepl w)) rco))
-openContext w s (CtxSizeOrdApp q ev) = CtxSizeOrdApp (openContext w s q) (substSizeOrd Zero (termRepl s) (substSizeOrd (Succ Zero) (shiftRepl Zero (typeRepl w)) ev))
-openContext w s (CtxSizeSubApp q ev) = CtxSizeSubApp (openContext w s q) (substSizeSub Zero (termRepl s) (substSizeSub (Succ Zero) (shiftRepl Zero (typeRepl w)) ev))
-openContext w s (CtxForce j ev q) =
+-- | Open all inactive annotations and siblings in a 'Context' at depth @c@.
+openContextAt :: Nat -> Repl -> Repl -> Context -> Context
+openContextAt _ _ _ Hole = Hole
+openContextAt c rW rO (CtxIntAddLeft w q b) = CtxIntAddLeft w (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW b))
+openContextAt c rW rO (CtxIntAddRight w a q) = CtxIntAddRight w (substE c rO (substE (Succ c) rW a)) (openContextAt c rW rO q)
+openContextAt c rW rO (Fun q arg) = Fun (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
+openContextAt c rW rO (Solo q arg) = Solo (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
+openContextAt c rW rO (CtxTApp q t) = CtxTApp (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW t))
+openContextAt c rW rO (CtxCoApp q co) = CtxCoApp (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
+openContextAt c rW rO (CtxCoAppR q rco) = CtxCoAppR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
+openContextAt c rW rO (CtxSizeOrdApp q ev) = CtxSizeOrdApp (openContextAt c rW rO q) (substSizeOrd c rO (substSizeOrd (Succ c) rW ev))
+openContextAt c rW rO (CtxSizeSubApp q ev) = CtxSizeSubApp (openContextAt c rW rO q) (substSizeSub c rO (substSizeSub (Succ c) rW ev))
+openContextAt c rW rO (CtxForce j ev q) =
     CtxForce
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) j))
-        (substSizeOrd Zero (termRepl s) (substSizeOrd (Succ Zero) (shiftRepl Zero (typeRepl w)) ev))
-        (openContext w s q)
-openContext w s (Cast q co) = Cast (openContext w s q) (substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co))
-openContext w s (CastR q rco) = CastR (openContext w s q) (substRCo Zero (termRepl s) (substRCo (Succ Zero) (shiftRepl Zero (typeRepl w)) rco))
-openContext w s (SubMult q sc) = SubMult (openContext w s q) (substSubMultCo Zero (termRepl s) (substSubMultCo (Succ Zero) (shiftRepl Zero (typeRepl w)) sc))
-openContext w s (CoerceSize q sc) = CoerceSize (openContext w s q) (substSizeSub Zero (termRepl s) (substSizeSub (Succ Zero) (shiftRepl Zero (typeRepl w)) sc))
-openContext w s (Pack ty tw q) =
-    Pack
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) tw))
-        (openContext w s q)
-openContext w s (PrivateField ty orig q) =
-    PrivateField
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (openPackBody w s orig)
-        (openContext w s q)
-openContext w s (ObservedField ty q end) =
-    ObservedField
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (openContext w s q)
-        (openPackBody w s end)
-openContext w s (ObservedCase ty orig q r arms) =
+        (substTy c rO (substTy (Succ c) rW j))
+        (substSizeOrd c rO (substSizeOrd (Succ c) rW ev))
+        (openContextAt c rW rO q)
+openContextAt c rW rO (Cast q co) = Cast (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
+openContextAt c rW rO (CastR q rco) = CastR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
+openContextAt c rW rO (SubMult q sc) = SubMult (openContextAt c rW rO q) (substSubMultCo c rO (substSubMultCo (Succ c) rW sc))
+openContextAt c rW rO (CoerceSize q sc) = CoerceSize (openContextAt c rW rO q) (substSizeSub c rO (substSizeSub (Succ c) rW sc))
+openContextAt c rW rO (CloseCo tgt q) =
+    CloseCo
+        (substCloseCoTarget c rO (substCloseCoTarget (Succ c) rW tgt))
+        (openContextAt (Succ c) (shiftRepl Zero rW) (shiftRepl Zero rO) q)
+openContextAt c rW rO (Pack ty tw q) =
+    Pack (substTy c rO (substTy (Succ c) rW ty)) (substTy c rO (substTy (Succ c) rW tw)) (openContextAt c rW rO q)
+openContextAt c rW rO (PrivateField ty orig q) =
+    PrivateField (substTy c rO (substTy (Succ c) rW ty)) (substE c rO (substE (Succ c) rW orig)) (openContextAt c rW rO q)
+openContextAt c rW rO (ObservedField ty q end) =
+    ObservedField (substTy c rO (substTy (Succ c) rW ty)) (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW end))
+openContextAt c rW rO (ObservedCase ty orig q r arms) =
     ObservedCase
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (openPackBody w s orig)
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        ( substEs
-            (Succ (Succ Zero))
-            (shiftRepl Zero (shiftRepl Zero (termRepl s)))
-            (substEs (Succ (Succ (Succ Zero))) (shiftRepl Zero (shiftRepl Zero (shiftRepl Zero (typeRepl w)))) arms)
-        )
-openContext w s (UnpackNested ty q r arms) =
+        (substTy c rO (substTy (Succ c) rW ty))
+        (substE c rO (substE (Succ c) rW orig))
+        (openContextAt c rW rO q)
+        (substTy c rO (substTy (Succ c) rW r))
+        (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero rO)) (substEs (Succ (Succ (Succ c))) (shiftRepl Zero (shiftRepl Zero rW)) arms))
+openContextAt c rW rO (UnpackNested ty q r arms) =
     UnpackNested
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        ( substEs
-            (Succ (Succ Zero))
-            (shiftRepl Zero (shiftRepl Zero (termRepl s)))
-            (substEs (Succ (Succ (Succ Zero))) (shiftRepl Zero (shiftRepl Zero (shiftRepl Zero (typeRepl w)))) arms)
-        )
-openContext w s (UnpackCase ty q r arms) =
+        (substTy c rO (substTy (Succ c) rW ty))
+        (openContextAt c rW rO q)
+        (substTy c rO (substTy (Succ c) rW r))
+        (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero rO)) (substEs (Succ (Succ (Succ c))) (shiftRepl Zero (shiftRepl Zero rW)) arms))
+openContextAt c rW rO (UnpackCase ty q r arms) =
     UnpackCase
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) ty))
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        ( substEs
-            (Succ Zero)
-            (shiftRepl Zero (termRepl s))
-            (substEs (Succ (Succ Zero)) (shiftRepl Zero (shiftRepl Zero (typeRepl w))) arms)
-        )
-openContext w s (Match q r m u) =
+        (substTy c rO (substTy (Succ c) rW ty))
+        (openContextAt c rW rO q)
+        (substTy c rO (substTy (Succ c) rW r))
+        (substEs (Succ c) (shiftRepl Zero rO) (substEs (Succ (Succ c)) (shiftRepl Zero rW) arms))
+openContextAt c rW rO (Match q r m u) =
     Match
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        (openPackBody w s m)
-        (openPackBody w s u)
-openContext w s (CaseLit q r ks arms def) =
+        (openContextAt c rW rO q)
+        (substTy c rO (substTy (Succ c) rW r))
+        (substE c rO (substE (Succ c) rW m))
+        (substE c rO (substE (Succ c) rW u))
+openContextAt c rW rO (CaseLit q r ks arms def) =
     CaseLit
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
+        (openContextAt c rW rO q)
+        (substTy c rO (substTy (Succ c) rW r))
         ks
-        ( substEs
-            (Succ Zero)
-            (shiftRepl Zero (termRepl s))
-            (substEs (Succ (Succ Zero)) (shiftRepl Zero (shiftRepl Zero (typeRepl w))) arms)
-        )
-        ( substE
-            (Succ Zero)
-            (shiftRepl Zero (termRepl s))
-            (substE (Succ (Succ Zero)) (shiftRepl Zero (shiftRepl Zero (typeRepl w))) def)
-        )
-openContext w s (Case qm q r arms) =
-    Case
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) qm))
-        (openContext w s q)
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        (substEs Zero (termRepl s) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
-openContext w s (CaseR qm i q co r arms) =
+        (substEs (Succ c) (shiftRepl Zero rO) (substEs (Succ (Succ c)) (shiftRepl Zero rW) arms))
+        (substE (Succ c) (shiftRepl Zero rO) (substE (Succ (Succ c)) (shiftRepl Zero rW) def))
+openContextAt c rW rO (Case qm q r arms) =
+    Case (substTy c rO (substTy (Succ c) rW qm)) (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW r)) (substEs c rO (substEs (Succ c) rW arms))
+openContextAt c rW rO (CaseR qm ix q co r arms) =
     CaseR
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) qm))
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) i))
-        (openContext w s q)
-        (substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co))
-        (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) r))
-        (substEs Zero (termRepl s) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
-openContext w s (ConField d j ts ord xs ks fp q) =
+        (substTy c rO (substTy (Succ c) rW qm))
+        (substTy c rO (substTy (Succ c) rW ix))
+        (openContextAt c rW rO q)
+        (substCo c rO (substCo (Succ c) rW co))
+        (substTy c rO (substTy (Succ c) rW r))
+        (substEs c rO (substEs (Succ c) rW arms))
+openContextAt c rW rO (ConField d j ts ord xs ks fp q) =
     ConField
         d
         j
-        (substTys Zero (termRepl s) (substTys (Succ Zero) (shiftRepl Zero (typeRepl w)) ts))
+        (substTys c rO (substTys (Succ c) rW ts))
         ord
-        (substTys Zero (termRepl s) (substTys (Succ Zero) (shiftRepl Zero (typeRepl w)) xs))
-        (substRArgs Zero (termRepl s) (substRArgs (Succ Zero) (shiftRepl Zero (typeRepl w)) ks))
-        (openFieldPath w s fp)
-        (openContext w s q)
+        (substTys c rO (substTys (Succ c) rW xs))
+        (substRArgs c rO (substRArgs (Succ c) rW ks))
+        (openFieldPathAt c rW rO fp)
+        (openContextAt c rW rO q)
 
--- | Opening commutes with 'fillField'.
-openFieldFocus ::
-    foreach (w :: Ty) (s :: Expr) (fp :: FieldPath) (q :: Context) ->
-    substEs Zero (termRepl s) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) (fillField fp (fill q (EVar Zero))))
-        :~: fillField (openFieldPath w s fp) (fill (openContext w s q) s)
-openFieldFocus w s (FHere _) q = case openFocus w s q of Refl -> Refl
-openFieldFocus w s (FAfterPrim _ fp) q = case openFieldFocus w s fp q of Refl -> Refl
-openFieldFocus w s (FAfterLazy _ fp) q = case openFieldFocus w s fp q of Refl -> Refl
-openFieldFocus w s (FAfterErased fp) q = openFieldFocus w s fp q
+-- | Opening at depth @c@ commutes with 'fillField'.
+openFieldFocusAt ::
+    foreach (c :: Nat) (rW :: Repl) (rO :: Repl) (fp :: FieldPath) (q :: Context) (x :: Expr) ->
+    substEs c rO (substEs (Succ c) rW (fillField fp (fill q x)))
+        :~: fillField (openFieldPathAt c rW rO fp) (fill (openContextAt c rW rO q) (OpenExprAt c rW rO x))
+openFieldFocusAt c rW rO (FHere _) q x = case openFocusAt c rW rO q x of Refl -> Refl
+openFieldFocusAt c rW rO (FAfterPrim _ fp) q x = case openFieldFocusAt c rW rO fp q x of Refl -> Refl
+openFieldFocusAt c rW rO (FAfterLazy _ fp) q x = case openFieldFocusAt c rW rO fp q x of Refl -> Refl
+openFieldFocusAt c rW rO (FAfterErased fp) q x = openFieldFocusAt c rW rO fp q x
 
--- | Opening the field variable in any 'Context' places @s@ directly in the opened focus.
-openFocus ::
-    foreach (w :: Ty) (s :: Expr) (q :: Context) ->
-    openPackBody w s (fill q (EVar Zero)) :~: fill (openContext w s q) s
-openFocus _ _ Hole = Refl
-openFocus w s (CtxIntAddLeft _ q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxIntAddRight _ _ q) = case openFocus w s q of Refl -> Refl
-openFocus w s (Fun q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (Solo q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxTApp q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxCoApp q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxCoAppR q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxSizeOrdApp q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxSizeSubApp q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CtxForce _ _ q) = case openFocus w s q of Refl -> Refl
-openFocus w s (Cast q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CastR q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (SubMult q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CoerceSize q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (Pack _ _ q) = case openFocus w s q of Refl -> Refl
-openFocus w s (PrivateField _ _ q) = case openFocus w s q of Refl -> Refl
-openFocus w s (ObservedField _ q _) = case openFocus w s q of Refl -> Refl
-openFocus w s (ObservedCase _ _ q _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (UnpackNested _ q _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (UnpackCase _ q _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (Match q _ _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CaseLit q _ _ _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (Case _ q _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (CaseR _ _ q _ _ _) = case openFocus w s q of Refl -> Refl
-openFocus w s (ConField _ _ _ _ _ _ fp q) = case openFieldFocus w s fp q of Refl -> Refl
+-- | Opening at depth @c@ commutes with 'fill' for any hole expression @x@.
+openFocusAt ::
+    foreach (c :: Nat) (rW :: Repl) (rO :: Repl) (q :: Context) (x :: Expr) ->
+    OpenExprAt c rW rO (fill q x) :~: fill (openContextAt c rW rO q) (OpenExprAt c rW rO x)
+openFocusAt _ _ _ Hole _ = Refl
+openFocusAt c rW rO (CtxIntAddLeft _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxIntAddRight _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Fun q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Solo q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxTApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxCoApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxCoAppR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxSizeOrdApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxSizeSubApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxForce _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Cast q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CastR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (SubMult q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CoerceSize q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CloseCo _ q) x =
+    case openFocusAt (Succ c) (shiftRepl Zero rW) (shiftRepl Zero rO) q (shiftE Zero x) of
+        Refl -> case shiftSubstE Zero (Succ c) LEZero rW x of
+            Refl -> case shiftSubstE Zero c LEZero rO (substE (Succ c) rW x) of
+                Refl -> Refl
+openFocusAt c rW rO (Pack _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (PrivateField _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (ObservedField _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (ObservedCase _ _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (UnpackNested _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (UnpackCase _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Match q _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CaseLit q _ _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Case _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CaseR _ _ q _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (ConField _ _ _ _ _ _ fp q) x = case openFieldFocusAt c rW rO fp q x of Refl -> Refl
 
--- | Opening preserves 'FieldReady' by erasing each preceding literal-erasing field.
-openFieldReady ::
-    foreach (sig :: Sig) (w :: Ty) (s :: Expr) (slots :: List Slot) (fp :: FieldPath) (e0 :: Expr) ->
+-- | Opening at depth @c@ preserves 'FieldReady'.
+openFieldReadyAt ::
+    foreach (sig :: Sig) (c :: Nat) (src :: List Entry) (dst :: List Entry) (rW :: Repl) (rO :: Repl) (rObs :: RTerm) (slots :: List Slot) (fp :: FieldPath) (e0 :: Expr) ->
+    OpenAt sig c src dst rW rO rObs ->
     FieldReady (slotOrder slots) fp ->
-    SlotsOk sig [ETerm a, EType k] slots xs kos (fillField fp e0) env ->
-    FieldReady (slotOrder slots) (openFieldPath w s fp)
-openFieldReady _ _ _ [] _ _ fr _ = case fr of {}
-openFieldReady sig w s (slot : slots) fp e0 fr ok = case slot of
+    SlotsOk sig src slots xs kos (fillField fp e0) env ->
+    FieldReady (slotOrder slots) (openFieldPathAt c rW rO fp)
+openFieldReadyAt _ _ _ _ _ _ _ [] _ _ _ fr _ = case fr of {}
+openFieldReadyAt sig c src dst rW rO rObs (slot : slots) fp e0 op fr ok = case slot of
     SPrimField _ -> case fp of
         FHere _ -> case fr of FRHere -> FRHere
         FAfterPrim x restFp -> case fr of
             FRAfterPrim eq restFr -> case ok of
-                SlotsPrim dx srest -> case rStepUnique RSLet (eraseOpenPack w s x dx) of
-                    eqOpen -> case eq of
+                SlotsPrim dx srest -> case applyOpen sig c src dst rW rO rObs x op dx of
+                    OpenedExpr _ eqOpen -> case eq of
                         Refl -> case eqOpen of
-                            Refl -> FRAfterPrim Refl (openFieldReady sig w s slots restFp e0 restFr srest)
+                            Refl -> FRAfterPrim Refl (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> case l of {}
-        FAfterErased _ -> case fr of FRAfterErased e _ -> case e of {}
+        FAfterErased _ -> case fr of FRAfterErased er _ -> case er of {}
     SField _ _ -> case fp of
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
         FAfterLazy _ restFp -> case fr of
             FRAfterLazy tag restFr -> case ok of
-                SlotsField _ srest -> FRAfterLazy tag (openFieldReady sig w s slots restFp e0 restFr srest)
-        FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyTm
+                SlotsField _ srest -> FRAfterLazy tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
+        FAfterErased _ -> case fr of FRAfterErased er _ -> disjointFields er LazyTm
     SEx k -> case k of
         KType -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KUnboxed _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KTy _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyK l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KFun _ _ _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KCoFun _ _ _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
     SEq _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
-                SlotsEq _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                SlotsEq _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SEqR _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
-                SlotsEqR _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                SlotsEqR _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SSizeOrd _ _ _ _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
-                SlotsSizeOrd _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+                SlotsSizeOrd _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
 
--- | Opening preserves 'CtxReady' for every well-typed context.
-openCtxReady ::
-    foreach (sig :: Sig) (w :: Ty) (s :: Expr) (q :: Context) ->
+-- | Opening at depth @c@ preserves 'CtxReady' for any well-typed context @fill q x@.
+openCtxReadyAt ::
+    foreach (sig :: Sig) (c :: Nat) (src :: List Entry) (dst :: List Entry) (rW :: Repl) (rO :: Repl) (rObs :: RTerm) (q :: Context) (x :: Expr) ->
+    OpenAt sig c src dst rW rO rObs ->
     CtxReady q ->
-    HasType sig [ETerm a, EType k] (fill q (EVar Zero)) b ->
-    CtxReady (openContext w s q)
-openCtxReady _ _ _ Hole CRHole _ = CRHole
-openCtxReady sig w s (CtxIntAddLeft _ q _) (CRIntAddLeft rq) (TyIntAdd da _) =
-    CRIntAddLeft (openCtxReady sig w s q rq da)
-openCtxReady sig w s (CtxIntAddRight _ a q) (CRIntAddRight n eq rq) (TyIntAdd da db) =
-    case rStepUnique RSLet (eraseOpenPack w s a da) of
-        eqOpen -> case eq of
+    HasType sig src (fill q x) b ->
+    CtxReady (openContextAt c rW rO q)
+openCtxReadyAt _ _ _ _ _ _ _ Hole _ _ CRHole _ = CRHole
+openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddLeft _ q _) x op (CRIntAddLeft rq) (TyIntAdd da _) =
+    CRIntAddLeft (openCtxReadyAt sig c src dst rW rO rObs q x op rq da)
+openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddRight _ a q) x op (CRIntAddRight n eq rq) (TyIntAdd da db) =
+    case applyOpen sig c src dst rW rO rObs a op da of
+        OpenedExpr _ eqOpen -> case eq of
             Refl -> case eqOpen of
-                Refl -> CRIntAddRight n Refl (openCtxReady sig w s q rq db)
-openCtxReady sig w s (Fun q _) (CRFun rq) (TyApp df _) = CRFun (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Solo q _) (CRSolo rq) (TyCaseSolo _ df _ _) = CRSolo (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Fun q _) (CRFun rq) (TyAppR df _) = CRFun (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxTApp q _) (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxCoApp q _) (CRCoApp rq) (TyCoApp df _) = CRCoApp (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxCoAppR q _) (CRCoAppR rq) (TyCoAppR df _) = CRCoAppR (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxSizeOrdApp q _) (CRSizeOrdApp rq) (TySizeOrdApp df _) = CRSizeOrdApp (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxSizeSubApp q _) (CRSizeSubApp rq) (TySizeSubApp df _) = CRSizeSubApp (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CtxForce _ _ q) (CRForce rq) (TyForce df _ _) = CRForce (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Cast q _) (CRCast rq) d = case nominalOperand d of
-    CastOperand df -> CRCast (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CastR q _) (CRCastR rq) d = case representationalOperand d of
-    CastOperand df -> CRCastR (openCtxReady sig w s q rq df)
-openCtxReady sig w s (SubMult q _) (CRSubMult rq) (TySubMult df _) = CRSubMult (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CoerceSize q _) (CRCoerceSize rq) (TyCoerceSize df _) = CRCoerceSize (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Pack _ _ q) (CRPack rq) (TyPack _ _ df) = CRPack (openCtxReady sig w s q rq df)
-openCtxReady sig w s (PrivateField _ _ q) (CRPrivateField rq) (TyPrivateField _ _ _ df _) = CRPrivateField (openCtxReady sig w s q rq df)
-openCtxReady sig w s (ObservedField _ q _) (CRObservedField rq) (TyObservedField _ df _ _) = CRObservedField (openCtxReady sig w s q rq df)
-openCtxReady sig w s (ObservedCase _ _ q _ _) (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) = CRObservedCase (openCtxReady sig w s q rq df)
-openCtxReady sig w s (UnpackNested _ q _ _) (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) = CRUnpackNested (openCtxReady sig w s q rq df)
-openCtxReady sig w s (UnpackCase _ q _ _) (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) = CRUnpackCase (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Match q _ _ _) (CRMatch rq) (TyCaseMatch df _ _ _) = CRMatch (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CaseLit q _ _ _ _) (CRCaseLit rq) (TyCaseLit df _ _ _ _) = CRCaseLit (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Case _ q _ _) (CRCase rq) (TyCase _ df _ _ _ _) = CRCase (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CaseR _ _ q _ _ _) (CRCaseR rq) (TyCaseR _ df _ _ _ _ _ _) = CRCaseR (openCtxReady sig w s q rq df)
-openCtxReady sig w s (ConField _ _ _ _ _ _ fp q) (CRConField fr rq) (TyCon ld lc _ ok) =
+                Refl -> CRIntAddRight n Refl (openCtxReadyAt sig c src dst rW rO rObs q x op rq db)
+openCtxReadyAt sig c src dst rW rO rObs (Solo q _) x op (CRSolo rq) (TyCaseSolo _ df _ _) = CRSolo (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyApp df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyAppR df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxTApp q _) x op (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxCoApp q _) x op (CRCoApp rq) (TyCoApp df _) = CRCoApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxCoAppR q _) x op (CRCoAppR rq) (TyCoAppR df _) = CRCoAppR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxSizeOrdApp q _) x op (CRSizeOrdApp rq) (TySizeOrdApp df _) = CRSizeOrdApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxSizeSubApp q _) x op (CRSizeSubApp rq) (TySizeSubApp df _) = CRSizeSubApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CtxForce _ _ q) x op (CRForce rq) (TyForce df _ _) = CRForce (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) d = case nominalOperand d of
+    CastOperand df -> CRCast (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) d = case representationalOperand d of
+    CastOperand df -> CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (SubMult q _) x op (CRSubMult rq) (TySubMult df _) = CRSubMult (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CoerceSize q _) x op (CRCoerceSize rq) (TyCoerceSize df _) = CRCoerceSize (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CloseCo _ q) x op (CRCloseCo rq) (TyCloseCo _ dBody) =
+    CRCloseCo
+        ( openCtxReadyAt
+            sig
+            (Succ c)
+            (EType (KTy TSize) : src)
+            (EType (KTy TSize) : dst)
+            (shiftRepl Zero rW)
+            (shiftRepl Zero rO)
+            (shiftRTerm Zero rObs)
+            q
+            (shiftE Zero x)
+            (openUnder (EType (KTy TSize)) sig c dst op)
+            rq
+            dBody
+        )
+openCtxReadyAt sig c src dst rW rO rObs (Pack _ _ q) x op (CRPack rq) (TyPack _ _ df) = CRPack (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (PrivateField _ _ q) x op (CRPrivateField rq) (TyPrivateField _ _ _ df _) = CRPrivateField (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (ObservedField _ q _) x op (CRObservedField rq) (TyObservedField _ df _ _) = CRObservedField (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (ObservedCase _ _ q _ _) x op (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) = CRObservedCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (UnpackNested _ q _ _) x op (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) = CRUnpackNested (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (UnpackCase _ q _ _) x op (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) = CRUnpackCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Match q _ _ _) x op (CRMatch rq) (TyCaseMatch df _ _ _) = CRMatch (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CaseLit q _ _ _ _) x op (CRCaseLit rq) (TyCaseLit df _ _ _ _) = CRCaseLit (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Case _ q _ _) x op (CRCase rq) (TyCase _ df _ _ _ _) = CRCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CaseR _ _ q _ _ _) x op (CRCaseR rq) (TyCaseR _ df _ _ _ _ _ _) = CRCaseR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (ConField _ _ _ _ _ _ fp q) x op (CRConField fr rq) (TyCon ld lc _ ok) =
     case algConsVal sig ld of
         Is cs -> case lookupVal cs lc of
-            Is (MkCon slots) -> case fieldTyping sig slots fp (fill q (EVar Zero)) fr ok of
+            Is (MkCon slots) -> case fieldTyping sig slots fp (fill q x) fr ok of
                 FieldTyped dq ->
                     CRConField
-                        (openFieldReady sig w s slots fp (fill q (EVar Zero)) fr ok)
-                        (openCtxReady sig w s q rq dq)
+                        (openFieldReadyAt sig c src dst rW rO rObs slots fp (fill q x) op fr ok)
+                        (openCtxReadyAt sig c src dst rW rO rObs q x op rq dq)
 
 -- | Typing derivation of the selected strict constructor field.
 data FieldTyped sig g e where
@@ -751,6 +922,7 @@ eraseCtx (Cast q _) h = eraseCtx q h
 eraseCtx (CastR q _) h = eraseCtx q h
 eraseCtx (SubMult q _) h = eraseCtx q h
 eraseCtx (CoerceSize q _) h = eraseCtx q h
+eraseCtx (CloseCo _ q) h = substRTerm Zero RAbsurd (eraseCtx q (shiftRTerm Zero h))
 eraseCtx (Pack _ _ q) h = eraseCtx q h
 eraseCtx (PrivateField _ _ q) h = eraseCtx q h
 eraseCtx (ObservedField _ q _) h = eraseCtx q h
@@ -790,6 +962,8 @@ eraseFill (Cast q _) e = eraseFill q e
 eraseFill (CastR q _) e = eraseFill q e
 eraseFill (SubMult q _) e = eraseFill q e
 eraseFill (CoerceSize q _) e = eraseFill q e
+eraseFill (CloseCo _ q) e = case eraseFill q (shiftE Zero e) of
+    Refl -> case eraseShift Zero e of Refl -> Refl
 eraseFill (Pack _ _ q) e = eraseFill q e
 eraseFill (PrivateField _ _ q) e = eraseFill q e
 eraseFill (ObservedField _ q _) e = eraseFill q e
@@ -803,51 +977,180 @@ eraseFill (CaseR _ _ q _ _ _) e = case eraseFill q e of Refl -> Refl
 eraseFill (ConField _ _ _ _ _ _ fp q) e = case eraseFillField fp (fill q e) of
     Refl -> case eraseFill q e of Refl -> Refl
 
+-- | Runtime erasure of a constructor argument list beneath @k@ erased binders.
+eraseFieldCtxAt :: Nat -> FieldPath -> RTerm -> List RTerm
+eraseFieldCtxAt k (FHere rest) h = h : dropBindersListAt Zero k (eraseTerms rest)
+eraseFieldCtxAt k (FAfterPrim x fp) h = dropBindersAt Zero k (eraseTerm x) : eraseFieldCtxAt k fp h
+eraseFieldCtxAt k (FAfterLazy x fp) h = dropBindersAt Zero k (eraseTerm x) : eraseFieldCtxAt k fp h
+eraseFieldCtxAt k (FAfterErased fp) h = eraseFieldCtxAt k fp h
+
+-- | Runtime erasure of a 'Context' beneath @k@ erased binders.
+eraseCtxAt :: Nat -> Context -> RTerm -> RTerm
+eraseCtxAt _ Hole h = h
+eraseCtxAt k (CtxIntAddLeft w q b) h = RIntAdd w (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm b))
+eraseCtxAt k (CtxIntAddRight w a q) h = RIntAdd w (dropBindersAt Zero k (eraseTerm a)) (eraseCtxAt k q h)
+eraseCtxAt k (Fun q arg) h = RApp (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm arg))
+eraseCtxAt k (Solo q arg) h = RApp (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm arg))
+eraseCtxAt k (CtxTApp q _) h = RUnbox (eraseCtxAt k q h)
+eraseCtxAt k (CtxCoApp q _) h = RCoApp (eraseCtxAt k q h)
+eraseCtxAt k (CtxCoAppR q _) h = RCoApp (eraseCtxAt k q h)
+eraseCtxAt k (CtxSizeOrdApp q _) h = RCoApp (eraseCtxAt k q h)
+eraseCtxAt k (CtxSizeSubApp q _) h = RCoApp (eraseCtxAt k q h)
+eraseCtxAt k (CtxForce _ _ q) h = RCoApp (RUnbox (RUnbox (eraseCtxAt k q h)))
+eraseCtxAt k (Cast q _) h = eraseCtxAt k q h
+eraseCtxAt k (CastR q _) h = eraseCtxAt k q h
+eraseCtxAt k (SubMult q _) h = eraseCtxAt k q h
+eraseCtxAt k (CoerceSize q _) h = eraseCtxAt k q h
+eraseCtxAt k (CloseCo _ q) h = eraseCtxAt (Succ k) q h
+eraseCtxAt k (Pack _ _ q) h = eraseCtxAt k q h
+eraseCtxAt k (PrivateField _ _ q) h = eraseCtxAt k q h
+eraseCtxAt k (ObservedField _ q _) h = eraseCtxAt k q h
+eraseCtxAt k (ObservedCase _ orig q _ arms) h =
+    RCase (eraseCtxAt k q h) (dropBindersListAt Zero k (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))))
+eraseCtxAt k (UnpackNested _ q _ arms) h =
+    RCase (eraseCtxAt k q h) (dropBindersListAt Zero k (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))))
+eraseCtxAt k (UnpackCase _ q _ arms) h =
+    RCase (eraseCtxAt k q h) (dropBindersListAt Zero k (substRTerms Zero RAbsurd (eraseTerms arms)))
+eraseCtxAt k (Match q _ m u) h = RCase (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm m) : dropBindersAt Zero k (eraseTerm u) : [])
+eraseCtxAt k (CaseLit q _ ks arms def) h =
+    RCaseLit (eraseCtxAt k q h) ks (dropBindersListAt (Succ Zero) k (eraseTerms arms)) (dropBindersAt (Succ Zero) k (eraseTerm def))
+eraseCtxAt k (Case _ q _ arms) h = RCase (eraseCtxAt k q h) (dropBindersListAt Zero k (eraseTerms arms))
+eraseCtxAt k (CaseR _ _ q _ _ arms) h = RCaseR (eraseCtxAt k q h) (dropBindersListAt Zero k (eraseTerms arms))
+eraseCtxAt k (ConField d j _ ord _ _ fp q) h = RCon (Succ d) j ord (eraseFieldCtxAt k fp (eraseCtxAt k q h))
+
+dropBindersEraseFieldCtxAt ::
+    foreach (k :: Nat) (fp :: FieldPath) (h :: RTerm) ->
+    dropBindersListAt Zero k (eraseFieldCtx fp h) :~: eraseFieldCtxAt k fp (dropBindersAt Zero k h)
+dropBindersEraseFieldCtxAt k (FHere rest) h = dropBindersListCons Zero k h (eraseTerms rest)
+dropBindersEraseFieldCtxAt k (FAfterPrim x fp) h =
+    case dropBindersListCons Zero k (eraseTerm x) (eraseFieldCtx fp h) of
+        Refl -> case dropBindersEraseFieldCtxAt k fp h of Refl -> Refl
+dropBindersEraseFieldCtxAt k (FAfterLazy x fp) h =
+    case dropBindersListCons Zero k (eraseTerm x) (eraseFieldCtx fp h) of
+        Refl -> case dropBindersEraseFieldCtxAt k fp h of Refl -> Refl
+dropBindersEraseFieldCtxAt k (FAfterErased fp) h = dropBindersEraseFieldCtxAt k fp h
+
+dropBindersEraseCtxAt ::
+    foreach (k :: Nat) (q :: Context) (h :: RTerm) ->
+    dropBindersAt Zero k (eraseCtx q h) :~: eraseCtxAt k q (dropBindersAt Zero k h)
+dropBindersEraseCtxAt _ Hole _ = Refl
+dropBindersEraseCtxAt k (CtxIntAddLeft w q b) h =
+    case dropBindersIntAdd Zero k w (eraseCtx q h) (eraseTerm b) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxIntAddRight w a q) h =
+    case dropBindersIntAdd Zero k w (eraseTerm a) (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (Fun q arg) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (Solo q arg) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxTApp q _) h =
+    case dropBindersUnbox Zero k (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxCoApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxCoAppR q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxSizeOrdApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxSizeSubApp q _) h =
+    case dropBindersCoApp Zero k (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxForce _ _ q) h =
+    case dropBindersCoApp Zero k (RUnbox (RUnbox (eraseCtx q h))) of
+        Refl -> case dropBindersUnbox Zero k (RUnbox (eraseCtx q h)) of
+            Refl -> case dropBindersUnbox Zero k (eraseCtx q h) of
+                Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (Cast q _) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (CastR q _) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (SubMult q _) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (CoerceSize q _) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (CloseCo _ q) h =
+    case dropBindersEraseCtxAt (Succ k) q (shiftRTerm Zero h) of
+        Refl -> case substShiftRTerm Zero RAbsurd h of Refl -> Refl
+dropBindersEraseCtxAt k (Pack _ _ q) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (PrivateField _ _ q) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (ObservedField _ q _) h = dropBindersEraseCtxAt k q h
+dropBindersEraseCtxAt k (ObservedCase _ orig q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (UnpackNested _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (UnpackCase _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (substRTerms Zero RAbsurd (eraseTerms arms)) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (Match q _ m u) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerm m : eraseTerm u : []) of
+        Refl -> case dropBindersListCons Zero k (eraseTerm m) (eraseTerm u : []) of
+            Refl -> case dropBindersListCons Zero k (eraseTerm u) [] of
+                Refl -> case dropBindersListNil Zero k of
+                    Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CaseLit q _ ks arms def) h =
+    case dropBindersCaseLit Zero k (eraseCtx q h) ks (eraseTerms arms) (eraseTerm def) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (Case _ q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerms arms) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CaseR _ _ q _ _ arms) h =
+    case dropBindersCaseR Zero k (eraseCtx q h) (eraseTerms arms) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (ConField d j _ ord _ _ fp q) h =
+    case dropBindersCon Zero k (Succ d) j ord (eraseFieldCtx fp (eraseCtx q h)) of
+        Refl -> case dropBindersEraseFieldCtxAt k fp (eraseCtx q h) of
+            Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+
 -- | Constructor injectivity transfers sibling equality from focus @r0@ to any focus @h@.
-sameFieldSiblings ::
-    foreach (p :: Expr) (w :: Ty) (s :: Expr) (fp :: FieldPath) (q :: Context) (r0 :: RTerm) (h :: RTerm) ->
-    runtimeFieldAt p fp (runtimeAt p q r0) :~: eraseFieldCtx (openFieldPath w s fp) (eraseCtx (openContext w s q) r0) ->
-    runtimeFieldAt p fp (runtimeAt p q h) :~: eraseFieldCtx (openFieldPath w s fp) (eraseCtx (openContext w s q) h)
-sameFieldSiblings p w s (FHere _) q r0 h eq = case eq of
-    Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameFieldSiblings p w s (FAfterPrim _ fp) q r0 h eq = case eq of
-    Refl -> case sameFieldSiblings p w s fp q r0 h Refl of Refl -> Refl
-sameFieldSiblings p w s (FAfterLazy _ fp) q r0 h eq = case eq of
-    Refl -> case sameFieldSiblings p w s fp q r0 h Refl of Refl -> Refl
-sameFieldSiblings p w s (FAfterErased fp) q r0 h eq = sameFieldSiblings p w s fp q r0 h eq
+sameFieldSiblingsAt ::
+    foreach (k :: Nat) (p :: Expr) (c :: Nat) (rW :: Repl) (rO :: Repl) (fp :: FieldPath) (q :: Context) (r0 :: RTerm) (h :: RTerm) ->
+    runtimeFieldAtAt k p fp (runtimeAtAt k p q r0) :~: eraseFieldCtxAt k (openFieldPathAt c rW rO fp) (eraseCtxAt k (openContextAt c rW rO q) r0) ->
+    runtimeFieldAtAt k p fp (runtimeAtAt k p q h) :~: eraseFieldCtxAt k (openFieldPathAt c rW rO fp) (eraseCtxAt k (openContextAt c rW rO q) h)
+sameFieldSiblingsAt k p c rW rO (FHere _) q r0 h eq = case eq of
+    Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameFieldSiblingsAt k p c rW rO (FAfterPrim _ fp) q r0 h eq = case eq of
+    Refl -> case sameFieldSiblingsAt k p c rW rO fp q r0 h Refl of Refl -> Refl
+sameFieldSiblingsAt k p c rW rO (FAfterLazy _ fp) q r0 h eq = case eq of
+    Refl -> case sameFieldSiblingsAt k p c rW rO fp q r0 h Refl of Refl -> Refl
+sameFieldSiblingsAt k p c rW rO (FAfterErased fp) q r0 h eq = sameFieldSiblingsAt k p c rW rO fp q r0 h eq
 
 -- | Matching closed siblings at @r0@ implies matching siblings at any focus @h@.
-sameSiblings ::
-    foreach (p :: Expr) (w :: Ty) (s :: Expr) (q :: Context) (r0 :: RTerm) (h :: RTerm) ->
-    runtimeAt p q r0 :~: eraseCtx (openContext w s q) r0 ->
-    runtimeAt p q h :~: eraseCtx (openContext w s q) h
-sameSiblings _ _ _ Hole _ _ _ = Refl
-sameSiblings p w s (CtxIntAddLeft _ q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxIntAddRight _ _ q) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (Fun q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (Solo q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxTApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxCoApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxCoAppR q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxSizeOrdApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxSizeSubApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CtxForce _ _ q) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (Cast q _) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (CastR q _) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (SubMult q _) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (CoerceSize q _) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (Pack _ _ q) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (PrivateField _ _ q) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (ObservedField _ q _) r0 h eq = sameSiblings p w s q r0 h eq
-sameSiblings p w s (ObservedCase _ _ q _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (UnpackNested _ q _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (UnpackCase _ q _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (Match q _ _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CaseLit q _ _ _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (Case _ q _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (CaseR _ _ q _ _ _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
-sameSiblings p w s (ConField _ _ _ _ _ _ fp q) r0 h eq = case eq of
-    Refl -> case sameFieldSiblings p w s fp q r0 h Refl of Refl -> Refl
+sameSiblingsAt ::
+    foreach (k :: Nat) (p :: Expr) (c :: Nat) (rW :: Repl) (rO :: Repl) (q :: Context) (r0 :: RTerm) (h :: RTerm) ->
+    runtimeAtAt k p q r0 :~: eraseCtxAt k (openContextAt c rW rO q) r0 ->
+    runtimeAtAt k p q h :~: eraseCtxAt k (openContextAt c rW rO q) h
+sameSiblingsAt _ _ _ _ _ Hole _ _ _ = Refl
+sameSiblingsAt k p c rW rO (CtxIntAddLeft _ q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxIntAddRight _ _ q) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (Fun q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (Solo q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxTApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxCoApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxCoAppR q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxSizeOrdApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxSizeSubApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxForce _ _ q) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (Cast q _) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (CastR q _) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (SubMult q _) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (CoerceSize q _) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (CloseCo _ q) r0 h eq = sameSiblingsAt (Succ k) p (Succ c) (shiftRepl Zero rW) (shiftRepl Zero rO) q r0 h eq
+sameSiblingsAt k p c rW rO (Pack _ _ q) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (PrivateField _ _ q) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (ObservedField _ q _) r0 h eq = sameSiblingsAt k p c rW rO q r0 h eq
+sameSiblingsAt k p c rW rO (ObservedCase _ _ q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (UnpackNested _ q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (UnpackCase _ q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (Match q _ _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CaseLit q _ _ _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (Case _ q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CaseR _ _ q _ _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (ConField _ _ _ _ _ _ fp q) r0 h eq = case eq of
+    Refl -> case sameFieldSiblingsAt k p c rW rO fp q r0 h Refl of Refl -> Refl
 
 -- | Preservation across a multi-step typed trace in any context @g@.
 preserveStepsOpen ::
@@ -876,7 +1179,7 @@ stepsParNom ::
     Star (ParNom sig) (eraseE a) (eraseE b)
 stepsParNom _ _ _ _ StarRefl = StarRefl
 stepsParNom sig g a b (StarStep st rest) = case stepTarget sig g a st of
-    Is mid -> StarStep (stepParNom sig a st) (stepsParNom sig g mid b rest)
+    Is mid -> starTrans (stepParNom sig a st) (stepsParNom sig g mid b rest)
 
 -- | A closed literal-erasing strict field reduced to a bare literal via 'PrimFieldReduction'.
 data StrippedLit sig x l where
@@ -926,6 +1229,11 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
                 SSubCast{} -> case eq' of {}
                 SSubRefl _ -> case eq' of {}
                 SSubTrans _ _ -> case eq' of {}
+                SSubCov{} -> case eq' of {}
+                SSubContra{} -> case eq' of {}
+        VCloseCo iv _ -> case iv of
+            ICCVArr -> case dx of {}
+            ICCVDelay -> case dx of {}
         VCon _ -> case eq of {}
         VPack _ -> case dx of {}
         VSubMult eq' _ -> case dx of
@@ -963,6 +1271,16 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
                             SSubTrans _ _ -> case eq' of {}
                             SSubFun{} -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPArr
                             SSubDelay{} -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPDelayed
+                            SSubCov{} -> case eq' of {}
+                            SSubContra{} -> case eq' of {}
+        VCastR (CRVCloseCo iv _) -> case dx of
+            TyCastR _ _ kt -> case kt of {}
+            TyCastRPrim dv dco -> case x of
+                ECastR _ rco -> case dv of
+                    TyCloseCo{} -> case inferLeastRoles sig ws of
+                        HasLeastRoles rt lr -> case iv of
+                            ICCVArr -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPArr
+                            ICCVDelay -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPDelayed
         VCastR (CRVPack _) -> case dx of
             TyCastR _ _ kt -> case kt of {}
             TyCastRPrim dv dco -> case x of
@@ -1341,14 +1659,22 @@ liftStepsSubMults ::
 liftStepsSubMults [] l = l
 liftStepsSubMults (c : cs) l = liftStepsSubMults cs (liftStepsSubMult c l)
 
--- | Wrap every step of a trace in an atomic size-subtyping cast via 'SCoerceSizeCong'.
+-- | Wrap every step of a trace in a strict size-subtyping cast via 'SCoerceSizeCong'.
 liftCoerceSizeAtomSteps ::
     foreach (sc :: SizeSubEv) ->
-    isAtomSizeSub sc :~: True ->
+    needsEvalSizeSub sc :~: True ->
     StepsTo sig g a b ->
     NonCastSteps sig g (ECoerceSize a sc) (ECoerceSize b sc)
 liftCoerceSizeAtomSteps _ _ StarRefl = NCSRefl
 liftCoerceSizeAtomSteps sc eq (StarStep st rest) = NCSStep Refl (SCoerceSizeCong eq st) (liftCoerceSizeAtomSteps sc eq rest)
+
+-- | Wrap every step of a trace inside 'ECloseCo' via 'SCloseCoCong'.
+liftCloseCoNonCast ::
+    foreach (tgt :: CloseCoTarget) ->
+    StepsTo sig (EType (KTy TSize) : g) a b ->
+    NonCastSteps sig g (ECloseCo tgt a) (ECloseCo tgt b)
+liftCloseCoNonCast _ StarRefl = NCSRefl
+liftCloseCoNonCast tgt (StarStep st rest) = NCSStep Refl (SCloseCoCong st) (liftCloseCoNonCast tgt rest)
 
 -- | Fuel bound for reducing a 'SizeSubEv' wrapper during step lifting.
 sizeSubFuel :: SizeSubEv -> Nat
@@ -1356,6 +1682,8 @@ sizeSubFuel (SSubVar _) = Zero
 sizeSubFuel (SubRefl _) = Succ Zero
 sizeSubFuel (SubFun _ _ _ _ _) = Succ Zero
 sizeSubFuel (SubDelay _ _ _ _ _ _ _) = Succ Zero
+sizeSubFuel (SubCov _ _ _ _ _ _ _) = Succ Zero
+sizeSubFuel (SubContra _ _ _ _ _ _ _) = Succ Zero
 sizeSubFuel (SubCast sc _) = Succ (Succ (Succ (sizeSubFuel sc)))
 sizeSubFuel (SubTrans s1 s2) = Succ (Succ (plus (sizeSubFuel s1) (sizeSubFuel s2)))
 
@@ -1376,6 +1704,7 @@ ctxFuel (Cast q _) = Succ (ctxFuel q)
 ctxFuel (CastR q _) = Succ (ctxFuel q)
 ctxFuel (SubMult q _) = Succ (ctxFuel q)
 ctxFuel (CoerceSize q sc) = Succ (plus (sizeSubFuel sc) (ctxFuel q))
+ctxFuel (CloseCo _ q) = Succ (ctxFuel q)
 ctxFuel (Pack _ _ q) = Succ (ctxFuel q)
 ctxFuel (PrivateField _ _ q) = Succ (ctxFuel q)
 ctxFuel (ObservedField _ q _) = Succ (ctxFuel q)
@@ -1431,6 +1760,7 @@ ctxCastView (CtxCoAppR _ _) = CtxNotCast Refl
 ctxCastView (CtxSizeOrdApp _ _) = CtxNotCast Refl
 ctxCastView (CtxSizeSubApp _ _) = CtxNotCast Refl
 ctxCastView (CtxForce _ _ _) = CtxNotCast Refl
+ctxCastView (CloseCo _ _) = CtxNotCast Refl
 ctxCastView (Pack _ _ _) = CtxNotCast Refl
 ctxCastView (PrivateField _ _ _) = CtxNotCast Refl
 ctxCastView (ObservedField _ _ _) = CtxNotCast Refl
@@ -1589,6 +1919,16 @@ liftNonCastSingle _ _ _ (Cast _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
 liftNonCastSingle _ _ _ (CastR _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
 liftNonCastSingle _ _ _ (SubMult _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
 liftNonCastSingle _ _ _ (CoerceSize _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
+liftNonCastSingle sig g fuel (CloseCo tgt q) e e' ws nc b (CRCloseCo rq) (TyCloseCo _ dBody) _ eqNotCast st = case fuel of
+    Zero -> case b of {}
+    Succ fuel' -> case isCastShift Zero e of
+        Refl -> case liftSingleStepBound sig (EType (KTy TSize) : g) fuel' q (shiftE Zero e) (shiftE Zero e') ws (NCType nc) (invLESucc b) rq dBody eqNotCast (stepWk sig Zero g e InsZ st) of
+            LiftedStep (Is q') rq' ss eq ->
+                LiftedNonCast
+                    (Is (CloseCo tgt q'))
+                    (CRCloseCo rq')
+                    (liftCloseCoNonCast tgt ss)
+                    (\h -> case eq (shiftRTerm Zero h) of Refl -> Refl)
 liftNonCastSingle sig g fuel (Pack s w q) e e' ws nc b (CRPack rq) (TyPack _ _ df) _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
@@ -1722,6 +2062,14 @@ fuseCastBound sig g fuel q c2 e e' ws nc b rq d eqNotCast st = case ctxCastView 
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
+                            SubCov _ _ _ _ _ _ _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
+                            SubContra _ _ _ _ _ _ _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
                             SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
                                 Refl ->
                                     let step = SCastCong Refl SCoerceSizeTrans
@@ -1813,6 +2161,14 @@ fuseCastRBound sig g fuel q r2 e e' ws nc b rq d eqNotCast st = case ctxCastView
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
+                            SubCov _ _ _ _ _ _ _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
+                            SubContra _ _ _ _ _ _ _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
                             SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
                                 Refl ->
                                     let step = SCastRCong Refl SCoerceSizeTrans
@@ -1881,6 +2237,24 @@ liftSingleStepBound sig g fuel q e e' ws nc b rq d eqNotCast st = case ctxCastVi
                                             (ncsToSteps (liftCoerceSizeAtomSteps sc Refl ss0))
                                             eq0
                         SubDelay _ _ _ _ _ _ _ -> case d of
+                            TyCoerceSize dq0 _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep
+                                            (Is (CoerceSize q1 sc))
+                                            (CRCoerceSize rq1)
+                                            (ncsToSteps (liftCoerceSizeAtomSteps sc Refl ss0))
+                                            eq0
+                        SubCov _ _ _ _ _ _ _ -> case d of
+                            TyCoerceSize dq0 _ ->
+                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
+                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
+                                        LiftedStep
+                                            (Is (CoerceSize q1 sc))
+                                            (CRCoerceSize rq1)
+                                            (ncsToSteps (liftCoerceSizeAtomSteps sc Refl ss0))
+                                            eq0
+                        SubContra _ _ _ _ _ _ _ -> case d of
                             TyCoerceSize dq0 _ ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
@@ -1996,6 +2370,9 @@ fromActiveContext ::
     Active sig g e a i ->
     FromActive e i
 fromActiveContext _ _ (At _) = FromActive (Is Hole) CRHole Refl
+fromActiveContext e i (UnderCloseCo _ sub) = case e of
+    ECloseCo tgt body -> case fromActiveContext body (Succ i) sub of
+        FromActive (Is q) rq Refl -> FromActive (Is (CloseCo tgt q)) (CRCloseCo rq) Refl
 fromActiveContext e i (Through _ edge sub) = case edge of
     IntAddLeft -> case e of
         EIntAdd w a b -> case fromActiveContext a i sub of
@@ -2203,18 +2580,40 @@ finish sig f k a r p t q ws (FocusCursor dp dt trace db rq) witness =
             let schema = TExists f k a
                 old = EObservedField schema p t
                 active = EObservedField schema t t
-                qOpen = openContext w old q
-                rqOpen = openCtxReady sig w old q rq db
-                dOpen = openVisible sig [] k a w old (fill q (EVar Zero)) r kw (TyObservedField witness dp dt trace) db
+                rW = shiftRepl Zero (typeRepl w)
+                rO = termRepl old
+                dOld = TyObservedField witness dp dt trace
+                subW = under @(ETerm a) sig Zero [] (SZ (Is (EType k)) (HitType (Is w) kw))
+                subO = SZ (Is (ETerm (instTy a w))) (HitTerm (Is old) dOld)
+                qOpen = openContextAt Zero rW rO q
+                dOpen = openVisible sig [] k a w old (fill q (EVar Zero)) r kw dOld db
                 eqInit = rStepUnique RSLet (eraseOpenPack w old (fill q (EVar Zero)) db)
-             in case openFocus w old q of
-                    Refl -> case initialRuntime p q of
-                        Refl -> case eraseFill qOpen old of
-                            Refl -> case liftSteps sig qOpen old active ws rqOpen dOpen (observedSteps sig [] schema p t trace) of
-                                LiftedStep (Is qFinal) _ lifted eqCtx ->
-                                    let out = fill qFinal active
-                                        dOut = preserveSteps sig (fill qOpen old) out ws dOpen lifted
-                                     in case sameSiblings p w old q (eraseTerm p) (eraseTerm t) eqInit of
-                                            Refl -> case eqCtx (eraseTerm t) of
-                                                Refl -> case eraseFill qFinal active of
-                                                    Refl -> ReleasedFocus (Is out) (Is w) dOut Refl (stepsParNom sig [] (fill qOpen old) out lifted)
+             in case shiftCohRepl Zero (CoRefl unitBody) (unreflect w) of
+                    Refl ->
+                        let op0 =
+                                OpenAt
+                                    (Is (ETerm (instTy a w) : []))
+                                    (Is (RANom (shiftCo Zero (CoRefl unitBody))))
+                                    (Is (shiftE Zero (unreflect w)))
+                                    (Is (RANom (CoRefl unitBody)))
+                                    (Is old)
+                                    subW
+                                    Refl
+                                    (AtIrrelType (EThere EHere))
+                                    subO
+                                    Refl
+                                    Refl
+                            rqOpen = openCtxReadyAt sig Zero [ETerm a, EType k] [] rW rO (eraseTerm old) q (EVar Zero) op0 rq db
+                         in case openFocusAt Zero rW rO q (EVar Zero) of
+                                Refl -> case initialRuntime p q of
+                                    Refl -> case eraseFill qOpen old of
+                                        Refl -> case dropBindersEraseCtxAt Zero qOpen (eraseTerm p) of
+                                            Refl -> case liftSteps sig qOpen old active ws rqOpen dOpen (observedSteps sig [] schema p t trace) of
+                                                LiftedStep (Is qFinal) _ lifted eqCtx ->
+                                                    let out = fill qFinal active
+                                                        dOut = preserveSteps sig (fill qOpen old) out ws dOpen lifted
+                                                     in case sameSiblingsAt Zero p Zero rW rO q (eraseTerm p) (eraseTerm t) eqInit of
+                                                            Refl -> case sym (dropBindersEraseCtxAt Zero qOpen (eraseTerm t)) of
+                                                                Refl -> case eqCtx (eraseTerm t) of
+                                                                    Refl -> case eraseFill qFinal active of
+                                                                        Refl -> ReleasedFocus (Is out) (Is w) dOut Refl (stepsParNom sig [] (fill qOpen old) out lifted)

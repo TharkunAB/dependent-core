@@ -46,6 +46,10 @@ module DHCore.Dep.Surface.AST (
     SRCo (..),
     SRArg (..),
     SSubMultCo (..),
+    SSizeOrdEv (..),
+    SSizeSubEv (..),
+    SCloseCoSlot (..),
+    SCloseCoTarget (..),
     sCoTransList (..),
 
     -- * Surface expressions and pattern arms
@@ -67,7 +71,7 @@ module DHCore.Dep.Surface.AST (
 
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), UnliftedRep (..))
-import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth, MatchFlag (..), RetVis (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth, MatchFlag (..), RetVis (..), SizeOrdRel (..), SizeSort (..), TermMode (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -225,6 +229,8 @@ data SSlot
       SSRField STy Name STy
     | -- | A strict primitive field.
       SSPrimField PrimTy
+    | -- | A zero-bit size ordering constraint slot.
+      SSSizeOrd SizeOrdRel SizeSort STy STy
     deriving (Eq, Show)
 
 -- | A named algebraic constructor with its telescope of slots.
@@ -248,6 +254,8 @@ data SFamilyRule = SFamilyRule (List SParam) (List SFamilyPat) STy
 data SDecl
     = -- | An algebraic datatype with parameter telescope and constructors.
       SDataDecl Name (List SParam) (List SCon)
+    | -- | A coinductive datatype with parameter telescope and constructors.
+      SCoDataDecl Name (List SParam) (List SCon)
     | -- | A newtype with parameter telescope, constructor name, and representation type.
       SNewDecl Name (List SParam) Name STy
     | -- | A saturated open or closed type family with parameter telescope and rules.
@@ -282,14 +290,20 @@ data STy
       STArrMult STy STy STy
     | -- | Function arrow with explicit matchability flag and multiplicity @a %m ->\@ mf b@.
       STArrFlagMult STy STy STy STy
+    | -- | Function arrow with explicit termination mode, matchability flag, and multiplicity.
+      STArrMode TermMode STy STy STy STy
     | -- | Erased universal type @forall (x :: k). b@.
       STAll Name SKind STy
     | -- | Erased universal type with explicit matchability flag @forall [mf] (x :: k). b@.
       STAllFlag STy Name SKind STy
+    | -- | Erased universal type with explicit termination mode and matchability flag.
+      STAllMode TermMode STy Name SKind STy
     | -- | Retained dependent unrestricted function type @foreach (x :: a) -> b@.
       STPi RetVis Name STy STy
     | -- | Retained dependent function type with explicit multiplicity @foreach (x %m :: a) -> b@.
       STPiMult RetVis STy Name STy STy
+    | -- | Retained dependent function type with explicit termination mode and multiplicity.
+      STPiMode TermMode RetVis STy Name STy STy
     | -- | Nominal coercion arrow @(c :: l ~ r) => b@.
       STCoArr (Maybe Name) STy STy STy
     | -- | Representational coercion arrow @(c :: l ~R r) => b@.
@@ -311,6 +325,30 @@ data STy
     | -- | Unboxed primitive type.
       STPrim PrimTy
     | STSolo STy
+    | -- | Bounded inductive size sort @Size :: Type@.
+      STSize
+    | -- | Extended coinductive size sort @ExtSize :: Type@.
+      STExtSize
+    | -- | Zero size @Size0 :: Size@.
+      STSize0
+    | -- | Successor size @SizeUp i :: Size@.
+      STSizeUp STy
+    | -- | Binary maximum @SizeMax i j :: Size@.
+      STSizeMax STy STy
+    | -- | Finite injection @Fin i :: ExtSize@.
+      STSizeFin STy
+    | -- | Limit ordinal @Infty :: ExtSize@.
+      STSizeInfty
+    | -- | Strict size ordering predicate @l <# r@.
+      STSizeLt SizeSort STy STy
+    | -- | Non-strict size ordering predicate @l <=# r@.
+      STSizeLe SizeSort STy STy
+    | -- | Zero-bit size subtyping predicate @SizeSub# a b@.
+      STSizeSub STy STy
+    | -- | Coinductive delayed computation @Delayed i fn@ or @ExtDelayed i fn@.
+      STDelayed SizeSort STy STy
+    | -- | Non-dependent zero-bit size constraint arrow @(p) => b@.
+      STSizeArr STy STy
     deriving (Eq, Show)
 
 -- | Surface kind coercions.
@@ -394,6 +432,32 @@ data SCo
     | SCoLet Name SCo SCo SCo
     | SCoLetMult STy Name SCo SCo SCo
     | SCoAbsurd SCo SCo SCo
+    | SCoArrMode TermMode STy SCo SCo SCo
+    | SCoAllMode TermMode STy Name SKind SCo
+    | SCoAllDMode TermMode SCo Name SKCo SCo
+    | SCoPiMode TermMode RetVis RetVis STy Name STy SCo
+    | SCoPiDMode TermMode RetVis RetVis SCo Name SCo SCo
+    | SCoLamMode TermMode STy Name SCo SCo
+    | SCoLamRMode TermMode RetVis RetVis STy Name SCo SCo
+    | SCoTLamMode TermMode Name SKCo SCo
+    | SCoSizeUp SCo
+    | SCoSizeUpDom SCo
+    | SCoSizeMax SCo SCo
+    | SCoSizeFin SCo
+    | SCoSizeFinDom SCo
+    | SCoSizeLt SizeSort SCo SCo
+    | SCoSizeLe SizeSort SCo SCo
+    | SCoSizeOrdL SCo
+    | SCoSizeOrdR SCo
+    | SCoSizeSub SCo SCo
+    | SCoSizeSubL SCo
+    | SCoSizeSubR SCo
+    | SCoDelayed SizeSort SCo SCo
+    | SCoDelayedSize SRCo
+    | SCoDelayedFn SRCo
+    | SCoSizeArr SCo SCo
+    | SCoSizeArrDom SRCo
+    | SCoSizeArrCod SCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
     | -- | Zero-trust fuel-bounded reduction of an expression in a type.
@@ -446,6 +510,13 @@ data SRCo
     | SRCoRCoArrR SRCo
     | SRCoRCoInst SRCo SRCo
     | SRCoField Nat Nat (List STy) (List SRArg) (List SExpr) SRCo
+    | SRCoArrMode TermMode STy SCo SRCo SRCo
+    | SRCoAllMode TermMode STy Name SKind SRCo
+    | SRCoAllDMode TermMode SCo Name SKCo SRCo
+    | SRCoPiMode TermMode RetVis RetVis STy Name STy SRCo
+    | SRCoPiDMode TermMode RetVis RetVis SCo Name SCo SRCo
+    | SRCoSizeArr SCo SRCo
+    | SRCoSizeArrCod SRCo
     deriving (Eq, Show)
 
 -- | Role-tagged argument for 'SRCoCon'.
@@ -453,6 +524,8 @@ data SRArg
     = SRANom SCo
     | SRARep SRCo
     | SRAPhant STy STy
+    | SRASizeOrd SSizeOrdEv
+    | SRASizeSub SSizeSubEv
     deriving (Eq, Show)
 
 -- | Directed surface sub-multiplicity witness (no symmetry constructor).
@@ -463,6 +536,68 @@ data SSubMultCo
     | SSMCoAll STy Name SKind SSubMultCo
     | SSMCoPi RetVis STy Name STy SSubMultCo
     | SSMCoTrans SSubMultCo SSubMultCo
+    | SSMCoOneMode TermMode STy STy STy STy
+    | SSMCoArrMode TermMode STy STy SSubMultCo SSubMultCo
+    | SSMCoAllMode TermMode STy Name SKind SSubMultCo
+    | SSMCoPiMode TermMode RetVis STy Name STy SSubMultCo
+    deriving (Eq, Show)
+
+-- | Surface zero-bit size ordering evidence.
+data SSizeOrdEv
+    = SSOrdVar Name
+    | SSOrdCast SSizeOrdEv SCo SCo
+    | SSOrdReflLe SizeSort STy
+    | SSOrdZeroLe STy
+    | SSOrdUpLt STy
+    | SSOrdTransLe SizeSort SSizeOrdEv SSizeOrdEv
+    | SSOrdTransLt SizeSort SSizeOrdEv SSizeOrdEv
+    | SSOrdTransLtLe SizeSort SSizeOrdEv SSizeOrdEv
+    | SSOrdTransLeLt SizeSort SSizeOrdEv SSizeOrdEv
+    | SSOrdLtToLe SSizeOrdEv
+    | SSOrdUpMonoLe SSizeOrdEv
+    | SSOrdUpMonoLt SSizeOrdEv
+    | SSOrdLtUp SSizeOrdEv
+    | SSOrdUpLe SSizeOrdEv
+    | SSOrdMaxL STy STy
+    | SSOrdMaxR STy STy
+    | SSOrdMaxLubLe SSizeOrdEv SSizeOrdEv
+    | SSOrdMaxLubLt SizeSort SSizeOrdEv SSizeOrdEv
+    | SSOrdFinInf STy
+    | SSOrdLeInf STy
+    | SSOrdExtZeroLe STy
+    | SSOrdFinMonoLe SSizeOrdEv
+    | SSOrdFinUnpackLe SSizeOrdEv
+    | SSOrdFinLt SSizeOrdEv
+    | SSOrdFinUnpackLt SSizeOrdEv
+    | SSOrdExtLtToLe SSizeOrdEv
+    | SSOrdExtUpLe SSizeOrdEv
+    | SSOrdExtLtToUpLe SSizeOrdEv
+    | SSOrdExtMaxLubLe SSizeOrdEv SSizeOrdEv
+    deriving (Eq, Show)
+
+-- | Surface zero-bit size subtyping evidence.
+data SSizeSubEv
+    = SSSubVar Name
+    | SSubCast SSizeSubEv SCo
+    | SSubRefl STy
+    | SSubTrans SSizeSubEv SSizeSubEv
+    | SSubFun TermMode STy STy SSizeSubEv SSizeSubEv
+    | SSubDelay SizeSort STy STy STy STy SSizeOrdEv Name Name SSizeSubEv
+    | SSubCov SizeSort Name (List STy) (List STy) STy STy SSizeOrdEv
+    | SSubContra SizeSort Name (List STy) (List STy) STy STy SSizeOrdEv
+    deriving (Eq, Show)
+
+-- | Per-slot closing plan for a coinductive datatype constructor.
+data SCloseCoSlot
+    = SCCSlotFresh
+    | SCCSlotClose SCloseCoTarget
+    deriving (Eq, Show)
+
+-- | Surface target description for coinductive limit introduction ('SECloseCo').
+data SCloseCoTarget
+    = SCCTCon Name (List STy) (List STy) (List (List SCloseCoSlot))
+    | SCCTDelay STy
+    | SCCTArr TermMode STy STy STy SCloseCoTarget
     deriving (Eq, Show)
 
 -- | One telescope-ordered argument supplied to 'SECon'.
@@ -470,6 +605,8 @@ data SConArg
     = SArgTy STy
     | SArgCo SCo
     | SArgRCo SRCo
+    | SArgSizeOrd SSizeOrdEv
+    | SArgSizeSub SSizeSubEv
     | SArgTm SExpr
     deriving (Eq, Show)
 
@@ -498,12 +635,15 @@ data SExpr
     | SEMultMany
     | SEMultMul SExpr SExpr
     | SELam STy Name STy SExpr
+    | SELamMode TermMode STy Name STy SExpr
     | SELamR RetVis STy Name STy SExpr
+    | SELamRMode TermMode RetVis STy Name STy SExpr
     | SEIntAdd IntWidth SExpr SExpr
     | SESolo SExpr
     | SECaseSolo SExpr SExpr
     | SEApp SExpr SExpr
     | SETLam Name SKind SExpr
+    | SETLamMode TermMode Name SKind SExpr
     | SETApp SExpr STy
     | SECoLam (Maybe Name) STy STy SExpr
     | SECoLamR (Maybe Name) STy STy SExpr
@@ -548,6 +688,19 @@ data SExpr
       SEObservedField STy SExpr SExpr
     | SEAbsurd STy SCo
     | SELit PrimLit
+    | SESize0
+    | SESizeUp SExpr
+    | SESizeMax SExpr SExpr
+    | SESizeFin SExpr
+    | SESizeInfty
+    | SESizeOrdLam (Maybe Name) STy SExpr
+    | SESizeSubLam (Maybe Name) STy STy SExpr
+    | SESizeOrdApp SExpr SSizeOrdEv
+    | SESizeSubApp SExpr SSizeSubEv
+    | SEDelay SizeSort STy STy SExpr
+    | SEForce STy SSizeOrdEv SExpr
+    | SECoerceSize SExpr SSizeSubEv
+    | SECloseCo Name SCloseCoTarget SExpr
     deriving (Eq, Show)
 
 -- | Left-associated term application.
