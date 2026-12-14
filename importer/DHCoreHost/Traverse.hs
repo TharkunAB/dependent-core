@@ -70,7 +70,7 @@ module DHCoreHost.Traverse (
 ) where
 
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
@@ -168,11 +168,27 @@ traverseDeclsRule :: (Applicative f) => (Nat -> f Nat) -> FamilyRule -> f Family
 traverseDeclsRule f (MkFamilyRule ks pats rhs) =
     MkFamilyRule <$> traverse (traverseDeclsKind f) ks <*> traverse (traverseDeclsPat f) pats <*> traverseDeclsTy f rhs
 
+-- | Traverse all declaration indices inside a binder-free promoted parameter pattern.
+traverseDeclsParamPat :: (Applicative f) => (Nat -> f Nat) -> ParamPat -> f ParamPat
+traverseDeclsParamPat _ (PVar x) = pure (PVar x)
+traverseDeclsParamPat f (PCon d ps) = PCon <$> f d <*> traverse (traverseDeclsParamPat f) ps
+traverseDeclsParamPat f (PApp a b) = PApp <$> traverseDeclsParamPat f a <*> traverseDeclsParamPat f b
+traverseDeclsParamPat f (PArr tm mf mp a b) =
+    PArr tm <$> traverseDeclsParamPat f mf <*> traverseDeclsParamPat f mp <*> traverseDeclsParamPat f a <*> traverseDeclsParamPat f b
+traverseDeclsParamPat _ (PMatch flag) = pure (PMatch flag)
+traverseDeclsParamPat _ PMultOne = pure PMultOne
+traverseDeclsParamPat _ PMultMany = pure PMultMany
+traverseDeclsParamPat f (PFam fam ps) = PFam <$> f fam <*> traverse (traverseDeclsParamPat f) ps
+traverseDeclsParamPat f (PPromoted d j ts fs) =
+    PPromoted <$> f d <*> pure j <*> traverse (traverseDeclsParamPat f) ts <*> traverse (traverseDeclsParamPat f) fs
+
 -- | Traverse all declaration indices inside a type-family pattern.
 traverseDeclsPat :: (Applicative f) => (Nat -> f Nat) -> FamilyPat -> f FamilyPat
 traverseDeclsPat _ Capture = pure Capture
+traverseDeclsPat _ (Repeat x) = pure (Repeat x)
 traverseDeclsPat f (Constructor d ps) = Constructor <$> f d <*> traverse (traverseDeclsPat f) ps
-traverseDeclsPat f (Promoted d j tvs ps) = Promoted <$> f d <*> pure j <*> pure tvs <*> traverse (traverseDeclsPat f) ps
+traverseDeclsPat f (Promoted d j ts ps) =
+    Promoted <$> f d <*> pure j <*> traverse (traverseDeclsParamPat f) ts <*> traverse (traverseDeclsPat f) ps
 
 -- | Traverse all declaration indices inside a kind.
 traverseDeclsKind :: (Applicative f) => (Nat -> f Nat) -> Kind -> f Kind

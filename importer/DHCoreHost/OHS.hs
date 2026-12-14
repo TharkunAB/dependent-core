@@ -53,7 +53,7 @@ module DHCoreHost.OHS (
 
 import Control.Monad (foldM, replicateM, unless)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
@@ -201,6 +201,9 @@ Version history:
   ('MkIdxFamilyDecl') whose equations produce a value-kinded term index,
   adds parameter capture variable indices to 'FPromoted', and adds
   'NCoAppE' for non-reflexive term-application congruence ('CoAppE').
+- v21: adds 'FRepeat' to 'FFamilyPat' for repeated pattern variables and
+  replaces variable-only indices in 'FPromoted' with binder-free 'FParamPat'
+  parameter patterns.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -254,7 +257,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 20
+ohsVersion = 21
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -507,6 +510,14 @@ data FMatchFlag = FMatchable | FUnmatchable
 
 instance Data.Binary.Binary FMatchFlag
 
+toFMatchFlag :: MatchFlag -> FMatchFlag
+toFMatchFlag Matchable = FMatchable
+toFMatchFlag Unmatchable = FUnmatchable
+
+fromFMatchFlag :: FMatchFlag -> MatchFlag
+fromFMatchFlag FMatchable = Matchable
+fromFMatchFlag FUnmatchable = Unmatchable
+
 data FRetVis = FRequired | FSpecified | FInferred | FDictionary
     deriving (Eq, Ord, Generic)
 
@@ -567,10 +578,25 @@ data FFamilyMode = FOpenEquations | FClosedEquations
 
 instance Data.Binary.Binary FFamilyMode
 
+data FParamPat
+    = FPVar !Word32
+    | FPCon !Word32 ![FParamPat]
+    | FPApp !FParamPat !FParamPat
+    | FPArr !FTermMode !FParamPat !FParamPat !FParamPat !FParamPat
+    | FPMatch !FMatchFlag
+    | FPMultOne
+    | FPMultMany
+    | FPFam !Word32 ![FParamPat]
+    | FPPromoted !Word32 !Word32 ![FParamPat] ![FParamPat]
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FParamPat
+
 data FFamilyPat
     = FCapture
+    | FRepeat !Word32
     | FConstructor !Word32 ![FFamilyPat]
-    | FPromoted !Word32 !Word32 ![Word32] ![FFamilyPat]
+    | FPromoted !Word32 !Word32 ![FParamPat] ![FFamilyPat]
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FFamilyPat
@@ -974,14 +1000,6 @@ fromFPrimLit (FLDouble b) = LDouble (Bits64 (fromFBinary b))
 fromFPrimLit (FLBigNat b) = LBigNat (fromFBinary b)
 fromFPrimLit FLUnit = LUnit
 
-toFMatchFlag :: MatchFlag -> FMatchFlag
-toFMatchFlag Matchable = FMatchable
-toFMatchFlag Unmatchable = FUnmatchable
-
-fromFMatchFlag :: FMatchFlag -> MatchFlag
-fromFMatchFlag FMatchable = Matchable
-fromFMatchFlag FUnmatchable = Unmatchable
-
 toFRetVis :: RetVis -> FRetVis
 toFRetVis Required = FRequired
 toFRetVis Specified = FSpecified
@@ -1028,15 +1046,39 @@ fromFFamilyMode :: FFamilyMode -> FamilyMode
 fromFFamilyMode FOpenEquations = OpenEquations
 fromFFamilyMode FClosedEquations = ClosedEquations
 
+toFParamPat :: ParamPat -> FParamPat
+toFParamPat (PVar x) = FPVar (encodeNat x)
+toFParamPat (PCon d ps) = FPCon (encodeNat d) (map toFParamPat ps)
+toFParamPat (PApp f a) = FPApp (toFParamPat f) (toFParamPat a)
+toFParamPat (PArr tm mf mp a b) = FPArr (toFTermMode tm) (toFParamPat mf) (toFParamPat mp) (toFParamPat a) (toFParamPat b)
+toFParamPat (PMatch flag) = FPMatch (toFMatchFlag flag)
+toFParamPat PMultOne = FPMultOne
+toFParamPat PMultMany = FPMultMany
+toFParamPat (PFam f ps) = FPFam (encodeNat f) (map toFParamPat ps)
+toFParamPat (PPromoted d j ts fs) = FPPromoted (encodeNat d) (encodeNat j) (map toFParamPat ts) (map toFParamPat fs)
+
+fromFParamPat :: FParamPat -> ParamPat
+fromFParamPat (FPVar x) = PVar (decodeNat x)
+fromFParamPat (FPCon d ps) = PCon (decodeNat d) (map fromFParamPat ps)
+fromFParamPat (FPApp f a) = PApp (fromFParamPat f) (fromFParamPat a)
+fromFParamPat (FPArr tm mf mp a b) = PArr (fromFTermMode tm) (fromFParamPat mf) (fromFParamPat mp) (fromFParamPat a) (fromFParamPat b)
+fromFParamPat (FPMatch flag) = PMatch (fromFMatchFlag flag)
+fromFParamPat FPMultOne = PMultOne
+fromFParamPat FPMultMany = PMultMany
+fromFParamPat (FPFam f ps) = PFam (decodeNat f) (map fromFParamPat ps)
+fromFParamPat (FPPromoted d j ts fs) = PPromoted (decodeNat d) (decodeNat j) (map fromFParamPat ts) (map fromFParamPat fs)
+
 toFFamilyPat :: FamilyPat -> FFamilyPat
 toFFamilyPat Capture = FCapture
+toFFamilyPat (Repeat x) = FRepeat (encodeNat x)
 toFFamilyPat (Constructor d ps) = FConstructor (encodeNat d) (map toFFamilyPat ps)
-toFFamilyPat (Promoted d j tvs ps) = FPromoted (encodeNat d) (encodeNat j) (map encodeNat tvs) (map toFFamilyPat ps)
+toFFamilyPat (Promoted d j ts ps) = FPromoted (encodeNat d) (encodeNat j) (map toFParamPat ts) (map toFFamilyPat ps)
 
 fromFFamilyPat :: FFamilyPat -> FamilyPat
 fromFFamilyPat FCapture = Capture
+fromFFamilyPat (FRepeat x) = Repeat (decodeNat x)
 fromFFamilyPat (FConstructor d ps) = Constructor (decodeNat d) (map fromFFamilyPat ps)
-fromFFamilyPat (FPromoted d j tvs ps) = Promoted (decodeNat d) (decodeNat j) (map decodeNat tvs) (map fromFFamilyPat ps)
+fromFFamilyPat (FPromoted d j ts ps) = Promoted (decodeNat d) (decodeNat j) (map fromFParamPat ts) (map fromFFamilyPat ps)
 
 -- ---------------------------------------------------------------------------
 -- Bottom-up DAG interning (encoder)

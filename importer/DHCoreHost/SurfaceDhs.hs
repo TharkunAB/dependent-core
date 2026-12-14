@@ -1950,6 +1950,7 @@ renderSlotFieldTy env sc t = case t of
 
 renderFamilyPat :: RenderEnv -> FamilyPat -> Either String String
 renderFamilyPat _ Capture = Right "_"
+renderFamilyPat _ (Repeat _) = Left "repeated family pattern variables are not yet supported in .dhs surface syntax"
 renderFamilyPat env (Constructor d []) = diName <$> lookupDeclInfo env d
 renderFamilyPat env (Constructor d ps) = do
     dnm <- diName <$> lookupDeclInfo env d

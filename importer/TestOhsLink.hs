@@ -33,7 +33,7 @@ import DHCore.Dep.AlmostDevoid (devoidDec)
 import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken)
 import DHCore.Dep.Prim (PrimLit (LUnit))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
@@ -749,6 +749,7 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 11)) "format-11 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 12)) "format-12 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 13)) "format-13 artifact must be rejected with a re-export hint"
+    expectLeftWith "unsupported .ohs version 20" (decodeOhs (withVer 20)) "format-20 artifact must be rejected with a version error"
     let unitModName = "FixedUnit"
         unitTy = TArr ModeP uFlag TMultMany TMatchability (TPrim PUnit)
         unitExpr = ELam ModeP TMultMany TMatchability (ELit LUnit)
@@ -2218,7 +2219,7 @@ testIdxFamilyV20 = do
     -- 1. v20 wire round-trip and inspectOhsBytes.
     upBytes <- expectRight (encodeOhs upMod) "encode v20 MkIdxFamilyDecl upstream"
     upStats <- expectRight (inspectOhsBytes upBytes) "inspect v20 MkIdxFamilyDecl bytes"
-    expect (stVersion upStats == ohsVersion && stVersion upStats == 20) "inspect must report v20"
+    expect (stVersion upStats == ohsVersion && stVersion upStats == 21) "inspect must report v21"
     upRT <- expectRight (decodeOhs upBytes) "decode v20 MkIdxFamilyDecl upstream"
     expect (upRT == upMod) "v20 MkIdxFamilyDecl upstream round-trip mismatch"
     -- 2. Cross-module non-prefix remapping and verification in GHC-free reader.
@@ -2409,6 +2410,296 @@ testIdxFamilyV20 = do
     expectLeftWith "verification failed in Test.IdentityT" (checkLinkedOhs False False False [] mutatedSelf) "restamped runtime ETy body mutation must fail in kernel"
     putStrLn "PASS TestOhsLink: v20 MkIdxFamilyDecl round-trip, cross-module remapping, bundling, $fLawfulMonadIdentityT2, and 6 adversarial controls"
 
+-- | Exercise v21 ParamPat + Repeat round-trip, non-prefix remapping, bundling, and adversarial controls.
+testParamPatAndRepeatV21 :: IO ()
+testParamPatAndRepeatV21 = do
+    let n3 = Succ n2
+        n4 = Succ n3
+        n5 = Succ n4
+        n6 = Succ n5
+        n7 = Succ n6
+        n8 = Succ n7
+        n9 = Succ n8
+        n10 = Succ n9
+        n11 = Succ n10
+        mFlag = TTm (EMatch Matchable)
+        kF = KFun mFlag KType KType
+        funU a b = TArr ModeP uFlag TMultMany a b
+        unitKey = DKTyCon "Test.V21Up" "Unit" []
+        boolKey = DKTyCon "Test.V21Up" "Bool" []
+        pairKey = DKTyCon "Test.V21Up" "Pair" []
+        eitherKey = DKTyCon "Test.V21Up" "Either" []
+        passAccKey = DKTyCon "Test.V21Up" "PassAcc" []
+        throwOpKey = DKTyCon "Test.V21Up" "ThrowOp" []
+        sameKey = DKTyCon "Test.V21Up" "Same" []
+        idFamKey = DKTyCon "Test.V21Up" "IdFam" []
+        boxKey = DKTyCon "Test.V21Up" "Box" []
+        box2Key = DKTyCon "Test.V21Up" "Box2" []
+        wrapAllKey = DKTyCon "Test.V21Up" "WrapAll" []
+        extraKey = DKTyCon "Test.V21Down" "Extra" []
+        unitDecl = MkDecl [] [MkCon []]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
+        eitherDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1)], MkCon [SField TMultMany (TVar n0)]]
+        passAccDeclAt dPair =
+            let pair a b = tConApp dPair [a, b]
+                passAccParams = [KType, KType, KTy (pair (pair (TVar n1) (funU (TVar n0) (TVar n0))) (TVar n0))]
+                passAccBinds = [KType, KType, KTy (TVar n1), KTy (funU (TVar n1) (TVar n1)), KTy (TVar n2)]
+                arrWW = PArr ModeP (PMatch Unmatchable) PMultMany (PVar n3) (PVar n3)
+                pat =
+                    Promoted
+                        dPair
+                        n0
+                        [PCon dPair [PVar n4, arrWW], PVar n3]
+                        [Promoted dPair n0 [PVar n4, arrWW] [Capture, Capture], Capture]
+             in MkFamilyDecl passAccParams ClosedEquations [MkFamilyRule passAccBinds [Capture, Capture, pat] (TVar n4)]
+        throwOpDeclAt dPair dEither =
+            MkFamilyDecl
+                [KType, kF]
+                OpenEquations
+                [ MkFamilyRule [KType] [Capture, Constructor dEither [Repeat n0]] (TVar n0)
+                , MkFamilyRule [KType] [Capture, Constructor dPair [Repeat n0]] (TVar n0)
+                ]
+        sameDeclAt dUnit =
+            MkFamilyDecl
+                [KType, KType]
+                ClosedEquations
+                [ MkFamilyRule [KType] [Capture, Repeat n0] (TVar n0)
+                , MkFamilyRule [KType, KType] [Capture, Capture] (TCon dUnit)
+                ]
+        idFamDecl = MkFamilyDecl [KType] ClosedEquations [MkFamilyRule [KType] [Capture] (TVar n0)]
+        boxDecl = MkDecl [KType] [MkCon []]
+        box2DeclAt dUnit = MkDecl [KType, KTy (TCon dUnit), KTy TMultiplicity] [MkCon []]
+        wrapAllDeclAt dUnit dIdFam dBox dBox2 =
+            MkFamilyDecl
+                [KType, KTy (tConApp dBox2 [TFam dIdFam [TApp (TCon dBox) (TVar n0)], TPro dUnit n0 [] [], TMultOne])]
+                ClosedEquations
+                [ MkFamilyRule
+                    [KType]
+                    [ Capture
+                    , Promoted
+                        dBox2
+                        n0
+                        [PFam dIdFam [PApp (PCon dBox []) (PVar n0)], PPromoted dUnit n0 [] [], PMultOne]
+                        []
+                    ]
+                    (TVar n0)
+                ]
+        upDecls =
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef pairKey pairDecl
+            , mkDef eitherKey eitherDecl
+            , mkDef passAccKey (passAccDeclAt n2)
+            , mkDef throwOpKey (throwOpDeclAt n2 n3)
+            , mkDef sameKey (sameDeclAt n0)
+            , mkDef idFamKey idFamDecl
+            , mkDef boxKey boxDecl
+            , mkDef box2Key (box2DeclAt n0)
+            , mkDef wrapAllKey (wrapAllDeclAt n0 n7 n8 n9)
+            ]
+    upMod <- mkMod "Test.V21Up" [] upDecls [] []
+    -- 1. v21 wire round-trip and inspectOhsBytes.
+    upBytes <- expectRight (encodeOhs upMod) "encode v21 ParamPat+Repeat upstream"
+    upStats <- expectRight (inspectOhsBytes upBytes) "inspect v21 ParamPat+Repeat bytes"
+    expect (stVersion upStats == ohsVersion && stVersion upStats == 21) "inspect must report v21"
+    upRT <- expectRight (decodeOhs upBytes) "decode v21 ParamPat+Repeat upstream"
+    expect (upRT == upMod) "v21 ParamPat+Repeat upstream round-trip mismatch"
+    -- 2. Non-prefix cross-module remapping (Extra at 0 shifts every upstream decl by +1).
+    let impOf k = declImportFrom upRT k
+    downDecls <-
+        sequence
+            [ pure (mkDef extraKey unitDecl)
+            , impOf unitKey -- 1
+            , impOf boolKey -- 2
+            , impOf pairKey -- 3
+            , impOf eitherKey -- 4
+            , impOf passAccKey -- 5
+            , impOf throwOpKey -- 6
+            , impOf sameKey -- 7
+            , impOf idFamKey -- 8
+            , impOf boxKey -- 9
+            , impOf box2Key -- 10
+            , impOf wrapAllKey -- 11
+            ]
+    let dUnit = TCon n1
+        dBool = TCon n2
+        dUnitVal = TPro n1 n0 [] []
+        dTrueVal = TPro n2 n0 [] []
+        dIdBool = TTm (ELam ModeP TMultMany dBool (EVar n0))
+        dInnerPair = TPro n3 n0 [dUnit, funU dBool dBool] [dUnitVal, dIdBool]
+        dOuterPair = TPro n3 n0 [tConApp n3 [dUnit, funU dBool dBool], dBool] [dInnerPair, dTrueVal]
+        dPassArgs = [dUnit, dBool, dOuterPair]
+        dPassCaps = [dUnit, dBool, dUnitVal, dIdBool, dTrueVal]
+        dUnitCon = ECon n1 n0 [] [] [] [] []
+        passBind =
+            mkBind
+                "Test.V21Down"
+                "usePassAcc"
+                OhsVerified
+                (Just (TFam n5 dPassArgs))
+                (Just (ECast dUnitCon (CoSym (CoFamily n5 n0 dPassCaps dPassArgs))))
+        throwBind =
+            mkBind
+                "Test.V21Down"
+                "useThrowOp"
+                OhsVerified
+                (Just (TFam n6 [dUnit, tConApp n4 [dUnit]]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n6 n0 [dUnit] [dUnit, tConApp n4 [dUnit]]))))
+        sameBind =
+            mkBind
+                "Test.V21Down"
+                "useSame"
+                OhsVerified
+                (Just (TFam n7 [dUnit, dUnit]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n7 n0 [dUnit] [dUnit, dUnit]))))
+        dBox2Val = TPro n10 n0 [TFam n8 [TApp (TCon n9) dUnit], dUnitVal, TMultOne] []
+        wrapAllBind =
+            mkBind
+                "Test.V21Down"
+                "useWrapAll"
+                OhsVerified
+                (Just (TFam n11 [dUnit, dBox2Val]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n11 n0 [dUnit] [dUnit, dBox2Val]))))
+    downMod <- mkMod "Test.V21Down" ["Test.V21Up"] downDecls [] [passBind, throwBind, sameBind, wrapAllBind]
+    (linkedDown, _) <- expectRight (checkLinkedOhs True False True [upRT] downMod) "verify non-prefix remapped v21 ParamPat+Repeat module"
+    -- 3. Standalone bundling + tree-shaking preserves ParamPat and Repeat.
+    bundled <- expectRight (bundleLinkedOhs True ["usePassAcc", "useThrowOp", "useSame", "useWrapAll"] linkedDown) "bundle v21 ParamPat+Repeat module"
+    bundledBytes <- expectRight (encodeOhs bundled) "encode bundled v21 module"
+    bundledRT <- expectRight (decodeOhs bundledBytes) "decode bundled v21 module"
+    _ <- expectRight (checkLinkedOhs False False False [] bundledRT) "verify bundled v21 module standalone"
+    -- 4. Surface .dhs renderer explicitly rejects parameterized promoted patterns and Repeat.
+    expectLeftWith "parameterized promoted family patterns" (renderOhsToDhs Nothing upRT) ".dhs renderer must reject ParamPat"
+    repeatOnlyMod <-
+        mkMod
+            "Test.V21RepeatOnly"
+            []
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef pairKey pairDecl
+            , mkDef eitherKey eitherDecl
+            , mkDef throwOpKey (throwOpDeclAt n2 n3)
+            ]
+            []
+            []
+    expectLeftWith "repeated family pattern variables" (renderOhsToDhs Nothing repeatOnlyMod) ".dhs renderer must reject Repeat"
+    -- 5. Adversarial controls: tampered ParamPat / Repeat ABI hash mismatch.
+    let badParamPatDecl =
+            MkFamilyDecl
+                [KType, KType, KTy (tConApp n2 [tConApp n2 [TVar n1, funU (TVar n0) (TVar n0)], TVar n0])]
+                ClosedEquations
+                [ MkFamilyRule
+                    [KType, KType, KTy (TVar n1), KTy (funU (TVar n1) (TVar n1)), KTy (TVar n2)]
+                    [ Capture
+                    , Capture
+                    , Promoted
+                        n2
+                        n0
+                        [PCon n2 [PVar n4, PArr ModeP (PMatch Matchable) PMultMany (PVar n3) (PVar n3)], PVar n3]
+                        [Promoted n2 n0 [PVar n4, PArr ModeP (PMatch Unmatchable) PMultMany (PVar n3) (PVar n3)] [Capture, Capture], Capture]
+                    ]
+                    (TVar n4)
+                ]
+    tamperedParamUp <-
+        mkMod
+            "Test.V21Up"
+            []
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef pairKey pairDecl
+            , mkDef eitherKey eitherDecl
+            , mkDef passAccKey badParamPatDecl
+            , mkDef throwOpKey (throwOpDeclAt n2 n3)
+            , mkDef sameKey (sameDeclAt n0)
+            , mkDef idFamKey idFamDecl
+            , mkDef boxKey boxDecl
+            , mkDef box2Key (box2DeclAt n0)
+            , mkDef wrapAllKey (wrapAllDeclAt n0 n7 n8 n9)
+            ]
+            []
+            []
+    expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedParamUp] downMod) "tampered ParamPat must fail ABI hash check"
+    let badRepeatDecl =
+            MkFamilyDecl
+                [KType, kF]
+                OpenEquations
+                [ MkFamilyRule [KType, KType] [Capture, Constructor n3 [Capture]] (TVar n1)
+                , MkFamilyRule [KType] [Capture, Constructor n2 [Repeat n0]] (TVar n0)
+                ]
+    tamperedRepeatUp <-
+        mkMod
+            "Test.V21Up"
+            []
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef pairKey pairDecl
+            , mkDef eitherKey eitherDecl
+            , mkDef passAccKey (passAccDeclAt n2)
+            , mkDef throwOpKey badRepeatDecl
+            , mkDef sameKey (sameDeclAt n0)
+            , mkDef idFamKey idFamDecl
+            , mkDef boxKey boxDecl
+            , mkDef box2Key (box2DeclAt n0)
+            , mkDef wrapAllKey (wrapAllDeclAt n0 n7 n8 n9)
+            ]
+            []
+            []
+    expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedRepeatUp] downMod) "tampered Repeat must fail ABI hash check"
+    -- 6. Restamped body mutations in GHC-free reader: mismatched Repeat, mismatched ParamPat, closed Repeat skip.
+    let forgedRepeatBind =
+            mkBind
+                "Test.V21Down"
+                "forgedRepeat"
+                OhsVerified
+                (Just (TFam n6 [dUnit, tConApp n4 [dBool]]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n6 n0 [dUnit] [dUnit, tConApp n4 [dBool]]))))
+    forgedRepeatMod <- expectRight (stampOhsAbiHashes downMod{ohsBindings = [forgedRepeatBind], ohsKernelChecked = True}) "stamp forgedRepeat"
+    expectLeftWith "verification failed in Test.V21Down" (checkLinkedOhs False False False [upRT] forgedRepeatMod) "mismatched Repeat args must fail in GHC-free reader"
+    let badOuterPair = TPro n3 n0 [tConApp n3 [dBool, funU dBool dBool], dBool] [TPro n3 n0 [dBool, funU dBool dBool] [dTrueVal, dIdBool], dTrueVal]
+        forgedParamBind =
+            mkBind
+                "Test.V21Down"
+                "forgedParamPat"
+                OhsVerified
+                (Just (TFam n5 [dUnit, dBool, badOuterPair]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n5 n0 dPassCaps [dUnit, dBool, badOuterPair]))))
+    forgedParamMod <- expectRight (stampOhsAbiHashes downMod{ohsBindings = [forgedParamBind], ohsKernelChecked = True}) "stamp forgedParamPat"
+    expectLeftWith "verification failed in Test.V21Down" (checkLinkedOhs False False False [upRT] forgedParamMod) "mismatched ParamPat args must fail in GHC-free reader"
+    let forgedSkipBind =
+            mkBind
+                "Test.V21Down"
+                "forgedSkipRepeat"
+                OhsVerified
+                (Just (TFam n7 [dUnit, dBool]))
+                (Just (ECast dUnitCon (CoSym (CoFamily n7 n1 [dUnit, dBool] [dUnit, dBool]))))
+    forgedSkipMod <- expectRight (stampOhsAbiHashes downMod{ohsBindings = [forgedSkipBind], ohsKernelChecked = True}) "stamp forgedSkipRepeat"
+    expectLeftWith "verification failed in Test.V21Down" (checkLinkedOhs False False False [upRT] forgedSkipMod) "skipping closed Repeat branch must fail in GHC-free reader"
+    -- 7. Overlapping open Repeat and out-of-scope Repeat rejected by wfSig in GHC-free reader.
+    let overlapRepeatMod0 =
+            [ mkDef unitKey unitDecl
+            , mkDef boolKey boolDecl
+            , mkDef
+                (DKTyCon "Test.BadOverlap" "BadOpen" [])
+                ( MkFamilyDecl
+                    [KType, KType]
+                    OpenEquations
+                    [ MkFamilyRule [KType] [Capture, Repeat n0] (TVar n0)
+                    , MkFamilyRule [] [Constructor n0 [], Constructor n1 []] (TCon n0)
+                    ]
+                )
+            ]
+    overlapRepeatMod <- mkMod "Test.BadOverlap" [] overlapRepeatMod0 [] []
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] overlapRepeatMod) "overlapping open Repeat family must fail wfSig in GHC-free reader"
+    let oobRepeatMod0 =
+            [ mkDef unitKey unitDecl
+            , mkDef
+                (DKTyCon "Test.BadOob" "BadOob" [])
+                (MkFamilyDecl [KType, KType] ClosedEquations [MkFamilyRule [KType] [Capture, Repeat n5] (TVar n0)])
+            ]
+    oobRepeatMod <- mkMod "Test.BadOob" [] oobRepeatMod0 [] []
+    expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] oobRepeatMod) "out-of-scope Repeat must fail wfSig in GHC-free reader"
+    putStrLn "PASS TestOhsLink: v21 ParamPat (all 9 ctors) + Repeat round-trip, non-prefix remapping, bundling, and 8 adversarial controls"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -2427,6 +2718,7 @@ main = do
     testBundleAndTreeShake
     testRegisteredNeutralV19
     testIdxFamilyV20
+    testParamPatAndRepeatV21
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath
