@@ -59,11 +59,11 @@ import DHCore.DepImport.Family qualified as Fam
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.FamilyRegistry qualified as Reg
 import DHCoreHost.FamilyRegistry.GhcCapture (portableName, portableRegistry)
-import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
-import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Header (ResolvedHead (..), defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistryWith)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
-import DHCoreHost.Traverse (kindRefs, tyRefs)
+import DHCoreHost.Traverse (kindRefs, toNat, tyRefs)
 import Data.ByteString qualified as BS
 import Data.Char (chr)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -2704,7 +2704,7 @@ trTyBridge envC envO eqs t
                         Nothing
                             | isJust (lookupUpSlotTc envO tc) -> bridgeTerm envC envO eqs t
                             | isJust (lambdaFamily tc) -> bridgeTerm envC envO eqs t
-                            | Fam.promotedResultFamily tc args -> do
+                            | isNormalizedPromotedResult tc args -> do
                                 (use, _, _) <- trPromotedFamilyUse tc args
                                 trTyBridge envC envO eqs (Fam.useRhs use)
                             | Fam.appliedPromotedResultFamily tc args -> do
@@ -4303,11 +4303,16 @@ declTypesFor families tc mask =
      in paramKds
             ++ if isTypeFamilyTyCon tc
                 then case Fam.lookupFamily families tc of
-                    Right decl ->
-                        concat
-                            [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
-                            | (_, (_, br)) <- Fam.specializedBranches mask decl
-                            ]
+                    Right decl
+                        | all isNothing mask
+                        , Fam.familyFlavour decl == Fam.OpenFamily
+                        , any (any hasTypeOrConstraintPat . coAxBranchLHS . snd) (Fam.familyBranches decl) ->
+                            []
+                        | otherwise ->
+                            concat
+                                [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
+                                | (_, (_, br)) <- Fam.specializedBranches mask decl
+                                ]
                     Left _ -> map sub (lambdaDeclTypes families tc)
                 else
                     if isNewTyCon tc
@@ -4319,6 +4324,12 @@ declTypesFor families tc mask =
                                 then concatMap (conDeclTypes kSubst) (tyConDataCons tc)
                                 else []
   where
+    hasTypeOrConstraintPat t
+        | Just t' <- coreView t = hasTypeOrConstraintPat t'
+        | isTYPEorCONSTRAINT t = True
+        | R.TyConApp _ args <- t = any hasTypeOrConstraintPat args
+        | R.AppTy f x <- t = hasTypeOrConstraintPat f || hasTypeOrConstraintPat x
+        | otherwise = False
     conDeclTypes kSubst dc =
         let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
             sub = TySubst.substTy kSubst
@@ -4594,9 +4605,22 @@ computeDeclSlots rootTc rootMask = do
                                 visitDecl visTcs visInl visUp found tc (discoveryMask tc args) more rest
                             | otherwise -> stepTcApps visTcs visInl visUp found more rest
             visitKey tc mask =
-                (tyConName tc, (\(_, dc, _, _, _) -> dataConName dc) <$> closedPromotedMask tc mask)
+                ( tyConName tc
+                , map isJust mask
+                , (\(_, dc, _, _, _) -> dataConName dc) <$> closedPromotedMask tc mask
+                )
+            isCachedRegistered tc' mask' =
+                isTypeFamilyTyCon tc'
+                    && all isNothing mask'
+                    && case portableName (tyConName tc') of
+                        Right (Reg.NameKey Reg.TypeName unit modNm occ)
+                            | not (null unit) ->
+                                Map.member (DKRegisteredFamily unit modNm occ) (stIndex st)
+                        _ -> False
             visitDecl visTcs visInl visUp found tc' mask' more rest
                 | visitKey tc' mask' `Set.member` visTcs = stepTcApps visTcs visInl visUp found more rest
+                | isCachedRegistered tc' mask' =
+                    stepTcApps (Set.insert (visitKey tc' mask') visTcs) visInl visUp found more rest
                 | otherwise = do
                     mKey <- keyOfTcMask tc' mask'
                     case mKey >>= (`Map.lookup` stIndex st) of
@@ -4845,31 +4869,76 @@ tyConInfoMasked tc mask = do
         pure (i, [])
 
 {- | Capture and validate an unspecialized open type family as a non-reducing
-'RegisteredNeutral' declaration. Requires a lifted @Type@ result, nominal roles,
-closed intrinsic parameter kinds, and exact agreement with the live GHC telescope.
+'RegisteredNeutral' declaration. Requires a lifted @Type@/@Constraint@ or value
+index result, nominal roles, closed intrinsic parameter kinds, and exact
+agreement with the live GHC telescope and result type.
 -}
 trRegisteredNeutralFamily :: TyCon -> M (DeclKey, Reg.Registry, Decl)
-trRegisteredNeutralFamily tc = do
+trRegisteredNeutralFamily tc = withSeen (tyConName tc) $ do
     families <- M (\st -> Right (stFamily st, st))
     famDecl <- either failM pure (Fam.lookupFamily families tc)
     unless (Fam.familyFlavour famDecl == Fam.OpenFamily) $
         failM ("registered neutral family must be open: " ++ pp tc)
-    unless (isLiftedTypeKind (tyConResKind tc)) $
-        failM ("registered neutral family does not return Type: " ++ pp tc)
+    let resGhcKind = tyConResKind tc
+        isLiftedRes = isLiftedTypeKind resGhcKind
+        isIdxRes = not isLiftedRes && Fam.isValueIdxKind resGhcKind
+    unless (isLiftedRes || isIdxRes) $
+        failM ("registered neutral family requires a lifted or value index result: " ++ pp tc)
     reg <- either failM pure (portableRegistry famDecl)
     validated <- either failM pure (validateRegisteredRegistry defaultHeaderPrimitives reg)
     regKey <- case Reg.registryName reg of
         Reg.NameKey Reg.TypeName unit modNm occ
             | not (null unit) -> pure (DKRegisteredFamily unit modNm occ)
         _ -> failM ("registered neutral family lacks external unit and type name: " ++ pp tc)
-    (ks, _) <- trParamKinds TySubst.emptySubst (tyConTyVars tc)
+    (ks, paramEnv) <- trParamKinds TySubst.emptySubst (tyConTyVars tc)
     unless (registeredParameters validated == ks && all (IntSet.null . kindRefs) ks) $
         failM ("registered neutral family header disagrees with live telescope: " ++ pp tc)
-    decl <- either failM pure (linkRegisteredRegistry defaultHeaderPrimitives reg reg)
-    case decl of
-        MkFamilyDecl ps (RegisteredNeutral token) []
+    mLiveRes <-
+        if isLiftedRes
+            then pure Nothing
+            else Just <$> trLiftedTy paramEnv resGhcKind
+    liveResolver <- buildLiveResultHeadResolver
+    decl <- either failM pure (linkRegisteredRegistryWith defaultHeaderPrimitives liveResolver reg reg)
+    case (mLiveRes, decl) of
+        (Nothing, MkFamilyDecl ps (RegisteredNeutral token) [])
             | ps == ks && linkedParameters token == ks -> pure (regKey, reg, decl)
+        (Just liveRes, MkIdxFamilyDecl ps res (RegisteredNeutral token) [])
+            | ps == ks && res == liveRes && linkedParameters token == ks -> pure (regKey, reg, decl)
         _ -> failM ("registered neutral family token disagrees with live telescope: " ++ pp tc)
+  where
+    buildLiveResultHeadResolver = M $ \st ->
+        let declResolvedHead i MkFamilyDecl{} = ResolvedFamily (toNat i)
+            declResolvedHead i MkIdxFamilyDecl{} = ResolvedFamily (toNat i)
+            declResolvedHead i _ = ResolvedTyCon (toNat i)
+            entries = IntMap.toList (stDeclKeys st)
+            regExact =
+                Map.fromList
+                    [ (Reg.NameKey Reg.TypeName u m occ, ResolvedFamily (toNat i))
+                    | (i, DKRegisteredFamily u m occ) <- entries
+                    ]
+            regModOccs =
+                Set.fromList
+                    [ (m, occ)
+                    | (_, DKRegisteredFamily _ m occ) <- entries
+                    ]
+            unspecHeads =
+                Map.fromList
+                    [ ((m, occ), declResolvedHead i d)
+                    | (i, DKTyCon m occ mask) <- entries
+                    , all isNothing mask
+                    , Just d <- [Map.lookup i (stDecls st)]
+                    ]
+            resolve key = case Map.lookup key regExact of
+                Just r -> Right r
+                Nothing -> case key of
+                    Reg.NameKey Reg.TypeName _ m occ
+                        | Set.member (m, occ) regModOccs ->
+                            Left ("registered family unit mismatch for result head " ++ show key)
+                        | Just r <- Map.lookup (m, occ) unspecHeads -> Right r
+                        | otherwise ->
+                            Left ("missing declaration for registered family result head " ++ show key)
+                    _ -> Left ("non-type head in registered family result: " ++ show key)
+         in Right (resolve, st)
 
 -- | The key for an ordinary declaration with its native kind mask.
 kindMaskedDeclKey :: TyCon -> [Maybe R.Type] -> M DeclKey
@@ -5366,7 +5435,7 @@ trTy' env t = case t of
             Nothing
                 | isJust (lookupUpSlotTc env tc) -> callTy env t
                 | Just getB <- lambdaFamily tc -> getB >>= \b -> reflect <$> lambdaApp env tc b args
-                | Fam.promotedResultFamily tc args -> do
+                | isNormalizedPromotedResult tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
                     trTy env (Fam.useRhs use)
                 | Fam.appliedPromotedResultFamily tc args -> do
@@ -5966,7 +6035,7 @@ tyExpr' env t = case t of
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
                     applyCallArgsKernelTy env upTy (EVar (nat i)) args
                 | Just getB <- lambdaFamily tc -> getB >>= \b -> lambdaApp env tc b args
-                | Fam.promotedResultFamily tc args -> do
+                | isNormalizedPromotedResult tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
                 | Fam.appliedPromotedResultFamily tc args -> do
@@ -7965,6 +8034,16 @@ trAppliedPromotedFamilyCong env tc cos lhs rhs = do
             pure (chainTrans [CoSym (beta l'), CoCall constant [proof], beta r'])
         _ -> failM "applied promoted family congruence requires a single ignored operand"
 
+{- | Return true only when a promoted-result family application has a closed
+monomorphic result carrier that 'trPromotedFamilyUse' can normalize.
+Polymorphic or parameterized carriers fall through to 'TFam' (including
+index-valued 'RegisteredNeutral' declarations).
+-}
+isNormalizedPromotedResult :: TyCon -> [R.Type] -> Bool
+isNormalizedPromotedResult tc args =
+    Fam.promotedResultFamily tc args
+        && isJust (Fam.monomorphicDatatype (typeKind (mkTyConApp tc args)))
+
 -- | A family application accepts only nominal congruence, including under SubCo.
 trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
 trFamilyCong env tc cos
@@ -7982,7 +8061,7 @@ trFamilyCong env tc cos = do
     unless (length cos == length (tyConTyVars tc) && all ((== R.Nominal) . coercionRole) cos) (failM "family congruence arity or role mismatch")
     let lhs = [l | c <- cos, let Pair l _ = coercionKind c]
         rhs = [r | c <- cos, let Pair _ r = coercionKind c]
-    if Fam.promotedResultFamily tc lhs || Fam.promotedResultFamily tc rhs
+    if isNormalizedPromotedResult tc lhs || isNormalizedPromotedResult tc rhs
         then trPromotedFamilyCong env tc cos lhs rhs
         else
             if Fam.appliedPromotedResultFamily tc lhs || Fam.appliedPromotedResultFamily tc rhs
@@ -8043,7 +8122,7 @@ trRegisteredFamilyUse :: [Bnd] -> Fam.FamilyUse -> M Co
 trRegisteredFamilyUse env use = do
     let tc = Fam.familyTyCon (Fam.useDecl use)
     let args = Fam.useLhs use
-    if Fam.promotedResultFamily tc args
+    if isNormalizedPromotedResult tc args
         then do
             (selected, _, _) <- trPromotedFamilyUse tc args
             trNormalizedFamilyAxiom env use selected
@@ -11658,7 +11737,11 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
                             then pure original
                             else case bridgeSubMultTy source target of
                                 Just smc -> pure (ESubMult original smc)
-                                Nothing -> pure original
+                                Nothing -> do
+                                    regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
+                                    when (not (IntSet.null (IntSet.intersection (tyRefs target) regIds))) $
+                                        failM ("constructor field disagrees with specialized family application: " ++ pp dc)
+                                    pure original
             (e, next) <- case slot of
                 SPrimField _ -> pure (original, ts)
                 SField _ t -> do e <- field t; pure (e, ArgTy (reflect e) : ts)
@@ -12601,14 +12684,19 @@ altLams env dc q argEnv (SSizeOrd{} : slots) (x : xs) trArm rhs liftedRes
         ESizeOrdLam
             <$> trTy env (varType x)
             <*> altLams (BVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
-altLams env dc q argEnv (SField fieldPi _ : slots) (x : xs) trArm rhs liftedRes
-    | not (isTyVar x || isCoVar x) =
+altLams env dc q argEnv (SField fieldPi fieldTy : slots) (x : xs) trArm rhs liftedRes
+    | not (isTyVar x || isCoVar x) = do
         let mp = caseFieldMult q (substParamsD Zero argEnv fieldPi)
             useRet = slotsMention Zero slots || ((not (null slots) || liftedRes) && varUsedInTypes x xs rhs)
             mkLam = if useRet then ELamR ModeP Required mp else ELam ModeP mp
-         in mkLam
-                <$> trTy env (varType x)
-                <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+            expectedTy = substParamsD Zero argEnv fieldTy
+        actualTy <- trTy env (varType x)
+        when (actualTy /= expectedTy) $ do
+            regIds <- M (\s -> Right (IntMap.keysSet (stRegisteredDecls s), s))
+            when (not (IntSet.null (IntSet.intersection (tyRefs expectedTy) regIds))) $
+                failM ("case binder disagrees with specialized family application: " ++ pp dc)
+        mkLam actualTy
+            <$> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
 altLams _ dc _ _ _ _ _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
 
 {- | The expansion of a @DEFAULT@ alternative: binders that follow the

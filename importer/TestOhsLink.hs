@@ -75,7 +75,15 @@ import DHCoreHost.CheckedEnv (
  )
 import DHCoreHost.FamilyRegistry qualified as R
 import DHCoreHost.FamilyRegistry.Code (registryCode)
-import DHCoreHost.FamilyRegistry.Header (defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
+import DHCoreHost.FamilyRegistry.Header (
+    RegisteredResult (..),
+    ResolvedHead (..),
+    defaultHeaderPrimitives,
+    lowerResultType,
+    registeredParameters,
+    registeredResult,
+    validateRegisteredRegistry,
+ )
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
@@ -2387,10 +2395,26 @@ testIdxFamilyV20 = do
     let badRegIdxMod = upMod{ohsDecls = [mkDef monadSpecKey monadSpecDeclUp, mkDef pureOpKey (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) [])]}
     expectLeftWith "RegisteredNeutral" (encodeOhs badRegIdxMod) "encodeOhs must reject RegisteredNeutral in MkIdxFamilyDecl DeclDef"
     expectLeftWith "RegisteredNeutral" (computeDeclAbiHashes (ohsDecls badRegIdxMod)) "computeDeclAbiHashes must reject RegisteredNeutral in MkIdxFamilyDecl DeclDef"
+    let remappedRegIdx =
+            remapDecl
+                (IntMap.singleton 0 1)
+                (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) [])
+    expect
+        (remappedRegIdx == Right (MkIdxFamilyDecl pureOpParams (TFam n1 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) []))
+        "remapDecl must remap the result type of MkIdxFamilyDecl RegisteredNeutral"
     expectLeftWith
-        "non-closed"
-        (remapDecl (IntMap.singleton 0 1) (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) []))
-        "remapDecl must reject MkIdxFamilyDecl RegisteredNeutral with non-closed result type"
+        "out of bounds"
+        (remapDecl IntMap.empty (MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) (RegisteredNeutral linkedTok) []))
+        "remapDecl must reject out-of-bounds result reference in MkIdxFamilyDecl RegisteredNeutral"
+    nonClosedIdxTok <-
+        maybe
+            (fail "expected non-closed idx token")
+            pure
+            (linkRegistryToken (RegistryToken [n1] [KTy (TCon n0)]) (RegistryToken [n1] [KTy (TCon n0)]))
+    expectLeftWith
+        "non-closed parameter kinds"
+        (remapDecl (IntMap.singleton 0 1) (MkIdxFamilyDecl [KTy (TCon n0)] (TVar n0) (RegisteredNeutral nonClosedIdxTok) []))
+        "remapDecl must reject MkIdxFamilyDecl RegisteredNeutral with non-closed parameter kinds"
     -- Tamper upstream PureOp result type (MonadSpec m a -> TMatchability) and check ABI hash mismatch on link.
     tamperedUp <-
         mkMod
@@ -2700,6 +2724,316 @@ testParamPatAndRepeatV21 = do
     expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] oobRepeatMod) "out-of-scope Repeat must fail wfSig in GHC-free reader"
     putStrLn "PASS TestOhsLink: v21 ParamPat (all 9 ctors) + Repeat round-trip, non-prefix remapping, bundling, and 8 adversarial controls"
 
+-- | Exercise Constraint-returning and index-valued RegisteredNeutral families with Cast/RegistryCo rows.
+testRegisteredNeutralExtendedV21 :: IO ()
+testRegisteredNeutralExtendedV21 = do
+    let n3 = Succ n2
+        n4 = Succ n3
+        n5 = Succ n4
+        n6 = Succ n5
+        n7 = Succ n6
+        n8 = Succ n7
+        n9 = Succ n8
+        n10 = Succ n9
+        builtin = R.NameKey R.DataName "ghc-internal" "GHC.Internal.Types"
+        matchable = R.Head (builtin "Matchable") []
+        unmatchable = R.Head (builtin "Unmatchable") []
+        many = R.Head (builtin "Many") []
+        funT a b = R.Fun R.TypeToType matchable many a b
+        funU a b = R.Fun R.TypeToType unmatchable many a b
+        forAllInf a b = R.Forall R.InferredProgrammatic matchable a b
+        unitId = "test-cat-0.2"
+        famMod = "Test.CatExt"
+        mkRegEntry dk reg = DeclRegistered dk reg zeroFingerprint
+        mkForallKs [] body = body
+        mkForallKs (k : ks) body = TAll ModeP uFlag k (mkForallKs ks body)
+        mkTLamKs [] body = body
+        mkTLamKs (k : ks) body = ETLam ModeP k (mkTLamKs ks body)
+        -- 1. Constraint-returning CatObj :: forall {obj} {hom :: obj -> obj -> Type}. obj -> Constraint.
+        catObjName = R.NameKey R.TypeName unitId famMod "CatObj"
+        catObjKey = DKRegisteredFamily unitId famMod "CatObj"
+        catObjKind =
+            forAllInf R.Lifted
+                $ forAllInf (funT (R.Bound 0) (funT (R.Bound 0) R.Lifted))
+                $ funT (R.Bound 1) R.Constraint
+        haskHead = R.NameKey R.TypeName unitId famMod "HaskCat"
+        unitCName = R.NameKey R.TypeName unitId famMod "UnitC"
+        catObjRow =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:CatObjHask")
+                [R.Capture R.Nominal R.Lifted]
+                [R.Lifted, R.Head haskHead [], R.Bound 0]
+                (R.Head unitCName [])
+        catObjReg = R.Registry catObjName R.Open catObjKind (replicate 3 R.Nominal) [catObjRow]
+        -- 2. Index-valued FObj :: forall {objC} {objD}. Type -> objC -> objD (2 Funs after 2 Foralls).
+        fObjName = R.NameKey R.TypeName unitId famMod "FObj"
+        fObjKey = DKRegisteredFamily unitId famMod "FObj"
+        fObjKind =
+            forAllInf R.Lifted
+                $ forAllInf R.Lifted
+                $ funT R.Lifted
+                $ funT (R.Bound 1) (R.Bound 0)
+        idFHead = R.NameKey R.TypeName unitId famMod "IdF"
+        fObjRow =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:FObjIdF")
+                [R.Capture R.Nominal R.Lifted, R.Capture R.Nominal (R.Bound 0)]
+                [R.Bound 1, R.Bound 1, R.Head idFHead [], R.Bound 0]
+                (R.Bound 0)
+        fObjReg = R.Registry fObjName R.Open fObjKind (replicate 4 R.Nominal) [fObjRow]
+        -- 3. Index-valued NtOp :: Type -> forall {f :: Type -> Type} {g :: Type -> Type} {a}. f a -> g a (Fun BEFORE Foralls).
+        ntOpName = R.NameKey R.TypeName unitId famMod "NtOp"
+        ntOpKey = DKRegisteredFamily unitId famMod "NtOp"
+        ntOpKind =
+            funT R.Lifted
+                $ forAllInf (funT R.Lifted R.Lifted)
+                $ forAllInf (funT R.Lifted R.Lifted)
+                $ forAllInf R.Lifted
+                $ funU (R.App (R.Bound 2) (R.Bound 0)) (R.App (R.Bound 1) (R.Bound 0))
+        ntOpRow =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:NtOpId")
+                [ R.Capture R.Nominal (funT R.Lifted R.Lifted)
+                , R.Capture R.Nominal R.Lifted
+                , R.Capture R.Nominal (R.App (R.Bound 1) (R.Bound 0))
+                ]
+                [R.Head idFHead [], R.Bound 2, R.Bound 2, R.Bound 1, R.Bound 0]
+                (R.Bound 0)
+        ntOpReg = R.Registry ntOpName R.Open ntOpKind (replicate 5 R.Nominal) [ntOpRow]
+        -- 4. Index-valued FMap referencing FObj in its result type and carrying a Cast/RegistryCo row.
+        fMapName = R.NameKey R.TypeName unitId famMod "FMap"
+        fMapKey = DKRegisteredFamily unitId famMod "FMap"
+        fMapKind =
+            forAllInf R.Lifted
+                $ forAllInf R.Lifted
+                $ forAllInf R.Lifted
+                $ forAllInf (funT (R.Bound 2) (funT (R.Bound 2) R.Lifted))
+                $ forAllInf (funT (R.Bound 2) (funT (R.Bound 2) R.Lifted))
+                $ forAllInf (R.Bound 4)
+                $ forAllInf (R.Bound 5)
+                $ funU
+                    (R.App (R.App (R.Bound 3) (R.Bound 1)) (R.Bound 0))
+                    ( R.App
+                        (R.App (R.Bound 2) (R.Head fObjName [R.Bound 6, R.Bound 5, R.Bound 4, R.Bound 1]))
+                        (R.Head fObjName [R.Bound 6, R.Bound 5, R.Bound 4, R.Bound 0])
+                    )
+        fObjAxName = R.NameKey R.TypeName unitId famMod "D:R:FObjIdF"
+        fMapRowCo =
+            R.CoApp
+                ( R.CoApp
+                    (R.CoRefl (R.Bound 3))
+                    (R.CoSym (R.CoAxiom (R.AxiomUnbranched fObjAxName) [R.CoRefl (R.Bound 4), R.CoRefl (R.Bound 2)]))
+                )
+                (R.CoSym (R.CoAxiom (R.AxiomUnbranched fObjAxName) [R.CoRefl (R.Bound 4), R.CoRefl (R.Bound 1)]))
+        fMapRow =
+            R.Row
+                (R.NameKey R.TypeName unitId famMod "D:R:FMapIdF")
+                [ R.Capture R.Nominal R.Lifted
+                , R.Capture R.Nominal (funT (R.Bound 0) (funT (R.Bound 0) R.Lifted))
+                , R.Capture R.Nominal (R.Bound 1)
+                , R.Capture R.Nominal (R.Bound 2)
+                , R.Capture R.Nominal (R.App (R.App (R.Bound 2) (R.Bound 1)) (R.Bound 0))
+                ]
+                [R.Bound 4, R.Bound 4, R.Head idFHead [], R.Bound 3, R.Bound 3, R.Bound 2, R.Bound 1, R.Bound 0]
+                (R.Cast (R.Bound 0) fMapRowCo)
+        fMapReg = R.Registry fMapName R.Open fMapKind (replicate 8 R.Nominal) [fMapRow]
+        refs =
+            Map.fromList
+                [ (catObjName, catObjReg)
+                , (fObjName, fObjReg)
+                , (ntOpName, ntOpReg)
+                , (fMapName, fMapReg)
+                ]
+    -- Validate all four registries and verify exact lowered result types (including Fun-before-Forall cutoff!).
+    valCatObj <- expectRight (validateRegisteredRegistry defaultHeaderPrimitives catObjReg) "validate CatObj registry"
+    expect (registeredResult valCatObj == RegLiftedResult) "CatObj must lower to RegLiftedResult"
+    valFObj <- expectRight (validateRegisteredRegistry defaultHeaderPrimitives fObjReg) "validate FObj registry"
+    case registeredResult valFObj of
+        RegIdxResult resR -> do
+            resTy <- expectRight (lowerResultType defaultHeaderPrimitives (\k -> Left (show k)) resR) "lower FObj result"
+            expect (resTy == TVar n2) "FObj result must shift objD past both anonymous arrows to TVar 2"
+        other -> fail ("expected RegIdxResult for FObj, got " ++ show other)
+    valNtOp <- expectRight (validateRegisteredRegistry defaultHeaderPrimitives ntOpReg) "validate NtOp registry"
+    case registeredResult valNtOp of
+        RegIdxResult resR -> do
+            resTy <- expectRight (lowerResultType defaultHeaderPrimitives (\k -> Left (show k)) resR) "lower NtOp result"
+            expect (resTy == TApp (TVar n2) (TVar n1)) "NtOp result must not over-shift across leading Fun before Foralls"
+        other -> fail ("expected RegIdxResult for NtOp, got " ++ show other)
+    valFMap <- expectRight (validateRegisteredRegistry defaultHeaderPrimitives fMapReg) "validate FMap registry"
+    let catObjParams = registeredParameters valCatObj
+        fMapParams = registeredParameters valFMap
+        -- Build binding catObjId :: forall obj hom a. CatObj obj hom a -> CatObj obj hom a.
+        catObjIdAt dCat =
+            let ty =
+                    mkForallKs catObjParams $
+                        TArr ModeP uFlag TMultMany (TFam dCat [TVar n2, TVar n1, TVar n0]) (TFam dCat [TVar n2, TVar n1, TVar n0])
+                body =
+                    mkTLamKs catObjParams $
+                        ELam ModeP TMultMany (TFam dCat [TVar n2, TVar n1, TVar n0]) (EVar n0)
+             in mkBind "Test.CatUser" "catObjId" OhsVerified (Just ty) (Just body)
+        -- Build binding fMapCong proving CoFamilyCong on MkIdxFamilyDecl RegisteredNeutral FMap (referencing FObj).
+        fMapCongAt dFMap =
+            let homAB = TApp (TApp (TVar n3) (TVar n1)) (TVar n0)
+                homAB1 = TApp (TApp (TVar n4) (TVar n2)) (TVar n1)
+                ks9 = take 7 fMapParams ++ [KTy homAB, KTy homAB1]
+                fmapApp1 x = TFam dFMap [TVar n9, TVar n8, TVar n7, TVar n6, TVar n5, TVar n4, TVar n3, x]
+                ty =
+                    mkForallKs ks9
+                        $ TCoArr (TVar n1) (TVar n0)
+                        $ TArr ModeP uFlag TMultMany (TCoArr (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10)) (TVar n9)
+                congCo =
+                    CoFamilyCong
+                        dFMap
+                        [ CoRefl (TVar n10)
+                        , CoRefl (TVar n9)
+                        , CoRefl (TVar n8)
+                        , CoRefl (TVar n7)
+                        , CoRefl (TVar n6)
+                        , CoRefl (TVar n5)
+                        , CoRefl (TVar n4)
+                        , CoVar n1
+                        ]
+                body =
+                    mkTLamKs ks9
+                        $ ECoLam (TVar n1) (TVar n0)
+                        $ ELam ModeP TMultMany (TCoArr (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
+                        $ ECoApp (EVar n0) congCo
+             in mkBind "Test.CatUser" "fMapCong" OhsVerified (Just ty) (Just body)
+    -- 1. Single-module out-of-order table (FMap at 0, CatObj at 1, FObj at 2, NtOp at 3) round-trips and verifies.
+    sameMod <-
+        mkMod
+            "Test.CatUser"
+            []
+            [mkRegEntry fMapKey fMapReg, mkRegEntry catObjKey catObjReg, mkRegEntry fObjKey fObjReg, mkRegEntry ntOpKey ntOpReg]
+            []
+            [catObjIdAt n1, fMapCongAt n0]
+    sameBytes <- expectRight (encodeOhs sameMod) "encode extended RegisteredNeutral module"
+    sameRT <- expectRight (decodeOhs sameBytes) "decode extended RegisteredNeutral module"
+    expect (sameRT == sameMod) "extended RegisteredNeutral round-trip mismatch"
+    (linkedSame, _) <- expectRight (checkLinkedOhsWithRefs refs True False True [] sameRT) "verify extended RegisteredNeutral module"
+    -- 2. Cross-module non-prefix remapping: upstream defines Extra + FObj + CatObj; downstream imports FObj and defines FMap.
+    let extraKey = DKTyCon "Test.CatUp" "Extra" []
+    upMod <-
+        mkMod
+            "Test.CatUp"
+            []
+            [mkDef extraKey (MkDecl [] [MkCon []]), mkRegEntry fObjKey fObjReg, mkRegEntry catObjKey catObjReg]
+            []
+            []
+    impFObj <- declImportFrom upMod fObjKey
+    impCatObj <- declImportFrom upMod catObjKey
+    downMod <-
+        mkMod
+            "Test.CatUser"
+            ["Test.CatUp"]
+            [mkRegEntry fMapKey fMapReg, impFObj, impCatObj]
+            []
+            [catObjIdAt n2, fMapCongAt n0]
+    (linkedDown, _) <- expectRight (checkLinkedOhsWithRefs refs True False True [upMod] downMod) "verify cross-module FMap -> imported FObj with non-prefix remapping"
+    -- 3. Standalone bundling of fMapCong alone transitively pulls FObj (and drops unused CatObj/Extra) and re-verifies with refs.
+    bundledFMap <- expectRight (bundleLinkedOhs True ["fMapCong"] linkedDown) "bundle fMapCong"
+    let bundledKeys = map declEntryKey (ohsDecls bundledFMap)
+    expect (fObjKey `elem` bundledKeys && fMapKey `elem` bundledKeys) "bundle must keep both FMap and its result-type dependency FObj"
+    expect (not (catObjKey `elem` bundledKeys || extraKey `elem` bundledKeys)) "bundle must tree-shake unused CatObj and Extra"
+    bundledBytes <- expectRight (encodeOhs bundledFMap) "encode bundled fMapCong"
+    bundledRT <- expectRight (decodeOhs bundledBytes) "decode bundled fMapCong"
+    _ <- expectRight (checkLinkedOhsWithRefs refs True False True [] bundledRT) "bundled fMapCong must verify with refs"
+    expectLeftWith "missing canonical registry reference" (checkLinkedOhs False False False [] bundledRT) "bundled fMapCong must fail without refs"
+    -- 4. ABI hash invalidation: mutating FObj upstream invalidates FMap's ABI hash!
+    let R.Row _ fObjCaps fObjLhs fObjRhs = fObjRow
+        altFObjRow = R.Row (R.NameKey R.TypeName unitId famMod "D:R:FObjIdFAlt") fObjCaps fObjLhs fObjRhs
+        altFObjReg = fObjReg{R.registryRows = [altFObjRow]}
+    altUpMod <-
+        mkMod
+            "Test.CatUp"
+            []
+            [mkDef extraKey (MkDecl [] [MkCon []]), mkRegEntry fObjKey altFObjReg, mkRegEntry catObjKey catObjReg]
+            []
+            []
+    hashesOrig <- expectRight (computeDeclAbiHashes (ohsDecls sameMod)) "compute original ABI hashes"
+    hashesAlt <-
+        expectRight
+            ( computeDeclAbiHashes
+                [mkRegEntry fMapKey fMapReg, mkRegEntry catObjKey catObjReg, mkRegEntry fObjKey altFObjReg, mkRegEntry ntOpKey ntOpReg]
+            )
+            "compute mutated-FObj ABI hashes"
+    expect (hashesOrig IntMap.! 0 /= hashesAlt IntMap.! 0) "mutating FObj must transitively change FMap's ABI hash"
+    let refsAltFObj = Map.insert fObjName altFObjReg refs
+    expectLeftWith "ABI hash mismatch" (checkLinkedOhsWithRefs refsAltFObj False False False [altUpMod] downMod) "mutated upstream FObj must fail ABI hash check"
+    -- 5. Cast / RegistryCo structural code sensitivity and scope/index adversarial controls.
+    let fMapNoSymCo =
+            R.CoApp
+                ( R.CoApp
+                    (R.CoRefl (R.Bound 3))
+                    (R.CoAxiom (R.AxiomUnbranched fObjAxName) [R.CoRefl (R.Bound 4), R.CoRefl (R.Bound 2)])
+                )
+                (R.CoSym (R.CoAxiom (R.AxiomUnbranched fObjAxName) [R.CoRefl (R.Bound 4), R.CoRefl (R.Bound 1)]))
+        R.Row fMapRowNm fMapRowCaps fMapRowLhs _ = fMapRow
+        fMapTamperedCoReg = fMapReg{R.registryRows = [R.Row fMapRowNm fMapRowCaps fMapRowLhs (R.Cast (R.Bound 0) fMapNoSymCo)]}
+    (_, codeOrig) <- expectRight (registryCode fMapReg) "registryCode original FMap"
+    (_, codeTampered) <- expectRight (registryCode fMapTamperedCoReg) "registryCode tampered-coercion FMap"
+    expect (codeOrig /= codeTampered) "dropping CoSym inside Cast row must change registryCode"
+    tamperedCoMod <-
+        mkMod
+            "Test.TamperCo"
+            []
+            [mkRegEntry fMapKey fMapTamperedCoReg, mkRegEntry fObjKey fObjReg]
+            []
+            []
+    expectLeftWith "canonical registry mismatch" (checkLinkedOhsWithRefs refs False False False [] tamperedCoMod) "tampered row coercion must fail canonical check"
+    let badCoVarReg = fMapReg{R.registryRows = [R.Row fMapRowNm fMapRowCaps fMapRowLhs (R.Cast (R.Bound 0) (R.CoVar 99))]}
+        badNegBrReg = fMapReg{R.registryRows = [R.Row fMapRowNm fMapRowCaps fMapRowLhs (R.Cast (R.Bound 0) (R.CoAxiom (R.AxiomBranched fObjAxName (-1)) []))]}
+        badNegSelReg = fMapReg{R.registryRows = [R.Row fMapRowNm fMapRowCaps fMapRowLhs (R.Cast (R.Bound 0) (R.CoSel (R.SelectTyCon (-1) R.Nominal) (R.CoRefl (R.Bound 0))))]}
+        badHigherKindReg = catObjReg{R.registryKind = forAllInf R.Lifted $ forAllInf (funT (R.Bound 0) (funT (R.Bound 0) R.Lifted)) $ funT (R.Bound 1) (funT R.Lifted R.Lifted)}
+    expectLeftWith "out-of-scope coercion variable" (R.validateRegistry badCoVarReg) "out-of-scope CoVar inside Cast must fail validateRegistry"
+    expectLeftWith "negative coercion axiom branch index" (R.validateRegistry badNegBrReg) "negative AxiomBranched index must fail validateRegistry"
+    expectLeftWith "negative coercion selector index" (R.validateRegistry badNegSelReg) "negative SelectTyCon index must fail validateRegistry"
+    expectLeftWith "family header mismatch" (R.validateRegistry badHigherKindReg) "arity-0 Type -> Type header must fail validateRegistry"
+    -- 6. Missing result head, wrong unit result head, self-cycle, and mutual cycle must fail closed.
+    expectLeftWith "missing declaration for registered family result head" (computeDeclAbiHashes [mkRegEntry fMapKey fMapReg]) "FMap without FObj in decl table must fail"
+    let foreignFObjKey = DKRegisteredFamily "foreign-unit-9.9" famMod "FObj"
+        foreignFObjReg = fObjReg{R.registryName = R.NameKey R.TypeName "foreign-unit-9.9" famMod "FObj"}
+    expectLeftWith
+        "registered family unit mismatch"
+        (computeDeclAbiHashes [mkRegEntry fMapKey fMapReg, mkRegEntry foreignFObjKey foreignFObjReg])
+        "FMap with wrong-unit FObj must fail unit check"
+    let selfCycleReg =
+            R.Registry
+                fObjName
+                R.Open
+                (forAllInf R.Lifted $ forAllInf R.Lifted $ funT R.Lifted $ funT (R.Bound 1) (R.Head fObjName [R.Bound 1, R.Bound 0, R.Bound 0, R.Bound 0]))
+                (replicate 4 R.Nominal)
+                [fObjRow]
+    expectLeftWith "cannot reference itself" (computeDeclAbiHashes [mkRegEntry fObjKey selfCycleReg]) "self-referential DeclRegistered result must fail"
+    let cycAName = R.NameKey R.TypeName unitId famMod "CycA"
+        cycBName = R.NameKey R.TypeName unitId famMod "CycB"
+        cycAKey = DKRegisteredFamily unitId famMod "CycA"
+        cycBKey = DKRegisteredFamily unitId famMod "CycB"
+        cycRow nm = R.Row (R.NameKey R.TypeName unitId famMod nm) [R.Capture R.Nominal R.Lifted] [R.Bound 0] (R.Bound 0)
+        cycAReg = R.Registry cycAName R.Open (forAllInf R.Lifted (R.Head cycBName [R.Bound 0])) [R.Nominal] [cycRow "D:R:CycA"]
+        cycBReg = R.Registry cycBName R.Open (forAllInf R.Lifted (R.Head cycAName [R.Bound 0])) [R.Nominal] [cycRow "D:R:CycB"]
+    expectLeftWith "cyclic dependency through registered family" (computeDeclAbiHashes [mkRegEntry cycAKey cycAReg, mkRegEntry cycBKey cycBReg]) "mutual DeclRegistered result cycle must fail"
+    -- 7. Kernel refuses attempted CoFamily reduction on registered MkIdxFamilyDecl and restamped body mutation.
+    let badRedBind =
+            let orig = fMapCongAt n0
+                homAB = TApp (TApp (TVar n3) (TVar n1)) (TVar n0)
+                homAB1 = TApp (TApp (TVar n4) (TVar n2)) (TVar n1)
+                ks9 = take 7 fMapParams ++ [KTy homAB, KTy homAB1]
+                fmapApp1 x = TFam n0 [TVar n9, TVar n8, TVar n7, TVar n6, TVar n5, TVar n4, TVar n3, x]
+                badBody =
+                    mkTLamKs ks9
+                        $ ECoLam (TVar n1) (TVar n0)
+                        $ ELam ModeP TMultMany (TCoArr (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
+                        $ ECoApp (EVar n0) (CoFamily n0 n0 [] [])
+             in orig{ohbBody = Just badBody}
+    badRedMod <-
+        expectRight
+            (stampOhsAbiHashes sameRT{ohsBindings = [catObjIdAt n1, badRedBind], ohsKernelChecked = True})
+            "restamp CoFamily reduction on registered MkIdxFamilyDecl"
+    expectLeftWith "verification failed in Test.CatUser" (checkLinkedOhsWithRefs refs False False False [] badRedMod) "kernel must reject CoFamily reduction on registered MkIdxFamilyDecl"
+    let _ = linkedSame
+    putStrLn "PASS TestOhsLink: v21 extended RegisteredNeutral (Constraint + MkIdxFamilyDecl + Cast/RegistryCo + bundling + 12 adversarial controls)"
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -2719,6 +3053,7 @@ main = do
     testRegisteredNeutralV19
     testIdxFamilyV20
     testParamPatAndRepeatV21
+    testRegisteredNeutralExtendedV21
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath
