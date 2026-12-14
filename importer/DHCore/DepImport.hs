@@ -5479,7 +5479,7 @@ trTy' env t = case t of
                         Just use -> trTy env (Fam.useRhs use)
                         Nothing -> trFamilyTy env tc args
             Nothing -> case isPromotedDataCon_maybe tc of
-                Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
+                Just dc | not (isVanillaDataCon dc) || retainedTele dc -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
                     let dtc = dataConTyCon dc
                         ntvs = length (tyConTyVars dtc)
@@ -6103,7 +6103,7 @@ tyExpr' env t = case t of
                                 either (const (failM ("unsupported term in a type: " ++ pp t))) pure result
                             | otherwise -> failM ("unsupported term in a type: " ++ pp t)
             Nothing -> case isPromotedDataCon_maybe tc of
-                Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
+                Just dc | not (isVanillaDataCon dc) || retainedTele dc -> promotedGadt env tc dc args t
                 Just dc
                     | isVanillaDataCon dc
                     , not (retainedTele dc) -> do
@@ -6136,10 +6136,11 @@ tyExpr' env t = case t of
                 _ -> failM ("a non-term type variable in a call: " ++ pp v)
         | otherwise = tyIdRef env v
 
-{- | Interpret a saturated promoted GADT constructor as its checked value.
-The result kind supplies the parent parameters. The promoted telescope
-supplies the existential arguments. The wrapper equations must be reflexive
-at this instantiation. The kernel checks these equations and all field types.
+{- | Interpret a saturated promoted GADT or retained-field constructor as its
+checked value. The result kind supplies the parent parameters. The promoted
+telescope supplies the existential arguments and retained fields. Any wrapper
+or retained-result equations must be reflexive (or cast-bridged) at this
+instantiation. The kernel checks these equations and all field types.
 -}
 promotedGadt :: [Bnd] -> TyCon -> DataCon -> [R.Type] -> R.Type -> M Expr
 promotedGadt env promoted dc args app = do
@@ -6158,7 +6159,7 @@ promotedGadt env promoted dc args app = do
     let (userArgs, fieldArgs) = splitAt (length userVars) stripped
     unless
         ( null theta
-            && not (retainedTele dc)
+            && null (dataConTeleBndrs dc)
             && all isTyVar existentials
             && length maBinders == nMa
             && all ((`eqType` matchabilityTy) . tyVarKind) maBinders
@@ -7458,7 +7459,7 @@ trCo' env co = case co of
                 | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc
-                    | not (isVanillaDataCon dc) ->
+                    | not (isVanillaDataCon dc) || retainedTele dc ->
                         trPromotedCallCong env tc dc co cos
                 Just dc -> do
                     let dtc = dataConTyCon dc
@@ -7485,7 +7486,9 @@ trCo' env co = case co of
                             CoPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trCo env) fieldCos
                         else case (mask, declSlots, paramCos) of
                             ([Nothing], [], [paramCo])
-                                | all isStrictReflNomCo fieldCos ->
+                                | all isStrictReflNomCo fieldCos
+                                , let Pair l _ = coercionKind paramCo
+                                , not (isTypeRetGhcKind (typeKind l)) ->
                                     trPromotedParamCong env dc co paramCo
                             _ -> trPromotedCallCong env tc dc co cos
                 Nothing -> do
@@ -7545,29 +7548,30 @@ trPromotedParamCong env dc co paramCo = do
                 pure (chainTrans [CoSym (beta l left), CoCall wrapper [proof], beta r right])
         _ -> failM "promoted constructor parameter coercion changes the constructor or its fields"
 
-{- Note [Promoted constructor congruence via CoCall]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Promoted constructor congruence via CoCall and Proxy]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 'CoPro' checks field coercions of a vanilla promoted constructor when every
-parameter coercion is reflexive. When a promoted constructor is a GADT
-constructor, or when a vanilla promoted constructor has a non-reflexive
-parameter coercion with dependent or changing fields, 'trPromotedCallCong'
-builds a retained function ('ELamR') abstracting every argument that either
-changes across the coercion or has a kind depending on an earlier abstracted
-argument.
+parameter coercion is reflexive. When a promoted constructor is a GADT or
+retained-field constructor, or when a vanilla promoted constructor has a
+non-reflexive parameter coercion, 'trPromotedCallCong' abstracts every argument
+that either changes across the coercion or has a kind depending on an earlier
+abstracted argument.
 
-Each abstracted argument must be nominal and value-kinded ('KTy'). The
-wrapper body is translated once with 'tyExpr' on the symbolic promoted
-constructor application so 'promotedGadt' (or the vanilla promoted path)
-builds the exact 'ECon' with reflexive GADT equation proofs. 'CoCall'
-relates the two applications of the wrapper across the abstracted argument
-proofs, and call-by-name 'betaChain' ('CoStep') reduces each side to its
-translated endpoint. Both endpoints are verified against 'trTy' before
-returning the composite proof.
+Each abstracted argument must be a nominal non-coercion binder of a non-unboxed
+kind. When every abstracted argument has a value kind ('KTy'), the fast path
+builds an 'ELamR' wrapper, relates the two calls with 'CoCall', and reduces
+each side with 'betaChain' ('CoStep'), avoiding a 'DKProxy' allocation. When
+any abstracted argument has a type or higher kind ('KType', 'KFun', 'KCoFun'),
+the wrapper packs the symbolic promoted term into 'Proxy' under nested 'TAll'
+binders, instantiates 'CoRefl' at every argument coercion with 'CoInst' (which
+handles dependent and heterogeneous argument kinds natively), and projects the
+payload with 'CoNth' 1. Both paths verify the resulting endpoints against
+'trTy' before returning the proof.
 -}
 
-{- | Rebuild a promoted constructor coercion over changing nominal value
-arguments via 'ELamR', 'CoCall', and 'betaChain'.
-See Note [Promoted constructor congruence via CoCall].
+{- | Rebuild a promoted constructor coercion over changing nominal arguments
+via 'ELamR'/'CoCall' (all value kinds) or 'Proxy'/'CoInst'/'CoNth' (general
+non-unboxed kinds). See Note [Promoted constructor congruence via CoCall and Proxy].
 -}
 trPromotedCallCong :: [Bnd] -> TyCon -> DataCon -> R.Coercion -> [R.Coercion] -> M Co
 trPromotedCallCong env tc dc co cos = do
@@ -7580,7 +7584,7 @@ trPromotedCallCong env tc dc co cos = do
     supportedAlgTyCon parent
     unless
         ( null theta
-            && not (retainedTele dc)
+            && null (dataConTeleBndrs dc)
             && all isTyVar existentials
             && length maBinders == nMa
             && all ((`eqType` matchabilityTy) . tyVarKind) maBinders
@@ -7641,12 +7645,14 @@ trPromotedCallCong env tc dc co cos = do
                                 , revAbs
                                 )
                         else do
+                            when (isCoVar b) $
+                                failM ("coercion changing argument in promoted constructor coercion: " ++ pp co)
                             unless (coercionRole c == R.Nominal) $
                                 failM ("non-nominal argument in promoted constructor coercion: " ++ pp co)
-                            dom <-
+                            absKind <-
                                 trKind curEnv bKind >>= \case
-                                    KTy ty -> pure ty
-                                    _ -> failM ("non-value changing argument in promoted constructor coercion: " ++ pp co)
+                                    KUnboxed _ -> failM ("unboxed changing argument in promoted constructor coercion: " ++ pp co)
+                                    k -> pure k
                             let v = uniqAway inScope (Var.setVarType b bKind)
                             pure
                                 ( extendInScopeSet inScope v
@@ -7654,7 +7660,7 @@ trPromotedCallCong env tc dc co cos = do
                                 , extendVarSet absSet b
                                 , BVar v : curEnv
                                 , R.TyVarTy v : revSymArgs
-                                , (dom, c, l, r) : revAbs
+                                , (absKind, c, l, r) : revAbs
                                 )
             (_, _, _, lamEnv, revSymArgs, revAbs) <-
                 foldM step (inScope0, symSubst0, emptyVarSet, env, [], []) (zip binders strippedCos)
@@ -7663,31 +7669,43 @@ trPromotedCallCong env tc dc co cos = do
             when (null absItems) $
                 failM ("promoted constructor coercion differs without changing arguments: " ++ pp co)
             let symApp = mkTyConApp tc (maArgs ++ symArgs)
-            eBody <- tyExpr lamEnv symApp
-            let doms = [dom | (dom, _, _, _) <- absItems]
+                absKinds = [k | (k, _, _, _) <- absItems]
                 absCos = [c | (_, c, _, _) <- absItems]
                 absLs = [l | (_, _, l, _) <- absItems]
                 absRs = [r | (_, _, _, r) <- absItems]
-                wrapper = foldr (ELamR ModeP Specified TMultMany) eBody doms
             proofs <- mapM (trCo env) absCos
             leftTys <- mapM (trTy env) absLs
             rightTys <- mapM (trTy env) absRs
-            sig <- currentSig
-            let lhsCall = foldl EApp wrapper (map unreflect leftTys)
-                rhsCall = foldl EApp wrapper (map unreflect rightTys)
-            (cBetaL, redL) <-
-                maybe
-                    (failM ("promoted constructor coercion left beta failed: " ++ pp co))
-                    pure
-                    (betaChain sig lhsCall (length absItems))
-            (cBetaR, redR) <-
-                maybe
-                    (failM ("promoted constructor coercion right beta failed: " ++ pp co))
-                    pure
-                    (betaChain sig rhsCall (length absItems))
-            unless (reflect redL == leftOut && reflect redR == rightOut) $
-                failM ("promoted constructor coercion reduct mismatch: " ++ pp co)
-            pure (chainTrans [CoSym cBetaL, CoCall wrapper proofs, cBetaR])
+            case traverse (\case KTy dom -> Just dom; _ -> Nothing) absKinds of
+                Just doms -> do
+                    eBody <- tyExpr lamEnv symApp
+                    let wrapper = foldr (ELamR ModeP Specified TMultMany) eBody doms
+                    sig <- currentSig
+                    let lhsCall = foldl EApp wrapper (map unreflect leftTys)
+                        rhsCall = foldl EApp wrapper (map unreflect rightTys)
+                    (cBetaL, redL) <-
+                        maybe
+                            (failM ("promoted constructor coercion left beta failed: " ++ pp co))
+                            pure
+                            (betaChain sig lhsCall (length absItems))
+                    (cBetaR, redR) <-
+                        maybe
+                            (failM ("promoted constructor coercion right beta failed: " ++ pp co))
+                            pure
+                            (betaChain sig rhsCall (length absItems))
+                    unless (reflect redL == leftOut && reflect redR == rightOut) $
+                        failM ("promoted constructor coercion reduct mismatch: " ++ pp co)
+                    pure (chainTrans [CoSym cBetaL, CoCall wrapper proofs, cBetaR])
+                Nothing -> do
+                    proxyD <- ensureProxyDecl
+                    bodyTy <- trTy lamEnv symApp
+                    resTy <- trLiftedTy lamEnv (typeKind symApp)
+                    let proxyAll = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, bodyTy]) absKinds
+                        instL = substParams (revTys leftTys) bodyTy
+                        instR = substParams (revTys rightTys) bodyTy
+                    unless (instL == leftOut && instR == rightOut) $
+                        failM ("promoted constructor coercion reduct mismatch: " ++ pp co)
+                    pure (CoNth (Succ Zero) (foldl CoInst (CoRefl proxyAll) proofs))
 
 -- | The source-table and built-in cases retain their existing reduction proof.
 trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
