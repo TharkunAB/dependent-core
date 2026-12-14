@@ -30,6 +30,7 @@ module DHCore.DepImport.Family (
     isLambdaFamily,
     lambdaBranches,
     lambdaFamily,
+    closeCoFamilyBody,
     exactLambdaBody,
     retainedSigmaHead,
     retainedSigmaCon,
@@ -687,6 +688,33 @@ scopedBranches tc = case famTyConFlav_maybe tc of
 -- | Whether the compiler made the family from a type lambda or a type-level case.
 isLambdaFamily :: TyCon -> Bool
 isLambdaFamily = isJust . scopedBranches
+
+{- | Single-equation nominal body of a compiler-generated @$lambda:@ or @$eta$@
+family used as the target family of @closeCo#@.
+-}
+closeCoFamilyBody :: FamilyEnv -> TyCon -> Maybe ([TyVar], Type)
+closeCoFamilyBody families claimed =
+    let tc = declaredTyCon families claimed
+        occ = getOccString (tyConName tc)
+        mAx = case famTyConFlav_maybe tc of
+            Just (ClosedTypeFamilyTyCon (CTF_Scoped _ False ax))
+                | any (`isPrefixOf` occ) ["$lambda:", "$lambda$", "$eta$"] -> Just ax
+            Just (ClosedTypeFamilyTyCon (CTF (Just ax)))
+                | "$eta$" `isPrefixOf` occ -> Just ax
+            _ -> Nothing
+     in case mAx of
+            Just ax
+                | coAxiomRole ax == Nominal
+                , [b] <- fromBranches (coAxiomBranches ax)
+                , null (coAxBranchCoVars b)
+                , Just lhsVs <- mapM getTyVar_maybe (coAxBranchLHS b) ->
+                    let etaVs = cab_eta_tvs b
+                        allVs = lhsVs ++ etaVs
+                        rhsFull = foldl mkAppTy (coAxBranchRHS b) (map mkTyVarTy etaVs)
+                     in if length (nub allVs) == length allVs
+                            then Just (allVs, rhsFull)
+                            else Nothing
+            _ -> Nothing
 
 {- | The equations of a family from 'isLambdaFamily', read from the
 declaration with the same name in the compiler environment. A type in the

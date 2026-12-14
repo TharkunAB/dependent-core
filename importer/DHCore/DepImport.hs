@@ -51,7 +51,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.Dep.Typing qualified as D
@@ -104,7 +104,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCo.Subst qualified as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkAppTy, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
@@ -1170,6 +1170,23 @@ shiftBySizeSubEv k c (SubTrans e1 e2) = SubTrans (shiftBySizeSubEv k c e1) (shif
 shiftBySizeSubEv k c (SubFun tm mf mp e1 e2) = SubFun tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftBySizeSubEv k c e1) (shiftBySizeSubEv k c e2)
 shiftBySizeSubEv k c (SubDelay s i j fn1 fn2 ordEv subEv) =
     SubDelay s (shiftByTy k c i) (shiftByTy k c j) (shiftByTy k c fn1) (shiftByTy k c fn2) (shiftBySizeOrdEv k c ordEv) (shiftBySizeSubEv k (c + 2) subEv)
+shiftBySizeSubEv k c (SubCov s d pre post i j ordEv) =
+    SubCov s d (map (shiftByTy k c) pre) (map (shiftByTy k c) post) (shiftByTy k c i) (shiftByTy k c j) (shiftBySizeOrdEv k c ordEv)
+shiftBySizeSubEv k c (SubContra s d pre post i j ordEv) =
+    SubContra s d (map (shiftByTy k c) pre) (map (shiftByTy k c) post) (shiftByTy k c i) (shiftByTy k c j) (shiftBySizeOrdEv k c ordEv)
+
+-- | Shift a coinductive closing slot plan by @k@ binders at cutoff @c@.
+shiftByCloseCoSlot :: Int -> Int -> CloseCoSlot -> CloseCoSlot
+shiftByCloseCoSlot _ _ CCSlotFresh = CCSlotFresh
+shiftByCloseCoSlot k c (CCSlotClose tgt) = CCSlotClose (shiftByCloseCoTarget k c tgt)
+
+-- | Shift a coinductive closing target by @k@ binders at cutoff @c@.
+shiftByCloseCoTarget :: Int -> Int -> CloseCoTarget -> CloseCoTarget
+shiftByCloseCoTarget k c (CCTCon d pre post plans) =
+    CCTCon d (map (shiftByTy k c) pre) (map (shiftByTy k c) post) (map (map (shiftByCloseCoSlot k c)) plans)
+shiftByCloseCoTarget k c (CCTDelay fn) = CCTDelay (shiftByTy k c fn)
+shiftByCloseCoTarget k c (CCTArr tm mf mp a tgt) =
+    CCTArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByCloseCoTarget k c tgt)
 
 -- | Shift a directed sub-multiplicity witness by @k@ binders at cutoff @c@.
 shiftBySubMultCo :: Int -> Int -> SubMultCo -> SubMultCo
@@ -1219,6 +1236,7 @@ shiftByE k c (ESizeSubApp f ev) = ESizeSubApp (shiftByE k c f) (shiftBySizeSubEv
 shiftByE k c (EDelay s i fn e) = EDelay s (shiftByTy k c i) (shiftByTy k c fn) (shiftByE k c e)
 shiftByE k c (EForce j ev e) = EForce (shiftByTy k c j) (shiftBySizeOrdEv k c ev) (shiftByE k c e)
 shiftByE k c (ECoerceSize e ev) = ECoerceSize (shiftByE k c e) (shiftBySizeSubEv k c ev)
+shiftByE k c (ECloseCo tgt body) = ECloseCo (shiftByCloseCoTarget k c tgt) (shiftByE k (c + 1) body)
 shiftByE k c (ECon d i ts ord xs kos es) = ECon d i (map (shiftByTy k c) ts) ord (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es)
 shiftByE k c (ECaseMatch e r m u) = ECaseMatch (shiftByE k c e) (shiftByTy k c r) (shiftByE k c m) (shiftByE k c u)
 shiftByE k c (EIntAdd w a b) = EIntAdd w (shiftByE k c a) (shiftByE k c b)
@@ -4226,6 +4244,7 @@ inferSigRoles sig = go (map initDecl sig)
         EDelay _ _ _ e -> bumpExpr rt d e rs
         EForce _ _ e -> bumpExpr rt d e rs
         ECoerceSize e _ -> bumpExpr rt d e rs
+        ECloseCo _ body -> bumpExpr rt (d + 1) body rs
         EPack _ w e -> bumpExpr rt d e (bumpTy rt d w D.RNom rs)
         EUnpack _ _ p _ b -> bumpExpr rt (d + 2) b (bumpExpr rt d p rs)
         EObservedField _ cur _ -> bumpExpr rt d cur rs
@@ -10193,9 +10212,433 @@ peelSizeSubDelayLam env expr = case expr of
                 Nothing -> failM ("unsupported sizeSubDelay# pointwise body: " ++ pp expr)
         _ -> failM ("unsupported sizeSubDelay# pointwise body: " ++ pp expr)
 
-{- | Translate a zero-bit size subtyping evidence expression (@SizeSub# a b@).
-Fails closed on Phase-2 @sizeSubCov#@ and @sizeSubContra#@ (Merge #25b).
+{- | Translate a polarized datatype size-subtyping evidence call
+(@sizeSubCov#@ or @sizeSubContra#@) into kernel 'SubCov' or 'SubContra'
+(chaining 'SubTrans' when multiple size parameters vary together).
+Fails closed on non-lifted kinds, mismatched declarations, wrong polarity
+('MkDecl' vs 'MkCoDecl'), or non-matching parameter slots.
 -}
+trSizeSubPolar ::
+    Bool ->
+    [Bnd] ->
+    Core.CoreExpr ->
+    R.Type ->
+    R.Type ->
+    R.Type ->
+    R.Type ->
+    R.Type ->
+    R.Type ->
+    Core.CoreExpr ->
+    M SizeSubEv
+trSizeSubPolar isCov env expr rep k a b i j ordEv = do
+    let label = if isCov then "sizeSubCov#" else "sizeSubContra#"
+    unless (rep `eqType` liftedRepTy) $ failM ("non-lifted " ++ label ++ ": " ++ pp expr)
+    s <- trSizeSort k
+    a' <- trLiftedTy env a
+    b' <- trLiftedTy env b
+    i' <- trTy env i
+    j' <- trTy env j
+    ordEv' <- trSizeOrdEv env ordEv
+    let expectedKind = sizeSortKind s
+    case (tConSpine a', tConSpine b') of
+        (IsConSpine dA argsA, IsConSpine dB argsB)
+            | dA == dB
+            , length argsA == length argsB -> do
+                mDecl <- M (\st -> Right (Map.lookup (natToInt dA) (stDecls st), st))
+                ks <- case (isCov, mDecl) of
+                    (True, Just (MkDecl ks' _)) -> pure ks'
+                    (False, Just (MkCoDecl ks' _)) -> pure ks'
+                    _ -> failM (label ++ ": declaration polarity mismatch: " ++ pp expr)
+                unless (length ks == length argsA) $
+                    failM (label ++ ": parameter arity mismatch: " ++ pp expr)
+                let ctor = if isCov then SubCov else SubContra
+                    diffPos = [p | (p, (x, y)) <- zip [0 ..] (zip argsA argsB), x /= y]
+                    mkStep curArgs p =
+                        let pre = take p curArgs
+                            post = drop (p + 1) curArgs
+                            ev = ctor s dA pre post i' j' ordEv'
+                            nextArgs = pre ++ (j' : post)
+                         in (nextArgs, ev)
+                case diffPos of
+                    [] ->
+                        let samePos =
+                                [ p
+                                | (p, (pk, argA)) <- zip [0 ..] (zip ks argsA)
+                                , pk == expectedKind
+                                , argA == i'
+                                , i' == j'
+                                ]
+                         in case samePos of
+                                (p : _) -> pure (snd (mkStep argsA p))
+                                []
+                                    | a' == b' -> pure (SubRefl a')
+                                    | otherwise -> failM (label ++ ": no matching size slot: " ++ pp expr)
+                    (p0 : ps) -> do
+                        forM_ (p0 : ps) $ \p ->
+                            unless (ks !! p == expectedKind && argsA !! p == i' && argsB !! p == j') $
+                                failM (label ++ ": parameter slot mismatch at index " ++ show p ++ ": " ++ pp expr)
+                        let (_, evs) = mapAccumL mkStep argsA (p0 : ps)
+                        pure (foldl1 SubTrans evs)
+        _ -> failM (label ++ ": endpoints must be saturated applications of one datatype: " ++ pp expr)
+
+-- | Check whether all slots of a constructor are fresh at parameter index @x@.
+freshSlotsAt :: Nat -> [Slot] -> Bool
+freshSlotsAt _ [] = True
+freshSlotsAt x (SEx k : rest) = freshFlagK x k && freshSlotsAt (Succ x) rest
+freshSlotsAt x (SEq (MkEqn l r) : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt (Succ x) rest
+freshSlotsAt x (SEqR (MkEqn l r) : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt x rest
+freshSlotsAt x (SPrimField _ : rest) = freshSlotsAt x rest
+freshSlotsAt x (SSizeOrd _ _ l r : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt x rest
+freshSlotsAt x (SField mp f : rest) = freshFlagTy x mp && freshFlagTy x f && freshSlotsAt (Succ x) rest
+
+-- | Check whether every variable strictly below @k@ is fresh in @t@.
+freshBelowTyAt :: Nat -> Ty -> Bool
+freshBelowTyAt Zero _ = True
+freshBelowTyAt (Succ k) t = freshFlagTy k t && freshBelowTyAt k t
+
+-- | Drop variable @Zero@ from a type known to satisfy @freshFlagTy Zero@.
+unshiftZeroTy :: Ty -> Ty
+unshiftZeroTy = substTy Zero (typeRepl TSize0)
+
+{- | Synthesize a kernel 'CloseCoTarget' for a coinductive datatype declaration
+@d@ with @ExtSize@ parameter between @pre@ and @post@ (both in the outer
+scope). Fails closed if any constructor violates 'CloseCoConsOk'.
+-}
+synthCloseCoCon :: Int -> Map.Map Int Decl -> Nat -> [Ty] -> [Ty] -> Either String CloseCoTarget
+synthCloseCoCon fuel decls d pre post
+    | fuel <= 0 = Left "closeCo#: target recursion depth exceeded"
+    | otherwise = case Map.lookup (natToInt d) decls of
+        Just (MkCoDecl ks cs)
+            | length pre < length ks
+            , ks !! length pre == KTy TExtSize
+            , length ks == length pre + 1 + length post -> do
+                let x = nat (length post)
+                plans <- mapM (synthConPlan x) cs
+                Right (CCTCon d pre post plans)
+        _ -> Left "closeCo#: target is not a coinductive declaration at an ExtSize parameter"
+  where
+    baseArgs =
+        Syn.tyArgs
+            ( revTys
+                ( appendTys
+                    (shiftTys Zero pre)
+                    (TVar Zero : shiftTys Zero post)
+                )
+            )
+    synthConPlan x (MkCon slots)
+        | freshSlotsAt x slots = Right (replicate (length slots) CCSlotFresh)
+        | otherwise = goSlots Zero x slots
+    goSlots _ _ [] = Right []
+    goSlots k x (SPrimField _ : rest) = (CCSlotFresh :) <$> goSlots k x rest
+    goSlots k x (SField mp f : rest)
+        | freshBelowTyAt k mp
+        , freshBelowTyAt k f
+        , freshFlagTy (addNat k x) mp = do
+            slotPlan <-
+                if freshFlagTy (addNat k x) f
+                    then Right CCSlotFresh
+                    else do
+                        let fInst = substParamsD Zero (dummyArgs k baseArgs) f
+                        tgtField <- synthCloseCoTarget (fuel - 1) decls fInst
+                        Right (CCSlotClose tgtField)
+            (slotPlan :) <$> goSlots (Succ k) x rest
+    goSlots _ _ _ = Left "closeCo#: unsupported or ill-polarized coinductive constructor slot"
+
+{- | Synthesize a kernel 'CloseCoTarget' from a kernel type @ty@ with the
+closed @ExtSize@ variable at index @Zero@.
+-}
+synthCloseCoTarget :: Int -> Map.Map Int Decl -> Ty -> Either String CloseCoTarget
+synthCloseCoTarget fuel decls ty
+    | fuel <= 0 = Left "closeCo#: target recursion depth exceeded"
+    | TDelayed SortExtSize (TVar Zero) fn <- ty =
+        if freshFlagTy Zero fn
+            then Right (CCTDelay (unshiftZeroTy fn))
+            else Left "closeCo#: Delayed family mentions closed ExtSize variable"
+    | TArr tm mf mp a b <- ty =
+        if freshFlagTy Zero mf && freshFlagTy Zero mp && freshFlagTy Zero a
+            then CCTArr tm (unshiftZeroTy mf) (unshiftZeroTy mp) (unshiftZeroTy a) <$> synthCloseCoTarget (fuel - 1) decls b
+            else Left "closeCo#: function domain or flag mentions closed ExtSize variable"
+    | IsConSpine d args <- tConSpine ty =
+        case Map.lookup (natToInt d) decls of
+            Just (MkCoDecl ks _)
+                | length ks == length args ->
+                    let hits = [p | (p, (pk, arg)) <- zip [0 ..] (zip ks args), pk == KTy TExtSize, arg == TVar Zero]
+                     in case hits of
+                            [p] ->
+                                let pre = take p args
+                                    post = drop (p + 1) args
+                                 in if all (freshFlagTy Zero) pre && all (freshFlagTy Zero) post
+                                        then synthCloseCoCon (fuel - 1) decls d (map unshiftZeroTy pre) (map unshiftZeroTy post)
+                                        else Left "closeCo#: closed ExtSize variable appears in multiple parameters"
+                            _ -> Left "closeCo#: expected a unique ExtSize parameter for closeCo# target"
+            _ -> Left "closeCo#: target head is not a coinductive datatype"
+    | otherwise = Left "closeCo#: unsupported coinductive closing target shape"
+
+-- | Peel a @closeCo@ / @closeCo#@ application under optional ticks.
+peelCloseCoApp :: Core.CoreExpr -> Maybe (R.Type, Core.CoreExpr, [Core.CoreArg])
+peelCloseCoApp (Core.Tick _ e) = peelCloseCoApp e
+peelCloseCoApp expr = case Core.collectArgs expr of
+    (Core.Var v, Core.Type c : f : rest) | Size.isCloseCoId v -> Just (c, f, rest)
+    _ -> Nothing
+
+-- | Unfold a single-equation @$lambda:@ or @$eta$@ family closing target @c :: ExtSize %U -> Type@.
+unfoldCloseCoLambdaPure :: Fam.FamilyEnv -> R.Type -> Maybe (Var, R.Type)
+unfoldCloseCoLambdaPure families c = case splitTyConApp_maybe (coreFullView c) of
+    Just (famTc, capArgs) -> case Fam.closeCoFamilyBody families famTc of
+        Just (vars, rhs)
+            | length vars == length capArgs + 1 ->
+                let (capVars, [sVar]) = splitAt (length capArgs) vars
+                 in if isTyVar sVar && tyVarKind sVar `eqType` Size.extSizeTy
+                        then Just (sVar, TySubst.substTy (TySubst.zipTvSubst capVars capArgs) rhs)
+                        else Nothing
+        _ -> Nothing
+    _ -> Nothing
+
+-- | Unfold a single-equation @$lambda:@ or @$eta$@ type-family closing target in 'M'.
+unfoldCloseCoLambda :: R.Type -> M (Maybe (Var, R.Type))
+unfoldCloseCoLambda c = do
+    families <- M (\st -> Right (stFamily st, st))
+    pure (unfoldCloseCoLambdaPure families c)
+
+-- | Check whether a Core expression is an uncast @closeCo#@ worker body over a @$lambda:@ or @$eta$@ family.
+isCloseCoWorkerRhs :: Fam.FamilyEnv -> Core.CoreExpr -> Bool
+isCloseCoWorkerRhs families = go
+  where
+    go (Core.Tick _ e) = go e
+    go (Core.Lam _ e) = go e
+    go (Core.Let _ e) = go e
+    go e = case peelCloseCoApp e of
+        Just (c, _, _) -> isJust (unfoldCloseCoLambdaPure families c)
+        Nothing -> False
+
+-- | Beta-apply Core arguments to leading 'Core.Lam' binders of a worker RHS.
+applyCloseCoWorker :: Core.CoreExpr -> [Core.CoreArg] -> Maybe Core.CoreExpr
+applyCloseCoWorker e [] = Just e
+applyCloseCoWorker (Core.Tick _ e) args = applyCloseCoWorker e args
+applyCloseCoWorker (Core.Lam b body) (arg : rest) = case arg of
+    Core.Type t
+        | isTyVar b ->
+            let scope = mkInScopeSet (exprFreeVars body `unionVarSet` tyCoVarsOfType t)
+                subst = CoreSubst.extendTvSubst (CoreSubst.mkEmptySubst scope) b t
+             in applyCloseCoWorker (CoreSubst.substExpr subst body) rest
+    Core.Coercion co
+        | isCoVar b ->
+            let scope = mkInScopeSet (exprFreeVars body `unionVarSet` tyCoVarsOfCo co)
+                subst = CoreSubst.extendCvSubst (CoreSubst.mkEmptySubst scope) b co
+             in applyCloseCoWorker (CoreSubst.substExpr subst body) rest
+    _
+        | Var.isNonCoVarId b ->
+            let scope = mkInScopeSet (exprsFreeVars [body, arg])
+                subst = CoreSubst.mkOpenSubst scope [(b, arg)]
+             in applyCloseCoWorker (CoreSubst.substExpr subst body) rest
+    _ -> Nothing
+applyCloseCoWorker _ _ = Nothing
+
+-- | Push a 'R.ForAllCo' or 'R.FunCo' cast inward past matching 'Core.Lam' binders.
+pushCastIntoLams :: Core.CoreExpr -> R.Coercion -> Core.CoreExpr
+pushCastIntoLams expr co = case (expr, co) of
+    (Core.Tick t e, _) -> Core.Tick t (pushCastIntoLams e co)
+    (Core.Lam _ _, R.SubCo inner) -> pushCastIntoLams expr inner
+    (Core.Lam tv body, R.ForAllCo tv' _ _ mco kco bco)
+        | isTyVar tv
+        , isStrictReflRepOrNomCo mco
+        , strictReflMCo kco ->
+            let bco' = TySubst.substCo (TySubst.zipTvSubst [tv'] [R.TyVarTy tv]) bco
+             in Core.Lam tv (pushCastIntoLams body bco')
+    (Core.Lam x body, R.FunCo _ _ _ mco multCo argCo resCo)
+        | isId x
+        , isStrictReflRepOrNomCo mco
+        , isStrictReflRepOrNomCo multCo
+        , isStrictReflRepOrNomCo argCo ->
+            Core.Lam x (pushCastIntoLams body resCo)
+    _ -> Core.Cast expr co
+  where
+    strictReflMCo R.MRefl = True
+    strictReflMCo (R.MCo c) = isStrictReflNomCo c
+
+{- | Inline GHC-floated unexported @closeCo#@ workers (whose return type retains
+a @$lambda:@ or @$eta$@ family) into their casted wrappers so the enclosing
+axiom cast meets @closeCo#@ directly, and drop workers with no remaining uses.
+-}
+inlineCloseCoCastWorkers :: Fam.FamilyEnv -> [Core.CoreBind] -> [Core.CoreBind]
+inlineCloseCoCastWorkers families binds
+    | Map.null workers = binds
+    | otherwise =
+        let rewritten = map rewriteBind binds
+            usedFvs = exprsFreeVars [rhs | b <- rewritten, (v, rhs) <- bindPairs b, not (Map.member (idName v) workers)]
+         in filter (keepBind usedFvs) rewritten
+  where
+    bindPairs (Core.NonRec v rhs) = [(v, rhs)]
+    bindPairs (Core.Rec ps) = ps
+    workers =
+        Map.fromList
+            [ (idName w, rhs)
+            | Core.NonRec w rhs <- binds
+            , isCloseCoWorkerRhs families rhs
+            ]
+    keepBind usedFvs (Core.NonRec w _)
+        | Map.member (idName w) workers = w `elemVarSet` usedFvs
+    keepBind _ _ = True
+    rewriteBind (Core.NonRec v rhs) = Core.NonRec v (rewriteExpr rhs)
+    rewriteBind (Core.Rec ps) = Core.Rec [(v, rewriteExpr rhs) | (v, rhs) <- ps]
+    rewriteExpr expr = case expr of
+        Core.Cast e co ->
+            let e' = rewriteExpr e
+             in case Core.collectArgs e' of
+                    (Core.Var w, args)
+                        | Just wRhs <- Map.lookup (idName w) workers
+                        , Just applied <- applyCloseCoWorker wRhs args ->
+                            pushCastIntoLams applied co
+                    _ -> Core.Cast e' co
+        Core.App f a -> Core.App (rewriteExpr f) (rewriteExpr a)
+        Core.Lam b e -> Core.Lam b (rewriteExpr e)
+        Core.Let b e -> Core.Let (rewriteBind b) (rewriteExpr e)
+        Core.Case s b t alts ->
+            Core.Case (rewriteExpr s) b t [Core.Alt ac bs (rewriteExpr rhs) | Core.Alt ac bs rhs <- alts]
+        Core.Tick tk e -> Core.Tick tk (rewriteExpr e)
+        _ -> expr
+
+-- | Strip a nominal or representational cast @fromTy ~ toTy@ at the result position of an expression.
+stripNominalCastTo :: R.Type -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
+stripNominalCastTo fromTy toTy expr = case expr of
+    Core.Tick t e -> Core.Tick t <$> stripNominalCastTo fromTy toTy e
+    Core.Cast e co
+        | coercionRole co == R.Nominal || coercionRole co == R.Representational
+        , Pair l r <- coercionKind co
+        , r `eqType` toTy ->
+            if l `eqType` fromTy
+                then Just e
+                else case co of
+                    R.TransCo c1 c2
+                        | (coercionRole c1 == R.Nominal || coercionRole c1 == R.Representational)
+                        , (coercionRole c2 == R.Nominal || coercionRole c2 == R.Representational)
+                        , Pair _ mid <- coercionKind c1
+                        , mid `eqType` fromTy ->
+                            Just (Core.Cast e c1)
+                    _ -> Nothing
+    Core.Let bind body -> Core.Let bind <$> stripNominalCastTo fromTy toTy body
+    Core.Case scrut b _ alts ->
+        Core.Case scrut b fromTy
+            <$> mapM (\(Core.Alt ac bs rhs) -> Core.Alt ac bs <$> stripNominalCastTo fromTy toTy rhs) alts
+    _ -> Nothing
+
+-- | Peel a leading axiom step @c Infty ~ rhsInfty@ from an outer cast on @closeCo#@.
+peelOuterCloseCoCast :: R.Type -> R.Type -> R.Coercion -> Maybe (Maybe R.Coercion)
+peelOuterCloseCoCast cInfty rhsInfty co =
+    let Pair from to = coercionKind co
+     in if not (from `eqType` cInfty)
+            then Nothing
+            else case co of
+                R.SubCo inner -> peelOuterCloseCoCast cInfty rhsInfty inner
+                _
+                    | (coercionRole co == R.Nominal || coercionRole co == R.Representational) && to `eqType` rhsInfty -> Just Nothing
+                R.TransCo c1 c2
+                    | (coercionRole c1 == R.Nominal || coercionRole c1 == R.Representational)
+                    , Pair l1 r1 <- coercionKind c1
+                    , l1 `eqType` cInfty
+                    , r1 `eqType` rhsInfty ->
+                        Just (Just c2)
+                _ -> Nothing
+
+-- | Translate a @closeCo#@ body @(forall (i :: Size). c (Fin i))@ into the body of 'ECloseCo'.
+trCloseCoBody :: [Bnd] -> R.Type -> Maybe (Var, R.Type) -> Core.CoreExpr -> M Expr
+trCloseCoBody env c mUnfold fExpr = case fExpr of
+    Core.Tick tickish e -> do
+        checkTickish env tickish e
+        trCloseCoBody env c mUnfold e
+    Core.Let (Core.NonRec b rhs) body
+        | Var.isNonCoVarId b
+        , not (isJoinId b)
+        , Size.isSizeEvidencePredTy (idType b) -> do
+            checkSizeEvidenceLet env b rhs body
+            let scope = mkInScopeSet (exprsFreeVars [rhs, body])
+                body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
+            trCloseCoBody env c mUnfold body'
+    Core.Lam iVar body
+        | isTyVar iVar
+        , tyVarKind iVar `eqType` Size.sizeTy -> do
+            let bodyCore = case mUnfold of
+                    Nothing -> Just body
+                    Just (sVar, rhsInst) ->
+                        let finI = Size.mkFinTy (R.TyVarTy iVar)
+                            fromTy = TySubst.substTyWith [sVar] [finI] rhsInst
+                            toTy = mkAppTy c finI
+                         in stripNominalCastTo fromTy toTy body
+            case bodyCore of
+                Just unwrapped -> trExpr (BVar iVar : env) unwrapped
+                Nothing -> failM ("closeCo#: cannot cancel type-lambda cast in body: " ++ pp body)
+    Core.Cast inner co
+        | Just (sVar, rhsInst) <- mUnfold
+        , coercionRole co == R.Nominal || coercionRole co == R.Representational
+        , Pair from to <- coercionKind co
+        , R.ForAllTy _ (Bndr iv _) innerBodyTy <- coreFullView from
+        , R.ForAllTy _ (Bndr tv _) outerBodyTy <- coreFullView to
+        , isTyVar iv && tyVarKind iv `eqType` Size.sizeTy
+        , isTyVar tv && tyVarKind tv `eqType` Size.sizeTy
+        , innerBodyTy `eqType` TySubst.substTyWith [sVar] [Size.mkFinTy (R.TyVarTy iv)] rhsInst
+        , outerBodyTy `eqType` mkAppTy c (Size.mkFinTy (R.TyVarTy tv)) -> do
+            f' <- trExpr env inner
+            pure (ETApp (shiftE Zero f') (TVar Zero))
+    _ -> case mUnfold of
+        Nothing -> do
+            f' <- trExpr env fExpr
+            pure (ETApp (shiftE Zero f') (TVar Zero))
+        Just _ -> failM ("closeCo#: type-lambda body must be a lambda or cast over Size: " ++ pp fExpr)
+
+-- | Translate a direct @closeCo#@ application with a partial coinductive 'TyCon' target.
+trDirectCloseCo :: [Bnd] -> Core.CoreExpr -> R.Type -> Core.CoreExpr -> [Core.CoreArg] -> M Expr
+trDirectCloseCo env expr c f rest = case splitTyConApp_maybe (coreFullView c) of
+    Just (tc, preArgs)
+        | isCoinductiveTyCon tc
+        , length preArgs + 1 == length (tyConTyVars tc) -> do
+            tyInf <- trLiftedTy env (mkTyConApp tc (preArgs ++ [Size.inftyTy]))
+            decls <- M (\st -> Right (stDecls st, st))
+            tgt <- case tConSpine tyInf of
+                IsConSpine d argsInf ->
+                    case reverse argsInf of
+                        (TSizeInfty : revPre) ->
+                            either failM pure (synthCloseCoCon 16 decls d (reverse revPre) [])
+                        _ -> failM ("closeCo#: unexpected coinductive TyCon spine: " ++ pp expr)
+                _ -> failM ("closeCo#: unexpected coinductive TyCon spine: " ++ pp expr)
+            body' <- trCloseCoBody env c Nothing f
+            let base = ECloseCo tgt body'
+            if null rest
+                then pure base
+                else applyCoreArgs env (mkAppTy c Size.inftyTy) base rest
+    _ -> failM ("closeCo#: unsupported target without enclosing lambda-unfolding cast: " ++ pp expr)
+
+-- | Translate an ordinary Core cast expression (when not a @closeCo#@ lambda-unfolding cast).
+trCastOrdinary :: [Bnd] -> Core.CoreExpr -> Core.CoreExpr -> R.Coercion -> M Expr
+trCastOrdinary env expr e co = do
+    e' <- trExpr env e
+    let Pair from to = coercionKind co
+    -- Core Lint permits multiplicity changes introduced by simplification.
+    unless (exprType e `eqTypeIgnoringMultiplicity` from) $
+        failM ("cast operand differs from the coercion source: " ++ pp expr)
+    case (kindRep_maybe (typeKind from), kindRep_maybe (typeKind to)) of
+        (Just rep1, Just rep2) | rep1 `eqType` rep2 -> pure ()
+        _ -> failM ("cast endpoints require the same runtime representation: " ++ pp co)
+    br <- trCastBridge env (exprType e) from
+    let e1 = maybe e' (ECast e') br
+    if coHasSubMultProv co
+        then do
+            res <- tryM (coerceSubMult env (exprType e) from e1)
+            case res of
+                Right e'' -> trDirectedCast env e'' co
+                Left err
+                    | exprType e `eqTypeIgnoringMultiplicity` to -> do
+                        _ <- trDirectedCast env e1 co
+                        brTo <- trCastBridge env (exprType e) to
+                        coerceSubMult env (exprType e) to (maybe e' (ECast e') brTo)
+                    | otherwise -> failM err
+        else do
+            e'' <- coerceSubMult env (exprType e) from e1
+            case coercionRole co of
+                R.Nominal -> ECast e'' <$> trCo env co
+                R.Representational -> ECastR e'' <$> trRCo env co
+                R.Phantom -> failM ("phantom cast on expression: " ++ pp co)
+
+-- | Translate a zero-bit size subtyping evidence expression (@SizeSub# a b@).
 trSizeSubEv :: [Bnd] -> Core.CoreExpr -> M SizeSubEv
 trSizeSubEv env expr = case expr of
     Core.Tick tickish e -> do
@@ -10211,9 +10654,12 @@ trSizeSubEv env expr = case expr of
                 body' = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(b, rhs)]) body
             trSizeSubEv env body'
     _ -> case Core.collectArgs expr of
+        (Core.Var v, [Core.Type rep, Core.Type k, Core.Type a, Core.Type b, Core.Type i, Core.Type j, ordEv])
+            | v == Size.sizeSubCovId -> trSizeSubPolar True env expr rep k a b i j ordEv
+            | v == Size.sizeSubContraId -> trSizeSubPolar False env expr rep k a b i j ordEv
         (Core.Var v, _)
-            | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
-            | v == Size.sizeSubContraId -> failM "outside the subset: Phase-2 sizeSubContra# (tracked as Merge #25b)"
+            | v == Size.sizeSubCovId -> failM ("malformed sizeSubCov#: " ++ pp expr)
+            | v == Size.sizeSubContraId -> failM ("malformed sizeSubContra#: " ++ pp expr)
             | v == Size.sizeTokenId -> failM "outside the subset: lowered sizeToken#"
         (Core.Var v, [])
             | Just i <- indexOf v env -> pure (SSubVar (nat i))
@@ -10254,9 +10700,9 @@ trExpr env expr = case expr of
     Core.Var v
         | isUnitToken expr -> pure (ELit LUnit)
         | markedUnitWorker v -> failM "unsaturated marked unit worker"
-        | Size.isCloseCoId v -> failM "outside the subset: Phase-2 closeCo# (tracked as Merge #25b)"
-        | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
-        | v == Size.sizeSubContraId -> failM "outside the subset: Phase-2 sizeSubContra# (tracked as Merge #25b)"
+        | Size.isCloseCoId v -> failM "unsaturated closeCo#"
+        | v == Size.sizeSubCovId -> failM "unsaturated sizeSubCov#"
+        | v == Size.sizeSubContraId -> failM "unsaturated sizeSubContra#"
         | v == Size.sizeTokenId -> failM "outside the subset: lowered sizeToken#"
         | markedSoloWorker v -> failM "unsaturated marked Solo# worker"
         | Just _ <- indexOf v env -> varRef env v
@@ -10369,33 +10815,30 @@ trExpr env expr = case expr of
         checkTickish env tickish e
         trExpr env e
     Core.Cast e co -> do
-        e' <- trExpr env e
-        let Pair from to = coercionKind co
-        -- Core Lint permits multiplicity changes introduced by simplification.
-        unless (exprType e `eqTypeIgnoringMultiplicity` from) $
-            failM ("cast operand differs from the coercion source: " ++ pp expr)
-        case (kindRep_maybe (typeKind from), kindRep_maybe (typeKind to)) of
-            (Just rep1, Just rep2) | rep1 `eqType` rep2 -> pure ()
-            _ -> failM ("cast endpoints require the same runtime representation: " ++ pp co)
-        br <- trCastBridge env (exprType e) from
-        let e1 = maybe e' (ECast e') br
-        if coHasSubMultProv co
-            then do
-                res <- tryM (coerceSubMult env (exprType e) from e1)
-                case res of
-                    Right e'' -> trDirectedCast env e'' co
-                    Left err
-                        | exprType e `eqTypeIgnoringMultiplicity` to -> do
-                            _ <- trDirectedCast env e1 co
-                            brTo <- trCastBridge env (exprType e) to
-                            coerceSubMult env (exprType e) to (maybe e' (ECast e') brTo)
-                        | otherwise -> failM err
-            else do
-                e'' <- coerceSubMult env (exprType e) from e1
-                case coercionRole co of
-                    R.Nominal -> ECast e'' <$> trCo env co
-                    R.Representational -> ECastR e'' <$> trRCo env co
-                    R.Phantom -> failM ("phantom cast on expression: " ++ pp co)
+        mCloseCo <- case peelCloseCoApp e of
+            Just (c, f, []) -> do
+                mUnf <- unfoldCloseCoLambda c
+                case mUnf of
+                    Just (sVar, rhsInst)
+                        | let cInfty = mkAppTy c Size.inftyTy
+                              rhsInfty = TySubst.substTyWith [sVar] [Size.inftyTy] rhsInst
+                        , Just mRemCo <- peelOuterCloseCoCast cInfty rhsInfty co -> do
+                            rhsKernel <- trLiftedTy (BVar sVar : env) rhsInst
+                            decls <- M (\st -> Right (stDecls st, st))
+                            tgt <- either failM pure (synthCloseCoTarget 16 decls rhsKernel)
+                            body' <- trCloseCoBody env c (Just (sVar, rhsInst)) f
+                            let base = ECloseCo tgt body'
+                            case mRemCo of
+                                Nothing -> pure (Just base)
+                                Just remCo -> case coercionRole remCo of
+                                    R.Nominal -> Just . ECast base <$> trCo env remCo
+                                    R.Representational -> Just . ECastR base <$> trRCo env remCo
+                                    R.Phantom -> failM ("phantom cast on closeCo#: " ++ pp remCo)
+                    _ -> pure Nothing
+            _ -> pure Nothing
+        case mCloseCo of
+            Just res -> pure res
+            Nothing -> trCastOrdinary env expr e co
     Core.Lit l -> ELit <$> trLiteral l
     Core.Type t -> failM ("type in expression position: " ++ pp t)
     Core.Coercion co -> failM ("coercion in expression position: " ++ pp co)
@@ -11395,10 +11838,12 @@ trApp env expr = case Core.collectArgs expr of
                         Nothing -> failM "IntAddOp needs a known native target width"
                         Just w -> EIntAdd w <$> trExpr env a <*> trExpr env b
             _ -> failM "IntAddOp must have two Int# value operands and an Int# result"
+    (Core.Var v, Core.Type c : f : rest)
+        | Size.isCloseCoId v -> trDirectCloseCo env expr c f rest
     (Core.Var v, _)
-        | Size.isCloseCoId v -> failM "outside the subset: Phase-2 closeCo# (tracked as Merge #25b)"
-        | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
-        | v == Size.sizeSubContraId -> failM "outside the subset: Phase-2 sizeSubContra# (tracked as Merge #25b)"
+        | Size.isCloseCoId v -> failM ("malformed closeCo#: " ++ pp expr)
+        | v == Size.sizeSubCovId -> failM ("sizeSubCov# in expression position: " ++ pp expr)
+        | v == Size.sizeSubContraId -> failM ("sizeSubContra# in expression position: " ++ pp expr)
         | v == Size.sizeTokenId -> failM "outside the subset: lowered sizeToken#"
     (Core.Var v, Core.Type k : Core.Type i : Core.Type fn : g : rest)
         | v == Size.delayPrimId || v == Size.delayId -> do
@@ -14505,7 +14950,7 @@ prepareImport mMod bounds families ext binds =
                     ]
             )
             mMod
-    splitBinds = concatMap splitTop binds
+    splitBinds = inlineCloseCoCastWorkers families (concatMap splitTop binds)
     localDefs =
         Map.fromList
             [ (idName v, (v, rhs, isRec))

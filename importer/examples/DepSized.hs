@@ -10,17 +10,18 @@
 {-# LANGUAGE TypeApplications #-}
 
 {- | Self-contained SizedTypes (@Size@/@ExtSize@, @<#@/@<=#@, @Delayed@,
-@delay@/@force@, coinductive datatypes, and @coerceSize@) example.
-
-Includes 'widenSListPhase2' as a fail-closed control verifying that
-@DepImport@ fails closed on Phase-2 @sizeSubCov#@ (tracked as Merge #25b).
+@delay@/@force@, coinductive datatypes, @coerceSize@ with covariant
+@sizeSubCov#@ and contravariant @sizeSubContra#@, and @closeCo@) example.
 -}
 module DepSized (
     Bool' (..),
     SNat (..),
     SList (..),
     ESList (..),
+    BoxedSList (..),
     CoBox (..),
+    CoDelayBox (..),
+    CoStream (..),
     emptySList,
     singletonSList,
     consSList,
@@ -33,6 +34,15 @@ module DepSized (
     coerceReflSList,
     coerceDelayedSub,
     widenSListPhase2,
+    widenESListInf,
+    widenBoxedSList,
+    narrowCoBox,
+    narrowCoDelayBox,
+    narrowCoDelayInf,
+    closeCoDelayBox,
+    closeCoStream,
+    closeDelayed,
+    forceClosedCoDelay,
 ) where
 
 import Data.Kind (Type)
@@ -53,8 +63,16 @@ data ESList (s :: ExtSize) a where
     ESNil :: forall (s :: ExtSize) a. ESList s a
     ESCons :: forall (s :: ExtSize) (j :: Size) a. (j <# s) => a -> ESList (Fin j) a -> ESList s a
 
+data BoxedSList (i :: Size) a = MkBoxedSList (SList i a)
+
 {-# COINDUCTIVE CoBox #-}
 data CoBox (i :: Size) a = MkCoBox a
+
+{-# COINDUCTIVE CoDelayBox #-}
+data CoDelayBox (f :: Size %U -> Type) (s :: ExtSize) a = MkCoDelayBox a (Delayed s f)
+
+{-# COINDUCTIVE CoStream #-}
+data CoStream (f :: Size %U -> Type) (s :: ExtSize) = MkCoStream (Delayed s f)
 
 emptySList :: forall (i :: Size) a. SList i a
 emptySList = SNil
@@ -101,6 +119,52 @@ coerceDelayedSub ::
     Delayed j f
 coerceDelayedSub d = coerceSize @(Delayed i f) @(Delayed j f) d
 
--- Phase-2 covariant datatype subtyping (sizeSubCov#): DepImport must fail closed.
 widenSListPhase2 :: forall (i :: Size) (j :: Size) a. (i <=# j) => SList i a -> SList j a
 widenSListPhase2 xs = coerceSize @(SList i a) @(SList j a) xs
+
+widenESListInf :: forall (i :: Size) a. ESList (Fin i) a -> ESList Infty a
+widenESListInf xs = coerceSize @(ESList (Fin i) a) @(ESList Infty a) xs
+
+widenBoxedSList :: forall (i :: Size) (j :: Size) a. (i <=# j) => BoxedSList i a -> BoxedSList j a
+widenBoxedSList b = coerceSize @(BoxedSList i a) @(BoxedSList j a) b
+
+narrowCoBox :: forall (i :: Size) (j :: Size) a. (j <=# i) => CoBox i a -> CoBox j a
+narrowCoBox c = coerceSize @(CoBox i a) @(CoBox j a) c
+
+narrowCoDelayBox ::
+    forall (f :: Size %U -> Type) (s :: ExtSize) (t :: ExtSize) a.
+    (t <=# s) =>
+    CoDelayBox f s a ->
+    CoDelayBox f t a
+narrowCoDelayBox c = coerceSize @(CoDelayBox f s a) @(CoDelayBox f t a) c
+
+narrowCoDelayInf ::
+    forall (f :: Size %U -> Type) (i :: Size) a.
+    CoDelayBox f Infty a ->
+    CoDelayBox f (Fin i) a
+narrowCoDelayInf c = coerceSize @(CoDelayBox f Infty a) @(CoDelayBox f (Fin i) a) c
+
+closeCoDelayBox ::
+    forall (f :: Size %U -> Type) a.
+    (forall (i :: Size). CoDelayBox f (Fin i) a) ->
+    CoDelayBox f Infty a
+closeCoDelayBox k = closeCo @(\s -> CoDelayBox f s a) (\ @i -> k @i)
+
+closeCoStream ::
+    forall (f :: Size %U -> Type).
+    (forall (i :: Size). CoStream f (Fin i)) ->
+    CoStream f Infty
+closeCoStream k = closeCo @(CoStream f) k
+
+closeDelayed ::
+    forall (f :: Size %U -> Type).
+    (forall (i :: Size). Delayed (Fin i) f) ->
+    Delayed Infty f
+closeDelayed k = closeCo @(\s -> Delayed s f) (\ @i -> k @i)
+
+forceClosedCoDelay ::
+    forall (f :: Size %U -> Type) (j :: Size) a.
+    (forall (i :: Size). CoDelayBox f (Fin i) a) ->
+    f j
+forceClosedCoDelay k = case closeCoDelayBox @f @a k of
+    MkCoDelayBox _ d -> force @Infty @j d
