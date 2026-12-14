@@ -46,7 +46,7 @@ import Data.Set qualified as Set
 import GHC.Builtin.WiredIn.Types (liftedTypeKind, unmatchableDataConTy)
 import GHC.Core.Coercion (coercionKind, coercionLKind, coercionRole, isReflCo, mkSymCo)
 import GHC.Core.Coercion.Axiom
-import GHC.Core.DataCon (DataCon, dataConExTyCoVars, dataConFullSig, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArity, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, isLazyDataConRep, isVanillaDataCon)
+import GHC.Core.DataCon (DataCon, dataConExTyCoVars, dataConFullSig, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArity, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, isLazyDataConRep, isVanillaDataCon, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (localIdVarsOfType, tyCoVarsOfCo, tyCoVarsOfType)
@@ -426,12 +426,14 @@ constraintNormalizationUse env tc args = do
         guard (all closedFirstOrderDatatype rhsArgs)
         pure [a]
 
--- | Recognize the non-Type applications of an ordinary result-polymorphic open family.
+-- | Recognize the non-Type applications of an ordinary result-polymorphic open family with a Type discriminator column.
 promotedResultFamily :: TyCon -> [Type] -> Bool
 promotedResultFamily tc args
     | Just OpenTypeFamilyTyCon <- famTyConFlav_maybe tc
-    , Just _ <- getTyVar_maybe (tyConResKind tc) =
-        length args == tyConArity tc && not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
+    , Just resVar <- getTyVar_maybe (tyConResKind tc) =
+        length args == tyConArity tc
+            && not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
+            && any (\v -> v /= resVar && tcIsLiftedTypeKind (tyVarKind v)) (tyConTyVars tc)
     | otherwise = False
 
 -- | Recognize the supported applied-carrier shape of an ordinary open family.
@@ -552,8 +554,9 @@ promotedFamilyUse env tc args = do
         | Just v <- getTyVar_maybe (coreFullView t)
         , v `elem` vars =
             Right [v]
-        | Just (p, fields) <- splitTyConApp_maybe (coreFullView t)
+        | Just (p, rawFields) <- splitTyConApp_maybe (coreFullView t)
         , Just dc <- isPromotedDataCon_maybe p
+        , Just fields <- stripPromotedDataConMatchabilityArgs dc rawFields
         , null (tyConTyVars (dataConTyCon dc))
         , isVanillaDataCon dc
         , length fields == length (dataConOrigArgTys dc) =
@@ -675,7 +678,7 @@ case (@$case-node:@). 'Nothing' for any other type constructor.
 scopedBranches :: TyCon -> Maybe [CoAxBranch]
 scopedBranches tc = case famTyConFlav_maybe tc of
     Just (ClosedTypeFamilyTyCon (CTF_Scoped _ False ax))
-        | any (`isPrefixOf` getOccString (tyConName tc)) ["$lambda:", "$lambda$", "$callback:", "$case:", "$case-node:"]
+        | any (`isPrefixOf` getOccString (tyConName tc)) ["$lambda:", "$lambda$", "$callback:", "R:$callback:", "$case:", "$case-node:"]
         , coAxiomRole ax == Nominal ->
             Just (fromBranches (coAxiomBranches ax))
     _ -> Nothing
@@ -722,9 +725,10 @@ lambdaFamily families claimed = shape <$> scopedBranches tc
                 && length (coAxBranchLHS b) == tyConArity tc
     equation col b = case splitAt col (coAxBranchLHS b) of
         (pre, p : post)
-            | Just (pc, args) <- splitTyConApp_maybe p
+            | Just (pc, rawArgs) <- splitTyConApp_maybe p
             , Just dc <- isPromotedDataCon_maybe pc
             , isVanillaDataCon dc
+            , Just args <- stripPromotedDataConMatchabilityArgs dc rawArgs
             , let fields = drop (length (dataConUnivTyVars dc)) args
             , length fields == length (dataConOrigArgTys dc)
             , Just vs <- distinctVars (pre ++ post ++ fields) ->
@@ -836,10 +840,17 @@ scopedSumHead tc = case scopedSumOwner tc of
             else tyConArity tc == 6
     _ -> False
 
--- | Find the root named by a compiler-generated scoped sum.
+-- | Find the root named by a compiler-generated scoped sum or unary Type predicate lambda.
 scopedSumOwner :: TyCon -> Maybe Name
 scopedSumOwner tc = case famTyConFlav_maybe tc of
     Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) -> Just owner
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner False _))
+        | isLiftedTypeKind (tyConResKind tc)
+        , owner == tyConName tc
+        , [a, x] <- tyConTyVars tc
+        , tcIsLiftedTypeKind (tyVarKind a)
+        , tyVarKind x `eqType` mkTyVarTy a ->
+            Just owner
     _ -> Nothing
 
 {- | Read the exact single nominal equation from the live declaration.
@@ -851,7 +862,7 @@ scopedSumBranch :: FamilyEnv -> TyCon -> Maybe (Name, [TyVar], Type)
 scopedSumBranch env@(FamilyEnv types _ _ _) claimed = do
     tc <- Map.lookup (tyConName claimed) types
     guard (scopedSumHead tc && isLiftedTypeKind (tyConResKind tc))
-    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True ax)) <- pure (famTyConFlav_maybe tc)
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner _ ax)) <- pure (famTyConFlav_maybe tc)
     [b] <- pure (fromBranches (coAxiomBranches ax))
     let binders = coAxBranchTyVars b
         params = tyConTyVars tc
@@ -885,6 +896,11 @@ scopedSumBranch env@(FamilyEnv types _ _ _) claimed = do
         | length vs `elem` [5, 6] = case checkArgumentKinds ps (map mkTyVarTy vs) of
             Right () -> kindsInScope [] vs
             Left _ -> False
+        | [_, x] <- vs
+        , not (isEmptyVarSet (tyCoVarsOfType (tyVarKind x))) =
+            case checkArgumentKinds ps (map mkTyVarTy vs) of
+                Right () -> kindsInScope [] vs
+                Left _ -> False
         | otherwise =
             and (zipWith (\p v -> tyVarKind p `eqType` tyVarKind v) ps vs)
                 && all (isEmptyVarSet . tyCoVarsOfType . tyVarKind) vs

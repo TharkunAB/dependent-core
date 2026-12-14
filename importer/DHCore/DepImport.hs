@@ -81,12 +81,12 @@ import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Size qualified as Size
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, unmatchableDataConTy, wordDataCon, wordRepDataConTy, wordTy)
 import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, mkSymCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomName, coAxiomRole, matchableProjectionDirection)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Make (
     mkCharExpr,
@@ -2710,30 +2710,35 @@ trTyBridge envC envO eqs t
                             | Fam.appliedPromotedResultFamily tc args -> do
                                 use <- trAppliedPromotedFamilyUse tc args
                                 trTyBridge envC envO eqs (Fam.useRhs use)
-                            | isTypeFamilyTyCon tc -> do
-                                let mask = maskOf tc args
-                                checkFamilyClassifierMask tc args mask
-                                (f, declSlots) <- tyConInfoMasked tc mask
-                                slotCos <- mapM (slotBridgeCo envC envO) declSlots
-                                CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
-                        Nothing -> case isPromotedDataCon_maybe tc of
-                            Just dc | isVanillaDataCon dc && not (retainedTele dc) -> do
-                                let dtc = dataConTyCon dc
-                                    ntvs = length (tyConTyVars dtc)
-                                    (paramArgs, fieldArgs) = splitAt ntvs args
-                                    mask = maskOf dtc paramArgs
-                                (d, declSlots) <- tyConInfoMasked dtc mask
-                                slots <- trSlotsMasked declSlots mask dc
-                                if any isPrimSlot slots
+                            | isTypeFamilyTyCon tc ->
+                                if length args > length (tyConTyVars tc)
                                     then bridgeTerm envC envO eqs t
                                     else do
-                                        slotTsC <- mapM (slotArgIn envC) declSlots
-                                        slotTsO <- mapM (slotArgIn envO) declSlots
-                                        tsC <- (slotTsC ++) <$> mapM (trTy envC) (unmasked mask paramArgs)
-                                        tsO <- (slotTsO ++) <$> mapM (trTy envO) (unmasked mask paramArgs)
-                                        if tsC == tsO
-                                            then CoPro (nat d) (nat (dataConTag dc - 1)) tsO <$> mapM (trTyBridge envC envO eqs) fieldArgs
-                                            else bridgeTerm envC envO eqs t
+                                        let mask = maskOf tc args
+                                        checkFamilyClassifierMask tc args mask
+                                        (f, declSlots) <- tyConInfoMasked tc mask
+                                        slotCos <- mapM (slotBridgeCo envC envO) declSlots
+                                        CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
+                        Nothing -> case isPromotedDataCon_maybe tc of
+                            Just dc | isVanillaDataCon dc && not (retainedTele dc) -> case stripPromotedDataConMatchabilityArgs dc args of
+                                Nothing -> bridgeTerm envC envO eqs t
+                                Just stripped -> do
+                                    let dtc = dataConTyCon dc
+                                        ntvs = length (tyConTyVars dtc)
+                                        (paramArgs, fieldArgs) = splitAt ntvs stripped
+                                        mask = maskOf dtc paramArgs
+                                    (d, declSlots) <- tyConInfoMasked dtc mask
+                                    slots <- trSlotsMasked declSlots mask dc
+                                    if any isPrimSlot slots
+                                        then bridgeTerm envC envO eqs t
+                                        else do
+                                            slotTsC <- mapM (slotArgIn envC) declSlots
+                                            slotTsO <- mapM (slotArgIn envO) declSlots
+                                            tsC <- (slotTsC ++) <$> mapM (trTy envC) (unmasked mask paramArgs)
+                                            tsO <- (slotTsO ++) <$> mapM (trTy envO) (unmasked mask paramArgs)
+                                            if tsC == tsO
+                                                then CoPro (nat d) (nat (dataConTag dc - 1)) tsO <$> mapM (trTyBridge envC envO eqs) fieldArgs
+                                                else bridgeTerm envC envO eqs t
                             Just _ -> bridgeTerm envC envO eqs t
                             Nothing -> do
                                 let mask = maskOf tc args
@@ -3681,7 +3686,9 @@ kindMask allowPromoted tc args
         (isLiftedTypeKind k && isTypeRetGhcKind a)
             || (kindColumn v vs && tcIsLiftedTypeKind k && isJust (Fam.monomorphicDatatype a))
     kindColumn v vs = case famTyConFlav_maybe tc of
-        Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
+        Just OpenTypeFamilyTyCon ->
+            isLiftedTypeKind (tyConResKind tc)
+                && any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
 
 {- Note [Closed promoted constructor arguments]
@@ -3764,6 +3771,13 @@ retainedSigmaMask sigma a p = do
                 subst = TySubst.zipTvSubst prefix args
             either (const Nothing) pure (Fam.checkArgumentKinds prefix args)
             guard (eqType a (TySubst.substTy subst (tyVarKind w)))
+        [w, aVar]
+            | tcIsLiftedTypeKind (tyVarKind aVar)
+            , eqType (tyVarKind w) (R.TyVarTy aVar)
+            , [actualA] <- args
+            , eqType a actualA
+            , isLiftedTypeKind (typeKind actualA) ->
+                pure ()
         _ -> guard (isJust (Fam.monomorphicDatatype a) && all captureType args)
     pure (tc, args)
   where
@@ -3780,8 +3794,9 @@ capturedSumConstructor :: R.Type -> R.Type -> Maybe R.Type
 capturedSumConstructor carrier t = do
     (parent, params) <- splitTyConApp_maybe (coreFullView carrier)
     guard (isAlgTyCon parent && not (isNewTyCon parent || isClassTyCon parent || isCoinductiveTyCon parent || isTypeDataTyCon parent))
-    (tc, args) <- splitTyConApp_maybe (coreFullView t)
+    (tc, rawArgs) <- splitTyConApp_maybe (coreFullView t)
     dc <- isPromotedDataCon_maybe tc
+    args <- stripPromotedDataConMatchabilityArgs dc rawArgs
     [scaled] <- pure (dataConOrigArgTys dc)
     guard (dataConTyCon dc == parent && isVanillaDataCon dc && not (retainedTele dc))
     let univ = dataConUnivTyVars dc
@@ -4569,7 +4584,8 @@ computeDeclSlots rootTc rootMask = do
                     Nothing -> case isPromotedDataCon_maybe tc of
                         Just dc ->
                             let dtc = dataConTyCon dc
-                                mask' = discoveryMask dtc (take (length (tyConTyVars dtc)) args)
+                                stripped = fromMaybe args (stripPromotedDataConMatchabilityArgs dc args)
+                                mask' = discoveryMask dtc (take (length (tyConTyVars dtc)) stripped)
                              in visitDecl visTcs visInl visUp found dtc mask' more rest
                         Nothing
                             | isBoxedEqTyCon tc || tc == matchabilityTyCon || isJust (primitiveType tc) ->
@@ -5062,6 +5078,16 @@ checkedSumEquation family = do
     eligibleArgs [a, w] [R.TyVarTy first, R.TyVarTy second] =
         tcIsLiftedTypeKind (tyVarKind a)
             && ((first == a && second == w) || (first == w && second == a))
+    eligibleArgs [a, w] [R.TyVarTy a', R.TyVarTy x, famApp]
+        | tcIsLiftedTypeKind (tyVarKind a)
+        , tyVarKind w `eqType` R.TyVarTy a
+        , a' == a
+        , x == w
+        , Just (famTc, [R.TyVarTy a'']) <- splitTyConApp_maybe (coreFullView famApp)
+        , a'' == a
+        , isTypeFamilyTyCon famTc
+        , length (tyConTyVars famTc) == 1 =
+            True
     eligibleArgs [x, w] [carrier, R.TyVarTy first, R.TyVarTy second]
         | first == w && second == x =
             isJust (Fam.monomorphicDatatype carrier)
@@ -5352,10 +5378,15 @@ trTy' env t = case t of
                 Just dc -> do
                     let dtc = dataConTyCon dc
                         ntvs = length (tyConTyVars dtc)
-                        (paramArgs, fieldArgs) = splitAt ntvs args
                     supportedAlgTyCon dtc
                     unless (isVanillaDataCon dc && not (retainedTele dc)) $
                         failM ("promoted non-vanilla constructor: " ++ pp dc)
+                    stripped <-
+                        maybe
+                            (failM ("promoted constructor has unsupported matchability argument: " ++ pp t))
+                            pure
+                            (stripPromotedDataConMatchabilityArgs dc args)
+                    let (paramArgs, fieldArgs) = splitAt ntvs stripped
                     unless (length paramArgs == ntvs && length fieldArgs == length (dataConOrigArgTys dc)) $
                         failM ("unsaturated promoted constructor: " ++ pp t)
                     let mask = maskOf dtc paramArgs
@@ -5407,17 +5438,49 @@ trTy' env t = case t of
         | isGlobalId v || isJust (bndOf v env) = reflect <$> tyIdRef env v
         | otherwise = failM ("free variable in a type: " ++ pp v)
 
+{- Note [Promoted constructor matchability arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When a datatype constructor has an unmatchable function field, GHC adds
+leading inferred 'Matchability' binders to its promoted constructor kind.
+The runtime datatype declaration keeps unmatchable arrows in those fields.
+Strip those leading arguments only when every argument equals
+'unmatchableDataConTy' (or, in coercions, proves nominal equality between
+two 'unmatchableDataConTy' endpoints). Reject any other matchability
+argument so promoted constructor fields always match the runtime
+declaration.
+-}
+
+-- | Strip leading nominal 'unmatchableDataConTy' matchability coercions from a promoted constructor coercion.
+stripPromotedMatchabilityCos :: DataCon -> [R.Coercion] -> Maybe [R.Coercion]
+stripPromotedMatchabilityCos dc cos
+    | length maCos == nMa
+    , all isUnmatchableMatchabilityCo maCos =
+        Just restCos
+    | otherwise = Nothing
+  where
+    nMa = promotedDataConMatchabilityArity dc
+    (maCos, restCos) = splitAt nMa cos
+    isUnmatchableMatchabilityCo c =
+        coercionRole c == R.Nominal
+            && let Pair l r = coercionKind c
+                in l `eqType` unmatchableDataConTy && r `eqType` unmatchableDataConTy
+
 -- | Prefer the ordinary or index-valued family path; fall back to known-carrier normalization only if needed.
 trFamilyTy :: [Bnd] -> TyCon -> [R.Type] -> M Ty
-trFamilyTy env tc args = do
-    ordinary <- tryM (trOrdinaryFamilyTy env tc args)
-    case ordinary of
-        Right ty -> pure ty
-        Left err
-            | Fam.knownCarrierBindShape tc args -> do
-                result <- tryM (trKnownCarrierBind env tc args)
-                either (const (failM err)) (pure . reflect) result
-            | otherwise -> failM err
+trFamilyTy env tc args
+    | let arity = length (tyConTyVars tc)
+    , length args > arity
+    , Fam.isValueIdxKind (typeKind (mkTyConApp tc (take arity args))) =
+        callTy env (mkTyConApp tc args)
+    | otherwise = do
+        ordinary <- tryM (trOrdinaryFamilyTy env tc args)
+        case ordinary of
+            Right ty -> pure ty
+            Left err
+                | Fam.knownCarrierBindShape tc args -> do
+                    result <- tryM (trKnownCarrierBind env tc args)
+                    either (const (failM err)) (pure . reflect) result
+                | otherwise -> failM err
 
 -- | Translate a saturated ordinary or index-valued family application to 'TFam'.
 trOrdinaryFamilyTy :: [Bnd] -> TyCon -> [R.Type] -> M Ty
@@ -5910,6 +5973,16 @@ tyExpr' env t = case t of
                     use <- trAppliedPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
                 | isTypeFamilyTyCon tc
+                , let arity = length (tyConTyVars tc)
+                , length args > arity
+                , let (famArgs, extraArgs) = splitAt arity args
+                      famTy = mkTyConApp tc famArgs
+                , Fam.isValueIdxKind (typeKind famTy) -> do
+                    tf <- trOrdinaryFamilyTy env tc famArgs
+                    case tf of
+                        TFam{} -> applyCallArgs env (typeKind famTy) (ETy tf) extraArgs
+                        _ -> failM ("oversaturated family did not translate to TFam: " ++ pp t)
+                | isTypeFamilyTyCon tc
                 , Fam.isValueIdxKind (typeKind t) -> do
                     ordinary <- tryM (trOrdinaryFamilyTy env tc args)
                     case ordinary of
@@ -5930,8 +6003,13 @@ tyExpr' env t = case t of
                     , not (retainedTele dc) -> do
                         let dtc = dataConTyCon dc
                             ntvs = length (tyConTyVars dtc)
-                            (paramArgs, fieldArgs) = splitAt ntvs args
                         supportedAlgTyCon dtc
+                        stripped <-
+                            maybe
+                                (failM ("promoted constructor in term has unsupported matchability argument: " ++ pp t))
+                                pure
+                                (stripPromotedDataConMatchabilityArgs dc args)
+                        let (paramArgs, fieldArgs) = splitAt ntvs stripped
                         unless (length paramArgs == ntvs && length fieldArgs == length (dataConOrigArgTys dc)) $
                             failM ("unsaturated promoted constructor in term: " ++ pp t)
                         let mask = maskOf dtc paramArgs
@@ -5962,18 +6040,27 @@ promotedGadt env promoted dc args app = do
     let parent = dataConTyCon dc
         userVars = dataConUserTyVars dc
         (universals, existentials, _, theta, fields, _) = dataConFullSig dc
-        (userArgs, fieldArgs) = splitAt (length userVars) args
-        binders = [v | Bndr v _ <- tyConBinders promoted]
+        nMa = promotedDataConMatchabilityArity dc
+        allBinders = [v | Bndr v _ <- tyConBinders promoted]
+        (maBinders, binders) = splitAt nMa allBinders
     supportedAlgTyCon parent
+    stripped <-
+        maybe
+            (failM ("promoted constructor has unsupported matchability argument: " ++ pp app))
+            pure
+            (stripPromotedDataConMatchabilityArgs dc args)
+    let (userArgs, fieldArgs) = splitAt (length userVars) stripped
     unless
         ( null theta
             && not (retainedTele dc)
             && all isTyVar existentials
+            && length maBinders == nMa
+            && all ((`eqType` matchabilityTy) . tyVarKind) maBinders
             && take (length userVars) binders == userVars
             && length binders == length userVars + length fields
         )
         $ failM ("unsupported promoted constructor telescope: " ++ pp dc)
-    unless (length args == length binders) $
+    unless (length stripped == length binders) $
         failM ("unsaturated promoted constructor: " ++ pp app)
     case splitTyConApp_maybe (typeKind app) of
         Just (result, params) | result == parent && length params == length universals -> do
@@ -7049,8 +7136,8 @@ trCo' env co = case co of
                 Just _ -> trReducingAxiom env co cos
                 Nothing
                     | isJust (lookupUpSlotTc env tc) -> trReducingAxiom env co cos
-                    | Just getB <- lambdaFamily tc -> getB >> trReducingAxiom env co cos
                     | Fam.scopedSumHead tc -> trScopedSumAxiom env tc co rule cos
+                    | Just getB <- lambdaFamily tc -> getB >> trReducingAxiom env co cos
                     | otherwise -> trRegisteredAxiom env rule cos
     R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
@@ -7091,6 +7178,10 @@ trCo' env co = case co of
                         IsConSpine d ts -> CoCon d (map CoRefl ts ++ [k2])
                         _ -> CoApp k1 k2
                     _ -> CoApp k1 k2
+        | not (isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1)))
+        , R.FunTy af _ _ _ _ <- coreFullView (typeKind (let Pair l1 _ = coercionKind c1 in l1))
+        , af == R.FTF_T_T || af == R.FTF_Logical ->
+            CoAppE <$> trCo env c1 <*> trCo env c2
     R.LRCo side c -> do
         let Pair l r = coercionKind c
         t1 <- trTy env l
@@ -7176,10 +7267,15 @@ trCo' env co = case co of
                 Just dc -> do
                     let dtc = dataConTyCon dc
                         ntvs = length (tyConTyVars dtc)
-                        (paramCos, fieldCos) = splitAt ntvs cos
                     supportedAlgTyCon dtc
                     unless (isVanillaDataCon dc && not (retainedTele dc)) $
                         failM ("coercion over promoted non-vanilla constructor: " ++ pp co)
+                    strippedCos <-
+                        maybe
+                            (failM ("promoted constructor coercion has unsupported matchability argument: " ++ pp co))
+                            pure
+                            (stripPromotedMatchabilityCos dc cos)
+                    let (paramCos, fieldCos) = splitAt ntvs strippedCos
                     unless (length paramCos == ntvs && length fieldCos == length (dataConOrigArgTys dc)) $
                         failM ("unsaturated promoted constructor coercion: " ++ pp co)
                     mask <- maskOfCos dtc paramCos
@@ -7555,10 +7651,15 @@ recordFamilyNormalization tc use = do
 trPromotedRhs :: [(Var, a)] -> (Nat -> Nat -> [a] -> a) -> R.Type -> M a
 trPromotedRhs captures constructor t = case coreFullView t of
     R.TyVarTy v -> maybe (failM "unbound promoted family capture in RHS") pure (lookup v captures)
-    R.TyConApp tc fields
+    R.TyConApp tc rawFields
         | Just dc <- isPromotedDataCon_maybe tc -> do
             let owner = dataConTyCon dc
             supportedAlgTyCon owner
+            fields <-
+                maybe
+                    (failM "promoted family RHS constructor has unsupported matchability argument")
+                    pure
+                    (stripPromotedDataConMatchabilityArgs dc rawFields)
             unless
                 ( null (tyConTyVars owner)
                     && isVanillaDataCon dc
@@ -7866,6 +7967,17 @@ trAppliedPromotedFamilyCong env tc cos lhs rhs = do
 
 -- | A family application accepts only nominal congruence, including under SubCo.
 trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
+trFamilyCong env tc cos
+    | let arity = length (tyConTyVars tc)
+    , length cos > arity
+    , all ((== R.Nominal) . coercionRole) cos
+    , let (famCos, extraCos) = splitAt arity cos
+          lhsFam = mkTyConApp tc [l | c <- famCos, let Pair l _ = coercionKind c]
+          rhsFam = mkTyConApp tc [r | c <- famCos, let Pair _ r = coercionKind c]
+    , Fam.isValueIdxKind (typeKind lhsFam) && Fam.isValueIdxKind (typeKind rhsFam)
+    , all (\c -> let Pair l _ = coercionKind c in not (isTypeRetGhcKind (typeKind l))) extraCos = do
+        base <- trFamilyCong env tc famCos
+        foldM (\acc c -> CoAppE acc <$> trCo env c) base extraCos
 trFamilyCong env tc cos = do
     unless (length cos == length (tyConTyVars tc) && all ((== R.Nominal) . coercionRole) cos) (failM "family congruence arity or role mismatch")
     let lhs = [l | c <- cos, let Pair l _ = coercionKind c]
@@ -8148,17 +8260,23 @@ trFamilyRule tc declSlots slotKs mask branch = do
     -- Check the native telescope before trTy can mask parameters or add declaration slots.
     checkPromotedPattern t = case splitTyConApp_maybe (coreFullView t) of
         Nothing -> pure ()
-        Just (tc, args) -> do
-            forM_ (isPromotedDataCon_maybe tc) $ \dc -> do
+        Just (tc, args) -> case isPromotedDataCon_maybe tc of
+            Just dc -> do
                 let owner = dataConTyCon dc
                 supportedAlgTyCon owner
+                stripped <-
+                    maybe
+                        (failM ("unsupported promoted constructor matchability in a family pattern: " ++ pp t))
+                        pure
+                        (stripPromotedDataConMatchabilityArgs dc args)
                 unless
                     ( isVanillaDataCon dc
                         && not (retainedTele dc)
-                        && length args == length (tyConTyVars owner) + length (dataConOrigArgTys dc)
+                        && length stripped == length (tyConTyVars owner) + length (dataConOrigArgTys dc)
                     )
                     (failM ("unsupported promoted constructor in a family pattern: " ++ pp t))
-            mapM_ checkPromotedPattern args
+                mapM_ checkPromotedPattern stripped
+            Nothing -> mapM_ checkPromotedPattern args
     patternOf free (TVar n) = case drop (natToInt n) free of
         v : _ -> pure (Capture, [v])
         [] -> failM "unbound family pattern variable"
@@ -8227,10 +8345,11 @@ selTyConIndex :: R.Coercion -> Int -> M Int
 selTyConIndex c k = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l) of
     Just (tc, args)
         | Just dc <- isPromotedDataCon_maybe tc ->
-            let nu = length (dataConUnivTyVars dc)
-             in if k < nu
-                    then failM ("SelCo selecting a universal type parameter of a promoted constructor: " ++ pp c)
-                    else pure (k - nu)
+            let nMa = promotedDataConMatchabilityArity dc
+                nu = length (dataConUnivTyVars dc)
+             in if k < nMa + nu
+                    then failM ("SelCo selecting a matchability or universal type parameter of a promoted constructor: " ++ pp c)
+                    else pure (k - nMa - nu)
         | isAlgTyCon tc || isTypeFamilyTyCon tc -> do
             let mask = maskOf tc args
             if k < length mask && isJust (mask !! k)
