@@ -30,13 +30,16 @@ module DHCore.Dep.AppendixC.Congruence (
     LiftTys (..),
     LiftedCo (..),
     LiftedCos (..),
+    LiftedFixCo (..),
     liftCo (..),
     liftCos (..),
     liftCoZero (..),
     liftCoZeroRet (..),
+    liftCoFix (..),
 ) where
 
 import DHCore.Arith (LE (..), thickEq)
+import DHCore.Dep.AlmostDevoid (devoidEmpty, devoidShiftWith)
 import DHCore.Dep.AppendixC.Strengthen.Syntax (
     DummyCoArg,
     dummyCoArg (..),
@@ -50,8 +53,8 @@ import DHCore.Dep.AppendixC.Strengthen.Syntax (
     shiftTysInj,
  )
 import DHCore.Dep.Context (Insert (..), Is (..), lookupVal)
-import DHCore.Dep.Fresh (FreshE, FreshK, FreshTy, FreshTys)
-import DHCore.Dep.Lemmas (shiftShiftTy, shiftSubstTy, substShiftTy)
+import DHCore.Dep.Fresh (FreshE, FreshK, FreshTy, FreshTys, LetIndexOk (..), freshShiftedE, freshShiftedTy, freshToTypeUnusedE)
+import DHCore.Dep.Lemmas (shiftShiftE, shiftShiftTy, shiftSubstE, shiftSubstTy, substShiftE, substShiftTy)
 import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftUnreflect, substUnreflect, substUnreflects)
 import DHCore.Dep.Reflect (shiftReflect)
@@ -59,7 +62,6 @@ import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (SameRetVis (..), mkRetFun (..), substRetFun)
 import DHCore.Dep.StepLemmas (substApplyTyArgs, substCall, substCallE)
 import DHCore.Dep.Subst (
-    Hit,
     HitM (..),
     SubstAt,
     SubstAtM (..),
@@ -83,12 +85,17 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     TermMode (..),
     Ty (..),
+    adjustCoLamBody (..),
+    adjustFixBody (..),
+    adjustLamBody (..),
     applyArgs (..),
     caseTerm (..),
     castKindVar (..),
+    coerRepl (..),
     reflect (..),
     retainedCaseTerm (..),
     shiftCo (..),
+    shiftE (..),
     shiftRepl (..),
     shiftTy (..),
     substCo (..),
@@ -97,6 +104,7 @@ import DHCore.Dep.Syntax (
     substTy (..),
     substTys (..),
     tConApp (..),
+    termRepl (..),
     typeRepl (..),
     unreflect (..),
     unreflects (..),
@@ -122,7 +130,7 @@ import DHCore.Dep.Typing (
     shiftEntry (..),
     substEntry (..),
  )
-import DHCore.Dep.Weaken (coWk)
+import DHCore.Dep.Weaken (coWk, kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -137,12 +145,14 @@ In Eisenberg's thesis (Appendix C, Theorem C.90, "(Almost) Congruence", pages
   2. Pico's erasure-based coherence rule @Co_Coh@ (@sigma3 ~ sigma4@ whenever
      their erasures agree) to cancel domain casts under dependent binders;
   3. Coercion congruence constructors for coercion arrows (@Co_PiCo@) and
-     expression forms (@Co_Lam@, @Co_Let@, @Co_Fix@, @Co_Case@).
+     expression forms (@Co_Lam@, @Co_CLam@, @Co_Let@, @Co_Fix@, @Co_Case@,
+     @Co_Absurd@).
 
-Our kernel keeps 'CoHas' syntax-directed and intentionally omits @Co_Coh@,
-@Co_PiCo@, @Co_Lam@, @Co_Let@, and @Co_Fix@. Within our kernel's nominal
-coercion calculus, 'LiftTy' characterizes the exact syntactic congruence
-fragment backed by 'CoHas':
+Our kernel keeps 'CoHas' syntax-directed and omits @Co_Coh@, while providing
+coercion arrows ('CCoArr') and expression congruence constructors ('CLam',
+'CLamR', 'CTLam', 'CCoLam', 'CFix', 'CLet', 'CAbsurd', 'CCase', 'CCaseR',
+'CCall'). Within this nominal coercion calculus, 'LiftTy' characterizes the
+syntactic fragment that yields exact congruence @t[s1/c] ~ t[s2/c]@:
 
   * closed/fresh subterms ('LTClosed', via 'CRefl' and 'freshSubstEqTy');
   * the substituted variable itself ('LTVarHit', via @gamma@);
@@ -150,6 +160,7 @@ fragment backed by 'CoHas':
   * type-family applications ('LTFam', via 'CFamilyCong');
   * curried type applications at a fresh result kind ('LTApp', via 'CApp');
   * ordinary arrows with fresh matchability ('LTArr', via 'CArr');
+  * multiplicity products ('LTMultMul', via 'CMultMul');
   * universal quantifiers with fresh matchability and kind ('LTAll', via
     'CAll'), plus matchability-varying and index-domain-varying universals
     with closed bodies ('LTAllFunFlag', 'LTAllIndexDom');
@@ -158,13 +169,24 @@ fragment backed by 'CoHas':
   * promoted constructors with fresh type arguments ('LTPro', via 'CPro');
   * expression calls with fresh function head ('LTCall', via 'CCall');
   * ordinary and retained case expressions in types ('LTCase', 'LTCaseR',
-    via 'CCase' and 'CCaseR').
+    via 'CCase' and 'CCaseR');
+  * type lambdas with fresh binder kind ('LTTLam', via 'CTLam', because
+    'adjustTLamBody' leaves the body untouched on 'KCoRefl');
+  * ordinary lambdas ('LTLam', via 'CLam'), retained lambdas ('LTLamR', via
+    'CLamR'), nominal coercion lambdas ('LTCoLam', via 'CCoLam'), and local
+    let-bindings ('LTLet', via 'CLet') with shifted bodies (allowing domain,
+    coercion-endpoint, let-rhs, and body variation while 'adjustLamBody' and
+    'adjustCoLamBody' reduce identically on shifted bodies);
+  * absurd expressions ('LTAbsurd', via 'CAbsurd').
 
-Coercion binders ('TCoArr', 'TCoArrR'), domain-varying dependent binders
-(which require @Co_Coh@ to cancel @CoPiD@'s cast), and lambda/let/fix
-expression forms remain outside this nominal fragment (matching the coercion
-binder restriction of Theorem C.90 and the deferred congruence rules in
-PLAN.md).
+Recursive fixpoints ('EFix') use 'adjustFixBody', which always wraps the
+right-hand body in an explicit 'ECast'. 'liftCoFix' therefore packages the
+exact cast-adjusted congruence @EFix a1 u1 ~ EFix a2 (adjustFixBody ca u2)@
+via 'CFix', even when the body recurses on its own self-binder. General
+coercion arrows ('TCoArr', 'TCoArrR') and open-body domain-varying binders
+that require canceling explicit casts remain outside exact 'LiftTy' because
+the kernel omits Pico's @Co_Coh@ (matching the coercion-binder restriction
+of Theorem C.90).
 -}
 
 --------------------------------------------------------------------------------
@@ -265,6 +287,31 @@ sameRetVisRefl Required = BothRequired
 sameRetVisRefl Specified = BothSpecified
 sameRetVisRefl Inferred = BothInferred
 sameRetVisRefl Dictionary = BothDictionary
+
+-- | 'adjustLamBody' leaves a shifted expression untouched.
+adjustLamBodyShifted :: foreach (ca :: Co) (e :: Expr) -> adjustLamBody ca (shiftE Zero e) :~: shiftE Zero e
+adjustLamBodyShifted ca e = case shiftShiftE (LEZero :: LE Zero Zero) e of
+    Refl -> substShiftE Zero (termRepl (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))) (shiftE Zero e)
+
+-- | 'adjustCoLamBody' leaves a shifted expression untouched.
+adjustCoLamBodyShifted :: foreach (e1 :: Co) (e2 :: Co) (e :: Expr) -> adjustCoLamBody e1 e2 (shiftE Zero e) :~: shiftE Zero e
+adjustCoLamBodyShifted e1 e2 e = case shiftShiftE (LEZero :: LE Zero Zero) e of
+    Refl ->
+        substShiftE
+            Zero
+            (coerRepl (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+            (shiftE Zero e)
+
+-- | Substituting under one binder into a shifted canonical expression commutes with 'shiftE' and 'unreflect'.
+substShiftedUnreflect ::
+    foreach (c :: Nat) (s :: Ty) (b :: Ty) ->
+    reflect (unreflect s) :~: s ->
+    substE (Succ c) (shiftRepl Zero (typeRepl s)) (shiftE Zero (unreflect b))
+        :~: shiftE Zero (unreflect (substTy c (typeRepl s) b))
+substShiftedUnreflect c s b eq = case shiftSubstE Zero c LEZero (typeRepl s) (unreflect b) of
+    Refl -> case eq of
+        Refl -> case substUnreflect c dummyCoArg (unreflect s) b Refl of
+            Refl -> Refl
 
 --------------------------------------------------------------------------------
 -- Paired substitution environments
@@ -498,6 +545,59 @@ data LiftTy sig c g t where
         HasType sig (EType k : relCtx g) (unreflect body) r ->
         LiftTy sig (Succ c) (EType k : g) body ->
         LiftTy sig c g (TTm (ETLam tm k (unreflect body)))
+    LTLam ::
+        Is mp ->
+        Is a ->
+        Is body ->
+        Is r ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        FreshTy c mp ->
+        HasKind sig g a KType ->
+        LiftTy sig c g a ->
+        HasType sig (relCtx g) (unreflect body) r ->
+        LiftTy sig c g body ->
+        LiftTy sig c g (TTm (ELam tm mp a (shiftE Zero (unreflect body))))
+    LTLamR ::
+        Is mp ->
+        Is a ->
+        Is body ->
+        Is r ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        FreshTy c mp ->
+        HasKind sig g a KType ->
+        LiftTy sig c g a ->
+        HasKind sig (relCtx g) r KType ->
+        HasType sig (relCtx g) (unreflect body) r ->
+        LiftTy sig c g body ->
+        LiftTy sig c g (TTm (ELamR tm vis mp a (shiftE Zero (unreflect body))))
+    LTCoLam ::
+        Is l ->
+        Is r ->
+        Is body ->
+        Is res ->
+        HasKind sig g l kl ->
+        HasKind sig g r kr ->
+        LiftTy sig c g l ->
+        LiftTy sig c g r ->
+        HasKind sig (relCtx g) res KType ->
+        HasType sig (relCtx g) (unreflect body) res ->
+        LiftTy sig c g body ->
+        LiftTy sig c g (TTm (ECoLam l r (shiftE Zero (unreflect body))))
+    LTLet ::
+        Is mp ->
+        Is a ->
+        Is rhs ->
+        Is body ->
+        Is r ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        FreshTy c mp ->
+        HasKind sig g a KType ->
+        LiftTy sig c g a ->
+        HasType sig (relCtx g) (unreflect rhs) a ->
+        LiftTy sig c g rhs ->
+        HasType sig (relCtx g) (unreflect body) r ->
+        LiftTy sig c g body ->
+        LiftTy sig c g (TTm (ELet mp a (unreflect rhs) (shiftE Zero (unreflect body))))
     LTAbsurd ::
         Is r ->
         Is co ->
@@ -522,6 +622,17 @@ data LiftedCo sig g t1 t2 where
 type LiftedCos :: Sig -> List Entry -> List Ty -> List Ty -> Type
 data LiftedCos sig g ts1 ts2 where
     LiftedCos :: Is etas -> CoArgs sig g etas ts1 ts2 -> LiftedCos sig g ts1 ts2
+
+{- | Cast-adjusted nominal congruence for recursive 'EFix' via 'CFix'
+(because 'adjustFixBody' always wraps the right-hand body in 'ECast').
+-}
+type LiftedFixCo :: Sig -> List Entry -> Ty -> Ty -> Expr -> Expr -> Type
+data LiftedFixCo sig g a1 a2 u1 u2 where
+    LiftedFixCo ::
+        Is ca ->
+        Is cb ->
+        CoHas sig g (CoFix ca cb) (TTm (EFix a1 u1)) (TTm (EFix a2 (adjustFixBody ca u2))) ->
+        LiftedFixCo sig g a1 a2 u1 u2
 
 -- | Theorem C.90 ((Almost) Congruence) across the nominal congruence fragment.
 liftCo ::
@@ -826,6 +937,126 @@ liftCo sig c g g' s1 s2 gamma (TTm (ETLam tm _ _)) env@(LiftEnv _ _ sub1 sub2 _)
                                                          in LiftedCo
                                                                 (Is (CoTLam tm (KCoRefl k') eb))
                                                                 (CTLam (sameKindTagRefl k') (KCRefl wk') wk' wk' db kr1 du1 kr2 du2)
+liftCo sig c g g' s1 s2 gamma (TTm (ELam tm _ _ _)) env@(LiftEnv c1 c2 sub1 sub2 _) (LTLam (Is mp) (Is a) (Is body) (Is r) kmp frMp ka la dbody lbody) =
+    case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mp frMp of
+        Refl -> case c1 of
+            Refl -> case c2 of
+                Refl -> case substShiftedUnreflect c s1 body Refl of
+                    Refl -> case substShiftedUnreflect c s2 body Refl of
+                        Refl -> case substUnreflect c dummyCoArg (unreflect s1) body Refl of
+                            Refl -> case substUnreflect c dummyCoArg (unreflect s2) body Refl of
+                                Refl -> case shiftUnreflect Zero (substTy c (typeRepl s1) body) of
+                                    Refl -> case shiftUnreflect Zero (substTy c (typeRepl s2) body) of
+                                        Refl -> case liftCo sig c g g' s1 s2 gamma a env la of
+                                            LiftedCo (Is ca) dca -> case liftCo sig c g g' s1 s2 gamma body env lbody of
+                                                LiftedCo (Is cb0) dcb0 -> case adjustLamBodyShifted ca (unreflect (substTy c (typeRepl s2) body)) of
+                                                    Refl ->
+                                                        LiftedCo
+                                                            (Is (CoLam tm (substTy c (typeRepl s1) mp) ca (shiftCo Zero cb0)))
+                                                            ( CLam
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) mp sub1 kmp)
+                                                                dca
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) a sub1 ka)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s2) a sub2 ka)
+                                                                (coWk sig Zero g' cb0 InsZ dcb0)
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s1) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (unreflect body) (relSub g g' sub1) (toIrrel dbody)))
+                                                                (freshShiftedTy Zero (substTy c (typeRepl s1) r))
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s2) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (unreflect body) (relSub g g' sub2) (toIrrel dbody)))
+                                                                (freshShiftedTy Zero (substTy c (typeRepl s2) r))
+                                                            )
+liftCo sig c g g' s1 s2 gamma (TTm (ELamR tm vis _ _ _)) env@(LiftEnv c1 c2 sub1 sub2 _) (LTLamR (Is mp) (Is a) (Is body) (Is r) kmp frMp ka la kr dbody lbody) =
+    case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mp frMp of
+        Refl -> case c1 of
+            Refl -> case c2 of
+                Refl -> case substShiftedUnreflect c s1 body Refl of
+                    Refl -> case substShiftedUnreflect c s2 body Refl of
+                        Refl -> case substUnreflect c dummyCoArg (unreflect s1) body Refl of
+                            Refl -> case substUnreflect c dummyCoArg (unreflect s2) body Refl of
+                                Refl -> case shiftUnreflect Zero (substTy c (typeRepl s1) body) of
+                                    Refl -> case shiftUnreflect Zero (substTy c (typeRepl s2) body) of
+                                        Refl -> case liftCo sig c g g' s1 s2 gamma a env la of
+                                            LiftedCo (Is ca) dca -> case liftCo sig c g g' s1 s2 gamma body env lbody of
+                                                LiftedCo (Is cb0) dcb0 -> case adjustLamBodyShifted ca (unreflect (substTy c (typeRepl s2) body)) of
+                                                    Refl ->
+                                                        LiftedCo
+                                                            (Is (CoLamR tm vis vis (substTy c (typeRepl s1) mp) ca (shiftCo Zero cb0)))
+                                                            ( CLamR
+                                                                (sameRetVisRefl vis)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) mp sub1 kmp)
+                                                                dca
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) a sub1 ka)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s2) a sub2 ka)
+                                                                (coWk sig Zero g' cb0 InsZ dcb0)
+                                                                (kindWk sig Zero (relCtx g') (substTy c (typeRepl s1) r) InsZ (kindSubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) r (relSub g g' sub1) kr))
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s1) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (unreflect body) (relSub g g' sub1) (toIrrel dbody)))
+                                                                (kindWk sig Zero (relCtx g') (substTy c (typeRepl s2) r) InsZ (kindSubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) r (relSub g g' sub2) kr))
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s2) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (unreflect body) (relSub g g' sub2) (toIrrel dbody)))
+                                                            )
+liftCo sig c g g' s1 s2 gamma (TTm (ECoLam _ _ _)) env@(LiftEnv c1 c2 sub1 sub2 _) (LTCoLam (Is l) (Is r) (Is body) (Is res) kl kr ll lr kres dbody lbody) =
+    case c1 of
+        Refl -> case c2 of
+            Refl -> case substShiftedUnreflect c s1 body Refl of
+                Refl -> case substShiftedUnreflect c s2 body Refl of
+                    Refl -> case substUnreflect c dummyCoArg (unreflect s1) body Refl of
+                        Refl -> case substUnreflect c dummyCoArg (unreflect s2) body Refl of
+                            Refl -> case shiftUnreflect Zero (substTy c (typeRepl s1) body) of
+                                Refl -> case shiftUnreflect Zero (substTy c (typeRepl s2) body) of
+                                    Refl -> case liftCo sig c g g' s1 s2 gamma l env ll of
+                                        LiftedCo (Is e1) de1 -> case liftCo sig c g g' s1 s2 gamma r env lr of
+                                            LiftedCo (Is e2) de2 -> case liftCo sig c g g' s1 s2 gamma body env lbody of
+                                                LiftedCo (Is cb0) dcb0 -> case adjustCoLamBodyShifted e1 e2 (unreflect (substTy c (typeRepl s2) body)) of
+                                                    Refl ->
+                                                        LiftedCo
+                                                            (Is (CoCoLam e1 e2 (shiftCo Zero cb0)))
+                                                            ( CCoLam
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) l sub1 kl)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s1) r sub1 kr)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s2) l sub2 kl)
+                                                                (kindSubst sig c g g' dummyCoArg (unreflect s2) r sub2 kr)
+                                                                de1
+                                                                de2
+                                                                (coWk sig Zero g' cb0 InsZ dcb0)
+                                                                (devoidShiftWith True Zero [] cb0 (devoidEmpty cb0))
+                                                                (kindWk sig Zero (relCtx g') (substTy c (typeRepl s1) res) InsZ (kindSubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) res (relSub g g' sub1) kres))
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s1) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (unreflect body) (relSub g g' sub1) (toIrrel dbody)))
+                                                                (kindWk sig Zero (relCtx g') (substTy c (typeRepl s2) res) InsZ (kindSubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) res (relSub g g' sub2) kres))
+                                                                (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s2) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (unreflect body) (relSub g g' sub2) (toIrrel dbody)))
+                                                            )
+liftCo sig c g g' s1 s2 gamma (TTm (ELet _ _ _ _)) env@(LiftEnv c1 c2 sub1 sub2 _) (LTLet (Is mp) (Is a) (Is rhs) (Is body) (Is r) kmp frMp ka la drhs lrhs dbody lbody) =
+    case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mp frMp of
+        Refl -> case c1 of
+            Refl -> case c2 of
+                Refl -> case substShiftedUnreflect c s1 body Refl of
+                    Refl -> case substShiftedUnreflect c s2 body Refl of
+                        Refl -> case substUnreflect c dummyCoArg (unreflect s1) rhs Refl of
+                            Refl -> case substUnreflect c dummyCoArg (unreflect s2) rhs Refl of
+                                Refl -> case substUnreflect c dummyCoArg (unreflect s1) body Refl of
+                                    Refl -> case substUnreflect c dummyCoArg (unreflect s2) body Refl of
+                                        Refl -> case shiftUnreflect Zero (substTy c (typeRepl s1) body) of
+                                            Refl -> case shiftUnreflect Zero (substTy c (typeRepl s2) body) of
+                                                Refl -> case liftCo sig c g g' s1 s2 gamma a env la of
+                                                    LiftedCo (Is ca) dca -> case liftCo sig c g g' s1 s2 gamma rhs env lrhs of
+                                                        LiftedCo (Is ce) dce -> case liftCo sig c g g' s1 s2 gamma body env lbody of
+                                                            LiftedCo (Is cb0) dcb0 -> case adjustLamBodyShifted ca (unreflect (substTy c (typeRepl s2) body)) of
+                                                                Refl ->
+                                                                    LiftedCo
+                                                                        (Is (CoLet (substTy c (typeRepl s1) mp) ca ce (shiftCo Zero cb0)))
+                                                                        ( CLet
+                                                                            (kindSubst sig c g g' dummyCoArg (unreflect s1) mp sub1 kmp)
+                                                                            dca
+                                                                            (kindSubst sig c g g' dummyCoArg (unreflect s1) a sub1 ka)
+                                                                            (kindSubst sig c g g' dummyCoArg (unreflect s2) a sub2 ka)
+                                                                            dce
+                                                                            (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (unreflect rhs) (relSub g g' sub1) (toIrrel drhs))
+                                                                            (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (unreflect rhs) (relSub g g' sub2) (toIrrel drhs))
+                                                                            (coWk sig Zero g' cb0 InsZ dcb0)
+                                                                            (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s1) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (unreflect body) (relSub g g' sub1) (toIrrel dbody)))
+                                                                            (freshShiftedTy Zero (substTy c (typeRepl s1) r))
+                                                                            (LetIndexFresh (freshToTypeUnusedE (freshShiftedE Zero (unreflect (substTy c (typeRepl s1) body)))))
+                                                                            (tyWk sig Zero (relCtx g') (unreflect (substTy c (typeRepl s2) body)) InsZ (tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (unreflect body) (relSub g g' sub2) (toIrrel dbody)))
+                                                                            (freshShiftedTy Zero (substTy c (typeRepl s2) r))
+                                                                            (LetIndexFresh (freshToTypeUnusedE (freshShiftedE Zero (unreflect (substTy c (typeRepl s2) body)))))
+                                                                        )
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTAbsurd (Is r) (Is co) kr dco ap lr) =
     case liftCo sig c g g' s1 s2 gamma r env lr of
         LiftedCo (Is er) dr ->
@@ -880,3 +1111,64 @@ liftCoZeroRet ::
     LiftedCo sig g (substTy Zero (typeRepl (reflect e1)) t) (substTy Zero (typeRepl (reflect e2)) t)
 liftCoZeroRet sig g a e1 e2 gamma t de1 de2 dgamma lt =
     liftCo sig Zero (ERet a : g) g (reflect e1) (reflect e2) gamma t (liftEnvZeroRet sig g e1 e2 gamma a de1 de2 dgamma) lt
+
+{- | Cast-adjusted nominal congruence for recursive 'EFix' via 'CFix'
+(including bodies that recurse on their own self-binder @EVar Zero@).
+-}
+liftCoFix ::
+    foreach
+        (sig :: Sig)
+        (c :: Nat)
+        (g :: List Entry)
+        (g' :: List Entry)
+        (s1 :: Ty)
+        (s2 :: Ty)
+        (gamma :: Co)
+        (a :: Ty)
+        (body :: Ty) ->
+    LiftEnv sig c g g' s1 s2 gamma h ->
+    HasKind sig g a KType ->
+    FreshTy c a ->
+    HasType sig (ETerm a : relCtx g) (unreflect body) (shiftTy Zero a) ->
+    LiftTy sig (Succ c) (ETerm a : g) body ->
+    LiftedFixCo
+        sig
+        g'
+        (substTy c (typeRepl s1) a)
+        (substTy c (typeRepl s2) a)
+        (substE (Succ c) (shiftRepl Zero (typeRepl s1)) (unreflect body))
+        (substE (Succ c) (shiftRepl Zero (typeRepl s2)) (unreflect body))
+liftCoFix sig c g g' s1 s2 gamma a body env@(LiftEnv _ _ sub1 sub2 _) ka frA dbody lbody =
+    case freshSubstEqTy c (typeRepl s1) (typeRepl s2) a frA of
+        Refl -> case shiftTypeRepl Zero s1 of
+            Refl -> case shiftTypeRepl Zero s2 of
+                Refl ->
+                    case liftEnvUnder sig c g g' s1 s2 gamma (ETerm a) (FETerm frA) env of
+                        env'@(LiftEnv c1' c2' _ _ _) ->
+                            case c1' of
+                                Refl -> case c2' of
+                                    Refl -> case substUnreflect (Succ c) dummyCoArg (unreflect (shiftTy Zero s1)) body Refl of
+                                        Refl -> case substUnreflect (Succ c) dummyCoArg (unreflect (shiftTy Zero s2)) body Refl of
+                                            Refl -> case shiftSubstTy Zero c LEZero (typeRepl s1) a of
+                                                Refl -> case shiftSubstTy Zero c LEZero (typeRepl s2) a of
+                                                    Refl ->
+                                                        case liftCo
+                                                            sig
+                                                            (Succ c)
+                                                            (ETerm a : g)
+                                                            (ETerm (substTy c (typeRepl s1) a) : g')
+                                                            (shiftTy Zero s1)
+                                                            (shiftTy Zero s2)
+                                                            (shiftCo Zero gamma)
+                                                            body
+                                                            env'
+                                                            lbody of
+                                                            LiftedCo (Is eb) db ->
+                                                                let a' = substTy c (typeRepl s1) a
+                                                                    ka' = kindSubst sig c g g' dummyCoArg (unreflect s1) a sub1 ka
+                                                                    du1 = tySubst sig (Succ c) (ETerm a : relCtx g) (ETerm a' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s1)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub1)) (toIrrel dbody)
+                                                                    du2 = tySubst sig (Succ c) (ETerm a : relCtx g) (ETerm a' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub2)) (toIrrel dbody)
+                                                                 in LiftedFixCo
+                                                                        (Is (CoRefl a'))
+                                                                        (Is eb)
+                                                                        (CFix (CRefl ka') ka' ka' db du1 du2)

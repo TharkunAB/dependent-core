@@ -7,13 +7,16 @@ kernel:
 
   * "DHCore.Dep.AppendixC.C83Counterexample": machine-checked disproof of the
     untyped statement of Theorem C.83.
-  * "DHCore.Dep.AppendixC.ContextLemmas": context relevance idempotence
-    (C.5), partial relevance on 'DHCore.Dep.LocalContext.WfCtx' (C.6(6)),
-    context weakening (C.10(6)), and context substitution (C.35(6), C.36(6)).
+  * "DHCore.Dep.AppendixC.ContextLemmas": multi-entry context subsequences
+    (C.4), context relevance idempotence (C.5), partial relevance on
+    'DHCore.Dep.LocalContext.WfCtx' (C.6(6)), context regularity helpers over
+    'DHCore.Dep.LocalContext.WfCtx' (C.9), context weakening (C.10(6)), and
+    context substitution (C.35(6), C.36(6)).
   * "DHCore.Dep.AppendixC.SubcontextLookup": subcontext-returning variable
     and coercion lookup lemmas (C.7, C.8).
-  * "DHCore.Dep.AppendixC.ParExt": two-sided multi-step parallel reduction
-    substitution (C.52).
+  * "DHCore.Dep.AppendixC.ParExt": two-sided vector parallel substitution
+    (C.51), two-sided multi-step parallel substitution (C.52), and
+    lambda-head preservation (C.57).
   * "DHCore.Dep.AppendixC.Strengthen": unconditional structural strengthening
     across all seven judgments (C.11).
   * "DHCore.Dep.AppendixC.Scoping": erased scoping extraction, raw signature
