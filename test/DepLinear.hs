@@ -28,7 +28,24 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (CheckedMultAppTree (..), CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), MultLitArms (..), MultOrdArms (..), MultRetainedArms (..), MultSlots (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkMultAppTree, checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, preserveCheckedNeedMultBeta, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSlots, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftConField, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveNeedTApp, preserveNeedTAppBeta, preserveSpentNeedBodyBeta, recoverCheckedMultAppTree, recoverMultAppTree, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (CheckedMultAppTree (..), CheckedMultBeta (CheckedMultBeta), ErasedBetaForm (..), LetBodySpine (..), LitArmForms (..), LitBranchForm (..), LiveLet (..), LiveNeedStep (..), MultAppTree (..), MultLitArms (..), MultOrdArms (..), MultRetainedArms (..), MultSlots (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), NeedSlotFloat (..), NeedSlotStep (..), SpentOneBody (..), SpentOneLet (..), checkMultAppTree, checkNeedMultBeta, letBodySpineErases, matchNeedBodyType, multTreeUsage, preserveCheckedNeedMultBeta, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseFields, preserveNeedCaseLit, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRFields, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSlots, preserveNeedCaseSoloScrut, preserveNeedCaseSoloValue, preserveNeedCoApp, preserveNeedCoAppBeta, preserveNeedCoAppR, preserveNeedCoAppRBeta, preserveNeedConField, preserveNeedFix, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftCase, preserveNeedLiftCaseLit, preserveNeedLiftCaseMatch, preserveNeedLiftCaseR, preserveNeedLiftCoApp, preserveNeedLiftCoAppR, preserveNeedLiftConField, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLiftIntAddLeft, preserveNeedLiftIntAddRight, preserveNeedLiftSizeOrdApp, preserveNeedLiftTApp, preserveNeedMultArrowBeta, preserveNeedMultTreeBeta, preserveNeedRetainedAppLeft, preserveNeedSizeOrdApp, preserveNeedSizeOrdAppBeta, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveNeedTApp, preserveNeedTAppBeta, preserveSpentNeedBodyBeta, recoverCheckedMultAppTree, recoverMultAppTree, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeedPreserve (
+    NeedDeepFocus (..),
+    NeedEvalState (..),
+    NeedEvalStep (..),
+    NeedEvalUse (..),
+    TypedNeedStep (..),
+    TypedNeedTrace (..),
+    bodyToEvalStep,
+    evalTypedNeedStep,
+    preserveManyNeedDeepDeref,
+    preserveNeedDeepDeref,
+    preserveNeedEvalCaseMatch,
+    preserveNeedEvalLetBodySpent,
+    spentOneEvalNotDemanded,
+    typedNeedPreserve,
+    typedNeedPreserveStar,
+ )
 import DHCore.Dep.Linear.TypedNeedRetained (
     preserveNeedCase,
     preserveNeedCaseMatch,
@@ -5822,6 +5839,295 @@ testNeedDirectCaseWrappers =
                             _ -> False
      in ordOk && retOk && matchOk
 
+-- | Deep binder-crossing dereference steps One and Many lets across NCLet and NCLetRhs.
+testNeedDeepDeref :: Bool
+testNeedDeepDeref =
+    case Is [ETerm oneBetaArrow, ETerm TMatchability] of
+        Is g ->
+            let kindOne = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+                valTy :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+                valTy = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+             in case checkMultAppTree [] g oneBetaBody valTy of
+                    Just (CheckedMultAppTree [UMult MOne, UZero] valTree) ->
+                        let oneLetOk =
+                                case (Is (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (EApp (EVar (Succ Zero)) (EVar Zero))), Is (NCLet (RVar (Succ (Succ Zero))) (NCApp NCHole (RVar Zero)))) of
+                                    (Is body1, Is q1) ->
+                                        case (letIndexDec TMultOne (EApp (EVar (Succ Zero)) (EVar Zero)), letIndexDec TMultOne body1) of
+                                            (Just idxInner, Just idxOuter) ->
+                                                let body1Ty =
+                                                        TyLet
+                                                            KMultOne
+                                                            KMatchability
+                                                            (TyVar (EThere (EThere EHere)))
+                                                            (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                                                            (FreshTyFlag Zero TMatchability Refl)
+                                                            idxInner
+                                                 in case checkTypedUsage [] (ETerm oneBetaArrow : g) body1 body1Ty of
+                                                        Just (CheckedTypedUsage [UMult MOne, UZero, UMult MOne] body1Use) ->
+                                                            case preserveNeedDeepDeref
+                                                                []
+                                                                g
+                                                                oneBetaArrow
+                                                                oneBetaBody
+                                                                body1
+                                                                q1
+                                                                (DFocusLet (DFocusApp (DFocusVar (Succ Zero))))
+                                                                (NCRLet (NCRApp NCRHole))
+                                                                (TyLet KMultOne kindOne valTy body1Ty (FreshTyFlag Zero TMatchability Refl) idxOuter)
+                                                                valTree
+                                                                body1Use
+                                                                (SUMult SMRefl)
+                                                                RVLam of
+                                                                Just (NeedBodyStep _ (NeedBodySpent (SpentOneBody RVLam _ (NeedBodyLive _))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) (NDeref _ RVLam _)) -> True
+                                                                _ -> False
+                                                        _ -> False
+                                            _ -> False
+                            oneLetRhsOk =
+                                case (Is (ELet TMultOne TMatchability (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) (EVar Zero)), Is (NCLetRhs (NCApp NCHole (RVar (Succ (Succ Zero)))) NCHole)) of
+                                    (Is body2, Is q2) ->
+                                        case (letIndexDec TMultOne (EVar Zero), letIndexDec TMultOne body2) of
+                                            (Just idxInner, Just idxOuter) ->
+                                                let body2Ty =
+                                                        TyLet
+                                                            KMultOne
+                                                            KMatchability
+                                                            (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+                                                            (TyVar EHere)
+                                                            (FreshTyFlag Zero TMatchability Refl)
+                                                            idxInner
+                                                 in case checkTypedUsage [] (ETerm oneBetaArrow : g) body2 body2Ty of
+                                                        Just (CheckedTypedUsage [UMult MOne, UZero, UMult MOne] body2Use) ->
+                                                            case preserveNeedDeepDeref
+                                                                []
+                                                                g
+                                                                oneBetaArrow
+                                                                oneBetaBody
+                                                                body2
+                                                                q2
+                                                                (DFocusLetRhs (DFocusApp (DFocusVar Zero)) LetSpineVar)
+                                                                (NCRLetRhs (NCRApp NCRHole) NCRHole)
+                                                                (TyLet KMultOne kindOne valTy body2Ty (FreshTyFlag Zero TMatchability Refl) idxOuter)
+                                                                valTree
+                                                                body2Use
+                                                                (SUMult SMRefl)
+                                                                RVLam of
+                                                                Just (NeedBodyStep _ (NeedBodySpent (SpentOneBody RVLam _ (NeedBodyLive _))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) (NDeref _ RVLam _)) -> True
+                                                                _ -> False
+                                                        _ -> False
+                                            _ -> False
+                            manyLetOk =
+                                case (Is (ELet TMultOne TMatchability (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) (EApp (EVar (Succ Zero)) (EVar Zero))), Is (NCLet (RApp (RVar Zero) (RVar (Succ (Succ Zero)))) (NCApp NCHole (RVar Zero)))) of
+                                    (Is body3, Is q3) ->
+                                        case letIndexDec TMultOne (EApp (EVar (Succ Zero)) (EVar Zero)) of
+                                            Just idxInner ->
+                                                let body3Ty =
+                                                        TyLet
+                                                            KMultOne
+                                                            KMatchability
+                                                            (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+                                                            (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                                                            (FreshTyFlag Zero TMatchability Refl)
+                                                            idxInner
+                                                 in case checkTypedUsage [] (ETerm oneBetaArrow : g) body3 body3Ty of
+                                                        Just (CheckedTypedUsage [UMult MMany, UZero, UMult MOne] body3Use) ->
+                                                            case preserveManyNeedDeepDeref
+                                                                []
+                                                                g
+                                                                oneBetaArrow
+                                                                oneBetaBody
+                                                                body3
+                                                                q3
+                                                                (DFocusLet (DFocusApp (DFocusVar (Succ Zero))))
+                                                                (NCRLet (NCRApp NCRHole))
+                                                                (TyLet KMultMany kindOne valTy body3Ty (FreshTyFlag Zero TMatchability Refl) LetIndexMany)
+                                                                valTree
+                                                                body3Use
+                                                                RVLam of
+                                                                Just (LiveNeedStep _ (TUOLet _ MOMany _ _ _ _) (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) (NDeref _ RVLam _)) -> True
+                                                                _ -> False
+                                                        _ -> False
+                                            Nothing -> False
+                         in oneLetOk && oneLetRhsOk && manyLetOk
+                    _ -> False
+
+-- | Spent One cells propagate through NeedEvalUse congruences and refute re-demand.
+testNeedEvalCongruencesAndSpentRefutation :: Bool
+testNeedEvalCongruencesAndSpentRefutation =
+    let refuteSpentEvalFocus ::
+            LetBodySpine Zero body q ->
+            NeedCtxReady q ->
+            NeedEvalUse sig (ETerm dom : g) body r (UZero : d) ->
+            Void
+        refuteSpentEvalFocus = spentOneEvalNotDemanded
+     in case (Is [ETerm oneBetaArrow, ETerm TMatchability], Is (EApp (EVar Zero) (EVar (Succ (Succ Zero))))) of
+            (Is g, Is body0) ->
+                let kindOne = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+                    valTy :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+                    valTy = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+                 in case checkMultAppTree [] g oneBetaBody valTy of
+                        Just (CheckedMultAppTree [UMult MOne, UZero] valTree) ->
+                            case letIndexDec TMultOne body0 of
+                                Just idx0 ->
+                                    let body0Ty = TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))
+                                     in case checkTypedUsage [] (ETerm oneBetaArrow : g) body0 body0Ty of
+                                            Just (CheckedTypedUsage [UMult MOne, UZero, UMult MOne] body0Use) ->
+                                                case preserveNeedDeepDeref
+                                                    []
+                                                    g
+                                                    oneBetaArrow
+                                                    oneBetaBody
+                                                    body0
+                                                    (NCApp NCHole (RVar (Succ (Succ Zero))))
+                                                    (DFocusApp (DFocusVar Zero))
+                                                    (NCRApp NCRHole)
+                                                    (TyLet KMultOne kindOne valTy body0Ty (FreshTyFlag Zero TMatchability Refl) idx0)
+                                                    valTree
+                                                    body0Use
+                                                    (SUMult SMRefl)
+                                                    RVLam of
+                                                    Just spentStep@(NeedBodyStep (TyLet _ _ _ body1Ty fresh1 _) (NeedBodySpent (SpentOneBody RVLam _ (NeedBodyLive body1Use))) _ _) ->
+                                                        let evalStep0 = bodyToEvalStep spentStep
+                                                            armUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
+                                                            caseMatchCongOk =
+                                                                case preserveNeedEvalCaseMatch MOne (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere EHere)) armUse armUse evalStep0 of
+                                                                    NeedEvalStep _ (NEUCaseMatch _ (NEUSpent RVLam _ _) _ _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)) (NCaseScrut (NDeref _ RVLam _)) -> True
+                                                                    _ -> False
+                                                            spentBodyStepOk =
+                                                                case (matchNeedBodyType (ETerm oneBetaArrow : g) (EApp (shiftE Zero oneBetaBody) (EVar (Succ (Succ Zero)))) (NeedBodyLive body1Use) body1Ty, letIndexDec TMultOne (EApp (EVar (Succ (Succ Zero))) (EVar Zero)), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (EApp (EVar (Succ (Succ Zero))) (EVar Zero)))) of
+                                                                    (Just Refl, Just innerBetaIdx, Just outerSpentIdx) ->
+                                                                        case preserveNeedEvalLetBodySpent kindOne valTy RVLam fresh1 outerSpentIdx (evalTypedNeedStep (TNSBeta body1Ty body1Use innerBetaIdx)) of
+                                                                            NeedEvalStep _ (NEUSpent RVLam _ (NEULive (TUOLet _ MOOne _ _ _ _))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) (NLetBody NBeta) -> True
+                                                                            _ -> False
+                                                                    _ -> False
+                                                         in seq refuteSpentEvalFocus (caseMatchCongOk && spentBodyStepOk)
+                                                    _ -> False
+                                            _ -> False
+                                Nothing -> False
+                        _ -> False
+
+-- | Unified multi-step preservation chains NUnbox, retained NBeta, NDeref, and spent NLetBody to a sound Answer.
+testTypedNeedPreserveStar :: Bool
+testTypedNeedPreserveStar =
+    case ( Is [ETerm twoOneArrows, ETerm TMatchability]
+         , Is (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))))
+         ) of
+        (Is g, Is twoArgFn) ->
+            case Is (EApp (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero)))))) (shiftE Zero twoArgFn)) of
+                Is tLamBody ->
+                    case Is (ETApp (ETLam ModeP KType tLamBody) TMatchability) of
+                        Is e0 ->
+                            let kindTwo = KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                                twoArgTy :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero)))) twoOneArrows
+                                twoArgTy =
+                                    TyLam
+                                        KMultOne
+                                        KMatchability
+                                        ( TyLam
+                                            KMultOne
+                                            KMatchability
+                                            (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                                            (FreshTyFlag Zero TMatchability Refl)
+                                        )
+                                        (FreshTyFlag Zero oneBetaArrow Refl)
+                                tLamBodyTy :: HasType [] (EType KType : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero)))))) (shiftE Zero (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero)))))) oneBetaArrow
+                                tLamBodyTy =
+                                    TyApp
+                                        (TyLamR KMultOne kindTwo (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyApp (TyVarR EHere) (TyVar (EThere (EThere (EThere EHere))))))
+                                        ( TyLam
+                                            KMultOne
+                                            KMatchability
+                                            ( TyLam
+                                                KMultOne
+                                                KMatchability
+                                                (TyApp (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere EHere))) (TyVar EHere))
+                                                (FreshTyFlag Zero TMatchability Refl)
+                                            )
+                                            (FreshTyFlag Zero oneBetaArrow Refl)
+                                        )
+                             in case (checkMultAppTree [] (EType KType : g) tLamBody tLamBodyTy, checkMultAppTree [] g twoArgFn twoArgTy) of
+                                    (Just (CheckedMultAppTree [UZero, UMult MOne, UMult MOne] tLamTree), Just (CheckedMultAppTree [UMult MOne, UZero] valTree)) ->
+                                        case preserveNeedTAppBetaTree @ModeP [] g KType TMatchability tLamBody KMatchability tLamBodyTy tLamTree of
+                                            Just unboxLive ->
+                                                let retBodyTy :: HasType [] (ERet twoOneArrows : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) oneBetaArrow
+                                                    retBodyTy = TyApp (TyVarR EHere) (TyVar (EThere (EThere EHere)))
+                                                    retBodyUse :: TypedUsageOk [] (ERet twoOneArrows : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) oneBetaArrow [UMult MOne, UZero, UMult MOne]
+                                                    retBodyUse = TUOApp (Is MOne) MOOne (TUOVarR (Is (ERet twoOneArrows : g)) (Is Zero) EHere) (TUOVar (Is (ERet twoOneArrows : g)) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                                                    valUse = multTreeUsage valTree
+                                                 in case letIndexDec TMultOne (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) of
+                                                        Just idx1 ->
+                                                            let step0 = TNSUnboxTree unboxLive
+                                                                step1 =
+                                                                    TNSBetaR
+                                                                        (Is MOne)
+                                                                        (Is oneBetaArrow)
+                                                                        (Is twoArgFn)
+                                                                        KMultOne
+                                                                        kindTwo
+                                                                        retBodyTy
+                                                                        twoArgTy
+                                                                        MOOne
+                                                                        retBodyUse
+                                                                        (SUMult SMRefl)
+                                                                        valUse
+                                                                        (FreshTyFlag Zero oneBetaArrow Refl)
+                                                                        idx1
+                                                             in case typedNeedPreserve step1 of
+                                                                    (NeedEvalState e2Ty@(TyLet _ _ _ e2BodyTy _ _) _ _, _) ->
+                                                                        case checkTypedUsage [] (ETerm twoOneArrows : g) (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) e2BodyTy of
+                                                                            Just (CheckedTypedUsage [UMult MOne, UZero, UMult MOne] e2BodyUse) ->
+                                                                                case preserveNeedDeepDeref
+                                                                                    []
+                                                                                    g
+                                                                                    twoOneArrows
+                                                                                    twoArgFn
+                                                                                    (EApp (EVar Zero) (EVar (Succ (Succ Zero))))
+                                                                                    (NCApp NCHole (RVar (Succ (Succ Zero))))
+                                                                                    (DFocusApp (DFocusVar Zero))
+                                                                                    (NCRApp NCRHole)
+                                                                                    e2Ty
+                                                                                    valTree
+                                                                                    e2BodyUse
+                                                                                    (SUMult SMRefl)
+                                                                                    RVLam of
+                                                                                    Just derefStep@(NeedBodyStep (TyLet _ _ _ e3BodyTy e3Fresh _) (NeedBodySpent (SpentOneBody RVLam _ (NeedBodyLive e3BodyUse))) derefSub _) ->
+                                                                                        case (matchNeedBodyType (ETerm twoOneArrows : g) (EApp (shiftE Zero twoArgFn) (EVar (Succ (Succ Zero)))) (NeedBodyLive e3BodyUse) e3BodyTy, sameLenR (typedUsageLen e3BodyUse), letIndexDec TMultOne (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))))) of
+                                                                                            (Just Refl, Is (_ : d3), Just innerIdx, Just outerIdx) ->
+                                                                                                let step2 = TNSDerefOne derefStep
+                                                                                                    step3 =
+                                                                                                        TNSLetBodySpent
+                                                                                                            kindTwo
+                                                                                                            twoArgTy
+                                                                                                            RVLam
+                                                                                                            e3Fresh
+                                                                                                            outerIdx
+                                                                                                            (TNSBeta e3BodyTy e3BodyUse innerIdx)
+                                                                                                 in case typedNeedPreserve step3 of
+                                                                                                        (finalSt@(NeedEvalState _ _ finalStepSub), _) ->
+                                                                                                            let trace =
+                                                                                                                    TNTCons
+                                                                                                                        step0
+                                                                                                                        ( TNTCons
+                                                                                                                            step1
+                                                                                                                            ( TNTCons
+                                                                                                                                step2
+                                                                                                                                (TNTCons step3 (TNTNil finalSt) (subCtxRefl d3))
+                                                                                                                                derefSub
+                                                                                                                            )
+                                                                                                                            (subCtxRefl [UMult MOne, UMult MOne])
+                                                                                                                        )
+                                                                                                                        (subCtxRefl [UMult MOne, UMult MOne])
+                                                                                                             in case typedNeedPreserveStar trace of
+                                                                                                                    (NeedEvalState _ (NEUSpent RVLam _ (NEULive (TUOLet _ MOOne _ _ _ _))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)), edges) ->
+                                                                                                                        case (finalStepSub, needSound (eraseTerm e0) (RLet (eraseTerm twoArgFn) (RLet (RVar (Succ (Succ Zero))) (RLam (RApp (RApp (RVar (Succ (Succ (Succ Zero)))) (RVar (Succ Zero))) (RVar Zero))))) edges (AnsLet (AnsLet (AnsVal RVLam)))) of
+                                                                                                                            (_, NeedSoundResult _ RVLam _) -> True
+                                                                                                                    _ -> False
+                                                                                            _ -> False
+                                                                                    _ -> False
+                                                                            _ -> False
+                                                        Nothing -> False
+                                            Nothing -> False
+                                    _ -> False
+
 -- | All Slice 9f Phase 1, Phase 2a, and Phase 2b runtime and proof-forcing tests.
 linearTests :: List (Tuple2 String Bool)
 linearTests =
@@ -5962,6 +6268,9 @@ linearTests =
     , ("linear preservation: generalized literal case substitutes arbitrary MultAppTree arms", testNeedCaseLitTrees)
     , ("linear preservation: retained call-by-need beta allocates ELet across visibilities and guards dependent codomains", testNeedRetainedBeta)
     , ("linear preservation: direct packed case wrappers handle mixed-slot, retained, and matchability cases", testNeedDirectCaseWrappers)
+    , ("linear preservation: deep binder-crossing dereference steps One and Many lets across NCLet and NCLetRhs", testNeedDeepDeref)
+    , ("linear preservation: spent One cells propagate through NeedEvalUse congruences and refute re-demand", testNeedEvalCongruencesAndSpentRefutation)
+    , ("linear preservation: unified multi-step typedNeedPreserveStar chains NUnbox, retained NBeta, NDeref, and spent NLetBody to a sound Answer", testTypedNeedPreserveStar)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
