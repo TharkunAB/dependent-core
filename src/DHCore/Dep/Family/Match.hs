@@ -23,6 +23,7 @@ import GHC.List (List)
 type MatchU :: FamilyPat -> U -> List U -> List U -> Type
 data MatchU p u suf env where
     MatchCapture :: MatchU Capture u suf (u : suf)
+    MatchRepeat :: MatchU (Repeat x) u suf suf
     MatchCon :: Is args -> uConSpine u :~: IsUConSpine d args -> MatchesU ps args suf env -> MatchU (Constructor d ps) u suf env
     MatchPromoted :: MatchesU ps args suf env -> MatchU (Promoted d i tvs ps) (UCon (Succ d) i args) suf env
 

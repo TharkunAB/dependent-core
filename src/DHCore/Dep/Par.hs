@@ -542,6 +542,8 @@ stepFamilyMatch ::
     MatchU p u suf env -> ParNom sig u v -> ParsNom sig suf suffix -> MatchedStep sig env (MatchU p v suffix)
 stepFamilyMatch Capture u suffix MatchCapture uv tailStep = case parNomTarget u uv of
     Is v -> MatchedStep (v : suffix) MatchCapture (PNCons uv tailStep)
+stepFamilyMatch (Repeat _) _ suffix MatchRepeat _ tailStep =
+    MatchedStep suffix MatchRepeat tailStep
 stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv tailStep = case nominalSpine u eq uv of
     NominalSpine bs target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchCon (Is bs) target match) step
@@ -576,6 +578,7 @@ stepFamilyMisses (_ : ps) (_ : us) (MissThere miss) (PNCons _ rest) = MissThere 
 -- | Shifting all arguments and captures preserves a match.
 shiftFamilyMatch :: foreach (c :: Nat) (p :: FamilyPat) (u :: U) -> MatchU p u suf env -> MatchU p (shiftU c u) (shiftUs c suf) (shiftUs c env)
 shiftFamilyMatch c Capture _ MatchCapture = MatchCapture
+shiftFamilyMatch _ (Repeat _) _ MatchRepeat = MatchRepeat
 shiftFamilyMatch c (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMatches c ps as mp)
 shiftFamilyMatch c (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
@@ -603,6 +606,7 @@ shiftFamilyMisses c (_ : ps) (_ : us) (MissThere m) = MissThere (shiftFamilyMiss
 -- | Substituting all arguments and captures preserves a match.
 substFamilyMatch :: foreach (c :: Nat) (s :: U) (p :: FamilyPat) (u :: U) -> MatchU p u suf env -> MatchU p (substU c s u) (substUs c s suf) (substUs c s env)
 substFamilyMatch c s Capture _ MatchCapture = MatchCapture
+substFamilyMatch _ _ (Repeat _) _ MatchRepeat = MatchRepeat
 substFamilyMatch c s (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMatches c s ps as mp)
 substFamilyMatch c s (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =

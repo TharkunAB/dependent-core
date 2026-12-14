@@ -864,7 +864,24 @@ representationalKind sig cr g wg co t dc side = case co of
                             (representationalKind sig cr g wg c src d LeftEnd)
                             (representationalKind sig cr g wg c dst d RightEnd)
                             (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
-    _ -> case repEnd sig lookupEntry (knownSignature cr) g (I.forgetRCo co) dc side of
+    I.RCoFunDom c -> case dc of
+        RCFunDom left right d -> case rcoEnds sig g (I.forgetRCo c) d of
+            Is2 a b -> case side of
+                LeftEnd -> (funDomain left <$> representationalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (funDomain right <$> representationalKind sig cr g wg c b d RightEnd) <|> existing
+    I.RCoDom c -> case dc of
+        RCDom d -> case rcoEnds sig g (I.forgetRCo c) d of
+            Is2 a@(TArr _ _ _ _ _) b@(TArr _ _ _ _ _) -> case side of
+                LeftEnd -> (funDomain OrdinaryFun <$> representationalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (funDomain OrdinaryFun <$> representationalKind sig cr g wg c b d RightEnd) <|> existing
+    I.RCoCod c -> case dc of
+        RCCod d -> case rcoEnds sig g (I.forgetRCo c) d of
+            Is2 a@(TArr _ _ _ _ x) b@(TArr _ _ _ _ y) -> case side of
+                LeftEnd -> (arrCodomain x <$> representationalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (arrCodomain y <$> representationalKind sig cr g wg c b d RightEnd) <|> existing
+    _ -> existing
+  where
+    existing = case repEnd sig lookupEntry (knownSignature cr) g (I.forgetRCo co) dc side of
         Just k -> Just k
         Nothing -> fromRepDeclaration sig cr g wg co t dc side KType (\h -> Just (SynthKind KType h)) (canonical sig lookupEntry g t)
 

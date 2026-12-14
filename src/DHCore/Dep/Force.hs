@@ -1027,6 +1027,7 @@ matchesSize MatchNil = 1
 matchesSize (MatchCons (Is _) m ms) = 1 + matchSize m + matchesSize ms
 matchSize :: MatchU p u suf env -> Int
 matchSize MatchCapture = 1
+matchSize MatchRepeat = 1
 matchSize (MatchCon (Is _) Refl ms) = 1 + matchesSize ms
 matchSize (MatchPromoted ms) = 1 + matchesSize ms
 missesSize :: MissesU ps args -> Int

@@ -67,6 +67,7 @@ checkFamilyKernel = do
     checkPromotedFamilyPatterns
     checkRegisteredNeutralFamily
     checkIdxFamily
+    checkParamPatAndRepeatFamily
 
 -- | Scope capture kinds in source order and check the exact axiom substitution.
 checkFamilyCaptureOrder :: IO ()
@@ -444,3 +445,145 @@ checkIdxFamily = do
     unless (isNothing (coSynth sig NoRoles ctx (CoFamily 3 1 [mVar, aVar, xVar] [tConApp 0 [mVar], aVar, xVar]))) $
         fail "CFamilyIdx accepted out-of-range branch index"
     putStrLn "PASS MkIdxFamilyDecl self-recursive rules, KIdxFamily, CFamilyIdx, CStep lambda, mPureWIdentityT, CoAppE, and 9 rejection controls"
+
+-- | Check compound promoted ParamPat arguments, Repeat non-linear LHS patterns, and RCoCod endpoint kinding.
+checkParamPatAndRepeatFamily :: IO ()
+checkParamPatAndRepeatFamily = do
+    let unit = TCon 0
+        bool = TCon 1
+        unitVal = TPro 0 0 [] []
+        trueVal = TPro 1 0 [] []
+        pair a b = tConApp 2 [a, b]
+        eitherTy a b = tConApp 3 [a, b]
+        funU a b = TArr ModeP unmatchableTy TMultMany a b
+        kF = KFun matchableTy KType KType
+        unitDecl = MkDecl [] [MkCon []]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1), SField TMultMany (TVar 1)]]
+        eitherDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1)], MkCon [SField TMultMany (TVar 0)]]
+        passAccParams =
+            [ KType
+            , KType
+            , KTy (pair (pair (TVar 1) (funU (TVar 0) (TVar 0))) (TVar 0))
+            ]
+        passAccBinds =
+            [ KType
+            , KType
+            , KTy (TVar 1)
+            , KTy (funU (TVar 1) (TVar 1))
+            , KTy (TVar 2)
+            ]
+        arrWW = PArr ModeP (PMatch Unmatchable) PMultMany (PVar 3) (PVar 3)
+        passAccPat =
+            Promoted
+                2
+                0
+                [PCon 2 [PVar 4, arrWW], PVar 3]
+                [ Promoted 2 0 [PVar 4, arrWW] [Capture, Capture]
+                , Capture
+                ]
+        passAccDecl =
+            MkFamilyDecl
+                passAccParams
+                ClosedEquations
+                [MkFamilyRule passAccBinds [Capture, Capture, passAccPat] (TVar 4)]
+        throwOpDecl =
+            MkFamilyDecl
+                [KType, kF]
+                OpenEquations
+                [ MkFamilyRule [KType] [Capture, Constructor 3 [Repeat 0]] (TVar 0)
+                , MkFamilyRule [KType] [Capture, Constructor 2 [Repeat 0]] (TVar 0)
+                ]
+        sameDecl =
+            MkFamilyDecl
+                [KType, KType]
+                ClosedEquations
+                [ MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)
+                , MkFamilyRule [KType, KType] [Capture, Capture] unit
+                ]
+        baseDecls = [unitDecl, boolDecl, pairDecl, eitherDecl]
+        sig = baseDecls ++ [passAccDecl, throwOpDecl, sameDecl]
+        yes s g msg co l r = case coSynth s NoRoles g co of
+            Just (CoSynth a b pf) | a == l && b == r && coSize pf > 0 -> pure ()
+            _ -> fail msg
+        no s g msg co = unless (isNothing (coSynth s NoRoles g co)) (fail msg)
+        noWf s msg = unless (isNothing (wfSig s)) (fail msg)
+    case wfSig sig of
+        Just wf | wfSigSize wf > 0 -> pure ()
+        _ -> fail "ParamPat + Repeat signature rejected by wfSig"
+    -- 1. Compound ParamPat reduction and mismatch rejection.
+    let idBool = TTm (ELam ModeP TMultMany bool (EVar 0))
+        innerPair = TPro 2 0 [unit, funU bool bool] [unitVal, idBool]
+        outerPair = TPro 2 0 [pair unit (funU bool bool), bool] [innerPair, trueVal]
+        passArgs = [unit, bool, outerPair]
+        passCaps = [unit, bool, unitVal, idBool, trueVal]
+    yes sig [] "compound ParamPat PassAcc reduction" (CoFamily 4 0 passCaps passArgs) (TFam 4 passArgs) unit
+    let badOuterPair = TPro 2 0 [pair bool (funU bool bool), bool] [TPro 2 0 [bool, funU bool bool] [trueVal, idBool], trueVal]
+    no sig [] "ParamPat accepted mismatched promoted type arg" (CoFamily 4 0 passCaps [unit, bool, badOuterPair])
+    unless (developAt sig 4 (map eraseTy passArgs) (map eraseTy passArgs) == eraseTy unit) $
+        fail "developAt did not contract compound ParamPat family"
+    -- 2. Open Repeat family reduction and non-linear mismatch rejection.
+    yes sig [] "open Repeat Either branch" (CoFamily 5 0 [bool] [bool, tConApp 3 [bool]]) (TFam 5 [bool, tConApp 3 [bool]]) bool
+    yes sig [] "open Repeat Pair branch" (CoFamily 5 1 [unit] [unit, tConApp 2 [unit]]) (TFam 5 [unit, tConApp 2 [unit]]) unit
+    no sig [] "open Repeat accepted mismatched repeated arguments" (CoFamily 5 0 [bool] [bool, tConApp 3 [unit]])
+    no sig [] "open Repeat accepted mismatched second branch" (CoFamily 5 1 [unit] [unit, tConApp 2 [bool]])
+    unless (developAt sig 5 (map eraseTy [bool, tConApp 3 [bool]]) (map eraseTy [bool, tConApp 3 [bool]]) == eraseTy bool) $
+        fail "developAt did not contract open Repeat family"
+    -- 3. Closed Repeat family fires when equal, refuses mismatch, and refuses skipping Repeat to fallback.
+    yes sig [] "closed Repeat equal branch" (CoFamily 6 0 [bool] [bool, bool]) (TFam 6 [bool, bool]) bool
+    no sig [] "closed Repeat accepted unequal arguments on branch 0" (CoFamily 6 0 [bool] [bool, unit])
+    no sig [] "closed Repeat skipped Repeat branch to fallback" (CoFamily 6 1 [bool, unit] [bool, unit])
+    -- 4. wfSig rejection controls: overlapping open Repeat, out-of-scope Repeat, out-of-scope PVar, ill-kinded Repeat.
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType]
+                    OpenEquations
+                    [ MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)
+                    , MkFamilyRule [] [Constructor 0 [], Constructor 1 []] unit
+                    ]
+               ]
+        )
+        "overlapping open Repeat family accepted"
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KType]
+                    ClosedEquations
+                    [MkFamilyRule [KType] [Capture, Repeat 1] (TVar 0)]
+               ]
+        )
+        "out-of-scope Repeat accepted"
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KTy (pair unit unit)]
+                    ClosedEquations
+                    [MkFamilyRule [KType, KTy unit, KTy unit] [Capture, Promoted 2 0 [PVar 9, PVar 0] [Capture, Capture]] unit]
+               ]
+        )
+        "out-of-scope ParamPat PVar accepted"
+    noWf
+        ( baseDecls
+            ++ [ MkFamilyDecl
+                    [KType, KTy unit]
+                    ClosedEquations
+                    [MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)]
+               ]
+        )
+        "ill-kinded Repeat accepted"
+    -- 5. RCoCod / RCoDom representational endpoint kinding through RCoTrans + RCoAll + RCoInst.
+    let allArr = TAll ModeP unmatchableTy KType (funU (TVar 0) (TVar 0))
+        rcoAllArr = RCoAll ModeP unmatchableTy KType (RCoArr ModeP unmatchableTy (CoRefl TMultMany) (RCoRefl (TVar 0)) (RCoRefl (TVar 0)))
+        rcoTrans = RCoTrans rcoAllArr (RCoRefl allArr)
+        rcoInst = RCoInst rcoTrans unit
+        unitCon = ECon 0 0 [] [] [] [] []
+    case checkClosed sig (ECastR unitCon (RCoCod rcoInst)) of
+        Just (Checked _ t pf) | t == unit && derivSize pf > 0 -> pure ()
+        _ -> fail "ECastR with RCoCod (RCoInst (RCoTrans (RCoAll ...))) rejected"
+    case checkClosed sig (ECastR unitCon (RCoDom rcoInst)) of
+        Just (Checked _ t pf) | t == unit && derivSize pf > 0 -> pure ()
+        _ -> fail "ECastR with RCoDom (RCoInst (RCoTrans (RCoAll ...))) rejected"
+    -- Keep eitherTy used for readability.
+    unless (eitherTy unit bool == tConApp 3 [unit, bool]) (fail "eitherTy helper mismatch")
+    putStrLn "PASS ParamPat promoted args, Repeat non-linear LHS, RCoCod/RCoDom endpoint kinding, and 8 rejection controls"

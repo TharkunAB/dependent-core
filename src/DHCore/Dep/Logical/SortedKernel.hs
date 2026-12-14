@@ -55,8 +55,8 @@ module DHCore.Dep.Logical.SortedKernel (
 
 import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), mapTVar (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
-import DHCore.Dep.Family.Pattern (FamilyPat (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), nextVar (..), paramPatTy (..), paramPatTys (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
+import DHCore.Dep.Family.Pattern (FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Logical.SortedComb
 import DHCore.Dep.Logical.SortedId
@@ -242,14 +242,29 @@ familyPatsS ::
     SortedTms Zero cs (toDescTys (substParamsList captures (patternArgs n ps)))
 familyPatsS cs captures n ps sc = familyPatsFromS cs captures (nextVar n ps) ps sc
 
--- | Each parameter capture variable of a promoted pattern instantiates to a sorted type.
-familyParamVarsS ::
-    foreach (cs :: List Cls) (captures :: List Ty) (tvs :: List Nat) ->
+-- | Each binder-free parameter pattern inside a promoted pattern instantiates to a sorted type.
+paramPatS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (p :: ParamPat) ->
     SortedTms Zero cs (toDescTys captures) ->
-    SortedTms Zero cs (toDescTys (substParamsList captures (mapTVar tvs)))
-familyParamVarsS cs _ [] _ = tmsNil cs
-familyParamVarsS cs captures (v : vs) sc =
-    tmsCons (familyCaptureS cs captures v sc) (familyParamVarsS cs captures vs sc)
+    SortedL Zero cs (toDescTy (substParams captures (paramPatTy p)))
+paramPatS cs captures (PVar x) sc = familyCaptureS cs captures x sc
+paramPatS cs captures (PCon d ps) sc = familyAppS cs captures (TCon d) (paramPatTys ps) (k0 cs) (paramPatsS cs captures ps sc)
+paramPatS cs captures (PApp f a) sc = sCon (aO (paramPatS cs captures f sc) (aO (paramPatS cs captures a sc) (argsNil cs)))
+paramPatS cs captures (PArr _ mf mp a b) sc =
+    sCon (aO (paramPatS cs captures mf sc) (aO (paramPatS cs captures mp sc) (aO (paramPatS cs captures a sc) (aO (paramPatS cs captures b sc) (argsNil cs)))))
+paramPatS cs _ (PMatch _) _ = sCon (aO (k0 cs) (argsNil cs))
+paramPatS cs _ PMultOne _ = k0 cs
+paramPatS cs _ PMultMany _ = k0 cs
+paramPatS cs captures (PFam _ ps) sc = sCon (aM (paramPatsS cs captures ps sc) (argsNil cs))
+paramPatS cs captures (PPromoted _ _ ts fs) sc = sCon (aM (paramPatsS cs captures ts sc) (aM (paramPatsS cs captures fs sc) (argsNil cs)))
+
+-- | Each list of parameter patterns instantiates to sorted types.
+paramPatsS ::
+    foreach (cs :: List Cls) (captures :: List Ty) (ps :: List ParamPat) ->
+    SortedTms Zero cs (toDescTys captures) ->
+    SortedTms Zero cs (toDescTys (substParamsList captures (paramPatTys ps)))
+paramPatsS cs _ [] _ = tmsNil cs
+paramPatsS cs captures (p : ps) sc = tmsCons (paramPatS cs captures p sc) (paramPatsS cs captures ps sc)
 
 -- | Each capture in the remaining index range gives a sorted type.
 familyPatsFromS ::
@@ -260,12 +275,14 @@ familyPatsFromS cs _ _ [] _ = tmsNil cs
 familyPatsFromS cs captures n (Capture : ps) sc =
     let n' = remainingVars n Capture
      in tmsCons (familyCaptureS cs captures n' sc) (familyPatsFromS cs captures n' ps sc)
+familyPatsFromS cs captures n (Repeat x : ps) sc =
+    tmsCons (familyCaptureS cs captures x sc) (familyPatsFromS cs captures n ps sc)
 familyPatsFromS cs captures n (Constructor d xs : ps) sc =
     let st = familyAppS cs captures (TCon d) (patternArgsFrom n xs) (k0 cs) (familyPatsFromS cs captures n xs sc)
      in tmsCons st (familyPatsFromS cs captures (remainingVars n (Constructor d xs)) ps sc)
-familyPatsFromS cs captures n (Promoted d i tvs xs : ps) sc =
-    let st = sCon (aM (familyParamVarsS cs captures tvs sc) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
-     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Promoted d i tvs xs)) ps sc)
+familyPatsFromS cs captures n (Promoted d i ts xs : ps) sc =
+    let st = sCon (aM (paramPatsS cs captures ts sc) (aM (familyPatsFromS cs captures n xs sc) (argsNil cs)))
+     in tmsCons st (familyPatsFromS cs captures (remainingVars n (Promoted d i ts xs)) ps sc)
 
 -- | The marker type of a package kind is sorted.
 markerS :: foreach (cs :: List Cls) (k :: Kind) -> SortedL Zero cs (toDescK k) -> SortedL Zero cs (toDescTy (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability))
