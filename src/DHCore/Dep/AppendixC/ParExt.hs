@@ -41,8 +41,8 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Is (..), Is2 (..), lookupVal)
 import DHCore.Dep.Erase (eraseTy (..), revAppendUs (..), revUs (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Match (MatchU (..), MatchesU (..), MissU (..), MissesU (..))
-import DHCore.Dep.Family.Pattern (FamilyPat (..))
+import DHCore.Dep.Family.Match (MatchGadtSlotsU (..), MatchU (..), MatchesU (..), MissGadtSlotsU (..), MissU (..), MissesU (..))
+import DHCore.Dep.Family.Pattern (FamilyPat (..), GadtSlotPat (..))
 import DHCore.Dep.Family.Select (OrderedMatch (..))
 import DHCore.Dep.Par (
     ExprHead (..),
@@ -623,10 +623,26 @@ substParamsFamilyMatch ::
     MatchU p u suf env ->
     MatchU p (substParamsU us u) (substParamsUs us suf) (substParamsUs us env)
 substParamsFamilyMatch _ Capture _ MatchCapture = MatchCapture
+substParamsFamilyMatch _ (Repeat _) _ MatchRepeat = MatchRepeat
 substParamsFamilyMatch us (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (substParamsUs us as)) (substParamsUConSpine us u eq) (substParamsFamilyMatches us ps as mp)
-substParamsFamilyMatch us (Promoted _ _ _ ps) (UCon _ _ args) (MatchPromoted ms) =
+substParamsFamilyMatch us (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MatchPromoted ms) =
     MatchPromoted (substParamsFamilyMatches us ps args ms)
+substParamsFamilyMatch us (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MatchPromotedGadt ms) =
+    MatchPromotedGadt (substParamsGadtSlotsMatch us ss args ms)
+
+-- | Simultaneous substitution preserves promoted GADT slot matches.
+substParamsGadtSlotsMatch ::
+    foreach (us :: List U) (ss :: List GadtSlotPat) (args :: List U) ->
+    MatchGadtSlotsU ss args suf env ->
+    MatchGadtSlotsU ss (substParamsUs us args) (substParamsUs us suf) (substParamsUs us env)
+substParamsGadtSlotsMatch _ [] [] MatchGadtNil = MatchGadtNil
+substParamsGadtSlotsMatch us (GSlotEx _ p : ss) (u : args) (MatchGadtEx (Is mid) m ms) =
+    MatchGadtEx (Is (substParamsUs us mid)) (substParamsFamilyMatch us p u m) (substParamsGadtSlotsMatch us ss args ms)
+substParamsGadtSlotsMatch us (GSlotEq _ : ss) (_ : args) (MatchGadtEq ms) =
+    MatchGadtEq (substParamsGadtSlotsMatch us ss args ms)
+substParamsGadtSlotsMatch us (GSlotField p : ss) (u : args) (MatchGadtField (Is mid) m ms) =
+    MatchGadtField (Is (substParamsUs us mid)) (substParamsFamilyMatch us p u m) (substParamsGadtSlotsMatch us ss args ms)
 
 -- | Simultaneous substitution preserves a vector of family pattern matches.
 substParamsFamilyMatches ::
@@ -646,10 +662,26 @@ substParamsFamilyMiss us (Constructor _ _) u (MissHead (Is as) eq neq) =
     MissHead (Is (substParamsUs us as)) (substParamsUConSpine us u eq) neq
 substParamsFamilyMiss us (Constructor _ ps) u (MissBelow (Is as) eq ms) =
     MissBelow (Is (substParamsUs us as)) (substParamsUConSpine us u eq) (substParamsFamilyMisses us ps as ms)
-substParamsFamilyMiss _ (Promoted _ _ _ _) (UCon _ _ _) (MissPromotedDecl neq) = MissPromotedDecl neq
-substParamsFamilyMiss _ (Promoted _ _ _ _) (UCon _ _ _) (MissPromotedTag neq) = MissPromotedTag neq
-substParamsFamilyMiss us (Promoted _ _ _ ps) (UCon _ _ args) (MissPromotedBelow ms) =
+substParamsFamilyMiss _ (Promoted _ _ _ _) (UCon (Succ _) _ _) (MissPromotedDecl neq) = MissPromotedDecl neq
+substParamsFamilyMiss _ (Promoted _ _ _ _) (UCon (Succ _) _ _) (MissPromotedTag neq) = MissPromotedTag neq
+substParamsFamilyMiss us (Promoted _ _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow ms) =
     MissPromotedBelow (substParamsFamilyMisses us ps args ms)
+substParamsFamilyMiss _ (PromotedGadt _ _ _ _) (UCon (Succ _) _ _) (MissPromotedGadtDecl neq) = MissPromotedGadtDecl neq
+substParamsFamilyMiss _ (PromotedGadt _ _ _ _) (UCon (Succ _) _ _) (MissPromotedGadtTag neq) = MissPromotedGadtTag neq
+substParamsFamilyMiss us (PromotedGadt _ _ _ ss) (UCon (Succ _) _ args) (MissPromotedGadtBelow ms) =
+    MissPromotedGadtBelow (substParamsGadtSlotsMiss us ss args ms)
+
+-- | Simultaneous substitution preserves a promoted GADT slot mismatch.
+substParamsGadtSlotsMiss ::
+    foreach (us :: List U) (ss :: List GadtSlotPat) (args :: List U) ->
+    MissGadtSlotsU ss args ->
+    MissGadtSlotsU ss (substParamsUs us args)
+substParamsGadtSlotsMiss us (GSlotEx _ p : _) (u : _) (MissGadtExHere m) =
+    MissGadtExHere (substParamsFamilyMiss us p u m)
+substParamsGadtSlotsMiss us (GSlotField p : _) (u : _) (MissGadtFieldHere m) =
+    MissGadtFieldHere (substParamsFamilyMiss us p u m)
+substParamsGadtSlotsMiss us (_ : ss) (_ : args) (MissGadtThere ms) =
+    MissGadtThere (substParamsGadtSlotsMiss us ss args ms)
 
 -- | Simultaneous substitution preserves a vector mismatch.
 substParamsFamilyMisses ::
