@@ -1707,16 +1707,19 @@ check_normalized_index_family() {
   "$build_dir/dhcore-import-dep" --no-eval --show-assumptions --package-db "$original/db" --package "$unit" \
     --emit-ohs "$artifact" "$ohs_libdir" "$out_dir/client" "$opt" "$client" > "$out_dir/import.log"
   "$build_dir/dhcore-check" --no-eval --show-assumptions "$artifact" > "$out_dir/independent.log"
-  for binding in checkTop checkOther checkBot checkMeet checkJoin checkImp checkNested checkLifted checkSynonym checkNestedRhs checkCaptureCong; do
+  for binding in checkTop checkOther checkBot checkMeet checkJoin checkImp checkNested checkLifted checkSynonym checkNestedRhs checkCaptureCong paramCarrier abstractCarrier classDiscriminator; do
     grep -F "OK   $binding :: " "$out_dir/import.log"
     grep -Fq "OK   $binding :: " "$out_dir/independent.log"
     grep -Fxq "LOCAL ASSUMPTIONS $binding: none" "$out_dir/independent.log"
   done
-  for binding in stuckOpen stuckAbsent stuckTwin classDiscriminator; do
-    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'no canonical promoted family equation at a closed discriminator'
+  for binding in paramCarrier abstractCarrier classDiscriminator; do
+    if grep -Fq "NATIVE FAMILY NORMALIZATION $binding " "$out_dir/import.log"; then
+      echo "FAIL $binding (-O$opt): expected kernel MkIdxFamilyDecl check without normalization"
+      return 1
+    fi
   done
-  for binding in paramCarrier abstractCarrier; do
-    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'fixed family requires a closed monomorphic result carrier'
+  for binding in stuckOpen stuckAbsent stuckTwin; do
+    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'no canonical promoted family equation at a closed discriminator'
   done
   for binding in nestedFamilyRhs nonlinearRhs unusedCapture; do
     grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'promoted family must have a linear constructor RHS'
