@@ -38,7 +38,7 @@ import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWith
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Check qualified as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import DHCore.Dep.Indexed qualified as I
@@ -8121,6 +8121,8 @@ trLiftedFamilyAxiom env use = do
                         inferredRhs = substParams params rhs
                     if all (isNothing . snd) captures
                         then do
+                            unless (inferredLhs == lhs) $
+                                failM "family instantiation has a different translated LHS"
                             mExp <- tryM (trTy env (Fam.useRhs use))
                             case mExp of
                                 Right expected
@@ -8206,17 +8208,26 @@ trFamilyRule tc declSlots slotKs mask branch = do
                 else []
         castByIdx = [(idx, (v, co, dom)) | (idx, v, co, dom) <- castCaptures]
         castByVar = [(v, (idx, co, dom)) | (idx, v, co, dom) <- castCaptures]
-    pairs <- forM [(index, field) | (index, (Nothing, field)) <- zip [0 :: Int ..] (zip mask lhs)] $ \(index, field) -> do
-        let pat = TySubst.substTy ksub field
-        checkPromotedPattern pat
-        t <- trTy patternEnv pat
-        case lookup index castByIdx of
-            Just (v, _, _) -> case t of
-                TTm ECast{} -> pure (Capture, [v])
-                _ -> failM "native cast capture did not translate as a nominal value cast"
-            Nothing -> patternOf free t
-    let captures = concatMap snd pairs
-    unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
+    (revRawPats, captures) <-
+        foldM
+            ( \(accPats, seen) (index, field) -> do
+                let pat = TySubst.substTy ksub field
+                checkPromotedPattern pat
+                t <- trTy patternEnv pat
+                case lookup index castByIdx of
+                    Just (v, _, _) -> case t of
+                        TTm ECast{}
+                            | v `notElem` seen -> pure (Capture : accPats, seen ++ [v])
+                            | otherwise -> failM "repeated variable in native cast capture"
+                        _ -> failM "native cast capture did not translate as a nominal value cast"
+                    Nothing -> do
+                        (rp, seen') <- patternOf free seen t
+                        pure (rp : accPats, seen')
+            )
+            ([], [])
+            [(index, field) | (index, (Nothing, field)) <- zip [0 :: Int ..] (zip mask lhs)]
+    let rawPats = reverse revRawPats
+    unless (length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable")
     let slotEnv = reverse (map declSlotBnd declSlots)
         adjust w = maybe w (\(_, _, dom) -> Var.setVarType w dom) (lookup w castByVar)
         evidence w = (w, fmap (\(idx, co, _) -> (idx, co)) (lookup w castByVar))
@@ -8233,11 +8244,21 @@ trFamilyRule tc declSlots slotKs mask branch = do
         totalCaptures = p + length captures
         resolveParam idx = case drop (natToInt idx) free of
             v : _ | Just pos <- elemIndex v captures -> pure (nat (totalCaptures - 1 - (p + pos)))
-            _ -> failM "promoted family pattern parameter is not a captured variable"
+            _ -> failM "family pattern variable is not a captured variable"
+        resolveParamPat (PVar idx) = PVar <$> resolveParam idx
+        resolveParamPat (PCon d ps) = PCon d <$> mapM resolveParamPat ps
+        resolveParamPat (PApp f a) = PApp <$> resolveParamPat f <*> resolveParamPat a
+        resolveParamPat (PArr tm mf mp a b) = PArr tm <$> resolveParamPat mf <*> resolveParamPat mp <*> resolveParamPat a <*> resolveParamPat b
+        resolveParamPat (PMatch flag) = pure (PMatch flag)
+        resolveParamPat PMultOne = pure PMultOne
+        resolveParamPat PMultMany = pure PMultMany
+        resolveParamPat (PFam f ps) = PFam f <$> mapM resolveParamPat ps
+        resolveParamPat (PPromoted d j ts fs) = PPromoted d j <$> mapM resolveParamPat ts <*> mapM resolveParamPat fs
         resolvePat Capture = pure Capture
+        resolvePat (Repeat idx) = Repeat <$> resolveParam idx
         resolvePat (Constructor d ps) = Constructor d <$> mapM resolvePat ps
-        resolvePat (Promoted d j rawTvs ps) = Promoted d j <$> mapM resolveParam rawTvs <*> mapM resolvePat ps
-    resolvedPats <- mapM (resolvePat . fst) pairs
+        resolvePat (Promoted d j rawParams ps) = Promoted d j <$> mapM resolveParamPat rawParams <*> mapM resolvePat ps
+    resolvedPats <- mapM resolvePat rawPats
     let allPats = replicate p Capture ++ resolvedPats
     rhs <-
         if isLiftedTypeKind (TySubst.substTy (maskSubst mask (tyConTyVars tc)) (tyConResKind tc))
@@ -8277,22 +8298,43 @@ trFamilyRule tc declSlots slotKs mask branch = do
                     (failM ("unsupported promoted constructor in a family pattern: " ++ pp t))
                 mapM_ checkPromotedPattern stripped
             Nothing -> mapM_ checkPromotedPattern args
-    patternOf free (TVar n) = case drop (natToInt n) free of
-        v : _ -> pure (Capture, [v])
+    patternOf free seen (TVar n) = case drop (natToInt n) free of
+        v : _
+            | v `elem` seen -> pure (Repeat n, seen)
+            | otherwise -> pure (Capture, seen ++ [v])
         [] -> failM "unbound family pattern variable"
-    patternOf free (TPro d j ts fields) = do
-        rawTvs <- forM ts $ \case
-            TVar n -> case drop (natToInt n) free of
-                _ : _ -> pure n
-                [] -> failM "unbound promoted family pattern parameter"
-            _ -> failM "promoted family pattern parameter requires a captured variable"
-        sub <- mapM (patternOf free) fields
-        pure (Promoted d j rawTvs (map fst sub), concatMap snd sub)
-    patternOf free t = case tConSpine t of
+    patternOf free seen (TPro d j ts fields) = do
+        rawParams <- mapM (paramPatOf free) ts
+        (subPats, seen') <- patternListOf free seen fields
+        pure (Promoted d j rawParams subPats, seen')
+    patternOf free seen t = case tConSpine t of
         IsConSpine d ts -> do
-            sub <- mapM (patternOf free) ts
-            pure (Constructor d (map fst sub), concatMap snd sub)
+            (subPats, seen') <- patternListOf free seen ts
+            pure (Constructor d subPats, seen')
         _ -> failM "family pattern requires a generative type constructor or a variable"
+    patternListOf free seen0 = go [] seen0
+      where
+        go acc seen [] = pure (reverse acc, seen)
+        go acc seen (x : xs) = do
+            (p', seen') <- patternOf free seen x
+            go (p' : acc) seen' xs
+    paramPatOf free = go
+      where
+        go (TVar n) = case drop (natToInt n) free of
+            _ : _ -> pure (PVar n)
+            [] -> failM "unbound promoted family pattern parameter"
+        go (TTm (EMatch flag)) = pure (PMatch flag)
+        go TMultOne = pure PMultOne
+        go TMultMany = pure PMultMany
+        go (TArr tm mf mp a b) = PArr tm <$> go mf <*> go mp <*> go a <*> go b
+        go (TFam f args) = PFam f <$> mapM go args
+        go (TPro d j ts fs) = PPromoted d j <$> mapM go ts <*> mapM go fs
+        go t = case tConSpine t of
+            IsConSpine d ts -> PCon d <$> mapM go ts
+            NoConSpine -> case t of
+                TApp f a -> PApp <$> go f <*> go a
+                _ -> failM "unsupported promoted family pattern parameter"
+            IsCastSpine -> failM "unsupported promoted family pattern parameter"
 
 -- | Unwrap 'R.SubCo' layers around a nominal coercion for a nominal 'R.SelTyCon' projection.
 unSubNomCo :: R.Coercion -> Maybe R.Coercion

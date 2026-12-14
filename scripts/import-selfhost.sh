@@ -427,10 +427,10 @@ run_pool() {
     --show-assumptions '$fLawfulMonadReaderT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadReaderT' '$fLawfulMonadTransReaderT' localId localComp askLocal askBindDrop
   spawn_job run_check_module 57 "Control.Monad.Trans.State.Dependent" 0 34 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs" \
     --show-assumptions '$fLawfulMonadStateT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadStateT' '$fLawfulMonadTransStateT' putPut putGet getPut getGet
-  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 40 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs" \
-    --show-assumptions '$fLawfulMonadWriterT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadWriterT' '$fLawfulMonadTransWriterT' '$fLawfulMonoidNat' '$fLawfulMonoidList' tellMempty tellAppend listenPure listenTell
-  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 25 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs" \
-    --show-assumptions '$cp2LawfulMonadError4' '$fLawfulMonadErroreEither2' '$fLawfulMonadErroreEither3' '$fLawfulMonadErroreEither4'
+  spawn_job run_check_module 58 "Control.Monad.Trans.Writer.Dependent" 0 42 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs" \
+    --show-assumptions '$fLawfulMonadWriterT2' '$cmLeftId' '$cmRightId' '$cmAssoc' '$fLawfulMonadWriterT' '$fLawfulMonadTransWriterT' '$fLawfulMonoidNat' '$fLawfulMonoidList' tellMempty tellAppend listenPure listenTell passPureId1 passPureId
+  spawn_job run_check_module 59 "Control.Monad.Error.Class.Dependent" 0 57 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs" \
+    --show-assumptions '$cp2LawfulMonadError4' '$fLawfulMonadErroreEither1' '$fLawfulMonadErroreEither2' '$fLawfulMonadErroreEither3' '$fLawfulMonadErroreEither4' '$fLawfulMonadErroreExceptT1' '$fLawfulMonadErroreIdentityT1' '$fLawfulMonadErroreReaderT1' '$fLawfulMonadErroreStateT1' '$fLawfulMonadErroreWriterT1' '$cmeCatchAssoc' '$cmeCatchAssoc1' '$cmeCatchAssoc2' '$cmeCatchAssoc3' '$cmeCatchAssoc4' '$cmeCatchAssoc5'
 
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
