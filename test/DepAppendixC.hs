@@ -21,14 +21,14 @@ import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.ScopedSelector.OpenReflect (ReflectOpen (..), reflectOpenStep)
-import DHCore.Dep.Sig (FieldsOf (..), lookupAlgInd)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..))
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..))
 import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -37,9 +37,11 @@ import DHCore.Dep.Syntax (
     TermMode (..),
     Ty (..),
     reflect,
+    shiftE,
     unreflect,
  )
 import DHCore.Dep.Typing (
+    Apart (..),
     CoArgs (..),
     CoHas (..),
     Con (..),
@@ -55,9 +57,7 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
-    Sig,
     Slot (..),
-    SlotsOk,
     SlotsOkM (..),
     TypeRetKind (..),
     WfKind (..),
@@ -184,7 +184,21 @@ testContextLemmas =
                     wgCo
                 )
                 == 2
-     in idemOk && rxOk && wkZero && wkSucc && subType && subCo
+        subTwo :: SubCtx [] [ETerm TMatchability, EType (KTy TMatchability)]
+        subTwo =
+            subCtxTrans
+                (subCtxSingle Zero (EType (KTy TMatchability)) [EType (KTy TMatchability)] InsZ)
+                (subCtxSingle Zero (ETerm TMatchability) [ETerm TMatchability, EType (KTy TMatchability)] InsZ)
+        subRelOk =
+            case subCtxRel [] subTwo of
+                SubStep Zero (ETypeR TMatchability) [ETypeR TMatchability] InsZ (SubStep Zero (ETerm TMatchability) [ETerm TMatchability, ETypeR TMatchability] InsZ SubRefl) -> True
+                _ -> False
+        tailOk = wfCtxSize (wfCtxTail wg) == 2
+        suffixOk = wfCtxSize (wfCtxSuffix (Succ Zero) [ETerm TMatchability, EType (KTy TMatchability)] wg) == 2
+        lookupWfOk =
+            case wfCtxLookupWf [] [ETerm TMatchability, EType (KTy TMatchability)] wg (EThere EHere) of
+                TypeEntry (WfKTy hk) -> kindSize hk > 0
+     in idemOk && rxOk && wkZero && wkSucc && subType && subCo && subRelOk && tailOk && suffixOk && lookupWfOk
 
 type SRedex = UApp (ULam (UVar Zero)) (UCon Zero Zero [])
 type SVal = UCon Zero Zero []
@@ -249,7 +263,35 @@ testParExt =
                 (MkJoin psNomAge StarRefl)
                 (MkJoin paRep StarRefl) of
                 MkJoin l r -> starSize l >= 1 && starSize r >= 1
-     in nomOk && joinNomOk && repOk && joinRepOk
+        vecOneStep :: ParNom [] (UApp (ULam (UVar Zero)) SRedex) SVal
+        vecOneStep =
+            parNomSubstParams2
+                [UApp (ULam (UVar Zero)) (UCon Zero Zero [])]
+                (UApp (ULam (UVar Zero)) (UVar Zero))
+                (PNCons (PNBeta PNVar (PNCon PNNil)) PNNil)
+                (PNBeta PNVar PNVar)
+        vecOneOk =
+            case vecOneStep of
+                PNBeta PNVar (PNBeta PNVar (PNCon PNNil)) -> True
+        vecStarOk =
+            starSize
+                ( starNomSubstParams2
+                    [UApp (ULam (UVar Zero)) (UCon Zero Zero [])]
+                    (UApp (ULam (UVar Zero)) (UVar Zero))
+                    (UVar Zero)
+                    (StarStep (PNCons (PNBeta PNVar (PNCon PNNil)) PNNil) StarRefl)
+                    paNom
+                )
+                == 3
+        lamRed :: Star (ParNom []) (ULam ARedex) (ULam AVal)
+        lamRed = StarStep (PNLam (PNBeta PNVar PNVar)) StarRefl
+        lamOk =
+            case fromLamNom lamRed of
+                FromLamNom sb -> starSize sb == 2
+        lamJoinOk =
+            case lamJoinNom (MkJoin lamRed StarRefl) of
+                MkJoin l r -> starSize l == 2 && starSize r == 1
+     in nomOk && joinNomOk && repOk && joinRepOk && vecOneOk && vecStarOk && lamOk && lamJoinOk
 
 -- | Test C.11 unconditional structural strengthening (including uninhabited coercion binders).
 testStrengthen :: Bool
@@ -1137,7 +1179,197 @@ testCongruence =
                 ltPro of
                 LiftedCo (Is eta) dco ->
                     eta == CoPro Zero (Succ Zero) [] [CoRefl (TPro Zero Zero [] [])] && coSize dco > 0
-     in allOk && conOk && appOk && famOk && exOk && piOk && retOk
+        matchClosed = LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch Refl)
+        ltLam =
+            LTLam
+                (Is TMultMany)
+                (Is (TVar Zero))
+                (Is (TTm (EMatch Matchable)))
+                (Is TMatchability)
+                KMultMany
+                fTyTMultMany
+                (KVarT EHere)
+                LTVarHit
+                TyMatch
+                matchClosed
+        lamOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TTm (ELam ModeP TMultMany (TVar Zero) (shiftE Zero (EMatch Matchable))))
+                kNat
+                kMatch
+                dGam
+                ltLam of
+                LiftedCo (Is eta) dco ->
+                    eta == CoLam ModeP TMultMany (CoVar Zero) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+        ltLamR =
+            LTLamR
+                (Is TMultMany)
+                (Is (TVar Zero))
+                (Is (TTm (EMatch Matchable)))
+                (Is TMatchability)
+                KMultMany
+                fTyTMultMany
+                (KVarT EHere)
+                LTVarHit
+                KMatchability
+                TyMatch
+                matchClosed
+        lamROk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TTm (ELamR ModeP Specified TMultMany (TVar Zero) (shiftE Zero (EMatch Matchable))))
+                kNat
+                kMatch
+                dGam
+                ltLamR of
+                LiftedCo (Is eta) dco ->
+                    eta == CoLamR ModeP Specified Specified TMultMany (CoVar Zero) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+        ltTLam =
+            LTTLam
+                (Is KType)
+                (Is (TTm (EMatch Matchable)))
+                (Is TMatchability)
+                WfKType
+                fKKType
+                KMatchability
+                TyMatch
+                (LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch Refl))
+        tLamOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TTm (ETLam ModeP KType (EMatch Matchable)))
+                kNat
+                kMatch
+                dGam
+                ltTLam of
+                LiftedCo (Is eta) dco ->
+                    eta == CoTLam ModeP (KCoRefl KType) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+        ltCoLam =
+            LTCoLam
+                (Is (TVar Zero))
+                (Is TMatchability)
+                (Is (TTm (EMatch Matchable)))
+                (Is TMatchability)
+                (KVarT EHere)
+                KMatchability
+                LTVarHit
+                (LTClosed fTyTMatchability KMatchability)
+                KMatchability
+                TyMatch
+                matchClosed
+        coLamOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TTm (ECoLam (TVar Zero) TMatchability (shiftE Zero (EMatch Matchable))))
+                kNat
+                kMatch
+                dGam
+                ltCoLam of
+                LiftedCo (Is eta) dco ->
+                    eta == CoCoLam (CoVar Zero) (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+        ltLet =
+            LTLet
+                (Is TMultMany)
+                (Is TMatchability)
+                (Is (TTm (EMatch Matchable)))
+                (Is (TTm (EMatch Matchable)))
+                (Is TMatchability)
+                KMultMany
+                fTyTMultMany
+                KMatchability
+                (LTClosed fTyTMatchability KMatchability)
+                TyMatch
+                matchClosed
+                TyMatch
+                matchClosed
+        letOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TTm (ELet TMultMany TMatchability (EMatch Matchable) (shiftE Zero (EMatch Matchable))))
+                kNat
+                kMatch
+                dGam
+                ltLet of
+                LiftedCo (Is eta) dco ->
+                    eta == CoLet TMultMany (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+        ltAbsurd =
+            LTAbsurd
+                (Is (TVar Zero))
+                (Is (CoVar (Succ Zero)))
+                (KVarT EHere)
+                (CVar (EThere EHere))
+                (ApartMatch (NeqLt ltZeroSucc))
+                LTVarHit
+        absurdOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TTm (EMatch Matchable)) (TTm (EMatch Unmatchable)), ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar (Succ Zero))
+                (TTm (EAbsurd (TVar Zero) (CoVar (Succ Zero))))
+                (KCon LHere)
+                KMatchability
+                (CVar (EThere EHere))
+                ltAbsurd of
+                LiftedCo (Is eta) dco ->
+                    eta == CoAbsurd (CoVar (Succ Zero)) (CoVar Zero) (CoVar Zero) && coSize dco > 0
+        fixOk =
+            case liftCoFix
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                Zero
+                [EType KType, ECoer (TCon Zero) TMatchability]
+                [ECoer (TCon Zero) TMatchability]
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                TMatchability
+                (TVar Zero)
+                ( liftEnvZero
+                    [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                    [ECoer (TCon Zero) TMatchability]
+                    (TCon Zero)
+                    TMatchability
+                    (CoVar Zero)
+                    KType
+                    kNat
+                    kMatch
+                    dGam
+                )
+                KMatchability
+                fTyTMatchability
+                (TyVar EHere)
+                (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarO EHere)) of
+                LiftedFixCo (Is ca) (Is cb) dco ->
+                    ca == CoRefl TMatchability && cb == CoRefl (TVar Zero) && coSize dco > 0
+     in allOk && conOk && appOk && famOk && exOk && piOk && retOk && lamOk && lamROk && tLamOk && coLamOk && letOk && absurdOk && fixOk
 
 -- | Force a 'TeleCevOk' derivation tree.
 teleCevSize :: TeleCevOk sig g vs ds -> Int
@@ -1645,9 +1877,9 @@ soloResultTests =
 appendixCTests :: List (Tuple2 String Bool)
 appendixCTests =
     [ ("Appendix C.83 untyped counterexample steps while rejected and erasures diverge", testC83)
-    , ("Appendix C.5/C.6(6)/C.10(6)/C.35(6)/C.36(6) context lemmas force cleanly", testContextLemmas)
+    , ("Appendix C.4/C.5/C.6(6)/C.9/C.10(6)/C.35(6)/C.36(6) context lemmas force cleanly", testContextLemmas)
     , ("Appendix C.7/C.8 subcontext-returning variable and coercion lookup lemmas", testSubcontextLookup)
-    , ("Appendix C.52 two-sided nominal and representational ParStar/Join substitution", testParExt)
+    , ("Appendix C.51/C.52/C.57 two-sided vector/multi-step Par substitution and lambda reduction", testParExt)
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
     , ("Appendix C.12 erased/signature scoping", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)

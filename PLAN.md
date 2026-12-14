@@ -2024,56 +2024,48 @@ Order:
     (`S_BetaIrrel` has no typing premise, while C.83 calls C.81; the
     ill-typed term `(λa:_Irrel Type. λb:_Rel Type. a) {Type}` refutes the
     untyped statement, so `eraseStep`'s `HasType` premise is necessary).
-  - Verified status of every item flagged by the audit:
-    - C.5 (`Rel(Rel(Γ)) = Rel(Γ)`): already implied by `Context.relaxRel
-      (Context.relaxAll g)` (`stronger`); only a standalone named alias is
-      missing.
-    - C.6, C.10, C.35, and C.36: parts 1 to 5 and part 7 (`Step`:
-      context-free for C.6, `StepLemmas.stepShift` for C.10,
-      `StepLemmas.stepSubst` for C.35 and C.36) are proved; **part 6
-      (`WfCtx`)** is the remaining gap (`ContextRelevance.relWfCtx` covers
-      only full `relCtx`, `LocalContext.weakenWfEntry` weakens one entry at
-      `InsZ`, and `Subst` has no `wfCtxSubst`).
-    - C.7 and C.8: `LocalContext.lookupEntryWf` returns weakened `WfEntry`
-      directly in full `g` rather than a subcontext `g' ⊆ Rel(g)`, with no
-      derivation-size bound. C.9 (context regularity from typing leaves) is
-      omitted by design because leaves omit `WfCtx` and `WfSig`.
-    - C.33 (`StepLemmas.valueSubst`): confirmed — requires coherent
-      `cohEvidence k0 e0` and `unreflect (reflect e0) :~: e0` for `VCastR`
-      target spines.
-    - C.34 (`Erase.eraseSubst*`): confirmed — requires coherent
-      `cohEvidence k0 e0` (arbitrary incoherent `Repl` cannot satisfy it
-      because `TVar` and `EVar` share `UVar`).
-    - C.52 (`Par.starNomSubst`, `starRepSubst`, `parsNomStarSubstParams`):
-      confirmed — each steps only one side; no combined two-sided
-      `a ~>* b` and `s ~>* s'` lemma is packaged.
-    - C.59 (`Erase.eraseSubstTy`/`eraseSubstE`): confirmed — in the single
-      de Bruijn namespace, coercion substitution substitutes `unitBody` and
-      shifts higher indices rather than leaving `eraseTy` unchanged.
-    - C.75 (canonical forms): confirmed — inlined per eliminator in
-      `DHCore.Dep.Eval`, with no standalone lemma (constructors are
-      saturated and `HasType` is separated from `HasKind`).
-    - C.78 (`Eval.progress`) and C.86 (`EraseThm.typesDoNotBlock`):
-      confirmed — both require empty context `[]` rather than any
-      irrelevant-only `Γ`, and `Progress` folds `CastRValue` into `Value`.
-    - Vector lemmas (C.21 to C.32, C.37, C.39 to C.42, C.45): confirmed —
-      `Cev_*` (C.21 to C.23, C.27) is tracked in 11e, `η@γ̄` (C.32) and
-      `build_kpush_co` (C.45) are tracked in 9b, and the remaining `Vec`
-      lemmas cover `KArgs`/`SlotsOk`/`EnvOk` separately.
-    - C.58: confirmed — holds for `UTyApp` (`Par.fromTyAppNom`). `TyApp`
-      accepts `EApp` at `TArr mf` for each `mf`, and `EApp` erases to
-      `UApp`, where `PNBeta` fires. Pico allows no β-reduction at a
-      matchable application. Safety holds, because `CAppL` and `CAppR`
-      decompose only `TApp` and `TyLam` builds only `Unmatchable` arrows.
-      The fix is a matchability premise on `TyApp`, or an erasure that
-      keeps the matchability (11i).
-    - Additional missing or partial Appendix C items identified in Step 1:
-      general strengthening (C.11), post-hoc scoping extraction from raw
-      derivations (C.12), type/kind/coercion determinacy (C.20 parts 1 and
-      2), value types (C.76), and (Almost) Congruence (C.90).
-  - Acceptance: a table in NOTES.md maps each statement of Appendix C to
-    its kernel theorem (done in Step 1), and remaining 11d lemmas are
-    proved in Step 2.
+  - Step 2 (done across 14 modules under `src/DHCore/Dep/AppendixC/`,
+    re-exported by `DHCore.Dep.AppendixC` and tested in `test/DepAppendixC.hs`):
+    - **Context & structural lemmas (`ContextLemmas`, `SubcontextLookup`,
+      `Strengthen`, `Scoping`):** C.4 (`SubCtx`, `subCtxRel`), C.5
+      (`relIdem`), C.6 part 6 (`rxWfCtx`), C.7 and C.8 (`SubcontextLookup`
+      with strict length bounds), C.9 (`wfCtxTail`, `wfCtxSuffix`,
+      `wfCtxLookupWf` over `WfCtx`; leaves omit `WfCtx`/`WfSig` by design),
+      C.10 part 6 (`wfCtxWk`), C.11 parts 1 to 7 (`Strengthen`), C.12
+      erased scoping parts 1 to 6 and signature raw scoping part 7
+      (`Scoping`; full raw `I.Image*` scoping follows Slice 11c), and
+      C.35/C.36 part 6 (`wfCtxSubst`).
+    - **Determinacy, telescopes, spines, and vector substitution
+      (`Determinacy`, `Telescopes`, `Telescopes.Cev`, `AppSpine`,
+      `VecSubst`):** C.20 parts 1 to 3 (`Determinacy`), C.21 to C.28 and
+      C.39 (`Telescopes.Cev`, `Telescopes`), C.30 to C.32 (`AppSpine`
+      including `c30UnrestrictedFalse`, `Telescopes`), and C.37 (`VecSubst`
+      across all seven judgments).
+    - **Parallel reduction, open evaluation, value types, and congruence
+      (`ParExt`, `OpenEval`, `ValueTypes`, `C83Counterexample`,
+      `Congruence`):** C.51 (`parNomSubstParams2`, `parNomSubstParamsUs2`),
+      C.52 (`starNomSubst2`, `joinNomSubst2`, `starRepSubst2`,
+      `joinRepSubst2`, `starNomSubstParams2`), C.57 (`FromLamNom`,
+      `fromLamNom`, `lamJoinNom`), C.75 (`OpenEval.canonicalForms` across
+      all 9 value heads in `NoCoer g`), C.76 (`ValueTypes`), C.78
+      (`OpenEval.openProgress` in `IrrelOnly g`), C.83 counterexample
+      (`C83Counterexample`), C.86 (`OpenEval.openTypesDoNotBlock`), and
+      C.90 (`Congruence` across the full nominal `CoHas` fragment including
+      `ETLam`, `EAbsurd`, shifted-body `ELam`/`ELamR`/`ECoLam`/`ELet`, and
+      cast-adjusted recursive `EFix` via `liftCoFix`).
+  - Remaining Appendix C items tracked in downstream slices (zero open
+    11d-only items):
+    - **Slice 11c:** C.43 (kind regularity), C.44 / C.89 (proposition
+      regularity), C.60 (type constant kinds shape), C.62 part 2 (kind
+      joinability + irreducible `KCoKind`), and C.12 full raw `I.Image*`
+      scoping.
+    - **Slice 11e:** C.38 (`Type : Type`) and open-body domain-varying
+      casts in C.90 needing Pico `Co_Coh`.
+    - **Slice 11i:** C.58 (matchability premise on `TyApp` or
+      matchability-preserving erasure).
+  - Acceptance: `NOTES.md` maps all 90 statements (C.1 to C.90) to their
+    kernel counterparts, and all non-11c/11e/11i theorems are proved and
+    tested in `DHCore.Dep.AppendixC` and `test/DepAppendixC.hs`.
 * **11e: Pico coverage.**
   - `Type : Type` (`Tc_Type`): `Type` becomes a type of kind `Type`, and
     terms of kind `Type` check. The 2026-12-05 census has 309 self-host
