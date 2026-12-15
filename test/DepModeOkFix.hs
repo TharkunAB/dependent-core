@@ -1,56 +1,89 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE NoListTuplePuns #-}
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns #-}
 
-{- | Known gap in 'ModeOk' (FINDINGS, 2026-12-09 13:16 AMBIGUITY): this module
-compiles, so 'ModeOk' accepts an 'EFix' inside a case alternative of a 'ModeL'
-term.
-
-A case alternative with a field is a retained lambda at 'ModeP' ('galtTy'
-binds fields at 'ModeP'). 'MO_LamR' checks its body at the binder mode, so
-'MO_FixP' applies to the body, whatever the mode of the case. The guard
-'noFixInLogicalMode' only covers the top node of a derivation.
-
-The derivation below is a witness of the gap. It is kept as a test of the
-current behaviour. 'ModeOk' is not changed here. When the gap is closed, this
-module must stop compiling, and the derivation must become a negative control.
+{- | Negative controls proving that the refactored 'ModeOk' ("DHCore.Dep.Logical.ModeCheck")
+closes the case-alternative recursion gap in both ordinary 'ECase' and retained
+'ECaseR': an 'EFix' inside a case alternative of a 'ModeL' term is uninhabited
+('Void'), even though 'DHCore.Dep.Sig.galtTy' and 'DHCore.Dep.Syntax.altTy'
+annotate arm binders with 'ModeP'.
 -}
-module DepModeOkFix (modeOkFixInCase) where
+module DepModeOkFix (
+    natSig,
+    fixInCaseExpr,
+    fixInCaseRExpr,
+    modeOkFixInCaseRejected,
+    modeOkFixInCaseRRejected,
+) where
 
+import DHCore.Dep.Adjoint.Mode (notProgGeLogical)
 import DHCore.Dep.Logical.ModeCheck (
+    AltArmModeOk (..),
+    AltRArmModeOk (..),
     AltsModeOk (..),
-    LookupMode (..),
+    AltsRModeOk (..),
     ModeOk (..),
-    SlotsModeOk (..),
+    ModeSideOk (..),
  )
 import DHCore.Dep.Sig (
+    AlgDecl (..),
     Con (..),
     Decl (..),
+    FieldsOf (..),
     Lookup (..),
-    MultProd (..),
+    LookupAlg (..),
     Sig,
     Slot (..),
-    lookupAlgInd,
  )
-import DHCore.Dep.Syntax (Expr (..), RetVis (..), TermMode (..), Ty (..), tConApp)
-import DHCore.Dep.Typing (
-    HasKind (..),
-    KArgs (..),
-    LookupEntry (..),
-    RuntimeType (..),
-    SlotMultsOk (..),
- )
+import DHCore.Dep.Syntax (Co (..), Expr (..), RetVis (..), TermMode (..), Ty (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Void (Void)
 
-n0 :: Nat
+n0, n1 :: Nat
 n0 = Zero
+n1 = Succ Zero
 
+-- | Minimal Peano @Nat@ signature (index 0).
 natSig :: Sig
 natSig = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]] : []
 
--- | The closed term @case Z of { Z -> Z; S (x :: Nat) -> fix y. y }@ at 'ModeL'.
-modeOkFixInCase ::
+-- | The closed term @case Z of { Z -> Z; S (x :: Nat) -> fix y. y }@.
+fixInCaseExpr :: Expr
+fixInCaseExpr =
+    ECase
+        TMultMany
+        (ECon n0 n0 [] [] [] [] [])
+        (TCon n0)
+        [ ECon n0 n0 [] [] [] [] []
+        , ELamR ModeP Required TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
+        ]
+
+-- | The closed retained-case term @case_R Z of { Z -> Z; S (x :: Nat) -> fix y. y }@.
+fixInCaseRExpr :: Expr
+fixInCaseRExpr =
+    ECaseR
+        TMultMany
+        (TPro n0 n0 [] [])
+        (ECon n0 n0 [] [] [] [] [])
+        (CoRefl (TPro n0 n0 [] []))
+        (TCon n0)
+        [ ECoLam (TPro n0 n0 [] []) (TPro n0 n0 [] []) (ECon n0 n0 [] [] [] [] [])
+        , ELamR
+            ModeP
+            Required
+            TMultMany
+            (TCon n0)
+            ( ECoLam
+                (TPro n0 n0 [] [])
+                (TPro n0 n1 [] [TVar n0])
+                (EFix (TCon n0) (EVar n0))
+            )
+        ]
+
+-- | 'ModeOk' rejects 'EFix' inside an ordinary 'ECase' arm at 'ModeL'.
+modeOkFixInCaseRejected ::
     ModeOk
         natSig
         []
@@ -64,20 +97,48 @@ modeOkFixInCase ::
             , ELamR ModeP Required TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
             ]
         )
-        (TCon n0)
-modeOkFixInCase =
-    MO_Case
-        KMultMany
-        (MO_ConInd LHere LHere KArgsNil SMNil)
-        (lookupAlgInd LHere)
-        KArgsNil
-        (LiftedResult (KCon LHere))
-        ( AMCons
-            SlotMultsNil
-            (MO_ConInd LHere LHere KArgsNil SMNil)
-            ( AMCons
-                (SlotMultsField MPManyL SlotMultsNil)
-                (MO_LamR KMultMany (KCon LHere) (KCon LHere) (MO_FixP (KCon LHere) (MO_VarP EHere)))
-                AMNil
-            )
+        (TCon n0) ->
+    Void
+modeOkFixInCaseRejected (MkModeOk _ (MSCase _ (LookupAlg (LThere l) _) _)) = case l of {}
+modeOkFixInCaseRejected (MkModeOk _ (MSCase _ (LookupAlg LHere AlgInd) (AMCons _ (AMCons arm1 AMNil)))) =
+    case arm1 of
+        AltArmProg g _ -> notProgGeLogical g
+        AltArmFieldR rest -> case rest of
+            AltArmProg g _ -> notProgGeLogical g
+            AltArmNil (MSFix g _) -> notProgGeLogical g
+
+-- | 'ModeOk' rejects 'EFix' inside a retained 'ECaseR' arm at 'ModeL'.
+modeOkFixInCaseRRejected ::
+    ModeOk
+        natSig
+        []
+        []
+        ModeL
+        ( ECaseR
+            TMultMany
+            (TPro n0 n0 [] [])
+            (ECon n0 n0 [] [] [] [] [])
+            (CoRefl (TPro n0 n0 [] []))
+            (TCon n0)
+            [ ECoLam (TPro n0 n0 [] []) (TPro n0 n0 [] []) (ECon n0 n0 [] [] [] [] [])
+            , ELamR
+                ModeP
+                Required
+                TMultMany
+                (TCon n0)
+                ( ECoLam
+                    (TPro n0 n0 [] [])
+                    (TPro n0 n1 [] [TVar n0])
+                    (EFix (TCon n0) (EVar n0))
+                )
+            ]
         )
+        (TCon n0) ->
+    Void
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ (LookupAlg (LThere l) _) _)) = case l of {}
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ (LookupAlg LHere AlgInd) (AMRCons _ _ (AMRCons (FieldsOfCons FieldsOfNil) arm1 AMRNil)))) =
+    case arm1 of
+        AltRArmProg g _ -> notProgGeLogical g
+        AltRArmField rest -> case rest of
+            AltRArmProg g _ -> notProgGeLogical g
+            AltRArmCo (MSFix g _) -> notProgGeLogical g

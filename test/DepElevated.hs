@@ -20,6 +20,7 @@ module DepElevated (
     inftyNotLeFin,
 ) where
 
+import DHCore.Dep.Adjoint.Mode (TermModeGe (..))
 import DHCore.Dep.Check (Checked (..), checkClosed, wfSig)
 import DHCore.Dep.Complete (absurdClosed)
 import DHCore.Dep.EraseThm.Step (eraseStep, eraseTerm)
@@ -31,6 +32,7 @@ import DHCore.Dep.Logical (checkLogicalSig, mkLogicalWfSig)
 import DHCore.Dep.Logical.ModeCheck (
     LookupMode (..),
     ModeOk (..),
+    ModeSideOk (..),
     logicalModeToSystemTSN,
     noCoDeclInLogicalMode,
     noFixInLogicalMode,
@@ -67,7 +69,7 @@ import DHCore.Dep.Syntax (
     Ty (..),
     shiftE,
  )
-import DHCore.Dep.Typing (Apart (..), CoHas, HasKind (..), HasType, LookupEntry (..), SizeOrdHas (..), WfSig)
+import DHCore.Dep.Typing (Apart (..), CoHas, Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), SizeOrdHas (..), WfSig)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (NatInf (..), ltZeroSucc)
 import Data.Relation.Rewriting.Dependent (OptStep (..))
@@ -249,7 +251,10 @@ elevatedTests =
             (Just ws, Just lsig) ->
                 let lws = mkLogicalWfSig natSig ws lsig
                     dm :: ModeOk natSig [] [] ModeL (ELam ModeL TMultMany (TCon n0) (EVar n0)) (TArr ModeL uFlag TMultMany (TCon n0) (TCon n0))
-                    dm = MO_Lam KMultMany (KCon LHere) (MO_VarL EHere LMHere) (fTyTCon n0)
+                    dm =
+                        MkModeOk
+                            (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon n0))
+                            (MSLam (MSVar LMHere TMGeRefl :: ModeSideOk natSig (ETerm (TCon n0) : []) (ModeL : []) ModeL (EVar n0) (TCon n0)))
                  in case logicalModeToSystemTSN natSig (ELam ModeL TMultMany (TCon n0) (EVar n0)) (TArr ModeL uFlag TMultMany (TCon n0) (TCon n0)) lws dm of
                         Just (MkCompiledSN _ _ tt _ hSys _ sn) -> hSys `seq` sn `seq` (tt == tt)
                         Nothing -> False
