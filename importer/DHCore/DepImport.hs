@@ -51,7 +51,8 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Step (pushEsOrdR, pushKosOrdR, pushXsOrdR)
+import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftReplN, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.Dep.Typing qualified as D
@@ -3437,11 +3438,15 @@ decomposing matching constructor, call, and case frames.
 See Note [Joining axioms across inlined transparent helpers].
 -}
 joinWithHelpers :: Sig -> [Bnd] -> Int -> Ty -> Ty -> Maybe Co
-joinWithHelpers sig env = go
+joinWithHelpers = joinWithHelpersWith Nothing
+
+-- | Variant of 'joinWithHelpers' that can also bridge nominal constructor coercion proofs via @Proxy@.
+joinWithHelpersWith :: Maybe Int -> Sig -> [Bnd] -> Int -> Ty -> Ty -> Maybe Co
+joinWithHelpersWith mProxyD sig env = go
   where
     go fuel l r
         | l == r = Just (CoRefl l)
-        | Just c <- joinWithGroupMembers sig env joinCall l r = Just c
+        | Just c <- joinWithGroupMembers sig env (joinCallWith mProxyD) l r = Just c
         | fuel <= 0 = Nothing
         | otherwise = do
             let (cL, l1, prefixL) = whnfTy l r
@@ -3450,7 +3455,9 @@ joinWithHelpers sig env = go
                 terminal
                     | l1 == r1 = Just (CoRefl l1)
                     | otherwise =
-                        joinWithGroupMembers sig env joinCall l1 r1
+                        joinWithGroupMembers sig env (joinCallWith mProxyD) l1 r1
+                            <|> bridgeCastTy l1 r1
+                            <|> (mProxyD >>= \pd -> bridgeConCoProofs sig pd l1 r1)
                             <|> tryStructural fuel l1 r1
                             <|> checkedCodomainApplication l1 r1
                             <|> (CoSym <$> checkedCodomainApplication r1 l1)
@@ -3573,8 +3580,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                 wrapBody <- applyCallArgsKernelTy (BAnon : env) (shiftTy Zero upTy) (EVar Zero) args
                 let wrap = ELamR ModeP Specified TMultMany fTy' wrapBody
                 unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
-                case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
-                    <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
+                tryJoinWithProxy env (reflect unfoldedExpr) right >>= \case
                     Just cRest -> do
                         let cHead =
                                 chainTrans
@@ -3603,8 +3609,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                                             (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
                                             (shiftByE (iApp + 1) m finalBodyStored)
                                             (zip [m - 1, m - 2 .. 0] instTys)
-                                case joinWithGroupMembers sig env joinCall (reflect instBody) right
-                                    <|> joinWithHelpers sig env 4 (reflect instBody) right of
+                                tryJoinWithProxy env (reflect instBody) right >>= \case
                                     Just cRest -> pure (Just (if cRest == CoRefl right then cApplied else CoTrans cApplied cRest))
                                     Nothing -> pure Nothing
                             Nothing -> pure Nothing
@@ -3627,8 +3632,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                     wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
                     let wrap = ELamR ModeP Specified TMultMany fTy wrapBody
                     unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
-                    case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
-                        <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
+                    tryJoinWithProxy env (reflect unfoldedExpr) right >>= \case
                         Just cRest -> do
                             let cHead =
                                     chainTrans
@@ -4336,19 +4340,21 @@ applyCallArgsKernelTy env fTy acc (arg : rest) = case fTy of
         applyCallArgsKernelTy env body (EApp acc e') rest
     _ -> failM "unexpected kernel type in upstream slot call"
 
--- | Translate a nominal coercion over an unmatched 'BUpSlot' source-table family into 'CoCall'.
-trCallCoKernelTy :: [Bnd] -> R.Coercion -> Expr -> Ty -> [R.Coercion] -> M Co
-trCallCoKernelTy env whole = go
+-- | Translate a nominal coercion over an unmatched 'BUpSlot' or lambda source-table family.
+trCallCoKernelTy :: [Bnd] -> TyCon -> R.Coercion -> Expr -> Ty -> [R.Coercion] -> M Co
+trCallCoKernelTy env tc whole = go
   where
-    go acc (TAll _ _ _ body) (c : rest) = do
-        unless (isStrictReflNomCo c) $
-            failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
-        let Pair l _ = coercionKind c
-        t' <- trTy env l
-        go (ETApp acc t') body rest
+    go acc (TAll _ _ _ body) (c : rest)
+        | isStrictReflNomCo c = do
+            let Pair l _ = coercionKind c
+            t' <- trTy env l
+            go (ETApp acc t') body rest
+        | otherwise = trSourceCallCong env tc whole (getTyConAppCos whole)
     go acc _ rest
         | any isReflTypeArg rest = failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp whole)
         | otherwise = CoCall acc <$> mapM (trCo env) rest
+    getTyConAppCos (R.TyConAppCo _ _ cs) = cs
+    getTyConAppCos _ = []
 
 -- | Resolve one Form A declaration slot to its argument type in @env@.
 slotArgIn :: [Bnd] -> DeclSlot -> M Ty
@@ -7690,19 +7696,19 @@ trCo' env co = case co of
             Just f ->
                 if all isStrictReflNomCo cos
                     then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
-                    else trCallCo env co f cos
+                    else trCallCo env tc co f cos
             Nothing
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
                     if all isStrictReflNomCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
-                        else trCallCoKernelTy env co (EVar (nat i)) upTy cos
+                        else trCallCoKernelTy env tc co (EVar (nat i)) upTy cos
                 | Just getB <- lambdaFamily tc ->
                     if all isStrictReflNomCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else do
                             b <- getB
                             (l, lTy) <- lambdaHead env tc b
-                            trCallCoKernelTy env co l lTy cos
+                            trCallCoKernelTy env tc co l lTy cos
                 | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc
@@ -8031,11 +8037,121 @@ trPromotedCallCong env tc dc co cos = do
                     bodyTy <- trTy lamEnv symApp
                     resTy <- trLiftedTy lamEnv (typeKind symApp)
                     let proxyAll = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, bodyTy]) absKinds
-                        instL = substParams (revTys leftTys) bodyTy
-                        instR = substParams (revTys rightTys) bodyTy
+                        instL = instTAllArgs leftTys bodyTy
+                        instR = instTAllArgs rightTys bodyTy
                     unless (instL == leftOut && instR == rightOut) $
                         failM ("promoted constructor coercion reduct mismatch: " ++ pp co)
                     pure (CoNth (Succ Zero) (foldl CoInst (CoRefl proxyAll) proofs))
+
+{- Note [Proxy-wrapped congruence for changing type arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'CoCall' applies only value coercions to a fixed type-instantiated function
+head. When a nominal source-table coercion @T:f c_1 ... c_n@ has a
+non-reflexive type argument (for example @T:fst co_a co_b co_pair@), abstract
+every changing argument and every later argument whose kind depends on it
+under a sequence of 'TAll' binders around @Proxy res (T:f sym_args)@.
+
+'foldl CoInst (CoRefl proxyAll) proofs' instantiates each abstracted binder
+with its nominal coercion (supporting heterogeneous dependent value arguments
+whose kinds change along earlier type coercions), and 'CoNth (Succ Zero)'
+projects the exact endpoint equality @leftOut ~ rightOut@. Checking
+'instTAllArgs' against @leftOut@ and @rightOut@ preserves free outer variables
+and coherent 'TTm' substitution, unlike 'substParams'.
+-}
+
+-- | Exact result of instantiating @m@ nested 'TAll' binders left-to-right via 'instTy'.
+instTAllArgs :: [Ty] -> Ty -> Ty
+instTAllArgs [] body = body
+instTAllArgs (t : ts) body =
+    let depth = nat (length ts)
+     in instTAllArgs ts (substTy depth (shiftReplN depth (typeRepl t)) body)
+
+-- | Translate a nominal source-table call coercion with non-reflexive type arguments via @Proxy@ and 'CoInst'.
+trSourceCallCong :: [Bnd] -> TyCon -> R.Coercion -> [R.Coercion] -> M Co
+trSourceCallCong env tc co cos = do
+    let binders = [v | Bndr v _ <- tyConBinders tc]
+    unless (length cos == length binders) $
+        failM ("non-reflexive type argument of a function coercion: " ++ pp co)
+    let Pair leftTy rightTy = coercionKind co
+    leftOut <- trTy env leftTy
+    rightOut <- trTy env rightTy
+    if leftOut == rightOut
+        then pure (CoRefl leftOut)
+        else do
+            let bndVars (BVar w) = [w]
+                bndVars (BPrimVar w) = [w]
+                bndVars (BPackage w) = [w]
+                bndVars (BCaseDef w _) = [w]
+                bndVars (BUnitJoin w) = [w]
+                bndVars (BDef w _ _) = [w]
+                bndVars (BUpDef w _ _) = [w]
+                bndVars (BGroup _ members) = map fst members
+                bndVars (BDefGroup w _ members _ _ _) = w : map fst members
+                bndVars (BRetainedCase _ _ cv _ _) = maybe [] pure cv
+                bndVars _ = []
+                inScope0 =
+                    mkInScopeSet $
+                        mkVarSet (concatMap bndVars env ++ binders)
+                            `unionVarSet` tyCoVarsOfType leftTy
+                            `unionVarSet` tyCoVarsOfType rightTy
+                step (inScope, subst, absSet, curEnv, revSymArgs, revAbs) (b, c) = do
+                    let Pair l r = coercionKind c
+                        bKind = TySubst.substTy subst (tyVarKind b)
+                        needsAbs =
+                            not (isStrictReflNomCo c)
+                                || not (eqType l r)
+                                || intersectsVarSet absSet (tyCoVarsOfType (tyVarKind b))
+                    if not needsAbs
+                        then
+                            pure
+                                ( inScope
+                                , TySubst.extendTvSubstAndInScope subst b l
+                                , absSet
+                                , curEnv
+                                , l : revSymArgs
+                                , revAbs
+                                )
+                        else do
+                            when (isCoVar b) $
+                                failM ("coercion changing argument in function coercion: " ++ pp co)
+                            unless (coercionRole c == R.Nominal) $
+                                failM ("non-nominal argument in function coercion: " ++ pp co)
+                            absKind <-
+                                trKind curEnv bKind >>= \case
+                                    KUnboxed _ -> failM ("unboxed changing argument in function coercion: " ++ pp co)
+                                    k -> pure k
+                            let v = uniqAway inScope (Var.setVarType b bKind)
+                            pure
+                                ( extendInScopeSet inScope v
+                                , TySubst.extendTvSubstAndInScope subst b (R.TyVarTy v)
+                                , extendVarSet absSet b
+                                , BVar v : curEnv
+                                , R.TyVarTy v : revSymArgs
+                                , (absKind, c, l, r) : revAbs
+                                )
+            (_, _, _, lamEnv, revSymArgs, revAbs) <-
+                foldM step (inScope0, TySubst.mkEmptySubst inScope0, emptyVarSet, env, [], []) (zip binders cos)
+            let symArgs = reverse revSymArgs
+                absItems = reverse revAbs
+            when (null absItems) $
+                failM ("function coercion differs without changing arguments: " ++ pp co)
+            let symApp = mkTyConApp tc symArgs
+                absKinds = [k | (k, _, _, _) <- absItems]
+                absCos = [c | (_, c, _, _) <- absItems]
+                absLs = [l | (_, _, l, _) <- absItems]
+                absRs = [r | (_, _, _, r) <- absItems]
+            proofs <- mapM (trCo env) absCos
+            leftTys <- mapM (trTy env) absLs
+            rightTys <- mapM (trTy env) absRs
+            proxyD <- ensureProxyDecl
+            bodyTy <- trTy lamEnv symApp
+            resTy <- trLiftedTy lamEnv (typeKind symApp)
+            let proxyAll = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, bodyTy]) absKinds
+                instL = instTAllArgs leftTys bodyTy
+                instR = instTAllArgs rightTys bodyTy
+            unless (instL == leftOut && instR == rightOut) $
+                failM ("function coercion reduct mismatch: " ++ pp co)
+            pure (CoNth (Succ Zero) (foldl CoInst (CoRefl proxyAll) proofs))
 
 -- | The source-table and built-in cases retain their existing reduction proof.
 trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
@@ -8054,7 +8170,9 @@ trReducingAxiom env co cos = do
             case compact of
                 Right (Just c) -> pure c
                 Right Nothing -> failure
-                Left _ -> maybe failure pure (joinWithGroupMembers sig env joinTys t1 t2 <|> joinWithHelpers sig env 4 t1 t2)
+                Left _ -> case joinWithGroupMembers sig env joinTys t1 t2 of
+                    Just c -> pure c
+                    Nothing -> maybe failure pure =<< tryJoinWithProxy env t1 t2
 
 {- Note [Checking recursive source-table equations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8269,11 +8387,125 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
         _ -> legacy
 abstractFixAxiom _ _ _ _ _ = failM "not a source-table application"
 
+{- Note [Nominal proof irrelevance on GADT constructors]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When a source-table function pushes a representational cast through a GADT
+constructor such as 'Refl' via 'SPushRCon', the resulting constructor carries a
+derived nominal equation proof that differs syntactically from a plain 'CoRefl'
+proof on the right-hand side of a reduction axiom.
+
+When two 'ECon' values share the same datatype, constructor, type arguments,
+existentials, and term fields and differ only in nominal 'SEq' slots,
+'bridgeConCoProofs' abstracts each differing nominal equation slot under
+'TCoArr' around @Proxy res body@, instantiates both sides with 'CoCoInst'
+(kernel rule 'CCoInst'), and projects the payload equality with 'CoNth (Succ Zero)'.
+'tryJoinWithProxy' allocates the @Proxy@ declaration lazily inside 'tryM' only
+when ordinary joining fails, rolling back the signature if bridging still fails.
+-}
+
+-- | Join two types via 'joinCall' / 'joinWithHelpers', falling back to lazy @Proxy@ proof irrelevance only on failure.
+tryJoinWithProxy :: [Bnd] -> Ty -> Ty -> M (Maybe Co)
+tryJoinWithProxy env l r = do
+    sig <- currentSig
+    case joinWithGroupMembers sig env joinCall l r <|> joinWithHelpers sig env 4 l r of
+        Just c -> pure (Just c)
+        Nothing -> do
+            res <- tryM $ do
+                proxyD <- ensureProxyDecl
+                sig' <- currentSig
+                maybe
+                    (failM "proxy join failed")
+                    pure
+                    ( joinWithGroupMembers sig' env (joinCallWith (Just proxyD)) l r
+                        <|> joinWithHelpersWith (Just proxyD) sig' env 4 l r
+                    )
+            pure (either (const Nothing) Just res)
+
+-- | Bridge two identical 'ECon' applications that differ only in nominal 'SEq' coercion arguments or pushed representational casts.
+bridgeConCoProofs :: Sig -> Int -> Ty -> Ty -> Maybe Co
+bridgeConCoProofs sig proxyD (TTm eL@(ECastR (ECon d1 j1 _ ord1 xs1 kos1 es1) rco)) r@(TTm (ECon d2 j2 ts2 ord2 _ _ _))
+    | d1 == d2 && j1 == j2 && ord1 == ord2 =
+        let e' =
+                ECon
+                    d1
+                    j1
+                    ts2
+                    ord1
+                    (pushXsOrdR ord1 j1 rco xs1 Zero xs1 kos1 es1)
+                    (pushKosOrdR ord1 j1 rco xs1 Zero kos1 es1 kos1 es1)
+                    (pushEsOrdR ord1 j1 rco xs1 Zero kos1 es1 kos1 es1)
+            stepCo = CoStep eL e'
+         in if TTm e' == r
+                then Just stepCo
+                else CoTrans stepCo <$> bridgeConCoProofs sig proxyD (TTm e') r
+bridgeConCoProofs sig proxyD l@(TTm ECon{}) r@(TTm (ECastR ECon{} _)) =
+    CoSym <$> bridgeConCoProofs sig proxyD r l
+bridgeConCoProofs sig proxyD (TTm (ECon d1 j1 ts1 ord1 xs1 kos1 es1)) (TTm (ECon d2 j2 ts2 ord2 xs2 kos2 es2))
+    | d1 == d2
+    , j1 == j2
+    , ts1 == ts2
+    , ord1 == ord2
+    , xs1 == xs2
+    , es1 == es2
+    , kos1 /= kos2
+    , length kos1 == length kos2 = do
+        (ks, cs) <- case nthNat d1 sig of
+            Just (MkDecl ks0 cs0) -> Just (ks0, cs0)
+            Just (MkCoDecl ks0 cs0) -> Just (ks0, cs0)
+            _ -> Nothing
+        guard (length ts1 == length ks)
+        MkCon slots <- nthNat j1 cs
+        (m, revBinders, revPlan) <- walkSlots 0 (map ArgTy (revTys ts1)) slots xs1 kos1 kos2 es1 [] []
+        guard (m > 0)
+        let binders = reverse revBinders
+            kosAbs =
+                [ case item of
+                    Left idx -> RANom (CoVar (nat (m - 1 - idx)))
+                    Right k -> shiftByRArg m 0 k
+                | item <- reverse revPlan
+                ]
+            tsS = map (shiftByTy m 0) ts1
+            xsS = map (shiftByTy m 0) xs1
+            esS = map (shiftByE m 0) es1
+            resTy = tConApp d1 tsS
+            bodyTy = TTm (ECon d1 j1 tsS ord1 xsS kosAbs esS)
+            proxyAll = foldr (\(l0, r0, _, _) acc -> TCoArr l0 r0 acc) (tConApp (nat proxyD) [resTy, bodyTy]) binders
+        pure (CoNth (Succ Zero) (foldl (\acc (_, _, cL, cR) -> CoCoInst acc cL cR) (CoRefl proxyAll) binders))
+  where
+    nthNat Zero (x : _) = Just x
+    nthNat (Succ n) (_ : xs) = nthNat n xs
+    nthNat _ [] = Nothing
+    walkSlots depth _ [] [] [] [] [] revBs revPlan = Just (depth, revBs, revPlan)
+    walkSlots depth accEnv (SEx _ : ss) (x : xs) ks1 ks2 es revBs revPlan =
+        walkSlots depth (ArgTy (shiftByTy depth 0 x) : accEnv) ss xs ks1 ks2 es revBs revPlan
+    walkSlots depth accEnv (SEq (MkEqn l0 r0) : ss) xs (k1@(RANom c1) : ks1) (RANom c2 : ks2) es revBs revPlan
+        | c1 == c2 =
+            walkSlots depth (ArgCo (shiftByCo depth 0 c1) : accEnv) ss xs ks1 ks2 es revBs (Right k1 : revPlan)
+        | otherwise =
+            let lInst = substParamsD Zero accEnv l0
+                rInst = substParamsD Zero accEnv r0
+                accEnv' = ArgCo (CoVar Zero) : shiftArgs Zero accEnv
+             in walkSlots (depth + 1) accEnv' ss xs ks1 ks2 es ((lInst, rInst, c1, c2) : revBs) (Left depth : revPlan)
+    walkSlots depth accEnv (SEqR _ : ss) xs (k1@(RARep _) : ks1) (k2@(RARep _) : ks2) es revBs revPlan
+        | k1 == k2 = walkSlots depth accEnv ss xs ks1 ks2 es revBs (Right k1 : revPlan)
+    walkSlots depth accEnv (SPrimField _ : ss) xs ks1 ks2 (_ : es) revBs revPlan =
+        walkSlots depth accEnv ss xs ks1 ks2 es revBs revPlan
+    walkSlots depth accEnv (SSizeOrd{} : ss) xs (k1@(RASizeOrd _) : ks1) (k2@(RASizeOrd _) : ks2) es revBs revPlan
+        | k1 == k2 = walkSlots depth accEnv ss xs ks1 ks2 es revBs (Right k1 : revPlan)
+    walkSlots depth accEnv (SField _ _ : ss) xs ks1 ks2 (e : es) revBs revPlan =
+        walkSlots depth (ArgTy (shiftByTy depth 0 (reflect e)) : accEnv) ss xs ks1 ks2 es revBs revPlan
+    walkSlots _ _ _ _ _ _ _ _ _ = Nothing
+bridgeConCoProofs _ _ _ _ = Nothing
+
 {- | Compare equal call heads before reducing their arguments independently.
 All evidence consists of ordinary congruences and checked kernel steps.
 -}
 joinCall :: Sig -> Ty -> Ty -> Maybe Co
-joinCall sig = go fuel True
+joinCall = joinCallWith Nothing
+
+-- | Variant of 'joinCall' that can also bridge cast-proof and nominal GADT coercion differences.
+joinCallWith :: Maybe Int -> Sig -> Ty -> Ty -> Maybe Co
+joinCallWith mProxyD sig = go fuel True
   where
     go n leftFirst l r
         | l == r = Just (CoRefl l)
@@ -8293,7 +8525,7 @@ joinCall sig = go fuel True
                  in case if leftFirst then left <|> right else right <|> left of
                         Just (Left e) -> stepLeft le e
                         Just (Right e) -> stepRight re e
-                        Nothing -> Nothing
+                        Nothing -> bridgeCastTy l r <|> (mProxyD >>= \pd -> bridgeConCoProofs sig pd l r)
             (TTm le, _) -> stepExpr sig le >>= stepLeft le
             (_, TTm re) -> stepExpr sig re >>= stepRight re
             _
@@ -8301,7 +8533,7 @@ joinCall sig = go fuel True
                 , IsConSpine j us <- tConSpine r
                 , d == j ->
                     CoCon d <$> fields ts us
-            _ -> Nothing
+            _ -> bridgeCastTy l r <|> (mProxyD >>= \pd -> bridgeConCoProofs sig pd l r)
       where
         fields ts us
             | length ts == length us = zipWithM (go (n - 1) True) ts us
@@ -10353,22 +10585,24 @@ trTermAppCo env whole hd args
         CoCall f <$> mapM (trCo env) args
 
 {- | Translate a nominal coercion over a source-table function @T:f cos@ into
-'CoCall', applying any leading reflexive @forall@ type arguments via 'ETApp'.
+'CoCall', applying any leading reflexive @forall@ type arguments via 'ETApp',
+or falling back to 'trSourceCallCong' when a type argument is non-reflexive.
 -}
-trCallCo :: [Bnd] -> R.Coercion -> Id -> [R.Coercion] -> M Co
-trCallCo env whole f cos = do
+trCallCo :: [Bnd] -> TyCon -> R.Coercion -> Id -> [R.Coercion] -> M Co
+trCallCo env tc whole f cos = do
     f' <- varRef env f
     go (idType f) f' cos
   where
     go fTy acc (c : rest)
         | Just fTy' <- coreView fTy = go fTy' acc (c : rest)
-        | R.ForAllTy _ (Bndr tv _) body <- fTy = do
-            unless (isStrictReflNomCo c) $
-                failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
-            let Pair l _ = coercionKind c
-            t' <- trTy env l
-            let body' = TySubst.substTy (TySubst.extendTvSubst TySubst.emptySubst tv l) body
-            go body' (ETApp acc t') rest
+        | R.ForAllTy _ (Bndr tv _) body <- fTy =
+            if isStrictReflNomCo c
+                then do
+                    let Pair l _ = coercionKind c
+                    t' <- trTy env l
+                    let body' = TySubst.substTy (TySubst.extendTvSubst TySubst.emptySubst tv l) body
+                    go body' (ETApp acc t') rest
+                else trSourceCallCong env tc whole cos
     go _ acc rest
         | any isReflTypeArg rest = failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp whole)
         | otherwise = CoCall acc <$> mapM (trCo env) rest

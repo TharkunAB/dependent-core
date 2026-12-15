@@ -396,11 +396,13 @@ run_pool() {
     initialUnique terminalUnique productUnique pullbackPasting limitUnique homAdjNatRFrom \
     '$fIsSetoidPbSetoid' '$fIsSetoidEqSetoid' \
     minLeftSpec minRightSpec leReflTySpec maxLeftSpec maxRightZeroSpec maxRightSpec
-  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 80 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
+  spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 85 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs" \
     unEqS unEqS1 setoidDomObj setoidCodObj setoidProdMapSpec setoidExpMapSpec yonedaObjMapSpec \
     '$fGenCatTYPESetoidHom' '$fGenCatTYPEPSh' \
-    '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom' '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom' \
-    '$fGenFunctorobjCTYPEYonedaObjOpCatSetoidHom' '$fGenFunctorobjCTYPEYonedaEmbhomCPSh' \
+    '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom' '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom1' '$fGenFunctorTYPETYPESetoidProdFSetoidHomSetoidHom3' \
+    '$fGenFunctorTYPETYPESetoidExpFSetoidHomSetoidHom' \
+    '$fGenFunctorobjCTYPEYonedaObjOpCatSetoidHom' '$fGenFunctorobjCTYPEYonedaEmbhomCPSh' '$fGenFunctorobjCTYPEYonedaEmbhomCPSh_$cfMapComp' \
+    '$cfMapId1' '$cfMapId3' \
     yonedaToSpec yonedaFrom yonedaToFrom yonedaFromTo yonedaNatObj yonedaNatPresheaf \
     yonedaFull yonedaFaithful yonedaFullAndFaithful
   spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 81 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" \
