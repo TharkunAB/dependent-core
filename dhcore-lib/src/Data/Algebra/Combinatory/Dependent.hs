@@ -155,6 +155,14 @@ We expect these to move upstream:
     'MultGrade' with 'natToGradeHom', and dimension-indexed matrices over any
     verified semiring with associative multiplication, identity, transpose
     involution, @(A * B)^T = B^T * A^T@, and square matrix semiring instances.
+  * @Data.Algebra.Combinatory.GoI.Machine.Dependent@ and
+    @Data.Algebra.Combinatory.GoI.Dependent@: particle-style partial-injection
+    Geometry of Interaction linear combinatory algebra ('goiIsLinearCA'),
+    partial-injection preservation of Girard's Execution Formula ('execFun',
+    'execInj'), exact @n@-bounce partial-sum correspondence
+    ('cutTokenMatchesPartialSum'), fixed read-only 'GoINet' single-token
+    machine soundness and completeness ('execToRunToken', 'runTokenToExec'),
+    and @BCI@ 'HTerm' beta-conversion soundness ('bciConvSound').
 
 Already upstreamed to @dependent-math >= 0.4.1.0@ (34 modules plus
 @leMinGlb@ in @Data.Category.Limits.Dependent@ and @DichR@/@dichR@ in
