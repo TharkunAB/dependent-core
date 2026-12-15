@@ -76,6 +76,11 @@ module DHCore.Dep.Typing (
     RoleKinds (..),
     RoleTy (..),
     RoleTys (..),
+    RoleRCo (..),
+    RoleRArgs (..),
+    RoleSubMultCo (..),
+    RoleSizeSubEv (..),
+    RoleCloseCoTarget (..),
     RoleExpr (..),
     RoleExprs (..),
     RoleArgs (..),
@@ -1266,7 +1271,187 @@ data RoleTy rt rs t req where
     RTHidden :: RoleExpr rt rs p -> RoleTy rt rs (THidden p) req
     RTTm :: RoleExpr rt rs e -> RoleTy rt rs (TTm e) req
 
--- | @RoleExpr rt rs e@: every variable surviving erasure of @e@ has role 'RNom' in @rs@.
+{- Note [Expression annotation and cast roles in RoleExpr]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An expression embedded inside a type ('TTm' or 'THidden') affects both the
+erased term and its kind ('KTy a' for @e :: a@, or @k@ for @p :: TExists f k b@).
+If 'RoleExpr' checked only variables surviving erasure, a datatype whose
+equality slot mentions an expression with a type annotation or representational
+cast (for example @ELam ModeP TMultMany a MkUnit@ or
+@ECastR MkPhant (RCoCon Phant [RAPhant Unit a])@) could receive role 'RPhant'
+or 'RRep' for @a@, allowing 'CFieldR' to derive a closed nominal coercion
+between endpoints of non-joinable kinds.
+
+'RoleExpr' therefore checks at 'RNom' both every variable surviving erasure
+and every type, kind, representational coercion ('RoleRCo'), directed
+sub-multiplicity coercion ('RoleSubMultCo'), size-subtyping witness
+('RoleSizeSubEv'), and continuity target ('closeCoInftyTy') annotation that
+can influence the expression's type, matching GHC's nominal role inference
+on type-level expressions. Nominal casts ('ECast', 'TCast', 'RCoSub') do
+not need a separate @RoleCo@ or @RoleKCo@ judgment because nominal
+completeness ('DHCore.Dep.Complete.completeN' and 'completeKCo') already
+equates their source and target up to nominal joinability.
+-}
+
+-- | @RoleSubMultCo rt rs sc@: annotations in a directed sub-multiplicity witness have role 'RNom'.
+type RoleSubMultCo :: RoleTable -> List Role -> SubMultCo -> Type
+data RoleSubMultCo rt rs sc where
+    RSMRefl :: RoleSubMultCo rt rs (SMCoRefl t)
+    RSMOne ::
+        RoleTy rt rs mf RNom ->
+        RoleTy rt rs w RNom ->
+        RoleTy rt rs a RNom ->
+        RoleTy rt rs b RNom ->
+        RoleSubMultCo rt rs (SMCoOne tm mf w a b)
+    RSMArr ::
+        RoleTy rt rs mf RNom ->
+        RoleTy rt rs mp RNom ->
+        RoleSubMultCo rt rs sc1 ->
+        RoleSubMultCo rt rs sc2 ->
+        RoleSubMultCo rt rs (SMCoArr tm mf mp sc1 sc2)
+    RSMAll ::
+        RoleTy rt rs mf RNom ->
+        RoleKind rt rs k ->
+        RoleSubMultCo rt (RNom : rs) sc ->
+        RoleSubMultCo rt rs (SMCoAll tm mf k sc)
+    RSMPi ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs a RNom ->
+        RoleSubMultCo rt (RNom : rs) sc ->
+        RoleSubMultCo rt rs (SMCoPi tm vis mp a sc)
+    RSMTrans ::
+        RoleSubMultCo rt rs c1 ->
+        RoleSubMultCo rt rs c2 ->
+        RoleSubMultCo rt rs (SMCoTrans c1 c2)
+
+-- | @RoleSizeSubEv rt rs sc@: annotations in a size-subtyping witness have role 'RNom'.
+type RoleSizeSubEv :: RoleTable -> List Role -> SizeSubEv -> Type
+data RoleSizeSubEv rt rs sc where
+    RSSubVar :: Lookup rs x r -> RoleGe r RNom -> RoleSizeSubEv rt rs (SSubVar x)
+    RSSubCast :: RoleSizeSubEv rt rs sc -> RoleSizeSubEv rt rs (SubCast sc co)
+    RSSubRefl :: RoleTy rt rs a RNom -> RoleSizeSubEv rt rs (SubRefl a)
+    RSSubTrans :: RoleSizeSubEv rt rs s1 -> RoleSizeSubEv rt rs s2 -> RoleSizeSubEv rt rs (SubTrans s1 s2)
+    RSSubFun ::
+        RoleTy rt rs mf RNom ->
+        RoleTy rt rs mp RNom ->
+        RoleSizeSubEv rt rs s1 ->
+        RoleSizeSubEv rt rs s2 ->
+        RoleSizeSubEv rt rs (SubFun tm mf mp s1 s2)
+    RSSubDelay ::
+        RoleTy rt rs i RNom ->
+        RoleTy rt rs k RNom ->
+        RoleTy rt rs f RNom ->
+        RoleTy rt rs h RNom ->
+        RoleSizeSubEv rt (RNom : RNom : rs) pw ->
+        RoleSizeSubEv rt rs (SubDelay s i k f h le pw)
+    RSSubCov ::
+        RoleTys rt rs pre RNom ->
+        RoleTys rt rs post RNom ->
+        RoleTy rt rs i RNom ->
+        RoleTy rt rs j RNom ->
+        RoleSizeSubEv rt rs (SubCov s d pre post i j ev)
+    RSSubContra ::
+        RoleTys rt rs pre RNom ->
+        RoleTys rt rs post RNom ->
+        RoleTy rt rs i RNom ->
+        RoleTy rt rs j RNom ->
+        RoleSizeSubEv rt rs (SubContra s d pre post i j ev)
+
+-- | @RoleCloseCoTarget rt rs tgt@: type annotations in a coinductive continuity target have role 'RNom'.
+type RoleCloseCoTarget :: RoleTable -> List Role -> CloseCoTarget -> Type
+data RoleCloseCoTarget rt rs tgt where
+    RCCTCon ::
+        RoleTys rt rs pre RNom ->
+        RoleTys rt rs post RNom ->
+        RoleCloseCoTarget rt rs (CCTCon d pre post plans)
+    RCCTDelay ::
+        RoleTy rt rs fn RNom ->
+        RoleCloseCoTarget rt rs (CCTDelay fn)
+    RCCTArr ::
+        RoleTy rt rs mf RNom ->
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs a RNom ->
+        RoleCloseCoTarget rt rs tgt ->
+        RoleCloseCoTarget rt rs (CCTArr tm mf mp a tgt)
+
+-- | @RoleRArgs rt rs rargs@: representational and phantom arguments in @rargs@ have role 'RNom'.
+type RoleRArgs :: RoleTable -> List Role -> List RArg -> Type
+data RoleRArgs rt rs rargs where
+    RRANil :: RoleRArgs rt rs []
+    RRANom :: RoleRArgs rt rs rest -> RoleRArgs rt rs (RANom co : rest)
+    RRARep :: RoleRCo rt rs rco -> RoleRArgs rt rs rest -> RoleRArgs rt rs (RARep rco : rest)
+    RRAPhant :: RoleTy rt rs t1 RNom -> RoleTy rt rs t2 RNom -> RoleRArgs rt rs rest -> RoleRArgs rt rs (RAPhant t1 t2 : rest)
+    RRASizeOrd :: RoleRArgs rt rs rest -> RoleRArgs rt rs (RASizeOrd ev : rest)
+    RRASizeSub :: RoleSizeSubEv rt rs sc -> RoleRArgs rt rs rest -> RoleRArgs rt rs (RASizeSub sc : rest)
+
+-- | @RoleRCo rt rs rco@: type, kind, expression, and sub-coercion terms in a representational coercion have role 'RNom'.
+type RoleRCo :: RoleTable -> List Role -> RCo -> Type
+data RoleRCo rt rs rco where
+    RRCRefl :: RoleTy rt rs t RNom -> RoleRCo rt rs (RCoRefl t)
+    RRCVar :: Lookup rs x r -> RoleGe r RNom -> RoleRCo rt rs (RCoVar x)
+    RRCCoArrRR :: RoleRCo rt rs r -> RoleRCo rt rs (RCoRCoArrR r)
+    RRCCoArrLR :: RoleRCo rt rs r -> RoleRCo rt rs (RCoRCoArrL r)
+    RRCSym :: RoleRCo rt rs r -> RoleRCo rt rs (RCoSym r)
+    RRCTrans :: RoleRCo rt rs r1 -> RoleRCo rt rs r2 -> RoleRCo rt rs (RCoTrans r1 r2)
+    RRCSub :: RoleRCo rt rs (RCoSub co)
+    RRCNew :: RoleTys rt rs ts RNom -> RoleRCo rt rs (RCoNew d ts)
+    RRCArr ::
+        RoleTy rt rs mf RNom ->
+        RoleRCo rt rs r1 ->
+        RoleRCo rt rs r2 ->
+        RoleRCo rt rs (RCoArr tm mf cpi r1 r2)
+    RRCAll ::
+        RoleTy rt rs mf RNom ->
+        RoleKind rt rs k ->
+        RoleRCo rt (RNom : rs) r ->
+        RoleRCo rt rs (RCoAll tm mf k r)
+    RRCAllD ::
+        RoleRCo rt (RNom : rs) rb ->
+        RoleRCo rt rs (RCoAllD tm cm kco rb)
+    RRCExists :: RoleRCo rt rs r -> RoleRCo rt rs (RCoExists flag r)
+    RRCReplay ::
+        RoleExpr rt rs orig ->
+        RoleExpr rt rs cur ->
+        RoleRCo rt rs (RCoReplay lhs rhs orig cur)
+    RRCPackPush ::
+        RoleExpr rt rs pkg ->
+        RoleRCo rt rs co ->
+        RoleRCo rt rs (RCoPackPush lhs rhs pkg co)
+    RRCPi ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs a RNom ->
+        RoleRCo rt (RNom : rs) r ->
+        RoleRCo rt rs (RCoPi tm vl vr mp a r)
+    RRCPiD ::
+        RoleRCo rt (RNom : rs) c2 ->
+        RoleRCo rt rs (RCoPiD tm vl vr cpi c1 c2)
+    RRCCon :: RoleRArgs rt rs rargs -> RoleRCo rt rs (RCoCon d rargs)
+    RRCApp :: RoleRCo rt rs r -> RoleRCo rt rs (RCoApp r co)
+    RRCFunDom :: RoleRCo rt rs r -> RoleRCo rt rs (RCoFunDom r)
+    RRCFunInst :: RoleRCo rt rs r -> RoleExpr rt rs e -> RoleRCo rt rs (RCoFunInst r e)
+    RRCDom :: RoleRCo rt rs r -> RoleRCo rt rs (RCoDom r)
+    RRCCod :: RoleRCo rt rs r -> RoleRCo rt rs (RCoCod r)
+    RRCSoloField :: RoleRCo rt rs r -> RoleRCo rt rs (RCoSoloField r)
+    RRCInst :: RoleRCo rt rs r -> RoleTy rt rs t RNom -> RoleRCo rt rs (RCoInst r t)
+    RRCInstK :: RoleRCo rt rs r -> RoleTy rt rs t RNom -> RoleRCo rt rs (RCoInstK r t)
+    RRCInstArr :: RoleRCo rt rs r -> RoleTy rt rs t RNom -> RoleRCo rt rs (RCoInstArr r t)
+    RRCPiDom :: RoleRCo rt rs r -> RoleRCo rt rs (RCoPiDom r)
+    RRCInstR :: RoleRCo rt rs r -> RoleExpr rt rs e -> RoleRCo rt rs (RCoInstR r e)
+    RRCCoInst :: RoleRCo rt rs r -> RoleRCo rt rs (RCoCoInst r co)
+    RRCCoInstR :: RoleRCo rt rs r -> RoleRCo rt rs co -> RoleRCo rt rs (RCoRCoInst r co)
+    RRCField ::
+        RoleTys rt rs xs RNom ->
+        RoleRArgs rt rs kos ->
+        RoleExprs rt rs es ->
+        RoleRCo rt rs rco ->
+        RoleRCo rt rs (RCoField j k xs kos es rco)
+    RRCSizeArr :: RoleRCo rt rs r -> RoleRCo rt rs (RCoSizeArr c r)
+    RRCSizeArrCod :: RoleRCo rt rs r -> RoleRCo rt rs (RCoSizeArrCod r)
+
+{- | @RoleExpr rt rs e@: every variable surviving erasure of @e@ and every
+type-influencing annotation or representational/subtyping cast in @e@ has
+role 'RNom' in @rs@. See Note [Expression annotation and cast roles in RoleExpr].
+-}
 type RoleExpr :: RoleTable -> List Role -> Expr -> Type
 data RoleExpr rt rs e where
     REVar :: Lookup rs x r -> RoleGe r RNom -> RoleExpr rt rs (EVar x)
@@ -1280,21 +1465,74 @@ data RoleExpr rt rs e where
     RESizeFin :: RoleExpr rt rs i -> RoleExpr rt rs (ESizeFin i)
     RESizeInfty :: RoleExpr rt rs ESizeInfty
     RELit :: RoleExpr rt rs (ELit l)
-    RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam tm mp a b)
-    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR tm vis mp a b)
+    RELam ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs a RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ELam tm mp a b)
+    RELamR ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs a RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ELamR tm vis mp a b)
     REApp :: RoleExpr rt rs f -> RoleExpr rt rs a -> RoleExpr rt rs (EApp f a)
-    RETLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ETLam tm k b)
+    RETLam ::
+        RoleKind rt rs k ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ETLam tm k b)
     RETApp :: RoleExpr rt rs e -> RoleTy rt rs t RNom -> RoleExpr rt rs (ETApp e t)
-    RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
-    RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
-    REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
-    REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack mp schema p r body)
-    REObservedCase :: RoleExpr rt rs orig -> RoleExpr rt rs cur -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EObservedCase schema orig cur r arms)
-    REObservedField :: RoleExpr rt rs cur -> RoleExpr rt rs (EObservedField schema cur terminal)
-    REPrivateField :: RoleExpr rt rs current -> RoleExpr rt rs (EPrivateField schema orig current)
-    REUnpackNested :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EUnpackNested schema pkg r arms)
-    REUnpackCase :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt rs (EUnpackCase schema pkg r arms)
+    RECoLam ::
+        RoleTy rt rs t1 RNom ->
+        RoleTy rt rs t2 RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ECoLam t1 t2 b)
+    RECoLamR ::
+        RoleTy rt rs t1 RNom ->
+        RoleTy rt rs t2 RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ECoLamR t1 t2 b)
+    REPack ::
+        RoleTy rt rs schema RNom ->
+        RoleTy rt rs w RNom ->
+        RoleExpr rt rs e ->
+        RoleExpr rt rs (EPack schema w e)
+    REUnpack ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs schema RNom ->
+        RoleExpr rt rs p ->
+        RoleExpr rt (RNom : RNom : rs) body ->
+        RoleExpr rt rs (EUnpack mp schema p r body)
+    REObservedCase ::
+        RoleTy rt rs schema RNom ->
+        RoleExpr rt rs orig ->
+        RoleExpr rt rs cur ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt (RNom : RNom : rs) arms ->
+        RoleExpr rt rs (EObservedCase schema orig cur r arms)
+    REObservedField ::
+        RoleExpr rt rs cur ->
+        RoleExpr rt rs terminal ->
+        RoleExpr rt rs (EObservedField schema cur terminal)
+    REPrivateField ::
+        RoleTy rt rs schema RNom ->
+        RoleExpr rt rs orig ->
+        RoleExpr rt rs current ->
+        RoleExpr rt rs (EPrivateField schema orig current)
+    REUnpackNested ::
+        RoleTy rt rs schema RNom ->
+        RoleExpr rt rs pkg ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt (RNom : RNom : rs) arms ->
+        RoleExpr rt rs (EUnpackNested schema pkg r arms)
+    REUnpackCase ::
+        RoleTy rt rs schema RNom ->
+        RoleExpr rt rs pkg ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt (RNom : rs) arms ->
+        RoleExpr rt rs (EUnpackCase schema pkg r arms)
     REUnpackPack ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs schema RNom ->
         RoleTy rt rs w RNom ->
         RoleExpr rt rs payload ->
         RoleExpr rt (RNom : RNom : rs) body ->
@@ -1302,28 +1540,75 @@ data RoleExpr rt rs e where
     RECoApp :: RoleExpr rt rs f -> RoleExpr rt rs (ECoApp f co)
     RECoAppR :: RoleExpr rt rs f -> RoleExpr rt rs (ECoAppR f co)
     RECast :: RoleExpr rt rs e -> RoleExpr rt rs (ECast e co)
-    RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
-    RESubMult :: RoleExpr rt rs e -> RoleExpr rt rs (ESubMult e sc)
-    RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
-    RECaseMatch :: RoleExpr rt rs e -> RoleExpr rt rs m -> RoleExpr rt rs u -> RoleExpr rt rs (ECaseMatch e r m u)
+    RECastR :: RoleExpr rt rs e -> RoleRCo rt rs rco -> RoleExpr rt rs (ECastR e rco)
+    RESubMult :: RoleExpr rt rs e -> RoleSubMultCo rt rs sc -> RoleExpr rt rs (ESubMult e sc)
+    RECon ::
+        RoleTys rt rs ts RNom ->
+        RoleTys rt rs xs RNom ->
+        RoleExprs rt rs es ->
+        RoleExpr rt rs (ECon d i ts ord xs kos es)
+    RECaseMatch ::
+        RoleExpr rt rs e ->
+        RoleTy rt rs r RNom ->
+        RoleExpr rt rs m ->
+        RoleExpr rt rs u ->
+        RoleExpr rt rs (ECaseMatch e r m u)
     RESolo :: RoleExpr rt rs e -> RoleExpr rt rs (ESolo e)
     RECaseSolo :: RoleExpr rt rs e -> RoleExpr rt rs arm -> RoleExpr rt rs (ECaseSolo e arm)
     REIntAdd :: RoleExpr rt rs a -> RoleExpr rt rs b -> RoleExpr rt rs (EIntAdd w a b)
-    RECaseLit :: RoleExpr rt rs e -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt (RNom : rs) def -> RoleExpr rt rs (ECaseLit e r ks arms def)
-    RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase q e r alts)
-    RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR q i e co r alts)
-    RELet :: RoleExpr rt rs a -> RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELet mp ty a b)
-    REFix :: RoleExpr rt (RNom : rs) e -> RoleExpr rt rs (EFix a e)
+    RECaseLit ::
+        RoleExpr rt rs e ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt (RNom : rs) arms ->
+        RoleExpr rt (RNom : rs) def ->
+        RoleExpr rt rs (ECaseLit e r ks arms def)
+    RECase ::
+        RoleTy rt rs q RNom ->
+        RoleExpr rt rs e ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt rs alts ->
+        RoleExpr rt rs (ECase q e r alts)
+    RECaseR ::
+        RoleTy rt rs q RNom ->
+        RoleTy rt rs i RNom ->
+        RoleExpr rt rs e ->
+        RoleTy rt rs r RNom ->
+        RoleExprs rt rs alts ->
+        RoleExpr rt rs (ECaseR q i e co r alts)
+    RELet ::
+        RoleTy rt rs mp RNom ->
+        RoleTy rt rs ty RNom ->
+        RoleExpr rt rs a ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ELet mp ty a b)
+    REFix ::
+        RoleTy rt rs a RNom ->
+        RoleExpr rt (RNom : rs) e ->
+        RoleExpr rt rs (EFix a e)
     RETy :: RoleTy rt rs t RNom -> RoleExpr rt rs (ETy t)
-    REAbsurd :: RoleExpr rt rs (EAbsurd r co)
-    RESizeOrdLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ESizeOrdLam p b)
-    RESizeSubLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ESizeSubLam a b0 b)
+    REAbsurd :: RoleTy rt rs r RNom -> RoleExpr rt rs (EAbsurd r co)
+    RESizeOrdLam ::
+        RoleTy rt rs p RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ESizeOrdLam p b)
+    RESizeSubLam ::
+        RoleTy rt rs a RNom ->
+        RoleTy rt rs b0 RNom ->
+        RoleExpr rt (RNom : rs) b ->
+        RoleExpr rt rs (ESizeSubLam a b0 b)
     RESizeOrdApp :: RoleExpr rt rs f -> RoleExpr rt rs (ESizeOrdApp f ev)
     RESizeSubApp :: RoleExpr rt rs f -> RoleExpr rt rs (ESizeSubApp f sc)
-    REDelay :: RoleExpr rt rs g -> RoleExpr rt rs (EDelay s i f g)
+    REDelay ::
+        RoleTy rt rs i RNom ->
+        RoleTy rt rs f RNom ->
+        RoleExpr rt rs g ->
+        RoleExpr rt rs (EDelay s i f g)
     REForce :: RoleTy rt rs j RNom -> RoleExpr rt rs d -> RoleExpr rt rs (EForce j ev d)
-    RECoerceSize :: RoleExpr rt rs e -> RoleExpr rt rs (ECoerceSize e sc)
-    RECloseCo :: RoleExpr rt (RNom : rs) body -> RoleExpr rt rs (ECloseCo tgt body)
+    RECoerceSize :: RoleExpr rt rs e -> RoleSizeSubEv rt rs sc -> RoleExpr rt rs (ECoerceSize e sc)
+    RECloseCo ::
+        RoleCloseCoTarget rt rs tgt ->
+        RoleExpr rt (RNom : rs) body ->
+        RoleExpr rt rs (ECloseCo tgt body)
 
 -- | 'RoleExpr' on each expression of a list.
 type RoleExprs :: RoleTable -> List Role -> List Expr -> Type

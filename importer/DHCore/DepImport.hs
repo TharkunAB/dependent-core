@@ -4457,6 +4457,75 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpExprs rt d es rs = foldl (\acc e -> bumpExpr rt d e acc) rs es
 
+    bumpSubMult rt d sc rs = case sc of
+        SMCoRefl _ -> rs
+        SMCoOne _ mf w a b -> bumpTy rt d b D.RNom (bumpTy rt d a D.RNom (bumpTy rt d w D.RNom (bumpTy rt d mf D.RNom rs)))
+        SMCoArr _ mf mp c1 c2 -> bumpSubMult rt d c2 (bumpSubMult rt d c1 (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))
+        SMCoAll _ mf k c -> bumpSubMult rt (d + 1) c (bumpKind rt d k (bumpTy rt d mf D.RNom rs))
+        SMCoPi _ _ mp a c -> bumpSubMult rt (d + 1) c (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs))
+        SMCoTrans c1 c2 -> bumpSubMult rt d c2 (bumpSubMult rt d c1 rs)
+
+    bumpSizeSub rt d sc rs = case sc of
+        SSubVar x -> bumpVar d (natToInt x) D.RNom rs
+        SubCast c _ -> bumpSizeSub rt d c rs
+        SubRefl a -> bumpTy rt d a D.RNom rs
+        SubTrans s1 s2 -> bumpSizeSub rt d s2 (bumpSizeSub rt d s1 rs)
+        SubFun _ mf mp s1 s2 -> bumpSizeSub rt d s2 (bumpSizeSub rt d s1 (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))
+        SubDelay _ i k f h _ pw ->
+            bumpSizeSub rt (d + 2) pw (bumpTy rt d h D.RNom (bumpTy rt d f D.RNom (bumpTy rt d k D.RNom (bumpTy rt d i D.RNom rs))))
+        SubCov _ _ pre post i j _ ->
+            bumpTy rt d j D.RNom (bumpTy rt d i D.RNom (bumpTys rt d post D.RNom (bumpTys rt d pre D.RNom rs)))
+        SubContra _ _ pre post i j _ ->
+            bumpTy rt d j D.RNom (bumpTy rt d i D.RNom (bumpTys rt d post D.RNom (bumpTys rt d pre D.RNom rs)))
+
+    bumpCloseCo rt d tgt rs = case tgt of
+        CCTCon _ pre post _ -> bumpTys rt d post D.RNom (bumpTys rt d pre D.RNom rs)
+        CCTDelay fn -> bumpTy rt d fn D.RNom rs
+        CCTArr _ mf mp a rest -> bumpCloseCo rt d rest (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))
+
+    bumpRArgs _ _ [] rs = rs
+    bumpRArgs rt d (ra : rest) rs = case ra of
+        RANom _ -> bumpRArgs rt d rest rs
+        RARep r -> bumpRArgs rt d rest (bumpRCo rt d r rs)
+        RAPhant t1 t2 -> bumpRArgs rt d rest (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs))
+        RASizeOrd _ -> bumpRArgs rt d rest rs
+        RASizeSub sc -> bumpRArgs rt d rest (bumpSizeSub rt d sc rs)
+
+    bumpRCo rt d rco rs = case rco of
+        RCoRefl t -> bumpTy rt d t D.RNom rs
+        RCoVar x -> bumpVar d (natToInt x) D.RNom rs
+        RCoRCoArrR r -> bumpRCo rt d r rs
+        RCoRCoArrL r -> bumpRCo rt d r rs
+        RCoSym r -> bumpRCo rt d r rs
+        RCoTrans r1 r2 -> bumpRCo rt d r2 (bumpRCo rt d r1 rs)
+        RCoSub _ -> rs
+        RCoNew _ ts -> bumpTys rt d ts D.RNom rs
+        RCoArr _ mf _ r1 r2 -> bumpRCo rt d r2 (bumpRCo rt d r1 (bumpTy rt d mf D.RNom rs))
+        RCoAll _ mf k r -> bumpRCo rt (d + 1) r (bumpKind rt d k (bumpTy rt d mf D.RNom rs))
+        RCoAllD _ _ _ rb -> bumpRCo rt (d + 1) rb rs
+        RCoExists _ r -> bumpRCo rt d r rs
+        RCoReplay _ _ orig cur -> bumpExpr rt d cur (bumpExpr rt d orig rs)
+        RCoPackPush _ _ pkg co -> bumpRCo rt d co (bumpExpr rt d pkg rs)
+        RCoPi _ _ _ mp a r -> bumpRCo rt (d + 1) r (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs))
+        RCoPiD _ _ _ _ _ c2 -> bumpRCo rt (d + 1) c2 rs
+        RCoCon _ rargs -> bumpRArgs rt d rargs rs
+        RCoApp r _ -> bumpRCo rt d r rs
+        RCoFunDom r -> bumpRCo rt d r rs
+        RCoFunInst r e -> bumpExpr rt d e (bumpRCo rt d r rs)
+        RCoDom r -> bumpRCo rt d r rs
+        RCoCod r -> bumpRCo rt d r rs
+        RCoSoloField r -> bumpRCo rt d r rs
+        RCoInst r t -> bumpTy rt d t D.RNom (bumpRCo rt d r rs)
+        RCoInstK r t -> bumpTy rt d t D.RNom (bumpRCo rt d r rs)
+        RCoInstArr r t -> bumpTy rt d t D.RNom (bumpRCo rt d r rs)
+        RCoPiDom r -> bumpRCo rt d r rs
+        RCoInstR r e -> bumpExpr rt d e (bumpRCo rt d r rs)
+        RCoCoInst r _ -> bumpRCo rt d r rs
+        RCoRCoInst r1 r2 -> bumpRCo rt d r2 (bumpRCo rt d r1 rs)
+        RCoField _ _ xs kos es r -> bumpRCo rt d r (bumpExprs rt d es (bumpRArgs rt d kos (bumpTys rt d xs D.RNom rs)))
+        RCoSizeArr _ r -> bumpRCo rt d r rs
+        RCoSizeArrCod r -> bumpRCo rt d r rs
+
     bumpExpr rt d expr rs = case expr of
         EMatch _ -> rs
         EMultOne -> rs
@@ -4468,47 +4537,47 @@ inferSigRoles sig = go (map initDecl sig)
         ESizeFin e -> bumpExpr rt d e rs
         ESizeInfty -> rs
         EVar x -> bumpVar d (natToInt x) D.RNom rs
-        ELam _ _ _ b -> bumpExpr rt (d + 1) b rs
-        ELamR _ _ _ _ b -> bumpExpr rt (d + 1) b rs
+        ELam _ mp a b -> bumpExpr rt (d + 1) b (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs))
+        ELamR _ _ mp a b -> bumpExpr rt (d + 1) b (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs))
         EApp f a -> bumpExpr rt d a (bumpExpr rt d f rs)
-        ETLam _ _ b -> bumpExpr rt (d + 1) b rs
+        ETLam _ k b -> bumpExpr rt (d + 1) b (bumpKind rt d k rs)
         ETApp e t -> bumpTy rt d t D.RNom (bumpExpr rt d e rs)
-        ECoLam _ _ b -> bumpExpr rt (d + 1) b rs
-        ECoLamR _ _ b -> bumpExpr rt (d + 1) b rs
+        ECoLam t1 t2 b -> bumpExpr rt (d + 1) b (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs))
+        ECoLamR t1 t2 b -> bumpExpr rt (d + 1) b (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs))
         ECoApp f _ -> bumpExpr rt d f rs
         ECoAppR f _ -> bumpExpr rt d f rs
         ECast e _ -> bumpExpr rt d e rs
-        ECastR e _ -> bumpExpr rt d e rs
-        ESubMult e _ -> bumpExpr rt d e rs
-        ESizeOrdLam _ b -> bumpExpr rt (d + 1) b rs
-        ESizeSubLam _ _ b -> bumpExpr rt (d + 1) b rs
+        ECastR e rco -> bumpRCo rt d rco (bumpExpr rt d e rs)
+        ESubMult e sc -> bumpSubMult rt d sc (bumpExpr rt d e rs)
+        ESizeOrdLam p b -> bumpExpr rt (d + 1) b (bumpTy rt d p D.RNom rs)
+        ESizeSubLam a b0 b -> bumpExpr rt (d + 1) b (bumpTy rt d b0 D.RNom (bumpTy rt d a D.RNom rs))
         ESizeOrdApp f _ -> bumpExpr rt d f rs
         ESizeSubApp f _ -> bumpExpr rt d f rs
-        EDelay _ _ _ e -> bumpExpr rt d e rs
-        EForce _ _ e -> bumpExpr rt d e rs
-        ECoerceSize e _ -> bumpExpr rt d e rs
-        ECloseCo _ body -> bumpExpr rt (d + 1) body rs
-        EPack _ w e -> bumpExpr rt d e (bumpTy rt d w D.RNom rs)
-        EUnpack _ _ p _ b -> bumpExpr rt (d + 2) b (bumpExpr rt d p rs)
-        EObservedField _ cur _ -> bumpExpr rt d cur rs
-        EPrivateField _ _ cur -> bumpExpr rt d cur rs
-        EObservedCase _ p q _ arms -> bumpExprs rt (d + 2) arms (bumpExpr rt d q (bumpExpr rt d p rs))
-        EUnpackNested _ p _ arms -> bumpExprs rt (d + 2) arms (bumpExpr rt d p rs)
-        EUnpackCase _ p _ arms -> bumpExprs rt (d + 1) arms (bumpExpr rt d p rs)
-        EUnpackPack _ _ w e body -> bumpExpr rt (d + 2) body (bumpExpr rt d e (bumpTy rt d w D.RNom rs))
-        ECon _ _ _ _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom rs)
-        ECaseMatch e _ m u -> bumpExpr rt d u (bumpExpr rt d m (bumpExpr rt d e rs))
+        EDelay _ i f e -> bumpExpr rt d e (bumpTy rt d f D.RNom (bumpTy rt d i D.RNom rs))
+        EForce j _ e -> bumpTy rt d j D.RNom (bumpExpr rt d e rs)
+        ECoerceSize e sc -> bumpSizeSub rt d sc (bumpExpr rt d e rs)
+        ECloseCo tgt body -> bumpExpr rt (d + 1) body (bumpCloseCo rt d tgt rs)
+        EPack sc w e -> bumpExpr rt d e (bumpTy rt d w D.RNom (bumpTy rt d sc D.RNom rs))
+        EUnpack mp sc p _ b -> bumpExpr rt (d + 2) b (bumpExpr rt d p (bumpTy rt d sc D.RNom (bumpTy rt d mp D.RNom rs)))
+        EObservedField _ cur term -> bumpExpr rt d term (bumpExpr rt d cur rs)
+        EPrivateField sc orig cur -> bumpExpr rt d cur (bumpExpr rt d orig (bumpTy rt d sc D.RNom rs))
+        EObservedCase sc p q r arms -> bumpExprs rt (d + 2) arms (bumpTy rt d r D.RNom (bumpExpr rt d q (bumpExpr rt d p (bumpTy rt d sc D.RNom rs))))
+        EUnpackNested sc p r arms -> bumpExprs rt (d + 2) arms (bumpTy rt d r D.RNom (bumpExpr rt d p (bumpTy rt d sc D.RNom rs)))
+        EUnpackCase sc p r arms -> bumpExprs rt (d + 1) arms (bumpTy rt d r D.RNom (bumpExpr rt d p (bumpTy rt d sc D.RNom rs)))
+        EUnpackPack mp sc w e body -> bumpExpr rt (d + 2) body (bumpExpr rt d e (bumpTy rt d w D.RNom (bumpTy rt d sc D.RNom (bumpTy rt d mp D.RNom rs))))
+        ECon _ _ ts _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom (bumpTys rt d ts D.RNom rs))
+        ECaseMatch e r m u -> bumpExpr rt d u (bumpExpr rt d m (bumpTy rt d r D.RNom (bumpExpr rt d e rs)))
         EIntAdd _ a b -> bumpExpr rt d b (bumpExpr rt d a rs)
         ESolo e -> bumpExpr rt d e rs
         ECaseSolo p arm -> bumpExpr rt d arm (bumpExpr rt d p rs)
-        ECaseLit e _ _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpExpr rt d e rs))
-        ECase _ e _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
-        ECaseR _ _ e _ _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
-        ELet _ _ a b -> bumpExpr rt (d + 1) b (bumpExpr rt d a rs)
-        EFix _ e -> bumpExpr rt (d + 1) e rs
+        ECaseLit e r _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpTy rt d r D.RNom (bumpExpr rt d e rs)))
+        ECase q e r alts -> bumpExprs rt d alts (bumpTy rt d r D.RNom (bumpExpr rt d e (bumpTy rt d q D.RNom rs)))
+        ECaseR q i e _ r alts -> bumpExprs rt d alts (bumpTy rt d r D.RNom (bumpExpr rt d e (bumpTy rt d i D.RNom (bumpTy rt d q D.RNom rs))))
+        ELet mp ty a b -> bumpExpr rt (d + 1) b (bumpExpr rt d a (bumpTy rt d ty D.RNom (bumpTy rt d mp D.RNom rs)))
+        EFix a e -> bumpExpr rt (d + 1) e (bumpTy rt d a D.RNom rs)
         ETy t -> bumpTy rt d t D.RNom rs
         ELit _ -> rs
-        EAbsurd _ _ -> rs
+        EAbsurd r _ -> bumpTy rt d r D.RNom rs
 
     bumpKinds _ [] _ rsRev = rsRev
     bumpKinds _ (_ : _) [] rsRev = rsRev

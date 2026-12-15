@@ -469,12 +469,12 @@ testScoping =
                  in sigDeclOk && rawCtxOk && rawKindOk && rawTypeOk && rawKCoOk && rawCoOk && rawRCoOk
         rawFieldCoOk =
             case coBothRawScoped
-                c62LamBoxSig
+                c62BoxSig
                 []
-                c62LamBoxCoTerm
-                c62LamBoxWfSig
+                c62BoxUnitFieldCoTerm
+                c62BoxWfSig
                 EmptyCtx
-                c62LamBoxCo of
+                c62BoxUnitFieldCo of
                 CoBothRawScoped (I.ImageCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
      in rtOk && uOk && ctxOk && sigOk && rawFieldCoOk
 
@@ -1975,12 +1975,12 @@ testRegularity =
         kTmOk =
             wfResultKindSize
                 ( kindRegularity
-                    c62LamBoxSig
+                    c62BoxSig
                     []
-                    c62LamBoxLeftTy
-                    c62LamBoxWfSig
+                    (TPro Zero Zero [] [])
+                    c62BoxWfSig
                     EmptyCtx
-                    c62LamBoxLeftKind
+                    c62BoxUnitKind
                 )
                 > 0
         dUnit :: HasType testBoxSig [] (ECon Zero Zero [] [] [] [] []) (TCon Zero)
@@ -1991,12 +1991,12 @@ testRegularity =
                 KCoEndWfs w1 w2 -> wfKindSize w1 > 0 && wfKindSize w2 > 0
         coFieldOk =
             case coRegularity
-                c62LamBoxSig
+                c62BoxSig
                 []
-                c62LamBoxCoTerm
-                c62LamBoxWfSig
+                c62BoxUnitFieldCoTerm
+                c62BoxWfSig
                 EmptyCtx
-                c62LamBoxCo of
+                c62BoxUnitFieldCo of
                 CoEndKinds h1 h2 -> kindSize h1 > 0 && kindSize h2 > 0
         dNew :: RCoHas testBoxSig [] (RCoNew (Succ Zero) []) (TCon (Succ Zero)) (TCon Zero)
         dNew = RCNew (LThere LHere) KArgsNil
@@ -2005,7 +2005,7 @@ testRegularity =
                 CoEndKinds h1 h2 -> kindSize h1 > 0 && kindSize h2 > 0
      in kBoxOk && kPrimOk && kSoloOk && kConOk && kTmOk && tyOk && kcoOk && coFieldOk && rcoNewOk
 
--- | Test C.60 type constant kinds shape, C.62 part 2 kind joinability, RSField role soundness, and the RoleExpr counterexample.
+-- | Test C.60 type constant kinds shape, C.62 part 2 kind joinability, and RSField/RoleExpr/RoleRCo role soundness.
 testKindComplete :: Bool
 testKindComplete =
     let hkBoxUnit :: HasKind testBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
@@ -2044,11 +2044,22 @@ testKindComplete =
                 _refuteRep = c62BoxRepUnsound
              in case inferLeastRoles testBoxSig c62BoxWfSig of
                     HasLeastRoles rt _ -> rt == [[], [], [RNom]]
-        c62CounterexOk =
-            coSize c62LamBoxCo > 0
-                && kindSize c62LamBoxLeftKind > 0
-                && kindSize c62LamBoxRightKind > 0
-     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLRigidOk && c62AppLNoHiddenOk && c62NthOk && boxNomOk && c62CounterexOk
+        lamBoxNomOk =
+            let _refutePhant :: RolesSig c62LamBoxSig [[], [], [RPhant]] -> Bool
+                _refutePhant = c62LamBoxPhantUnsound
+                _refuteRep :: RolesSig c62LamBoxSig [[], [], [RRep]] -> Bool
+                _refuteRep = c62LamBoxRepUnsound
+             in case inferLeastRoles c62LamBoxSig c62LamBoxWfSig of
+                    HasLeastRoles rt _ -> rt == [[], [], [RNom]]
+        castRBoxNomOk =
+            let _refutePhant :: RolesSig c62CastRBoxSig [[RPhant], [RPhant]] -> Bool
+                _refutePhant = c62CastRBoxPhantUnsound
+                _refuteRep :: RolesSig c62CastRBoxSig [[RPhant], [RRep]] -> Bool
+                _refuteRep = c62CastRBoxRepUnsound
+             in case inferLeastRoles c62CastRBoxSig c62CastRBoxWfSig of
+                    HasLeastRoles rt _ -> rt == [[RPhant], [RNom]]
+        fieldCoOk = coSize c62BoxUnitFieldCo > 0 && kindSize c62BoxUnitKind > 0
+     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLRigidOk && c62AppLNoHiddenOk && c62NthOk && boxNomOk && lamBoxNomOk && castRBoxNomOk && fieldCoOk
 
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
@@ -2065,7 +2076,7 @@ appendixCTests =
     , ("Appendix C.30/C.31 mixed expression spines, telescope application, inversion, and C.30 counterexample", testAppSpine)
     , ("Appendix C.37 iterated vector substitution across all seven judgments and bridges", testVecSubst)
     , ("Appendix C.43/C.44/C.89 unconditional kind, typing, and proposition regularity", testRegularity)
-    , ("Appendix C.60/C.62(2) type constant kinds shape, kind joinability, RSField soundness, and RoleExpr counterexample", testKindComplete)
+    , ("Appendix C.60/C.62(2) type constant kinds shape, kind joinability, and RSField/RoleExpr/RoleRCo soundness", testKindComplete)
     , ("Appendix C.75/C.78/C.86 canonical forms, open progress, and open reflection in IrrelOnly", testOpenEval)
     , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
     , ("Appendix C.90 nominal congruence lifting across the supported fragment", testCongruence)

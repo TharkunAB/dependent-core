@@ -1272,11 +1272,11 @@ joinRoleSubstParamsEU ::
 joinRoleSubstParamsEU _ _ _ _ _ (ELit _) _ _ RELit = joinNomRefl
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EVar p) sl ja (REVar l ge) =
     unJRNom (joinRoleNthU sig rt rs bs1 bs2 p RNom sl ja l ge)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELam _ _ _ b) sl ja (RELam rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELam _ _ _ b) sl ja (RELam _ _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELamR _ _ _ _ b) sl ja (RELamR rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELamR _ _ _ _ b) sl ja (RELamR _ _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
@@ -1311,7 +1311,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EApp f a) sl ja (REApp rf ra) =
         (substParamsU bs2 (eraseE a))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 a sl ja ra)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ETLam _ _ b) sl ja (RETLam rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ETLam _ _ b) sl ja (RETLam _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
@@ -1323,11 +1323,11 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ETApp e t) sl ja (RETApp re rt0) =
         (substParamsU bs2 (eraseTy t))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
         (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 t RNom sl ja rt0))
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoLam _ _ b) sl ja (RECoLam rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoLam _ _ b) sl ja (RECoLam _ _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoLamR _ _ b) sl ja (RECoLamR rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoLamR _ _ b) sl ja (RECoLamR _ _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
@@ -1349,11 +1349,11 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoAppR f _) sl ja (RECoAppR rf) =
         joinNomRefl
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECast e _) sl ja (RECast re) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECastR e _) sl ja (RECastR re) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECastR e _) sl ja (RECastR re _) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESubMult e _) sl ja (RESubMult re) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESubMult e _) sl ja (RESubMult re _) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack _ rw re) =
     joinNomPack
         (substParamsU bs1 (eraseTy w))
         (substParamsU bs2 (eraseTy w))
@@ -1361,9 +1361,9 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
         (substParamsU bs2 (eraseE e))
         (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EObservedField _ p _) sl ja (REObservedField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPrivateField _ _ p) sl ja (REPrivateField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
-joinRoleSubstParamsEU sig rt rs bs cs (EObservedCase _ p q _ arms) sl ja (REObservedCase rp rq ra) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EObservedField _ p _) sl ja (REObservedField rp _) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPrivateField _ _ p) sl ja (REPrivateField _ _ rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
+joinRoleSubstParamsEU sig rt rs bs cs (EObservedCase _ p q _ arms) sl ja (REObservedCase _ rp rq _ ra) =
     let x = UOpen (eraseE p) (UVar Zero)
         w = UOpen (eraseE q) (UVar (Succ Zero))
         xb = substParamsU bs x
@@ -1383,7 +1383,7 @@ joinRoleSubstParamsEU sig rt rs bs cs (EObservedCase _ p q _ arms) sl ja (REObse
                         (substParamsUs (xc : wc : cs) (eraseEs arms))
                         (joinNomProjection (UVar Zero) jq)
                         (joinRoleSubstParamsEsU sig rt (RNom : RNom : rs) (xb : wb : bs) (xc : wc : cs) arms sl (JRACons (JRNom jx) (JRACons (JRNom jw) ja)) ra)
-joinRoleSubstParamsEU sig rt rs bs cs (EUnpackNested _ pkg _ arms) sl ja (REUnpackNested rp ra) =
+joinRoleSubstParamsEU sig rt rs bs cs (EUnpackNested _ pkg _ arms) sl ja (REUnpackNested _ rp _ ra) =
     let bs1 = UVar Zero : shiftUs Zero bs
         cs1 = UVar Zero : shiftUs Zero cs
         bs2 = UVar Zero : shiftUs Zero bs1
@@ -1420,7 +1420,7 @@ joinRoleSubstParamsEU sig rt rs bs cs (EUnpackNested _ pkg _ arms) sl ja (REUnpa
                                             (UOpen (UVar Zero) b2)
                                             (joinRoleSubstParamsEU sig rt rs bs cs pkg sl ja rp)
                                             (joinNomOpen (UVar Zero) (UVar Zero) b1 b2 joinNomRefl jb)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpackCase rp ra) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpackCase _ rp _ ra) =
     case sameLenUShift Zero rs bs1 of
         Refl ->
             let ws1 = UVar Zero : shiftUs Zero bs1
@@ -1445,7 +1445,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpa
                                     joinNomRefl
                                     (joinArgsNomShift Zero as1 as2 (joinRoleSubstParamsEsU sig rt (RNom : rs) ws1 ws2 arms sl js ra))
                                 )
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpack _ _ pkg _ body) sl ja (REUnpack rp rb) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpack _ _ pkg _ body) sl ja (REUnpack _ _ rp rb) =
     case paramsOpenU bs1 (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
         Refl -> case paramsOpenU bs2 (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
             Refl -> case sameLenUShift Zero rs bs1 of
@@ -1463,7 +1463,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpack _ _ pkg _ body) sl ja (REUnpack
                             (substParamsU bs2 (UOpen (eraseE pkg) (UVar Zero)))
                             (joinNomLam (joinRoleSubstParamsEU sig rt (RNom : RNom : rs) as bs body sl js rb))
                             (joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 pkg sl ja rp))
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackPack _ _ w payload body) sl ja (REUnpackPack rw re rb) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackPack _ _ w payload body) sl ja (REUnpackPack _ _ rw re rb) =
     case paramsOpenU bs1 (eraseTy w) (eraseE body) of
         Refl -> case paramsOpenU bs2 (eraseTy w) (eraseE body) of
             Refl -> case sameLenUShift Zero rs bs1 of
@@ -1481,14 +1481,14 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackPack _ _ w payload body) sl ja (
                             (substParamsU bs2 (eraseE payload))
                             (joinNomLam (joinRoleSubstParamsEU sig rt (RNom : RNom : rs) as bs body sl js rb))
                             (joinRoleSubstParamsEU sig rt rs bs1 bs2 payload sl ja re)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECon d i _ ord xs kos es) sl ja (RECon rxs res) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECon d i _ ord xs kos es) sl ja (RECon _ rxs res) =
     joinNomCon
         (Succ d)
         i
         (substParamsUs bs1 (conArgsUOrd ord xs kos es))
         (substParamsUs bs2 (conArgsUOrd ord xs kos es))
         (joinRoleSubstParamsConArgsU sig rt rs bs1 bs2 ord xs kos es sl ja rxs res)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseMatch e _ m u) sl ja (RECaseMatch re rm ru) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseMatch e _ m u) sl ja (RECaseMatch re _ rm ru) =
     joinNomCase
         (substParamsU bs1 (eraseE e))
         (substParamsU bs2 (eraseE e))
@@ -1499,7 +1499,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseMatch e _ m u) sl ja (RECaseMatch 
             (joinRoleSubstParamsEU sig rt rs bs1 bs2 m sl ja rm)
             (ACons2 (joinRoleSubstParamsEU sig rt rs bs1 bs2 u sl ja ru) ANil2)
         )
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECase _ e _ alts) sl ja (RECase re ralts) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECase _ e _ alts) sl ja (RECase _ re _ ralts) =
     joinNomCase
         (substParamsU bs1 (eraseE e))
         (substParamsU bs2 (eraseE e))
@@ -1507,7 +1507,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECase _ e _ alts) sl ja (RECase re ralt
         (substParamsUs bs2 (eraseEs alts))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
         (joinRoleSubstParamsEsU sig rt rs bs1 bs2 alts sl ja ralts)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseLit e _ _ alts def) sl ja (RECaseLit re ra rd) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseLit e _ _ alts def) sl ja (RECaseLit re _ ra rd) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let as = UVar Zero : shiftUs Zero bs1
             bs = UVar Zero : shiftUs Zero bs2
@@ -1522,7 +1522,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseLit e _ _ alts def) sl ja (RECaseL
                 (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
                 (joinRoleSubstParamsEsU sig rt (RNom : rs) as bs alts sl ja' ra)
                 (joinRoleSubstParamsEU sig rt (RNom : rs) as bs def sl ja' rd)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseR _ _ e _ _ alts) sl ja (RECaseR re ralts) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseR _ _ e _ _ alts) sl ja (RECaseR _ _ re _ ralts) =
     joinNomCaseR
         (substParamsU bs1 (eraseE e))
         (substParamsU bs2 (eraseE e))
@@ -1530,7 +1530,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseR _ _ e _ _ alts) sl ja (RECaseR r
         (substParamsUs bs2 (eraseEs alts))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
         (joinRoleSubstParamsEsU sig rt rs bs1 bs2 alts sl ja ralts)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELet _ _ a b) sl ja (RELet ra rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELet _ _ a b) sl ja (RELet _ _ ra rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomApp
@@ -1540,7 +1540,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELet _ _ a b) sl ja (RELet ra rb) = cas
                 (substParamsU bs2 (eraseE a))
                 (joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb))
                 (joinRoleSubstParamsEU sig rt rs bs1 bs2 a sl ja ra)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EFix _ e) sl ja (REFix re) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EFix _ e) sl ja (REFix _ re) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomFix (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) e sl ja' re)
@@ -1559,7 +1559,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EMultMul p q) sl ja (REMultMul rp rq) =
             (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp))
             (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 q sl ja rq)) ANil2)
         )
-joinRoleSubstParamsEU _ _ _ _ _ (EAbsurd _ _) _ _ REAbsurd = joinNomRefl
+joinRoleSubstParamsEU _ _ _ _ _ (EAbsurd _ _) _ _ (REAbsurd _) = joinNomRefl
 joinRoleSubstParamsEU _ _ _ _ _ ESize0 _ _ RESize0 = joinNomRefl
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeUp i) sl ja (RESizeUp ri) =
     joinNomNode
@@ -1586,11 +1586,11 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeFin i) sl ja (RESizeFin ri) =
         [UNom (substParamsU bs2 (eraseE i))]
         (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 i sl ja ri)) ANil2)
 joinRoleSubstParamsEU _ _ _ _ _ ESizeInfty _ _ RESizeInfty = joinNomRefl
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeOrdLam _ b) sl ja (RESizeOrdLam rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeOrdLam _ b) sl ja (RESizeOrdLam _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeSubLam _ _ b) sl ja (RESizeSubLam rb) = case sameLenUShift Zero rs bs1 of
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeSubLam _ _ b) sl ja (RESizeSubLam _ _ rb) = case sameLenUShift Zero rs bs1 of
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
@@ -1610,7 +1610,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeSubApp f _) sl ja (RESizeSubApp rf
         (nthU [] Zero)
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
         joinNomRefl
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (EDelay _ _ _ g) sl ja (REDelay rg) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EDelay _ _ _ g) sl ja (REDelay _ _ rg) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 g sl ja rg
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EForce j _ d) sl ja (REForce rj rd) =
     joinNomApp
@@ -1627,9 +1627,9 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EForce j _ d) sl ja (REForce rj rd) =
             (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))
         )
         joinNomRefl
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoerceSize e _) sl ja (RECoerceSize re) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoerceSize e _) sl ja (RECoerceSize re _) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
-joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECloseCo tgt body) sl ja (RECloseCo rb) =
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECloseCo tgt body) sl ja (RECloseCo _ rb) =
     case sameLenUShift Zero rs bs1 of
         Refl -> case paramsEraseCloseCoU bs1 tgt (eraseE body) of
             Refl -> case paramsEraseCloseCoU bs2 tgt (eraseE body) of

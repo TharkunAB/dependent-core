@@ -6,9 +6,9 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns -Werror=unused-imports #-}
 
 {- | Type constant kinds shape (Lemma C.60), kind joinability for nominal
-coercions (Lemma C.62 part 2), role-soundness proofs for dependent fields
-under 'RSField', and a machine-checked counterexample showing the remaining
-'RoleExpr' annotation prerequisite for unrestricted Lemma C.62 part 2.
+coercions (Lemma C.62 part 2), and role-soundness proofs for dependent fields
+('RSField') and type-level expression annotations and representational casts
+('RoleExpr', 'RoleRCo').
 
 See Note [Type constant kinds shape (Lemma C.60)] and
 Note [Dependent field roles and C.62 part 2].
@@ -36,29 +36,34 @@ module DHCore.Dep.AppendixC.KindComplete (
     completeDelayedFnKind,
 
     -- * Dependent field role soundness (Box rejects [RRep] under strengthened RSField)
+    c62UnitVal (..),
     c62BoxSig (..),
     c62BoxRT (..),
     c62BoxWfSig,
     c62BoxRolesSig,
     c62BoxRepUnsound,
     c62BoxLeastRoles,
+    c62BoxUnitRCo (..),
+    c62BoxUnitFieldCoTerm (..),
+    c62BoxUnitFieldCo,
+    c62BoxUnitKind,
 
-    -- * Remaining RoleExpr counterexample to unrestricted Lemma C.62 part 2
-    c62UnitVal (..),
+    -- * Expression annotation and cast role soundness (LamBox and CastRBox reject [RPhant]/[RRep])
     c62LamBoxSig (..),
     c62LamBoxRT (..),
     c62LamBoxWfSig,
     c62LamBoxRolesSig,
+    c62LamBoxPhantUnsound,
+    c62LamBoxRepUnsound,
     c62LamBoxLeastRoles,
-    c62LamBoxRCo (..),
-    c62LamBoxCoTerm (..),
-    c62LamBoxLeftTy (..),
-    c62LamBoxRightTy (..),
-    c62LamBoxCo,
-    c62LamBoxLeftKind,
-    c62LamBoxRightKind,
-    c62LamBoxKindsNotJoin,
-    c62UnrestrictedFalse,
+    c62CastRBoxExpr (..),
+    c62CastRBoxSig (..),
+    c62CastRBoxRT (..),
+    c62CastRBoxWfSig,
+    c62CastRBoxRolesSig,
+    c62CastRBoxPhantUnsound,
+    c62CastRBoxRepUnsound,
+    c62CastRBoxLeastRoles,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidCos (..), DevoidKCo (..), devoidUnion)
@@ -258,6 +263,8 @@ import DHCore.Dep.Typing (
     RoleGe (..),
     RoleKind (..),
     RoleKinds (..),
+    RoleRArgs (..),
+    RoleRCo (..),
     RoleSlots (..),
     RoleTy (..),
     RoleTys (..),
@@ -333,48 +340,30 @@ pure nominal constructors, 'CCon', 'CNthCon' via C.60, 'CNthPro', 'CApp',
 'CGRefl', 'CGReflFun', 'CLam', 'CLamR', 'CTLam', 'CCoLam', 'CFix', 'CLet',
 'CAbsurd', size formers, and non-hidden 'CDelayedFn').
 
-Strengthened 'RSField' ('fieldSlotRole' in "DHCore.Dep.Typing") requires
-'RNom' on any constructor field type whose binder occurs free in a later
-slot, matching GHC's role inference. Consequently, the dependent-field
-signature 'c62BoxSig':
+Both role-soundness prerequisites discovered by closed counterexamples to
+unrestricted C.62 part 2 are now closed, matching GHC's role inference:
 
-  * 0: data Unit = MkUnit
-  * 1: newtype Age = MkAge Unit
-  * 2: data Box (a :: Type) = MkBox (x :: a) (c :: x ~N x)
+  1. Strengthened 'RSField' ('fieldSlotRole' in "DHCore.Dep.Typing")
+     demands 'RNom' on any constructor field whose binder occurs free in a
+     later slot. The dependent-field signature 'c62BoxSig' now rejects
+     @[RRep]@ ('c62BoxRepUnsound') and receives least role @[RNom]@
+     ('c62BoxLeastRoles').
+  2. Strengthened 'RoleExpr' (with 'RoleRCo', 'RoleRArgs', 'RoleSubMultCo',
+     'RoleSizeSubEv', and 'RoleCloseCoTarget') demands 'RNom' on every
+     type, kind, representational cast, sub-multiplicity, size-subtyping,
+     and continuity annotation inside type-level expressions. Both
+     'c62LamBoxSig' (lambda domain annotation) and 'c62CastRBoxSig'
+     (representational phantom cast @RCoCon Phant [RAPhant Unit a]@) now
+     reject @[RPhant]@ and @[RRep]@ ('c62LamBoxPhantUnsound',
+     'c62LamBoxRepUnsound', 'c62CastRBoxPhantUnsound',
+     'c62CastRBoxRepUnsound') and receive least role @[RNom]@
+     ('c62LamBoxLeastRoles', 'c62CastRBoxLeastRoles').
 
-now rejects @[RRep]@ ('c62BoxRepUnsound') and receives least sound role
-@[RNom]@ ('c62BoxLeastRoles').
-
-However, unrestricted C.62 part 2 is STILL false in the empty context
-@g = []@ for 'CFieldR' because 'RoleExpr' only tracks variables that
-survive erasure and ignores type annotations inside expressions (for
-example the domain annotation @a@ in 'RELam'). This module mechanizes a
-closed counterexample ('c62LamBoxSig', 'c62LamBoxCo',
-'c62UnrestrictedFalse'):
-
-  * Signature 'c62LamBoxSig':
-      0: data Unit = MkUnit
-      1: newtype Age = MkAge Unit
-      2: data LamBox (a :: Type) = MkLamBox (c :: (\(_ :: a) -> MkUnit) ~N (\(_ :: a) -> MkUnit))
-  * 'RELam' ignores the domain annotation @a@, so @LamBox@ receives least
-    sound role @[RPhant]@ ('c62LamBoxLeastRoles').
-  * Therefore @RCoCon LamBox [RAPhant Age Unit]@ proves @LamBox Age ~R LamBox Unit@.
-  * Applying 'CFieldR' at 'SAEqL' derives a closed nominal coercion
-    @CoHas c62LamBoxSig [] c62LamBoxCoTerm (TTm (\(_ :: Age) -> MkUnit)) (TTm (\(_ :: Unit) -> MkUnit))@
-    whose left endpoint has kind @KTy (Age -> Unit)@ and whose right
-    endpoint has kind @KTy (Unit -> Unit)@, while their erased kinds are
-    provably not nominally joinable ('c62LamBoxKindsNotJoin').
-
-Two concrete prerequisites therefore remain before adding an irreducible
-kind-coercion rule @KCoKind :: CoHas co t1 t2 -> KCoHas (KCoKind co) k1 k2@:
-
-  1. Role checking of annotations in 'RoleExpr' (domain, binder, return,
-     and constructor type annotations) and kind coercions in 'RTCast', so
-     'CFieldR' cannot equate expressions whose types differ across a
-     phantom or representational coercion.
-  2. Recording or recovering endpoint kinds on 'TCoArr' for 'CCoArrL' and
-     'CCoArrR', so representational newtype unfolding preserves endpoint
-     kinds across nominal coercion arrows.
+Only one syntax-level prerequisite remains for Stage 11c-4 Part 2 (adding
+irreducible @KCoKind :: CoHas co t1 t2 -> KCoHas (KCoKind co) k1 k2@):
+recording endpoint kinds on 'TCoArr' (so representational unfolding preserves
+endpoint kinds across 'CCoArrL'/'CCoArrR'), together with proving 'CFieldR'
+kind joinability over the strengthened 'RoleSlots'/'RoleExpr' judgments.
 -}
 
 --------------------------------------------------------------------------------
@@ -2120,7 +2109,52 @@ c62BoxLeastRoles = MkLeastRoles c62BoxRolesSig $ \rs' -> case rs' of
 c62UnitVal :: Expr
 c62UnitVal = ECon Zero Zero [] [] [] [] []
 
-{- | Remaining 'RoleExpr' counterexample signature:
+-- | Closed representational coercion @Box Unit ~R Box Unit@ at nominal argument role.
+c62BoxUnitRCo :: RCo
+c62BoxUnitRCo = RCoCon (Succ (Succ Zero)) [RANom (CoRefl (TCon Zero))]
+
+-- | Closed nominal coercion term produced by 'CFieldR' at 'SAEqL' of @Box Unit@.
+c62BoxUnitFieldCoTerm :: Co
+c62BoxUnitFieldCoTerm = CoFieldR Zero (Succ Zero) [] [RANom (CoRefl (TPro Zero Zero [] []))] [c62UnitVal] c62BoxUnitRCo
+
+-- | Closed kinding @TPro Zero Zero [] [] :: KTy Unit@ in 'c62BoxSig'.
+c62BoxUnitKind :: HasKind c62BoxSig [] (TPro Zero Zero [] []) (KTy (TCon Zero))
+c62BoxUnitKind = KPro (LookupAlg LHere AlgInd) KArgsNil LHere FieldsOfNil KFieldsNil
+
+-- | Closed 'CFieldR' derivation on @Box Unit@ in 'c62BoxSig'.
+c62BoxUnitFieldCo :: CoHas c62BoxSig [] c62BoxUnitFieldCoTerm (TPro Zero Zero [] []) (TTm (ECastR c62UnitVal (RCoField Zero Zero [] [RANom (CoRefl (TPro Zero Zero [] []))] [c62UnitVal] c62BoxUnitRCo)))
+c62BoxUnitFieldCo =
+    let dUnit :: HasTypeM Irrel c62BoxSig [] c62UnitVal (TCon Zero)
+        dUnit = TyCon (LookupAlg LHere AlgInd) LHere KArgsNil SlotsNil
+        dBoxUnit :: HasKind c62BoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
+        dBoxUnit = KApp (KCon (LThere (LThere LHere))) (KCon LHere) TRKType
+        dBoxRCo :: RCoHas c62BoxSig [] c62BoxUnitRCo (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) (TApp (TCon (Succ (Succ Zero))) (TCon Zero))
+        dBoxRCo = RCCon c62BoxRolesSig (LThere (LThere LHere)) (RCoArgsNom (CRefl (KCon LHere)) RCoArgsNil) dBoxUnit dBoxUnit
+        dSlots ::
+            SlotsOkM
+                Irrel
+                c62BoxSig
+                []
+                [SField TMultMany (TVar Zero), SEq (MkEqn (TVar Zero) (TVar Zero))]
+                []
+                [RANom (CoRefl (TPro Zero Zero [] []))]
+                [c62UnitVal]
+                [ArgTy (TCon Zero)]
+        dSlots = SlotsField dUnit (SlotsEq (CRefl c62BoxUnitKind) SlotsNil)
+     in CFieldR
+            dBoxRCo
+            Refl
+            Refl
+            (LookupAlg (LThere (LThere LHere)) AlgInd)
+            LHere
+            Refl
+            Refl
+            (SAFieldThere SAEqL)
+            dSlots
+            Refl
+            Refl
+
+{- | Lambda-annotation signature:
   * 0: @data Unit = MkUnit@
   * 1: @newtype Age = MkAge Unit@
   * 2: @data LamBox (a :: Type) = MkLamBox (c :: (\(_ :: a) -> MkUnit) ~N (\(_ :: a) -> MkUnit))@
@@ -2141,9 +2175,9 @@ c62LamBoxSig =
         ]
     ]
 
--- | Least sound role table of 'c62LamBoxSig': @LamBox@ receives @[RPhant]@ under 'RELam'.
+-- | Least sound role table of 'c62LamBoxSig': @LamBox@ receives @[RNom]@ under strengthened 'RELam'.
 c62LamBoxRT :: RoleTable
-c62LamBoxRT = [[], [], [RPhant]]
+c62LamBoxRT = [[], [], [RNom]]
 
 -- | Well-formedness proof for 'c62LamBoxSig'.
 c62LamBoxWfSig :: WfSig c62LamBoxSig
@@ -2180,7 +2214,7 @@ c62LamBoxWfSig =
                 )
             )
 
--- | Soundness of 'c62LamBoxRT' for 'c62LamBoxSig' under 'RELam'.
+-- | Soundness of 'c62LamBoxRT' for 'c62LamBoxSig' under strengthened 'RELam'.
 c62LamBoxRolesSig :: RolesSig c62LamBoxSig c62LamBoxRT
 c62LamBoxRolesSig =
     RolesDecl
@@ -2193,8 +2227,8 @@ c62LamBoxRolesSig =
                 (RKCons RKType RKNil)
                 ( RCCons
                     ( RSEq
-                        (RTTm (RELam (RECon RTysNil REsNil)))
-                        (RTTm (RELam (RECon RTysNil REsNil)))
+                        (RTTm (RELam RTMultMany (RTVar LHere RGNom) (RECon RTysNil RTysNil REsNil)))
+                        (RTTm (RELam RTMultMany (RTVar LHere RGNom) (RECon RTysNil RTysNil REsNil)))
                         RSNil
                     )
                     RCNil
@@ -2203,151 +2237,170 @@ c62LamBoxRolesSig =
             )
         )
 
--- | 'c62LamBoxRT' (@[[], [], [RPhant]]@) is the least sound role table of 'c62LamBoxSig'.
+-- | Under strengthened 'RELam', @LamBox@ cannot accept phantom role @[RPhant]@.
+c62LamBoxPhantUnsound :: RolesSig c62LamBoxSig [[], [], [RPhant]] -> r
+c62LamBoxPhantUnsound rs = case rs of
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+        case rge of {}
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotTm ld ra Refl
+
+-- | Under strengthened 'RELam', @LamBox@ cannot accept representational role @[RRep]@.
+c62LamBoxRepUnsound :: RolesSig c62LamBoxSig [[], [], [RRep]] -> r
+c62LamBoxRepUnsound rs = case rs of
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+        case rge of {}
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotTm ld ra Refl
+
+-- | A constructor application spine cannot equal a 'TTm' expression type.
+roleArgsAppNotTm :: forall f u e a rt rs us drs req r'. RoleTy rt rs u r' -> RoleArgs rt rs us drs req -> applyTyArgs (TApp f u) us :~: TTm e -> a
+roleArgsAppNotTm _ RANil eq = case eq of {}
+roleArgsAppNotTm _ (RACons rtv rest) eq = roleArgsAppNotTm @(TApp f u) @_ @e rtv rest eq
+
+-- | A constructor spine cannot equal a 'TTm' expression type.
+roleArgsConNotTm :: forall d e a rt rs us drs req. Lookup rt d drs -> RoleArgs rt rs us drs req -> applyTyArgs (TCon d) us :~: TTm e -> a
+roleArgsConNotTm _ RANil eq = case eq of {}
+roleArgsConNotTm _ (RACons rtv rest) eq = roleArgsAppNotTm @(TCon d) @_ @e rtv rest eq
+
+-- | 'c62LamBoxRT' (@[[], [], [RNom]]@) is the least sound role table of 'c62LamBoxSig'.
 c62LamBoxLeastRoles :: LeastRoles c62LamBoxSig c62LamBoxRT
 c62LamBoxLeastRoles = MkLeastRoles c62LamBoxRolesSig $ \rs' -> case rs' of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) _ RolesNil)) ->
-        ListLECons ListLENil (ListLECons ListLENil (ListLECons (ListLECons (MkRoleLe RGPhant) ListLENil) ListLENil))
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+        ListLECons ListLENil (ListLECons ListLENil (ListLECons (ListLECons (MkRoleLe rge) ListLENil) ListLENil))
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+        roleArgsConNotTm ld ra Refl
 
--- | Representational coercion @LamBox Age ~R LamBox Unit@ via phantom argument.
-c62LamBoxRCo :: RCo
-c62LamBoxRCo = RCoCon (Succ (Succ Zero)) [RAPhant (TCon (Succ Zero)) (TCon Zero)]
+-- | Representational cast expression used in 'c62CastRBoxSig'.
+c62CastRBoxExpr :: Expr
+c62CastRBoxExpr =
+    ECastR
+        (ECon Zero Zero (TMatchability : []) [] [] [] [])
+        (RCoCon Zero (RAPhant TMatchability (TVar Zero) : []))
 
--- | Left endpoint of 'c62LamBoxCo': @TTm (\(_ :: Age) -> MkUnit)@, of kind @KTy (Age -> Unit)@.
-c62LamBoxLeftTy :: Ty
-c62LamBoxLeftTy = TTm (ELam ModeP TMultMany (TCon (Succ Zero)) c62UnitVal)
+{- | Representational-cast signature:
+  * 0: @data Phant (x :: Type) = MkPhant@
+  * 1: @data CastRBox (a :: Type) = MkCRB (c :: TTm (ECastR (MkPhant @Matchability) (RCoCon Phant [RAPhant Matchability a])) ~N ...)@
+-}
+c62CastRBoxSig :: Sig
+c62CastRBoxSig =
+    MkDecl (KType : []) (MkCon [] : [])
+        : MkDecl (KType : []) (MkCon (SEq (MkEqn (TTm c62CastRBoxExpr) (TTm c62CastRBoxExpr)) : []) : [])
+        : []
 
--- | Right endpoint of 'c62LamBoxCo': @TTm (\(_ :: Unit) -> MkUnit)@, of kind @KTy (Unit -> Unit)@.
-c62LamBoxRightTy :: Ty
-c62LamBoxRightTy = TTm (ELam ModeP TMultMany (TCon Zero) c62UnitVal)
+-- | Least sound role table of 'c62CastRBoxSig': @Phant@ is @[RPhant]@ and @CastRBox@ is @[RNom]@.
+c62CastRBoxRT :: RoleTable
+c62CastRBoxRT = [[RPhant], [RNom]]
 
--- | Nominal coercion term produced by 'CFieldR' at 'SAEqL' of @LamBox@.
-c62LamBoxCoTerm :: Co
-c62LamBoxCoTerm = CoFieldR Zero Zero [] [RANom (CoRefl c62LamBoxLeftTy)] [] c62LamBoxRCo
+-- | Soundness of 'c62CastRBoxRT' for 'c62CastRBoxSig' under strengthened 'RECastR'/'RoleRCo'.
+c62CastRBoxRolesSig :: RolesSig c62CastRBoxSig c62CastRBoxRT
+c62CastRBoxRolesSig =
+    let rCast =
+            RTTm
+                ( RECastR
+                    (RECon (RTysCons RTMatchability RTysNil) RTysNil REsNil)
+                    (RRCCon (RRAPhant RTMatchability (RTVar LHere RGNom) RRANil))
+                )
+     in RolesDecl
+            (RKCons RKType RKNil)
+            (RCCons RSNil RCNil)
+            ( RolesDecl
+                (RKCons RKType RKNil)
+                (RCCons (RSEq rCast rCast RSNil) RCNil)
+                RolesNil
+            )
 
--- | Left endpoint kinding: @c62LamBoxLeftTy :: KTy (Age -> Unit)@.
-c62LamBoxLeftKind ::
-    HasKind
-        c62LamBoxSig
-        []
-        c62LamBoxLeftTy
-        (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)))
-c62LamBoxLeftKind =
-    KTm
-        ( TyLam
-            KMultMany
-            (KCon (LThere LHere))
-            (TyCon (LookupAlg LHere AlgInd) LHere KArgsNil SlotsNil)
-            (FreshTyFlag Zero (TCon Zero) Refl)
-        )
-        Refl
-
--- | Right endpoint kinding: @c62LamBoxRightTy :: KTy (Unit -> Unit)@.
-c62LamBoxRightKind ::
-    HasKind
-        c62LamBoxSig
-        []
-        c62LamBoxRightTy
-        (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))
-c62LamBoxRightKind =
-    KTm
-        ( TyLam
-            KMultMany
-            (KCon LHere)
-            (TyCon (LookupAlg LHere AlgInd) LHere KArgsNil SlotsNil)
-            (FreshTyFlag Zero (TCon Zero) Refl)
-        )
-        Refl
-
--- | Closed nominal coercion @CoHas c62LamBoxSig [] c62LamBoxCoTerm c62LamBoxLeftTy c62LamBoxRightTy@.
-c62LamBoxCo :: CoHas c62LamBoxSig [] c62LamBoxCoTerm c62LamBoxLeftTy c62LamBoxRightTy
-c62LamBoxCo =
-    let dLamBoxAge :: HasKind c62LamBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon (Succ Zero))) KType
-        dLamBoxAge = KApp (KCon (LThere (LThere LHere))) (KCon (LThere LHere)) TRKType
-        dLamBoxUnit :: HasKind c62LamBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
-        dLamBoxUnit = KApp (KCon (LThere (LThere LHere))) (KCon LHere) TRKType
-        dLamBoxRCo ::
+-- | Well-formedness proof for 'c62CastRBoxSig'.
+c62CastRBoxWfSig :: WfSig c62CastRBoxSig
+c62CastRBoxWfSig =
+    let hkPhantMatch :: HasKind c62CastRBoxSig [EType KType] (TApp (TCon Zero) TMatchability) KType
+        hkPhantMatch = KApp (KCon LHere) KMatchability TRKType
+        hkPhantA :: HasKind c62CastRBoxSig [EType KType] (TApp (TCon Zero) (TVar Zero)) KType
+        hkPhantA = KApp (KCon LHere) (KVarT EHere) TRKType
+        dPhantRCo ::
             RCoHas
-                c62LamBoxSig
-                []
-                c62LamBoxRCo
-                (TApp (TCon (Succ (Succ Zero))) (TCon (Succ Zero)))
-                (TApp (TCon (Succ (Succ Zero))) (TCon Zero))
-        dLamBoxRCo = RCCon c62LamBoxRolesSig (LThere (LThere LHere)) (RCoArgsPhant RCoArgsNil) dLamBoxAge dLamBoxUnit
-        dSlots ::
-            SlotsOkM
-                Irrel
-                c62LamBoxSig
-                []
-                [SEq (MkEqn (TTm (ELam ModeP TMultMany (TVar Zero) c62UnitVal)) (TTm (ELam ModeP TMultMany (TVar Zero) c62UnitVal)))]
-                []
-                [RANom (CoRefl c62LamBoxLeftTy)]
-                []
-                [ArgTy (TCon (Succ Zero))]
-        dSlots = SlotsEq (CRefl c62LamBoxLeftKind) SlotsNil
-     in CFieldR
-            dLamBoxRCo
-            Refl
-            Refl
-            (LookupAlg (LThere (LThere LHere)) AlgInd)
-            LHere
-            Refl
-            Refl
-            SAEqL
-            dSlots
-            Refl
-            Refl
+                c62CastRBoxSig
+                [EType KType]
+                (RCoCon Zero [RAPhant TMatchability (TVar Zero)])
+                (TApp (TCon Zero) TMatchability)
+                (TApp (TCon Zero) (TVar Zero))
+        dPhantRCo =
+            RCCon
+                c62CastRBoxRolesSig
+                LHere
+                (RCoArgsPhant RCoArgsNil)
+                hkPhantMatch
+                hkPhantA
+        dMkPhant :: HasTypeM Irrel c62CastRBoxSig [EType KType] (ECon Zero Zero [TMatchability] [] [] [] []) (TApp (TCon Zero) TMatchability)
+        dMkPhant = TyCon (LookupAlg LHere AlgInd) LHere (KArgsCons KMatchability KArgsNil) SlotsNil
+        hkCast ::
+            HasKind
+                c62CastRBoxSig
+                [EType KType]
+                (TTm c62CastRBoxExpr)
+                (KTy (TApp (TCon Zero) (TVar Zero)))
+        hkCast = KTm (TyCastR dMkPhant dPhantRCo hkPhantA) Refl
+        castImg ::
+            I.ImageTy
+                (I.Bounds (Succ Zero) (Succ Zero))
+                (TTm c62CastRBoxExpr)
+        castImg =
+            I.ImageTy
+                ( Is
+                    ( I.TTm
+                        ( I.ECastR
+                            (I.ECon Zero Zero [I.TMatchability] [] [] [] [])
+                            (I.RCoCon Zero [I.RAPhant I.TMatchability (I.TVar FZ)])
+                        )
+                    )
+                )
+                Refl
+     in WfDeclsCons
+            (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+            (WfConsCons (WfCon WfSlotsNil) WfConsNil)
+            ( WfDeclsCons
+                (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+                ( WfConsCons
+                    (WfCon (WfSlotsEq hkCast hkCast castImg castImg WfSlotsNil))
+                    WfConsNil
+                )
+                WfDeclsNil
+            )
 
--- | The two endpoint kinds @KTy (Age -> Unit)@ and @KTy (Unit -> Unit)@ are not nominally joinable.
-c62LamBoxKindsNotJoin ::
-    JoinNom
-        c62LamBoxSig
-        (eraseKind (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))))
-        (eraseKind (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))) ->
-    r
-c62LamBoxKindsNotJoin j =
-    case nodeJoinNom
-        [ UVisibility VisibleClass
-        , UNom (eraseTy (TTm (EMatch Unmatchable)))
-        , UNom (eraseTy TMultMany)
-        , eraseTy (TCon (Succ Zero))
-        , UBind (shiftU Zero (eraseTy (TCon Zero)))
-        ]
-        [ UVisibility VisibleClass
-        , UNom (eraseTy (TTm (EMatch Unmatchable)))
-        , UNom (eraseTy TMultMany)
-        , eraseTy (TCon Zero)
-        , UBind (shiftU Zero (eraseTy (TCon Zero)))
-        ]
-        ( unJoinNomKTy
-            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
-            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
-            j
-        ) of
-        NodeJoinNom (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 jDom _)))) ->
-            case nodeJoinNom [] [] jDom of {}
+-- | Under strengthened 'RECastR'/'RoleRCo', @CastRBox@ cannot accept phantom role @[RPhant]@.
+c62CastRBoxPhantUnsound :: RolesSig c62CastRBoxSig [[RPhant], [RPhant]] -> r
+c62CastRBoxPhantUnsound rs = case rs of
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+        case rge of {}
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+        roleArgsConNotTm ld ra Refl
 
--- | Unrestricted Lemma C.62 part 2 remains false in the empty context under 'RELam' ('RoleExpr').
-c62UnrestrictedFalse ::
-    ( forall sig rt g co t1 t2 k1 k2.
-      WfSig sig ->
-      LeastRoles sig rt ->
-      WfCtx sig g ->
-      NoCoer g ->
-      CoHas sig g co t1 t2 ->
-      HasKind sig (relCtx g) t1 k1 ->
-      HasKind sig (relCtx g) t2 k2 ->
-      JoinNom sig (eraseKind k1) (eraseKind k2)
-    ) ->
-    r
-c62UnrestrictedFalse unrestricted =
-    c62LamBoxKindsNotJoin
-        ( unrestricted
-            c62LamBoxWfSig
-            c62LamBoxLeastRoles
-            EmptyCtx
-            NCNil
-            c62LamBoxCo
-            c62LamBoxLeftKind
-            c62LamBoxRightKind
-        )
+-- | Under strengthened 'RECastR'/'RoleRCo', @CastRBox@ cannot accept representational role @[RRep]@.
+c62CastRBoxRepUnsound :: RolesSig c62CastRBoxSig [[RPhant], [RRep]] -> r
+c62CastRBoxRepUnsound rs = case rs of
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+        case rge of {}
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+        roleArgsConNotTm ld ra Refl
+
+-- | 'c62CastRBoxRT' (@[[RPhant], [RNom]]@) is the least sound role table of 'c62CastRBoxSig'.
+c62CastRBoxLeastRoles :: LeastRoles c62CastRBoxSig c62CastRBoxRT
+c62CastRBoxLeastRoles = MkLeastRoles c62CastRBoxRolesSig $ \rs' -> case rs' of
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+        ListLECons
+            (ListLECons (MkRoleLe RGPhant) ListLENil)
+            (ListLECons (ListLECons (MkRoleLe rge) ListLENil) ListLENil)
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+        roleArgsConNotVar ld ra Refl
+    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+        roleArgsConNotTm ld ra Refl

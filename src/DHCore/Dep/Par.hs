@@ -4162,11 +4162,11 @@ parRoleSubstParamsE _ _ _ _ _ ESizeInfty RESizeInfty _ = PNNode PNNil
 parRoleSubstParamsE _ _ _ _ _ (ELit _) RELit _ = PNLit
 parRoleSubstParamsE sig rt rs bs sl (EVar p) (REVar l ge) pras =
     unPRoleNom (parRoleArgsNth sig rt rs bs p RNom sl l ge pras)
-parRoleSubstParamsE sig rt rs bs sl (ELam _ _ _ b) (RELam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ELam _ _ _ b) (RELam _ _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
-parRoleSubstParamsE sig rt rs bs sl (ELamR _ _ _ _ b) (RELamR rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ELamR _ _ _ _ b) (RELamR _ _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
@@ -4186,7 +4186,7 @@ parRoleSubstParamsE sig rt rs bs sl (EApp f a) (REApp rf ra) pras =
     PNApp
         (parRoleSubstParamsE sig rt rs bs sl f rf pras)
         (parRoleSubstParamsE sig rt rs bs sl a ra pras)
-parRoleSubstParamsE sig rt rs bs sl (ETLam _ _ b) (RETLam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ETLam _ _ b) (RETLam _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
@@ -4194,11 +4194,11 @@ parRoleSubstParamsE sig rt rs bs sl (ETApp e t) (RETApp re rt0) pras =
     PNApp
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
         (unPRoleNom (parRoleSubstParams sig rt rs bs sl t RNom rt0 pras))
-parRoleSubstParamsE sig rt rs bs sl (ECoLam _ _ b) (RECoLam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ECoLam _ _ b) (RECoLam _ _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
-parRoleSubstParamsE sig rt rs bs sl (ECoLamR _ _ b) (RECoLamR rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ECoLamR _ _ b) (RECoLamR _ _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
@@ -4212,16 +4212,16 @@ parRoleSubstParamsE sig rt rs bs sl (ECoAppR f _) (RECoAppR rf) pras =
         parNomReflBullet
 parRoleSubstParamsE sig rt rs bs sl (ECast e _) (RECast re) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
-parRoleSubstParamsE sig rt rs bs sl (ECastR e _) (RECastR re) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECastR e _) (RECastR re _) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
-parRoleSubstParamsE sig rt rs bs sl (ESubMult e _) (RESubMult re) pras =
+parRoleSubstParamsE sig rt rs bs sl (ESubMult e _) (RESubMult re _) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
-parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack rw re) pras =
+parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack _ rw re) pras =
     PNPack
         (unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras))
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
-parRoleSubstParamsE sig rt rs bs sl (EObservedField _ cur _) (REObservedField rq) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rq pras) PNVar
-parRoleSubstParamsE sig rt rs bs sl (EObservedCase _ p q _ arms) (REObservedCase rp rq ra) pras =
+parRoleSubstParamsE sig rt rs bs sl (EObservedField _ cur _) (REObservedField rq _) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rq pras) PNVar
+parRoleSubstParamsE sig rt rs bs sl (EObservedCase _ p q _ arms) (REObservedCase _ rp rq _ ra) pras =
     let w = UOpen (eraseE q) (UVar (Succ Zero))
         x = UOpen (eraseE p) (UVar Zero)
         pq = parRoleSubstParamsE sig rt rs bs sl q rq pras
@@ -4235,8 +4235,8 @@ parRoleSubstParamsE sig rt rs bs sl (EObservedCase _ p q _ arms) (REObservedCase
                         PNCase
                             (PNOpen pq PNVar)
                             (parRoleSubstParamsEs sig rt (RNom : RNom : rs) bs2 sl arms ra (PRACons (PRoleNom px) (PRACons (PRoleNom pw) pras)))
-parRoleSubstParamsE sig rt rs bs sl (EPrivateField _ _ cur) (REPrivateField rp) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rp pras) PNVar
-parRoleSubstParamsE sig rt rs bs sl (EUnpack _ _ pkg _ body) (REUnpack rp rb) pras =
+parRoleSubstParamsE sig rt rs bs sl (EPrivateField _ _ cur) (REPrivateField _ _ rp) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rp pras) PNVar
+parRoleSubstParamsE sig rt rs bs sl (EUnpack _ _ pkg _ body) (REUnpack _ _ rp rb) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case paramsOpenU bs (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
             Refl -> case paramsOpenU cs (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
@@ -4249,7 +4249,7 @@ parRoleSubstParamsE sig rt rs bs sl (EUnpack _ _ pkg _ body) (REUnpack rp rb) pr
                          in PNApp
                                 (PNLam (parRoleSubstParamsE sig rt (RNom : RNom : rs) as sl body rb ps))
                                 (PNOpen (parRoleSubstParamsE sig rt rs bs sl pkg rp pras) PNVar)
-parRoleSubstParamsE sig rt rs bs sl (EUnpackNested _ pkg _ arms) (REUnpackNested rp ra) pras =
+parRoleSubstParamsE sig rt rs bs sl (EUnpackNested _ pkg _ arms) (REUnpackNested _ rp _ ra) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs ->
             let bs1 = UVar Zero : shiftUs Zero bs
@@ -4271,7 +4271,7 @@ parRoleSubstParamsE sig rt rs bs sl (EUnpackNested _ pkg _ arms) (REUnpackNested
                                              in PNOpen
                                                     (parRoleSubstParamsE sig rt rs bs sl pkg rp pras)
                                                     (PNOpen PNVar (PNCase PNVar (parNomShifts Zero (shiftUs (Succ Zero) fields) (parNomShifts (Succ Zero) fields ps))))
-parRoleSubstParamsE sig rt rs bs sl (EUnpackCase _ pkg _ arms) (REUnpackCase rp ra) pras =
+parRoleSubstParamsE sig rt rs bs sl (EUnpackCase _ pkg _ arms) (REUnpackCase _ rp _ ra) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case sameLenUShift Zero rs bs of
             Refl ->
@@ -4284,7 +4284,7 @@ parRoleSubstParamsE sig rt rs bs sl (EUnpackCase _ pkg _ arms) (REUnpackCase rp 
                                 PNOpen
                                     (parRoleSubstParamsE sig rt rs bs sl pkg rp pras)
                                     (PNCase PNVar (parNomShifts Zero (substParamsUs ws (eraseEs arms)) (parRoleSubstParamsEs sig rt (RNom : rs) ws sl arms ra ps)))
-parRoleSubstParamsE sig rt rs bs sl (EUnpackPack _ _ w payload body) (REUnpackPack rw re rb) pras =
+parRoleSubstParamsE sig rt rs bs sl (EUnpackPack _ _ w payload body) (REUnpackPack _ _ rw re rb) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case paramsOpenU bs (eraseTy w) (eraseE body) of
             Refl -> case paramsOpenU cs (eraseTy w) (eraseE body) of
@@ -4297,20 +4297,20 @@ parRoleSubstParamsE sig rt rs bs sl (EUnpackPack _ _ w payload body) (REUnpackPa
                          in PNApp
                                 (PNLam (parRoleSubstParamsE sig rt (RNom : RNom : rs) as sl body rb ps))
                                 (parRoleSubstParamsE sig rt rs bs sl payload re pras)
-parRoleSubstParamsE sig rt rs bs sl (ECon _ _ _ ord xs kos es) (RECon rxs res) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECon _ _ _ ord xs kos es) (RECon _ rxs res) pras =
     PNCon (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
-parRoleSubstParamsE sig rt rs bs sl (ECaseMatch e _ m u) (RECaseMatch re rm ru) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECaseMatch e _ m u) (RECaseMatch re _ rm ru) pras =
     PNCase
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
         ( PNCons
             (parRoleSubstParamsE sig rt rs bs sl m rm pras)
             (PNCons (parRoleSubstParamsE sig rt rs bs sl u ru pras) PNNil)
         )
-parRoleSubstParamsE sig rt rs bs sl (ECase _ e _ alts) (RECase re ralts) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECase _ e _ alts) (RECase _ re _ ralts) pras =
     PNCase
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
         (parRoleSubstParamsEs sig rt rs bs sl alts ralts pras)
-parRoleSubstParamsE sig rt rs bs sl (ECaseLit e _ _ arms def) (RECaseLit re ra rd) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ECaseLit e _ _ arms def) (RECaseLit re _ ra rd) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let bs' = UVar Zero : shiftUs Zero bs
             ps' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
@@ -4318,28 +4318,28 @@ parRoleSubstParamsE sig rt rs bs sl (ECaseLit e _ _ arms def) (RECaseLit re ra r
                 (parRoleSubstParamsE sig rt rs bs sl e re pras)
                 (parRoleSubstParamsEs sig rt (RNom : rs) bs' sl arms ra ps')
                 (parRoleSubstParamsE sig rt (RNom : rs) bs' sl def rd ps')
-parRoleSubstParamsE sig rt rs bs sl (ECaseR _ _ e _ _ alts) (RECaseR re ralts) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECaseR _ _ e _ _ alts) (RECaseR _ _ re _ ralts) pras =
     PNCaseR
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
         (parRoleSubstParamsEs sig rt rs bs sl alts ralts pras)
-parRoleSubstParamsE sig rt rs bs sl (ELet _ _ a b) (RELet ra rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ELet _ _ a b) (RELet _ _ ra rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNApp
                 (PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras'))
                 (parRoleSubstParamsE sig rt rs bs sl a ra pras)
-parRoleSubstParamsE sig rt rs bs sl (EFix _ e) (REFix re) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (EFix _ e) (REFix _ re) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNFix (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl e re pras')
 parRoleSubstParamsE sig rt rs bs sl (ETy t) (RETy rt0) pras =
     unPRoleNom (parRoleSubstParams sig rt rs bs sl t RNom rt0 pras)
-parRoleSubstParamsE _ _ _ _ _ (EAbsurd _ _) REAbsurd _ = PNNode PNNil
-parRoleSubstParamsE sig rt rs bs sl (ESizeOrdLam _ b) (RESizeOrdLam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE _ _ _ _ _ (EAbsurd _ _) (REAbsurd _) _ = PNNode PNNil
+parRoleSubstParamsE sig rt rs bs sl (ESizeOrdLam _ b) (RESizeOrdLam _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
-parRoleSubstParamsE sig rt rs bs sl (ESizeSubLam _ _ b) (RESizeSubLam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ESizeSubLam _ _ b) (RESizeSubLam _ _ rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
@@ -4347,13 +4347,13 @@ parRoleSubstParamsE sig rt rs bs sl (ESizeOrdApp f _) (RESizeOrdApp rf) pras =
     PNApp (parRoleSubstParamsE sig rt rs bs sl f rf pras) parNomReflBullet
 parRoleSubstParamsE sig rt rs bs sl (ESizeSubApp f _) (RESizeSubApp rf) pras =
     PNApp (parRoleSubstParamsE sig rt rs bs sl f rf pras) parNomReflBullet
-parRoleSubstParamsE sig rt rs bs sl (EDelay _ _ _ g) (REDelay rg) pras =
+parRoleSubstParamsE sig rt rs bs sl (EDelay _ _ _ g) (REDelay _ _ rg) pras =
     parRoleSubstParamsE sig rt rs bs sl g rg pras
 parRoleSubstParamsE sig rt rs bs sl (EForce j _ d) (REForce rj rd) pras =
     PNApp (PNApp (parRoleSubstParamsE sig rt rs bs sl d rd pras) (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) parNomReflBullet
-parRoleSubstParamsE sig rt rs bs sl (ECoerceSize e _) (RECoerceSize re) pras =
+parRoleSubstParamsE sig rt rs bs sl (ECoerceSize e _) (RECoerceSize re _) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
-parRoleSubstParamsE sig rt rs bs sl (ECloseCo tgt body) (RECloseCo rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ECloseCo tgt body) (RECloseCo _ rb) pras = case sameLenUShift Zero rs bs of
     Refl -> case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case paramsEraseCloseCoU bs tgt (eraseE body) of
             Refl -> case paramsEraseCloseCoU cs tgt (eraseE body) of
