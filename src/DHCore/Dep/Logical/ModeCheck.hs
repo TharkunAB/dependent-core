@@ -62,7 +62,9 @@ import DHCore.Dep.AppendixC.Determinacy (
 import DHCore.Dep.AppendixC.Strengthen.Syntax (shiftTyInj)
 import DHCore.Dep.Context (
     Is (..),
+    Is2 (..),
     allMode,
+    applyArgsSplit,
     arrMode,
     lookupVal,
     piMode,
@@ -404,12 +406,14 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (ECaseLit e r ks arms def) r
     MSCase ::
         forall sig g ms m d ts q e r alts ks cs.
+        Is ts ->
         ModeSideOk sig g ms m e (tConApp d ts) ->
         LookupAlg sig d ks cs ->
         AltsModeOk sig g ms m alts cs ->
         ModeSideOk sig g ms m (ECase q e r alts) r
     MSCaseR ::
         forall sig g ms m d ts q i e co r alts ks cs.
+        Is ts ->
         ModeSideOk sig g ms m e (tConApp d ts) ->
         LookupAlg sig d ks cs ->
         AltsRModeOk sig g ms m alts cs ->
@@ -904,19 +908,23 @@ checkModeSideOk sig g ms m e d = case e of
                         Nothing -> Nothing
                         Just mdef -> Just (MSCaseLit me mlbs mdef)
     ECase _ e0 _ alts -> case d of
-        TyCase _ de (ld :: LookupAlg sig d' ks' cs') (_ :: KArgs sig g ts' ks' []) _ altsOk -> case lookupAlgCons sig ld of
-            Is cs -> case checkModeSideOk sig g ms m e0 de of
-                Nothing -> Nothing
-                Just me -> case checkAltsModeOk sig g ms m alts cs altsOk of
-                    Nothing -> Nothing
-                    Just ma -> Just (MSCase @_ @_ @_ @_ @d' @ts' me ld ma)
+        TyCase _ de (ld :: LookupAlg sig d' ks' cs') (kar :: KArgs sig g ts' ks' []) _ altsOk ->
+            case applyArgsSplit (typeOfD sig g e0 de) kar of
+                Is2 (TCon _) ts -> case lookupAlgCons sig ld of
+                    Is cs -> case checkModeSideOk sig g ms m e0 de of
+                        Nothing -> Nothing
+                        Just me -> case checkAltsModeOk sig g ms m alts cs altsOk of
+                            Nothing -> Nothing
+                            Just ma -> Just (MSCase @_ @_ @_ @_ @d' @ts' (Is ts) me ld ma)
     ECaseR _ _ e0 _ _ alts -> case d of
-        TyCaseR _ de _ _ (ld :: LookupAlg sig d' ks' cs') (_ :: KArgs sig g ts' ks' []) _ altsOk -> case lookupAlgCons sig ld of
-            Is cs -> case checkModeSideOk sig g ms m e0 de of
-                Nothing -> Nothing
-                Just me -> case checkAltsRModeOk sig g ms m alts cs altsOk of
-                    Nothing -> Nothing
-                    Just ma -> Just (MSCaseR @_ @_ @_ @_ @d' @ts' me ld ma)
+        TyCaseR _ de _ _ (ld :: LookupAlg sig d' ks' cs') (kar :: KArgs sig g ts' ks' []) _ altsOk ->
+            case applyArgsSplit (typeOfD sig g e0 de) kar of
+                Is2 (TCon _) ts -> case lookupAlgCons sig ld of
+                    Is cs -> case checkModeSideOk sig g ms m e0 de of
+                        Nothing -> Nothing
+                        Just me -> case checkAltsRModeOk sig g ms m alts cs altsOk of
+                            Nothing -> Nothing
+                            Just ma -> Just (MSCaseR @_ @_ @_ @_ @d' @ts' (Is ts) me ld ma)
     ELet _ a e0 body -> case d of
         TyLet _ _ de db _ _ -> case checkModeSideOk sig g ms m e0 de of
             Nothing -> Nothing
@@ -1125,8 +1133,8 @@ modeSideTyEq (TyCaseSolo _ _ da1 _) (MSCaseSolo _ sarm2) = case sarm2 of
     SoloArmProg _ ma2 -> case modeSideTyEq da1 ma2 of Refl -> Refl
 modeSideTyEq (TyCaseMatch _ _ _ _) (MSCaseMatch _ _ _) = Refl
 modeSideTyEq (TyCaseLit _ _ _ _ _) (MSCaseLit _ _ _) = Refl
-modeSideTyEq (TyCase _ _ _ _ _ _) (MSCase _ _ _) = Refl
-modeSideTyEq (TyCaseR _ _ _ _ _ _ _ _) (MSCaseR _ _ _) = Refl
+modeSideTyEq (TyCase _ _ _ _ _ _) (MSCase _ _ _ _) = Refl
+modeSideTyEq (TyCaseR _ _ _ _ _ _ _ _) (MSCaseR _ _ _ _) = Refl
 modeSideTyEq (TyLet _ _ _ db1 _ _) (MSLet _ mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
 modeSideTyEq (TyFix _ _) (MSFix _ _) = Refl
 modeSideTyEq (TyAbsurd _ _ _) (MSAbsurd _ _) = Refl

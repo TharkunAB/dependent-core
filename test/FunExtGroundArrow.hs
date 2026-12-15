@@ -33,8 +33,12 @@ import DHCore.Dep.FunExt.ClosedEnum (PointwiseCase (..), logicalBoolApplicationO
 import DHCore.Dep.FunExt.GroundArrow (GroundArrowObservations, GroundDatatype (..), GroundDecl (..), GroundRelatedApplications, GroundSettlement (..), GroundValue (..), groundArrowObservations, groundValueHasKind)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..))
 import DHCore.Dep.FunExt.Tree (AllObservations)
-import DHCore.Dep.Logical.Consistency (logicalConsistent)
-import DHCore.Dep.Logical.NbE (ClosedSteps, ClosedValue)
+import DHCore.Dep.Logical.Fundamental (logicalCanonicalData)
+import DHCore.Dep.Logical.NbE (
+    CanonicalData (..),
+    ClosedSteps,
+    ClosedValue,
+ )
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), LogicalWfSig, logicalToHasType, mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, conJoinNom, confluenceNom, fromConNom, parNomRefl)
@@ -168,7 +172,8 @@ emptyLogicalImpossible ::
     LogicalWfSig groundSig ->
     LogicalHasType groundSig [] L0 e (TCon (Succ Zero)) ->
     Void
-emptyLogicalImpossible e wf = logicalConsistent groundSig (Succ Zero) e wf (LThere LHere)
+emptyLogicalImpossible e wf d = case logicalCanonicalData groundSig (Succ Zero) [] [] [] e wf (LThere LHere) d of
+    CanonicalData _ _ _ _ lcon _ _ -> case lcon of {}
 
 -- | Bool has a looping term in the ordinary typing judgment.
 boolLoop :: Expr

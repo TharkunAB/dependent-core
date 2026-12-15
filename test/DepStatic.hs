@@ -375,6 +375,7 @@ import DHCore.Dep.Logical (
     Level (..),
     LogicalHasType (..),
     LogicalKind (..),
+    LogicalModeOk,
     LogicalRuntimeType (..),
     LogicalWfSig,
     NeedNormalizes (..),
@@ -1518,12 +1519,12 @@ depStepCastRNomCon ::
         (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoSub (CoRefl (TCon Zero))) (RCoRefl (TCon Zero))))
 depStepCastRNomCon = SCastRNom
 
--- | Slice 10a-1 logical consistency checked at compile time on 'VoidSig'.
+-- | Unified 'LogicalModeOk' logical consistency checked at compile time on 'VoidSig'.
 depLogicalConsistent ::
     forall lvl a.
     foreach (e :: Expr) ->
     LogicalWfSig VoidSig ->
-    LogicalHasType VoidSig [] lvl e (TCon Zero) ->
+    LogicalModeOk VoidSig [] [] lvl e (TCon Zero) ->
     a
 depLogicalConsistent e lws d = logicalConsistent [MkDecl [] []] Zero e lws LHere d
 

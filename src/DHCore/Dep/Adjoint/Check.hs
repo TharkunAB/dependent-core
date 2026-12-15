@@ -38,8 +38,32 @@ module DHCore.Dep.Adjoint.Check (
     adjointLogicalExtToSystemTSN,
     LinearLogicalCertified (..),
     certifyLinearLogical,
+
+    -- * Stratified logical adjoint overlay (Layer 3 NbE + consistency + linearity)
+    AdjointLogicalOk (..),
+    adjointLogicalToHasType,
+    adjointLogicalToModeSide,
+    adjointLogicalToStrat,
+    adjointLogicalToLogicalMode,
+    adjointLogicalToAdjoint,
+    adjointLogicalToTypedUsage,
+    CheckedAdjointLogicalOk (..),
+    checkAdjointLogicalOk,
+    checkAdjointLogicalOkClosed,
+    adjointNormalize,
+    adjointNormalizeRuntime,
+    adjointNormalizeNeed,
+    adjointCanonicalData,
+    adjointCanonicalMatch,
+    adjointCanonicalPrim,
+    adjointReifyClosed,
+    adjointConsistent,
+    adjointConsistentApp,
+    LinearLogicalNbECertified (..),
+    certifyLinearLogicalNbE,
 ) where
 
+import DHCore.Dep.EraseThm (eraseTerm)
 import DHCore.Dep.Hilbert.Substructural (InTier)
 import DHCore.Dep.Hilbert.SystemTCompile (
     CompiledSN,
@@ -64,6 +88,7 @@ import DHCore.Dep.Linear.TypedUsage (
     typedUsageLen,
  )
 import DHCore.Dep.Linear.Usage (BotFreeCtx, SameLen, UsageCtx)
+import DHCore.Dep.Logical.Consistency (logicalConsistent, logicalConsistentApp)
 import DHCore.Dep.Logical.ModeCheck (
     ModeCtx,
     ModeOk (..),
@@ -73,12 +98,36 @@ import DHCore.Dep.Logical.ModeCheck (
     noCoDeclInLogicalMode,
     noFixInLogicalMode,
  )
-import DHCore.Dep.Logical.Universe (LogicalWfSig)
-import DHCore.Dep.Sig (Decl (MkCoDecl), Lookup, Sig)
-import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty)
+import DHCore.Dep.Logical.ModeFundamental (
+    LogicalModeOk (..),
+    StratCtxOk (..),
+    StratSideOk,
+    checkStratSideOk,
+    modeCanonicalData,
+    modeCanonicalMatch,
+    modeCanonicalPrim,
+    modeNormalize,
+    modeNormalizeNeed,
+    modeNormalizeRuntime,
+    modeReifyClosed,
+ )
+import DHCore.Dep.Logical.NbE (
+    CanonicalData,
+    CanonicalMatch,
+    CanonicalPrim,
+    LogicalNF,
+    NeedNormalizes,
+    NormalizesTo,
+    RNormalizes,
+ )
+import DHCore.Dep.Logical.Universe (Level, LogicalWfSig)
+import DHCore.Dep.Prim (PrimTy)
+import DHCore.Dep.Sig (Con, Decl (MkCoDecl, MkDecl), Lookup, Sig)
+import DHCore.Dep.Syntax (Expr (..), Kind, TermMode (..), Ty (..), tConApp)
 import DHCore.Dep.Typing (Entry, HasType)
 import Data.Kind (Type)
 import Data.Logic.Hilbert.Dependent (Tier (TierBCI))
+import Data.Nat.Dependent (Nat)
 import Data.Void (Void)
 import GHC.List (List)
 
@@ -254,3 +303,198 @@ certifyLinearLogical sig e ty lws d =
         Just sn -> case checkOneLambda (adjointToTypedUsage d) of
             Nothing -> Nothing
             Just oneLam -> Just (MkLinearLogicalCertified sn oneLam (oneLambdaInBCI sig [] e oneLam))
+
+-- ---------------------------------------------------------------------------
+-- 4. Stratified logical adjoint overlay (NbE + consistency + linearity)
+-- ---------------------------------------------------------------------------
+
+{- | Unified stratified logical-mode and graded usage witness pairing
+'HasType', 'ModeSideOk' at 'ModeL', 'StratSideOk', and 'TypedUsageOk'.
+-}
+type AdjointLogicalOk :: Sig -> List Entry -> ModeCtx -> Level -> Expr -> Ty -> UsageCtx -> Type
+data AdjointLogicalOk sig g ms lvl e a delta where
+    MkAdjointLogicalOk ::
+        HasType sig g e a ->
+        ModeSideOk sig g ms ModeL e a ->
+        StratSideOk sig g lvl e a ->
+        TypedUsageOk sig g e a delta ->
+        AdjointLogicalOk sig g ms lvl e a delta
+
+-- | Project the underlying Dependent Core typing derivation.
+adjointLogicalToHasType :: AdjointLogicalOk sig g ms lvl e a delta -> HasType sig g e a
+adjointLogicalToHasType (MkAdjointLogicalOk ht _ _ _) = ht
+
+-- | Project the 'ModeL' termination-mode side-derivation.
+adjointLogicalToModeSide :: AdjointLogicalOk sig g ms lvl e a delta -> ModeSideOk sig g ms ModeL e a
+adjointLogicalToModeSide (MkAdjointLogicalOk _ ms _ _) = ms
+
+-- | Project the predicative universe stratification side-derivation.
+adjointLogicalToStrat :: AdjointLogicalOk sig g ms lvl e a delta -> StratSideOk sig g lvl e a
+adjointLogicalToStrat (MkAdjointLogicalOk _ _ st _) = st
+
+-- | Project the certified 'LogicalModeOk' derivation.
+adjointLogicalToLogicalMode :: AdjointLogicalOk sig g ms lvl e a delta -> LogicalModeOk sig g ms lvl e a
+adjointLogicalToLogicalMode (MkAdjointLogicalOk ht ms st _) = MkLogicalModeOk ht ms st
+
+-- | Forget universe stratification to obtain 'AdjointOk' at 'ModeL'.
+adjointLogicalToAdjoint :: AdjointLogicalOk sig g ms lvl e a delta -> AdjointOk sig g ms ModeL e a delta
+adjointLogicalToAdjoint (MkAdjointLogicalOk ht ms _ tu) = MkAdjointOk ht ms tu
+
+-- | Project the certified graded usage derivation.
+adjointLogicalToTypedUsage :: AdjointLogicalOk sig g ms lvl e a delta -> TypedUsageOk sig g e a delta
+adjointLogicalToTypedUsage (MkAdjointLogicalOk _ _ _ tu) = tu
+
+-- | Retained checked 'AdjointLogicalOk' derivation carrying its inferred usage context.
+type CheckedAdjointLogicalOk :: Sig -> List Entry -> ModeCtx -> Level -> Expr -> Ty -> Type
+data CheckedAdjointLogicalOk sig g ms lvl e a where
+    MkCheckedAdjointLogicalOk ::
+        foreach (delta :: UsageCtx) ->
+        AdjointLogicalOk sig g ms lvl e a delta ->
+        CheckedAdjointLogicalOk sig g ms lvl e a
+
+-- | Check termination mode ('ModeL'), predicative stratification, and graded linearity in one pass.
+checkAdjointLogicalOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+    StratCtxOk sig g ->
+    HasType sig g e a ->
+    Maybe (CheckedAdjointLogicalOk sig g ms lvl e a)
+checkAdjointLogicalOk sig g ms lvl e a ctx ht = case checkModeSideOk sig g ms ModeL e ht of
+    Nothing -> Nothing
+    Just mside -> case checkStratSideOk sig g ms lvl e a ctx ht mside of
+        Nothing -> Nothing
+        Just sside -> case checkTypedUsage sig g e ht of
+            Nothing -> Nothing
+            Just (CheckedTypedUsage delta tu) ->
+                Just (MkCheckedAdjointLogicalOk delta (MkAdjointLogicalOk ht mside sside tu))
+
+-- | Check a closed expression for 'ModeL', predicative stratification at @lvl@, and graded linearity.
+checkAdjointLogicalOkClosed ::
+    foreach (sig :: Sig) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+    HasType sig [] e a ->
+    Maybe (AdjointLogicalOk sig [] [] lvl e a [])
+checkAdjointLogicalOkClosed sig lvl e a ht = case checkModeSideOk sig [] [] ModeL e ht of
+    Nothing -> Nothing
+    Just mside -> case checkStratSideOk sig [] [] lvl e a SCNil ht mside of
+        Nothing -> Nothing
+        Just sside -> case checkTypedUsageClosed sig e ht of
+            Nothing -> Nothing
+            Just tu -> Just (MkAdjointLogicalOk ht mside sside tu)
+
+-- | Weak-head normalization directly from a closed 'AdjointLogicalOk' derivation.
+adjointNormalize ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e a [] ->
+    NormalizesTo sig e
+adjointNormalize sig e a lws d = modeNormalize sig e a lws (adjointLogicalToLogicalMode d)
+
+-- | Call-by-name erased runtime normalization directly from a closed 'AdjointLogicalOk' derivation.
+adjointNormalizeRuntime ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e a [] ->
+    RNormalizes (eraseTerm e)
+adjointNormalizeRuntime sig e a lws d = modeNormalizeRuntime sig e a lws (adjointLogicalToLogicalMode d)
+
+-- | Call-by-need erased runtime normalization directly from a closed 'AdjointLogicalOk' derivation.
+adjointNormalizeNeed ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e a [] ->
+    NeedNormalizes (eraseTerm e)
+adjointNormalizeNeed sig e a lws d = modeNormalizeNeed sig e a lws (adjointLogicalToLogicalMode d)
+
+-- | Canonical constructor value form directly from a closed 'AdjointLogicalOk' derivation.
+adjointCanonicalData ::
+    forall lvl.
+    foreach (sig :: Sig) (d :: Nat) (ks :: List Kind) (cs :: List Con) (ts :: List Ty) (e :: Expr) ->
+    LogicalWfSig sig ->
+    Lookup sig d (MkDecl ks cs) ->
+    AdjointLogicalOk sig [] [] lvl e (tConApp d ts) [] ->
+    CanonicalData sig d cs ts e
+adjointCanonicalData sig d ks cs ts e lws ld ad =
+    modeCanonicalData sig d ks cs ts e lws ld (adjointLogicalToLogicalMode ad)
+
+-- | Canonical matchability value form directly from a closed 'AdjointLogicalOk' derivation.
+adjointCanonicalMatch ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e TMatchability [] ->
+    CanonicalMatch sig e
+adjointCanonicalMatch sig e lws ad = modeCanonicalMatch sig e lws (adjointLogicalToLogicalMode ad)
+
+-- | Canonical primitive literal value form directly from a closed 'AdjointLogicalOk' derivation.
+adjointCanonicalPrim ::
+    forall lvl.
+    foreach (sig :: Sig) (p :: PrimTy) (e :: Expr) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e (TPrim p) [] ->
+    CanonicalPrim sig p e
+adjointCanonicalPrim sig p e lws ad = modeCanonicalPrim sig p e lws (adjointLogicalToLogicalMode ad)
+
+-- | Reify a closed 'AdjointLogicalOk' expression to its typed weak-head normal form.
+adjointReifyClosed ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e a [] ->
+    LogicalNF sig e
+adjointReifyClosed sig e a lws ad = modeReifyClosed sig e a lws (adjointLogicalToLogicalMode ad)
+
+-- | Logical consistency directly from a closed 'AdjointLogicalOk' derivation of a nullary empty datatype.
+adjointConsistent ::
+    forall lvl a.
+    foreach (sig :: Sig) (d :: Nat) (e :: Expr) ->
+    LogicalWfSig sig ->
+    Lookup sig d (MkDecl [] []) ->
+    AdjointLogicalOk sig [] [] lvl e (TCon d) [] ->
+    a
+adjointConsistent sig d e lws ld ad = logicalConsistent sig d e lws ld (adjointLogicalToLogicalMode ad)
+
+-- | Logical consistency directly from a closed 'AdjointLogicalOk' derivation of an applied empty datatype.
+adjointConsistentApp ::
+    forall lvl a.
+    foreach (sig :: Sig) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (e :: Expr) ->
+    LogicalWfSig sig ->
+    Lookup sig d (MkDecl ks []) ->
+    AdjointLogicalOk sig [] [] lvl e (tConApp d ts) [] ->
+    a
+adjointConsistentApp sig d ks ts e lws ld ad =
+    logicalConsistentApp sig d ks ts e lws ld (adjointLogicalToLogicalMode ad)
+
+{- | Joint certificate proving that a closed stratified logical linear term
+normalizes via NbE (typed and call-by-need erased) and satisfies strict
+single-use linearity ('OneLambda' and @InTier TierBCI@ after erasure),
+covering 'L0' and Rank-1 'L1' terms beyond System T.
+-}
+type LinearLogicalNbECertified :: Sig -> Expr -> Ty -> Type
+data LinearLogicalNbECertified sig e ty where
+    MkLinearLogicalNbECertified ::
+        NormalizesTo sig e ->
+        NeedNormalizes (eraseTerm e) ->
+        OneLambda [] e ty [] ->
+        InTier TierBCI (LambdaProjection sig e) ->
+        LinearLogicalNbECertified sig e ty
+
+-- | Certify NbE normalization, call-by-need adequacy, and strict 'TierBCI' linearity for a closed 'AdjointLogicalOk' term.
+certifyLinearLogicalNbE ::
+    forall lvl.
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalWfSig sig ->
+    AdjointLogicalOk sig [] [] lvl e ty [] ->
+    Maybe (LinearLogicalNbECertified sig e ty)
+certifyLinearLogicalNbE sig e ty lws d =
+    case checkOneLambda (adjointLogicalToTypedUsage d) of
+        Nothing -> Nothing
+        Just oneLam ->
+            Just
+                ( MkLinearLogicalNbECertified
+                    (adjointNormalize sig e ty lws d)
+                    (adjointNormalizeNeed sig e ty lws d)
+                    oneLam
+                    (oneLambdaInBCI sig [] e oneLam)
+                )

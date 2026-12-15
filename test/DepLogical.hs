@@ -41,6 +41,7 @@ import DHCore.Dep.Logical (
     LogicalKArgs (..),
     LogicalKind (..),
     LogicalLitBranches (..),
+    LogicalModeOk,
     LogicalNF (..),
     LogicalRuntimeType (..),
     LogicalSlotsOk (..),
@@ -805,9 +806,9 @@ testConsistencyAndNecessity =
             Nothing -> False
             Just ls ->
                 let lws = mkLogicalWfSig [MkDecl [] []] wfVoidSig ls
-                    _refute0 :: forall e. Is e -> LogicalHasType VoidSig [] L0 e (TCon Zero) -> Bool
+                    _refute0 :: forall e. Is e -> LogicalModeOk VoidSig [] [] L0 e (TCon Zero) -> Bool
                     _refute0 (Is e) d = logicalConsistent [MkDecl [] []] Zero e lws LHere d
-                    _refuteApp :: forall e. Is e -> LogicalHasType VoidSig [] L1 e (tConApp Zero []) -> Bool
+                    _refuteApp :: forall e. Is e -> LogicalModeOk VoidSig [] [] L1 e (tConApp Zero []) -> Bool
                     _refuteApp (Is e) d = logicalConsistentApp [MkDecl [] []] Zero [] [] e lws LHere d
                  in True
      in okVoidPos && okNegNewtypeRej && okNegDataRej && okEfixWitness && okNegNewtypeWitness && okNegDataWitness && okConsistentWired

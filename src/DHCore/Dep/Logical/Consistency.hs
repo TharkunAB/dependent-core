@@ -3,11 +3,12 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Logical consistency of the standalone Slice 10a-1 logical fragment and
-counterexamples showing why 'EFix'-freedom, acyclic newtypes, and strict
-positivity are all necessary.
+{- | Logical consistency of the unified 'LogicalModeOk' ('HasType' +
+'ModeSideOk' at 'ModeL' + 'StratSideOk') fragment and counterexamples showing
+why 'EFix'-freedom, acyclic newtypes, and strict positivity are all necessary.
 
-See Note [Slice 10a-1 vs 10a-2 vs 10b boundary].
+This module has zero dependency on the standalone reference presentation
+"DHCore.Dep.Logical.Typing". See Note [Logical consistency over ModeSideOk ModeL].
 -}
 module DHCore.Dep.Logical.Consistency (
     -- * Logical consistency theorems
@@ -42,12 +43,12 @@ module DHCore.Dep.Logical.Consistency (
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm)
 import DHCore.Dep.Indexed qualified as I
-import DHCore.Dep.Logical.Fundamental (logicalCanonicalData (..))
-import DHCore.Dep.Logical.NbE (CanonicalData (..))
-import DHCore.Dep.Logical.Typing (
-    LogicalHasType (..),
-    LogicalWfSig (..),
+import DHCore.Dep.Logical.ModeFundamental (
+    LogicalModeOk,
+    modeCanonicalData,
  )
+import DHCore.Dep.Logical.NbE (CanonicalData (..))
+import DHCore.Dep.Logical.Universe (LogicalWfSig (..))
 import DHCore.Dep.Sig (
     Con (..),
     Decl (..),
@@ -93,56 +94,50 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- Note [Slice 10a-1 vs 10a-2 vs 10b boundary]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Slice 10 is split into three explicit stages so readers can distinguish what
-is proved today from what waits on future compiler features:
+{- Note [Logical consistency over ModeSideOk ModeL]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Logical consistency ('logicalConsistent', 'logicalConsistentApp') runs
+directly over the unified 'LogicalModeOk' judgment
+("DHCore.Dep.Logical.ModeFundamental"), combining:
 
-  * Slice 10a-1 (this module and its siblings under "DHCore.Dep.Logical"):
-    standalone strict positivity and acyclic-newtype checking ('LogicalSig'),
-    the stratified logical judgment ('LogicalHasType', with 'EFix' only in
-    the recursor shape of 'LTyFixNat'), AVW17-style
-    normalization ('logicalNormalize', 'logicalNormalizeRuntime',
-    'logicalNormalizeNeed'), and logical consistency ('logicalConsistent',
-    'logicalConsistentApp'). It requires no compiler changes and no @%L@/@%P@
-    Core syntax.
-  * Slice 10a-2 (planned under "DHCore.Dep.Sized"): standalone AVW17
-    sized types (@Size@, @Size0@, @SizeUp@, @SizeMax@, @<#@, @<=#@, @ExtSize@,
-    @Infty@) and sized normalization with guarded recursion and corecursion.
-  * Slice 10b (separate branch once @system-de@ and @sized-types@ land in
-    GHC): wiring GHC's @%L@/@%P@ Core modality, @GHC.Size@, and importer
-    checks into "DHCore.Dep.Syntax" and "DHCore.Dep.Typing".
+  * Core typing ('HasType'),
+  * Adjoint termination-mode checking ('ModeSideOk' at 'ModeL' in
+    "DHCore.Dep.Logical.ModeCheck"),
+  * Predicative universe stratification ('StratSideOk' over the single
+    universe guard in "DHCore.Dep.Logical.Universe"), and
+  * Strictly positive, acyclic-newtype signatures ('LogicalWfSig').
 
 The three counterexamples below ('efixInhabitsVoid', 'negNewtypeInhabitsVoid',
 'negDataInhabitsVoid') show that unconstrained 'HasType' inhabits an empty
-datatype whenever any one of the three Slice 10a-1 guards is removed.
+datatype whenever any one of 'EFix'-freedom, acyclic newtypes, or strict
+positivity is removed.
 -}
 
 --------------------------------------------------------------------------------
 -- Logical consistency theorems
 --------------------------------------------------------------------------------
 
--- | No closed logical term inhabits a nullary empty datatype @MkDecl [] []@.
+-- | No closed 'LogicalModeOk' term inhabits a nullary empty datatype @MkDecl [] []@.
 logicalConsistent ::
     forall lvl a.
     foreach (sig :: Sig) (d :: Nat) (e :: Expr) ->
     LogicalWfSig sig ->
     Lookup sig d (MkDecl [] []) ->
-    LogicalHasType sig [] lvl e (TCon d) ->
+    LogicalModeOk sig [] [] lvl e (TCon d) ->
     a
 logicalConsistent sig d e lws ld de =
     logicalConsistentApp sig d [] [] e lws ld de
 
--- | No closed logical term inhabits any empty datatype @MkDecl ks []@ applied to @ts@.
+-- | No closed 'LogicalModeOk' term inhabits any empty datatype @MkDecl ks []@ applied to @ts@.
 logicalConsistentApp ::
     forall lvl a.
     foreach (sig :: Sig) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (e :: Expr) ->
     LogicalWfSig sig ->
     Lookup sig d (MkDecl ks []) ->
-    LogicalHasType sig [] lvl e (tConApp d ts) ->
+    LogicalModeOk sig [] [] lvl e (tConApp d ts) ->
     a
 logicalConsistentApp sig d ks ts e lws ld de =
-    case logicalCanonicalData sig d ks [] ts e lws ld de of
+    case modeCanonicalData sig d ks [] ts e lws ld de of
         CanonicalData _ _ _ _ lcon _ _ -> case lcon of {}
 
 --------------------------------------------------------------------------------

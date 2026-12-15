@@ -101,8 +101,8 @@ modeOkFixInCaseRejected ::
         )
         (TCon n0) ->
     Void
-modeOkFixInCaseRejected (MkModeOk _ (MSCase _ (LookupAlg (LThere l) _) _)) = case l of {}
-modeOkFixInCaseRejected (MkModeOk _ (MSCase _ (LookupAlg LHere AlgInd) (AMCons _ (AMCons arm1 AMNil)))) =
+modeOkFixInCaseRejected (MkModeOk _ (MSCase _ _ (LookupAlg (LThere l) _) _)) = case l of {}
+modeOkFixInCaseRejected (MkModeOk _ (MSCase _ _ (LookupAlg LHere AlgInd) (AMCons _ (AMCons arm1 AMNil)))) =
     case arm1 of
         AltArmProg g _ -> notProgGeLogical g
         AltArmFieldR rest -> case rest of
@@ -137,8 +137,8 @@ modeOkFixInCaseRRejected ::
         )
         (TCon n0) ->
     Void
-modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ (LookupAlg (LThere l) _) _)) = case l of {}
-modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ (LookupAlg LHere AlgInd) (AMRCons _ _ (AMRCons (FieldsOfCons FieldsOfNil) arm1 AMRNil)))) =
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg (LThere l) _) _)) = case l of {}
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg LHere AlgInd) (AMRCons _ _ (AMRCons (FieldsOfCons FieldsOfNil) arm1 AMRNil)))) =
     case arm1 of
         AltRArmProg g _ -> notProgGeLogical g
         AltRArmField rest -> case rest of
