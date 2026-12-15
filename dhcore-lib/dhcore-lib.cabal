@@ -45,6 +45,7 @@ library
     Data.Category.Tripos.LCCC.Dependent
     Data.Category.Tripos.Topos.Dependent
     Data.Category.Tripos.Topos.Limits.Dependent
+    Data.Lambda.Scott.Dependent
     Data.Realizability.Assembly.CwF.Dependent
     Data.Realizability.Assembly.Dependent
     Data.Realizability.Assembly.Exponential.Dependent

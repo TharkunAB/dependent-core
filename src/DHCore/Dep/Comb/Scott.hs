@@ -54,7 +54,10 @@ module DHCore.Dep.Comb.Scott (
     typedStepsToAritySafe,
     typedStepsToLam,
 
-    -- * Observable Scott constructor probing
+    -- * Observable Scott constructor probing (re-exported from "Data.Lambda.Scott.Dependent")
+    scottConShift,
+    scottConSubst,
+    scottCaseSim,
     probeListLLen,
     probeListLLookup,
     scottConArgsProbe,
@@ -62,31 +65,16 @@ module DHCore.Dep.Comb.Scott (
 ) where
 
 import DHCore.Dep.Comb.Lambda (
-    LTerm (..),
     appList (..),
-    appProbesL (..),
     conCount (..),
     conListLen (..),
-    declConCount (..),
-    lookupAtDepthL (..),
-    lookupTailL (..),
     lowerArgs (..),
-    probeListL (..),
-    psubstL (..),
-    psubstLList (..),
-    revAccL (..),
-    revL (..),
     rtermToLam (..),
     rtermsToLam (..),
-    scottCon (..),
     shiftL (..),
     shiftLList (..),
-    shiftLN (..),
-    shiftLNList (..),
-    subNat (..),
     substL (..),
     substLList (..),
-    wrapLams (..),
  )
 import DHCore.Dep.Context (tConSpineConApp)
 import DHCore.Dep.EraseThm (eraseStep)
@@ -115,13 +103,12 @@ import DHCore.Dep.EraseThm.Step (
     stepTarget,
  )
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), LookupAlg (..), Sig, lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), LookupAlg (..), Sig, lookupAlgUnique, lookupVal)
 import DHCore.Dep.Step (Step (..), StepsTo, pushedParts)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..), disjointFields)
 import DHCore.Dep.Syntax (
     CloseCoTarget (..),
     Expr (..),
-    MatchFlag (..),
     SlotTag (..),
     Ty (..),
     appendTys (..),
@@ -137,33 +124,20 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), Entry (..), HasKind, HasType, HasTypeM (..), KArgs (..), LookupEntry (..), WfSig)
 import Data.Kind (Type)
+import Data.Lambda.Scott.Dependent (
+    probeListLLen,
+    probeListLLookup,
+    scottCaseSim,
+    scottConArgsProbe,
+    scottConProbe,
+    scottConShift,
+    scottConSubst,
+ )
 import Data.Lambda.Substitution.Dependent
 import Data.List.Dependent.All (Lookup (..))
-import Data.List.Thinning.Dependent (
-    Len (..),
-    shiftVar (..),
-    shiftVarGe,
-    shiftVarLt,
-    shiftVarShiftVarE,
-    thick (..),
-    thickEq,
-    thickGt,
-    thickLt,
-    thickShiftVar,
- )
-import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Dependent.Properties (plusSucc, plusZero)
-import Data.Nat.Order.Dependent (
-    LE (..),
-    LTNat,
-    Tri (..),
-    leAddR,
-    leRefl,
-    leSuccR,
-    leTrans,
-    ltLeTrans,
-    tri,
- )
+import Data.List.Thinning.Dependent (Len (..), thick (..))
+import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (LE (..))
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSingle, starTrans)
 import Data.Retained.Dependent (Is (..), Is2 (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -375,18 +349,6 @@ lowerArgsShift sig c ord es ps = case ps of
             e : es' -> case rtermToLamShift sig c e pe of
                 Refl -> case lowerArgsShift sig c ord' es' rest of Refl -> Refl
 
-scottConShift ::
-    foreach (n :: Nat) (i :: Nat) (c :: Nat) (args :: List LTerm) ->
-    shiftL c (scottCon n i args) :~: scottCon n i (shiftLList c args)
-scottConShift Zero _ _ _ = Refl
-scottConShift (Succ n') i c args =
-    case shiftLWrapLams (Succ n') c (appList (LVar (subNat n' i)) (shiftLNList (Succ n') args)) of
-        Refl -> case shiftLAppList (plus (Succ n') c) (LVar (subNat n' i)) (shiftLNList (Succ n') args) of
-            Refl ->
-                let ltIdx = leTrans (LESucc (subNatLe n' i)) (leAddR @c (Succ n'))
-                 in case shiftVarLt (plus (Succ n') c) (subNat n' i) ltIdx of
-                        Refl -> case shiftLNShiftLList (Succ n') c args of Refl -> Refl
-
 -- | Scott encoding commutes with shifting on pure runtime terms.
 rtermToLamShift ::
     foreach (sig :: Sig) (c :: Nat) (e :: RTerm) ->
@@ -438,18 +400,6 @@ lowerArgsSubst sig c s ord es ps pslots = case pslots of
         _ : ord' -> case es of
             e : es' -> case rtermToLamSubst sig c s e ps pe of
                 Refl -> case lowerArgsSubst sig c s ord' es' ps rest of Refl -> Refl
-
-scottConSubst ::
-    foreach (n :: Nat) (i :: Nat) (c :: Nat) (s :: LTerm) (args :: List LTerm) ->
-    substL c s (scottCon n i args) :~: scottCon n i (substLList c s args)
-scottConSubst Zero _ _ _ _ = Refl
-scottConSubst (Succ n') i c s args =
-    case substLWrapLams (Succ n') c s (appList (LVar (subNat n' i)) (shiftLNList (Succ n') args)) of
-        Refl -> case substLAppList (plus (Succ n') c) (shiftLN (Succ n') s) (LVar (subNat n' i)) (shiftLNList (Succ n') args) of
-            Refl ->
-                let ltIdx = leTrans (LESucc (subNatLe n' i)) (leAddR @c (Succ n'))
-                 in case thickLt (plus (Succ n') c) (subNat n' i) ltIdx of
-                        Refl -> case substLNShiftLNList (Succ n') c s args of Refl -> Refl
 
 -- | Scott encoding commutes with substitution on pure runtime terms.
 rtermToLamSubst ::
@@ -572,14 +522,14 @@ aritySafeStepPure (RFix e) (PRTFix pe) ASFix = pureRTermSubst Zero (RFix e) e (P
 
 rtermsToLamLen :: foreach (sig :: Sig) (xs :: List RTerm) -> Len xs n -> Len (rtermsToLam sig xs) n
 rtermsToLamLen _ [] LenNil = LenNil
-rtermsToLamLen sig (x : xs) (LenCons len) = LenCons (rtermsToLamLen sig xs len)
+rtermsToLamLen sig (_ : xs) (LenCons len) = LenCons (rtermsToLamLen sig xs len)
 
 rtermsToLamLookup ::
     foreach (sig :: Sig) (xs :: List RTerm) ->
     Lookup xs i x ->
     Lookup (rtermsToLam sig xs) i (rtermToLam sig x)
-rtermsToLamLookup _ (x : xs) LHere = LHere
-rtermsToLamLookup sig (x : xs) (LThere hit) = LThere (rtermsToLamLookup sig xs hit)
+rtermsToLamLookup _ (_ : _) LHere = LHere
+rtermsToLamLookup sig (_ : xs) (LThere hit) = LThere (rtermsToLamLookup sig xs hit)
 
 substLenRTerms :: foreach (c :: Nat) (s :: RTerm) (xs :: List RTerm) -> Len xs n -> Len (substRTerms c s xs) n
 substLenRTerms _ _ [] LenNil = LenNil
@@ -632,33 +582,6 @@ substAritySafeStep _ c s (RLet e body) ASLet =
     case substSubstRTerm Zero c LEZero s e body of Refl -> ASLet
 substAritySafeStep _ c s (RFix body) ASFix =
     case substSubstRTerm Zero c LEZero s (RFix body) body of Refl -> ASFix
-
-scottCaseSim ::
-    foreach (n :: Nat) (i :: Nat) (args :: List LTerm) (alts :: List LTerm) (alt :: LTerm) ->
-    Len alts n ->
-    Lookup alts i alt ->
-    LamStepsTo (appList (scottCon n i args) alts) (appList alt args)
-scottCaseSim Zero _ _ _ _ LenNil hit = case hit of {}
-scottCaseSim (Succ n') i args alts alt len hit =
-    case appWrapLams (Succ n') (appList (LVar (subNat n' i)) (shiftLNList (Succ n') args)) alts len of
-        steps -> case psubstLAppList Zero (revL alts) (LVar (subNat n' i)) (shiftLNList (Succ n') args) of
-            Refl -> case lookupRevL alts n' i alt len hit of
-                Refl -> case psubstLShiftLNList (revL alts) (Succ n') args (revLen alts (Succ n') len) of
-                    Refl -> steps
-  where
-    revAccLen ::
-        foreach (xs :: List LTerm) (acc :: List LTerm) (m :: Nat) (k :: Nat) ->
-        Len xs m ->
-        Len acc k ->
-        Len (revAccL xs acc) (plus m k)
-    revAccLen [] _ Zero _ LenNil lAcc = lAcc
-    revAccLen (x : xs) acc (Succ m) k (LenCons lXs) lAcc =
-        case plusSucc m k of
-            Refl -> revAccLen xs (x : acc) m (Succ k) lXs (LenCons lAcc)
-
-    revLen :: foreach (xs :: List LTerm) (m :: Nat) -> Len xs m -> Len (revL xs) m
-    revLen xs m lenXs = case plusZero m of
-        Refl -> revAccLen xs [] m Zero lenXs LenNil
 
 -- | Stage 1 single-step simulation: every pure arity-safe runtime step simulates in 'LamStepsTo'.
 scottStep ::
@@ -1224,45 +1147,3 @@ typedStepsToLam ::
     LamStepsTo (rtermToLam sig (eraseTerm e)) (rtermToLam sig (eraseTerm e'))
 typedStepsToLam sig ws e e' d pe steps =
     scottSteps sig (eraseTerm e) (eraseTerm e') pe (typedStepsToAritySafe sig ws e e' d pe steps)
-
---------------------------------------------------------------------------------
--- Part 6: Observable Scott constructor probing
---------------------------------------------------------------------------------
-
--- | Length of @probeListL k n@ is @n@.
-probeListLLen :: foreach (k :: Nat) (n :: Nat) -> Len (probeListL k n) n
-probeListLLen _ Zero = LenNil
-probeListLLen k (Succ n) = LenCons (probeListLLen (Succ k) n)
-
--- | Index @i < n@ of @probeListL k n@ is @LProbe (plus k i)@.
-probeListLLookup ::
-    foreach (k :: Nat) (n :: Nat) (i :: Nat) ->
-    LTNat i n ->
-    Lookup (probeListL k n) i (LProbe (plus k i))
-probeListLLookup _ Zero _ lt = case lt of {}
-probeListLLookup k (Succ _) Zero _ = case plusZero k of Refl -> LHere
-probeListLLookup k (Succ n) (Succ i) (LESucc lt) =
-    case plusSucc k i of
-        Refl -> LThere (probeListLLookup (Succ k) n i lt)
-
--- | Probing a Scott constructor with @n@ probes exposes @LProbe i@ applied to its lowered fields.
-scottConArgsProbe ::
-    foreach (n' :: Nat) (i :: Nat) (args :: List LTerm) ->
-    LTNat i (Succ n') ->
-    LamStepsTo (appProbesL (scottCon (Succ n') i args) (Succ n')) (appList (LProbe i) args)
-scottConArgsProbe n' i args lt =
-    scottCaseSim
-        (Succ n')
-        i
-        args
-        (probeListL Zero (Succ n'))
-        (LProbe i)
-        (probeListLLen Zero (Succ n'))
-        (probeListLLookup Zero (Succ n') i lt)
-
--- | Probing a nullary Scott constructor with @n@ probes reduces directly to @LProbe i@.
-scottConProbe ::
-    foreach (n' :: Nat) (i :: Nat) ->
-    LTNat i (Succ n') ->
-    LamStepsTo (appProbesL (scottCon (Succ n') i []) (Succ n')) (LProbe i)
-scottConProbe n' i lt = scottConArgsProbe n' i [] lt
