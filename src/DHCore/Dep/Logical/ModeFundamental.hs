@@ -8,7 +8,7 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoListTuplePuns #-}
-{-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns -fmax-pmcheck-models=60 #-}
 
 {- | Unified Normalization by Evaluation (NbE) fundamental theorem, canonical
 forms, and reification running directly over Dependent Core 'HasType' paired
@@ -74,26 +74,17 @@ import DHCore.Dep.AppendixC.Determinacy (
  )
 import DHCore.Dep.Complete (absurdClosedWith)
 import DHCore.Dep.Context (
-    AllParts (..),
-    CoArrParts (..),
     Insert (..),
     Is (..),
     Is2 (..),
-    PiParts (..),
-    RCoArrParts (..),
-    algKinds,
-    allParts,
     applyArgsSplit,
-    coArrParts,
     entryAt,
     kindOfD,
     lookupVal,
-    piParts,
-    rcoArrParts,
     tConSpineConApp,
     typeOfD,
  )
-import DHCore.Dep.Eq (eqKind)
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Erase (eraseTy (..), eraseTys (..))
 import DHCore.Dep.EraseThm (eraseSteps, eraseTerm (..))
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (needCompleteDirect)
@@ -149,34 +140,24 @@ import DHCore.Dep.Logical.Universe (
     LogicalKArgs (..),
     LogicalKind (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
     LogicalWfIdxKind (..),
     LogicalWfSig (..),
     checkLogicalKArgs,
     checkLogicalKind0,
     checkLogicalKind1,
     checkLogicalRuntimeType,
+    checkLogicalRuntimeTypeH,
     checkLogicalWfIdxKind,
+    forgetRuntimeH,
     logicalToHasKind,
-    logicalToRuntimeType,
+    logicalToRuntimeTypeH,
  )
-import DHCore.Dep.Meta (kArgsToKind, kindedCanon, lookupUnique)
+import DHCore.Dep.Meta (kindedCanon, lookupUnique)
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed, litType (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Regularity (
-    appCoResult,
-    appRCoResult,
-    appResult,
-    appRetResult,
-    appTypeResult,
-    lambdaResult,
-    lowerFreshTerm,
-    openResult,
-    retainedResult,
-    schemaResult,
-    subMultRuntime,
- )
-import DHCore.Dep.Rel (relWk)
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig (
@@ -191,24 +172,21 @@ import DHCore.Dep.Sig (
     RoleTable,
     Sig,
     Slot (..),
-    TypeRetKind (..),
-    galtTy (..),
+    fieldsOfDisjointNonVanilla,
+    galtTyH (..),
     lookupAlgInd,
-    lookupAlgParams,
-    lookupAlgRigid,
     lookupAlgUnique,
     rolesOf (..),
     slotOrder (..),
  )
-import DHCore.Dep.SourceRegularity (closeCoTargetKind)
 import DHCore.Dep.Step (
     CastRValue (..),
     Eq2 (..),
-    PackedWitness (..),
     Star (..),
     Step (..),
     Value (..),
     applyOrd (..),
+    kindUnique,
  )
 import DHCore.Dep.StrictFields (
     ErasedSlot (..),
@@ -220,12 +198,16 @@ import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
     RetVis (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     altTy (..),
     applyArgs (..),
     instCo (..),
@@ -258,13 +240,13 @@ import DHCore.Dep.Typing (
     PrimFieldReduction (..),
     RCoHas,
     RuntimeType (..),
-    SizeSubHas (..),
     SlotsOk,
     SlotsOkM (..),
-    WfKind (..),
+    WfResultKind,
     WfSig,
+    liftedResult,
+    primitiveResult,
  )
-import DHCore.Dep.Weaken (runtimeWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -334,10 +316,10 @@ data SlotsStratOk sig g slots xs kos es env where
     SSlotsNil :: SlotsStratOk sig g [] [] [] [] env
     SSlotsExIdx ::
         SlotsStratOk sig g slots xs kos es (ArgTy x : env) ->
-        SlotsStratOk sig g (SEx (KTy a) : slots) (x : xs) kos es env
+        SlotsStratOk sig g (SEx (KTy (KClassVal h) a) : slots) (x : xs) kos es env
     SSlotsEq ::
         SlotsStratOk sig g slots xs kos es (ArgCo ko : env) ->
-        SlotsStratOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
+        SlotsStratOk sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env
     SSlotsEqR ::
         SlotsStratOk sig g slots xs kos es env ->
         SlotsStratOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env
@@ -364,23 +346,27 @@ data AltArmStratOk sig g slots alt a where
         AltArmStratOk sig (EType k' : g) slots body b ->
         AltArmStratOk sig g (SEx k : slots) (ETLam tm k' body) (TAll tm (TTm (EMatch Unmatchable)) k' b)
     AltStratEq ::
-        HasKind sig g l' k ->
-        HasKind sig g rt' k ->
+        WfResultKind sig g k1' ->
+        WfResultKind sig g k2' ->
+        HasKind sig g l' k1' ->
+        HasKind sig g rt' k2' ->
         LogicalKind sig (ECoer l' rt' : g) L0 b KType ->
         AltArmStratOk sig (ECoer l' rt' : g) slots body b ->
-        AltArmStratOk sig g (SEq (MkEqn l rt) : slots) (ECoLam l' rt' body) (TCoArr l' rt' b)
+        AltArmStratOk sig g (SEq k1 k2 (MkEqn l rt) : slots) (ECoLam l' rt' body) (TCoArr k1' k2' l' rt' b)
     AltStratEqR ::
         LogicalKind sig (ECoerR l' rt' : g) L0 b KType ->
         AltArmStratOk sig (ECoerR l' rt' : g) slots body b ->
         AltArmStratOk sig g (SEqR (MkEqn l rt) : slots) (ECoLamR l' rt' body) (TCoArrR l' rt' b)
     AltStratPrim ::
         LogicalKind sig g L0 a KType ->
+        LogicalRuntimeTypeH sig g L0 h2 (lowerTy b) ->
         AltArmStratOk sig (ETerm a : g) slots body b ->
-        AltArmStratOk sig g (SPrimField p : slots) (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        AltArmStratOk sig g (SPrimField p : slots) (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))
     AltStratField ::
         LogicalKind sig g L0 a KType ->
+        LogicalRuntimeTypeH sig g L0 h2 (lowerTy b) ->
         AltArmStratOk sig (ETerm a : g) slots body b ->
-        AltArmStratOk sig g (SField mp f : slots) (ELam tm mp' a body) (TArr tm (TTm (EMatch Unmatchable)) mp' a (lowerTy b))
+        AltArmStratOk sig g (SField mp f : slots) (ELam tm mp' a body) (TArr tm (TTm (EMatch Unmatchable)) mp' TypeHeadLifted h2 a (lowerTy b))
     AltStratFieldR ::
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) L0 b KType ->
@@ -402,11 +388,13 @@ binders and the refinement coercion aligned with 'AltRArmModeOk'.
 type AltRArmStratOk :: Sig -> List Entry -> List Ty -> Expr -> Ty -> Type
 data AltRArmStratOk sig g fs alt a where
     AltRStratCo ::
-        HasKind sig g l k ->
-        HasKind sig g rt k ->
+        WfResultKind sig g k1 ->
+        WfResultKind sig g k2 ->
+        HasKind sig g l k1 ->
+        HasKind sig g rt k2 ->
         LogicalKind sig (ECoer l rt : g) L0 b KType ->
         StratSideOk sig (ECoer l rt : g) L0 body b ->
-        AltRArmStratOk sig g [] (ECoLam l rt body) (TCoArr l rt b)
+        AltRArmStratOk sig g [] (ECoLam l rt body) (TCoArr k1 k2 l rt b)
     AltRStratField ::
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) L0 b KType ->
@@ -461,13 +449,14 @@ data StratSideOk sig g lvl e a where
     SSLit :: StratSideOk sig g L0 (ELit l) (TPrim (litType l))
     SSLam ::
         LogicalKind sig g L0 a KType ->
+        LogicalRuntimeTypeH sig g lvl h2 (lowerTy b) ->
         StratSideOk sig (ETerm a : g) lvl body b ->
-        StratSideOk sig g lvl (ELam ModeL mp a body) (TArr ModeL (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        StratSideOk sig g lvl (ELam ModeL mp a body) (TArr ModeL (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))
     SSLamProg ::
         LogicalKind sig g L0 a KType ->
-        LogicalRuntimeType sig (ETerm a : g) lvl b ->
+        LogicalRuntimeTypeH sig g lvl h2 (lowerTy b) ->
         HasType sig (ETerm a : g) body b ->
-        StratSideOk sig g lvl (ELam ModeP mp a body) (TArr ModeP (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        StratSideOk sig g lvl (ELam ModeP mp a body) (TArr ModeP (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))
     SSLamR ::
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) lvl b KType ->
@@ -479,7 +468,7 @@ data StratSideOk sig g lvl e a where
         HasType sig (ERet a : g) body b ->
         StratSideOk sig g lvl (ELamR ModeP vis mp a body) (mkRetFun ModeP vis mp a b)
     SSApp ::
-        StratSideOk sig g lvl f (TArr tm mf mp a b) ->
+        StratSideOk sig g lvl f (TArr tm mf mp h1 h2 a b) ->
         StratSideOk sig g L0 arg a ->
         StratSideOk sig g lvl (EApp f arg) b
     SSAppR ::
@@ -492,7 +481,7 @@ data StratSideOk sig g lvl e a where
         StratSideOk sig (EType k : g) lvl body b ->
         StratSideOk sig g lvl (ETLam ModeL k body) (TAll ModeL (TTm (EMatch Unmatchable)) k b)
     SSTAppIdx ::
-        StratSideOk sig g lvl f (TAll tm mf (KTy a) b) ->
+        StratSideOk sig g lvl f (TAll tm mf (KTy (KClassVal h) a) b) ->
         StratSideOk sig g lvl (ETApp f t) (instTy b t)
     SSTLamType ::
         LogicalKind sig (EType KType : g) L1 b KType ->
@@ -503,17 +492,19 @@ data StratSideOk sig g lvl e a where
         LogicalKind sig g L0 t KType ->
         StratSideOk sig g L1 (ETApp f t) (instTy b t)
     SSCoLam ::
-        HasKind sig g t1 k ->
-        HasKind sig g t2 k ->
+        WfResultKind sig g k1 ->
+        WfResultKind sig g k2 ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
         LogicalKind sig (ECoer t1 t2 : g) lvl b KType ->
         StratSideOk sig (ECoer t1 t2 : g) lvl body b ->
-        StratSideOk sig g lvl (ECoLam t1 t2 body) (TCoArr t1 t2 b)
+        StratSideOk sig g lvl (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b)
     SSCoLamR ::
         LogicalKind sig (ECoerR t1 t2 : g) lvl b KType ->
         StratSideOk sig (ECoerR t1 t2 : g) lvl body b ->
         StratSideOk sig g lvl (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
     SSCoApp ::
-        StratSideOk sig g lvl f (TCoArr t1 t2 b) ->
+        StratSideOk sig g lvl f (TCoArr k1 k2 t1 t2 b) ->
         StratSideOk sig g lvl (ECoApp f co) (instCo b co)
     SSCoAppR ::
         StratSideOk sig g lvl f (TCoArrR t1 t2 b) ->
@@ -555,12 +546,12 @@ data StratSideOk sig g lvl e a where
         StratSideOk sig (ETerm (TPrim p) : g) lvl def (shiftTy Zero r) ->
         StratSideOk sig g lvl (ECaseLit e r ks arms def) r
     SSCase ::
-        forall sig g d ts q e r alts ks cs.
+        forall sig g d ts q e hr r alts ks cs.
         Is ts ->
         StratSideOk sig g L0 e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
         LogicalKArgs sig g ts ks [] ->
-        LogicalRuntimeType sig g L0 r ->
+        LogicalRuntimeTypeH sig g L0 hr r ->
         AltsStratOk sig g alts cs ->
         StratSideOk sig g L0 (ECase q e r alts) r
     SSCaseR ::
@@ -641,9 +632,13 @@ tConAppInj2 d1 ts1 d2 ts2 eq = case tConSpineConApp d1 ts1 of
     Refl -> case tConSpineConApp d2 ts2 of
         Refl -> case eq of Refl -> Eq2 Refl Refl
 
+-- | Helper: kinding witness for the unmatchable matchability flag @TTm (EMatch Unmatchable)@.
+kMatchUnmatchable :: HasKind sig g (TTm (EMatch Unmatchable)) (KVal TMatchability)
+kMatchUnmatchable = KTm TyMatch (liftedResult KMatchability) Refl
+
 -- | Unconditional type determinacy between 'HasType' and 'StratSideOk'.
-stratSideTyEq :: HasType sig g e a1 -> StratSideOk sig g lvl e a2 -> a1 :~: a2
-stratSideTyEq ht s = case s of
+stratSideTyEq :: foreach (sig :: Sig) -> HasType sig g e a1 -> StratSideOk sig g lvl e a2 -> a1 :~: a2
+stratSideTyEq sig ht s = case s of
     SSVar l2 _ -> case ht of
         TyVar l1 -> case lookupEntryUnique l1 l2 of Refl -> Refl
         TyVarR l1 -> case lookupEntryUnique l1 l2 of {}
@@ -662,78 +657,99 @@ stratSideTyEq ht s = case s of
     SSMultMul _ _ -> case ht of TyMultMul _ _ -> Refl
     SSIntAdd _ _ -> case ht of TyIntAdd _ _ -> Refl
     SSLit -> case ht of TyLit -> Refl
-    SSLam _ sb2 -> case ht of
-        TyLam _ _ db1 _ -> case stratSideTyEq db1 sb2 of Refl -> Refl
-    SSLamProg _ _ db2 -> case ht of
-        TyLam _ _ db1 _ -> case tyUnique db1 db2 of Refl -> Refl
+    SSLam lka2 lrt2 sb2 -> case ht of
+        TyLam _ _ ka1 db1 _ (RuntimeType _ kb1) ->
+            case kindUnique ka1 (logicalToHasKind sig lka2) of
+                Refl -> case stratSideTyEq sig db1 sb2 of
+                    Refl -> case logicalToRuntimeTypeH sig lrt2 of
+                        RuntimeType _ kb2 -> case kindUnique kb1 kb2 of Refl -> Refl
+    SSLamProg lka2 lrt2 db2 -> case ht of
+        TyLam _ _ ka1 db1 _ (RuntimeType _ kb1) ->
+            case kindUnique ka1 (logicalToHasKind sig lka2) of
+                Refl -> case tyUnique db1 db2 of
+                    Refl -> case logicalToRuntimeTypeH sig lrt2 of
+                        RuntimeType _ kb2 -> case kindUnique kb1 kb2 of Refl -> Refl
     SSLamR _ _ sb2 -> case ht of
-        TyLamR _ _ _ db1 -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyLamR _ _ _ db1 -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSLamRProg _ _ db2 -> case ht of
         TyLamR _ _ _ db1 -> case tyUnique db1 db2 of Refl -> Refl
     SSApp sf2 _ -> case ht of
-        TyApp df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
-        TyAppR df1 _ -> case stratSideTyEq df1 sf2 of {}
+        TyApp df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
+        TyAppR df1 _ -> case stratSideTyEq sig df1 sf2 of {}
     SSAppR sf2 _ -> case ht of
-        TyApp df1 _ -> case stratSideTyEq df1 sf2 of {}
-        TyAppR df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
+        TyApp df1 _ -> case stratSideTyEq sig df1 sf2 of {}
+        TyAppR df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
     SSTLamIdx _ _ sb2 -> case ht of
-        TyTLam _ _ db1 -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyTLam _ _ db1 -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSTAppIdx sf2 -> case ht of
-        TyTApp df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
+        TyTApp df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
     SSTLamType _ sb2 -> case ht of
-        TyTLam _ _ db1 -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyTLam _ _ db1 -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSTAppType sf2 _ -> case ht of
-        TyTApp df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
-    SSCoLam _ _ _ sb2 -> case ht of
-        TyCoLam _ _ _ db1 -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyTApp df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
+    SSCoLam _ _ kt1b kt2b _ sb2 -> case ht of
+        TyCoLam _ _ kt1a kt2a _ db1 ->
+            case kindUnique kt1a kt1b of
+                Refl -> case kindUnique kt2a kt2b of
+                    Refl -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSCoLamR _ sb2 -> case ht of
-        TyCoLamR _ _ _ db1 -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyCoLamR _ _ _ db1 -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSCoApp sf2 -> case ht of
-        TyCoApp df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
+        TyCoApp df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
     SSCoAppR sf2 -> case ht of
-        TyCoAppR df1 _ -> case stratSideTyEq df1 sf2 of Refl -> Refl
+        TyCoAppR df1 _ -> case stratSideTyEq sig df1 sf2 of Refl -> Refl
     SSCastPrim co2 _ -> case ht of
         TyCast _ co1 _ -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
-        TyCastPrim _ co1 -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
-        TyCastSolo _ co1 _ -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
     SSCast co2 _ _ -> case ht of
         TyCast _ co1 _ -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
-        TyCastPrim _ co1 -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
-        TyCastSolo _ co1 _ -> case coUnique co1 co2 of CoEndsEq _ eq -> eq
     SSCastRPrim rco2 _ -> case ht of
         TyCastR _ rco1 _ -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-        TyCastRPrim _ rco1 -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-        TyCastRSolo _ rco1 _ -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
     SSCastR rco2 _ _ -> case ht of
         TyCastR _ rco1 _ -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-        TyCastRPrim _ rco1 -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-        TyCastRSolo _ rco1 _ -> case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
     SSCon _ _ _ _ -> case ht of TyCon _ _ _ _ -> Refl
     SSCaseMatch _ _ _ _ -> case ht of TyCaseMatch _ _ _ _ -> Refl
     SSCaseLit _ _ _ _ -> case ht of TyCaseLit _ _ _ _ _ -> Refl
     SSCase _ _ _ _ _ _ -> case ht of TyCase _ _ _ _ _ _ -> Refl
     SSCaseR _ _ _ _ _ _ -> case ht of TyCaseR _ _ _ _ _ _ _ _ -> Refl
     SSLet _ _ sb2 -> case ht of
-        TyLet _ _ _ db1 _ _ -> case stratSideTyEq db1 sb2 of Refl -> Refl
+        TyLet _ _ _ db1 _ _ -> case stratSideTyEq sig db1 sb2 of Refl -> Refl
     SSAbsurd _ -> case ht of TyAbsurd _ _ _ -> Refl
-    SS0To1 s0 -> stratSideTyEq ht s0
+    SS0To1 s0 -> stratSideTyEq sig ht s0
 
 -- | Unconditional type determinacy between 'HasType' and 'AltArmStratOk'.
-altArmStratTyEq :: HasType sig g alt a1 -> AltArmStratOk sig g slots alt a2 -> a1 :~: a2
-altArmStratTyEq ht s = case s of
-    AltStratNil s0 -> stratSideTyEq ht s0
-    AltStratEx _ _ rest -> case ht of TyTLam _ _ db -> case altArmStratTyEq db rest of Refl -> Refl
-    AltStratEq _ _ _ rest -> case ht of TyCoLam _ _ _ db -> case altArmStratTyEq db rest of Refl -> Refl
-    AltStratEqR _ rest -> case ht of TyCoLamR _ _ _ db -> case altArmStratTyEq db rest of Refl -> Refl
-    AltStratPrim _ rest -> case ht of TyLam _ _ db _ -> case altArmStratTyEq db rest of Refl -> Refl
-    AltStratField _ rest -> case ht of TyLam _ _ db _ -> case altArmStratTyEq db rest of Refl -> Refl
-    AltStratFieldR _ _ rest -> case ht of TyLamR _ _ _ db -> case altArmStratTyEq db rest of Refl -> Refl
+altArmStratTyEq :: foreach (sig :: Sig) -> HasType sig g alt a1 -> AltArmStratOk sig g slots alt a2 -> a1 :~: a2
+altArmStratTyEq sig ht s = case s of
+    AltStratNil s0 -> stratSideTyEq sig ht s0
+    AltStratEx _ _ rest -> case ht of TyTLam _ _ db -> case altArmStratTyEq sig db rest of Refl -> Refl
+    AltStratEq _ _ kt1b kt2b _ rest -> case ht of
+        TyCoLam _ _ kt1a kt2a _ db ->
+            case kindUnique kt1a kt1b of
+                Refl -> case kindUnique kt2a kt2b of
+                    Refl -> case altArmStratTyEq sig db rest of Refl -> Refl
+    AltStratEqR _ rest -> case ht of TyCoLamR _ _ _ db -> case altArmStratTyEq sig db rest of Refl -> Refl
+    AltStratPrim lka2 lrt2 rest -> case ht of
+        TyLam _ _ ka1 db _ (RuntimeType _ kb1) ->
+            case kindUnique ka1 (logicalToHasKind sig lka2) of
+                Refl -> case altArmStratTyEq sig db rest of
+                    Refl -> case logicalToRuntimeTypeH sig lrt2 of
+                        RuntimeType _ kb2 -> case kindUnique kb1 kb2 of Refl -> Refl
+    AltStratField lka2 lrt2 rest -> case ht of
+        TyLam _ _ ka1 db _ (RuntimeType _ kb1) ->
+            case kindUnique ka1 (logicalToHasKind sig lka2) of
+                Refl -> case altArmStratTyEq sig db rest of
+                    Refl -> case logicalToRuntimeTypeH sig lrt2 of
+                        RuntimeType _ kb2 -> case kindUnique kb1 kb2 of Refl -> Refl
+    AltStratFieldR _ _ rest -> case ht of TyLamR _ _ _ db -> case altArmStratTyEq sig db rest of Refl -> Refl
 
 -- | Unconditional type determinacy between 'HasType' and 'AltRArmStratOk'.
-altRArmStratTyEq :: HasType sig g alt a1 -> AltRArmStratOk sig g fs alt a2 -> a1 :~: a2
-altRArmStratTyEq ht s = case s of
-    AltRStratCo _ _ _ sb -> case ht of TyCoLam _ _ _ db -> case stratSideTyEq db sb of Refl -> Refl
-    AltRStratField _ _ rest -> case ht of TyLamR _ _ _ db -> case altRArmStratTyEq db rest of Refl -> Refl
+altRArmStratTyEq :: foreach (sig :: Sig) -> HasType sig g alt a1 -> AltRArmStratOk sig g fs alt a2 -> a1 :~: a2
+altRArmStratTyEq sig ht s = case s of
+    AltRStratCo _ _ kt1b kt2b _ sb -> case ht of
+        TyCoLam _ _ kt1a kt2a _ db ->
+            case kindUnique kt1a kt1b of
+                Refl -> case kindUnique kt2a kt2b of
+                    Refl -> case stratSideTyEq sig db sb of Refl -> Refl
+    AltRStratField _ _ rest -> case ht of TyLamR _ _ _ db -> case altRArmStratTyEq sig db rest of Refl -> Refl
 
 -- | Reflect the universe level @lvl@ of a 'StratSideOk' derivation.
 isLevelStrat :: StratSideOk sig g lvl e a -> Is lvl
@@ -746,8 +762,8 @@ isLevelStrat SSMultMany = Is L0
 isLevelStrat (SSMultMul _ _) = Is L0
 isLevelStrat (SSIntAdd _ _) = Is L0
 isLevelStrat SSLit = Is L0
-isLevelStrat (SSLam _ sb) = isLevelStrat sb
-isLevelStrat (SSLamProg _ lrtB _) = isLevelRT lrtB
+isLevelStrat (SSLam _ _ sb) = isLevelStrat sb
+isLevelStrat (SSLamProg _ lrt2 _) = isLevelRT (forgetRuntimeH lrt2)
 isLevelStrat (SSLamR _ kb _) = isLevel kb
 isLevelStrat (SSLamRProg _ kb _) = isLevel kb
 isLevelStrat (SSApp sf _) = isLevelStrat sf
@@ -756,7 +772,7 @@ isLevelStrat (SSTLamIdx _ kb _) = isLevel kb
 isLevelStrat (SSTAppIdx sf) = isLevelStrat sf
 isLevelStrat (SSTLamType _ _) = Is L1
 isLevelStrat (SSTAppType _ _) = Is L1
-isLevelStrat (SSCoLam _ _ kb _) = isLevel kb
+isLevelStrat (SSCoLam _ _ _ _ kb _) = isLevel kb
 isLevelStrat (SSCoLamR kb _) = isLevel kb
 isLevelStrat (SSCoApp sf) = isLevelStrat sf
 isLevelStrat (SSCoAppR sf) = isLevelStrat sf
@@ -786,26 +802,24 @@ stratRegularity0 _ _ _ _ _ SSMatch = LLiftedResult LKMatchability
 stratRegularity0 _ _ _ _ _ SSMultOne = LLiftedResult LKMultiplicity
 stratRegularity0 _ _ _ _ _ SSMultMany = LLiftedResult LKMultiplicity
 stratRegularity0 _ _ _ _ _ (SSMultMul _ _) = LLiftedResult LKMultiplicity
-stratRegularity0 _ _ _ _ _ (SSIntAdd _ _) = LPrimitiveResult
-stratRegularity0 _ _ _ _ _ SSLit = LPrimitiveResult
-stratRegularity0 sig g (ELam ModeL _ a body) _ (TyLam kmp kaH db fr) (SSLam ka sb) =
-    case stratSideTyEq db sb of
-        Refl -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case lowerFreshLogicalRuntime sig g a b kaH fr (stratRegularity0 sig (ETerm a : g) body b db sb) of
-                LLiftedResult lb -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka lb)
-                LPrimitiveResult -> LLiftedResult (LKArrPrim (KTm TyMatch Refl) kmp ka)
-stratRegularity0 sig g (ELam ModeP _ a body) _ (TyLam kmp kaH db1 fr) (SSLamProg ka lrtB db2) =
+stratRegularity0 _ _ _ _ _ (SSIntAdd _ _) = LPrimitiveResult (Is PInt)
+stratRegularity0 _ _ (ELit l) _ _ SSLit = LPrimitiveResult (Is (litType l))
+stratRegularity0 sig _ (ELam ModeL _ _ _) _ (TyLam kmp _ _ db _ _) (SSLam ka lrt2 sb) =
+    case stratSideTyEq sig db sb of
+        Refl -> case lrt2 of
+            LLiftedResultH lb -> LLiftedResult (LKArr kMatchUnmatchable kmp ka lb)
+            LPrimitiveResultH ip -> LLiftedResult (LKArrPrim kMatchUnmatchable kmp ka ip)
+stratRegularity0 _ _ (ELam ModeP _ _ _) _ (TyLam kmp _ _ db1 _ _) (SSLamProg ka lrt2 db2) =
     case tyUnique db1 db2 of
-        Refl -> case typeOfD sig (ETerm a : g) body db1 of
-            Is b -> case lowerFreshLogicalRuntime sig g a b kaH fr lrtB of
-                LLiftedResult lb -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka lb)
-                LPrimitiveResult -> LLiftedResult (LKArrPrim (KTm TyMatch Refl) kmp ka)
+        Refl -> case lrt2 of
+            LLiftedResultH lb -> LLiftedResult (LKArr kMatchUnmatchable kmp ka lb)
+            LPrimitiveResultH ip -> LLiftedResult (LKArrPrim kMatchUnmatchable kmp ka ip)
 stratRegularity0 sig g (ELamR ModeL vis mp a body) _ (TyLamR kmp kaH _ db) (SSLamR ka kb sb) =
-    case stratSideTyEq db sb of
+    case stratSideTyEq sig db sb of
         Refl -> case typeOfD sig (ERet a : g) body db of
             Is b -> case retFunView ModeL vis mp a b of
                 RequiredUnused fr ->
-                    LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
+                    LLiftedResult (LKArr kMatchUnmatchable kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
                 KeptRetained ->
                     LLiftedResult (LKPi Refl kmp ka kb)
 stratRegularity0 sig g (ELamR ModeP vis mp a body) _ (TyLamR kmp kaH _ db1) (SSLamRProg ka kb db2) =
@@ -813,21 +827,21 @@ stratRegularity0 sig g (ELamR ModeP vis mp a body) _ (TyLamR kmp kaH _ db1) (SSL
         Refl -> case typeOfD sig (ERet a : g) body db1 of
             Is b -> case retFunView ModeP vis mp a b of
                 RequiredUnused fr ->
-                    LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
+                    LLiftedResult (LKArr kMatchUnmatchable kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
                 KeptRetained ->
                     LLiftedResult (LKPi Refl kmp ka kb)
 stratRegularity0 sig g (EApp f _) _ (TyApp df _) (SSApp sf _) =
-    case stratSideTyEq df sf of
+    case stratSideTyEq sig df sf of
         Refl -> case typeOfD sig g f df of
-            Is (TArr tm mf mp a b) -> case stratRegularity0 sig g f (TArr tm mf mp a b) df sf of
+            Is (TArr tm mf mp h1 h2 a b) -> case stratRegularity0 sig g f (TArr tm mf mp h1 h2 a b) df sf of
                 LLiftedResult kFun -> case kFun of
                     LKArr _ _ _ kb -> LLiftedResult kb
-                    LKArrPrim _ _ _ -> LPrimitiveResult
+                    LKArrPrim _ _ _ ip -> LPrimitiveResult ip
                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-stratRegularity0 _ _ _ _ (TyApp df _) (SSAppR sf _) = case stratSideTyEq df sf of {}
-stratRegularity0 _ _ _ _ (TyAppR df _) (SSApp sf _) = case stratSideTyEq df sf of {}
+stratRegularity0 sig _ _ _ (TyApp df _) (SSAppR sf _) = case stratSideTyEq sig df sf of {}
+stratRegularity0 sig _ _ _ (TyAppR df _) (SSApp sf _) = case stratSideTyEq sig df sf of {}
 stratRegularity0 sig g (EApp f u) _ (TyAppR df du) (SSAppR sf _) =
-    case stratSideTyEq df sf of
+    case stratSideTyEq sig df sf of
         Refl -> case typeOfD sig g f df of
             Is (TPi tm vis mp a b) -> case stratRegularity0 sig g f (TPi tm vis mp a b) df sf of
                 LLiftedResult kFun -> case kFun of
@@ -838,7 +852,7 @@ stratRegularity0 sig g (EApp f u) _ (TyAppR df du) (SSAppR sf _) =
                                 Zero
                                 (ERet a : g)
                                 g
-                                (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                (RANom (CoRefl TMatchability))
                                 u
                                 b
                                 (SZ (Is (ERet a)) (HitRet (Is u) du))
@@ -846,13 +860,13 @@ stratRegularity0 sig g (EApp f u) _ (TyAppR df du) (SSAppR sf _) =
                                 kb
                             )
                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-stratRegularity0 _ _ (ETLam ModeL _ _) _ (TyTLam _ _ db) (SSTLamIdx lwik kb sb) =
-    case stratSideTyEq db sb of
-        Refl -> LLiftedResult (LKAllIdx (KTm TyMatch Refl) lwik kb)
+stratRegularity0 sig _ (ETLam ModeL _ _) _ (TyTLam _ _ db) (SSTLamIdx lwik kb sb) =
+    case stratSideTyEq sig db sb of
+        Refl -> LLiftedResult (LKAllIdx kMatchUnmatchable lwik kb)
 stratRegularity0 sig g (ETApp f t) _ (TyTApp df kt) (SSTAppIdx sf) =
-    case stratSideTyEq df sf of
+    case stratSideTyEq sig df sf of
         Refl -> case typeOfD sig g f df of
-            Is (TAll tm mf (KTy ka) b) -> case stratRegularity0 sig g f (TAll tm mf (KTy ka) b) df sf of
+            Is (TAll tm mf (KTy (KClassVal h) ka) b) -> case stratRegularity0 sig g f (TAll tm mf (KTy (KClassVal h) ka) b) df sf of
                 LLiftedResult kFun -> case kFun of
                     LKAllIdx _ _ kb -> case kindedCanon t kt of
                         Refl ->
@@ -860,28 +874,28 @@ stratRegularity0 sig g (ETApp f t) _ (TyTApp df kt) (SSTAppIdx sf) =
                                 ( logicalKindSubst
                                     sig
                                     Zero
-                                    (EType (KTy ka) : g)
+                                    (EType (KTy (KClassVal h) ka) : g)
                                     g
-                                    (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                    (RANom (CoRefl TMatchability))
                                     (unreflect t)
                                     b
-                                    (SZ (Is (EType (KTy ka))) (HitType (Is t) kt))
+                                    (SZ (Is (EType (KTy (KClassVal h) ka))) (HitType (Is t) kt))
                                     LTHIdx
                                     kb
                                 )
                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-stratRegularity0 _ _ (ECoLam _ _ _) _ (TyCoLam _ _ _ db) (SSCoLam k1 k2 kb sb) =
-    case stratSideTyEq db sb of
-        Refl -> LLiftedResult (LKCoArr k1 k2 kb)
-stratRegularity0 _ _ (ECoLamR _ _ _) _ (TyCoLamR k1 k2 _ db) (SSCoLamR kb sb) =
-    case stratSideTyEq db sb of
+stratRegularity0 sig _ (ECoLam _ _ _) _ (TyCoLam _ _ _ _ _ db) (SSCoLam wrk1 wrk2 k1 k2 kb sb) =
+    case stratSideTyEq sig db sb of
+        Refl -> LLiftedResult (LKCoArr wrk1 wrk2 k1 k2 kb)
+stratRegularity0 sig _ (ECoLamR _ _ _) _ (TyCoLamR k1 k2 _ db) (SSCoLamR kb sb) =
+    case stratSideTyEq sig db sb of
         Refl -> LLiftedResult (LKCoArrR k1 k2 kb)
 stratRegularity0 sig g (ECoApp f co) _ (TyCoApp df hco) (SSCoApp sf) =
-    case stratSideTyEq df sf of
+    case stratSideTyEq sig df sf of
         Refl -> case typeOfD sig g f df of
-            Is (TCoArr t1 t2 b) -> case stratRegularity0 sig g f (TCoArr t1 t2 b) df sf of
+            Is (TCoArr k1 k2 t1 t2 b) -> case stratRegularity0 sig g f (TCoArr k1 k2 t1 t2 b) df sf of
                 LLiftedResult kFun -> case kFun of
-                    LKCoArr _ _ kb ->
+                    LKCoArr _ _ _ _ kb ->
                         LLiftedResult
                             ( logicalKindSubst
                                 sig
@@ -889,7 +903,7 @@ stratRegularity0 sig g (ECoApp f co) _ (TyCoApp df hco) (SSCoApp sf) =
                                 (ECoer t1 t2 : g)
                                 g
                                 (RANom co)
-                                (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                (ETy TMatchability)
                                 b
                                 (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) hco))
                                 LTHCoer
@@ -897,7 +911,7 @@ stratRegularity0 sig g (ECoApp f co) _ (TyCoApp df hco) (SSCoApp sf) =
                             )
                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 stratRegularity0 sig g (ECoAppR f rco) _ (TyCoAppR df hrco) (SSCoAppR sf) =
-    case stratSideTyEq df sf of
+    case stratSideTyEq sig df sf of
         Refl -> case typeOfD sig g f df of
             Is (TCoArrR t1 t2 b) -> case stratRegularity0 sig g f (TCoArrR t1 t2 b) df sf of
                 LLiftedResult kFun -> case kFun of
@@ -909,25 +923,25 @@ stratRegularity0 sig g (ECoAppR f rco) _ (TyCoAppR df hrco) (SSCoAppR sf) =
                                 (ECoerR t1 t2 : g)
                                 g
                                 (RARep rco)
-                                (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                (ETy TMatchability)
                                 b
                                 (SZ (Is (ECoerR t1 t2)) (HitRep (Is rco) hrco))
                                 LTHCoerR
                                 kb
                             )
                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-stratRegularity0 _ _ _ _ _ (SSCastPrim _ _) = LPrimitiveResult
+stratRegularity0 _ _ _ a _ (SSCastPrim _ _) = case a of TPrim p -> LPrimitiveResult (Is p)
 stratRegularity0 _ _ _ _ _ (SSCast _ kt2 _) = LLiftedResult kt2
-stratRegularity0 _ _ _ _ _ (SSCastRPrim _ _) = LPrimitiveResult
+stratRegularity0 _ _ _ a _ (SSCastRPrim _ _) = case a of TPrim p -> LPrimitiveResult (Is p)
 stratRegularity0 _ _ _ _ _ (SSCastR _ kt2 _) = LLiftedResult kt2
 stratRegularity0 _ _ (ECon d _ ts _ _ _ _) _ _ (SSCon ld _ lka _) =
     LLiftedResult (LKConApp (Is d) (Is ts) ld lka)
 stratRegularity0 _ _ _ _ _ (SSCaseMatch _ lrt _ _) = lrt
 stratRegularity0 _ _ _ _ _ (SSCaseLit _ lrt _ _) = lrt
-stratRegularity0 _ _ _ _ _ (SSCase _ _ _ _ lrt _) = lrt
+stratRegularity0 _ _ _ _ _ (SSCase _ _ _ _ lrt _) = forgetRuntimeH lrt
 stratRegularity0 _ _ _ _ _ (SSCaseR _ _ _ _ kr _) = LLiftedResult kr
 stratRegularity0 sig g (ELet _ a _ body) _ (TyLet _ kaH _ db fr _) (SSLet _ _ sb) =
-    case stratSideTyEq db sb of
+    case stratSideTyEq sig db sb of
         Refl -> case typeOfD sig (ETerm a : g) body db of
             Is r -> lowerFreshLogicalRuntime sig g a r kaH fr (stratRegularity0 sig (ETerm a : g) body r db sb)
 stratRegularity0 _ _ _ _ _ (SSAbsurd kr) = LLiftedResult kr
@@ -939,33 +953,31 @@ altArmStratRegularity0 ::
     AltArmStratOk sig g slots alt a ->
     LogicalRuntimeType sig g L0 a
 altArmStratRegularity0 sig g alt a ht (AltStratNil s) = stratRegularity0 sig g alt a ht s
-altArmStratRegularity0 _ _ _ _ (TyTLam _ _ db) (AltStratEx lwik kb rest) =
-    case altArmStratTyEq db rest of
-        Refl -> LLiftedResult (LKAllIdx (KTm TyMatch Refl) lwik kb)
-altArmStratRegularity0 _ _ _ _ (TyCoLam _ _ _ db) (AltStratEq k1 k2 kb rest) =
-    case altArmStratTyEq db rest of
-        Refl -> LLiftedResult (LKCoArr k1 k2 kb)
-altArmStratRegularity0 _ _ _ _ (TyCoLamR k1 k2 _ db) (AltStratEqR kb rest) =
-    case altArmStratTyEq db rest of
+altArmStratRegularity0 sig _ _ _ (TyTLam _ _ db) (AltStratEx lwik kb rest) =
+    case altArmStratTyEq sig db rest of
+        Refl -> LLiftedResult (LKAllIdx kMatchUnmatchable lwik kb)
+altArmStratRegularity0 sig _ _ _ (TyCoLam _ _ _ _ _ db) (AltStratEq wrk1 wrk2 k1 k2 kb rest) =
+    case altArmStratTyEq sig db rest of
+        Refl -> LLiftedResult (LKCoArr wrk1 wrk2 k1 k2 kb)
+altArmStratRegularity0 sig _ _ _ (TyCoLamR k1 k2 _ db) (AltStratEqR kb rest) =
+    case altArmStratTyEq sig db rest of
         Refl -> LLiftedResult (LKCoArrR k1 k2 kb)
-altArmStratRegularity0 sig g (ELam _ _ a body) _ (TyLam kmp kaH db fr) (AltStratPrim ka rest) =
-    case altArmStratTyEq db rest of
-        Refl -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case lowerFreshLogicalRuntime sig g a b kaH fr (altArmStratRegularity0 sig (ETerm a : g) body b db rest) of
-                LLiftedResult lb -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka lb)
-                LPrimitiveResult -> LLiftedResult (LKArrPrim (KTm TyMatch Refl) kmp ka)
-altArmStratRegularity0 sig g (ELam _ _ a body) _ (TyLam kmp kaH db fr) (AltStratField ka rest) =
-    case altArmStratTyEq db rest of
-        Refl -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case lowerFreshLogicalRuntime sig g a b kaH fr (altArmStratRegularity0 sig (ETerm a : g) body b db rest) of
-                LLiftedResult lb -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka lb)
-                LPrimitiveResult -> LLiftedResult (LKArrPrim (KTm TyMatch Refl) kmp ka)
+altArmStratRegularity0 sig _ (ELam _ _ _ _) _ (TyLam kmp _ _ db _ _) (AltStratPrim ka lrt2 rest) =
+    case altArmStratTyEq sig db rest of
+        Refl -> case lrt2 of
+            LLiftedResultH lb -> LLiftedResult (LKArr kMatchUnmatchable kmp ka lb)
+            LPrimitiveResultH ip -> LLiftedResult (LKArrPrim kMatchUnmatchable kmp ka ip)
+altArmStratRegularity0 sig _ (ELam _ _ _ _) _ (TyLam kmp _ _ db _ _) (AltStratField ka lrt2 rest) =
+    case altArmStratTyEq sig db rest of
+        Refl -> case lrt2 of
+            LLiftedResultH lb -> LLiftedResult (LKArr kMatchUnmatchable kmp ka lb)
+            LPrimitiveResultH ip -> LLiftedResult (LKArrPrim kMatchUnmatchable kmp ka ip)
 altArmStratRegularity0 sig g (ELamR tm vis mp a body) _ (TyLamR kmp kaH _ db) (AltStratFieldR ka kb rest) =
-    case altArmStratTyEq db rest of
+    case altArmStratTyEq sig db rest of
         Refl -> case typeOfD sig (ERet a : g) body db of
             Is b -> case retFunView tm vis mp a b of
                 RequiredUnused fr ->
-                    LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
+                    LLiftedResult (LKArr kMatchUnmatchable kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
                 KeptRetained ->
                     LLiftedResult (LKPi Refl kmp ka kb)
 
@@ -975,15 +987,15 @@ altRArmStratRegularity0 ::
     HasType sig g alt a ->
     AltRArmStratOk sig g fs alt a ->
     LogicalRuntimeType sig g L0 a
-altRArmStratRegularity0 _ _ _ _ (TyCoLam _ _ _ db) (AltRStratCo k1 k2 kb sb) =
-    case stratSideTyEq db sb of
-        Refl -> LLiftedResult (LKCoArr k1 k2 kb)
+altRArmStratRegularity0 sig _ _ _ (TyCoLam _ _ _ _ _ db) (AltRStratCo wrk1 wrk2 k1 k2 kb sb) =
+    case stratSideTyEq sig db sb of
+        Refl -> LLiftedResult (LKCoArr wrk1 wrk2 k1 k2 kb)
 altRArmStratRegularity0 sig g (ELamR tm vis mp a body) _ (TyLamR kmp kaH _ db) (AltRStratField ka kb rest) =
-    case altRArmStratTyEq db rest of
+    case altRArmStratTyEq sig db rest of
         Refl -> case typeOfD sig (ERet a : g) body db of
             Is b -> case retFunView tm vis mp a b of
                 RequiredUnused fr ->
-                    LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
+                    LLiftedResult (LKArr kMatchUnmatchable kmp ka (lowerFreshLogicalRetKind sig g a b kaH fr kb))
                 KeptRetained ->
                     LLiftedResult (LKPi Refl kmp ka kb)
 
@@ -1069,211 +1081,6 @@ lookupStratTypeR sig (_ : g) (Succ x) _ ctx (EThere l) =
     restCtx (SCCoer r) = MkRestCtx r
     restCtx (SCCoerR r) = MkRestCtx r
 
--- | Lightweight runtime-sort context used to infer codomain sorts of suspended 'ModeP' lambdas.
-type RtCtx :: Sig -> List Entry -> Type
-data RtCtx sig g where
-    RtNil :: RtCtx sig []
-    RtTerm :: RuntimeType sig g a -> RtCtx sig g -> RtCtx sig (ETerm a : g)
-    RtRet :: RuntimeType sig g a -> RtCtx sig g -> RtCtx sig (ERet a : g)
-    RtRel :: RuntimeType sig g a -> RtCtx sig g -> RtCtx sig (ETypeR a : g)
-    RtOther :: RtCtx sig g -> RtCtx sig (en : g)
-
--- | Convert a 'StratCtxOk' into an 'RtCtx'.
-stratToRtCtx :: foreach (sig :: Sig) -> StratCtxOk sig g -> RtCtx sig g
-stratToRtCtx _ StratCtxNil = RtNil
-stratToRtCtx sig (SCType rest) = RtOther (stratToRtCtx sig rest)
-stratToRtCtx sig (SCTypeIdx _ rest) = RtOther (stratToRtCtx sig rest)
-stratToRtCtx sig (SCTerm lrt rest) = RtTerm (logicalToRuntimeType sig lrt) (stratToRtCtx sig rest)
-stratToRtCtx sig (SCRet ka rest) = RtRet (LiftedResult (logicalToHasKind sig ka)) (stratToRtCtx sig rest)
-stratToRtCtx sig (SCTypeR ka rest) = RtRel (LiftedResult (logicalToHasKind sig ka)) (stratToRtCtx sig rest)
-stratToRtCtx sig (SCCoer rest) = RtOther (stratToRtCtx sig rest)
-stratToRtCtx sig (SCCoerR rest) = RtOther (stratToRtCtx sig rest)
-
--- | Existential wrapper for the tail of an 'RtCtx'.
-type RestRtCtx :: Sig -> List Entry -> Type
-data RestRtCtx sig g where
-    MkRestRtCtx :: RtCtx sig g -> RestRtCtx sig g
-
--- | Drop the head entry of an 'RtCtx'.
-restRtCtx :: RtCtx sig (en : g) -> RestRtCtx sig g
-restRtCtx (RtTerm _ r) = MkRestRtCtx r
-restRtCtx (RtRet _ r) = MkRestRtCtx r
-restRtCtx (RtRel _ r) = MkRestRtCtx r
-restRtCtx (RtOther r) = MkRestRtCtx r
-
--- | Look up a term variable's 'RuntimeType' in an 'RtCtx'.
-lookupRtTerm ::
-    foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (a :: Ty) ->
-    RtCtx sig g ->
-    LookupEntry g x (ETerm a) ->
-    Maybe (RuntimeType sig g a)
-lookupRtTerm sig (ETerm t : g) Zero _ (RtTerm rt _) EHere = Just (runtimeWk sig Zero g t InsZ rt)
-lookupRtTerm _ (ETerm _ : _) Zero _ (RtOther _) EHere = Nothing
-lookupRtTerm sig (_ : g) (Succ x) _ ctx (EThere l) = case entryAt g l of
-    Is (ETerm t') -> case restRtCtx ctx of
-        MkRestRtCtx rctx -> case lookupRtTerm sig g x t' rctx l of
-            Nothing -> Nothing
-            Just rt -> Just (runtimeWk sig Zero g t' InsZ rt)
-
--- | Look up a retained term variable's 'RuntimeType' in an 'RtCtx'.
-lookupRtRet ::
-    foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (a :: Ty) ->
-    RtCtx sig g ->
-    LookupEntry g x (ERet a) ->
-    Maybe (RuntimeType sig g a)
-lookupRtRet sig (ERet t : g) Zero _ (RtRet rt _) EHere = Just (runtimeWk sig Zero g t InsZ rt)
-lookupRtRet _ (ERet _ : _) Zero _ (RtOther _) EHere = Nothing
-lookupRtRet sig (_ : g) (Succ x) _ ctx (EThere l) = case entryAt g l of
-    Is (ERet t') -> case restRtCtx ctx of
-        MkRestRtCtx rctx -> case lookupRtRet sig g x t' rctx l of
-            Nothing -> Nothing
-            Just rt -> Just (runtimeWk sig Zero g t' InsZ rt)
-
--- | Look up a retained type-level term variable's 'RuntimeType' in an 'RtCtx'.
-lookupRtRel ::
-    foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (a :: Ty) ->
-    RtCtx sig g ->
-    LookupEntry g x (ETypeR a) ->
-    Maybe (RuntimeType sig g a)
-lookupRtRel sig (ETypeR t : g) Zero _ (RtRel rt _) EHere = Just (runtimeWk sig Zero g t InsZ rt)
-lookupRtRel _ (ETypeR _ : _) Zero _ (RtOther _) EHere = Nothing
-lookupRtRel sig (_ : g) (Succ x) _ ctx (EThere l) = case entryAt g l of
-    Is (ETypeR t') -> case restRtCtx ctx of
-        MkRestRtCtx rctx -> case lookupRtRel sig g x t' rctx l of
-            Nothing -> Nothing
-            Just rt -> Just (runtimeWk sig Zero g t' InsZ rt)
-
--- | Infer the target kind of a closed size-subtyping derivation without relying on local size-subtyping entries.
-inferSizeSubTarget :: SizeSubHas sig g sc a b -> Maybe (HasKind sig g b KType)
-inferSizeSubTarget (SSubVarEv _) = Nothing
-inferSizeSubTarget (SSubCast _ _ _ _ kb2) = Just kb2
-inferSizeSubTarget (SSubRefl ka) = Just ka
-inferSizeSubTarget (SSubTrans _ d2) = inferSizeSubTarget d2
-inferSizeSubTarget (SSubFun kmf kmp _ ka2 _ kb2 _ _) = Just (KArr kmf kmp ka2 kb2)
-inferSizeSubTarget (SSubDelay _ kk _ kh _ _) = Just (KDelayed kk kh)
-inferSizeSubTarget (SSubCov _ _ _ _ ka2 _ _ _ _) = Just ka2
-inferSizeSubTarget (SSubContra _ _ _ _ ka2 _ _ _ _) = Just ka2
-
--- | Infer the 'RuntimeType' of a Dependent Core typing derivation under an 'RtCtx'.
-inferRuntimeFromHT ::
-    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) ->
-    RtCtx sig g ->
-    HasType sig g e a ->
-    Maybe (RuntimeType sig g a)
-inferRuntimeFromHT sig g (EVar x) a ctx (TyVar l) = lookupRtTerm sig g x a ctx l
-inferRuntimeFromHT sig g (EVar x) a ctx (TyVarR l) = lookupRtRet sig g x a ctx l
-inferRuntimeFromHT sig g (EVar x) a ctx (TyVarTR l) = lookupRtRel sig g x a ctx l
-inferRuntimeFromHT _ _ (EMatch _) _ _ TyMatch = Just (LiftedResult KMatchability)
-inferRuntimeFromHT _ _ EMultOne _ _ TyMultOne = Just (LiftedResult KMultiplicity)
-inferRuntimeFromHT _ _ EMultMany _ _ TyMultMany = Just (LiftedResult KMultiplicity)
-inferRuntimeFromHT _ _ (EMultMul _ _) _ _ (TyMultMul _ _) = Just (LiftedResult KMultiplicity)
-inferRuntimeFromHT _ _ ESize0 _ _ TySize0 = Just (LiftedResult KSize)
-inferRuntimeFromHT _ _ (ESizeUp _) _ _ (TySizeUp _) = Just (LiftedResult KSize)
-inferRuntimeFromHT _ _ (ESizeMax _ _) _ _ (TySizeMax _ _) = Just (LiftedResult KSize)
-inferRuntimeFromHT _ _ (ESizeFin _) _ _ (TySizeFin _) = Just (LiftedResult KExtSize)
-inferRuntimeFromHT _ _ ESizeInfty _ _ TySizeInfty = Just (LiftedResult KExtSize)
-inferRuntimeFromHT _ _ (ELit _) _ _ TyLit = Just PrimitiveResult
-inferRuntimeFromHT sig g (ELam tm mp a e) _ ctx (TyLam kpi ka de fresh) = case typeOfD sig (ETerm a : g) e de of
-    Is b -> case inferRuntimeFromHT sig (ETerm a : g) e b (RtTerm (LiftedResult ka) ctx) de of
-        Nothing -> Nothing
-        Just rtb -> Just (LiftedResult (lambdaResult sig g tm mp a b kpi ka fresh rtb))
-inferRuntimeFromHT sig g (ELamR tm vis mp a e) _ _ (TyLamR kpi ka kb de) = case typeOfD sig (ERet a : g) e de of
-    Is b -> Just (LiftedResult (retainedResult sig g tm vis mp a b kpi ka kb))
-inferRuntimeFromHT sig g (EApp f _) _ ctx (TyApp df _) = case typeOfD sig g f df of
-    Is fTy -> case inferRuntimeFromHT sig g f fTy ctx df of
-        Nothing -> Nothing
-        Just rtf -> Just (appResult rtf)
-inferRuntimeFromHT sig g (EApp f e) _ ctx (TyAppR df de) = case typeOfD sig g f df of
-    Is fTy -> case piParts (Is fTy) of
-        PiParts _ _ a b -> case inferRuntimeFromHT sig g f fTy ctx df of
-            Nothing -> Nothing
-            Just rtf -> Just (LiftedResult (appRetResult sig g a b e de rtf))
-inferRuntimeFromHT _ _ (ETLam _ _ _) _ _ (TyTLam wk kb _) = Just (LiftedResult (KAll (KTm TyMatch Refl) wk kb))
-inferRuntimeFromHT sig g (ETApp e t) _ ctx (TyTApp de kt) = case typeOfD sig g e de of
-    Is eTy -> case allParts (Is eTy) of
-        AllParts _ k b -> case inferRuntimeFromHT sig g e eTy ctx de of
-            Nothing -> Nothing
-            Just rte -> Just (LiftedResult (appTypeResult sig g k b t kt rte))
-inferRuntimeFromHT _ _ (ECoLam _ _ _) _ _ (TyCoLam k1 k2 kb _) = Just (LiftedResult (KCoArr k1 k2 kb))
-inferRuntimeFromHT _ _ (ECoLamR _ _ _) _ _ (TyCoLamR k1 k2 kb _) = Just (LiftedResult (KCoArrR k1 k2 kb))
-inferRuntimeFromHT _ _ (EPack _ _ _) _ _ (TyPack ks _ _) = Just (LiftedResult ks)
-inferRuntimeFromHT sig g (EUnpack _ (TExists _ k b) p r body) _ ctx (TyUnpack _ trk (KExists _ kb) dp db) =
-    case inferRuntimeFromHT sig (ETerm b : EType k : g) body (shiftTy Zero (shiftTy Zero r)) (RtTerm (LiftedResult kb) (RtOther ctx)) db of
-        Nothing -> Nothing
-        Just rtBody -> Just (openResult sig g k b (THidden p) r kb (KHidden trk (relWk g dp)) rtBody)
-inferRuntimeFromHT sig g (EPrivateField (TExists _ k b) p _) _ _ (TyPrivateField trk (KExists _ kb) dp _ _) =
-    Just (LiftedResult (schemaResult sig g k b (THidden p) kb (KHidden trk (relWk g dp))))
-inferRuntimeFromHT _ _ (EObservedCase _ _ _ _ _) _ _ (TyObservedCase _ _ _ _ _ _ _ _ kr _) = Just kr
-inferRuntimeFromHT sig g (EObservedField (TExists _ k b) _ terminal) _ _ (TyObservedField witness _ dt _) =
-    case witness of
-        BareWitness _ -> case terminal of
-            EPack _ w _ -> case dt of
-                TyPack (KExists _ kb) kw _ -> Just (LiftedResult (schemaResult sig g k b w kb kw))
-        CastWitness _ _ -> Nothing
-inferRuntimeFromHT _ _ (EUnpackNested _ _ _ _) _ _ (TyUnpackNested _ _ _ _ _ _ kr _) = Just kr
-inferRuntimeFromHT _ _ (EUnpackCase _ _ _ _) _ _ (TyUnpackCase _ _ _ _ _ _ kr _) = Just kr
-inferRuntimeFromHT sig g (EUnpackPack _ (TExists _ k b) w _ e) _ ctx (TyUnpackPack _ (Is r) (TyPack (KExists _ kb) kw _) de) =
-    case inferRuntimeFromHT sig (ETerm b : EType k : g) e (shiftTy Zero (shiftTy Zero r)) (RtTerm (LiftedResult kb) (RtOther ctx)) de of
-        Nothing -> Nothing
-        Just rtBody -> Just (openResult sig g k b w r kb kw rtBody)
-inferRuntimeFromHT sig g (ECoApp e c) _ ctx (TyCoApp de dc) = case typeOfD sig g e de of
-    Is eTy -> case coArrParts (Is eTy) of
-        CoArrParts a z b -> case inferRuntimeFromHT sig g e eTy ctx de of
-            Nothing -> Nothing
-            Just rte -> Just (LiftedResult (appCoResult sig g a z b c dc rte))
-inferRuntimeFromHT sig g (ECoAppR e c) _ ctx (TyCoAppR de dc) = case typeOfD sig g e de of
-    Is eTy -> case rcoArrParts (Is eTy) of
-        RCoArrParts a z b -> case inferRuntimeFromHT sig g e eTy ctx de of
-            Nothing -> Nothing
-            Just rte -> Just (LiftedResult (appRCoResult sig g a z b c dc rte))
-inferRuntimeFromHT _ _ (ECast _ _) _ _ (TyCastSolo _ _ kf) = Just (SoloResult kf)
-inferRuntimeFromHT _ _ (ECastR _ _) _ _ (TyCastRSolo _ _ kf) = Just (SoloResult kf)
-inferRuntimeFromHT _ _ (ECast _ _) _ _ (TyCastPrim _ _) = Just PrimitiveResult
-inferRuntimeFromHT _ _ (ECast _ _) _ _ (TyCast _ _ ku) = Just (LiftedResult ku)
-inferRuntimeFromHT _ _ (ECastR _ _) _ _ (TyCastRPrim _ _) = Just PrimitiveResult
-inferRuntimeFromHT _ _ (ECastR _ _) _ _ (TyCastR _ _ ku) = Just (LiftedResult ku)
-inferRuntimeFromHT sig g (ESubMult e sc) _ ctx (TySubMult de dsc) = case typeOfD sig g e de of
-    Is eTy -> case inferRuntimeFromHT sig g e eTy ctx de of
-        Nothing -> Nothing
-        Just rte -> Just (subMultRuntime sig g sc rte dsc)
-inferRuntimeFromHT sig _ (ECon d _ ts _ _ _ _) _ _ (TyCon l@(LookupAlg ld alg) _ ka _) = case lookupAlgParams alg of
-    Refl -> case lookupAlgRigid alg of
-        Refl -> case algKinds sig l of
-            Is ks -> Just (LiftedResult (kArgsToKind d ts ks Refl ld ka))
-inferRuntimeFromHT _ _ (ECaseMatch _ _ _ _) _ _ (TyCaseMatch _ kr _ _) = Just kr
-inferRuntimeFromHT _ _ (ESolo _) _ _ (TySolo ka _) = Just (SoloResult ka)
-inferRuntimeFromHT _ _ (ECaseSolo _ _) _ _ (TyCaseSolo _ _ _ kr) = Just (LiftedResult kr)
-inferRuntimeFromHT _ _ (EIntAdd _ _ _) _ _ (TyIntAdd _ _) = Just PrimitiveResult
-inferRuntimeFromHT _ _ (ECaseLit _ _ _ _ _) _ _ (TyCaseLit _ kr _ _ _) = Just kr
-inferRuntimeFromHT _ _ (ECase _ _ _ _) _ _ (TyCase _ _ _ _ kr _) = Just kr
-inferRuntimeFromHT _ _ (ECaseR _ _ _ _ _ _) _ _ (TyCaseR _ _ _ _ _ _ kr _) = Just (LiftedResult kr)
-inferRuntimeFromHT sig g (ELet _ a _ b) _ ctx (TyLet _ ka _ db fr _) = case typeOfD sig (ETerm a : g) b db of
-    Is r -> case inferRuntimeFromHT sig (ETerm a : g) b r (RtTerm (LiftedResult ka) ctx) db of
-        Nothing -> Nothing
-        Just rtb -> Just (lowerFreshTerm sig g a r ka fr rtb)
-inferRuntimeFromHT _ _ (EFix _ _) _ _ (TyFix ka _) = Just (LiftedResult ka)
-inferRuntimeFromHT _ _ (EAbsurd _ _) _ _ (TyAbsurd _ _ kr) = Just (LiftedResult kr)
-inferRuntimeFromHT _ _ (ESizeOrdLam _ _) _ _ (TySizeOrdLam _ kp _ kr _) = Just (LiftedResult (KSizeArr kp kr))
-inferRuntimeFromHT _ _ (ESizeSubLam _ _ _) _ _ (TySizeSubLam ka kb _ kr _) = Just (LiftedResult (KSizeArr (KSizeSub ka kb) kr))
-inferRuntimeFromHT sig g (ESizeOrdApp f _) _ ctx (TySizeOrdApp df _) = case typeOfD sig g f df of
-    Is fTy -> case inferRuntimeFromHT sig g f fTy ctx df of
-        Just (LiftedResult (KSizeArr _ kr)) -> Just (LiftedResult kr)
-        _ -> Nothing
-inferRuntimeFromHT sig g (ESizeSubApp f _) _ ctx (TySizeSubApp df _) = case typeOfD sig g f df of
-    Is fTy -> case inferRuntimeFromHT sig g f fTy ctx df of
-        Just (LiftedResult (KSizeArr _ kr)) -> Just (LiftedResult kr)
-        _ -> Nothing
-inferRuntimeFromHT _ _ (EDelay _ _ _ _) _ _ (TyDelay ki kf _) = Just (LiftedResult (KDelayed ki kf))
-inferRuntimeFromHT sig g (EForce _ _ d) _ ctx (TyForce dd kj _) = case typeOfD sig g d dd of
-    Is dTy -> case inferRuntimeFromHT sig g d dTy ctx dd of
-        Just (LiftedResult (KDelayed _ kf)) -> Just (LiftedResult (KApp kf kj TRKType))
-        _ -> Nothing
-inferRuntimeFromHT _ _ (ECoerceSize _ _) _ _ (TyCoerceSize _ dsc) = case inferSizeSubTarget dsc of
-    Nothing -> Nothing
-    Just kb -> Just (LiftedResult kb)
-inferRuntimeFromHT _ _ (ECloseCo _ _) _ _ (TyCloseCo dok _) = Just (LiftedResult (closeCoTargetKind dok))
-inferRuntimeFromHT _ _ (ETy _) _ _ d = case d of {}
-
 -- | Check constructor argument slots for 'SlotsStratOk'.
 checkSlotsStratOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
@@ -1282,12 +1089,12 @@ checkSlotsStratOk ::
     SlotsModeOk sig g ms ModeL slots es ->
     Maybe (SlotsStratOk sig g slots xs kos es env)
 checkSlotsStratOk _ _ _ [] [] [] [] _ _ SlotsNil SMNil = Just SSlotsNil
-checkSlotsStratOk sig g ms (SEx (KTy _) : slots) (x : xs) kos es env ctx (SlotsEx _ restH) (SMEx _ restM) =
+checkSlotsStratOk sig g ms (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es env ctx (SlotsEx _ restH) (SMEx _ restM) =
     case checkSlotsStratOk sig g ms slots xs kos es (ArgTy x : env) ctx restH restM of
         Nothing -> Nothing
         Just restS -> Just (SSlotsExIdx restS)
 checkSlotsStratOk _ _ _ (SEx _ : _) _ _ _ _ _ _ _ = Nothing
-checkSlotsStratOk sig g ms (SEq (MkEqn _ _) : slots) xs (RANom ko : kos) es env ctx (SlotsEq _ restH) (SMEq restM) =
+checkSlotsStratOk sig g ms (SEq _ _ (MkEqn _ _) : slots) xs (RANom ko : kos) es env ctx (SlotsEq _ restH) (SMEq restM) =
     case checkSlotsStratOk sig g ms slots xs kos es (ArgCo ko : env) ctx restH restM of
         Nothing -> Nothing
         Just restS -> Just (SSlotsEq restS)
@@ -1303,7 +1110,7 @@ checkSlotsStratOk sig g ms (SPrimField p : slots) xs kos (e : es) env ctx (Slots
         Just se -> case checkSlotsStratOk sig g ms slots xs kos es env ctx restH restM of
             Nothing -> Nothing
             Just restS -> Just (SSlotsPrim se restS)
-checkSlotsStratOk sig g ms (SField _ f : slots) xs kos (e : es) env ctx (SlotsField de restH) (SMField me restM) =
+checkSlotsStratOk sig g ms (SField _ f : slots) xs kos (e : es) env ctx (SlotsField _ de restH) (SMField me restM) =
     case modeSideTyEq de me of
         Refl -> case checkStratSideOk0 sig g ms e (substParamsD Zero env f) ctx de me of
             Nothing -> Nothing
@@ -1332,17 +1139,13 @@ checkAltArmStratOk sig g ms (SEx _ : slots) (ETLam _ k' body) _ ctx (TyTLam wk k
                 Just lkb -> case checkAltArmStratOk sig (EType k' : g) (ModeL : ms) slots body b (SCTypeIdx lwik ctx) db mRest of
                     Nothing -> Nothing
                     Just sRest -> Just (AltStratEx lwik lkb sRest)
-checkAltArmStratOk sig g ms (SEq (MkEqn _ _) : slots) (ECoLam l' rt' body) _ ctx (TyCoLam k1 k2 kb db) (AltArmEq mRest) =
-    case kindOfD sig g l' k1 of
-        Is ki1 -> case kindOfD sig g rt' k2 of
-            Is ki2 -> case eqKind ki1 ki2 of
+checkAltArmStratOk sig g ms (SEq _ _ (MkEqn _ _) : slots) (ECoLam l' rt' body) _ ctx (TyCoLam wrk1 wrk2 k1 k2 kb db) (AltArmEq mRest) =
+    case typeOfD sig (ECoer l' rt' : g) body db of
+        Is b -> case checkLogicalKind0 sig (ECoer l' rt' : g) b kb of
+            Nothing -> Nothing
+            Just lkb -> case checkAltArmStratOk sig (ECoer l' rt' : g) (ModeL : ms) slots body b (SCCoer ctx) db mRest of
                 Nothing -> Nothing
-                Just Refl -> case typeOfD sig (ECoer l' rt' : g) body db of
-                    Is b -> case checkLogicalKind0 sig (ECoer l' rt' : g) b kb of
-                        Nothing -> Nothing
-                        Just lkb -> case checkAltArmStratOk sig (ECoer l' rt' : g) (ModeL : ms) slots body b (SCCoer ctx) db mRest of
-                            Nothing -> Nothing
-                            Just sRest -> Just (AltStratEq k1 k2 lkb sRest)
+                Just sRest -> Just (AltStratEq wrk1 wrk2 k1 k2 lkb sRest)
 checkAltArmStratOk sig g ms (SEqR (MkEqn _ _) : slots) (ECoLamR l' rt' body) _ ctx (TyCoLamR _ _ kb db) (AltArmEqR mRest) =
     case typeOfD sig (ECoerR l' rt' : g) body db of
         Is b -> case checkLogicalKind0 sig (ECoerR l' rt' : g) b kb of
@@ -1351,20 +1154,32 @@ checkAltArmStratOk sig g ms (SEqR (MkEqn _ _) : slots) (ECoLamR l' rt' body) _ c
                 Nothing -> Nothing
                 Just sRest -> Just (AltStratEqR lkb sRest)
 checkAltArmStratOk _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ (AltArmSizeOrd gP _) = absurd (notProgGeLogical gP)
-checkAltArmStratOk sig g ms (SPrimField _ : slots) (ELam _ _ a body) _ ctx (TyLam _ ka db _) (AltArmPrim mRest) =
-    case checkLogicalKind0 sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case checkAltArmStratOk sig (ETerm a : g) (ModeL : ms) slots body b (SCTerm (LLiftedResult lka) ctx) db mRest of
+checkAltArmStratOk sig g ms (SPrimField _ : slots) (ELam _ _ a body) _ ctx (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (AltArmPrim mRest) =
+    case kindOfD sig g a ka of
+        Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind0 sig g a ka of
                 Nothing -> Nothing
-                Just sRest -> Just (AltStratPrim lka sRest)
-checkAltArmStratOk sig g ms (SField _ _ : slots) (ELam _ _ a body) _ ctx (TyLam _ ka db _) (AltArmField mRest) =
-    case checkLogicalKind0 sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case checkAltArmStratOk sig (ETerm a : g) (ModeL : ms) slots body b (SCTerm (LLiftedResult lka) ctx) db mRest of
+                Just lka -> case typeOfD sig (ETerm a : g) body db of
+                    Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                        Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L0 h2 (lowerTy b) rt2 of
+                            Nothing -> Nothing
+                            Just lrt2 -> case checkAltArmStratOk sig (ETerm a : g) (ModeL : ms) slots body b (SCTerm (LLiftedResult lka) ctx) db mRest of
+                                Nothing -> Nothing
+                                Just sRest -> Just (AltStratPrim lka lrt2 sRest)
+checkAltArmStratOk sig g ms (SField _ _ : slots) (ELam _ _ a body) _ ctx (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (AltArmField mRest) =
+    case kindOfD sig g a ka of
+        Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind0 sig g a ka of
                 Nothing -> Nothing
-                Just sRest -> Just (AltStratField lka sRest)
+                Just lka -> case typeOfD sig (ETerm a : g) body db of
+                    Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                        Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L0 h2 (lowerTy b) rt2 of
+                            Nothing -> Nothing
+                            Just lrt2 -> case checkAltArmStratOk sig (ETerm a : g) (ModeL : ms) slots body b (SCTerm (LLiftedResult lka) ctx) db mRest of
+                                Nothing -> Nothing
+                                Just sRest -> Just (AltStratField lka lrt2 sRest)
 checkAltArmStratOk sig g ms (SField _ _ : slots) (ELamR _ _ _ a body) _ ctx (TyLamR _ ka kb db) (AltArmFieldR mRest) =
     case checkLogicalKind0 sig g a ka of
         Nothing -> Nothing
@@ -1380,7 +1195,7 @@ checkAltArmStratOk _ _ _ _ _ _ _ _ (AltArmProg gP _) = absurd (notProgGeLogical 
 checkAltsStratOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (alts :: List Expr) (cs :: List Con) ->
     StratCtxOk sig g ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     AltsModeOk sig g ms ModeL alts cs ->
     Maybe (AltsStratOk sig g alts cs)
 checkAltsStratOk _ _ _ [] [] _ AltsNil AMNil = Just ASNil
@@ -1399,18 +1214,14 @@ checkAltRArmStratOk ::
     HasType sig g alt a ->
     AltRArmModeOk sig g ms ModeL fs alt ->
     Maybe (AltRArmStratOk sig g fs alt a)
-checkAltRArmStratOk sig g ms [] (ECoLam l rt body) _ ctx (TyCoLam k1 k2 kb db) (AltRArmCo mBody) =
-    case kindOfD sig g l k1 of
-        Is ki1 -> case kindOfD sig g rt k2 of
-            Is ki2 -> case eqKind ki1 ki2 of
+checkAltRArmStratOk sig g ms [] (ECoLam l rt body) _ ctx (TyCoLam wrk1 wrk2 k1 k2 kb db) (AltRArmCo mBody) =
+    case modeSideTyEq db mBody of
+        Refl -> case typeOfD sig (ECoer l rt : g) body db of
+            Is b -> case checkLogicalKind0 sig (ECoer l rt : g) b kb of
                 Nothing -> Nothing
-                Just Refl -> case modeSideTyEq db mBody of
-                    Refl -> case typeOfD sig (ECoer l rt : g) body db of
-                        Is b -> case checkLogicalKind0 sig (ECoer l rt : g) b kb of
-                            Nothing -> Nothing
-                            Just lkb -> case checkStratSideOk0 sig (ECoer l rt : g) (ModeL : ms) body b (SCCoer ctx) db mBody of
-                                Nothing -> Nothing
-                                Just sBody -> Just (AltRStratCo k1 k2 lkb sBody)
+                Just lkb -> case checkStratSideOk0 sig (ECoer l rt : g) (ModeL : ms) body b (SCCoer ctx) db mBody of
+                    Nothing -> Nothing
+                    Just sBody -> Just (AltRStratCo wrk1 wrk2 k1 k2 lkb sBody)
 checkAltRArmStratOk sig g ms (_ : fs) (ELamR _ _ _ a body) _ ctx (TyLamR _ ka kb db) (AltRArmField mRest) =
     case checkLogicalKind0 sig g a ka of
         Nothing -> Nothing
@@ -1439,6 +1250,12 @@ checkAltsRStratOk sig g ms (alt : alts) (MkCon slots : cs) ctx (AltsRCons fo1 _ 
                     Just sAlt -> case checkAltsRStratOk sig g ms alts cs ctx restH restM of
                         Nothing -> Nothing
                         Just sRest -> Just (ASRCons fo1 sAlt sRest)
+checkAltsRStratOk _ _ _ (_ : _) (MkCon _ : _) _ (AltsRConsGadt _ _ _ _) (AMRConsGadt gP _ _) =
+    absurd (notProgGeLogical gP)
+checkAltsRStratOk _ _ _ (_ : _) (MkCon _ : _) _ (AltsRCons _ _ _ _) (AMRConsGadt gP _ _) =
+    absurd (notProgGeLogical gP)
+checkAltsRStratOk _ _ _ (_ : _) (MkCon _ : _) _ (AltsRConsGadt _ _ _ _) (AMRCons _ _ _) =
+    Nothing
 
 -- | Check literal case branches at level 'L0'.
 checkLitBranchesStratOk0 ::
@@ -1501,29 +1318,43 @@ checkStratSideOk0 sig g ms (EIntAdd _ a b) _ ctx (TyIntAdd da db) (MSIntAdd ma m
         Just sa -> case checkStratSideOk0 sig g ms b (TPrim PInt) ctx db mb of
             Nothing -> Nothing
             Just sb -> Just (SSIntAdd sa sb)
+checkStratSideOk0 _ _ _ (EPrimOp1 _ _ _) _ _ _ (MSPrimOp1 gP _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (EPrimOp2 _ _ _ _) _ _ _ (MSPrimOp2 gP _ _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (EUTuple _ _ _) _ _ _ (MSUTuple gP _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (ECaseUTuple _ _ _) _ _ _ (MSCaseUTuple gP _ _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (EUSum _ _ _ _) _ _ _ (MSUSum gP _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (ECaseUSum _ _ _) _ _ _ (MSCaseUSum gP _ _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ELit _) _ _ TyLit MSLit = Just SSLit
 checkStratSideOk0 _ _ _ ESize0 _ _ _ (MSSize0 gP) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ESizeUp _) _ _ _ (MSSizeUp gP _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ESizeMax _ _) _ _ _ (MSSizeMax gP _ _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ESizeFin _) _ _ _ (MSSizeFin gP _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ ESizeInfty _ _ _ (MSSizeInfty gP) = absurd (notProgGeLogical gP)
-checkStratSideOk0 sig g ms (ELam ModeL _ a body) _ ctx (TyLam _ ka db _) (MSLam mb) =
+checkStratSideOk0 sig g ms (ELam ModeL _ a body) _ ctx (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (MSLam _ _ mb) =
     case modeSideTyEq db mb of
-        Refl -> case checkLogicalKind0 sig g a ka of
-            Nothing -> Nothing
-            Just lka -> case typeOfD sig (ETerm a : g) body db of
-                Is b -> case checkStratSideOk0 sig (ETerm a : g) (ModeL : ms) body b (SCTerm (LLiftedResult lka) ctx) db mb of
-                    Nothing -> Nothing
-                    Just sb -> Just (SSLam lka sb)
-checkStratSideOk0 sig g _ (ELam ModeP _ a body) _ ctx (TyLam _ ka db _) (MSLam _) =
-    case checkLogicalKind0 sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case inferRuntimeFromHT sig (ETerm a : g) body b (RtTerm (LiftedResult ka) (stratToRtCtx sig ctx)) db of
+        Refl -> case kindOfD sig g a ka of
+            Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
                 Nothing -> Nothing
-                Just rtb -> case checkLogicalRuntimeType sig (ETerm a : g) L0 b rtb of
+                Just Refl -> case checkLogicalKind0 sig g a ka of
                     Nothing -> Nothing
-                    Just lrtB -> Just (SSLamProg lka lrtB db)
+                    Just lka -> case typeOfD sig (ETerm a : g) body db of
+                        Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                            Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L0 h2 (lowerTy b) rt2 of
+                                Nothing -> Nothing
+                                Just lrt2 -> case checkStratSideOk0 sig (ETerm a : g) (ModeL : ms) body b (SCTerm (LLiftedResult lka) ctx) db mb of
+                                    Nothing -> Nothing
+                                    Just sb -> Just (SSLam lka lrt2 sb)
+checkStratSideOk0 sig g _ (ELam ModeP _ a body) _ _ (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (MSLam _ _ _) =
+    case kindOfD sig g a ka of
+        Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind0 sig g a ka of
+                Nothing -> Nothing
+                Just lka -> case typeOfD sig (ETerm a : g) body db of
+                    Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                        Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L0 h2 (lowerTy b) rt2 of
+                            Nothing -> Nothing
+                            Just lrt2 -> Just (SSLamProg lka lrt2 db)
 checkStratSideOk0 sig g ms (ELamR ModeL _ _ a body) _ ctx (TyLamR _ ka kb db) (MSLamR mb) =
     case modeSideTyEq db mb of
         Refl -> case checkLogicalKind0 sig g a ka of
@@ -1555,9 +1386,9 @@ checkStratSideOk0 _ _ _ (ETLam ModeP _ _) _ _ _ _ = Nothing
 checkStratSideOk0 sig g ms (EApp f arg) _ ctx ht msApp = case (ht, msApp) of
     (TyApp df da, MSApp gtm mf ma) -> case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
-            Is (TArr tm mf0 mp a b) -> case tm of
+            Is (TArr tm mf0 mp h1 h2 a b) -> case tm of
                 ModeP -> absurd (notProgGeLogical gtm)
-                ModeL -> case checkStratSideOk0 sig g ms f (TArr ModeL mf0 mp a b) ctx df mf of
+                ModeL -> case checkStratSideOk0 sig g ms f (TArr ModeL mf0 mp h1 h2 a b) ctx df mf of
                     Nothing -> Nothing
                     Just sf -> case checkStratSideOk0 sig g ms arg a ctx da ma of
                         Nothing -> Nothing
@@ -1579,22 +1410,18 @@ checkStratSideOk0 sig g ms (ETApp f _) _ ctx (TyTApp df _) (MSTApp gtm mf _) =
             Is (TAll tm mf0 k b) -> case tm of
                 ModeP -> absurd (notProgGeLogical gtm)
                 ModeL -> case k of
-                    KTy ka -> case checkStratSideOk0 sig g ms f (TAll ModeL mf0 (KTy ka) b) ctx df mf of
+                    KTy (KClassVal h) ka -> case checkStratSideOk0 sig g ms f (TAll ModeL mf0 (KTy (KClassVal h) ka) b) ctx df mf of
                         Nothing -> Nothing
                         Just sf -> Just (SSTAppIdx sf)
                     _ -> Nothing
-checkStratSideOk0 sig g ms (ECoLam t1 t2 body) _ ctx (TyCoLam k1 k2 kb db) (MSCoLam mb) =
+checkStratSideOk0 sig g ms (ECoLam t1 t2 body) _ ctx (TyCoLam wrk1 wrk2 k1 k2 kb db) (MSCoLam _ _ mb) =
     case modeSideTyEq db mb of
-        Refl -> case kindOfD sig g t1 k1 of
-            Is ki1 -> case kindOfD sig g t2 k2 of
-                Is ki2 -> case eqKind ki1 ki2 of
+        Refl -> case typeOfD sig (ECoer t1 t2 : g) body db of
+            Is b -> case checkLogicalKind0 sig (ECoer t1 t2 : g) b kb of
+                Nothing -> Nothing
+                Just lkb -> case checkStratSideOk0 sig (ECoer t1 t2 : g) (ModeL : ms) body b (SCCoer ctx) db mb of
                     Nothing -> Nothing
-                    Just Refl -> case typeOfD sig (ECoer t1 t2 : g) body db of
-                        Is b -> case checkLogicalKind0 sig (ECoer t1 t2 : g) b kb of
-                            Nothing -> Nothing
-                            Just lkb -> case checkStratSideOk0 sig (ECoer t1 t2 : g) (ModeL : ms) body b (SCCoer ctx) db mb of
-                                Nothing -> Nothing
-                                Just sb -> Just (SSCoLam k1 k2 lkb sb)
+                    Just sb -> Just (SSCoLam wrk1 wrk2 k1 k2 lkb sb)
 checkStratSideOk0 sig g ms (ECoLamR t1 t2 body) _ ctx (TyCoLamR _ _ kb db) (MSCoLamR mb) =
     case modeSideTyEq db mb of
         Refl -> case typeOfD sig (ECoerR t1 t2 : g) body db of
@@ -1606,7 +1433,7 @@ checkStratSideOk0 sig g ms (ECoLamR t1 t2 body) _ ctx (TyCoLamR _ _ kb db) (MSCo
 checkStratSideOk0 sig g ms (ECoApp f _) _ ctx (TyCoApp df _) (MSCoApp mf) =
     case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
-            Is (TCoArr t1 t2 b) -> case checkStratSideOk0 sig g ms f (TCoArr t1 t2 b) ctx df mf of
+            Is (TCoArr k1 k2 t1 t2 b) -> case checkStratSideOk0 sig g ms f (TCoArr k1 k2 t1 t2 b) ctx df mf of
                 Nothing -> Nothing
                 Just sf -> Just (SSCoApp sf)
 checkStratSideOk0 sig g ms (ECoAppR f _) _ ctx (TyCoAppR df _) (MSCoAppR mf) =
@@ -1616,33 +1443,27 @@ checkStratSideOk0 sig g ms (ECoAppR f _) _ ctx (TyCoAppR df _) (MSCoAppR mf) =
                 Nothing -> Nothing
                 Just sf -> Just (SSCoAppR sf)
 checkStratSideOk0 sig g ms (ECast e0 _) t2 ctx ht (MSCast hco2 me) = case ht of
-    TyCast de hco1 kt2 -> case coUnique hco1 hco2 of
+    TyCast de hco1 rt2 -> case coUnique hco1 hco2 of
         CoEndsEq Refl Refl -> case typeOfD sig g e0 de of
-            Is t1 -> case checkLogicalKind0 sig g t2 kt2 of
+            Is t1 -> case checkLogicalRuntimeType sig g L0 t2 rt2 of
                 Nothing -> Nothing
-                Just lkt2 -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
+                Just (LLiftedResult lkt2) -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
                     Nothing -> Nothing
                     Just se -> Just (SSCast hco1 lkt2 se)
-    TyCastPrim de hco1 -> case coUnique hco1 hco2 of
-        CoEndsEq Refl Refl -> case typeOfD sig g e0 de of
-            Is t1 -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
-                Nothing -> Nothing
-                Just se -> Just (SSCastPrim hco1 se)
-    TyCastSolo _ _ _ -> Nothing
+                Just (LPrimitiveResult _) -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
+                    Nothing -> Nothing
+                    Just se -> Just (SSCastPrim hco1 se)
 checkStratSideOk0 sig g ms (ECastR e0 _) t2 ctx ht (MSCastR hrco2 me) = case ht of
-    TyCastR de hrco1 kt2 -> case rcoUnique hrco1 hrco2 of
+    TyCastR de hrco1 rt2 -> case rcoUnique hrco1 hrco2 of
         CoEndsEq Refl Refl -> case typeOfD sig g e0 de of
-            Is t1 -> case checkLogicalKind0 sig g t2 kt2 of
+            Is t1 -> case checkLogicalRuntimeType sig g L0 t2 rt2 of
                 Nothing -> Nothing
-                Just lkt2 -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
+                Just (LLiftedResult lkt2) -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
                     Nothing -> Nothing
                     Just se -> Just (SSCastR hrco1 lkt2 se)
-    TyCastRPrim de hrco1 -> case rcoUnique hrco1 hrco2 of
-        CoEndsEq Refl Refl -> case typeOfD sig g e0 de of
-            Is t1 -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
-                Nothing -> Nothing
-                Just se -> Just (SSCastRPrim hrco1 se)
-    TyCastRSolo _ _ _ -> Nothing
+                Just (LPrimitiveResult _) -> case checkStratSideOk0 sig g ms e0 t1 ctx de me of
+                    Nothing -> Nothing
+                    Just se -> Just (SSCastRPrim hrco1 se)
 checkStratSideOk0 _ _ _ (ESubMult _ _) _ _ _ _ = Nothing
 checkStratSideOk0 sig g ms (ECon _ _ ts _ xs kos es) _ ctx (TyCon (LookupAlg ldH algH) lconH karH slotsH) (MSCon ldM algM gM lconM slotsM) =
     case algM of
@@ -1676,12 +1497,12 @@ checkStratSideOk0 sig g ms (ECaseLit e0 r _ arms def) _ ctx (TyCaseLit de rt _ l
                 Nothing -> Nothing
                 Just lrt -> case checkStratSideOk0 sig g ms e0 (TPrim p) ctx de me of
                     Nothing -> Nothing
-                    Just se -> case checkLitBranchesStratOk0 sig (ETerm (TPrim p) : g) (ModeL : ms) arms (shiftTy Zero r) (SCTerm LPrimitiveResult ctx) lbs mlbs of
+                    Just se -> case checkLitBranchesStratOk0 sig (ETerm (TPrim p) : g) (ModeL : ms) arms (shiftTy Zero r) (SCTerm (LPrimitiveResult (Is p)) ctx) lbs mlbs of
                         Nothing -> Nothing
-                        Just slbs -> case checkStratSideOk0 sig (ETerm (TPrim p) : g) (ModeL : ms) def (shiftTy Zero r) (SCTerm LPrimitiveResult ctx) ddef mdef of
+                        Just slbs -> case checkStratSideOk0 sig (ETerm (TPrim p) : g) (ModeL : ms) def (shiftTy Zero r) (SCTerm (LPrimitiveResult (Is p)) ctx) ddef mdef of
                             Nothing -> Nothing
                             Just sdef -> Just (SSCaseLit se lrt slbs sdef)
-checkStratSideOk0 sig g ms (ECase _ e0 r alts) _ ctx (TyCase _ de ldH karH rt altsH) (MSCase (Is ts2) me ldM altsM) =
+checkStratSideOk0 sig g ms (ECase _ e0 r alts) _ ctx (TyCase _ de ldH karH rt@(RuntimeType _ kRet) altsH) (MSCase (Is ts2) me ldM altsM) =
     case applyArgsSplit (typeOfD sig g e0 de) karH of
         Is2 (TCon d1) ts1 -> case lookupAlgIdx ldM of
             Is d2 -> case tConAppInj2 d1 ts1 d2 ts2 (modeSideTyEq de me) of
@@ -1691,13 +1512,14 @@ checkStratSideOk0 sig g ms (ECase _ e0 r alts) _ ctx (TyCase _ de ldH karH rt al
                         LookupAlg ld AlgInd -> case lookupVal sig ld of
                             Is (MkDecl ks cs) -> case checkLogicalKArgs sig g ts1 ks [] karH of
                                 Nothing -> Nothing
-                                Just lka -> case checkLogicalRuntimeType sig g L0 r rt of
-                                    Nothing -> Nothing
-                                    Just lrt -> case checkStratSideOk0 sig g ms e0 (tConApp d1 ts1) ctx de me of
+                                Just lka -> case kindOfD sig g r kRet of
+                                    Is (KTy KClassSort hr) -> case checkLogicalRuntimeTypeH sig g L0 hr r rt of
                                         Nothing -> Nothing
-                                        Just se -> case checkAltsStratOk sig g ms alts cs ctx altsH altsM of
+                                        Just lrt -> case checkStratSideOk0 sig g ms e0 (tConApp d1 ts1) ctx de me of
                                             Nothing -> Nothing
-                                            Just sAlts -> Just (SSCase (Is ts1) se ld lka lrt sAlts)
+                                            Just se -> case checkAltsStratOk sig g ms alts cs ctx altsH altsM of
+                                                Nothing -> Nothing
+                                                Just sAlts -> Just (SSCase (Is ts1) se ld lka lrt sAlts)
 checkStratSideOk0 sig g ms (ECaseR _ _ e0 _ r alts) _ ctx (TyCaseR _ de _ _ ldH karH kr altsH) (MSCaseR (Is ts2) me ldM altsM) =
     case applyArgsSplit (typeOfD sig g e0 de) karH of
         Is2 (TCon d1) ts1 -> case lookupAlgIdx ldM of
@@ -1734,10 +1556,13 @@ checkStratSideOk0 sig g ms (ELet _ a e0 body) _ ctx (TyLet _ ka de db _ _) (MSLe
                             Nothing -> tryLetL1
                         Nothing -> tryLetL1
 checkStratSideOk0 _ _ _ (EFix _ _) _ _ _ (MSFix gP _) = absurd (notProgGeLogical gP)
-checkStratSideOk0 sig g _ (EAbsurd r _) _ _ (TyAbsurd _ _ kr) (MSAbsurd _ _) =
-    case checkLogicalKind0 sig g r kr of
-        Nothing -> Nothing
-        Just lkr -> Just (SSAbsurd lkr)
+checkStratSideOk0 sig g _ (EAbsurd r _) _ _ (TyAbsurd _ _ (RuntimeType _ kr)) (MSAbsurd _ _) =
+    case kindOfD sig g r kr of
+        Is (KTy KClassSort hr) -> case eqTy hr (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind0 sig g r kr of
+                Nothing -> Nothing
+                Just lkr -> Just (SSAbsurd lkr)
 checkStratSideOk0 _ _ _ (EPack _ _ _) _ _ _ _ = Nothing
 checkStratSideOk0 _ _ _ (EUnpack _ _ _ _ _) _ _ _ _ = Nothing
 checkStratSideOk0 _ _ _ (EUnpackPack _ _ _ _ _) _ _ _ _ = Nothing
@@ -1746,7 +1571,7 @@ checkStratSideOk0 _ _ _ (EUnpackNested _ _ _ _) _ _ _ _ = Nothing
 checkStratSideOk0 _ _ _ (EPrivateField _ _ _) _ _ _ _ = Nothing
 checkStratSideOk0 _ _ _ (EObservedField _ _ _) _ _ _ _ = Nothing
 checkStratSideOk0 _ _ _ (EObservedCase _ _ _ _ _) _ _ _ _ = Nothing
-checkStratSideOk0 _ _ _ (EDelay _ _ _ _) _ _ _ (MSDelay gP _) = absurd (notProgGeLogical gP)
+checkStratSideOk0 _ _ _ (EDelay _ _ _ _) _ _ _ (MSDelay gP _ _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (EForce _ _ _) _ _ _ (MSForce gP _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ECoerceSize _ _) _ _ _ (MSCoerceSize gP _ _) = absurd (notProgGeLogical gP)
 checkStratSideOk0 _ _ _ (ECloseCo _ _) _ _ _ (MSCloseCo gP _) = absurd (notProgGeLogical gP)
@@ -1779,23 +1604,31 @@ checkStratSideOk1 sig g _ (EVar x) a ctx ht _ = case ht of
         MkFoundStratTerm L0 lrt -> Just (SS0To1 (SSVar l lrt))
     TyVarR l -> Just (SS0To1 (SSVarR l (lookupStratRet sig g x a ctx l)))
     TyVarTR l -> Just (SS0To1 (SSVarTR l (lookupStratTypeR sig g x a ctx l)))
-checkStratSideOk1 sig g ms (ELam ModeL _ a body) _ ctx (TyLam _ ka db _) (MSLam mb) =
+checkStratSideOk1 sig g ms (ELam ModeL _ a body) _ ctx (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (MSLam _ _ mb) =
     case modeSideTyEq db mb of
-        Refl -> case checkLogicalKind0 sig g a ka of
-            Nothing -> Nothing
-            Just lka -> case typeOfD sig (ETerm a : g) body db of
-                Is b -> case checkStratSideOk1 sig (ETerm a : g) (ModeL : ms) body b (SCTerm (LLiftedResult lka) ctx) db mb of
-                    Nothing -> Nothing
-                    Just sb -> Just (SSLam lka sb)
-checkStratSideOk1 sig g _ (ELam ModeP _ a body) _ ctx (TyLam _ ka db _) (MSLam _) =
-    case checkLogicalKind0 sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case typeOfD sig (ETerm a : g) body db of
-            Is b -> case inferRuntimeFromHT sig (ETerm a : g) body b (RtTerm (LiftedResult ka) (stratToRtCtx sig ctx)) db of
+        Refl -> case kindOfD sig g a ka of
+            Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
                 Nothing -> Nothing
-                Just rtb -> case checkLogicalRuntimeType sig (ETerm a : g) L1 b rtb of
+                Just Refl -> case checkLogicalKind0 sig g a ka of
                     Nothing -> Nothing
-                    Just lrtB -> Just (SSLamProg lka lrtB db)
+                    Just lka -> case typeOfD sig (ETerm a : g) body db of
+                        Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                            Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L1 h2 (lowerTy b) rt2 of
+                                Nothing -> Nothing
+                                Just lrt2 -> case checkStratSideOk1 sig (ETerm a : g) (ModeL : ms) body b (SCTerm (LLiftedResult lka) ctx) db mb of
+                                    Nothing -> Nothing
+                                    Just sb -> Just (SSLam lka lrt2 sb)
+checkStratSideOk1 sig g _ (ELam ModeP _ a body) _ _ (TyLam _ _ ka db _ rt2@(RuntimeType _ kb2)) (MSLam _ _ _) =
+    case kindOfD sig g a ka of
+        Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind0 sig g a ka of
+                Nothing -> Nothing
+                Just lka -> case typeOfD sig (ETerm a : g) body db of
+                    Is b -> case kindOfD sig g (lowerTy b) kb2 of
+                        Is (KTy KClassSort h2) -> case checkLogicalRuntimeTypeH sig g L1 h2 (lowerTy b) rt2 of
+                            Nothing -> Nothing
+                            Just lrt2 -> Just (SSLamProg lka lrt2 db)
 checkStratSideOk1 sig g ms (ELamR ModeL _ _ a body) _ ctx (TyLamR _ ka kb db) (MSLamR mb) =
     case modeSideTyEq db mb of
         Refl -> case checkLogicalKind0 sig g a ka of
@@ -1813,31 +1646,32 @@ checkStratSideOk1 sig g _ (ELamR ModeP _ _ a body) _ _ (TyLamR _ ka kb db) (MSLa
             Is b -> case checkLogicalKind1 sig (ERet a : g) b kb of
                 Nothing -> Nothing
                 Just lkb -> Just (SSLamRProg lka lkb db)
-checkStratSideOk1 sig g ms (ETLam ModeL KType body) _ ctx (TyTLam WfKType kb db) (MSTLam mb) =
-    case modeSideTyEq db mb of
-        Refl -> case typeOfD sig (EType KType : g) body db of
-            Is b -> case checkLogicalKind1 sig (EType KType : g) b kb of
-                Nothing -> Nothing
-                Just lkb -> case checkStratSideOk1 sig (EType KType : g) (ModeL : ms) body b (SCType ctx) db mb of
-                    Nothing -> Nothing
-                    Just sb -> Just (SSTLamType lkb sb)
 checkStratSideOk1 sig g ms (ETLam ModeL k body) _ ctx (TyTLam wk kb db) (MSTLam mb) =
     case modeSideTyEq db mb of
-        Refl -> case checkLogicalWfIdxKind sig g k wk of
-            Nothing -> Nothing
-            Just lwik -> case typeOfD sig (EType k : g) body db of
-                Is b -> case checkLogicalKind1 sig (EType k : g) b kb of
-                    Nothing -> Nothing
-                    Just lkb -> case checkStratSideOk1 sig (EType k : g) (ModeL : ms) body b (SCTypeIdx lwik ctx) db mb of
+        Refl -> case k of
+            KTy KClassSort h -> case eqTy h (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+                Just Refl -> case typeOfD sig (EType KType : g) body db of
+                    Is b -> case checkLogicalKind1 sig (EType KType : g) b kb of
                         Nothing -> Nothing
-                        Just sb -> Just (SSTLamIdx lwik lkb sb)
+                        Just lkb -> case checkStratSideOk1 sig (EType KType : g) (ModeL : ms) body b (SCType ctx) db mb of
+                            Nothing -> Nothing
+                            Just sb -> Just (SSTLamType lkb sb)
+                Nothing -> Nothing
+            _ -> case checkLogicalWfIdxKind sig g k wk of
+                Nothing -> Nothing
+                Just lwik -> case typeOfD sig (EType k : g) body db of
+                    Is b -> case checkLogicalKind1 sig (EType k : g) b kb of
+                        Nothing -> Nothing
+                        Just lkb -> case checkStratSideOk1 sig (EType k : g) (ModeL : ms) body b (SCTypeIdx lwik ctx) db mb of
+                            Nothing -> Nothing
+                            Just sb -> Just (SSTLamIdx lwik lkb sb)
 checkStratSideOk1 _ _ _ (ETLam ModeP _ _) _ _ _ _ = Nothing
 checkStratSideOk1 sig g ms (EApp f arg) _ ctx ht msApp = case (ht, msApp) of
     (TyApp df da, MSApp gtm mf ma) -> case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
-            Is (TArr tm mf0 mp a b) -> case tm of
+            Is (TArr tm mf0 mp h1 h2 a b) -> case tm of
                 ModeP -> absurd (notProgGeLogical gtm)
-                ModeL -> case checkStratSideOk1 sig g ms f (TArr ModeL mf0 mp a b) ctx df mf of
+                ModeL -> case checkStratSideOk1 sig g ms f (TArr ModeL mf0 mp h1 h2 a b) ctx df mf of
                     Nothing -> Nothing
                     Just sf -> case checkStratSideOk0 sig g ms arg a ctx da ma of
                         Nothing -> Nothing
@@ -1859,27 +1693,25 @@ checkStratSideOk1 sig g ms (ETApp f t) _ ctx (TyTApp df kt) (MSTApp gtm mf _) =
             Is (TAll tm mf0 k b) -> case tm of
                 ModeP -> absurd (notProgGeLogical gtm)
                 ModeL -> case k of
-                    KType -> case checkLogicalKind0 sig g t kt of
-                        Nothing -> Nothing
-                        Just lkt -> case checkStratSideOk1 sig g ms f (TAll ModeL mf0 KType b) ctx df mf of
+                    KTy KClassSort h -> case eqTy h (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+                        Just Refl -> case checkLogicalKind0 sig g t kt of
                             Nothing -> Nothing
-                            Just sf -> Just (SSTAppType sf lkt)
-                    KTy ka -> case checkStratSideOk1 sig g ms f (TAll ModeL mf0 (KTy ka) b) ctx df mf of
+                            Just lkt -> case checkStratSideOk1 sig g ms f (TAll ModeL mf0 KType b) ctx df mf of
+                                Nothing -> Nothing
+                                Just sf -> Just (SSTAppType sf lkt)
+                        Nothing -> Nothing
+                    KTy (KClassVal h) ka -> case checkStratSideOk1 sig g ms f (TAll ModeL mf0 (KTy (KClassVal h) ka) b) ctx df mf of
                         Nothing -> Nothing
                         Just sf -> Just (SSTAppIdx sf)
                     _ -> Nothing
-checkStratSideOk1 sig g ms (ECoLam t1 t2 body) _ ctx (TyCoLam k1 k2 kb db) (MSCoLam mb) =
+checkStratSideOk1 sig g ms (ECoLam t1 t2 body) _ ctx (TyCoLam wrk1 wrk2 k1 k2 kb db) (MSCoLam _ _ mb) =
     case modeSideTyEq db mb of
-        Refl -> case kindOfD sig g t1 k1 of
-            Is ki1 -> case kindOfD sig g t2 k2 of
-                Is ki2 -> case eqKind ki1 ki2 of
+        Refl -> case typeOfD sig (ECoer t1 t2 : g) body db of
+            Is b -> case checkLogicalKind1 sig (ECoer t1 t2 : g) b kb of
+                Nothing -> Nothing
+                Just lkb -> case checkStratSideOk1 sig (ECoer t1 t2 : g) (ModeL : ms) body b (SCCoer ctx) db mb of
                     Nothing -> Nothing
-                    Just Refl -> case typeOfD sig (ECoer t1 t2 : g) body db of
-                        Is b -> case checkLogicalKind1 sig (ECoer t1 t2 : g) b kb of
-                            Nothing -> Nothing
-                            Just lkb -> case checkStratSideOk1 sig (ECoer t1 t2 : g) (ModeL : ms) body b (SCCoer ctx) db mb of
-                                Nothing -> Nothing
-                                Just sb -> Just (SSCoLam k1 k2 lkb sb)
+                    Just sb -> Just (SSCoLam wrk1 wrk2 k1 k2 lkb sb)
 checkStratSideOk1 sig g ms (ECoLamR t1 t2 body) _ ctx (TyCoLamR _ _ kb db) (MSCoLamR mb) =
     case modeSideTyEq db mb of
         Refl -> case typeOfD sig (ECoerR t1 t2 : g) body db of
@@ -1891,7 +1723,7 @@ checkStratSideOk1 sig g ms (ECoLamR t1 t2 body) _ ctx (TyCoLamR _ _ kb db) (MSCo
 checkStratSideOk1 sig g ms (ECoApp f _) _ ctx (TyCoApp df _) (MSCoApp mf) =
     case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
-            Is (TCoArr t1 t2 b) -> case checkStratSideOk1 sig g ms f (TCoArr t1 t2 b) ctx df mf of
+            Is (TCoArr k1 k2 t1 t2 b) -> case checkStratSideOk1 sig g ms f (TCoArr k1 k2 t1 t2 b) ctx df mf of
                 Nothing -> Nothing
                 Just sf -> Just (SSCoApp sf)
 checkStratSideOk1 sig g ms (ECoAppR f _) _ ctx (TyCoAppR df _) (MSCoAppR mf) =
@@ -1916,9 +1748,9 @@ checkStratSideOk1 sig g ms (ECaseLit e0 r ks arms def) _ ctx ht@(TyCaseLit de rt
             Is (TPrim p) -> case checkLogicalRuntimeType sig g L1 r rt of
                 Just lrt -> case checkStratSideOk0 sig g ms e0 (TPrim p) ctx de me of
                     Nothing -> Nothing
-                    Just se -> case checkLitBranchesStratOk1 sig (ETerm (TPrim p) : g) (ModeL : ms) arms (shiftTy Zero r) (SCTerm LPrimitiveResult ctx) lbs mlbs of
+                    Just se -> case checkLitBranchesStratOk1 sig (ETerm (TPrim p) : g) (ModeL : ms) arms (shiftTy Zero r) (SCTerm (LPrimitiveResult (Is p)) ctx) lbs mlbs of
                         Nothing -> Nothing
-                        Just slbs -> case checkStratSideOk1 sig (ETerm (TPrim p) : g) (ModeL : ms) def (shiftTy Zero r) (SCTerm LPrimitiveResult ctx) ddef mdef of
+                        Just slbs -> case checkStratSideOk1 sig (ETerm (TPrim p) : g) (ModeL : ms) def (shiftTy Zero r) (SCTerm (LPrimitiveResult (Is p)) ctx) ddef mdef of
                             Nothing -> Nothing
                             Just sdef -> Just (SSCaseLit se lrt slbs sdef)
                 Nothing -> checkLift0To1 sig g ms (ECaseLit e0 r ks arms def) r ctx ht m
@@ -1940,10 +1772,13 @@ checkStratSideOk1 sig g ms (ELet _ a e0 body) _ ctx (TyLet _ ka de db _ _) (MSLe
                                 Just sb -> Just (SSLet lka0 se0 sb)
                             Nothing -> tryLetL1
                         Nothing -> tryLetL1
-checkStratSideOk1 sig g _ (EAbsurd r _) _ _ (TyAbsurd _ _ kr) (MSAbsurd _ _) =
-    case checkLogicalKind1 sig g r kr of
-        Nothing -> Nothing
-        Just lkr -> Just (SSAbsurd lkr)
+checkStratSideOk1 sig g _ (EAbsurd r _) _ _ (TyAbsurd _ _ (RuntimeType _ kr)) (MSAbsurd _ _) =
+    case kindOfD sig g r kr of
+        Is (KTy KClassSort hr) -> case eqTy hr (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+            Nothing -> Nothing
+            Just Refl -> case checkLogicalKind1 sig g r kr of
+                Nothing -> Nothing
+                Just lkr -> Just (SSAbsurd lkr)
 checkStratSideOk1 sig g ms e a ctx ht m = checkLift0To1 sig g ms e a ctx ht m
 
 -- | Check predicative universe stratification at level @lvl@ over 'HasType' and 'ModeSideOk' at 'ModeL'.
@@ -1989,14 +1824,14 @@ data EvalModeSlotsRes (sig :: Sig) (rt :: RoleTable) (d :: Nat) (keptArgs :: Lis
         EvalModeSlotsRes sig rt d keptArgs slots es conCodes
 
 -- | Result of selecting and evaluating the @j@-th alternative in 'SSCase'.
-data EvalModeAltRes (sig :: Sig) (rt :: RoleTable) (alts :: List Expr) (j :: Nat) (slots :: List Slot) (ts :: List Ty) (r :: Ty) where
+data EvalModeAltRes (sig :: Sig) (rt :: RoleTable) (alts :: List Expr) (j :: Nat) (slots :: List Slot) (ts :: List Ty) (hr :: Ty) (r :: Ty) where
     EvalModeAltRes ::
         foreach (pis :: List Ty) (alt :: Expr) ->
         Lookup alts j alt ->
-        HasType sig [] alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        ValidU sig rt (eraseTy (galtTy slots pis (tyArgs (revTys ts)) r)) ->
-        Red0M ProgOpaque sig rt (galtSkel slots (skel0 sig rt (galtTy slots pis (tyArgs (revTys ts)) r))) alt ->
-        EvalModeAltRes sig rt alts j slots ts r
+        HasType sig [] alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        ValidU sig rt (eraseTy (galtTyH slots pis (tyArgs (revTys ts)) hr r)) ->
+        Red0M ProgOpaque sig rt (galtSkel slots (skel0 sig rt (galtTyH slots pis (tyArgs (revTys ts)) hr r))) alt ->
+        EvalModeAltRes sig rt alts j slots ts hr r
 
 -- | Result of selecting and evaluating the @j@-th alternative in 'SSCaseR'.
 data EvalModeAltRRes (sig :: Sig) (rt :: RoleTable) (alts :: List Expr) (j :: Nat) (slots :: List Slot) (ts :: List Ty) (i :: Ty) (d :: Nat) (k :: Nat) (r :: Ty) where
@@ -2048,7 +1883,7 @@ evalModeSlots _ _ _ _ _ _ _ sl _ _ [] [] [] [] _ _ _ SlotsNil SMNil SSlotsNil sc
     case closeEsAtNil Zero sl of
         Refl -> case scm of
             SCMNil -> EvalModeSlotsRes [] FSRefl ReadyEnd IFNil
-evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es env conCodes cs (SlotsEx _ restH) (SMEx _ restM) (SSlotsExIdx restS) scm =
+evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es env conCodes cs (SlotsEx _ restH) (SMEx _ restM) (SSlotsExIdx restS) scm =
     case closeTsAtCons Zero sl x xs of
         Refl -> case scm of
             SCMEx screst ->
@@ -2056,7 +1891,7 @@ evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEx (KTy _) : slots) (x : xs) 
                     Refl -> case evalModeSlots sig rt ws ls lr g ms sl d keptArgs slots xs kos es (ArgTy x : env) conCodes cs restH restM restS screst of
                         EvalModeSlotsRes esFinal fs rdy ifields ->
                             EvalModeSlotsRes esFinal (fieldStepsErased EraseTyK fs) (ReadyErased EraseTyK rdy) ifields
-evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEq _ : slots) xs (RANom co : kos) es env conCodes cs (SlotsEq _ restH) (SMEq restM) (SSlotsEq restS) scm =
+evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEq _ _ _ : slots) xs (RANom co : kos) es env conCodes cs (SlotsEq _ restH) (SMEq restM) (SSlotsEq restS) scm =
     case closeRArgsAtConsNom Zero sl co kos of
         Refl -> case scm of
             SCMEq screst ->
@@ -2094,14 +1929,13 @@ evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SPrimField p : slots) xs kos (
                                                 let de' = closeHasType sig rt g sl e (TPrim p) cs de
                                                     hrco = case preserveSteps sig ws (closeE sl e) (ECastR (ELit l) r0) de' st of
                                                         TyCastR TyLit h _ -> case eqL of Refl -> h
-                                                        TyCastRPrim TyLit h -> case eqL of Refl -> h
                                                     ipHead = toInterpPos sig rt d keptArgs dbpc (case eqCode of Refl -> PVBare (Is l) eqL StarRefl)
                                                  in EvalModeSlotsRes
                                                         (ELit l : esFinal)
                                                         (fieldStepsTrans (fieldStepsTrans (fieldStepsHere st) (fieldStepsDropCast hrco)) (fieldStepsPrim fsRest))
                                                         (ReadyPrim rdyRest)
                                                         (IFCons ipHead ifRest)
-evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SField _ f : slots) xs kos (e : es) env conCodes cs (SlotsField de restH) (SMField me restM) (SSlotsField se restS) scm =
+evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SField _ f : slots) xs kos (e : es) env conCodes cs (SlotsField _ de restH) (SMField me restM) (SSlotsField se restS) scm =
     case modeSideTyEq de me of
         Refl -> case closeEsAtCons Zero sl e es of
             Refl -> case conCodes of
@@ -2163,24 +1997,23 @@ evalModeAltArm sig rt ws ls lr g ms sl [] alt a cs dAlt (AltArmNil mAlt) (AltStr
     case modeSideTyEq dAlt mAlt of
         Refl -> modeFundamental sig rt ws ls lr g ms sl L0 alt a cs dAlt mAlt sAlt
 evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEx _ : slots) (ETLam tm k' body) _ cs (TyTLam _ _ db) (AltArmEx _ mRest) (AltStratEx lwik kb sRest) =
-    case altArmStratTyEq db sRest of
+    case altArmStratTyEq sig db sRest of
         Refl -> case k' of
-            KType -> case lwik of {}
-            KUnboxed _ -> case lwik of {}
+            KTy KClassSort _ -> case lwik of {}
             KFun _ _ _ -> case lwik of {}
             KCoFun _ _ _ -> case lwik of {}
-            KTy ka -> case typeOfD sig (EType (KTy ka) : g) body db of
-                Is b -> case closeEAtTLam Zero sl tm (KTy ka) body of
-                    Refl -> case closeKAtTy Zero sl ka of
-                        Refl -> case closeTAtAll Zero sl tm (TTm (EMatch Unmatchable)) (KTy ka) b of
-                            Refl -> case closeEntryAtType Zero sl (KTy ka) of
+            KTy (KClassVal h) ka -> case typeOfD sig (EType (KTy (KClassVal h) ka) : g) body db of
+                Is b -> case closeEAtTLam Zero sl tm (KTy (KClassVal h) ka) body of
+                    Refl -> case closeKAtVal Zero sl h ka of
+                        Refl -> case closeTAtAll Zero sl tm (TTm (EMatch Unmatchable)) (KTy (KClassVal h) ka) b of
+                            Refl -> case closeEntryAtType Zero sl (KTy (KClassVal h) ka) of
                                 Refl -> case closeKAtType (Succ Zero) sl of
                                     Refl ->
-                                        let kb' = closeLogicalKindPre sig rt g sl [EType (KTy ka)] b KType cs kb
+                                        let kb' = closeLogicalKindPre sig rt g sl [EType (KTy (KClassVal h) ka)] b KType cs kb
                                             vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb'
                                          in RedBox
-                                                (Is (ETLam tm (KTy (closeT sl ka)) (closeEAt (Succ Zero) sl body)))
-                                                (BVBare (Is tm) (Is (closeT sl ka)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
+                                                (Is (ETLam tm (KTy (KClassVal (closeT sl h)) (closeT sl ka)) (closeEAt (Succ Zero) sl body)))
+                                                (BVBare (Is tm) (Is (closeT sl h)) (Is (closeT sl ka)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                 ( \(Is t) dTApp -> case dTApp of
                                                     TyTApp (TyTLam _ _ _) kt ->
                                                         let cs' = CSCons cs (SHIdx (Is t) kt)
@@ -2191,9 +2024,9 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEx _ : slots) (ET
                                                                     ws
                                                                     ls
                                                                     lr
-                                                                    (EType (KTy ka) : g)
+                                                                    (EType (KTy (KClassVal h) ka) : g)
                                                                     (ModeL : ms)
-                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t) sl)
+                                                                    (SLCons (RANom (CoRefl TMatchability)) (unreflect t) sl)
                                                                     slots
                                                                     body
                                                                     b
@@ -2205,11 +2038,11 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEx _ : slots) (ET
                                                                 Refl -> case skelSubstIdxTy sig rt rsig t (closeTAt (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb' of
                                                                     Refl -> red0ExpandM @ProgOpaque sig rt (galtSkel slots (skel0 sig rt (instTy (closeTAt (Succ Zero) sl b) t))) (ncsSingle Refl STBeta) rBody
                                                 )
-evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEq _ : slots) (ECoLam l' rt' body) _ cs (TyCoLam _ _ _ db) (AltArmEq mRest) (AltStratEq _ _ kb sRest) =
-    case altArmStratTyEq db sRest of
+evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEq _ _ _ : slots) (ECoLam l' rt' body) (TCoArr k1 k2 _ _ _) cs (TyCoLam _ _ _ _ _ db) (AltArmEq mRest) (AltStratEq _ _ _ _ kb sRest) =
+    case altArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ECoer l' rt' : g) body db of
             Is b -> case closeEAtCoLam Zero sl l' rt' body of
-                Refl -> case closeTAtCoArr Zero sl l' rt' b of
+                Refl -> case closeTAtCoArr @k1 @k2 Zero sl l' rt' b of
                     Refl -> case closeEntryAtCoer Zero sl l' rt' of
                         Refl -> case closeKAtType (Succ Zero) sl of
                             Refl ->
@@ -2219,7 +2052,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEq _ : slots) (EC
                                         (Is (ECoLam (closeT sl l') (closeT sl rt') (closeEAt (Succ Zero) sl body)))
                                         (CAVBare (Is (closeT sl l')) (Is (closeT sl rt')) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                         ( \(Is co) dCoApp -> case dCoApp of
-                                            TyCoApp (TyCoLam _ _ _ _) hco ->
+                                            TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                                 let cs' = CSCons cs (SHCoer (Is co) hco)
                                                     rBody =
                                                         evalModeAltArm
@@ -2230,7 +2063,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEq _ : slots) (EC
                                                             lr
                                                             (ECoer l' rt' : g)
                                                             (ModeL : ms)
-                                                            (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                            (SLCons (RANom co) (ETy TMatchability) sl)
                                                             slots
                                                             body
                                                             b
@@ -2243,7 +2076,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEq _ : slots) (EC
                                                             Refl -> red0ExpandM @ProgOpaque sig rt (galtSkel slots (skel0 sig rt (instCo (closeTAt (Succ Zero) sl b) co))) (ncsSingle Refl SCoBeta) rBody
                                         )
 evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEqR _ : slots) (ECoLamR l' rt' body) _ cs (TyCoLamR _ _ _ db) (AltArmEqR mRest) (AltStratEqR kb sRest) =
-    case altArmStratTyEq db sRest of
+    case altArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ECoerR l' rt' : g) body db of
             Is b -> case closeEAtCoLamR Zero sl l' rt' body of
                 Refl -> case closeTAtCoArrR Zero sl l' rt' b of
@@ -2267,7 +2100,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEqR _ : slots) (E
                                                             lr
                                                             (ECoerR l' rt' : g)
                                                             (ModeL : ms)
-                                                            (SLCons (RARep rco) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                            (SLCons (RARep rco) (ETy TMatchability) sl)
                                                             slots
                                                             body
                                                             b
@@ -2279,11 +2112,11 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEqR _ : slots) (E
                                                         Refl -> case skelSubstRCo sig rt rsig rco (closeTAt (Succ Zero) sl b) (NTVCoerR NTVNil) kb' of
                                                             Refl -> red0ExpandM @ProgOpaque sig rt (galtSkel slots (skel0 sig rt (instRCo (closeTAt (Succ Zero) sl b) rco))) (ncsSingle Refl SCoBetaR) rBody
                                         )
-evalModeAltArm sig rt ws ls lr g ms sl (SPrimField _ : slots) (ELam tm mp a body) _ cs (TyLam _ _ db fr) (AltArmPrim mRest) (AltStratPrim ka sRest) =
-    case altArmStratTyEq db sRest of
+evalModeAltArm sig rt ws ls lr g ms sl (SPrimField _ : slots) (ELam tm mp a body) (TArr _ _ _ h1 h2 _ _) cs (TyLam _ _ _ db fr _) (AltArmPrim mRest) (AltStratPrim ka _ sRest) =
+    case altArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ETerm a : g) body db of
             Is b -> case closeEAtLam Zero sl tm mp a body of
-                Refl -> case closeTAtArr Zero sl tm (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+                Refl -> case closeTAtArr Zero sl tm (TTm (EMatch Unmatchable)) mp h1 h2 a (lowerTy b) of
                     Refl -> case closeTAtLower Zero sl b of
                         Refl -> case closeKAtType Zero sl of
                             Refl ->
@@ -2296,7 +2129,7 @@ evalModeAltArm sig rt ws ls lr g ms sl (SPrimField _ : slots) (ELam tm mp a body
                                                 (AVBareLam (Is tm) (Is (closeT sl mp)) (Is (closeT sl a)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                 ( \(Is u) dApp ru -> case dApp of
                                                     TyAppR dLam _ -> case dLam of {}
-                                                    TyApp (TyLam _ _ _ _) du ->
+                                                    TyApp (TyLam _ _ _ _ _ _) du ->
                                                         case closeEntryAtTerm Zero sl a of
                                                             Refl ->
                                                                 let cs' = CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult ka') ru))
@@ -2309,7 +2142,7 @@ evalModeAltArm sig rt ws ls lr g ms sl (SPrimField _ : slots) (ELam tm mp a body
                                                                             lr
                                                                             (ETerm a : g)
                                                                             (ModeL : ms)
-                                                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                            (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                             slots
                                                                             body
                                                                             b
@@ -2321,11 +2154,11 @@ evalModeAltArm sig rt ws ls lr g ms sl (SPrimField _ : slots) (ELam tm mp a body
                                                                         Refl -> case substShiftTy Zero (termRepl u) (lowerTy (closeTAt (Succ Zero) sl b)) of
                                                                             Refl -> red0ExpandM @ProgOpaque sig rt (galtSkel slots (skel0 sig rt (lowerTy (closeTAt (Succ Zero) sl b)))) (ncsSingle Refl SBeta) rBody
                                                 )
-evalModeAltArm sig rt ws ls lr g ms sl (SField _ _ : slots) (ELam tm mp a body) _ cs (TyLam _ _ db fr) (AltArmField mRest) (AltStratField ka sRest) =
-    case altArmStratTyEq db sRest of
+evalModeAltArm sig rt ws ls lr g ms sl (SField _ _ : slots) (ELam tm mp a body) (TArr _ _ _ h1 h2 _ _) cs (TyLam _ _ _ db fr _) (AltArmField mRest) (AltStratField ka _ sRest) =
+    case altArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ETerm a : g) body db of
             Is b -> case closeEAtLam Zero sl tm mp a body of
-                Refl -> case closeTAtArr Zero sl tm (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+                Refl -> case closeTAtArr Zero sl tm (TTm (EMatch Unmatchable)) mp h1 h2 a (lowerTy b) of
                     Refl -> case closeTAtLower Zero sl b of
                         Refl -> case closeKAtType Zero sl of
                             Refl ->
@@ -2338,7 +2171,7 @@ evalModeAltArm sig rt ws ls lr g ms sl (SField _ _ : slots) (ELam tm mp a body) 
                                                 (AVBareLam (Is tm) (Is (closeT sl mp)) (Is (closeT sl a)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                 ( \(Is u) dApp ru -> case dApp of
                                                     TyAppR dLam _ -> case dLam of {}
-                                                    TyApp (TyLam _ _ _ _) du ->
+                                                    TyApp (TyLam _ _ _ _ _ _) du ->
                                                         case closeEntryAtTerm Zero sl a of
                                                             Refl ->
                                                                 let cs' = CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult ka') ru))
@@ -2351,7 +2184,7 @@ evalModeAltArm sig rt ws ls lr g ms sl (SField _ _ : slots) (ELam tm mp a body) 
                                                                             lr
                                                                             (ETerm a : g)
                                                                             (ModeL : ms)
-                                                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                            (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                             slots
                                                                             body
                                                                             b
@@ -2364,7 +2197,7 @@ evalModeAltArm sig rt ws ls lr g ms sl (SField _ _ : slots) (ELam tm mp a body) 
                                                                             Refl -> red0ExpandM @ProgOpaque sig rt (galtSkel slots (skel0 sig rt (lowerTy (closeTAt (Succ Zero) sl b)))) (ncsSingle Refl SBeta) rBody
                                                 )
 evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SField _ _ : slots) (ELamR tm vis mp a body) _ cs (TyLamR _ _ _ db) (AltArmFieldR mRest) (AltStratFieldR _ kb sRest) =
-    case altArmStratTyEq db sRest of
+    case altArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ERet a : g) body db of
             Is b -> case closeEAtLamR Zero sl tm vis mp a body of
                 Refl -> case closeTAtRetFun Zero sl tm vis mp a b of
@@ -2390,7 +2223,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SField _ _ : slots
                                                                         lr
                                                                         (ERet a : g)
                                                                         (ModeL : ms)
-                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                         slots
                                                                         body
                                                                         b
@@ -2423,7 +2256,7 @@ evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SField _ _ : slots
                                                                     lr
                                                                     (ERet a : g)
                                                                     (ModeL : ms)
-                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                    (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                     slots
                                                                     body
                                                                     b
@@ -2443,28 +2276,28 @@ evalModeAlt ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    foreach (g :: List Entry) (ms :: ModeCtx) (sl :: SubList) (q :: Ty) (j :: Nat) (alts :: List Expr) (csCons :: List Con) (slots :: List Slot) (ts :: List Ty) (r :: Ty) ->
+    foreach (g :: List Entry) (ms :: ModeCtx) (sl :: SubList) (q :: Ty) (j :: Nat) (alts :: List Expr) (csCons :: List Con) (slots :: List Slot) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     CloseSubM ProgOpaque sig rt g sl ->
     Lookup csCons j (MkCon slots) ->
-    AltsOk sig g q alts csCons ts r ->
+    AltsOk sig g q alts csCons ts hr r ->
     AltsModeOk sig g ms ModeL alts csCons ->
     AltsStratOk sig g alts csCons ->
-    EvalModeAltRes sig rt (closeEs sl alts) j slots (closeTs sl ts) (closeT sl r)
-evalModeAlt sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl q Zero (alt : alts) (MkCon slots : _) _ ts r cs LHere (AltsCons sm dalt _) (AMCons malt _) (ASCons salt _) =
-    case altArmStratTyEq dalt salt of
+    EvalModeAltRes sig rt (closeEs sl alts) j slots (closeTs sl ts) (closeT sl hr) (closeT sl r)
+evalModeAlt sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl q Zero (alt : alts) (MkCon slots : _) _ ts hr r cs LHere (AltsCons sm dalt _) (AMCons malt _) (ASCons salt _) =
+    case altArmStratTyEq sig dalt salt of
         Refl -> case slotMultsPis q slots (tyArgs (revTys ts)) sm of
             Is pis -> case closeEsAtCons Zero sl alt alts of
-                Refl -> case closeTAtGAltTy sig rt g Zero sl slots pis ts r cs of
+                Refl -> case closeTAtGAltTyH sig rt g Zero sl slots pis ts hr r cs of
                     Refl ->
-                        let armTy = galtTy slots pis (tyArgs (revTys ts)) r
+                        let armTy = galtTyH slots pis (tyArgs (revTys ts)) hr r
                             dalt' = closeHasType sig rt g sl alt armTy cs dalt
                             lrtAlt = closeLogicalRuntime sig rt g sl armTy cs (altArmStratRegularity0 sig g alt armTy dalt salt)
-                            vAlt = logicalRuntimeToValidU sig rt rsig (galtTy slots (closeSlotPisAt Zero sl slots pis) (tyArgs (revTys (closeTs sl ts))) (closeT sl r)) NTVNil lrtAlt
+                            vAlt = logicalRuntimeToValidU sig rt rsig (galtTyH slots (closeSlotPisAt Zero sl slots pis) (tyArgs (revTys (closeTs sl ts))) (closeT sl hr) (closeT sl r)) NTVNil lrtAlt
                             rAlt = evalModeAltArm sig rt ws ls lr g ms sl slots alt armTy cs dalt malt salt
                          in EvalModeAltRes (closeSlotPisAt Zero sl slots pis) (closeE sl alt) LHere dalt' vAlt rAlt
-evalModeAlt sig rt ws ls lr g ms sl q (Succ j) (alt : alts) (_ : csCons) slots ts r cs (LThere lcon) (AltsCons _ _ restH) (AMCons _ restM) (ASCons _ restS) =
+evalModeAlt sig rt ws ls lr g ms sl q (Succ j) (alt : alts) (_ : csCons) slots ts hr r cs (LThere lcon) (AltsCons _ _ restH) (AMCons _ restM) (ASCons _ restS) =
     case closeEsAtCons Zero sl alt alts of
-        Refl -> case evalModeAlt sig rt ws ls lr g ms sl q j alts csCons slots ts r cs lcon restH restM restS of
+        Refl -> case evalModeAlt sig rt ws ls lr g ms sl q j alts csCons slots ts hr r cs lcon restH restM restS of
             EvalModeAltRes pis alt' lalt dalt' vAlt rAlt -> EvalModeAltRes pis alt' (LThere lalt) dalt' vAlt rAlt
 
 -- | Evaluate a peeled retained 'ECaseR' arm directly to 'Red0M ProgOpaque' with callable outer field arrows.
@@ -2479,12 +2312,12 @@ evalModeAltRArm ::
     AltRArmModeOk sig g ms ModeL fs alt ->
     AltRArmStratOk sig g fs alt a ->
     Red0M ProgOpaque sig rt (altRSkel fs (skel0 sig rt (closeT sl a))) (closeE sl alt)
-evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl [] (ECoLam l rt' body) _ cs (TyCoLam _ _ _ db) (AltRArmCo mBody) (AltRStratCo _ _ kb sBody) =
+evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl [] (ECoLam l rt' body) (TCoArr k1 k2 _ _ _) cs (TyCoLam _ _ _ _ _ db) (AltRArmCo mBody) (AltRStratCo _ _ _ _ kb sBody) =
     case modeSideTyEq db mBody of
-        Refl -> case stratSideTyEq db sBody of
+        Refl -> case stratSideTyEq sig db sBody of
             Refl -> case typeOfD sig (ECoer l rt' : g) body db of
                 Is b -> case closeEAtCoLam Zero sl l rt' body of
-                    Refl -> case closeTAtCoArr Zero sl l rt' b of
+                    Refl -> case closeTAtCoArr @k1 @k2 Zero sl l rt' b of
                         Refl -> case closeEntryAtCoer Zero sl l rt' of
                             Refl -> case closeKAtType (Succ Zero) sl of
                                 Refl ->
@@ -2494,7 +2327,7 @@ evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl [] (ECoLam l rt' b
                                             (Is (ECoLam (closeT sl l) (closeT sl rt') (closeEAt (Succ Zero) sl body)))
                                             (CAVBare (Is (closeT sl l)) (Is (closeT sl rt')) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                             ( \(Is co) dCoApp -> case dCoApp of
-                                                TyCoApp (TyCoLam _ _ _ _) hco ->
+                                                TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                                     let cs' = CSCons cs (SHCoer (Is co) hco)
                                                         rBody =
                                                             modeFundamental
@@ -2505,7 +2338,7 @@ evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl [] (ECoLam l rt' b
                                                                 lr
                                                                 (ECoer l rt' : g)
                                                                 (ModeL : ms)
-                                                                (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                                (SLCons (RANom co) (ETy TMatchability) sl)
                                                                 L0
                                                                 body
                                                                 b
@@ -2518,7 +2351,7 @@ evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl [] (ECoLam l rt' b
                                                                 Refl -> red0ExpandM @ProgOpaque sig rt (skel0 sig rt (instCo (closeTAt (Succ Zero) sl b) co)) (ncsSingle Refl SCoBeta) rBody
                                             )
 evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (_ : fs) (ELamR tm vis mp a body) _ cs (TyLamR _ _ _ db) (AltRArmField mRest) (AltRStratField _ kb sRest) =
-    case altRArmStratTyEq db sRest of
+    case altRArmStratTyEq sig db sRest of
         Refl -> case typeOfD sig (ERet a : g) body db of
             Is b -> case closeEAtLamR Zero sl tm vis mp a body of
                 Refl -> case closeTAtRetFun Zero sl tm vis mp a b of
@@ -2544,7 +2377,7 @@ evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (_ : fs) (ELamR tm
                                                                         lr
                                                                         (ERet a : g)
                                                                         (ModeL : ms)
-                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                         fs
                                                                         body
                                                                         b
@@ -2577,7 +2410,7 @@ evalModeAltRArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (_ : fs) (ELamR tm
                                                                     lr
                                                                     (ERet a : g)
                                                                     (ModeL : ms)
-                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                    (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                     fs
                                                                     body
                                                                     b
@@ -2607,7 +2440,7 @@ evalModeAltR ::
 evalModeAltR sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl q Zero (alt : alts) (MkCon slots : _) _ ts i d k r cs LHere (AltsRCons fo1 fm dalt _) (AMRCons fo2 malt _) (ASRCons fo3 salt _) =
     case fieldsOfUnique fo1 fo2 of
         Eq2 Refl Refl -> case fieldsOfUnique fo1 fo3 of
-            Eq2 Refl Refl -> case altRArmStratTyEq dalt salt of
+            Eq2 Refl Refl -> case altRArmStratTyEq sig dalt salt of
                 Refl -> case closeEsAtCons Zero sl alt alts of
                     Refl -> case fieldsOfVal slots fo1 of
                         Is2 mpis fs -> case fieldMultsPis q mpis (tyArgs (revTys ts)) fm of
@@ -2628,6 +2461,10 @@ evalModeAltR sig rt ws ls lr g ms sl q (Succ j) (alt : alts) (_ : csCons) slots 
             EvalModeAltRRes mpis fs pis alt' slen fo lalt dalt' vAlt rAlt ->
                 case plusSuccR' j k of
                     Refl -> EvalModeAltRRes mpis fs pis alt' slen fo (LThere lalt) dalt' vAlt rAlt
+evalModeAltR _ _ _ _ _ _ _ _ _ _ (_ : _) (MkCon _ : _) _ _ _ _ _ _ _ _ (AltsRConsGadt nvr _ _ _) _ (ASRCons fo3 _ _) =
+    absurd (fieldsOfDisjointNonVanilla fo3 nvr)
+evalModeAltR _ _ _ _ _ _ _ _ _ _ (_ : _) (MkCon _ : _) _ _ _ _ _ _ _ _ _ (AMRConsGadt gP _ _) _ =
+    absurd (notProgGeLogical gP)
 
 -- | Fundamental theorem of logical relations directly over 'HasType', 'ModeSideOk' at 'ModeL', and 'StratSideOk'.
 modeFundamental ::
@@ -2705,12 +2542,20 @@ modeFundamental sig rt ws ls lr g ms sl L0 (EIntAdd w a b) (TPrim PInt) cs ht m 
                                         LFloat _ -> case eqA of {}
                                         LDouble _ -> case eqA of {}
                                         LUnit -> case eqA of {}
+                                        LAddr _ -> case eqA of {}
+                                        LInt8 _ -> case eqA of {}
+                                        LInt16 _ -> case eqA of {}
+                                        LInt32 _ -> case eqA of {}
+                                        LInt64 _ -> case eqA of {}
+                                        LWord8 _ -> case eqA of {}
+                                        LWord16 _ -> case eqA of {}
+                                        LWord32 _ -> case eqA of {}
+                                        LWord64 _ -> case eqA of {}
                                     PVCast (Is lA) (Is r0A) eqA stA -> case lA of
                                         LInt nA -> case eqA of
                                             Refl ->
                                                 let hrcoA = case preserveSteps sig ws (closeE sl a) (ECastR (ELit (LInt nA)) r0A) da' stA of
                                                         TyCastR TyLit h _ -> h
-                                                        TyCastRPrim TyLit h -> h
                                                  in finishRight nA (stepsTrans (stepsIntAddLeft stA) (stepsSingle (SIntAddLeft (FieldDropsCast hrcoA)))) reB db'
                                         LChar _ -> case eqA of {}
                                         LWord _ -> case eqA of {}
@@ -2718,6 +2563,15 @@ modeFundamental sig rt ws ls lr g ms sl L0 (EIntAdd w a b) (TPrim PInt) cs ht m 
                                         LFloat _ -> case eqA of {}
                                         LDouble _ -> case eqA of {}
                                         LUnit -> case eqA of {}
+                                        LAddr _ -> case eqA of {}
+                                        LInt8 _ -> case eqA of {}
+                                        LInt16 _ -> case eqA of {}
+                                        LInt32 _ -> case eqA of {}
+                                        LInt64 _ -> case eqA of {}
+                                        LWord8 _ -> case eqA of {}
+                                        LWord16 _ -> case eqA of {}
+                                        LWord32 _ -> case eqA of {}
+                                        LWord64 _ -> case eqA of {}
   where
     finishRight ::
         foreach (nA :: Signed) ->
@@ -2737,12 +2591,20 @@ modeFundamental sig rt ws ls lr g ms sl L0 (EIntAdd w a b) (TPrim PInt) cs ht m 
             LFloat _ -> case eqB of {}
             LDouble _ -> case eqB of {}
             LUnit -> case eqB of {}
+            LAddr _ -> case eqB of {}
+            LInt8 _ -> case eqB of {}
+            LInt16 _ -> case eqB of {}
+            LInt32 _ -> case eqB of {}
+            LInt64 _ -> case eqB of {}
+            LWord8 _ -> case eqB of {}
+            LWord16 _ -> case eqB of {}
+            LWord32 _ -> case eqB of {}
+            LWord64 _ -> case eqB of {}
         PVCast (Is lB) (Is r0B) eqB stB -> case lB of
             LInt nB -> case eqB of
                 Refl ->
                     let hrcoB = case preserveSteps sig ws (closeE sl b) (ECastR (ELit (LInt nB)) r0B) db' stB of
                             TyCastR TyLit h _ -> h
-                            TyCastRPrim TyLit h -> h
                         stepR = stepsTrans (stepsIntAddRight stB) (stepsSingle (SIntAddRight (FieldDropsCast hrcoB)))
                         stepAll = stepsTrans (stepsTrans stepL stepR) (stepsSingle SIntAddValues)
                      in PVBare (Is (LInt (addMachineInt w nA nB))) Refl stepAll
@@ -2752,19 +2614,28 @@ modeFundamental sig rt ws ls lr g ms sl L0 (EIntAdd w a b) (TPrim PInt) cs ht m 
             LFloat _ -> case eqB of {}
             LDouble _ -> case eqB of {}
             LUnit -> case eqB of {}
+            LAddr _ -> case eqB of {}
+            LInt8 _ -> case eqB of {}
+            LInt16 _ -> case eqB of {}
+            LInt32 _ -> case eqB of {}
+            LInt64 _ -> case eqB of {}
+            LWord8 _ -> case eqB of {}
+            LWord16 _ -> case eqB of {}
+            LWord32 _ -> case eqB of {}
+            LWord64 _ -> case eqB of {}
 modeFundamental _ _ _ _ _ _ _ sl L0 (ELit l) (TPrim p) _ _ _ SSLit =
     case closeEAtLit Zero sl l of
         Refl -> case closeTAtPrim Zero sl p of
             Refl -> case primFromTagTag p of
                 Refl -> PVBare (Is l) Refl StarRefl
-modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SSLam ka sb) =
+modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) (TArr _ _ _ h1 h2 _ _) cs ht m (SSLam ka _ sb) =
     case (ht, m) of
-        (TyLam _ _ db fr, MSLam mb) ->
+        (TyLam _ _ _ db fr _, MSLam _ _ mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case typeOfD sig (ETerm a : g) body db of
                         Is b -> case closeEAtLam Zero sl ModeL mp a body of
-                            Refl -> case closeTAtArr Zero sl ModeL (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+                            Refl -> case closeTAtArr Zero sl ModeL (TTm (EMatch Unmatchable)) mp h1 h2 a (lowerTy b) of
                                 Refl -> case closeTAtLower Zero sl b of
                                     Refl -> case closeKAtType Zero sl of
                                         Refl ->
@@ -2779,7 +2650,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SS
                                                                     (AVBareLam (Is ModeL) (Is (closeT sl mp)) (Is (closeT sl a)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                                     ( \(Is u) dApp ru -> case dApp of
                                                                         TyAppR dLam _ -> case dLam of {}
-                                                                        TyApp (TyLam _ _ _ _) du ->
+                                                                        TyApp (TyLam _ _ _ _ _ _) du ->
                                                                             case closeEntryAtTerm Zero sl a of
                                                                                 Refl ->
                                                                                     let cs' = CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult ka') ru))
@@ -2792,7 +2663,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SS
                                                                                                 lr
                                                                                                 (ETerm a : g)
                                                                                                 (ModeL : ms)
-                                                                                                (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                                (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                                 L0
                                                                                                 body
                                                                                                 b
@@ -2811,7 +2682,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SS
                                                             ka'
                                                             ( \(Is u) dApp ru -> case dApp of
                                                                 TyAppR dLam _ -> case dLam of {}
-                                                                TyApp (TyLam _ _ _ _) du ->
+                                                                TyApp (TyLam _ _ _ _ _ _) du ->
                                                                     case closeEntryAtTerm Zero sl a of
                                                                         Refl ->
                                                                             let cs' = CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult ka') ru))
@@ -2824,7 +2695,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SS
                                                                                         lr
                                                                                         (ETerm a : g)
                                                                                         (ModeL : ms)
-                                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                         L1
                                                                                         body
                                                                                         b
@@ -2836,13 +2707,13 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ELam ModeL mp a body) _ cs ht m (SS
                                                                                     Refl -> case substShiftTy Zero (termRepl u) (lowerTy (closeTAt (Succ Zero) sl b)) of
                                                                                         Refl -> red1Expand sig rt (lowerTy (closeTAt (Succ Zero) sl b)) (ncsSingle Refl SBeta) rBody
                                                             )
-modeFundamental sig rt _ _ _ g _ sl lvl (ELam ModeP mp a body) _ cs ht m (SSLamProg ka _ db2) =
+modeFundamental sig rt _ _ _ g _ sl lvl (ELam ModeP mp a body) (TArr _ _ _ h1 h2 _ _) cs ht m (SSLamProg ka _ db2) =
     case (ht, m) of
-        (TyLam _ _ db1 _, MSLam _) ->
+        (TyLam _ _ _ db1 _ _, MSLam _ _ _) ->
             case tyUnique db1 db2 of
                 Refl -> case typeOfD sig (ETerm a : g) body db1 of
                     Is b -> case closeEAtLam Zero sl ModeP mp a body of
-                        Refl -> case closeTAtArr Zero sl ModeP (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+                        Refl -> case closeTAtArr Zero sl ModeP (TTm (EMatch Unmatchable)) mp h1 h2 a (lowerTy b) of
                             Refl -> case closeTAtLower Zero sl b of
                                 Refl -> case closeKAtType Zero sl of
                                     Refl ->
@@ -2863,7 +2734,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ELamR ModeL v
     case (ht, m) of
         (TyLamR _ _ _ db, MSLamR mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case typeOfD sig (ERet a : g) body db of
                         Is b -> case closeEAtLamR Zero sl ModeL vis mp a body of
                             Refl -> case closeTAtRetFun Zero sl ModeL vis mp a b of
@@ -2892,7 +2763,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ELamR ModeL v
                                                                                                 lr
                                                                                                 (ERet a : g)
                                                                                                 (ModeL : ms)
-                                                                                                (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                                (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                                 L0
                                                                                                 body
                                                                                                 b
@@ -2923,7 +2794,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ELamR ModeL v
                                                                                         lr
                                                                                         (ERet a : g)
                                                                                         (ModeL : ms)
-                                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                         L1
                                                                                         body
                                                                                         b
@@ -2957,7 +2828,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ELamR ModeL v
                                                                                             lr
                                                                                             (ERet a : g)
                                                                                             (ModeL : ms)
-                                                                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                            (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                             L0
                                                                                             body
                                                                                             b
@@ -2989,7 +2860,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ELamR ModeL v
                                                                                         lr
                                                                                         (ERet a : g)
                                                                                         (ModeL : ms)
-                                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)
+                                                                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                                                                         L1
                                                                                         body
                                                                                         b
@@ -3036,15 +2907,15 @@ modeFundamental sig rt ws ls lr g ms sl lvl (EApp f u) b cs der m (SSApp sf se) 
     case (der, m) of
         (TyApp df de, MSApp gtm mf me) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
-                        Is (TArr tm mf0 mp a _) -> case tm of
+                        Is (TArr tm mf0 mp h1 h2 a _) -> case tm of
                             ModeP -> absurd (notProgGeLogical gtm)
                             ModeL -> case closeEAtApp Zero sl f u of
-                                Refl -> case closeTAtArr Zero sl ModeL mf0 mp a b of
+                                Refl -> case closeTAtArr Zero sl ModeL mf0 mp h1 h2 a b of
                                     Refl ->
                                         let ru = modeFundamental sig rt ws ls lr g ms sl L0 u a cs de me se
-                                            rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TArr ModeL mf0 mp a b) cs df mf sf
+                                            rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TArr ModeL mf0 mp h1 h2 a b) cs df mf sf
                                             dApp = closeHasType sig rt g sl (EApp f u) b cs der
                                          in case lvl of
                                                 L0 ->
@@ -3071,7 +2942,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (EApp f u) b cs der m (SSApp sf se) 
                                                             lrtB = case lrtFun of
                                                                 LLiftedResult kFun -> case kFun of
                                                                     LKArr _ _ _ kb -> LLiftedResult kb
-                                                                    LKArrPrim _ _ _ -> LPrimitiveResult
+                                                                    LKArrPrim _ _ _ ip -> LPrimitiveResult ip
                                                                     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
                                                          in case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (closeT sl b)) of
                                                                 Refl ->
@@ -3100,12 +2971,12 @@ modeFundamental sig rt ws ls lr g ms sl lvl (EApp f u) b cs der m (SSApp sf se) 
                                                             dLamApp = preserveNcs sig ws (EApp (closeE sl f) (closeE sl u)) (EApp lam (closeE sl u)) dApp stepsL
                                                          in red1Expand sig rt (closeT sl b) stepsL (fn (Is (closeE sl u)) dLamApp ru)
         (TyApp df _, MSAppR _ mf _) -> case modeSideTyEq df mf of {}
-        (TyAppR df _, _) -> case stratSideTyEq df sf of {}
+        (TyAppR df _, _) -> case stratSideTyEq sig df sf of {}
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (EApp f u) _ cs der m (SSAppR sf se) =
     case (der, m) of
         (TyAppR df de, MSAppR gtm mf me) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
                         Is (TPi tm vis mp a b) -> case tm of
                             ModeP -> absurd (notProgGeLogical gtm)
@@ -3155,7 +3026,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (EApp f u) _ c
                                                                                     Zero
                                                                                     [ERet (closeT sl a)]
                                                                                     []
-                                                                                    (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                                                                    (RANom (CoRefl TMatchability))
                                                                                     (closeE sl u)
                                                                                     (closeTAt (Succ Zero) sl b)
                                                                                     (SZ (Is (ERet (closeT sl a))) (HitRet (Is (closeE sl u)) du))
@@ -3186,31 +3057,30 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (EApp f u) _ c
                                                                 dLamApp = preserveNcs sig ws (EApp (closeE sl f) (closeE sl u)) (EApp (ELamR ModeL vis (closeT sl mp) (closeT sl a) body) (closeE sl u)) dApp stepsL
                                                              in red1Expand sig rt (instTm (closeTAt (Succ Zero) sl b) (closeE sl u)) stepsL (fn (Is (closeE sl u)) dLamApp ru)
         (TyAppR df _, MSApp _ mf _) -> case modeSideTyEq df mf of {}
-        (TyApp df _, _) -> case stratSideTyEq df sf of {}
+        (TyApp df _, _) -> case stratSideTyEq sig df sf of {}
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETLam ModeL k body) _ cs ht m (SSTLamIdx lwik kb sb) =
     case (ht, m) of
         (TyTLam _ _ db, MSTLam mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case k of
-                        KType -> case lwik of {}
-                        KUnboxed _ -> case lwik of {}
+                        KTy KClassSort _ -> case lwik of {}
                         KFun _ _ _ -> case lwik of {}
                         KCoFun _ _ _ -> case lwik of {}
-                        KTy a -> case typeOfD sig (EType (KTy a) : g) body db of
-                            Is b -> case closeEAtTLam Zero sl ModeL (KTy a) body of
-                                Refl -> case closeKAtTy Zero sl a of
-                                    Refl -> case closeTAtAll Zero sl ModeL (TTm (EMatch Unmatchable)) (KTy a) b of
-                                        Refl -> case closeEntryAtType Zero sl (KTy a) of
+                        KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body db of
+                            Is b -> case closeEAtTLam Zero sl ModeL (KTy (KClassVal h) a) body of
+                                Refl -> case closeKAtVal Zero sl h a of
+                                    Refl -> case closeTAtAll Zero sl ModeL (TTm (EMatch Unmatchable)) (KTy (KClassVal h) a) b of
+                                        Refl -> case closeEntryAtType Zero sl (KTy (KClassVal h) a) of
                                             Refl -> case lvl of
                                                 L0 ->
                                                     case closeKAtType (Succ Zero) sl of
                                                         Refl ->
-                                                            let kb' = closeLogicalKindPre sig rt g sl [EType (KTy a)] b KType cs kb
+                                                            let kb' = closeLogicalKindPre sig rt g sl [EType (KTy (KClassVal h) a)] b KType cs kb
                                                                 vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb'
                                                              in RedBox
-                                                                    (Is (ETLam ModeL (KTy (closeT sl a)) (closeEAt (Succ Zero) sl body)))
-                                                                    (BVBare (Is ModeL) (Is (closeT sl a)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
+                                                                    (Is (ETLam ModeL (KTy (KClassVal (closeT sl h)) (closeT sl a)) (closeEAt (Succ Zero) sl body)))
+                                                                    (BVBare (Is ModeL) (Is (closeT sl h)) (Is (closeT sl a)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                                     ( \(Is t) dTApp -> case dTApp of
                                                                         TyTApp (TyTLam _ _ _) kt ->
                                                                             let cs' = CSCons cs (SHIdx (Is t) kt)
@@ -3221,9 +3091,9 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETLam ModeL k
                                                                                         ws
                                                                                         ls
                                                                                         lr
-                                                                                        (EType (KTy a) : g)
+                                                                                        (EType (KTy (KClassVal h) a) : g)
                                                                                         (ModeL : ms)
-                                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t) sl)
+                                                                                        (SLCons (RANom (CoRefl TMatchability)) (unreflect t) sl)
                                                                                         L0
                                                                                         body
                                                                                         b
@@ -3249,9 +3119,9 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETLam ModeL k
                                                                         ws
                                                                         ls
                                                                         lr
-                                                                        (EType (KTy a) : g)
+                                                                        (EType (KTy (KClassVal h) a) : g)
                                                                         (ModeL : ms)
-                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t) sl)
+                                                                        (SLCons (RANom (CoRefl TMatchability)) (unreflect t) sl)
                                                                         L1
                                                                         body
                                                                         b
@@ -3265,21 +3135,21 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETApp f t) _ 
     case (der, m) of
         (TyTApp df kt, MSTApp gtm mf _) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
-                        Is (TAll tm mf0 (KTy a) b) -> case tm of
+                        Is (TAll tm mf0 (KTy (KClassVal h) a) b) -> case tm of
                             ModeP -> absurd (notProgGeLogical gtm)
                             ModeL -> case closeEAtTApp Zero sl f t of
-                                Refl -> case closeTAtAll Zero sl ModeL mf0 (KTy a) b of
-                                    Refl -> case closeKAtTy Zero sl a of
+                                Refl -> case closeTAtAll Zero sl ModeL mf0 (KTy (KClassVal h) a) b of
+                                    Refl -> case closeKAtVal Zero sl h a of
                                         Refl -> case closeTAtInstTy sig rt g Zero sl b t cs of
                                             Refl ->
-                                                let rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TAll ModeL mf0 (KTy a) b) cs df mf sf
+                                                let rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TAll ModeL mf0 (KTy (KClassVal h) a) b) cs df mf sf
                                                     dTApp = closeHasType sig rt g sl (ETApp f t) (instTy b t) cs der
-                                                    kt' = closeHasKind sig rt g sl t (KTy a) cs kt
+                                                    kt' = closeHasKind sig rt g sl t (KTy (KClassVal h) a) cs kt
                                                  in case lvl of
                                                         L0 ->
-                                                            case closeLogicalRuntime sig rt g sl (TAll ModeL mf0 (KTy a) b) cs (stratRegularity0 sig g f (TAll ModeL mf0 (KTy a) b) df sf) of
+                                                            case closeLogicalRuntime sig rt g sl (TAll ModeL mf0 (KTy (KClassVal h) a) b) cs (stratRegularity0 sig g f (TAll ModeL mf0 (KTy (KClassVal h) a) b) df sf) of
                                                                 LLiftedResult kFun -> case kFun of
                                                                     LKAllIdx _ _ kb' ->
                                                                         let vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb'
@@ -3311,12 +3181,12 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETApp f t) _ 
                                                                                         logicalKindSubst
                                                                                             sig
                                                                                             Zero
-                                                                                            [EType (KTy (closeT sl a))]
+                                                                                            [EType (KTy (KClassVal (closeT sl h)) (closeT sl a))]
                                                                                             []
-                                                                                            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                                                                            (RANom (CoRefl TMatchability))
                                                                                             (unreflect (closeT sl t))
                                                                                             (closeTAt (Succ Zero) sl b)
-                                                                                            (SZ (Is (EType (KTy (closeT sl a)))) (HitType (Is (closeT sl t)) kt'))
+                                                                                            (SZ (Is (EType (KTy (KClassVal (closeT sl h)) (closeT sl a)))) (HitType (Is (closeT sl t)) kt'))
                                                                                             LTHIdx
                                                                                             kb'
                                                                                 rRes =
@@ -3337,18 +3207,18 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETApp f t) _ 
                                                                         LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
                                                             R1AllIdx (Is _) (Is body) st fn ->
                                                                 let stepsL = stepsTAppL st
-                                                                    dLam = preserveNcs sig ws (ETApp (closeE sl f) (closeT sl t)) (ETApp (ETLam ModeL (KTy (closeT sl a)) body) (closeT sl t)) dTApp stepsL
+                                                                    dLam = preserveNcs sig ws (ETApp (closeE sl f) (closeT sl t)) (ETApp (ETLam ModeL (KTy (KClassVal (closeT sl h)) (closeT sl a)) body) (closeT sl t)) dTApp stepsL
                                                                  in red1Expand sig rt (instTy (closeTAt (Succ Zero) sl b) (closeT sl t)) stepsL (fn (Is (closeT sl t)) kt' dLam)
-modeFundamental sig rt ws ls lr g ms sl L1 (ETLam ModeL KType body) _ cs ht m (SSTLamType _ sb) =
+modeFundamental sig rt ws ls lr g ms sl L1 (ETLam ModeL _ body) _ cs ht m (SSTLamType _ sb) =
     case (ht, m) of
         (TyTLam _ _ db, MSTLam mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case typeOfD sig (EType KType : g) body db of
-                        Is b -> case closeEAtTLam Zero sl ModeL KType body of
+                        Is b -> case closeEAtTLam Zero sl ModeL (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) body of
                             Refl -> case closeKAtType Zero sl of
-                                Refl -> case closeTAtAll Zero sl ModeL (TTm (EMatch Unmatchable)) KType b of
-                                    Refl -> case closeEntryAtType Zero sl KType of
+                                Refl -> case closeTAtAll Zero sl ModeL (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b of
+                                    Refl -> case closeEntryAtType Zero sl (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) of
                                         Refl ->
                                             R1AllType
                                                 (Is ModeL)
@@ -3363,9 +3233,9 @@ modeFundamental sig rt ws ls lr g ms sl L1 (ETLam ModeL KType body) _ cs ht m (S
                                                                 ws
                                                                 ls
                                                                 lr
-                                                                (EType KType : g)
+                                                                (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g)
                                                                 (ModeL : ms)
-                                                                (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect u) sl)
+                                                                (SLCons (RANom (CoRefl TMatchability)) (unreflect u) sl)
                                                                 L1
                                                                 body
                                                                 b
@@ -3379,17 +3249,17 @@ modeFundamental sig rt ws ls lr g ms sl L1 (ETApp f t) _ cs der m (SSTAppType sf
     case (der, m) of
         (TyTApp df _, MSTApp gtm mf _) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
-                        Is (TAll tm mf0 KType b) -> case tm of
+                        Is (TAll tm mf0 _ b) -> case tm of
                             ModeP -> absurd (notProgGeLogical gtm)
                             ModeL -> case closeEAtTApp Zero sl f t of
-                                Refl -> case closeTAtAll Zero sl ModeL mf0 KType b of
+                                Refl -> case closeTAtAll Zero sl ModeL mf0 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b of
                                     Refl -> case closeKAtType Zero sl of
                                         Refl -> case closeTAtInstTy sig rt g Zero sl b t cs of
                                             Refl ->
-                                                let rf = modeFundamental sig rt ws ls lr g ms sl L1 f (TAll ModeL mf0 KType b) cs df mf sf
-                                                    kt' = closeLogicalKind sig rt g sl t KType cs kt
+                                                let rf = modeFundamental sig rt ws ls lr g ms sl L1 f (TAll ModeL mf0 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) cs df mf sf
+                                                    kt' = closeLogicalKind sig rt g sl t (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) cs kt
                                                     dTApp = closeHasType sig rt g sl (ETApp f t) (instTy b t) cs der
                                                  in case rf of
                                                         R1Base lrtFun _ -> case lrtFun of
@@ -3398,16 +3268,16 @@ modeFundamental sig rt ws ls lr g ms sl L1 (ETApp f t) _ cs der m (SSTAppType sf
                                                                 LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
                                                         R1AllType (Is _) (Is body) st fn ->
                                                             let stepsL = stepsTAppL st
-                                                                dLam = preserveNcs sig ws (ETApp (closeE sl f) (closeT sl t)) (ETApp (ETLam ModeL KType body) (closeT sl t)) dTApp stepsL
+                                                                dLam = preserveNcs sig ws (ETApp (closeE sl f) (closeT sl t)) (ETApp (ETLam ModeL (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) body) (closeT sl t)) dTApp stepsL
                                                              in red1Expand sig rt (instTy (closeTAt (Succ Zero) sl b) (closeT sl t)) stepsL (fn (Is (closeT sl t)) kt' dLam)
-modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLam t1 t2 body) _ cs ht m (SSCoLam _ _ kb sb) =
+modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLam t1 t2 body) _ cs ht m (SSCoLam _ _ _ _ kb sb) =
     case (ht, m) of
-        (TyCoLam _ _ _ db, MSCoLam mb) ->
-            case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
-                    Refl -> case typeOfD sig (ECoer t1 t2 : g) body db of
+        (TyCoLam _ _ hk1 hk2 _ db, MSCoLam _ _ mb) ->
+            case (kindOfD sig g t1 hk1, kindOfD sig g t2 hk2, modeSideTyEq db mb, stratSideTyEq sig db sb) of
+                (Is k1, Is k2, Refl, Refl) ->
+                    case typeOfD sig (ECoer t1 t2 : g) body db of
                         Is b -> case closeEAtCoLam Zero sl t1 t2 body of
-                            Refl -> case closeTAtCoArr Zero sl t1 t2 b of
+                            Refl -> case closeTAtCoArr @k1 @k2 Zero sl t1 t2 b of
                                 Refl -> case closeEntryAtCoer Zero sl t1 t2 of
                                     Refl -> case lvl of
                                         L0 ->
@@ -3419,7 +3289,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLam t1 t2 
                                                             (Is (ECoLam (closeT sl t1) (closeT sl t2) (closeEAt (Succ Zero) sl body)))
                                                             (CAVBare (Is (closeT sl t1)) (Is (closeT sl t2)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                             ( \(Is co) dCoApp -> case dCoApp of
-                                                                TyCoApp (TyCoLam _ _ _ _) hco ->
+                                                                TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                                                     let cs' = CSCons cs (SHCoer (Is co) hco)
                                                                         rBody =
                                                                             modeFundamental
@@ -3430,7 +3300,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLam t1 t2 
                                                                                 lr
                                                                                 (ECoer t1 t2 : g)
                                                                                 (ModeL : ms)
-                                                                                (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                                                (SLCons (RANom co) (ETy TMatchability) sl)
                                                                                 L0
                                                                                 body
                                                                                 b
@@ -3457,7 +3327,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLam t1 t2 
                                                                 lr
                                                                 (ECoer t1 t2 : g)
                                                                 (ModeL : ms)
-                                                                (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                                (SLCons (RANom co) (ETy TMatchability) sl)
                                                                 L1
                                                                 body
                                                                 b
@@ -3471,7 +3341,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLamR t1 t2
     case (ht, m) of
         (TyCoLamR _ _ _ db, MSCoLamR mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case typeOfD sig (ECoerR t1 t2 : g) body db of
                         Is b -> case closeEAtCoLamR Zero sl t1 t2 body of
                             Refl -> case closeTAtCoArrR Zero sl t1 t2 b of
@@ -3497,7 +3367,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLamR t1 t2
                                                                                 lr
                                                                                 (ECoerR t1 t2 : g)
                                                                                 (ModeL : ms)
-                                                                                (SLCons (RARep rco) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                                                (SLCons (RARep rco) (ETy TMatchability) sl)
                                                                                 L0
                                                                                 body
                                                                                 b
@@ -3524,7 +3394,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoLamR t1 t2
                                                                 lr
                                                                 (ECoerR t1 t2 : g)
                                                                 (ModeL : ms)
-                                                                (SLCons (RARep rco) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl)
+                                                                (SLCons (RARep rco) (ETy TMatchability) sl)
                                                                 L1
                                                                 body
                                                                 b
@@ -3538,20 +3408,20 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoApp f co) 
     case (der, m) of
         (TyCoApp df hco, MSCoApp mf) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
-                        Is (TCoArr t1 t2 b) -> case closeEAtCoApp Zero sl f co of
-                            Refl -> case closeTAtCoArr Zero sl t1 t2 b of
+                        Is (TCoArr k1 k2 t1 t2 b) -> case closeEAtCoApp Zero sl f co of
+                            Refl -> case closeTAtCoArr @k1 @k2 Zero sl t1 t2 b of
                                 Refl -> case closeTAtInstCo Zero sl b co of
                                     Refl ->
-                                        let rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TCoArr t1 t2 b) cs df mf sf
+                                        let rf = modeFundamental sig rt ws ls lr g ms sl lvl f (TCoArr k1 k2 t1 t2 b) cs df mf sf
                                             dCoApp = closeHasType sig rt g sl (ECoApp f co) (instCo b co) cs der
                                             hco' = closeCoHas sig rt g sl co t1 t2 cs hco
                                          in case lvl of
                                                 L0 ->
-                                                    case closeLogicalRuntime sig rt g sl (TCoArr t1 t2 b) cs (stratRegularity0 sig g f (TCoArr t1 t2 b) df sf) of
+                                                    case closeLogicalRuntime sig rt g sl (TCoArr k1 k2 t1 t2 b) cs (stratRegularity0 sig g f (TCoArr k1 k2 t1 t2 b) df sf) of
                                                         LLiftedResult kFun -> case kFun of
-                                                            LKCoArr _ _ kb' ->
+                                                            LKCoArr _ _ _ _ kb' ->
                                                                 let vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVCoer NTVNil) kb'
                                                                     rRes =
                                                                         elimRedCoArrM @ProgOpaque
@@ -3573,7 +3443,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoApp f co) 
                                                     R1Base lrtFun r0Fun ->
                                                         case lrtFun of
                                                             LLiftedResult kFun -> case kFun of
-                                                                LKCoArr _ _ kb' ->
+                                                                LKCoArr _ _ _ _ kb' ->
                                                                     let vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVCoer NTVNil) kb'
                                                                         kbInst =
                                                                             logicalKindSubst
@@ -3582,7 +3452,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoApp f co) 
                                                                                 [ECoer (closeT sl t1) (closeT sl t2)]
                                                                                 []
                                                                                 (RANom (closeCo sl co))
-                                                                                (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                                                                (ETy TMatchability)
                                                                                 (closeTAt (Succ Zero) sl b)
                                                                                 (SZ (Is (ECoer (closeT sl t1) (closeT sl t2))) (HitCoer (Is (closeCo sl co)) hco'))
                                                                                 LTHCoer
@@ -3611,7 +3481,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoAppR f rco
     case (der, m) of
         (TyCoAppR df hrco, MSCoAppR mf) ->
             case modeSideTyEq df mf of
-                Refl -> case stratSideTyEq df sf of
+                Refl -> case stratSideTyEq sig df sf of
                     Refl -> case typeOfD sig g f df of
                         Is (TCoArrR t1 t2 b) -> case closeEAtCoAppR Zero sl f rco of
                             Refl -> case closeTAtCoArrR Zero sl t1 t2 b of
@@ -3655,7 +3525,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ECoAppR f rco
                                                                                 [ECoerR (closeT sl t1) (closeT sl t2)]
                                                                                 []
                                                                                 (RARep (closeRCo sl rco))
-                                                                                (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                                                                (ETy TMatchability)
                                                                                 (closeTAt (Succ Zero) sl b)
                                                                                 (SZ (Is (ECoerR (closeT sl t1) (closeT sl t2))) (HitRep (Is (closeRCo sl rco)) hrco'))
                                                                                 LTHCoerR
@@ -3685,129 +3555,83 @@ modeFundamental sig rt ws ls lr g ms sl L0 (ECast e co) (TPrim p) cs ht m (SSCas
         MSCast hco2 me -> case ht of
             TyCast de hco1 _ -> case coUnique hco1 hco2 of
                 CoEndsEq Refl Refl -> case coUnique hco1 hco3 of
-                    CoEndsEq Refl Refl -> castPrimBody de hco1 me
-            TyCastPrim de hco1 -> case coUnique hco1 hco2 of
-                CoEndsEq Refl Refl -> case coUnique hco1 hco3 of
-                    CoEndsEq Refl Refl -> castPrimBody de hco1 me
-  where
-    castPrimBody ::
-        HasType sig g e t1 ->
-        CoHas sig g co t1 (TPrim p) ->
-        ModeSideOk sig g ms ModeL e t1 ->
-        Red0M ProgOpaque sig rt (skel0 sig rt (closeT sl (TPrim p))) (closeE sl (ECast e co))
-    castPrimBody de hco1 me = case typeOfD sig g e de of
-        Is t1 -> case modeSideTyEq de me of
-            Refl -> case stratSideTyEq de se of
-                Refl -> case closeEAtCast Zero sl e co of
-                    Refl -> case closeTAtPrim Zero sl p of
-                        Refl ->
-                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
-                                de' = closeHasType sig rt g sl e t1 cs de
-                                hco' = closeCoHas sig rt g sl co t1 (TPrim p) cs hco1
-                                rCast = applyCastNom (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeCo sl co) de' hco' (TyCastPrim de' hco') re
-                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
-                                    LLiftedResult kt1 -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (TPrim p) ws ls lr kt1 LKPrim hco' of
-                                        Refl -> rCast
-                                    LPrimitiveResult -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (TPrim p) ws ls lr LKPrim LKPrim hco' of
-                                        Refl -> rCast
+                    CoEndsEq Refl Refl -> case typeOfD sig g e de of
+                        Is t1 -> case modeSideTyEq de me of
+                            Refl -> case stratSideTyEq sig de se of
+                                Refl -> case closeEAtCast Zero sl e co of
+                                    Refl -> case closeTAtPrim Zero sl p of
+                                        Refl ->
+                                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
+                                                de' = closeHasType sig rt g sl e t1 cs de
+                                                hco' = closeCoHas sig rt g sl co t1 (TPrim p) cs hco1
+                                                rCast = applyCastNom (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeCo sl co) de' hco' (TyCast de' hco' (primitiveResult p)) re
+                                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
+                                                    LLiftedResult kt1 -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (TPrim p) ws ls lr kt1 LKPrim hco' of
+                                                        Refl -> rCast
+                                                    LPrimitiveResult _ -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (TPrim p) ws ls lr LKPrim LKPrim hco' of
+                                                        Refl -> rCast
 modeFundamental sig rt ws ls lr g ms sl L0 (ECast e co) t2 cs ht m (SSCast hco3 kt2 se) =
     case m of
         MSCast hco2 me -> case ht of
             TyCast de hco1 _ -> case coUnique hco1 hco2 of
                 CoEndsEq Refl Refl -> case coUnique hco1 hco3 of
-                    CoEndsEq Refl Refl -> castLiftedBody de hco1 me
-            TyCastPrim _ hco1 -> case coUnique hco1 hco3 of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-            TyCastSolo _ hco1 _ -> case coUnique hco1 hco3 of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-  where
-    castLiftedBody ::
-        HasType sig g e t1 ->
-        CoHas sig g co t1 t2 ->
-        ModeSideOk sig g ms ModeL e t1 ->
-        Red0M ProgOpaque sig rt (skel0 sig rt (closeT sl t2)) (closeE sl (ECast e co))
-    castLiftedBody de hco1 me = case typeOfD sig g e de of
-        Is t1 -> case modeSideTyEq de me of
-            Refl -> case stratSideTyEq de se of
-                Refl -> case closeEAtCast Zero sl e co of
-                    Refl -> case closeKAtType Zero sl of
-                        Refl ->
-                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
-                                de' = closeHasType sig rt g sl e t1 cs de
-                                hco' = closeCoHas sig rt g sl co t1 t2 cs hco1
-                                kt2' = closeLogicalKind sig rt g sl t2 KType cs kt2
-                                rCast = applyCastNom (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeCo sl co) de' hco' (TyCast de' hco' (logicalToHasKind sig kt2')) re
-                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
-                                    LLiftedResult kt1 -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (closeT sl t2) ws ls lr kt1 kt2' hco' of
-                                        Refl -> rCast
-                                    LPrimitiveResult -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (closeT sl t2) ws ls lr LKPrim kt2' hco' of
-                                        Refl -> rCast
+                    CoEndsEq Refl Refl -> case typeOfD sig g e de of
+                        Is t1 -> case modeSideTyEq de me of
+                            Refl -> case stratSideTyEq sig de se of
+                                Refl -> case closeEAtCast Zero sl e co of
+                                    Refl -> case closeKAtType Zero sl of
+                                        Refl ->
+                                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
+                                                de' = closeHasType sig rt g sl e t1 cs de
+                                                hco' = closeCoHas sig rt g sl co t1 t2 cs hco1
+                                                kt2' = closeLogicalKind sig rt g sl t2 KType cs kt2
+                                                rCast = applyCastNom (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeCo sl co) de' hco' (TyCast de' hco' (liftedResult (logicalToHasKind sig kt2'))) re
+                                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
+                                                    LLiftedResult kt1 -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (closeT sl t2) ws ls lr kt1 kt2' hco' of
+                                                        Refl -> rCast
+                                                    LPrimitiveResult _ -> case coPreservesSkel sig rt (closeCo sl co) (closeT sl t1) (closeT sl t2) ws ls lr LKPrim kt2' hco' of
+                                                        Refl -> rCast
 modeFundamental sig rt ws ls lr g ms sl L0 (ECastR e rco) (TPrim p) cs ht m (SSCastRPrim hrco3 se) =
     case m of
         MSCastR hrco2 me -> case ht of
             TyCastR de hrco1 _ -> case rcoUnique hrco1 hrco2 of
                 CoEndsEq Refl Refl -> case rcoUnique hrco1 hrco3 of
-                    CoEndsEq Refl Refl -> castRPrimBody de hrco1 me
-            TyCastRPrim de hrco1 -> case rcoUnique hrco1 hrco2 of
-                CoEndsEq Refl Refl -> case rcoUnique hrco1 hrco3 of
-                    CoEndsEq Refl Refl -> castRPrimBody de hrco1 me
-  where
-    castRPrimBody ::
-        HasType sig g e t1 ->
-        RCoHas sig g rco t1 (TPrim p) ->
-        ModeSideOk sig g ms ModeL e t1 ->
-        Red0M ProgOpaque sig rt (skel0 sig rt (closeT sl (TPrim p))) (closeE sl (ECastR e rco))
-    castRPrimBody de hrco1 me = case typeOfD sig g e de of
-        Is t1 -> case modeSideTyEq de me of
-            Refl -> case stratSideTyEq de se of
-                Refl -> case closeEAtCastR Zero sl e rco of
-                    Refl -> case closeTAtPrim Zero sl p of
-                        Refl ->
-                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
-                                de' = closeHasType sig rt g sl e t1 cs de
-                                hrco' = closeRCoHas sig rt g sl rco t1 (TPrim p) cs hrco1
-                                rCast = applyCastRep (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeRCo sl rco) de' hrco' (TyCastRPrim de' hrco') re
-                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
-                                    LLiftedResult kt1 -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (TPrim p) ws ls lr kt1 LKPrim hrco' of
-                                        Refl -> rCast
-                                    LPrimitiveResult -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (TPrim p) ws ls lr LKPrim LKPrim hrco' of
-                                        Refl -> rCast
+                    CoEndsEq Refl Refl -> case typeOfD sig g e de of
+                        Is t1 -> case modeSideTyEq de me of
+                            Refl -> case stratSideTyEq sig de se of
+                                Refl -> case closeEAtCastR Zero sl e rco of
+                                    Refl -> case closeTAtPrim Zero sl p of
+                                        Refl ->
+                                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
+                                                de' = closeHasType sig rt g sl e t1 cs de
+                                                hrco' = closeRCoHas sig rt g sl rco t1 (TPrim p) cs hrco1
+                                                rCast = applyCastRep (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeRCo sl rco) de' hrco' (TyCastR de' hrco' (primitiveResult p)) re
+                                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
+                                                    LLiftedResult kt1 -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (TPrim p) ws ls lr kt1 LKPrim hrco' of
+                                                        Refl -> rCast
+                                                    LPrimitiveResult _ -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (TPrim p) ws ls lr LKPrim LKPrim hrco' of
+                                                        Refl -> rCast
 modeFundamental sig rt ws ls lr g ms sl L0 (ECastR e rco) t2 cs ht m (SSCastR hrco3 kt2 se) =
     case m of
         MSCastR hrco2 me -> case ht of
             TyCastR de hrco1 _ -> case rcoUnique hrco1 hrco2 of
                 CoEndsEq Refl Refl -> case rcoUnique hrco1 hrco3 of
-                    CoEndsEq Refl Refl -> castRLiftedBody de hrco1 me
-            TyCastRPrim _ hrco1 -> case rcoUnique hrco1 hrco3 of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-            TyCastRSolo _ hrco1 _ -> case rcoUnique hrco1 hrco3 of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-  where
-    castRLiftedBody ::
-        HasType sig g e t1 ->
-        RCoHas sig g rco t1 t2 ->
-        ModeSideOk sig g ms ModeL e t1 ->
-        Red0M ProgOpaque sig rt (skel0 sig rt (closeT sl t2)) (closeE sl (ECastR e rco))
-    castRLiftedBody de hrco1 me = case typeOfD sig g e de of
-        Is t1 -> case modeSideTyEq de me of
-            Refl -> case stratSideTyEq de se of
-                Refl -> case closeEAtCastR Zero sl e rco of
-                    Refl -> case closeKAtType Zero sl of
-                        Refl ->
-                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
-                                de' = closeHasType sig rt g sl e t1 cs de
-                                hrco' = closeRCoHas sig rt g sl rco t1 t2 cs hrco1
-                                kt2' = closeLogicalKind sig rt g sl t2 KType cs kt2
-                                rCast = applyCastRep (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeRCo sl rco) de' hrco' (TyCastR de' hrco' (logicalToHasKind sig kt2')) re
-                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
-                                    LLiftedResult kt1 -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (closeT sl t2) ws ls lr kt1 kt2' hrco' of
-                                        Refl -> rCast
-                                    LPrimitiveResult -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (closeT sl t2) ws ls lr LKPrim kt2' hrco' of
-                                        Refl -> rCast
+                    CoEndsEq Refl Refl -> case typeOfD sig g e de of
+                        Is t1 -> case modeSideTyEq de me of
+                            Refl -> case stratSideTyEq sig de se of
+                                Refl -> case closeEAtCastR Zero sl e rco of
+                                    Refl -> case closeKAtType Zero sl of
+                                        Refl ->
+                                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e t1 cs de me se
+                                                de' = closeHasType sig rt g sl e t1 cs de
+                                                hrco' = closeRCoHas sig rt g sl rco t1 t2 cs hrco1
+                                                kt2' = closeLogicalKind sig rt g sl t2 KType cs kt2
+                                                rCast = applyCastRep (castClosedRed0M @ProgOpaque sig rt ws ls (skel0 sig rt (closeT sl t1)) (skel0BoundedAny sig rt (closeT sl t1))) (closeE sl e) (closeRCo sl rco) de' hrco' (TyCastR de' hrco' (liftedResult (logicalToHasKind sig kt2'))) re
+                                             in case closeLogicalRuntime sig rt g sl t1 cs (stratRegularity0 sig g e t1 de se) of
+                                                    LLiftedResult kt1 -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (closeT sl t2) ws ls lr kt1 kt2' hrco' of
+                                                        Refl -> rCast
+                                                    LPrimitiveResult _ -> case rcoPreservesSkel sig rt (closeRCo sl rco) (closeT sl t1) (closeT sl t2) ws ls lr LKPrim kt2' hrco' of
+                                                        Refl -> rCast
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl L0 (ECon d j ts ord xs kos es) _ cs der m (SSCon ldS lconS lkaS slotsS) =
     case (der, m) of
         (TyCon (LookupAlg ldH algH) lconH _ slotsH, MSCon ldM algM gM lconM slotsM) ->
@@ -3893,7 +3717,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ECaseLit e r ks arms def) _ cs ht m
     case (ht, msL) of
         (TyCaseLit de _ _ lbs ddef, MSCaseLit me mlbs mdef) ->
             case modeSideTyEq de me of
-                Refl -> case stratSideTyEq de se of
+                Refl -> case stratSideTyEq sig de se of
                     Refl -> case typeOfD sig g e de of
                         Is (TPrim p) -> case closeEAtCaseLit Zero sl e r ks arms def of
                             Refl ->
@@ -3906,7 +3730,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ECaseLit e r ks arms def) _ cs ht m
                                                     LitScrutStep l eqL stepsCase -> case eqL of
                                                         Refl ->
                                                             let r1Lit :: Red1M ProgOpaque sig rt (TPrim (litType l)) (ELit l)
-                                                                r1Lit = R1Base LPrimitiveResult (case primFromTagTag (litType l) of Refl -> PVBare (Is l) Refl StarRefl)
+                                                                r1Lit = R1Base (LPrimitiveResult (Is (litType l))) (case primFromTagTag (litType l) of Refl -> PVBare (Is l) Refl StarRefl)
                                                              in case closeEntryAtTerm Zero sl (TPrim (litType l)) of
                                                                     Refl -> case closeTAtPrim Zero sl (litType l) of
                                                                         Refl ->
@@ -3920,7 +3744,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ECaseLit e r ks arms def) _ cs ht m
                                                                                         lr
                                                                                         (ETerm (TPrim (litType l)) : g)
                                                                                         (ModeL : ms)
-                                                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ELit l) sl)
+                                                                                        (SLCons (RANom (CoRefl TMatchability)) (ELit l) sl)
                                                                                         lvl
                                                                                         (findLit l ks)
                                                                                         ks
@@ -3940,71 +3764,73 @@ modeFundamental sig rt ws ls lr g ms sl lvl (ECaseLit e r ks arms def) _ cs ht m
                                                                                             Refl -> redAtExpandM @ProgOpaque sig rt lvl (closeT sl r) stepsCase rBr
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl L0 (ECase q e r alts) _ cs ht msC (SSCase (Is ts3) se ldS lkaS _ altsS) =
     case (ht, msC) of
-        (TyCase _ de ldH karH _ altsH, MSCase (Is ts2) me ldM altsM) ->
+        (TyCase _ de ldH karH (RuntimeType _ kRet) altsH, MSCase (Is ts2) me ldM altsM) ->
             case applyArgsSplit (typeOfD sig g e de) karH of
                 Is2 (TCon d1) ts1 -> case lookupAlgIdx ldM of
                     Is d2 -> case lookupIdx ldS of
                         Is d3 -> case tConAppInj2 d1 ts1 d2 ts2 (modeSideTyEq de me) of
-                            Eq2 Refl Refl -> case tConAppInj2 d1 ts1 d3 ts3 (stratSideTyEq de se) of
+                            Eq2 Refl Refl -> case tConAppInj2 d1 ts1 d3 ts3 (stratSideTyEq sig de se) of
                                 Eq2 Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldH of
                                     AlgEq Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldM of
                                         AlgEq Refl Refl -> case lookupVal sig ldS of
-                                            Is (MkDecl ks _) -> case closeEAtCase Zero sl q e r alts of
-                                                Refl -> case closeTAtConApp Zero sl d1 ts1 of
-                                                    Refl -> case closeTsAtNil Zero sl of
-                                                        Refl ->
-                                                            let re = modeFundamental sig rt ws ls lr g ms sl L0 e (tConApp d1 ts1) cs de me se
-                                                                de' = closeHasType sig rt g sl e (tConApp d1 ts1) cs de
-                                                                lka' = closeLogicalKArgs sig rt g sl ts1 ks [] cs lkaS
-                                                             in case skel0ConAppEq sig rt d1 (closeTs sl ts1) ldS of
-                                                                    Refl -> case muDataBareAtConApp sig rt d1 (closeTs sl ts1) (closeE sl e) ws (allCastClosedRed0M @ProgOpaque sig rt (instOpenSkels (keepParamList ks (rolesOf rt d1) (skelUsWith sig rt (lenSig sig) [] (eraseTys (closeTs sl ts1)))) (declBases sig rt d1))) de' re of
-                                                                        BareMuData j tsB ord xs kos es conCodes lcode st rdy ifields ->
-                                                                            let dCon = preserveSteps sig ws (closeE sl e) (ECon d1 j tsB ord xs kos es) de' st
-                                                                             in case dCon of
-                                                                                    TyCon ld' lcon _ okCon -> case lookupAlgUnique (lookupAlgInd ldS) ld' of
-                                                                                        AlgEq Refl Refl -> case tConAppInj d1 tsB (closeTs sl ts1) Refl of
-                                                                                            Refl -> case lookupVal sig ldS of
-                                                                                                Is (MkDecl _ csCons) -> case lookupVal csCons lcon of
-                                                                                                    Is (MkCon slots) ->
-                                                                                                        case evalCompiledSlots sig rt d1 j ks (closeTs sl ts1) slots xs kos es ws ls rsig ldS lcon lka' okCon of
-                                                                                                            CompiledSlotsRes _ lcode' scm ->
-                                                                                                                case lookupUnique lcode lcode' of
-                                                                                                                    Refl ->
-                                                                                                                        case evalModeAlt sig rt ws ls lr g ms sl q j alts csCons slots ts1 r cs lcon altsH altsM altsS of
-                                                                                                                            EvalModeAltRes pis alt' lalt dalt' vAlt rAlt ->
-                                                                                                                                let rApplied =
-                                                                                                                                        applyRedGAltM
-                                                                                                                                            sig
-                                                                                                                                            rt
-                                                                                                                                            ws
-                                                                                                                                            ls
-                                                                                                                                            CallLogical
-                                                                                                                                            d1
-                                                                                                                                            (keepParamList ks (rolesOf rt d1) (skelUsWith sig rt (lenSig sig) [] (eraseTys (closeTs sl ts1))))
-                                                                                                                                            slots
-                                                                                                                                            pis
-                                                                                                                                            alt'
-                                                                                                                                            xs
-                                                                                                                                            kos
-                                                                                                                                            es
-                                                                                                                                            (tyArgs (revTys (closeTs sl ts1)))
-                                                                                                                                            (closeT sl r)
-                                                                                                                                            conCodes
-                                                                                                                                            dalt'
-                                                                                                                                            vAlt
-                                                                                                                                            okCon
-                                                                                                                                            rdy
-                                                                                                                                            scm
-                                                                                                                                            ifields
-                                                                                                                                            rAlt
-                                                                                                                                 in case applyOrdSlotOrder slots alt' xs kos es of
-                                                                                                                                        Refl ->
-                                                                                                                                            red0ExpandM @ProgOpaque
+                                            Is (MkDecl ks _) -> case kindOfD sig g r kRet of
+                                                Is (KTy KClassSort hr) -> case closeEAtCase Zero sl q e r alts of
+                                                    Refl -> case closeTAtConApp Zero sl d1 ts1 of
+                                                        Refl -> case closeTsAtNil Zero sl of
+                                                            Refl ->
+                                                                let re = modeFundamental sig rt ws ls lr g ms sl L0 e (tConApp d1 ts1) cs de me se
+                                                                    de' = closeHasType sig rt g sl e (tConApp d1 ts1) cs de
+                                                                    lka' = closeLogicalKArgs sig rt g sl ts1 ks [] cs lkaS
+                                                                 in case skel0ConAppEq sig rt d1 (closeTs sl ts1) ldS of
+                                                                        Refl -> case muDataBareAtConApp sig rt d1 (closeTs sl ts1) (closeE sl e) ws (allCastClosedRed0M @ProgOpaque sig rt (instOpenSkels (keepParamList ks (rolesOf rt d1) (skelUsWith sig rt (lenSig sig) [] (eraseTys (closeTs sl ts1)))) (declBases sig rt d1))) de' re of
+                                                                            BareMuData j tsB ord xs kos es conCodes lcode st rdy ifields ->
+                                                                                let dCon = preserveSteps sig ws (closeE sl e) (ECon d1 j tsB ord xs kos es) de' st
+                                                                                 in case dCon of
+                                                                                        TyCon ld' lcon _ okCon -> case lookupAlgUnique (lookupAlgInd ldS) ld' of
+                                                                                            AlgEq Refl Refl -> case tConAppInj d1 tsB (closeTs sl ts1) Refl of
+                                                                                                Refl -> case lookupVal sig ldS of
+                                                                                                    Is (MkDecl _ csCons) -> case lookupVal csCons lcon of
+                                                                                                        Is (MkCon slots) ->
+                                                                                                            case evalCompiledSlots sig rt d1 j ks (closeTs sl ts1) slots xs kos es ws ls rsig ldS lcon lka' okCon of
+                                                                                                                CompiledSlotsRes _ lcode' scm ->
+                                                                                                                    case lookupUnique lcode lcode' of
+                                                                                                                        Refl ->
+                                                                                                                            case evalModeAlt sig rt ws ls lr g ms sl q j alts csCons slots ts1 hr r cs lcon altsH altsM altsS of
+                                                                                                                                EvalModeAltRes pis alt' lalt dalt' vAlt rAlt ->
+                                                                                                                                    let rApplied =
+                                                                                                                                            applyRedGAltM
                                                                                                                                                 sig
                                                                                                                                                 rt
-                                                                                                                                                (skel0 sig rt (closeT sl r))
-                                                                                                                                                (ncsTrans (stepsCaseScrut st) (ncsSingle Refl (SCase rdy lalt)))
-                                                                                                                                                rApplied
+                                                                                                                                                ws
+                                                                                                                                                ls
+                                                                                                                                                CallLogical
+                                                                                                                                                d1
+                                                                                                                                                (keepParamList ks (rolesOf rt d1) (skelUsWith sig rt (lenSig sig) [] (eraseTys (closeTs sl ts1))))
+                                                                                                                                                slots
+                                                                                                                                                pis
+                                                                                                                                                alt'
+                                                                                                                                                xs
+                                                                                                                                                kos
+                                                                                                                                                es
+                                                                                                                                                (tyArgs (revTys (closeTs sl ts1)))
+                                                                                                                                                (closeT sl hr)
+                                                                                                                                                (closeT sl r)
+                                                                                                                                                conCodes
+                                                                                                                                                dalt'
+                                                                                                                                                vAlt
+                                                                                                                                                okCon
+                                                                                                                                                rdy
+                                                                                                                                                scm
+                                                                                                                                                ifields
+                                                                                                                                                rAlt
+                                                                                                                                     in case applyOrdSlotOrder slots alt' xs kos es of
+                                                                                                                                            Refl ->
+                                                                                                                                                red0ExpandM @ProgOpaque
+                                                                                                                                                    sig
+                                                                                                                                                    rt
+                                                                                                                                                    (skel0 sig rt (closeT sl r))
+                                                                                                                                                    (ncsTrans (stepsCaseScrut st) (ncsSingle Refl (SCase rdy lalt)))
+                                                                                                                                                    rApplied
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl L0 (ECaseR q i e co r alts) _ cs der msCR (SSCaseR (Is ts3) se ldS lkaS _ altsS) =
     case (der, msCR) of
         (TyCaseR _ de _ hco ldH karH _ altsH, MSCaseR (Is ts2) me ldM altsM) ->
@@ -4012,7 +3838,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl L0 (ECaseR q i e c
                 Is2 (TCon d1) ts1 -> case lookupAlgIdx ldM of
                     Is d2 -> case lookupIdx ldS of
                         Is d3 -> case tConAppInj2 d1 ts1 d2 ts2 (modeSideTyEq de me) of
-                            Eq2 Refl Refl -> case tConAppInj2 d1 ts1 d3 ts3 (stratSideTyEq de se) of
+                            Eq2 Refl Refl -> case tConAppInj2 d1 ts1 d3 ts3 (stratSideTyEq sig de se) of
                                 Eq2 Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldH of
                                     AlgEq Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldM of
                                         AlgEq Refl Refl -> case lookupVal sig ldS of
@@ -4101,7 +3927,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl2 (ELet mp a e body) _ cs ht msL (SSL
     case (ht, msL) of
         (TyLet _ _ de db fr _, MSLet me mb) ->
             case modeSideTyEq db mb of
-                Refl -> case stratSideTyEq db sb of
+                Refl -> case stratSideTyEq sig db sb of
                     Refl -> case typeOfD sig (ETerm a : g) body db of
                         Is r -> case closeEAtLet Zero sl mp a e body of
                             Refl -> case closeTAtLower Zero sl r of
@@ -4122,7 +3948,7 @@ modeFundamental sig rt ws ls lr g ms sl lvl2 (ELet mp a e body) _ cs ht msL (SSL
                                                         lr
                                                         (ETerm a : g)
                                                         (ModeL : ms)
-                                                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (closeE sl e) sl)
+                                                        (SLCons (RANom (CoRefl TMatchability)) (closeE sl e) sl)
                                                         lvl2
                                                         body
                                                         r

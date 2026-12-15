@@ -44,6 +44,10 @@ module DHCore.Dep.Logical.Typing (
     SomeLogicalRuntimeTypeH (..),
     forgetRuntimeH (..),
     toRuntimeTypeH (..),
+    LogicalRuntimeTypeH (..),
+    SomeLogicalRuntimeTypeH (..),
+    forgetRuntimeH (..),
+    toRuntimeTypeH (..),
 
     -- * Standalone logical typing
     LogicalLitBranches (..),
@@ -59,6 +63,7 @@ module DHCore.Dep.Logical.Typing (
     logicalKArgsToKArgs (..),
     logicalToHasKind (..),
     logicalToRuntimeType (..),
+    logicalToRuntimeTypeH (..),
     logicalToRuntimeTypeH (..),
     logicalToLitBranches (..),
     logicalToSlotsOk (..),
@@ -77,16 +82,21 @@ import DHCore.Dep.Logical.Universe (
     LogicalKArgs (..),
     LogicalKind (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
     LogicalWfIdxKind (..),
     LogicalWfSig (..),
+    SomeLogicalRuntimeTypeH (..),
+    forgetRuntimeH (..),
     logicalDecl (..),
     logicalIdxToWfKind (..),
     logicalKArgsToKArgs (..),
     logicalToHasKind (..),
     logicalToLogicalSig (..),
     logicalToRuntimeType (..),
+    logicalToRuntimeTypeH (..),
     logicalToWfSig (..),
     mkLogicalWfSig (..),
+    toRuntimeTypeH (..),
  )
 import DHCore.Dep.Prim (PrimLit, litType (..))
 import DHCore.Dep.PrimCase (validKeys (..))

@@ -262,7 +262,7 @@ elevatedTests =
                     dm =
                         MkModeOk
                             (TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyVar EHere) (fTyTCon n0) (liftedResult (KCon LHere)))
-                            (MSLam (MSVar EHere LMHere TMGeRefl :: ModeSideOk natSig (ETerm (TCon n0) : []) (ModeL : []) ModeL (EVar n0) (TCon n0)))
+                            (MSLam (KCon LHere) (liftedResult (KCon LHere)) (MSVar EHere LMHere TMGeRefl :: ModeSideOk natSig (ETerm (TCon n0) : []) (ModeL : []) ModeL (EVar n0) (TCon n0)))
                  in case logicalModeToSystemTSN natSig (ELam ModeL TMultMany (TCon n0) (EVar n0)) (tArrLifted ModeL uFlag TMultMany (TCon n0) (TCon n0)) lws dm of
                         Just (MkCompiledSN _ _ tt _ hSys _ sn) -> hSys `seq` sn `seq` (tt == tt)
                         Nothing -> False

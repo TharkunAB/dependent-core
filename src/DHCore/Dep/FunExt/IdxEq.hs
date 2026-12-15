@@ -63,11 +63,13 @@ import DHCore.Dep.Par (
 import DHCore.Dep.Sig (Is (..), Sig, lookupUnique)
 import DHCore.Dep.Syntax (
     Expr (..),
+    KVal,
     Kind (..),
     MatchFlag (..),
     Repl,
     TermMode (ModeL),
     Ty (..),
+    TypeHeadLifted,
     shiftKind (..),
     shiftReplN (..),
     substKind (..),
@@ -106,13 +108,13 @@ lemmas.
 -- | Witness that @k@ is a closed index kind of fragment F.
 type IdxKindF :: Sig -> Kind -> Type
 data IdxKindF sig k where
-    IKFData :: GroundDecl sig datatype d -> IdxKindF sig (KTy (TCon d))
+    IKFData :: GroundDecl sig datatype d -> IdxKindF sig (KVal (TCon d))
     IKFFun ::
         GroundDecl sig dom d1 ->
         GroundDecl sig cod d2 ->
-        IdxKindF sig (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2)))
-    IKFMatch :: IdxKindF sig (KTy TMatchability)
-    IKFMult :: IdxKindF sig (KTy TMultiplicity)
+        IdxKindF sig (KVal (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2)))
+    IKFMatch :: IdxKindF sig (KVal TMatchability)
+    IKFMult :: IdxKindF sig (KVal TMultiplicity)
 
 -- | Shifting leaves every closed index kind of fragment F unchanged.
 idxKindShift :: foreach (c :: Nat) -> IdxKindF sig k -> shiftKind c k :~: k
@@ -147,14 +149,14 @@ idxKindActAt n c (item : rest) ik = case idxKindActAt n (Succ c) rest ik of
 -- | Semantic equality @u1 ≈_k u2@ on erased index terms with no typing premise.
 type IdxEq :: Sig -> Kind -> U -> U -> Type
 data IdxEq sig k u1 u2 where
-    IEData :: GroundDecl sig datatype d -> AllObservations sig u1 u2 -> IdxEq sig (KTy (TCon d)) u1 u2
+    IEData :: GroundDecl sig datatype d -> AllObservations sig u1 u2 -> IdxEq sig (KVal (TCon d)) u1 u2
     IEFun ::
         GroundDecl sig dom d1 ->
         GroundDecl sig cod d2 ->
         GroundArrowObservations sig dom d1 u1 u2 ->
-        IdxEq sig (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) u1 u2
-    IEMatch :: JoinNom sig u1 u2 -> IdxEq sig (KTy TMatchability) u1 u2
-    IEMult :: JoinNom sig u1 u2 -> IdxEq sig (KTy TMultiplicity) u1 u2
+        IdxEq sig (KVal (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2))) u1 u2
+    IEMatch :: JoinNom sig u1 u2 -> IdxEq sig (KVal TMatchability) u1 u2
+    IEMult :: JoinNom sig u1 u2 -> IdxEq sig (KVal TMultiplicity) u1 u2
 
 -- | Recover the closed index kind witness carried by 'IdxEq'.
 idxEqKind :: IdxEq sig k u1 u2 -> IdxKindF sig k

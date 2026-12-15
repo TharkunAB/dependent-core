@@ -194,6 +194,7 @@ import DHCore.Dep.Logical.Universe (
     checkLogicalKArgs,
     checkLogicalKind0,
     checkLogicalRuntimeType,
+    checkLogicalRuntimeTypeH,
  )
 import DHCore.Dep.Meta (kindToKArgs)
 import DHCore.Dep.Prim (PrimTy (..))
@@ -3208,6 +3209,13 @@ recognizeLogicalRuntime0 ::
     RuntimeType sig g hr t ->
     Maybe (LogicalRuntimeType sig g L0 t)
 recognizeLogicalRuntime0 sig g t = checkLogicalRuntimeType sig g L0 t
+
+-- | Recognize a classifier-indexed Level-0 'LogicalRuntimeTypeH' derivation from kernel 'RuntimeType'.
+recognizeLogicalRuntime0H ::
+    foreach (sig :: Sig) (g :: List Entry) (hr :: Ty) (t :: Ty) ->
+    RuntimeType sig g hr t ->
+    Maybe (LogicalRuntimeTypeH sig g L0 hr t)
+recognizeLogicalRuntime0H sig g hr t = checkLogicalRuntimeTypeH sig g L0 hr t
 
 -- | Context witness storing kernel kinding for every term/retained binder (used to lift 'HasType' to 'LogicalHasType').
 type CtxKindOk :: Sig -> List Entry -> Type

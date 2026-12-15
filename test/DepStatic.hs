@@ -1548,20 +1548,20 @@ depModeIdNorm ::
     LogicalWfSig VoidSig ->
     NormalizesTo
         VoidSig
-        (EApp (ETApp (ETLam ModeL KType (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        (EApp (ETApp (ETLam ModeL (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
 depModeIdNorm lws =
     modeNormalize
         [MkDecl [] []]
-        (EApp (ETApp (ETLam ModeL KType (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        (EApp (ETApp (ETLam ModeL (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
         TMatchability
         lws
         ( MkLogicalModeOk
             ( TyApp
                 ( TyTApp
                     ( TyTLam
-                        WfKType
-                        (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))
-                        (TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)))
+                        wfKType
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT EHere WKHeadSort) (KVarT EHere WKHeadSort))
+                        (TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)) (liftedResult (KVarT EHere WKHeadSort)))
                     )
                     KMatchability
                 )
@@ -1569,15 +1569,16 @@ depModeIdNorm lws =
             )
             ( MSApp
                 TMGeRefl
-                (MSTApp TMGeRefl (MSTLam (MSLam (MSVar EHere LMHere TMGeRefl))) TMMatchability)
+                (MSTApp TMGeRefl (MSTLam (MSLam (KVarT EHere WKHeadSort) (liftedResult (KVarT EHere WKHeadSort)) (MSVar EHere LMHere TMGeRefl))) TMMatchability)
                 MSMatch
             )
             ( SSApp
                 ( SSTAppType
                     ( SSTLamType
-                        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+                        (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
                         ( SSLam
                             (LKVarT EHere)
+                            (LLiftedResultH (LK0To1 (LKVarT EHere)))
                             (SSVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
                         )
                     )

@@ -1979,7 +1979,7 @@ red0ToGAltSkel sig rt (SEx _ : slots) s r = case s of
     SKCoArr _ -> r
     SKCoArrR _ -> r
     SKCon _ _ -> r
-red0ToGAltSkel sig rt (SEq _ : slots) s r = case s of
+red0ToGAltSkel sig rt (SEq _ _ _ : slots) s r = case s of
     SKCoArr b -> case r of
         RedCoArr lam cv fn -> RedCoArr lam cv (\ic d -> red0ToGAltSkel sig rt slots b (fn ic d))
     SKMatch -> r
@@ -3750,7 +3750,8 @@ red1ToRed0 sig rt rsig (TArr tm _ _ _ _ a b) s _ eq lrt (R1Arr (Is lam) bav _ fn
         Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
             Refl -> case eq of
                 Refl ->
-                    let lrtB = case lrt of
+                    let lrtB :: LogicalRuntimeType sig [] L0 b
+                        lrtB = case lrt of
                             LLiftedResult k -> case k of
                                 LKArr _ _ _ kb -> LLiftedResult kb
                                 LKArrPrim _ _ _ ip -> LPrimitiveResult ip
@@ -4716,7 +4717,7 @@ closeTAtGAltTy sig rt (_ : g) c (SLCons k0 e0 rest) slots pis ts r (CSCons cs hi
 
 closeTAtGAltTyH ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (c :: Nat) (sl :: SubList) (slots :: List Slot) (pis :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     closeTAt c sl (galtTyH slots pis (tyArgs (revTys ts)) hr r)
         :~: galtTyH slots (closeSlotPisAt c sl slots pis) (tyArgs (revTys (closeTsAt c sl ts))) (closeTAt c sl hr) (closeTAt c sl r)
 closeTAtGAltTyH _ _ [] _ SLNil _ _ _ _ _ CSNil = Refl
@@ -5178,7 +5179,7 @@ applyRedGAltM sig rt ws ls cm d keptArgs (SEx _ : slots) pis acc (x : xs) kos es
                                                                 restScm
                                                                 ifields
                                                                 rStep
-    applyRedGAltM sig rt ws ls cm d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env hr r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -5239,7 +5240,7 @@ applyRedGAltM sig rt ws ls cm d keptArgs (SEx _ : slots) pis acc (x : xs) kos es
                                                         restScm
                                                         ifields
                                                         rStep
-    applyRedGAltM sig rt ws ls cm d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env hr r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -5300,7 +5301,7 @@ applyRedGAltM sig rt ws ls cm d keptArgs (SEx _ : slots) pis acc (x : xs) kos es
                                                         restScm
                                                         ifields
                                                         rStep
-    applyRedGAltM sig rt ws ls cm d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env hr r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
     case rdy of
         ReadyErased er _ -> case er of {}
         ReadyLazy lz _ -> case lz of {}
@@ -5445,10 +5446,10 @@ applyRedGAltFieldM sig rt ws ls cm d keptArgs f slots altPi pis acc xs kos e es 
                                                                         restScm
                                                                         irest
                                                                         ( elimRedArrM
-                                                                        sig
-                                                                        rt
-                                                                        ws
-                                                                        ls
+                                                                            sig
+                                                                            rt
+                                                                            ws
+                                                                            ls
                                                                             cm
                                                                             (skel0 sig rt (substParamsD Zero env f))
                                                                             (galtSkel slots (skel0 sig rt (lowerTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)))))

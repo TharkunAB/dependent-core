@@ -43,7 +43,6 @@ import DHCore.Dep.Logical.ModeFundamental (
     checkLogicalModeOkClosed,
     stratSideTyEq,
  )
-import DHCore.Dep.Logical.NbE (tConAppAbsurd)
 import DHCore.Dep.Logical.Typing (
     LogicalAltsOk (..),
     LogicalAltsROk (..),
@@ -52,8 +51,9 @@ import DHCore.Dep.Logical.Typing (
     LogicalSlotsOk (..),
     logicalToHasType,
  )
-import DHCore.Dep.Logical.Universe (Level (..), LogicalKind (..))
+import DHCore.Dep.Logical.Universe (Level (..), logicalToRuntimeTypeH)
 import DHCore.Dep.Meta (lookupUnique)
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Sig (
     AlgDecl (..),
     AlgEq (..),
@@ -64,8 +64,8 @@ import DHCore.Dep.Sig (
     lookupAlgInd,
     lookupAlgUnique,
  )
-import DHCore.Dep.Step (Eq2 (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), tConApp (..))
+import DHCore.Dep.Step (Eq2 (..), kindUnique)
+import DHCore.Dep.Syntax (Expr (..), KTyClass (..), Kind (..), Ty (..), tConApp (..))
 import DHCore.Dep.Typing (
     AltsOk,
     AltsOkM (..),
@@ -78,6 +78,7 @@ import DHCore.Dep.Typing (
     LitBranchesM (..),
     SlotsOk,
     SlotsOkM (..),
+    runtimeTypeKind,
  )
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -154,11 +155,11 @@ slotsStratToLogicalSlots sig g es slotsH slotsS = case slotsS of
                     Just restL -> Just (LSlotsPrim le restL)
     SSlotsField se restS -> case es of
         e : es' -> case slotsH of
-            SlotsField de restH -> case stratToLogicalHasType sig g e de se of
+            SlotsField kf de restH -> case stratToLogicalHasType sig g e de se of
                 Nothing -> Nothing
                 Just le -> case slotsStratToLogicalSlots sig g es' restH restS of
                     Nothing -> Nothing
-                    Just restL -> Just (LSlotsField le restL)
+                    Just restL -> Just (LSlotsField kf le restL)
 
 -- | Translate a peeled ordinary case arm ('HasType' + 'AltArmStratOk') into 'LogicalHasType'.
 altArmStratToLogicalHasType ::
@@ -170,37 +171,37 @@ altArmStratToLogicalHasType sig g alt ht s = case s of
     AltStratNil s0 -> stratToLogicalHasType sig g alt ht s0
     AltStratEx lwik kb rest -> case alt of
         ETLam _ k' body -> case ht of
-            TyTLam _ _ db -> case altArmStratTyEq db rest of
+            TyTLam _ _ db -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (EType k' : g) body db rest of
                     Nothing -> Nothing
                     Just lBody -> Just (LTyTLamIdx lwik kb lBody)
-    AltStratEq k1 k2 kb rest -> case alt of
+    AltStratEq wrk1 wrk2 k1 k2 kb rest -> case alt of
         ECoLam l' rt' body -> case ht of
-            TyCoLam _ _ _ db -> case altArmStratTyEq db rest of
+            TyCoLam _ _ _ _ _ db -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (ECoer l' rt' : g) body db rest of
                     Nothing -> Nothing
-                    Just lBody -> Just (LTyCoLam k1 k2 kb lBody)
+                    Just lBody -> Just (LTyCoLam wrk1 wrk2 k1 k2 kb lBody)
     AltStratEqR kb rest -> case alt of
         ECoLamR l' rt' body -> case ht of
-            TyCoLamR k1 k2 _ db -> case altArmStratTyEq db rest of
+            TyCoLamR k1 k2 _ db -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (ECoerR l' rt' : g) body db rest of
                     Nothing -> Nothing
                     Just lBody -> Just (LTyCoLamR k1 k2 kb lBody)
-    AltStratPrim ka rest -> case alt of
+    AltStratPrim ka lrt2 rest -> case alt of
         ELam _ _ a body -> case ht of
-            TyLam kmp _ db fr -> case altArmStratTyEq db rest of
+            TyLam kmp _ _ db fr _ -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (ETerm a : g) body db rest of
                     Nothing -> Nothing
-                    Just lBody -> Just (LTyLam kmp ka lBody fr)
-    AltStratField ka rest -> case alt of
+                    Just lBody -> Just (LTyLam kmp ka lBody fr lrt2)
+    AltStratField ka lrt2 rest -> case alt of
         ELam _ _ a body -> case ht of
-            TyLam kmp _ db fr -> case altArmStratTyEq db rest of
+            TyLam kmp _ _ db fr _ -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (ETerm a : g) body db rest of
                     Nothing -> Nothing
-                    Just lBody -> Just (LTyLam kmp ka lBody fr)
+                    Just lBody -> Just (LTyLam kmp ka lBody fr lrt2)
     AltStratFieldR ka kb rest -> case alt of
         ELamR _ _ _ a body -> case ht of
-            TyLamR kmp _ _ db -> case altArmStratTyEq db rest of
+            TyLamR kmp _ _ db -> case altArmStratTyEq sig db rest of
                 Refl -> case altArmStratToLogicalHasType sig (ERet a : g) body db rest of
                     Nothing -> Nothing
                     Just lBody -> Just (LTyLamR kmp ka kb lBody)
@@ -208,15 +209,15 @@ altArmStratToLogicalHasType sig g alt ht s = case s of
 -- | Translate 'AltsOk' + 'AltsStratOk' into 'LogicalAltsOk'.
 altsStratToLogicalAlts ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     AltsStratOk sig g alts cs ->
-    Maybe (LogicalAltsOk sig g q alts cs ts r)
+    Maybe (LogicalAltsOk sig g q alts cs ts hr r)
 altsStratToLogicalAlts sig g alts altsH altsS = case altsS of
     ASNil -> case altsH of
         AltsNil -> Just LAltsNil
     ASCons sAlt restS -> case alts of
         alt : alts' -> case altsH of
-            AltsCons sm dAlt restH -> case altArmStratTyEq dAlt sAlt of
+            AltsCons sm dAlt restH -> case altArmStratTyEq sig dAlt sAlt of
                 Refl -> case altArmStratToLogicalHasType sig g alt dAlt sAlt of
                     Nothing -> Nothing
                     Just lAlt -> case altsStratToLogicalAlts sig g alts' restH restS of
@@ -230,15 +231,15 @@ altRArmStratToLogicalHasType ::
     AltRArmStratOk sig g fs alt a ->
     Maybe (LogicalHasType sig g L0 alt a)
 altRArmStratToLogicalHasType sig g alt ht s = case s of
-    AltRStratCo k1 k2 kb sb -> case alt of
+    AltRStratCo wrk1 wrk2 k1 k2 kb sb -> case alt of
         ECoLam l rt body -> case ht of
-            TyCoLam _ _ _ db -> case stratSideTyEq db sb of
+            TyCoLam _ _ _ _ _ db -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (ECoer l rt : g) body db sb of
                     Nothing -> Nothing
-                    Just lBody -> Just (LTyCoLam k1 k2 kb lBody)
+                    Just lBody -> Just (LTyCoLam wrk1 wrk2 k1 k2 kb lBody)
     AltRStratField ka kb rest -> case alt of
         ELamR _ _ _ a body -> case ht of
-            TyLamR kmp _ _ db -> case altRArmStratTyEq db rest of
+            TyLamR kmp _ _ db -> case altRArmStratTyEq sig db rest of
                 Refl -> case altRArmStratToLogicalHasType sig (ERet a : g) body db rest of
                     Nothing -> Nothing
                     Just lBody -> Just (LTyLamR kmp ka kb lBody)
@@ -254,8 +255,9 @@ altsRStratToLogicalAltsR sig g alts altsH altsS = case altsS of
         AltsRNil -> Just LAltsRNil
     ASRCons foS sAlt restS -> case alts of
         alt : alts' -> case altsH of
+            AltsRConsGadt _ _ _ _ -> Nothing
             AltsRCons foH fm dAlt restH -> case fieldsOfUnique foH foS of
-                Eq2 Refl Refl -> case altRArmStratTyEq dAlt sAlt of
+                Eq2 Refl Refl -> case altRArmStratTyEq sig dAlt sAlt of
                     Refl -> case altRArmStratToLogicalHasType sig g alt dAlt sAlt of
                         Nothing -> Nothing
                         Just lAlt -> case altsRStratToLogicalAltsR sig g alts' restH restS of
@@ -301,33 +303,33 @@ stratToLogicalHasType sig g e ht s = case s of
                     Just lq -> Just (LTyMultMul lp lq)
     SSIntAdd _ _ -> Nothing
     SSLit -> Just LTyLit
-    SSLam ka sb -> case e of
+    SSLam ka lrt2 sb -> case e of
         ELam _ _ a body -> case ht of
-            TyLam kmp _ db fr -> case stratSideTyEq db sb of
+            TyLam kmp _ _ db fr _ -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (ETerm a : g) body db sb of
                     Nothing -> Nothing
-                    Just lb -> Just (LTyLam kmp ka lb fr)
+                    Just lb -> Just (LTyLam kmp ka lb fr lrt2)
     SSLamProg _ _ _ -> Nothing
     SSLamR ka kb sb -> case e of
         ELamR _ _ _ a body -> case ht of
-            TyLamR kmp _ _ db -> case stratSideTyEq db sb of
+            TyLamR kmp _ _ db -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (ERet a : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyLamR kmp ka kb lb)
     SSLamRProg _ _ _ -> Nothing
     SSApp sf sa -> case e of
         EApp f arg -> case ht of
-            TyApp df da -> case stratSideTyEq df sf of
+            TyApp df da -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> case stratToLogicalHasType sig g arg da sa of
                         Nothing -> Nothing
                         Just la -> Just (LTyApp lf la)
-            TyAppR df _ -> case stratSideTyEq df sf of {}
+            TyAppR df _ -> case stratSideTyEq sig df sf of {}
     SSAppR sf sa -> case e of
         EApp f arg -> case ht of
-            TyApp df _ -> case stratSideTyEq df sf of {}
-            TyAppR df da -> case stratSideTyEq df sf of
+            TyApp df _ -> case stratSideTyEq sig df sf of {}
+            TyAppR df da -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> case stratToLogicalHasType sig g arg da sa of
@@ -335,96 +337,78 @@ stratToLogicalHasType sig g e ht s = case s of
                         Just la -> Just (LTyAppR lf la)
     SSTLamIdx lwik kb sb -> case e of
         ETLam _ k body -> case ht of
-            TyTLam _ _ db -> case stratSideTyEq db sb of
+            TyTLam _ _ db -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (EType k : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyTLamIdx lwik kb lb)
     SSTAppIdx sf -> case e of
         ETApp f _ -> case ht of
-            TyTApp df kt -> case stratSideTyEq df sf of
+            TyTApp df kt -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> Just (LTyTAppIdx lf kt)
     SSTLamType kb sb -> case e of
-        ETLam _ KType body -> case ht of
-            TyTLam _ _ db -> case stratSideTyEq db sb of
-                Refl -> case stratToLogicalHasType sig (EType KType : g) body db sb of
+        ETLam _ _ body -> case ht of
+            TyTLam _ _ db -> case stratSideTyEq sig db sb of
+                Refl -> case stratToLogicalHasType sig (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyTLamType kb lb)
     SSTAppType sf lkt -> case e of
         ETApp f _ -> case ht of
-            TyTApp df _ -> case stratSideTyEq df sf of
+            TyTApp df _ -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> Just (LTyTAppType lf lkt)
-    SSCoLam k1 k2 kb sb -> case e of
+    SSCoLam wrk1 wrk2 k1 k2 kb sb -> case e of
         ECoLam t1 t2 body -> case ht of
-            TyCoLam _ _ _ db -> case stratSideTyEq db sb of
+            TyCoLam _ _ _ _ _ db -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (ECoer t1 t2 : g) body db sb of
                     Nothing -> Nothing
-                    Just lb -> Just (LTyCoLam k1 k2 kb lb)
+                    Just lb -> Just (LTyCoLam wrk1 wrk2 k1 k2 kb lb)
     SSCoLamR kb sb -> case e of
         ECoLamR t1 t2 body -> case ht of
-            TyCoLamR k1 k2 _ db -> case stratSideTyEq db sb of
+            TyCoLamR k1 k2 _ db -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig (ECoerR t1 t2 : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyCoLamR k1 k2 kb lb)
     SSCoApp sf -> case e of
         ECoApp f _ -> case ht of
-            TyCoApp df hco -> case stratSideTyEq df sf of
+            TyCoApp df hco -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> Just (LTyCoApp lf hco)
     SSCoAppR sf -> case e of
         ECoAppR f _ -> case ht of
-            TyCoAppR df hrco -> case stratSideTyEq df sf of
+            TyCoAppR df hrco -> case stratSideTyEq sig df sf of
                 Refl -> case stratToLogicalHasType sig g f df sf of
                     Nothing -> Nothing
                     Just lf -> Just (LTyCoAppR lf hrco)
     SSCastPrim hcoS se -> case e of
         ECast e0 _ -> case ht of
             TyCast de hcoH _ -> case coUnique hcoH hcoS of
-                CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
-                    Nothing -> Nothing
-                    Just le -> Just (LTyCastPrim le hcoS)
-            TyCastPrim de hcoH -> case coUnique hcoH hcoS of
-                CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
-                    Nothing -> Nothing
-                    Just le -> Just (LTyCastPrim le hcoS)
+                CoEndsEq Refl Refl -> case typeOfD sig g e ht of
+                    Is (TPrim p) -> case stratToLogicalHasType sig g e0 de se of
+                        Nothing -> Nothing
+                        Just le -> Just (LTyCastPrim le hcoS (Is p))
     SSCast hcoS kt2 se -> case e of
         ECast e0 _ -> case ht of
             TyCast de hcoH _ -> case coUnique hcoH hcoS of
                 CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
                     Nothing -> Nothing
                     Just le -> Just (LTyCast le hcoS kt2)
-            TyCastPrim _ hcoH -> case coUnique hcoH hcoS of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-            TyCastSolo _ hcoH _ -> case coUnique hcoH hcoS of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
     SSCastRPrim hrcoS se -> case e of
         ECastR e0 _ -> case ht of
             TyCastR de hrcoH _ -> case rcoUnique hrcoH hrcoS of
-                CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
-                    Nothing -> Nothing
-                    Just le -> Just (LTyCastRPrim le hrcoS)
-            TyCastRPrim de hrcoH -> case rcoUnique hrcoH hrcoS of
-                CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
-                    Nothing -> Nothing
-                    Just le -> Just (LTyCastRPrim le hrcoS)
+                CoEndsEq Refl Refl -> case typeOfD sig g e ht of
+                    Is (TPrim p) -> case stratToLogicalHasType sig g e0 de se of
+                        Nothing -> Nothing
+                        Just le -> Just (LTyCastRPrim le hrcoS (Is p))
     SSCastR hrcoS kt2 se -> case e of
         ECastR e0 _ -> case ht of
             TyCastR de hrcoH _ -> case rcoUnique hrcoH hrcoS of
                 CoEndsEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
                     Nothing -> Nothing
                     Just le -> Just (LTyCastR le hrcoS kt2)
-            TyCastRPrim _ hrcoH -> case rcoUnique hrcoH hrcoS of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-            TyCastRSolo _ hrcoH _ -> case rcoUnique hrcoH hrcoS of
-                CoEndsEq Refl Refl -> case kt2 of
-                    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
     SSCon ldS lconS lkaS slotsS -> case e of
         ECon _ _ _ _ _ _ es -> case ht of
             TyCon (LookupAlg ldH algH) lconH _ slotsH -> case lookupUnique ldH ldS of
@@ -444,7 +428,7 @@ stratToLogicalHasType sig g e ht s = case s of
                         Just lu -> Just (LTyCaseMatch le lrt lm lu)
     SSCaseLit se lrt slbs sdef -> case e of
         ECaseLit e0 _ _ arms def -> case ht of
-            TyCaseLit de _ vks lbs ddef -> case stratSideTyEq de se of
+            TyCaseLit de _ vks lbs ddef -> case stratSideTyEq sig de se of
                 Refl -> case typeOfD sig g e0 de of
                     Is (TPrim p) -> case stratToLogicalHasType sig g e0 de se of
                         Nothing -> Nothing
@@ -455,20 +439,21 @@ stratToLogicalHasType sig g e ht s = case s of
                                 Just ldef -> Just (LTyCaseLit le lrt vks llbs ldef)
     SSCase (Is tsS) se ldS lkaS lrt altsS -> case e of
         ECase _ e0 _ alts -> case ht of
-            TyCase kq de ldH karH _ altsH -> case applyArgsSplit (typeOfD sig g e0 de) karH of
+            TyCase kq de ldH karH rtH altsH -> case applyArgsSplit (typeOfD sig g e0 de) karH of
                 Is2 (TCon dH) tsH -> case lookupIdx ldS of
-                    Is dS -> case tConAppInj2 dH tsH dS tsS (stratSideTyEq de se) of
+                    Is dS -> case tConAppInj2 dH tsH dS tsS (stratSideTyEq sig de se) of
                         Eq2 Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldH of
-                            AlgEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
-                                Nothing -> Nothing
-                                Just le -> case altsStratToLogicalAlts sig g alts altsH altsS of
+                            AlgEq Refl Refl -> case kindUnique (runtimeTypeKind rtH) (runtimeTypeKind (logicalToRuntimeTypeH sig lrt)) of
+                                Refl -> case stratToLogicalHasType sig g e0 de se of
                                     Nothing -> Nothing
-                                    Just lAlts -> Just (LTyCase kq le ldS lkaS lrt lAlts)
+                                    Just le -> case altsStratToLogicalAlts sig g alts altsH altsS of
+                                        Nothing -> Nothing
+                                        Just lAlts -> Just (LTyCase kq le ldS lkaS lrt lAlts)
     SSCaseR (Is tsS) se ldS lkaS kr altsS -> case e of
         ECaseR _ _ e0 _ _ alts -> case ht of
             TyCaseR kq de ki hco ldH karH _ altsH -> case applyArgsSplit (typeOfD sig g e0 de) karH of
                 Is2 (TCon dH) tsH -> case lookupIdx ldS of
-                    Is dS -> case tConAppInj2 dH tsH dS tsS (stratSideTyEq de se) of
+                    Is dS -> case tConAppInj2 dH tsH dS tsS (stratSideTyEq sig de se) of
                         Eq2 Refl Refl -> case lookupAlgUnique (lookupAlgInd ldS) ldH of
                             AlgEq Refl Refl -> case stratToLogicalHasType sig g e0 de se of
                                 Nothing -> Nothing
@@ -477,7 +462,7 @@ stratToLogicalHasType sig g e ht s = case s of
                                     Just lAlts -> Just (LTyCaseR kq le ki hco ldS lkaS kr lAlts)
     SSLet ka se sb -> case e of
         ELet _ a e0 body -> case ht of
-            TyLet kmp _ de db fr lio -> case stratSideTyEq db sb of
+            TyLet kmp _ de db fr lio -> case stratSideTyEq sig db sb of
                 Refl -> case stratToLogicalHasType sig g e0 de se of
                     Nothing -> Nothing
                     Just le -> case stratToLogicalHasType sig (ETerm a : g) body db sb of

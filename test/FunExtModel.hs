@@ -98,6 +98,7 @@ import DHCore.Dep.FunExt.TyEq (
 import DHCore.Dep.FunExt.World (CoerWk (..))
 import DHCore.Dep.Logical.FixNatSyntax (natFixN (..), natFixR (..))
 import DHCore.Dep.Par (joinNomRefl)
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Step (Step (..))
@@ -105,6 +106,8 @@ import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -113,7 +116,11 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    kType,
+    kVal,
     reflect (..),
+    tArrLifted,
     tConApp (..),
     unreflect (..),
  )
@@ -127,10 +134,12 @@ import DHCore.Dep.Typing (
     KArgs (..),
     KFields (..),
     LookupEntry (..),
-    RuntimeType (..),
     SlotMultsOk (..),
     SlotsOkM (..),
     TypeRetKind (..),
+    icrLifted,
+    kArrLifted,
+    liftedResult,
     relCtx (..),
  )
 import DHCore.Dep.Untyped (U (..))
@@ -158,7 +167,9 @@ sigF =
     [ MkDecl [] []
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon dNat)]]
-    , MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+    , MkDecl
+        [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))]
+        [MkCon [SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero)))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
     ]
 
 emptyDecl :: GroundDecl sigF EmptyDatatype dEmpty
@@ -186,9 +197,9 @@ natOne = ECon dNat (Succ Zero) [] [TagTm] [] [] [natZero]
 natTwo :: Expr
 natTwo = ECon dNat (Succ Zero) [] [TagTm] [] [] [natOne]
 
-type BoolArrL = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool)
+type BoolArrL = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon dBool) (TCon dBool)
 natArrL :: Ty
-natArrL = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dNat) (TCon dNat)
+natArrL = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon dNat) (TCon dNat)
 
 --------------------------------------------------------------------------------
 -- Test 1: ClosedErase and IdxEq
@@ -235,7 +246,7 @@ testWorldAndTyEq =
 emptyToBool :: Expr
 emptyToBool = ELam ModeL TMultMany (TCon dEmpty) (ECase TMultMany (EVar Zero) (TCon dBool) [])
 
-fEmptyToBool :: FHasType sigF [] [] emptyToBool (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dEmpty) (TCon dBool))
+fEmptyToBool :: FHasType sigF [] [] emptyToBool (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon dEmpty) (TCon dBool))
 fEmptyToBool =
     FTyLam
         (TBKLogGround emptyDecl)
@@ -260,7 +271,7 @@ testSemRelAndEmpty =
         checkEmptyClosed :: foreach (e :: Expr) -> FHasType sigF [] [] e (TCon dEmpty) -> Void
         checkEmptyClosed e de = funExtEmptyConsistent sigF dEmpty e emptyDecl de
         _ = (checkEmptySem, checkEmptyClosed)
-     in case fundTerm sigF [] [] [] [] [] [] [] emptyToBool (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dEmpty) (TCon dBool)) fEmptyToBool CPModeId (CPId WEmpty WWId) of
+     in case fundTerm sigF [] [] [] [] [] [] [] emptyToBool (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon dEmpty) (TCon dBool)) fEmptyToBool CPModeId (CPId WEmpty WWId) of
             MkFundTermRes _ _ _ (MkSemRel _ Refl srAt) -> case srAt of
                 SRArr _ _ _ -> pure True
 
@@ -273,27 +284,27 @@ testOverlayControls = do
     let groundDs :: List Nat
         groundDs = [dEmpty, dBool, dNat]
         posG1R =
-            [ isClosedG1RKind groundDs KType
-            , isClosedG1RKind groundDs (KTy (TCon dEmpty))
-            , isClosedG1RKind groundDs (KTy (TCon dBool))
-            , isClosedG1RKind groundDs (KTy (TCon dNat))
-            , isClosedG1RKind groundDs (KTy TMatchability)
-            , isClosedG1RKind groundDs (KTy TMultiplicity)
-            , isClosedG1RKind groundDs (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dNat)))
+            [ isClosedG1RKind groundDs kType
+            , isClosedG1RKind groundDs (kVal (TCon dEmpty))
+            , isClosedG1RKind groundDs (kVal (TCon dBool))
+            , isClosedG1RKind groundDs (kVal (TCon dNat))
+            , isClosedG1RKind groundDs (kVal TMatchability)
+            , isClosedG1RKind groundDs (kVal TMultiplicity)
+            , isClosedG1RKind groundDs (kVal (tArrLifted ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dNat)))
             ]
         negG1R =
-            [ not (isClosedG1RKind groundDs (KTy (TCon dEq)))
-            , not (isClosedG1RKind groundDs (KTy (tConApp dEq [TCon dBool, TPro dBool Zero [] [], TPro dBool Zero [] []])))
-            , not (isClosedG1RKind groundDs (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool))))
-            , not (isClosedG1RKind groundDs (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool)) (TCon dBool))))
-            , not (isClosedG1RKind groundDs (KTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero))))
+            [ not (isClosedG1RKind groundDs (kVal (TCon dEq)))
+            , not (isClosedG1RKind groundDs (kVal (tConApp dEq [TCon dBool, TPro dBool Zero [] [], TPro dBool Zero [] []])))
+            , not (isClosedG1RKind groundDs (kVal (tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool))))
+            , not (isClosedG1RKind groundDs (kVal (tArrLifted ModeL (TTm (EMatch Unmatchable)) TMultMany (tArrLifted ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool)) (TCon dBool))))
+            , not (isClosedG1RKind groundDs (kVal (TAll ModeP (TTm (EMatch Unmatchable)) kType (TVar Zero))))
             , not (isGroundType groundDs (TCon dEq))
             ]
         r7Checks =
             [ modeLRestrictionCheck groundDs ModeL (TCon dBool)
             , modeLRestrictionCheck groundDs ModeL (TCon dNat)
-            , modeLRestrictionCheck groundDs ModeP (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool))
-            , not (modeLRestrictionCheck groundDs ModeL (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool)))
+            , modeLRestrictionCheck groundDs ModeP (tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool))
+            , not (modeLRestrictionCheck groundDs ModeL (tArrLifted ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon dBool) (TCon dBool)))
             , not (modeLRestrictionCheck groundDs ModeL (TCon dEq))
             ]
         q1bChecks =
@@ -394,7 +405,7 @@ fNotTrue = FTyApp fNotBool (FTyConBoolTrue (LThere LHere)) (AppFiniteL Refl)
 
 -- | Kernel typing for 'idNatFixN' (used inside 'FTyFixNat').
 kNatArrL :: HasKind sigF g natArrL KType
-kNatArrL = KArr (KTm (toIrrel TyMatch) Refl) KMultMany (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere)))
+kNatArrL = kArrLifted (KTm (toIrrel TyMatch) (liftedResult KMatchability) Refl) KMultMany (KCon (LThere (LThere LHere))) (KCon (LThere (LThere LHere)))
 
 kIdNatFixN :: HasType sigF [] idNatFixN natArrL
 kIdNatFixN =
@@ -402,13 +413,14 @@ kIdNatFixN =
         kNatArrL
         ( TyLam
             KMultMany
+            icrLifted
             (KCon (LThere (LThere LHere)))
             ( TyCase
                 KMultMany
                 (TyVar EHere)
                 (lookupAlgInd (LThere (LThere LHere)))
                 KArgsNil
-                (LiftedResult (KCon (LThere (LThere LHere))))
+                (liftedResult (KCon (LThere (LThere LHere))))
                 ( AltsCons
                     SlotMultsNil
                     (TyCon (lookupAlgInd (LThere (LThere LHere))) LHere KArgsNil SlotsNil)
@@ -416,20 +428,23 @@ kIdNatFixN =
                         (SlotMultsField MPManyL SlotMultsNil)
                         ( TyLam
                             KMultMany
+                            icrLifted
                             (KCon (LThere (LThere LHere)))
                             ( TyCon
                                 (lookupAlgInd (LThere (LThere LHere)))
                                 (LThere LHere)
                                 KArgsNil
-                                (SlotsField (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) SlotsNil)
+                                (SlotsField (KCon (LThere (LThere LHere))) (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) SlotsNil)
                             )
                             (fTyTCon dNat)
+                            (liftedResult (KCon (LThere (LThere LHere))))
                         )
                         AltsNil
                     )
                 )
             )
             (fTyTCon dNat)
+            (liftedResult (KCon (LThere (LThere LHere))))
         )
 
 fIdNatFixN :: FHasType sigF [] [] idNatFixN natArrL
@@ -537,19 +552,20 @@ fTyBoolCaseId =
         (fTyTCon dBool)
 
 kBoolIdCtx :: HasType sigF g fBoolId BoolArrL
-kBoolIdCtx = TyLam KMultMany (KCon (LThere LHere)) (TyVar EHere) (fTyTCon dBool)
+kBoolIdCtx = TyLam KMultMany icrLifted (KCon (LThere LHere)) (TyVar EHere) (fTyTCon dBool) (liftedResult (KCon (LThere LHere)))
 
 kBoolCaseIdCtx :: HasType sigF g fBoolCaseId BoolArrL
 kBoolCaseIdCtx =
     TyLam
         KMultMany
+        icrLifted
         (KCon (LThere LHere))
         ( TyCase
             KMultMany
             (TyVar EHere)
             (lookupAlgInd (LThere LHere))
             KArgsNil
-            (LiftedResult (KCon (LThere LHere)))
+            (liftedResult (KCon (LThere LHere)))
             ( AltsCons
                 SlotMultsNil
                 (TyCon (lookupAlgInd (LThere LHere)) LHere KArgsNil SlotsNil)
@@ -557,6 +573,7 @@ kBoolCaseIdCtx =
             )
         )
         (fTyTCon dBool)
+        (liftedResult (KCon (LThere LHere)))
 
 fBoolIdCtx :: FHasType sigF g mctx fBoolId BoolArrL
 fBoolIdCtx =
@@ -617,7 +634,7 @@ mkBranchCo bExpr dVar dB fVar fB eqUnr eqReflB fCoVar stCase k =
                             dB
                             (lookupAlgInd (LThere LHere))
                             KArgsNil
-                            (LiftedResult (KCon (LThere LHere)))
+                            (liftedResult (KCon (LThere LHere)))
                             ( AltsCons
                                 SlotMultsNil
                                 (TyCon (lookupAlgInd (LThere LHere)) LHere KArgsNil SlotsNil)
@@ -674,18 +691,18 @@ testFunExtSemStep = do
         fAppId1 = FTyApp fBoolIdCtx (FTyVarR EHere) (AppFiniteL Refl)
         fAppCase1 :: FHasType sigF [ERet (TCon dBool)] [VSFiniteGround] (EApp fBoolCaseId (EVar Zero)) (TCon dBool)
         fAppCase1 = FTyApp fBoolCaseIdCtx (FTyVarR EHere) (AppFiniteL Refl)
-        fkAppId1 = FKTm (IKFData boolDecl) fAppId1 Refl (KTm (toIrrel dAppId1) Refl) (MFTrue MFNil)
-        fkAppCase1 = FKTm (IKFData boolDecl) fAppCase1 Refl (KTm (toIrrel dAppCase1) Refl) (MFTrue MFNil)
-        kEqBody1 = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel dAppId1) Refl) TRKFun) (KTm (toIrrel dAppCase1) Refl) TRKType
+        fkAppId1 = FKTm (IKFData boolDecl) fAppId1 Refl (KTm (toIrrel dAppId1) (liftedResult kBool) Refl) (MFTrue MFNil)
+        fkAppCase1 = FKTm (IKFData boolDecl) fAppCase1 Refl (KTm (toIrrel dAppCase1) (liftedResult kBool) Refl) (MFTrue MFNil)
+        kEqBody1 = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel dAppId1) (liftedResult kBool) Refl) TRKFun) (KTm (toIrrel dAppCase1) (liftedResult kBool) Refl) TRKType
         fkEqBody1 = FKEq eqDecl (IKFData boolDecl) fkBool fkAppId1 fkAppCase1 kEqBody1
         kEqBody2F :: HasKind sigF [ECoer (TVar Zero) (TPro dBool Zero [] []), ERet (TCon dBool)] (tConApp dEq [TCon dBool, TTm (EApp fBoolId (EVar (Succ Zero))), TTm (EApp fBoolCaseId (EVar (Succ Zero)))]) KType
-        kEqBody2F = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) Refl) TRKFun) (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) Refl) TRKType
-        fkAppId2F = FKTm (IKFData boolDecl) (FTyApp fBoolIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) Refl) (MFTrue (MFTrue MFNil))
-        fkAppCase2F = FKTm (IKFData boolDecl) (FTyApp fBoolCaseIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) Refl) (MFTrue (MFTrue MFNil))
+        kEqBody2F = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) TRKFun) (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) TRKType
+        fkAppId2F = FKTm (IKFData boolDecl) (FTyApp fBoolIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) (MFTrue (MFTrue MFNil))
+        fkAppCase2F = FKTm (IKFData boolDecl) (FTyApp fBoolCaseIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) (MFTrue (MFTrue MFNil))
         kEqBody2T :: HasKind sigF [ECoer (TVar Zero) (TPro dBool (Succ Zero) [] []), ERet (TCon dBool)] (tConApp dEq [TCon dBool, TTm (EApp fBoolId (EVar (Succ Zero))), TTm (EApp fBoolCaseId (EVar (Succ Zero)))]) KType
-        kEqBody2T = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) Refl) TRKFun) (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) Refl) TRKType
-        fkAppId2T = FKTm (IKFData boolDecl) (FTyApp fBoolIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) Refl) (MFTrue (MFTrue MFNil))
-        fkAppCase2T = FKTm (IKFData boolDecl) (FTyApp fBoolCaseIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) Refl) (MFTrue (MFTrue MFNil))
+        kEqBody2T = KApp (KApp (KApp (KCon (LThere (LThere (LThere LHere)))) kBool TRKFun) (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) TRKFun) (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) TRKType
+        fkAppId2T = FKTm (IKFData boolDecl) (FTyApp fBoolIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) (MFTrue (MFTrue MFNil))
+        fkAppCase2T = FKTm (IKFData boolDecl) (FTyApp fBoolCaseIdCtx (FTyVarR (EThere EHere)) (AppFiniteL Refl)) Refl (KTm (toIrrel (TyApp kBoolCaseIdCtx (TyVarR (EThere EHere)))) (liftedResult kBool) Refl) (MFTrue (MFTrue MFNil))
         okFunExt :: Bool
         okFunExt =
             mkBranchCo
@@ -738,7 +755,7 @@ testFunExtSemStep = do
                                         KMultMany
                                         (FTyVarR EHere)
                                         (FKVarR EHere (IKFData boolDecl) (MFTrue MFNil))
-                                        (FCRefl (KVarR EHere))
+                                        (FCRefl (KVarR EHere (liftedResult kBool)))
                                         fkEqBody1
                                         Refl
                                         altF
@@ -751,8 +768,10 @@ testFunExtSemStep = do
                                         kBool
                                         fkEqBody1
                                         fCaseR
-                                fkFunId = FKTm (IKFFun boolDecl boolDecl) fTyBoolId Refl (KTm (toIrrel kBoolIdCtx) Refl) MFNil
-                                fkFunCase = FKTm (IKFFun boolDecl boolDecl) fTyBoolCaseId Refl (KTm (toIrrel kBoolCaseIdCtx) Refl) MFNil
+                                kBoolArrL :: HasKind sigF [] BoolArrL KType
+                                kBoolArrL = kArrLifted (KTm (toIrrel TyMatch) (liftedResult KMatchability) Refl) KMultMany kBool kBool
+                                fkFunId = FKTm (IKFFun boolDecl boolDecl) fTyBoolId Refl (KTm (toIrrel kBoolIdCtx) (liftedResult kBoolArrL) Refl) MFNil
+                                fkFunCase = FKTm (IKFFun boolDecl boolDecl) fTyBoolCaseId Refl (KTm (toIrrel kBoolCaseIdCtx) (liftedResult kBoolArrL) Refl) MFNil
                                 prem =
                                     MkFCoFunExtPremise
                                         dBool

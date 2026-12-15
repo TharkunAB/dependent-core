@@ -8440,7 +8440,7 @@ trSourceCallCong env tc co cos = do
                                 failM ("non-nominal argument in function coercion: " ++ pp co)
                             absKind <-
                                 trKind curEnv bKind >>= \case
-                                    KUnboxed _ -> failM ("unboxed changing argument in function coercion: " ++ pp co)
+                                    KTy KClassSort h | h /= typeHeadLifted -> failM ("unboxed changing argument in function coercion: " ++ pp co)
                                     k -> pure k
                             let v = uniqAway inScope (Var.setVarType b bKind)
                             pure
@@ -8583,11 +8583,11 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
             rightB <- trTy scoped r
             case joinCall sig leftB rightB of
                 Just cB0 -> do
-                    wB <- wrapCalc scoped (map (KTy . sdTy) unshared) cB0
+                    wB <- wrapCalc scoped (map (kVal . sdTy) unshared) cB0
                     let closedArgs = map (reflect . sdClosed) unshared
                         cB = case wB of
                             Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w closedArgs)
-                            Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy . sdTy) cB0 unshared) closedArgs
+                            Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . kVal . sdTy) cB0 unshared) closedArgs
                     pure (Just cB)
                 Nothing | apart -> pure Nothing
                 Nothing -> failM "no open reduction for shared non-recursive helper"
@@ -8791,8 +8791,8 @@ bridgeConCoProofs sig proxyD (TTm (ECon d1 j1 ts1 ord1 xs1 kos1 es1)) (TTm (ECon
             esS = map (shiftByE m 0) es1
             resTy = tConApp d1 tsS
             bodyTy = TTm (ECon d1 j1 tsS ord1 xsS kosAbs esS)
-            proxyAll = foldr (\(l0, r0, _, _) acc -> TCoArr l0 r0 acc) (tConApp (nat proxyD) [resTy, bodyTy]) binders
-        pure (CoNth (Succ Zero) (foldl (\acc (_, _, cL, cR) -> CoCoInst acc cL cR) (CoRefl proxyAll) binders))
+            proxyAll = foldr (\(k1, k2, l0, r0, _, _) acc -> TCoArr k1 k2 l0 r0 acc) (tConApp (nat proxyD) [resTy, bodyTy]) binders
+        pure (CoNth (Succ Zero) (foldl (\acc (_, _, _, _, cL, cR) -> CoCoInst acc cL cR) (CoRefl proxyAll) binders))
   where
     nthNat Zero (x : _) = Just x
     nthNat (Succ n) (_ : xs) = nthNat n xs
@@ -8800,14 +8800,16 @@ bridgeConCoProofs sig proxyD (TTm (ECon d1 j1 ts1 ord1 xs1 kos1 es1)) (TTm (ECon
     walkSlots depth _ [] [] [] [] [] revBs revPlan = Just (depth, revBs, revPlan)
     walkSlots depth accEnv (SEx _ : ss) (x : xs) ks1 ks2 es revBs revPlan =
         walkSlots depth (ArgTy (shiftByTy depth 0 x) : accEnv) ss xs ks1 ks2 es revBs revPlan
-    walkSlots depth accEnv (SEq (MkEqn l0 r0) : ss) xs (k1@(RANom c1) : ks1) (RANom c2 : ks2) es revBs revPlan
+    walkSlots depth accEnv (SEq k1 k2 (MkEqn l0 r0) : ss) xs (k1'@(RANom c1) : ks1) (RANom c2 : ks2) es revBs revPlan
         | c1 == c2 =
-            walkSlots depth (ArgCo (shiftByCo depth 0 c1) : accEnv) ss xs ks1 ks2 es revBs (Right k1 : revPlan)
+            walkSlots depth (ArgCo (shiftByCo depth 0 c1) : accEnv) ss xs ks1 ks2 es revBs (Right k1' : revPlan)
         | otherwise =
-            let lInst = substParamsD Zero accEnv l0
+            let k1Inst = substParamsKindD Zero accEnv k1
+                k2Inst = substParamsKindD Zero accEnv k2
+                lInst = substParamsD Zero accEnv l0
                 rInst = substParamsD Zero accEnv r0
                 accEnv' = ArgCo (CoVar Zero) : shiftArgs Zero accEnv
-             in walkSlots (depth + 1) accEnv' ss xs ks1 ks2 es ((lInst, rInst, c1, c2) : revBs) (Left depth : revPlan)
+             in walkSlots (depth + 1) accEnv' ss xs ks1 ks2 es ((k1Inst, k2Inst, lInst, rInst, c1, c2) : revBs) (Left depth : revPlan)
     walkSlots depth accEnv (SEqR _ : ss) xs (k1@(RARep _) : ks1) (k2@(RARep _) : ks2) es revBs revPlan
         | k1 == k2 = walkSlots depth accEnv ss xs ks1 ks2 es revBs (Right k1 : revPlan)
     walkSlots depth accEnv (SPrimField _ : ss) xs ks1 ks2 (_ : es) revBs revPlan =

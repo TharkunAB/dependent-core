@@ -495,7 +495,7 @@ callable ('ModeL') without modifying field or result skeletons.
 galtSkel :: List Slot -> SkelTy -> SkelTy
 galtSkel [] s = s
 galtSkel (SEx _ : slots) (SKBox b) = SKBox (galtSkel slots b)
-galtSkel (SEq _ : slots) (SKCoArr b) = SKCoArr (galtSkel slots b)
+galtSkel (SEq _ _ _ : slots) (SKCoArr b) = SKCoArr (galtSkel slots b)
 galtSkel (SEqR _ : slots) (SKCoArrR b) = SKCoArrR (galtSkel slots b)
 galtSkel (SPrimField _ : slots) (SKArr _ a b) = SKArr ModeL a (galtSkel slots b)
 galtSkel (SField _ _ : slots) (SKArr _ a b) = SKArr ModeL a (galtSkel slots b)
@@ -1084,7 +1084,7 @@ galtSkelBounded (SEx _ : slots) s d = case s of
     SKCoArr _ -> d
     SKCoArrR _ -> d
     SKCon _ _ -> d
-galtSkelBounded (SEq _ : slots) s d = case s of
+galtSkelBounded (SEq _ _ _ : slots) s d = case s of
     SKCoArr b -> case d of DBSKCoArr db -> DBSKCoArr (galtSkelBounded slots b db)
     SKMatch -> d
     SKMult -> d

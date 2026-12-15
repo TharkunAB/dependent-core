@@ -184,8 +184,8 @@ import DHCore.Dep.Subst (
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KType,
     Kind (..),
-    MatchFlag (..),
     RArg (..),
     RCo,
     Repl (..),
@@ -234,7 +234,7 @@ import DHCore.Dep.Typing (
     substEntry (..),
  )
 import DHCore.Dep.Untyped (U, shiftU (..), substU (..))
-import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, runtimeWk, tyWk, wfKindWk)
+import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, runtimeWk, someRuntimeWk, tyWk, wfKindWk)
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
@@ -392,7 +392,7 @@ shiftTyThinInstTm ::
     shiftTyThin th (instTm b e) :~: instTm (shiftTyThin (liftThin th) b) (shiftEThin th e)
 shiftTyThinInstTm [] _ _ = Refl
 shiftTyThinInstTm (c : cs) b e =
-    case shiftInstTy Zero c LEZero (Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e) b of
+    case shiftInstTy Zero c LEZero (Repl (reflect e) (RANom (CoRefl TMatchability)) e) b of
         Refl -> case shiftReflect c e of
             Refl -> shiftTyThinInstTm cs (shiftTy (Succ c) b) (shiftE c e)
 
@@ -402,7 +402,7 @@ shiftTyThinInstCo ::
     shiftTyThin th (instCo b co) :~: instCo (shiftTyThin (liftThin th) b) (shiftCoThin th co)
 shiftTyThinInstCo [] _ _ = Refl
 shiftTyThinInstCo (c : cs) b co =
-    case shiftInstTy Zero c LEZero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) b of
+    case shiftInstTy Zero c LEZero (Repl TMatchability (RANom co) (ETy TMatchability)) b of
         Refl -> shiftTyThinInstCo cs (shiftTy (Succ c) b) (shiftCo c co)
 
 -- | Empty thinning leaves a type list unchanged.
@@ -541,8 +541,8 @@ coerWkKind sig w t (CWStep c _ _ wm ins rest) hk =
 coerWkRuntime ::
     foreach (sig :: Sig) (w :: List Entry) (t :: Ty) ->
     CoerWk th w w' ->
-    RuntimeType sig w t ->
-    RuntimeType sig w' (shiftTyThin th t)
+    RuntimeType sig w h t ->
+    RuntimeType sig w' (shiftTyThin th h) (shiftTyThin th t)
 coerWkRuntime _ _ _ CWId rt = rt
 coerWkRuntime sig w t (CWStep c _ _ wm ins rest) rt =
     coerWkRuntime sig wm (shiftTy c t) rest (runtimeWk sig c w t ins rt)
@@ -593,12 +593,11 @@ wfEntryWkOne ::
     WfEntry sig g en ->
     WfEntry sig g' (shiftEntry c en)
 wfEntryWkOne sig c g (EType k) ins (TypeEntry wk) = TypeEntry (wfKindWk sig c g k ins wk)
-wfEntryWkOne sig c g (ETerm a) ins (TermEntry rt) = TermEntry (runtimeWk sig c g a ins rt)
-wfEntryWkOne sig c g (ERet a) ins (RetEntry rt) = RetEntry (runtimeWk sig c g a ins rt)
-wfEntryWkOne sig c g (ETypeR a) ins (RelevantEntry rt) = RelevantEntry (runtimeWk sig c g a ins rt)
+wfEntryWkOne sig c g (ETerm a) ins (TermEntry rt) = TermEntry (someRuntimeWk sig c g a ins rt)
+wfEntryWkOne sig c g (ERet a) ins (RetEntry rt) = RetEntry (someRuntimeWk sig c g a ins rt)
+wfEntryWkOne sig c g (ETypeR a) ins (RelevantEntry rt) = RelevantEntry (someRuntimeWk sig c g a ins rt)
 wfEntryWkOne sig c g (ECoer a b) ins (NomEntry ka kb) = NomEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
-wfEntryWkOne sig c g (ECoerR a b) ins (RepEntry ka kb) = RepEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
-wfEntryWkOne _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+wfEntryWkOne sig c g (ECoerR a b) ins (RepEntry ra rb) = RepEntry (runtimeWk sig c g a ins ra) (runtimeWk sig c g b ins rb)
 wfEntryWkOne sig c g (ESizeOrd p) ins (SizeOrdEntry isp kp) = SizeOrdEntry (isSizeOrdPredShift @c isp) (kindWk sig c g p ins kp)
 wfEntryWkOne sig c g (ESizeSub a b) ins (SizeSubEntry ka kb) = SizeSubEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 
@@ -686,11 +685,8 @@ coerWkStrengthenType sig w t wk hk =
 
 -- | Only 'KType' shifts to 'KType'.
 shiftKindToType :: foreach (c :: Nat) (k0 :: Kind) -> KType :~: shiftKind c k0 -> k0 :~: KType
-shiftKindToType _ KType Refl = Refl
-shiftKindToType _ (KUnboxed _) eq = case eq of {}
-shiftKindToType _ (KTy _) eq = case eq of {}
-shiftKindToType _ (KFun _ _ _) eq = case eq of {}
-shiftKindToType _ (KCoFun _ _ _) eq = case eq of {}
+shiftKindToType c k0 Refl = case substShiftK c (coerRepl (CoRefl unitBody)) k0 of
+    Refl -> Refl
 
 -- | Only 'KType' thins to 'KType'.
 shiftKindThinToType :: CoerWk th w w' -> foreach (k0 :: Kind) -> KType :~: shiftKindThin th k0 -> k0 :~: KType
@@ -782,9 +778,9 @@ isSizeTy TMatchability = False
 isSizeTy TMultiplicity = False
 isSizeTy (TCon _) = False
 isSizeTy (TApp _ _) = False
-isSizeTy (TArr _ _ _ _ _) = False
+isSizeTy (TArr _ _ _ _ _ _ _) = False
 isSizeTy (TPi _ _ _ _ _) = False
-isSizeTy (TCoArr _ _ _) = False
+isSizeTy (TCoArr _ _ _ _ _) = False
 isSizeTy (TSolo _) = False
 isSizeTy (TPrim _) = False
 isSizeTy (TAll _ _ _ _) = False
@@ -802,8 +798,20 @@ isSizeTy TSizeInfty = False
 isSizeTy (TSizeLt _ _ _) = False
 isSizeTy (TSizeLe _ _ _) = False
 isSizeTy (TSizeSub _ _) = False
-isSizeTy (TDelayed _ _ _) = False
+isSizeTy (TDelayed _ _ _ _) = False
 isSizeTy (TSizeArr _ _) = False
+isSizeTy TSort = False
+isSizeTy (TTypeHead _ _) = False
+isSizeTy TLevity = True
+isSizeTy (TLevVal _) = False
+isSizeTy TRuntimeRep = True
+isSizeTy (TRepBoxed _) = False
+isSizeTy (TRepScalar _) = False
+isSizeTy (TRepTuple _) = False
+isSizeTy (TRepSum _) = False
+isSizeTy (TStatePrim _) = False
+isSizeTy (TUnboxedTuple _ _) = False
+isSizeTy (TUnboxedSum _ _) = False
 
 -- | Shifting preserves 'isSizeTy'.
 isSizeTyShift :: foreach (c :: Nat) (a :: Ty) -> isSizeTy (shiftTy c a) :~: isSizeTy a
@@ -819,9 +827,9 @@ isSizeTyShift _ TMatchability = Refl
 isSizeTyShift _ TMultiplicity = Refl
 isSizeTyShift _ (TCon _) = Refl
 isSizeTyShift _ (TApp _ _) = Refl
-isSizeTyShift _ (TArr _ _ _ _ _) = Refl
+isSizeTyShift _ (TArr _ _ _ _ _ _ _) = Refl
 isSizeTyShift _ (TPi _ _ _ _ _) = Refl
-isSizeTyShift _ (TCoArr _ _ _) = Refl
+isSizeTyShift _ (TCoArr _ _ _ _ _) = Refl
 isSizeTyShift _ (TSolo _) = Refl
 isSizeTyShift _ (TPrim _) = Refl
 isSizeTyShift _ (TAll _ _ _ _) = Refl
@@ -839,8 +847,20 @@ isSizeTyShift _ TSizeInfty = Refl
 isSizeTyShift _ (TSizeLt _ _ _) = Refl
 isSizeTyShift _ (TSizeLe _ _ _) = Refl
 isSizeTyShift _ (TSizeSub _ _) = Refl
-isSizeTyShift _ (TDelayed _ _ _) = Refl
+isSizeTyShift _ (TDelayed _ _ _ _) = Refl
 isSizeTyShift _ (TSizeArr _ _) = Refl
+isSizeTyShift _ TSort = Refl
+isSizeTyShift _ (TTypeHead _ _) = Refl
+isSizeTyShift _ TLevity = Refl
+isSizeTyShift _ (TLevVal _) = Refl
+isSizeTyShift _ TRuntimeRep = Refl
+isSizeTyShift _ (TRepBoxed _) = Refl
+isSizeTyShift _ (TRepScalar _) = Refl
+isSizeTyShift _ (TRepTuple _) = Refl
+isSizeTyShift _ (TRepSum _) = Refl
+isSizeTyShift _ (TStatePrim _) = Refl
+isSizeTyShift _ (TUnboxedTuple _ _) = Refl
+isSizeTyShift _ (TUnboxedSum _ _) = Refl
 
 -- | Thinning preserves 'isSizeTy'.
 isSizeTyShiftThin :: foreach (th :: Thin) (a :: Ty) -> isSizeTy (shiftTyThin th a) :~: isSizeTy a
@@ -1059,17 +1079,17 @@ actTyThinApp th c (_ : rest) f a = case actTyThinApp th (Succ c) rest f a of Ref
 
 -- | Distribution of 'actTyThin' over 'TArr'.
 actTyThinArr ::
-    foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
-    actTyThin th c sl (TArr tm mf mp a b)
-        :~: TArr tm (actTyThin th c sl mf) (actTyThin th c sl mp) (actTyThin th c sl a) (actTyThin th c sl b)
-actTyThinArr th c [] tm mf mp a b = shiftArrHelper (liftThinN c th) tm mf mp a b
+    foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
+    actTyThin th c sl (TArr tm mf mp h1 h2 a b)
+        :~: TArr tm (actTyThin th c sl mf) (actTyThin th c sl mp) (actTyThin th c sl h1) (actTyThin th c sl h2) (actTyThin th c sl a) (actTyThin th c sl b)
+actTyThinArr th c [] tm mf mp h1 h2 a b = shiftArrHelper (liftThinN c th) tm mf mp h1 h2 a b
   where
     shiftArrHelper ::
-        foreach (th0 :: Thin) (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (a0 :: Ty) (b0 :: Ty) ->
-        shiftTyThin th0 (TArr tm0 mf0 mp0 a0 b0) :~: TArr tm0 (shiftTyThin th0 mf0) (shiftTyThin th0 mp0) (shiftTyThin th0 a0) (shiftTyThin th0 b0)
-    shiftArrHelper [] _ _ _ _ _ = Refl
-    shiftArrHelper (c0 : cs) tm0 mf0 mp0 a0 b0 = shiftArrHelper cs tm0 (shiftTy c0 mf0) (shiftTy c0 mp0) (shiftTy c0 a0) (shiftTy c0 b0)
-actTyThinArr th c (_ : rest) tm mf mp a b = case actTyThinArr th (Succ c) rest tm mf mp a b of Refl -> Refl
+        foreach (th0 :: Thin) (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (h10 :: Ty) (h20 :: Ty) (a0 :: Ty) (b0 :: Ty) ->
+        shiftTyThin th0 (TArr tm0 mf0 mp0 h10 h20 a0 b0) :~: TArr tm0 (shiftTyThin th0 mf0) (shiftTyThin th0 mp0) (shiftTyThin th0 h10) (shiftTyThin th0 h20) (shiftTyThin th0 a0) (shiftTyThin th0 b0)
+    shiftArrHelper [] _ _ _ _ _ _ _ = Refl
+    shiftArrHelper (c0 : cs) tm0 mf0 mp0 h10 h20 a0 b0 = shiftArrHelper cs tm0 (shiftTy c0 mf0) (shiftTy c0 mp0) (shiftTy c0 h10) (shiftTy c0 h20) (shiftTy c0 a0) (shiftTy c0 b0)
+actTyThinArr th c (_ : rest) tm mf mp h1 h2 a b = case actTyThinArr th (Succ c) rest tm mf mp h1 h2 a b of Refl -> Refl
 
 -- | Distribution of 'actTyThin' over 'TPi'.
 actTyThinPi ::
@@ -1090,19 +1110,19 @@ actTyThinPi th c (item : rest) tm vis mp a b = case actTyThinPi th (Succ c) rest
 
 -- | Distribution of 'actTyThin' over 'TCoArr'.
 actTyThinCoArr ::
-    foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (l :: Ty) (r :: Ty) (b :: Ty) ->
-    actTyThin th c sl (TCoArr l r b)
-        :~: TCoArr (actTyThin th c sl l) (actTyThin th c sl r) (actTyThin th (Succ c) sl b)
-actTyThinCoArr th c [] l r b =
+    foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (r :: Ty) (b :: Ty) ->
+    actTyThin th c sl (TCoArr k1 k2 l r b)
+        :~: TCoArr (actKindThin th c sl k1) (actKindThin th c sl k2) (actTyThin th c sl l) (actTyThin th c sl r) (actTyThin th (Succ c) sl b)
+actTyThinCoArr th c [] k1 k2 l r b =
     case liftThinNSucc c th of
-        Refl -> shiftCoArrHelper (liftThinN c th) l r b
+        Refl -> shiftCoArrHelper (liftThinN c th) k1 k2 l r b
   where
     shiftCoArrHelper ::
-        foreach (th0 :: Thin) (l0 :: Ty) (r0 :: Ty) (b0 :: Ty) ->
-        shiftTyThin th0 (TCoArr l0 r0 b0) :~: TCoArr (shiftTyThin th0 l0) (shiftTyThin th0 r0) (shiftTyThin (liftThin th0) b0)
-    shiftCoArrHelper [] _ _ _ = Refl
-    shiftCoArrHelper (c0 : cs) l0 r0 b0 = shiftCoArrHelper cs (shiftTy c0 l0) (shiftTy c0 r0) (shiftTy (Succ c0) b0)
-actTyThinCoArr th c (item : rest) l r b = case actTyThinCoArr th (Succ c) rest l r b of
+        foreach (th0 :: Thin) (k10 :: Kind) (k20 :: Kind) (l0 :: Ty) (r0 :: Ty) (b0 :: Ty) ->
+        shiftTyThin th0 (TCoArr k10 k20 l0 r0 b0) :~: TCoArr (shiftKindThin th0 k10) (shiftKindThin th0 k20) (shiftTyThin th0 l0) (shiftTyThin th0 r0) (shiftTyThin (liftThin th0) b0)
+    shiftCoArrHelper [] _ _ _ _ _ = Refl
+    shiftCoArrHelper (c0 : cs) k10 k20 l0 r0 b0 = shiftCoArrHelper cs (shiftKind c0 k10) (shiftKind c0 k20) (shiftTy c0 l0) (shiftTy c0 r0) (shiftTy (Succ c0) b0)
+actTyThinCoArr th c (item : rest) k1 k2 l r b = case actTyThinCoArr th (Succ c) rest k1 k2 l r b of
     Refl -> case shiftReplNSucc c (closeItemRepl item) of Refl -> Refl
 
 -- | Distribution of 'actEntryThin' over 'ERet'.

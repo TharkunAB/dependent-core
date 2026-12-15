@@ -43,8 +43,6 @@ import DHCore.Dep.Reflect (shiftReflect)
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
-    Kind (..),
-    MatchFlag (..),
     RArg (..),
     Repl (..),
     RetVis,
@@ -103,15 +101,15 @@ thickSuccLt (Succ n) = case thickSuccLt n of Refl -> Refl
 -- | Shifting @RANom (CoRefl unitBody)@ @n@ times at zero is the identity.
 shiftEvidenceUnitN ::
     foreach (n :: Nat) ->
-    shiftEvidenceN n (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-        :~: RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    shiftEvidenceN n (RANom (CoRefl TMatchability))
+        :~: RANom (CoRefl TMatchability)
 shiftEvidenceUnitN Zero = Refl
 shiftEvidenceUnitN (Succ n) = case shiftEvidenceUnitN n of Refl -> Refl
 
 -- | Shifting @termRepl f@ @n@ times at zero equals @termRepl (shiftEN n f)@.
 shiftReplTermN :: foreach (n :: Nat) (f :: Expr) -> shiftReplN n (termRepl f) :~: termRepl (shiftEN n f)
 shiftReplTermN n f =
-    case shiftReplNCoh n (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f of
+    case shiftReplNCoh n (RANom (CoRefl TMatchability)) f of
         Refl -> case shiftEvidenceUnitN n of Refl -> Refl
 
 -- | Shifting @termRepl f@ once at zero equals @termRepl (shiftE Zero f)@.
@@ -271,7 +269,7 @@ eraseUnfoldNatFixN d f tm mp bs q r z tm2 mp2 a2 s =
     case symEq
         ( eraseSubstE
             Zero
-            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+            (RANom (CoRefl TMatchability))
             f
             (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)))
         ) of
@@ -410,7 +408,7 @@ eraseUnfoldNatFixR d f tm vis mp bs q i co r z tm2 vis2 mp2 a2 s =
     case symEq
         ( eraseSubstE
             Zero
-            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+            (RANom (CoRefl TMatchability))
             f
             (ELamR tm vis mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s)))
         ) of

@@ -120,8 +120,9 @@ import DHCore.Dep.Logical.Universe (
  )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Is (..), Lookup (..), Sig, Slot (..), lookupAt)
-import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), tConApp (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), KTyClass (..), KType, KVal, Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), kType, kVal, tArrLifted, tConApp (..))
 import DHCore.Dep.SystemDE.Syntax qualified as SDE
 import DHCore.Dep.Typing (EvalMode (..))
 import DHCore.Dep.Typing qualified as CoreTyping
@@ -192,14 +193,14 @@ natCoSig =
 natTagSig :: Sig
 natTagSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-    , MkDecl [KTy (TCon n0)] [MkCon [SField TMultMany (TCon n0)]]
+    , MkDecl [kVal (TCon n0)] [MkCon [SField TMultMany (TCon n0)]]
     ]
 
 -- | Signature with Peano Nat (0) and ThunkBox (1) holding a suspended @%P@ arrow field.
 natThunkBoxSig :: Sig
 natThunkBoxSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0))]]
+    , MkDecl [] [MkCon [SField TMultMany (tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0))]]
     ]
 
 -- | Closed @%L@ + @%1@ identity: @\(x %1 :: Nat) -> x@.
@@ -209,7 +210,7 @@ linLogIdExpr = ELam ModeL TMultOne (TCon n0) (EVar n0)
 -- | Closed @%L@ + @%1@ composition: @\(f %1 :: Nat %L %1 -> Nat) (g %1 :: Nat %L %1 -> Nat) (x %1 :: Nat) -> f (g x)@.
 linLogCompExpr :: Expr
 linLogCompExpr =
-    let arrTy = TArr ModeL uFlag TMultOne (TCon n0) (TCon n0)
+    let arrTy = tArrLifted ModeL uFlag TMultOne (TCon n0) (TCon n0)
      in ELam
             ModeL
             TMultOne
@@ -244,13 +245,13 @@ suspendedProgRetInLogExpr =
 passSuspendedThunkToLogExpr :: Expr
 passSuspendedThunkToLogExpr =
     EApp
-        (ELam ModeL TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
+        (ELam ModeL TMultMany (tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
         (ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0)))
 
 -- | Closed @%L@ case match on @MkThunkBox (\\(x :: Nat) %P -> fix y. y)@ returning @S Z@.
 thunkBoxMatchExpr :: Expr
 thunkBoxMatchExpr =
-    let thunkTy = TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)
+    let thunkTy = tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0)
         thunk = ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
         one = ECon n0 n1 [] [TagTm] [] [] [ECon n0 n0 [] [] [] [] []]
      in ECase
@@ -262,7 +263,7 @@ thunkBoxMatchExpr =
 -- | Closed @%L@ case match on @MkThunkBox (\\(x :: Nat) %P -> fix y. y)@ projecting the suspended thunk.
 thunkBoxProjectExpr :: Expr
 thunkBoxProjectExpr =
-    let thunkTy = TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)
+    let thunkTy = tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0)
         thunk = ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
      in ECase
             TMultMany
@@ -311,7 +312,7 @@ forEachLinLogOkExpr =
 
 -- | Closed Rank-1 polymorphic @%L@ + @%1@ identity: @/\(a :: Type) %L. \(x %1 :: a) %L -> x@.
 linLogPolyIdExpr :: Expr
-linLogPolyIdExpr = ETLam ModeL KType (ELam ModeL TMultOne (TVar n0) (EVar n0))
+linLogPolyIdExpr = ETLam ModeL kType (ELam ModeL TMultOne (TVar n0) (EVar n0))
 
 -- | Closed @%L@ machine integer addition @2 + 3@ (64-bit).
 logIntAddExpr :: Expr
@@ -327,7 +328,7 @@ rank2ImpredExpr =
     ELam
         ModeL
         TMultOne
-        (TAll ModeL uFlag KType (TArr ModeL uFlag TMultOne (TVar n0) (TVar n0)))
+        (TAll ModeL uFlag kType (tArrLifted ModeL uFlag TMultOne (TVar n0) (TVar n0)))
         (EApp (ETApp (EVar n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
 
 -- | Runtime and proof-forcing tests for Layer 2 and Layer 3 Core adjoint unification.
@@ -466,12 +467,12 @@ adjointCoreTests =
                 Nothing -> False
               okExStrat =
                 let hkType :: CoreTyping.HasKind natPairSig [] (TExists ExplicitExists KType (TVar Zero)) KType
-                    hkType = CoreTyping.KExists CoreTyping.WfKType (CoreTyping.KVarT CoreTyping.EHere)
-                    hkIdx :: CoreTyping.HasKind natPairSig [] (TExists ExplicitExists (KTy (TCon Zero)) (TCon Zero)) KType
-                    hkIdx = CoreTyping.KExists (CoreTyping.WfKTy (CoreTyping.KCon LHere)) (CoreTyping.KCon LHere)
-                 in case ( checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists KType (TVar Zero)) hkType
-                         , checkLogicalExistsKind1 natPairSig [] (TExists ExplicitExists KType (TVar Zero)) hkType
-                         , checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists (KTy (TCon Zero)) (TCon Zero)) hkIdx
+                    hkType = CoreTyping.KExists CoreTyping.wfKType (CoreTyping.KVarT CoreTyping.EHere CoreTyping.WKHeadSort)
+                    hkIdx :: CoreTyping.HasKind natPairSig [] (TExists ExplicitExists (KVal (TCon Zero)) (TCon Zero)) KType
+                    hkIdx = CoreTyping.KExists (CoreTyping.wfKTyLifted (CoreTyping.KCon LHere)) (CoreTyping.KCon LHere)
+                 in case ( checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)) hkType
+                         , checkLogicalExistsKind1 natPairSig [] (TExists ExplicitExists (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)) hkType
+                         , checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TCon Zero)) hkIdx
                          ) of
                         (Nothing, Just _, Just _) -> True
                         _ -> False

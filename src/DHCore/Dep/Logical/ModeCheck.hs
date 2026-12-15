@@ -124,6 +124,7 @@ import DHCore.Dep.Syntax (
     instRCo (..),
     instTm (..),
     instTy (..),
+    kVal,
     lowerTy (..),
     revTys (..),
     shiftTy (..),
@@ -140,6 +141,7 @@ import DHCore.Dep.Typing (
     HasKind (..),
     HasType,
     HasTypeM (..),
+    IsRepIndexTy,
     KArgs (..),
     KFields (..),
     KRepTys (..),
@@ -472,6 +474,11 @@ data AltsRModeOk sig g ms m alts cs where
         AltRArmModeOk sig g ms m fs alt ->
         AltsRModeOk sig g ms m alts cs ->
         AltsRModeOk sig g ms m (alt : alts) (MkCon slots : cs)
+    AMRConsGadt ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP alt altTy ->
+        AltsRModeOk sig g ms m alts cs ->
+        AltsRModeOk sig g ms m (alt : alts) (MkCon slots : cs)
 
 -- | Mode-checked primitive literal case branches.
 type LitBranchesModeOk :: Sig -> List Entry -> ModeCtx -> TermMode -> List Expr -> Type
@@ -519,6 +526,11 @@ data ModeSideOk sig g ms m e a where
         TermModeGe ModeP m ->
         TysModeOk sig g ms m args ->
         ModeSideOk sig g ms m (ETy (TFam f args)) (substParams (revTys args) res)
+    MSRepIndex ::
+        IsRepIndexTy t ->
+        TermModeGe ModeP m ->
+        HasKind sig g t (KVal a) ->
+        ModeSideOk sig g ms m (ETy t) a
     MSMatch :: ModeSideOk sig g ms m (EMatch mf) TMatchability
     MSMultOne :: ModeSideOk sig g ms m EMultOne TMultiplicity
     MSMultMany :: ModeSideOk sig g ms m EMultMany TMultiplicity
@@ -840,7 +852,7 @@ checkKFieldsModeOk ::
     KFields sig g fs fts env ->
     Maybe (TysModeOk sig g ms m fs)
 checkKFieldsModeOk _ _ _ _ [] KFieldsNil = Just TMsNil
-checkKFieldsModeOk sig g ms m (f : fs) (KFieldsCons kf rest) = case checkTyModeOk sig g ms m f kf of
+checkKFieldsModeOk sig g ms m (f : fs) (KFieldsCons _ kf rest) = case checkTyModeOk sig g ms m f kf of
     Nothing -> Nothing
     Just mf -> case checkKFieldsModeOk sig g ms m fs rest of
         Nothing -> Nothing
@@ -889,7 +901,7 @@ checkTyModeOk ::
     HasKind sig g t k ->
     Maybe (TyModeOk sig g ms m t)
 checkTyModeOk sig g ms m (TVar x) dk = case dk of
-    KVarT l -> case kindOfD sig g (TVar x) (KVarT l) of
+    KVarT l wk -> case kindOfD sig g (TVar x) (KVarT l wk) of
         Is k -> case k of
             KTy KClassSort _ -> Just (TMVarType l NIKSort)
             KFun _ _ _ -> Just (TMVarType l NIKFun)
@@ -897,13 +909,13 @@ checkTyModeOk sig g ms m (TVar x) dk = case dk of
             KTy (KClassVal _) _ -> case checkVarMode ms x m of
                 Nothing -> Nothing
                 Just (MkCheckedVarMode lm gxm) -> Just (TMVarIdx lm gxm)
-    KVarTR _ -> case checkVarMode ms x m of
+    KVarTR _ _ -> case checkVarMode ms x m of
         Nothing -> Nothing
         Just (MkCheckedVarMode lm gxm) -> Just (TMVarIdx lm gxm)
-    KVarR _ -> case checkVarMode ms x m of
+    KVarR _ _ -> case checkVarMode ms x m of
         Nothing -> Nothing
         Just (MkCheckedVarMode lm gxm) -> Just (TMVarIdx lm gxm)
-    KVarO _ -> case checkVarMode ms x m of
+    KVarO _ _ -> case checkVarMode ms x m of
         Nothing -> Nothing
         Just (MkCheckedVarMode lm gxm) -> Just (TMVarIdx lm gxm)
 checkTyModeOk sig g ms m (THidden pkg) (KHidden _ dpkg) =
@@ -1067,7 +1079,7 @@ checkTyModeOk sig g ms m (TPro _ _ ts fs) (KPro _ kts _ _ kfs) = case checkKArgs
     Just mts -> case checkKFieldsModeOk sig g ms m fs kfs of
         Nothing -> Nothing
         Just mfs -> Just (TMPro mts mfs)
-checkTyModeOk sig g ms m (TTm e) (KTm de _) = case checkModeSideOkM sig (relCtx g) ms m e de of
+checkTyModeOk sig g ms m (TTm e) (KTm de _ _) = case checkModeSideOkM sig (relCtx g) ms m e de of
     Nothing -> Nothing
     Just me -> Just (TMTm me)
 
@@ -1176,7 +1188,7 @@ checkAltArmProg sig g ms m alt dAlt = case decTermModeGe ModeP m of
 -- | Check ordinary case alternatives driven by 'AltsOkM'.
 checkAltsModeOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (alts :: List Expr) (cs :: List Con) ->
-    AltsOkM em sig g q alts cs ts r ->
+    AltsOkM em sig g q alts cs ts hr r ->
     Maybe (AltsModeOk sig g ms m alts cs)
 checkAltsModeOk _ _ _ _ [] [] AltsNil = Just AMNil
 checkAltsModeOk sig g ms m (alt : alts) (MkCon slots : cs) (AltsCons _ dAlt rest) =
@@ -1230,6 +1242,14 @@ checkAltsRModeOk sig g ms m (alt : alts) (MkCon slots : cs) (AltsRCons fo _ dAlt
             Just arm -> case checkAltsRModeOk sig g ms m alts cs rest of
                 Nothing -> Nothing
                 Just r -> Just (AMRCons fo arm r)
+checkAltsRModeOk sig g ms m (alt : alts) (MkCon _ : cs) (AltsRConsGadt _ _ dAlt rest) =
+    case decTermModeGe ModeP m of
+        Nothing -> Nothing
+        Just gP -> case checkModeSideOkM sig g ms ModeP alt dAlt of
+            Nothing -> Nothing
+            Just mAlt -> case checkAltsRModeOk sig g ms m alts cs rest of
+                Nothing -> Nothing
+                Just r -> Just (AMRConsGadt gP mAlt r)
 
 -- | Check literal case branches driven by 'LitBranchesM'.
 checkLitBranchesModeOk ::
@@ -1305,7 +1325,13 @@ checkModeSideOkM sig g ms m e d = case e of
             Just gP -> case checkKArgsModeOk sig g ms m args kargs of
                 Nothing -> Nothing
                 Just margs -> Just (MSIdxFamily ld gP margs)
-    ETy _ -> case d of {}
+        TyRepIndex iri kt -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> Just (MSRepIndex iri gP kt)
+    ETy _ -> case d of
+        TyRepIndex iri kt -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> Just (MSRepIndex iri gP kt)
     EMatch _ -> case d of TyMatch -> Just MSMatch
     EMultOne -> case d of TyMultOne -> Just MSMultOne
     EMultMany -> case d of TyMultMany -> Just MSMultMany
@@ -1631,7 +1657,7 @@ checkModeSideOkM sig g ms m e d = case e of
     ECloseCo _ body -> case d of
         TyCloseCo _ db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
-            Just gP -> case checkModeSideOkM sig (EType (KVal TSize) : g) (ModeP : ms) ModeP body db of
+            Just gP -> case checkModeSideOkM sig (EType (kVal TSize) : g) (ModeP : ms) ModeP body db of
                 Nothing -> Nothing
                 Just mb -> Just (MSCloseCo gP mb)
     ESizeOrdLam p body -> case d of

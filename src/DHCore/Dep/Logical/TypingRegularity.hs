@@ -32,24 +32,26 @@ import DHCore.Dep.Logical.Typing (
     LogicalHasType (..),
     LogicalKind (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
+    forgetRuntimeH,
     logicalToHasKind,
     logicalToHasType,
  )
 import DHCore.Dep.Meta (kindedCanon)
+import DHCore.Dep.Prim (litType (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Subst (HitM (..), SubstAtM (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
-    MatchFlag (..),
     RArg (..),
-    TermMode (..),
     Ty (..),
     unreflect (..),
  )
-import DHCore.Dep.Typing (Entry (..), HasKind (..), HasTypeM (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (..), HasTypeM (..), RuntimeType (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -66,23 +68,21 @@ logicalRegularity0 _ _ _ _ LTyMatch = LLiftedResult LKMatchability
 logicalRegularity0 _ _ _ _ LTyMultOne = LLiftedResult LKMultiplicity
 logicalRegularity0 _ _ _ _ LTyMultMany = LLiftedResult LKMultiplicity
 logicalRegularity0 _ _ _ _ (LTyMultMul _ _) = LLiftedResult LKMultiplicity
-logicalRegularity0 _ _ _ _ LTyLit = LPrimitiveResult
-logicalRegularity0 sig g (ELam _ _ a body) _ (LTyLam kmp ka de fr) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case lowerFreshLogicalRuntime sig g a b (logicalToHasKind sig ka) fr (logicalRegularity0 sig (ETerm a : g) body b de) of
-            LLiftedResult kb' -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka kb')
-            LPrimitiveResult -> LLiftedResult (LKArrPrim (KTm TyMatch Refl) kmp ka)
+logicalRegularity0 _ _ (ELit l) _ LTyLit = LPrimitiveResult (Is (litType l))
+logicalRegularity0 _ _ (ELam _ _ _ _) _ (LTyLam kmp ka _ _ rb) = case rb of
+    LLiftedResultH kb' -> LLiftedResult (LKArr (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl) kmp ka kb')
+    LPrimitiveResultH ip -> LLiftedResult (LKArrPrim (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl) kmp ka ip)
 logicalRegularity0 sig g (ELamR tm vis mp a body) _ (LTyLamR kmp ka kb de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case retFunView tm vis mp a b of
             KeptRetained -> LLiftedResult (LKPi Refl kmp ka kb)
-            RequiredUnused fr -> LLiftedResult (LKArr (KTm TyMatch Refl) kmp ka (lowerFreshLogicalRetKind sig g a b (logicalToHasKind sig ka) fr kb))
+            RequiredUnused fr -> LLiftedResult (LKArr (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl) kmp ka (lowerFreshLogicalRetKind sig g a b (logicalToHasKind sig ka) fr kb))
 logicalRegularity0 sig g (EApp f _) _ (LTyApp df _) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a b) -> case logicalRegularity0 sig g f (TArr tm mf mp a b) df of
+        Is (TArr tm mf mp h1 h2 a b) -> case logicalRegularity0 sig g f (TArr tm mf mp h1 h2 a b) df of
             LLiftedResult kFun -> case kFun of
                 LKArr _ _ _ kb -> LLiftedResult kb
-                LKArrPrim _ _ _ -> LPrimitiveResult
+                LKArrPrim _ _ _ ip -> LPrimitiveResult ip
                 LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 logicalRegularity0 sig g (EApp f u) _ (LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
@@ -95,7 +95,7 @@ logicalRegularity0 sig g (EApp f u) _ (LTyAppR df de) =
                             Zero
                             (ERet a : g)
                             g
-                            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                            (RANom (CoRefl TMatchability))
                             u
                             b
                             (SZ (Is (ERet a)) (HitRet (Is u) (logicalToHasType sig de)))
@@ -103,10 +103,10 @@ logicalRegularity0 sig g (EApp f u) _ (LTyAppR df de) =
                             kb
                         )
                 LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-logicalRegularity0 _ _ _ _ (LTyTLamIdx wk kb _) = LLiftedResult (LKAllIdx (KTm TyMatch Refl) wk kb)
+logicalRegularity0 _ _ _ _ (LTyTLamIdx wk kb _) = LLiftedResult (LKAllIdx (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl) wk kb)
 logicalRegularity0 sig g (ETApp f t) _ (LTyTAppIdx df kt) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case logicalRegularity0 sig g f (TAll tm mf (KTy a) b) df of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case logicalRegularity0 sig g f (TAll tm mf (KTy (KClassVal h) a) b) df of
             LLiftedResult kFun -> case kFun of
                 LKAllIdx _ _ kb -> case kindedCanon t kt of
                     Refl ->
@@ -114,23 +114,23 @@ logicalRegularity0 sig g (ETApp f t) _ (LTyTAppIdx df kt) =
                             ( logicalKindSubst
                                 sig
                                 Zero
-                                (EType (KTy a) : g)
+                                (EType (KTy (KClassVal h) a) : g)
                                 g
-                                (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                (RANom (CoRefl TMatchability))
                                 (unreflect t)
                                 b
-                                (SZ (Is (EType (KTy a))) (HitType (Is t) kt))
+                                (SZ (Is (EType (KTy (KClassVal h) a))) (HitType (Is t) kt))
                                 LTHIdx
                                 kb
                             )
                 LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-logicalRegularity0 _ _ _ _ (LTyCoLam k1 k2 kb _) = LLiftedResult (LKCoArr k1 k2 kb)
+logicalRegularity0 _ _ _ _ (LTyCoLam wrk1 wrk2 k1 k2 kb _) = LLiftedResult (LKCoArr wrk1 wrk2 k1 k2 kb)
 logicalRegularity0 _ _ _ _ (LTyCoLamR k1 k2 kb _) = LLiftedResult (LKCoArrR k1 k2 kb)
 logicalRegularity0 sig g (ECoApp f co) _ (LTyCoApp df hco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) -> case logicalRegularity0 sig g f (TCoArr t1 t2 b) df of
+        Is (TCoArr k1 k2 t1 t2 b) -> case logicalRegularity0 sig g f (TCoArr k1 k2 t1 t2 b) df of
             LLiftedResult kFun -> case kFun of
-                LKCoArr _ _ kb ->
+                LKCoArr _ _ _ _ kb ->
                     LLiftedResult
                         ( logicalKindSubst
                             sig
@@ -138,7 +138,7 @@ logicalRegularity0 sig g (ECoApp f co) _ (LTyCoApp df hco) =
                             (ECoer t1 t2 : g)
                             g
                             (RANom co)
-                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                            (ETy TMatchability)
                             b
                             (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) hco))
                             LTHCoer
@@ -157,30 +157,30 @@ logicalRegularity0 sig g (ECoAppR f rco) _ (LTyCoAppR df hrco) =
                             (ECoerR t1 t2 : g)
                             g
                             (RARep rco)
-                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                            (ETy TMatchability)
                             b
                             (SZ (Is (ECoerR t1 t2)) (HitRep (Is rco) hrco))
                             LTHCoerR
                             kb
                         )
                 LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-logicalRegularity0 _ _ _ _ (LTyCastPrim _ _) = LPrimitiveResult
+logicalRegularity0 _ _ _ _ (LTyCastPrim _ _ ip) = LPrimitiveResult ip
 logicalRegularity0 _ _ _ _ (LTyCast _ _ kt2) = LLiftedResult kt2
-logicalRegularity0 _ _ _ _ (LTyCastRPrim _ _) = LPrimitiveResult
+logicalRegularity0 _ _ _ _ (LTyCastRPrim _ _ ip) = LPrimitiveResult ip
 logicalRegularity0 _ _ _ _ (LTyCastR _ _ kt2) = LLiftedResult kt2
 logicalRegularity0 _ _ (ECon d _ ts _ _ _ _) _ (LTyCon ld _ lka _) =
     LLiftedResult (LKConApp (Is d) (Is ts) ld lka)
 logicalRegularity0 _ _ _ _ (LTyCaseMatch _ lr _ _) = lr
 logicalRegularity0 _ _ _ _ (LTyCaseLit _ lr _ _ _) = lr
-logicalRegularity0 _ _ _ _ (LTyCase _ _ _ _ lr _) = lr
+logicalRegularity0 _ _ _ _ (LTyCase _ _ _ _ lr _) = forgetRuntimeH lr
 logicalRegularity0 _ _ _ _ (LTyCaseR _ _ _ _ _ _ kr _) = LLiftedResult kr
 logicalRegularity0 sig g (ELet _ a _ body) _ (LTyLet _ ka _ db fr _) =
     case typeOfD sig (ETerm a : g) body (logicalToHasType sig db) of
         Is r -> lowerFreshLogicalRuntime sig g a r (logicalToHasKind sig ka) fr (logicalRegularity0 sig (ETerm a : g) body r db)
 logicalRegularity0 _ _ _ _ (LTyAbsurd _ _ kr) = LLiftedResult kr
-logicalRegularity0 _ _ _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
+logicalRegularity0 _ _ _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
 logicalRegularity0 _ _ _ _ (LTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
-logicalRegularity0 _ _ _ _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _ _) = LLiftedResult kF
+logicalRegularity0 _ _ _ _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _ _) = LLiftedResult kF
 
 -- | Extract the retained universe 'Level' from a standalone 'LogicalHasType' derivation.
 isLevelHT :: LogicalHasType sig g lvl e a -> Is lvl
@@ -192,7 +192,7 @@ isLevelHT LTyMultOne = Is L0
 isLevelHT LTyMultMany = Is L0
 isLevelHT (LTyMultMul _ _) = Is L0
 isLevelHT LTyLit = Is L0
-isLevelHT (LTyLam _ _ de _) = isLevelHT de
+isLevelHT (LTyLam _ _ de _ _) = isLevelHT de
 isLevelHT (LTyLamR _ _ _ de) = isLevelHT de
 isLevelHT (LTyApp df _) = isLevelHT df
 isLevelHT (LTyAppR df _) = isLevelHT df
@@ -200,13 +200,13 @@ isLevelHT (LTyTLamIdx _ _ de) = isLevelHT de
 isLevelHT (LTyTAppIdx df _) = isLevelHT df
 isLevelHT (LTyTLamType _ _) = Is L1
 isLevelHT (LTyTAppType _ _) = Is L1
-isLevelHT (LTyCoLam _ _ _ de) = isLevelHT de
+isLevelHT (LTyCoLam _ _ _ _ _ de) = isLevelHT de
 isLevelHT (LTyCoLamR _ _ _ de) = isLevelHT de
 isLevelHT (LTyCoApp df _) = isLevelHT df
 isLevelHT (LTyCoAppR df _) = isLevelHT df
-isLevelHT (LTyCastPrim _ _) = Is L0
+isLevelHT (LTyCastPrim _ _ _) = Is L0
 isLevelHT (LTyCast _ _ _) = Is L0
-isLevelHT (LTyCastRPrim _ _) = Is L0
+isLevelHT (LTyCastRPrim _ _ _) = Is L0
 isLevelHT (LTyCastR _ _ _) = Is L0
 isLevelHT (LTyCon _ _ _ _) = Is L0
 isLevelHT (LTyCaseMatch _ _ dm _) = isLevelHT dm

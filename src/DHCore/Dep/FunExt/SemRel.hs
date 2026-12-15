@@ -163,7 +163,6 @@ import DHCore.Dep.FunExt.TyEq (
     TyEqCoArr (..),
     TyEqExact (..),
     TyEqLeaf (..),
-    TyEqOther (..),
     TyEqPiL (..),
     TyEqPiP (..),
     TyShape (..),
@@ -244,12 +243,16 @@ import DHCore.Dep.Par (
     conJoinNom,
     confluenceNom,
  )
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..), lookupUnique)
 import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -257,6 +260,7 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     addNat (..),
     coerRepl (..),
     instCo (..),
@@ -280,7 +284,7 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     shiftEntry (..),
  )
-import DHCore.Dep.Untyped (U (..), VisibilityClass (..), shiftU (..), shiftUs (..), uBullet (..))
+import DHCore.Dep.Untyped (U (..), shiftU (..), shiftUs (..), uBullet (..))
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All (..), All2 (..))
@@ -326,36 +330,28 @@ data EqOrientation = EqOrientBA | EqOrientAB
 
 -- | Constructor slot for @Refl@ under the given equation orientation.
 eqSlotFor :: EqOrientation -> Slot
-eqSlotFor EqOrientBA = SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))
-eqSlotFor EqOrientAB = SEq (MkEqn (TVar (Succ Zero)) (TVar Zero))
+eqSlotFor EqOrientBA =
+    SEq
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+        (MkEqn (TVar Zero) (TVar (Succ Zero)))
+eqSlotFor EqOrientAB =
+    SEq
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+        (MkEqn (TVar (Succ Zero)) (TVar Zero))
 
 -- | Declaration witness that datatype @d@ is nominal propositional equality @(:~:)@.
 type NominalEqDecl :: Sig -> Nat -> Type
 data NominalEqDecl sig d where
     MkNominalEqDecl ::
         foreach (orient :: EqOrientation) ->
-        Lookup sig d (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
+        Lookup sig d (MkDecl [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
         NominalEqDecl sig d
 
 -- | Expanded constructor form of 'uBullet' matching @conArgsUOrd (TagCo : _)@ definitionally.
 type UBulletU =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        [ UNom (UCon Zero (Succ Zero) [])
-        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind
-            ( UNode
-                (Succ Zero)
-                Zero
-                [ UVisibility VisibleClass
-                , UNom (UCon Zero (Succ Zero) [])
-                , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
-                , UVar Zero
-                , UBind (UVar (Succ Zero))
-                ]
-            )
-        ]
+    UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero []
 
 -- | Type-level alias for the exact closed erasure of every @Refl@ value for equality datatype @d@.
 type ErasedRefl d = UCon (Succ d) Zero [UBulletU]
@@ -366,39 +362,7 @@ erasedRefl d = UCon (Succ d) Zero [uBullet]
 
 -- | 'ErasedRefl' is a closed erased term.
 erasedReflClosed :: foreach (d :: Nat) -> ClosedU (ErasedRefl d)
-erasedReflClosed _ =
-    SUCon
-        ( SUsCons
-            ( SUNode
-                ( SUsCons
-                    (SUNom (SUCon SUsNil))
-                    ( SUsCons
-                        (SUNode SUsNil)
-                        ( SUsCons
-                            ( SUBind
-                                ( SUNode
-                                    ( SUsCons
-                                        SUVis
-                                        ( SUsCons
-                                            (SUNom (SUCon SUsNil))
-                                            ( SUsCons
-                                                (SUNom (SUNode SUsNil))
-                                                ( SUsCons
-                                                    (SUVar (LESucc LEZero))
-                                                    (SUsCons (SUBind (SUVar (LESucc (LESucc LEZero)))) SUsNil)
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                            SUsNil
-                        )
-                    )
-                )
-            )
-            SUsNil
-        )
+erasedReflClosed _ = SUCon (SUsCons (SUNode SUsNil) SUsNil)
 
 -- | A ground datatype (0 parameters) cannot also be a nominal equality datatype (3 parameters).
 groundNotNominalEq :: GroundDecl sig dom d -> NominalEqDecl sig d -> Void
@@ -416,8 +380,8 @@ eqSlotForInj EqOrientAB EqOrientBA eq = case eq of {}
 -- | Two 'NominalEqDecl' witnesses at the same datatype index agree on orientation.
 nominalEqUnique ::
     foreach (o1 :: EqOrientation) (o2 :: EqOrientation) ->
-    Lookup sig d (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [eqSlotFor o1]]) ->
-    Lookup sig d (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [eqSlotFor o2]]) ->
+    Lookup sig d (MkDecl [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))] [MkCon [eqSlotFor o1]]) ->
+    Lookup sig d (MkDecl [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))] [MkCon [eqSlotFor o2]]) ->
     o1 :~: o2
 nominalEqUnique o1 o2 l1 l2 = case lookupUnique l1 l2 of
     Refl -> eqSlotForInj o1 o2 Refl
@@ -914,13 +878,13 @@ data SemRelEq sig d w t u1 u2 where
         forall sig d w u1 u2 kArg l r.
         foreach (k0 :: Ty) ->
         NominalEqDecl sig d ->
-        IdxKindF sig (KTy k0) ->
+        IdxKindF sig (KVal k0) ->
         TyEq sig w k0 kArg ->
-        HasKind sig w l (KTy kArg) ->
-        HasKind sig w r (KTy kArg) ->
+        HasKind sig w l (KVal kArg) ->
+        HasKind sig w r (KVal kArg) ->
         ParNomStar sig u1 (ErasedRefl d) ->
         ParNomStar sig u2 (ErasedRefl d) ->
-        IdxEq sig (KTy k0) (eraseTy l) (eraseTy r) ->
+        IdxEq sig (KVal k0) (eraseTy l) (eraseTy r) ->
         SemRelEq sig d w (tConApp d [kArg, l, r]) u1 u2
 
 -- | Non-dependent arrow clause of 'SemRelAt'.
@@ -933,7 +897,7 @@ data SemRelArr sig tm relA relB w t u1 u2 where
           Ent sig relA w a w1 w2 ->
           relB w b (UApp u1 w1) (UApp u2 w2)
         ) ->
-        SemRelArr sig tm relA relB w (TArr tm mf mp a b) u1 u2
+        SemRelArr sig tm relA relB w (TArr tm mf mp h1 h2 a b) u1 u2
 
 -- | Dependent Pi clause of 'SemRelAt' (over a ground datatype domain).
 type SemRelPi :: Sig -> TermMode -> (List Entry -> Ty -> U -> U -> Type) -> List Entry -> Ty -> U -> U -> Type
@@ -969,7 +933,7 @@ data SemRelCoArr sig relB w t u1 u2 where
           ClosedU z ->
           relB w' (instCo (shiftTyThin (liftThin th) b) c) (UApp u1 z) (UApp u2 z)
         ) ->
-        SemRelCoArr sig relB w (TCoArr l r b) u1 u2
+        SemRelCoArr sig relB w (TCoArr k1 k2 l r b) u1 u2
 
 -- | Empty clause of 'SemRelAt' for shapes outside fragment F value types.
 type SemRelEmpty :: List Entry -> Ty -> U -> U -> Type
@@ -1158,7 +1122,7 @@ semRelExpandLeftAt sig (ShApp shF shA) w t _ u1 u2 red sr =
     case viewEqShape sig shF shA w t u1 u2 sr of
         IsEqShape _ _ (SREq k0 nd ik eqK kl kr r1 r2 ie) ->
             SREq k0 nd ik eqK kl kr (starTrans red r1) r2 ie
-semRelExpandLeftAt sig (ShArr _ _ _ _ shB) w (TArr _ _ _ _ b) u0 u1 u2 red (SRArr (MkReachesLam b1 r1) l2 appFn) =
+semRelExpandLeftAt sig (ShArr _ _ _ _ shB) w (TArr _ _ _ _ _ _ b) u0 u1 u2 red (SRArr (MkReachesLam b1 r1) l2 appFn) =
     SRArr
         (MkReachesLam b1 (starTrans red r1))
         l2
@@ -1169,7 +1133,7 @@ semRelExpandLeftAt sig (ShPi _ _ _ _ shB) w (TPi _ _ _ _ b) u0 u1 u2 red (SRPi d
         (MkReachesLam b1 (starTrans red r1))
         l2
         (\w1 w2 ent arg val p1 p2 -> semRelExpandLeftAt sig shB w (instTm b arg) (UApp u0 w1) (UApp u1 w1) (UApp u2 w2) (parNomStarAppLeft w1 red) (appFn w1 w2 ent arg val p1 p2))
-semRelExpandLeftAt sig (ShCoArr _ _ shB) w (TCoArr _ _ b) u0 u1 u2 red (SRCoArr nv (MkReachesLam b1 r1) l2 appFn) =
+semRelExpandLeftAt sig (ShCoArr _ _ shB) w (TCoArr _ _ _ _ b) u0 u1 u2 red (SRCoArr nv (MkReachesLam b1 r1) l2 appFn) =
     SRCoArr
         nv
         (MkReachesLam b1 (starTrans red r1))
@@ -1209,7 +1173,7 @@ semRelSymAt sig (ShApp shF shA) w t u1 u2 sr =
     case viewEqShape sig shF shA w t u1 u2 sr of
         IsEqShape _ _ (SREq k0 nd ik eqK kl kr r1 r2 ie) ->
             SREq k0 nd ik eqK kl kr r2 r1 ie
-semRelSymAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ a b) u1 u2 (SRArr l1 l2 appFn) =
+semRelSymAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ _ _ a b) u1 u2 (SRArr l1 l2 appFn) =
     SRArr
         l2
         l1
@@ -1238,7 +1202,7 @@ semRelSymAt sig (ShPi _ _ _ _ shB) w (TPi _ _ _ (TCon d) b) u1 u2 (SRPi decl l1 
                 (UApp u2 w1)
                 (appFn w2 w1 (entSym (semRelSymAt sig (ShCon d) w (TCon d) w1 w2) ent) arg val p2 p1)
         )
-semRelSymAt sig (ShCoArr _ _ shB) w (TCoArr _ _ b) u1 u2 (SRCoArr nv l1 l2 appFn) =
+semRelSymAt sig (ShCoArr _ _ shB) w (TCoArr _ _ _ _ b) u1 u2 (SRCoArr nv l1 l2 appFn) =
     SRCoArr
         nv
         l2
@@ -1294,7 +1258,7 @@ semRelTransAt sig (ShApp shF shA) w t u1 u2 u3 sr12 sr23 =
         IsEqShape _ _ (SREq k0 nd ik eqK kl kr r1 _ ie) ->
             case sr23 of
                 SREq _ _ _ _ _ _ _ r3 _ -> SREq k0 nd ik eqK kl kr r1 r3 ie
-semRelTransAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ a b) u1 u2 u3 (SRArr l1 _ fn12) (SRArr _ l3 fn23) =
+semRelTransAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ _ _ a b) u1 u2 u3 (SRArr l1 _ fn12) (SRArr _ l3 fn23) =
     SRArr
         l1
         l3
@@ -1315,7 +1279,7 @@ semRelTransAt sig (ShPi _ _ _ _ shB) w (TPi _ _ _ (TCon d) b) u1 u2 u3 (SRPi dec
                         ent22 = MkEnt ew2 ew2 relW22
                      in semRelTransAt sig shB w (instTm b arg) (UApp u1 w1) (UApp u2 w2) (UApp u3 w2) (fn12 w1 w2 ent arg val p1 p2) (fn23 w2 w2 ent22 arg val p2 p2)
                 )
-semRelTransAt sig (ShCoArr _ _ shB) w (TCoArr _ _ b) u1 u2 u3 (SRCoArr nv l1 _ fn12) (SRCoArr _ _ l3 fn23) =
+semRelTransAt sig (ShCoArr _ _ shB) w (TCoArr _ _ _ _ b) u1 u2 u3 (SRCoArr nv l1 _ fn12) (SRCoArr _ _ l3 fn23) =
     SRCoArr
         nv
         l1
@@ -1351,10 +1315,10 @@ shiftAppThinLocal (c : cs) f a = shiftAppThinLocal cs (shiftTy c f) (shiftTy c a
 
 -- | Helper: thinning distributes through 'TArr'.
 shiftArrThinLocal ::
-    foreach (th :: Thin) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
-    shiftTyThin th (TArr tm mf mp a b) :~: TArr tm (shiftTyThin th mf) (shiftTyThin th mp) (shiftTyThin th a) (shiftTyThin th b)
-shiftArrThinLocal [] _ _ _ _ _ = Refl
-shiftArrThinLocal (c : cs) tm mf mp a b = shiftArrThinLocal cs tm (shiftTy c mf) (shiftTy c mp) (shiftTy c a) (shiftTy c b)
+    foreach (th :: Thin) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
+    shiftTyThin th (TArr tm mf mp h1 h2 a b) :~: TArr tm (shiftTyThin th mf) (shiftTyThin th mp) (shiftTyThin th h1) (shiftTyThin th h2) (shiftTyThin th a) (shiftTyThin th b)
+shiftArrThinLocal [] _ _ _ _ _ _ _ = Refl
+shiftArrThinLocal (c : cs) tm mf mp h1 h2 a b = shiftArrThinLocal cs tm (shiftTy c mf) (shiftTy c mp) (shiftTy c h1) (shiftTy c h2) (shiftTy c a) (shiftTy c b)
 
 -- | Helper: thinning distributes through 'TPi'.
 shiftPiThinLocal ::
@@ -1365,10 +1329,10 @@ shiftPiThinLocal (c : cs) tm vis mp a b = shiftPiThinLocal cs tm vis (shiftTy c 
 
 -- | Helper: thinning distributes through 'TCoArr'.
 shiftCoArrThinLocal ::
-    foreach (th :: Thin) (l :: Ty) (r :: Ty) (b :: Ty) ->
-    shiftTyThin th (TCoArr l r b) :~: TCoArr (shiftTyThin th l) (shiftTyThin th r) (shiftTyThin (liftThin th) b)
-shiftCoArrThinLocal [] _ _ _ = Refl
-shiftCoArrThinLocal (c : cs) l r b = shiftCoArrThinLocal cs (shiftTy c l) (shiftTy c r) (shiftTy (Succ c) b)
+    foreach (th :: Thin) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (r :: Ty) (b :: Ty) ->
+    shiftTyThin th (TCoArr k1 k2 l r b) :~: TCoArr (shiftKindThin th k1) (shiftKindThin th k2) (shiftTyThin th l) (shiftTyThin th r) (shiftTyThin (liftThin th) b)
+shiftCoArrThinLocal [] _ _ _ _ _ = Refl
+shiftCoArrThinLocal (c : cs) k1 k2 l r b = shiftCoArrThinLocal cs (shiftKind c k1) (shiftKind c k2) (shiftTy c l) (shiftTy c r) (shiftTy (Succ c) b)
 
 -- | Helper: 'liftThin' distributes over 'appendThin'.
 liftThinAppendLocal :: foreach (th1 :: Thin) (th2 :: Thin) -> liftThin (appendThin th1 th2) :~: appendThin (liftThin th1) (liftThin th2)
@@ -1381,11 +1345,11 @@ liftThinNOne th = case liftThinNSucc Zero th of
     Refl -> case liftThinNZero th of Refl -> Refl
 
 -- | Helper: closed fragment-F index type is invariant under thinning.
-idxKindTyShiftThin :: foreach (th :: Thin) -> IdxKindF sig (KTy k0) -> shiftTyThin th k0 :~: k0
+idxKindTyShiftThin :: foreach (th :: Thin) -> IdxKindF sig (KVal k0) -> shiftTyThin th k0 :~: k0
 idxKindTyShiftThin [] _ = Refl
 idxKindTyShiftThin (c : cs) ik = case idxKindTyShiftOne c ik of Refl -> idxKindTyShiftThin cs ik
   where
-    idxKindTyShiftOne :: foreach (c0 :: Nat) -> IdxKindF sig (KTy t0) -> shiftTy c0 t0 :~: t0
+    idxKindTyShiftOne :: foreach (c0 :: Nat) -> IdxKindF sig (KVal t0) -> shiftTy c0 t0 :~: t0
     idxKindTyShiftOne _ (IKFData _) = Refl
     idxKindTyShiftOne _ (IKFFun _ _) = Refl
     idxKindTyShiftOne _ IKFMatch = Refl
@@ -1409,18 +1373,18 @@ shiftTyInjLocal c t1 t2 eq =
             Refl -> case substShiftTy c dummy t2 of
                 Refl -> case eq of Refl -> Refl
 
--- | Helper: inversion of @shiftTy c t = TArr tm mf mp a b@.
-type IsArrLocal :: Nat -> Ty -> TermMode -> Ty -> Ty -> Ty -> Ty -> Type
-data IsArrLocal c t tm mf mp a b where
+-- | Helper: inversion of @shiftTy c t = TArr tm mf mp h1 h2 a b@.
+type IsArrLocal :: Nat -> Ty -> TermMode -> Ty -> Ty -> Ty -> Ty -> Ty -> Ty -> Type
+data IsArrLocal c t tm mf mp h1 h2 a b where
     IsArrLocal ::
         forall c t.
-        foreach (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (a0 :: Ty) (b0 :: Ty) ->
-        t :~: TArr tm0 mf0 mp0 a0 b0 ->
-        IsArrLocal c t tm0 (shiftTy c mf0) (shiftTy c mp0) (shiftTy c a0) (shiftTy c b0)
+        foreach (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (h10 :: Ty) (h20 :: Ty) (a0 :: Ty) (b0 :: Ty) ->
+        t :~: TArr tm0 mf0 mp0 h10 h20 a0 b0 ->
+        IsArrLocal c t tm0 (shiftTy c mf0) (shiftTy c mp0) (shiftTy c h10) (shiftTy c h20) (shiftTy c a0) (shiftTy c b0)
 
 -- | If @shiftTy c t@ is a 'TArr', then @t@ is a 'TArr'.
-shiftTyArrInvLocal :: foreach (c :: Nat) (t :: Ty) -> shiftTy c t :~: TArr tm mf mp a b -> IsArrLocal c t tm mf mp a b
-shiftTyArrInvLocal _ (TArr tm0 mf0 mp0 a0 b0) Refl = IsArrLocal tm0 mf0 mp0 a0 b0 Refl
+shiftTyArrInvLocal :: foreach (c :: Nat) (t :: Ty) -> shiftTy c t :~: TArr tm mf mp h1 h2 a b -> IsArrLocal c t tm mf mp h1 h2 a b
+shiftTyArrInvLocal _ (TArr tm0 mf0 mp0 h10 h20 a0 b0) Refl = IsArrLocal tm0 mf0 mp0 h10 h20 a0 b0 Refl
 shiftTyArrInvLocal _ (TTm _) eq = case eq of {}
 shiftTyArrInvLocal _ (TPro _ _ _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TVar _) eq = case eq of {}
@@ -1432,7 +1396,7 @@ shiftTyArrInvLocal _ TMultiplicity eq = case eq of {}
 shiftTyArrInvLocal _ (TCon _) eq = case eq of {}
 shiftTyArrInvLocal _ (TApp _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TPi _ _ _ _ _) eq = case eq of {}
-shiftTyArrInvLocal _ (TCoArr _ _ _) eq = case eq of {}
+shiftTyArrInvLocal _ (TCoArr _ _ _ _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TSolo _) eq = case eq of {}
 shiftTyArrInvLocal _ (TPrim _) eq = case eq of {}
 shiftTyArrInvLocal _ (TAll _ _ _ _) eq = case eq of {}
@@ -1452,15 +1416,27 @@ shiftTyArrInvLocal _ TSizeInfty eq = case eq of {}
 shiftTyArrInvLocal _ (TSizeLt _ _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TSizeLe _ _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TSizeSub _ _) eq = case eq of {}
-shiftTyArrInvLocal _ (TDelayed _ _ _) eq = case eq of {}
+shiftTyArrInvLocal _ (TDelayed _ _ _ _) eq = case eq of {}
 shiftTyArrInvLocal _ (TSizeArr _ _) eq = case eq of {}
+shiftTyArrInvLocal _ TSort eq = case eq of {}
+shiftTyArrInvLocal _ (TTypeHead _ _) eq = case eq of {}
+shiftTyArrInvLocal _ TLevity eq = case eq of {}
+shiftTyArrInvLocal _ (TLevVal _) eq = case eq of {}
+shiftTyArrInvLocal _ TRuntimeRep eq = case eq of {}
+shiftTyArrInvLocal _ (TRepBoxed _) eq = case eq of {}
+shiftTyArrInvLocal _ (TRepScalar _) eq = case eq of {}
+shiftTyArrInvLocal _ (TRepTuple _) eq = case eq of {}
+shiftTyArrInvLocal _ (TRepSum _) eq = case eq of {}
+shiftTyArrInvLocal _ (TStatePrim _) eq = case eq of {}
+shiftTyArrInvLocal _ (TUnboxedTuple _ _) eq = case eq of {}
+shiftTyArrInvLocal _ (TUnboxedSum _ _) eq = case eq of {}
 
 -- | Strengthen @TyEq wm (shiftTy c k0) (shiftTy c kArg)@ when @k0@ is a closed fragment-F index kind.
 tyEqStrengthenIdxKindF ::
     foreach (sig :: Sig) (c :: Nat) (a :: Ty) (b :: Ty) (w :: List Entry) (wm :: List Entry) (k0 :: Ty) (kArg :: Ty) ->
     FunExtWorld sig w ->
     CoerWk [c] w wm ->
-    IdxKindF sig (KTy k0) ->
+    IdxKindF sig (KVal k0) ->
     TyEq sig wm (shiftTy c k0) (shiftTy c kArg) ->
     TyEq sig w k0 kArg
 tyEqStrengthenIdxKindF sig c _ _ w _ (TCon d) kArg _ _ (IKFData _) (MkTyEq _ Refl eq2 TEqExact) =
@@ -1472,37 +1448,41 @@ tyEqStrengthenIdxKindF sig c _ _ w _ TMatchability kArg _ _ IKFMatch (MkTyEq _ R
 tyEqStrengthenIdxKindF sig c _ _ w _ TMultiplicity kArg _ _ IKFMult (MkTyEq _ Refl eq2 TEqExact) =
     case shiftTyInjLocal c kArg TMultiplicity (case eq2 of Refl -> Refl) of
         Refl -> tyEqRefl sig w TMultiplicity
-tyEqStrengthenIdxKindF sig c _ _ w _ (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2)) kArg fw wk1 (IKFFun _ _) (MkTyEq _ Refl eq2 (TEqArr (TEqLeaf _ smf lrMf) (TEqLeaf _ smp lrMp) TEqExact TEqExact)) =
+tyEqStrengthenIdxKindF sig c _ _ w _ (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany _ _ (TCon d1) (TCon d2)) kArg fw wk1 (IKFFun _ _) (MkTyEq _ Refl eq2 (TEqArr (TEqLeaf _ smf lrMf) (TEqLeaf _ smp lrMp) TEqExact TEqExact)) =
     case shiftTyArrInvLocal c kArg Refl of
-        IsArrLocal _ mf0 mp0 a0 b0 Refl ->
-            case shiftTyInjLocal c a0 (TCon d1) Refl of
-                Refl -> case shiftTyInjLocal c b0 (TCon d2) Refl of
-                    Refl -> case tyShapeShift c mf0 of
-                        Refl -> case tyShapeShift c mp0 of
-                            Refl ->
-                                let cc = worldCoerCtx fw
-                                    lrMf0 = leafStrengthen sig w (TTm (EMatch Unmatchable)) mf0 [c] cc wk1 lrMf
-                                    lrMp0 = leafStrengthen sig w TMultMany mp0 [c] cc wk1 lrMp
-                                 in MkTyEq
-                                        (ShArr ModeL ShLeaf ShLeaf (ShCon d1) (ShCon d2))
-                                        Refl
-                                        (case (smf, smp, eq2) of (Refl, Refl, _) -> Refl)
-                                        (TEqArr (TEqLeaf Refl smf lrMf0) (TEqLeaf Refl smp lrMp0) TEqExact TEqExact)
+        IsArrLocal _ mf0 mp0 h10 h20 a0 b0 Refl ->
+            case shiftTyInjLocal c h10 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) Refl of
+                Refl -> case shiftTyInjLocal c h20 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) Refl of
+                    Refl -> case shiftTyInjLocal c a0 (TCon d1) Refl of
+                        Refl -> case shiftTyInjLocal c b0 (TCon d2) Refl of
+                            Refl -> case tyShapeShift c mf0 of
+                                Refl -> case tyShapeShift c mp0 of
+                                    Refl ->
+                                        let cc = worldCoerCtx fw
+                                            lrMf0 = leafStrengthen sig w (TTm (EMatch Unmatchable)) mf0 [c] cc wk1 lrMf
+                                            lrMp0 = leafStrengthen sig w TMultMany mp0 [c] cc wk1 lrMp
+                                         in MkTyEq
+                                                (ShArr ModeL ShLeaf ShLeaf (ShCon d1) (ShCon d2))
+                                                Refl
+                                                (case (smf, smp, eq2) of (Refl, Refl, _) -> Refl)
+                                                (TEqArr (TEqLeaf Refl smf lrMf0) (TEqLeaf Refl smp lrMp0) TEqExact TEqExact)
 
--- | Strengthen @HasKind wm (shiftTy c l) (KTy (shiftTy c kArg))@ back across one coercion insertion.
+-- | Strengthen @HasKind wm (shiftTy c l) (KVal (shiftTy c kArg))@ back across one coercion insertion.
 strengthenOneKind ::
     foreach (sig :: Sig) (c :: Nat) (w :: List Entry) (wm :: List Entry) (l :: Ty) (kArg :: Ty) ->
     CoerWk [c] w wm ->
-    HasKind sig wm (shiftTy c l) (KTy (shiftTy c kArg)) ->
-    HasKind sig w l (KTy kArg)
+    HasKind sig wm (shiftTy c l) (KVal (shiftTy c kArg)) ->
+    HasKind sig w l (KVal kArg)
 strengthenOneKind sig c w _ l kArg wk1 hk =
     case coerWkStrengthenKind sig w l wk1 hk of
         StrengthenedKindThin (Is k0) eqk hk0 -> case k0 of
-            KType -> case eqk of {}
-            KUnboxed _ -> case eqk of {}
             KFun _ _ _ -> case eqk of {}
             KCoFun _ _ _ -> case eqk of {}
-            KTy t0 -> case shiftTyInjLocal c kArg t0 (case eqk of Refl -> Refl) of Refl -> hk0
+            KTy KClassSort _ -> case eqk of {}
+            KTy (KClassVal h0) t0 ->
+                case shiftTyInjLocal c (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h0 (case eqk of Refl -> Refl) of
+                    Refl -> case shiftTyInjLocal c kArg t0 (case eqk of Refl -> Refl) of
+                        Refl -> hk0
 
 -- | Shifting above @c@ preserves @Neq c x@.
 neqShiftAboveLocal :: foreach (c :: Nat) (i :: Nat) (x :: Nat) -> LE (Succ c) i -> Neq c x -> Neq c (shiftVar i x)
@@ -1530,6 +1510,10 @@ noVarShiftAboveLocal c i (UCaseLit e _ arms def) le (NVCaseLit ne na nd) =
 noVarShiftAboveLocal c i (UCaseR s alts) le (NVCaseR ns nal) = NVCaseR (noVarShiftAboveLocal c i s le ns) (noVarShiftsAboveLocal c i alts le nal)
 noVarShiftAboveLocal c i (UFam _ args) le (NVFam nas) = NVFam (noVarShiftsAboveLocal c i args le nas)
 noVarShiftAboveLocal c i (UFix b) le (NVFix nb) = NVFix (noVarShiftAboveLocal (Succ c) (Succ i) b (LESucc le) nb)
+noVarShiftAboveLocal c i (UPrimOp1 _ _ a) le (NVPrimOp1 na) = NVPrimOp1 (noVarShiftAboveLocal c i a le na)
+noVarShiftAboveLocal c i (UPrimOp2 _ _ a b) le (NVPrimOp2 na nb) = NVPrimOp2 (noVarShiftAboveLocal c i a le na) (noVarShiftAboveLocal c i b le nb)
+noVarShiftAboveLocal c i (UUSum _ a) le (NVUSum na) = NVUSum (noVarShiftAboveLocal c i a le na)
+noVarShiftAboveLocal c i (UCaseUSum s alts) le (NVCaseUSum ns nal) = NVCaseUSum (noVarShiftAboveLocal c i s le ns) (noVarShiftsAboveLocal c i alts le nal)
 
 -- | List form of 'noVarShiftAboveLocal'.
 noVarShiftsAboveLocal :: foreach (c :: Nat) (i :: Nat) (us :: List U) -> LE (Succ c) i -> NoVarUs c us -> NoVarUs c (shiftUs i us)
@@ -1576,6 +1560,10 @@ noVarUnshiftAboveLocal c i (UCaseLit e _ arms def) le (NVCaseLit ne na nd) =
 noVarUnshiftAboveLocal c i (UCaseR s alts) le (NVCaseR ns nal) = NVCaseR (noVarUnshiftAboveLocal c i s le ns) (noVarUnshiftsAboveLocal c i alts le nal)
 noVarUnshiftAboveLocal c i (UFam _ args) le (NVFam nas) = NVFam (noVarUnshiftsAboveLocal c i args le nas)
 noVarUnshiftAboveLocal c i (UFix b) le (NVFix nb) = NVFix (noVarUnshiftAboveLocal (Succ c) (Succ i) b (LESucc le) nb)
+noVarUnshiftAboveLocal c i (UPrimOp1 _ _ a) le (NVPrimOp1 na) = NVPrimOp1 (noVarUnshiftAboveLocal c i a le na)
+noVarUnshiftAboveLocal c i (UPrimOp2 _ _ a b) le (NVPrimOp2 na nb) = NVPrimOp2 (noVarUnshiftAboveLocal c i a le na) (noVarUnshiftAboveLocal c i b le nb)
+noVarUnshiftAboveLocal c i (UUSum _ a) le (NVUSum na) = NVUSum (noVarUnshiftAboveLocal c i a le na)
+noVarUnshiftAboveLocal c i (UCaseUSum s alts) le (NVCaseUSum ns nal) = NVCaseUSum (noVarUnshiftAboveLocal c i s le ns) (noVarUnshiftsAboveLocal c i alts le nal)
 
 -- | List form of 'noVarUnshiftAboveLocal'.
 noVarUnshiftsAboveLocal :: foreach (c :: Nat) (i :: Nat) (us :: List U) -> LE (Succ c) i -> NoVarUs c (shiftUs i us) -> NoVarUs c us
@@ -1681,8 +1669,8 @@ wkStrAt sig (ShArr tm _ _ shA shB) =
         MkWkStrAt wkA strA -> case wkStrAt sig shB of
             MkWkStrAt wkB strB ->
                 MkWkStrAt
-                    ( \w w' th (TArr _ mf mp a b) u1 u2 fw ww (SRArr l1 l2 appFn) ->
-                        case shiftArrThinLocal th tm mf mp a b of
+                    ( \w w' th (TArr _ mf mp h1 h2 a b) u1 u2 fw ww (SRArr l1 l2 appFn) ->
+                        case shiftArrThinLocal th tm mf mp h1 h2 a b of
                             Refl ->
                                 SRArr
                                     l1
@@ -1695,7 +1683,7 @@ wkStrAt sig (ShArr tm _ _ shA shB) =
                     )
                     ( \c a b w wm t u1 u2 fw iw (SRArr l1 l2 appFn) ->
                         case shiftTyArrInvLocal c t Refl of
-                            IsArrLocal _ _ _ dom cod Refl ->
+                            IsArrLocal _ _ _ _ _ dom cod Refl ->
                                 let ww1 = WWStep c a b wm iw WWId
                                  in SRArr
                                         l1
@@ -1746,8 +1734,8 @@ wkStrAt sig (ShCoArr _ _ shB) =
     case wkStrAt sig shB of
         MkWkStrAt _ strB ->
             MkWkStrAt
-                ( \_ _ th (TCoArr l r b) _ _ _ ww (SRCoArr nv l1 l2 appFn) ->
-                    case shiftCoArrThinLocal th l r b of
+                ( \_ _ th (TCoArr k1 k2 l r b) _ _ _ ww (SRCoArr nv l1 l2 appFn) ->
+                    case shiftCoArrThinLocal th k1 k2 l r b of
                         Refl ->
                             SRCoArr
                                 (noVarZeroLiftThinLocal th b nv)
@@ -1764,7 +1752,7 @@ wkStrAt sig (ShCoArr _ _ shB) =
                 )
                 ( \c a b w wm t u1 u2 fw iw (SRCoArr nv l1 l2 appFn) ->
                     case shiftTyCoArrInvLocal c t Refl of
-                        IsCoArrLocal l r body Refl ->
+                        IsCoArrLocal _ _ l r body Refl ->
                             SRCoArr
                                 (noVarUnshiftAt c body nv)
                                 l1
@@ -1828,9 +1816,9 @@ shiftTyConInvLocal _ (TMultMul _ _) eq = case eq of {}
 shiftTyConInvLocal _ TMatchability eq = case eq of {}
 shiftTyConInvLocal _ TMultiplicity eq = case eq of {}
 shiftTyConInvLocal _ (TApp _ _) eq = case eq of {}
-shiftTyConInvLocal _ (TArr _ _ _ _ _) eq = case eq of {}
+shiftTyConInvLocal _ (TArr _ _ _ _ _ _ _) eq = case eq of {}
 shiftTyConInvLocal _ (TPi _ _ _ _ _) eq = case eq of {}
-shiftTyConInvLocal _ (TCoArr _ _ _) eq = case eq of {}
+shiftTyConInvLocal _ (TCoArr _ _ _ _ _) eq = case eq of {}
 shiftTyConInvLocal _ (TSolo _) eq = case eq of {}
 shiftTyConInvLocal _ (TPrim _) eq = case eq of {}
 shiftTyConInvLocal _ (TAll _ _ _ _) eq = case eq of {}
@@ -1850,8 +1838,20 @@ shiftTyConInvLocal _ TSizeInfty eq = case eq of {}
 shiftTyConInvLocal _ (TSizeLt _ _ _) eq = case eq of {}
 shiftTyConInvLocal _ (TSizeLe _ _ _) eq = case eq of {}
 shiftTyConInvLocal _ (TSizeSub _ _) eq = case eq of {}
-shiftTyConInvLocal _ (TDelayed _ _ _) eq = case eq of {}
+shiftTyConInvLocal _ (TDelayed _ _ _ _) eq = case eq of {}
 shiftTyConInvLocal _ (TSizeArr _ _) eq = case eq of {}
+shiftTyConInvLocal _ TSort eq = case eq of {}
+shiftTyConInvLocal _ (TTypeHead _ _) eq = case eq of {}
+shiftTyConInvLocal _ TLevity eq = case eq of {}
+shiftTyConInvLocal _ (TLevVal _) eq = case eq of {}
+shiftTyConInvLocal _ TRuntimeRep eq = case eq of {}
+shiftTyConInvLocal _ (TRepBoxed _) eq = case eq of {}
+shiftTyConInvLocal _ (TRepScalar _) eq = case eq of {}
+shiftTyConInvLocal _ (TRepTuple _) eq = case eq of {}
+shiftTyConInvLocal _ (TRepSum _) eq = case eq of {}
+shiftTyConInvLocal _ (TStatePrim _) eq = case eq of {}
+shiftTyConInvLocal _ (TUnboxedTuple _ _) eq = case eq of {}
+shiftTyConInvLocal _ (TUnboxedSum _ _) eq = case eq of {}
 
 -- | Helper: inversion of @shiftTy c t = TApp f a@.
 type IsAppLocal :: Nat -> Ty -> Ty -> Ty -> Type
@@ -1874,9 +1874,9 @@ shiftTyAppInvLocal _ (TMultMul _ _) eq = case eq of {}
 shiftTyAppInvLocal _ TMatchability eq = case eq of {}
 shiftTyAppInvLocal _ TMultiplicity eq = case eq of {}
 shiftTyAppInvLocal _ (TCon _) eq = case eq of {}
-shiftTyAppInvLocal _ (TArr _ _ _ _ _) eq = case eq of {}
+shiftTyAppInvLocal _ (TArr _ _ _ _ _ _ _) eq = case eq of {}
 shiftTyAppInvLocal _ (TPi _ _ _ _ _) eq = case eq of {}
-shiftTyAppInvLocal _ (TCoArr _ _ _) eq = case eq of {}
+shiftTyAppInvLocal _ (TCoArr _ _ _ _ _) eq = case eq of {}
 shiftTyAppInvLocal _ (TSolo _) eq = case eq of {}
 shiftTyAppInvLocal _ (TPrim _) eq = case eq of {}
 shiftTyAppInvLocal _ (TAll _ _ _ _) eq = case eq of {}
@@ -1896,8 +1896,20 @@ shiftTyAppInvLocal _ TSizeInfty eq = case eq of {}
 shiftTyAppInvLocal _ (TSizeLt _ _ _) eq = case eq of {}
 shiftTyAppInvLocal _ (TSizeLe _ _ _) eq = case eq of {}
 shiftTyAppInvLocal _ (TSizeSub _ _) eq = case eq of {}
-shiftTyAppInvLocal _ (TDelayed _ _ _) eq = case eq of {}
+shiftTyAppInvLocal _ (TDelayed _ _ _ _) eq = case eq of {}
 shiftTyAppInvLocal _ (TSizeArr _ _) eq = case eq of {}
+shiftTyAppInvLocal _ TSort eq = case eq of {}
+shiftTyAppInvLocal _ (TTypeHead _ _) eq = case eq of {}
+shiftTyAppInvLocal _ TLevity eq = case eq of {}
+shiftTyAppInvLocal _ (TLevVal _) eq = case eq of {}
+shiftTyAppInvLocal _ TRuntimeRep eq = case eq of {}
+shiftTyAppInvLocal _ (TRepBoxed _) eq = case eq of {}
+shiftTyAppInvLocal _ (TRepScalar _) eq = case eq of {}
+shiftTyAppInvLocal _ (TRepTuple _) eq = case eq of {}
+shiftTyAppInvLocal _ (TRepSum _) eq = case eq of {}
+shiftTyAppInvLocal _ (TStatePrim _) eq = case eq of {}
+shiftTyAppInvLocal _ (TUnboxedTuple _ _) eq = case eq of {}
+shiftTyAppInvLocal _ (TUnboxedSum _ _) eq = case eq of {}
 
 -- | Helper: inversion of @shiftTy c t = tConApp d [kArg, l, r]@.
 type IsEqSpine :: Nat -> Nat -> Ty -> Ty -> Ty -> Ty -> Type
@@ -1939,8 +1951,8 @@ shiftTyPiInvLocal _ TMatchability eq = case eq of {}
 shiftTyPiInvLocal _ TMultiplicity eq = case eq of {}
 shiftTyPiInvLocal _ (TCon _) eq = case eq of {}
 shiftTyPiInvLocal _ (TApp _ _) eq = case eq of {}
-shiftTyPiInvLocal _ (TArr _ _ _ _ _) eq = case eq of {}
-shiftTyPiInvLocal _ (TCoArr _ _ _) eq = case eq of {}
+shiftTyPiInvLocal _ (TArr _ _ _ _ _ _ _) eq = case eq of {}
+shiftTyPiInvLocal _ (TCoArr _ _ _ _ _) eq = case eq of {}
 shiftTyPiInvLocal _ (TSolo _) eq = case eq of {}
 shiftTyPiInvLocal _ (TPrim _) eq = case eq of {}
 shiftTyPiInvLocal _ (TAll _ _ _ _) eq = case eq of {}
@@ -1960,21 +1972,33 @@ shiftTyPiInvLocal _ TSizeInfty eq = case eq of {}
 shiftTyPiInvLocal _ (TSizeLt _ _ _) eq = case eq of {}
 shiftTyPiInvLocal _ (TSizeLe _ _ _) eq = case eq of {}
 shiftTyPiInvLocal _ (TSizeSub _ _) eq = case eq of {}
-shiftTyPiInvLocal _ (TDelayed _ _ _) eq = case eq of {}
+shiftTyPiInvLocal _ (TDelayed _ _ _ _) eq = case eq of {}
 shiftTyPiInvLocal _ (TSizeArr _ _) eq = case eq of {}
+shiftTyPiInvLocal _ TSort eq = case eq of {}
+shiftTyPiInvLocal _ (TTypeHead _ _) eq = case eq of {}
+shiftTyPiInvLocal _ TLevity eq = case eq of {}
+shiftTyPiInvLocal _ (TLevVal _) eq = case eq of {}
+shiftTyPiInvLocal _ TRuntimeRep eq = case eq of {}
+shiftTyPiInvLocal _ (TRepBoxed _) eq = case eq of {}
+shiftTyPiInvLocal _ (TRepScalar _) eq = case eq of {}
+shiftTyPiInvLocal _ (TRepTuple _) eq = case eq of {}
+shiftTyPiInvLocal _ (TRepSum _) eq = case eq of {}
+shiftTyPiInvLocal _ (TStatePrim _) eq = case eq of {}
+shiftTyPiInvLocal _ (TUnboxedTuple _ _) eq = case eq of {}
+shiftTyPiInvLocal _ (TUnboxedSum _ _) eq = case eq of {}
 
--- | Helper: inversion of @shiftTy c t = TCoArr l r b@.
-type IsCoArrLocal :: Nat -> Ty -> Ty -> Ty -> Ty -> Type
-data IsCoArrLocal c t l r b where
+-- | Helper: inversion of @shiftTy c t = TCoArr k1 k2 l r b@.
+type IsCoArrLocal :: Nat -> Ty -> Kind -> Kind -> Ty -> Ty -> Ty -> Type
+data IsCoArrLocal c t k1 k2 l r b where
     IsCoArrLocal ::
         forall c t.
-        foreach (l0 :: Ty) (r0 :: Ty) (b0 :: Ty) ->
-        t :~: TCoArr l0 r0 b0 ->
-        IsCoArrLocal c t (shiftTy c l0) (shiftTy c r0) (shiftTy (Succ c) b0)
+        foreach (k10 :: Kind) (k20 :: Kind) (l0 :: Ty) (r0 :: Ty) (b0 :: Ty) ->
+        t :~: TCoArr k10 k20 l0 r0 b0 ->
+        IsCoArrLocal c t (shiftKind c k10) (shiftKind c k20) (shiftTy c l0) (shiftTy c r0) (shiftTy (Succ c) b0)
 
 -- | If @shiftTy c t@ is a 'TCoArr', then @t@ is a 'TCoArr'.
-shiftTyCoArrInvLocal :: foreach (c :: Nat) (t :: Ty) -> shiftTy c t :~: TCoArr l r b -> IsCoArrLocal c t l r b
-shiftTyCoArrInvLocal _ (TCoArr l0 r0 b0) Refl = IsCoArrLocal l0 r0 b0 Refl
+shiftTyCoArrInvLocal :: foreach (c :: Nat) (t :: Ty) -> shiftTy c t :~: TCoArr k1 k2 l r b -> IsCoArrLocal c t k1 k2 l r b
+shiftTyCoArrInvLocal _ (TCoArr k10 k20 l0 r0 b0) Refl = IsCoArrLocal k10 k20 l0 r0 b0 Refl
 shiftTyCoArrInvLocal _ (TTm _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TPro _ _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TVar _) eq = case eq of {}
@@ -1985,7 +2009,7 @@ shiftTyCoArrInvLocal _ TMatchability eq = case eq of {}
 shiftTyCoArrInvLocal _ TMultiplicity eq = case eq of {}
 shiftTyCoArrInvLocal _ (TCon _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TApp _ _) eq = case eq of {}
-shiftTyCoArrInvLocal _ (TArr _ _ _ _ _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TArr _ _ _ _ _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TPi _ _ _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TSolo _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TPrim _) eq = case eq of {}
@@ -2006,8 +2030,20 @@ shiftTyCoArrInvLocal _ TSizeInfty eq = case eq of {}
 shiftTyCoArrInvLocal _ (TSizeLt _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TSizeLe _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TSizeSub _ _) eq = case eq of {}
-shiftTyCoArrInvLocal _ (TDelayed _ _ _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TDelayed _ _ _ _) eq = case eq of {}
 shiftTyCoArrInvLocal _ (TSizeArr _ _) eq = case eq of {}
+shiftTyCoArrInvLocal _ TSort eq = case eq of {}
+shiftTyCoArrInvLocal _ (TTypeHead _ _) eq = case eq of {}
+shiftTyCoArrInvLocal _ TLevity eq = case eq of {}
+shiftTyCoArrInvLocal _ (TLevVal _) eq = case eq of {}
+shiftTyCoArrInvLocal _ TRuntimeRep eq = case eq of {}
+shiftTyCoArrInvLocal _ (TRepBoxed _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TRepScalar _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TRepTuple _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TRepSum _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TStatePrim _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TUnboxedTuple _ _) eq = case eq of {}
+shiftTyCoArrInvLocal _ (TUnboxedSum _ _) eq = case eq of {}
 
 -- | Lemma 7 (weakening) on 'SemRelAt' across an arbitrary 'WorldWk'.
 semRelWkAt ::
@@ -2085,12 +2121,12 @@ type EqSpineKinds :: Sig -> List Entry -> Ty -> Ty -> Ty -> Type
 data EqSpineKinds sig w kArg l r where
     MkEqSpineKinds ::
         HasKind sig w kArg KType ->
-        HasKind sig w l (KTy kArg) ->
-        HasKind sig w r (KTy kArg) ->
+        HasKind sig w l (KVal kArg) ->
+        HasKind sig w r (KVal kArg) ->
         EqSpineKinds sig w kArg l r
 
--- | Helper: thinning distributes into 'KTy'.
-shiftKindThinTyLocal :: foreach (th :: Thin) (t :: Ty) -> shiftKindThin th (KTy t) :~: KTy (shiftTyThin th t)
+-- | Helper: thinning distributes into 'KVal'.
+shiftKindThinTyLocal :: foreach (th :: Thin) (t :: Ty) -> shiftKindThin th (KVal t) :~: KVal (shiftTyThin th t)
 shiftKindThinTyLocal [] _ = Refl
 shiftKindThinTyLocal (c : cs) t = shiftKindThinTyLocal cs (shiftTy c t)
 
@@ -2099,11 +2135,11 @@ shiftKindThinTypeLocal :: foreach (th :: Thin) -> shiftKindThin th KType :~: KTy
 shiftKindThinTypeLocal [] = Refl
 shiftKindThinTypeLocal (_ : cs) = shiftKindThinTypeLocal cs
 
--- | Invert @HasKind w (tConApp d [kArg, l, r]) KType@ for a nominal equality datatype.
+-- | Invert @HasKind w (tConApp d [kArg, l, r]) (KTy KClassSort h)@ for a nominal equality datatype.
 kApp3EqInv ::
     foreach (kArg :: Ty) (l :: Ty) ->
     NominalEqDecl sig d ->
-    HasKind sig w (tConApp d [kArg, l, r]) KType ->
+    HasKind sig w (tConApp d [kArg, l, r]) (KTy KClassSort h) ->
     EqSpineKinds sig w kArg l r
 kApp3EqInv kArg l (MkNominalEqDecl _ lk) (KApp (KApp (KApp (KCon lk') hkArg _) hl _) hr _) =
     case lookupUnique lk lk' of
@@ -2113,7 +2149,7 @@ kApp3EqInv kArg l (MkNominalEqDecl _ lk) (KApp (KApp (KApp (KCon lk') hkArg _) h
                     Refl -> MkEqSpineKinds hkArg hl hr
 
 -- | Two 'IdxKindF' types that are 'TyEq'-related are syntactically equal.
-idxKindFTyEqRefl :: IdxKindF sig (KTy k1) -> IdxKindF sig (KTy k2) -> TyEq sig w k1 k2 -> k1 :~: k2
+idxKindFTyEqRefl :: IdxKindF sig (KVal k1) -> IdxKindF sig (KVal k2) -> TyEq sig w k1 k2 -> k1 :~: k2
 idxKindFTyEqRefl (IKFData _) (IKFData _) (MkTyEq _ Refl eq2 TEqExact) = case eq2 of Refl -> Refl
 idxKindFTyEqRefl IKFMatch IKFMatch (MkTyEq _ Refl eq2 TEqExact) = case eq2 of Refl -> Refl
 idxKindFTyEqRefl IKFMult IKFMult (MkTyEq _ Refl eq2 TEqExact) = case eq2 of Refl -> Refl
@@ -2132,14 +2168,14 @@ idxKindFTyEqRefl IKFMult (IKFData _) (MkTyEq _ Refl eq2 _) = case eq2 of {}
 idxKindFTyEqRefl IKFMult (IKFFun _ _) (MkTyEq _ Refl eq2 _) = case eq2 of {}
 idxKindFTyEqRefl IKFMult IKFMatch (MkTyEq _ Refl eq2 _) = case eq2 of {}
 
--- | Extract @IdxEq (KTy k0)@ from 'LeafRel' when the left leaf has kind @KTy kArg@ with @TyEq k0 kArg@.
+-- | Extract @IdxEq (KVal k0)@ from 'LeafRel' when the left leaf has kind @KVal kArg@ with @TyEq k0 kArg@.
 leafToIdxEqModTyEq ::
     foreach (sig :: Sig) (t1 :: Ty) (t2 :: Ty) ->
-    IdxKindF sig (KTy k0) ->
+    IdxKindF sig (KVal k0) ->
     TyEq sig w k0 kArg ->
-    HasKind sig w t1 (KTy kArg) ->
+    HasKind sig w t1 (KVal kArg) ->
     LeafRel sig w t1 t2 ->
-    IdxEq sig (KTy k0) (eraseTy t1) (eraseTy t2)
+    IdxEq sig (KVal k0) (eraseTy t1) (eraseTy t2)
 leafToIdxEqModTyEq sig t1 t2 ik _ _ (LeafJoin _ j) = idxEqOfJoin sig (eraseTy t1) (eraseTy t2) ik j
 leafToIdxEqModTyEq _ _ _ ik eqK h1 (LeafIdx _ ik' h1' _ _ ie) =
     case kindUnique h1 h1' of
@@ -2153,8 +2189,8 @@ semRelIndexInvAt ::
     tyShape t1 :~: sh ->
     tyShape t2 :~: sh ->
     TyEqAt sig sh w t1 t2 ->
-    HasKind sig w t1 KType ->
-    HasKind sig w t2 KType ->
+    HasKind sig w t1 (KTy KClassSort h) ->
+    HasKind sig w t2 (KTy KClassSort h) ->
     SemRelAt sig sh w t1 u1 u2 ->
     SemRelAt sig sh w t2 u1 u2
 semRelIndexInvAt _ (ShCon _) _ _ _ _ _ _ _ _ TEqExact _ _ sr = sr
@@ -2178,7 +2214,7 @@ semRelIndexInvAt sig (ShApp shF shA) w t1 t2 u1 u2 fw s1 s2 eq _ hk2 sr =
                                                     ie2 = idxEqTrans sig (eraseTy l1) (idxEqSym ieL) (idxEqTrans sig (eraseTy rhs1) ie ieR)
                                                  in case kApp3EqInv kArg2 l2 nd hk2 of
                                                         MkEqSpineKinds _ kl2 kr2 -> SREq k0 nd ik eqK2 kl2 kr2 p1 p2 ie2
-semRelIndexInvAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ a1 b1) (TArr _ _ _ a2 b2) u1 u2 fw s1 s2 (TEqArr _ _ eqA eqB) hk1 hk2 (SRArr l1 l2 appFn) =
+semRelIndexInvAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ _ _ a1 b1) (TArr _ _ _ _ _ a2 b2) u1 u2 fw s1 s2 (TEqArr _ _ eqA eqB) (KArr _ _ _ _ ha1 hb1) (KArr _ _ _ _ ha2 hb2) (SRArr l1 l2 appFn) =
     let cc = worldCoerCtx fw
         sa1 = case s1 of Refl -> Refl
         sa2 = case s2 of Refl -> Refl
@@ -2186,41 +2222,13 @@ semRelIndexInvAt sig (ShArr _ _ _ shA shB) w (TArr _ _ _ a1 b1) (TArr _ _ _ a2 b
         sb2 = case s2 of Refl -> Refl
         eqA21 = tyEqSymAt sig shA w a1 a2 cc eqA
         eqTyA21 = MkTyEq shA sa2 sa1 eqA21
-     in case (hk1, hk2) of
-            (KArr _ _ ha1 hb1, KArr _ _ ha2 hb2) ->
-                SRArr
-                    l1
-                    l2
-                    ( \w1 w2 ent2 ->
-                        let ent1 = entCastTyEq sig w a2 a1 fw eqTyA21 (semRelIndexInvAt sig shA w a2 a1 w1 w2 fw sa2 sa1 eqA21 ha2 ha1) ent2
-                         in semRelIndexInvAt sig shB w b1 b2 (UApp u1 w1) (UApp u2 w2) fw sb1 sb2 eqB hb1 hb2 (appFn w1 w2 ent1)
-                    )
-            (KArrPrim _ _ ha1, KArrPrim _ _ ha2) ->
-                case (sb1, eqB) of
-                    (Refl, TEqOther _) ->
-                        SRArr
-                            l1
-                            l2
-                            ( \w1 w2 ent2 ->
-                                let ent1 = entCastTyEq sig w a2 a1 fw eqTyA21 (semRelIndexInvAt sig shA w a2 a1 w1 w2 fw sa2 sa1 eqA21 ha2 ha1) ent2
-                                 in appFn w1 w2 ent1
-                            )
-            (KArrSolo _ _ ha1 _, KArrSolo _ _ ha2 _) ->
-                case (sb1, eqB) of
-                    (Refl, TEqOther _) ->
-                        SRArr
-                            l1
-                            l2
-                            ( \w1 w2 ent2 ->
-                                let ent1 = entCastTyEq sig w a2 a1 fw eqTyA21 (semRelIndexInvAt sig shA w a2 a1 w1 w2 fw sa2 sa1 eqA21 ha2 ha1) ent2
-                                 in appFn w1 w2 ent1
-                            )
-            (KArr _ _ _ hb1, KArrPrim _ _ _) -> case sb2 of Refl -> case eqB of TEqOther _ -> case hb1 of {}
-            (KArr _ _ _ hb1, KArrSolo _ _ _ _) -> case sb2 of Refl -> case eqB of TEqOther _ -> case hb1 of {}
-            (KArrPrim _ _ _, KArr _ _ _ hb2) -> case sb1 of Refl -> case eqB of TEqOther _ -> case hb2 of {}
-            (KArrSolo _ _ _ _, KArr _ _ _ hb2) -> case sb1 of Refl -> case eqB of TEqOther _ -> case hb2 of {}
-            (KArrPrim _ _ _, KArrSolo _ _ _ _) -> case sb1 of Refl -> case eqB of {}
-            (KArrSolo _ _ _ _, KArrPrim _ _ _) -> case sb1 of Refl -> case eqB of {}
+     in SRArr
+            l1
+            l2
+            ( \w1 w2 ent2 ->
+                let ent1 = entCastTyEq sig w a2 a1 fw eqTyA21 (semRelIndexInvAt sig shA w a2 a1 w1 w2 fw sa2 sa1 eqA21 ha2 ha1) ent2
+                 in semRelIndexInvAt sig shB w b1 b2 (UApp u1 w1) (UApp u2 w2) fw sb1 sb2 eqB hb1 hb2 (appFn w1 w2 ent1)
+            )
 semRelIndexInvAt sig (ShPi ModeL _ _ _ shB) w (TPi ModeL _ _ (TCon d) b1) (TPi ModeL _ _ _ b2) u1 u2 fw s1 s2 eq hk1 hk2 sr@(SRPi decl1 l1 l2 appFn) =
     case eq of
         TEqPiLRefl _ -> sr
@@ -2259,7 +2267,7 @@ semRelIndexInvAt sig (ShPi ModeP _ _ _ shB) w (TPi ModeP _ _ (TCon d) b1) (TPi M
                                     sb2 = case tyShapeInstTmGround b2 arg val of Refl -> case s2 of Refl -> Refl
                                  in semRelIndexInvAt sig shB w (instTm b1 arg) (instTm b2 arg) (UApp u1 w1) (UApp u2 w2) fw sb1 sb2 (bodyFn CWId arg dArg) hInst1 hInst2 (appFn w1 w2 ent arg val p1 p2)
                             )
-semRelIndexInvAt sig (ShCoArr sh1 sh2 shB) w (TCoArr l1 r1 b1) (TCoArr l2 r2 b2) u1 u2 fw s1 s2 eq (KCoArr hl1 hr1 hb1) (KCoArr _ _ hb2) sr@(SRCoArr nv1 l1Lam l2Lam appFn) =
+semRelIndexInvAt sig (ShCoArr sh1 sh2 shB) w (TCoArr _ _ l1 r1 b1) (TCoArr _ _ l2 r2 b2) u1 u2 fw s1 s2 eq (KCoArr _ _ hl1 hr1 hb1) (KCoArr _ _ _ _ hb2) sr@(SRCoArr nv1 l1Lam l2Lam appFn) =
     case eq of
         TEqCoArrRefl -> sr
         TEqCoArr _ nv2 el er bodyFn ->
@@ -2410,7 +2418,7 @@ semRelToIdxEqData ::
     foreach (sig :: Sig) (d :: Nat) (u1 :: U) (u2 :: U) ->
     GroundDecl sig dom d ->
     SemRel sig w (TCon d) u1 u2 ->
-    IdxEq sig (KTy (TCon d)) u1 u2
+    IdxEq sig (KVal (TCon d)) u1 u2
 semRelToIdxEqData sig d u1 u2 decl (MkSemRel _ Refl (SRGround gs)) =
     IEData decl (sameTreeObservations sig u1 u2 (groundSettlementTreeLocal d gs))
 
@@ -2420,8 +2428,8 @@ semRelToIdxEqFun ::
     FunExtWorld sig w ->
     GroundDecl sig dom1 d1 ->
     GroundDecl sig dom2 d2 ->
-    SemRel sig w (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2)) u1 u2 ->
-    IdxEq sig (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) u1 u2
+    SemRel sig w (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2)) u1 u2 ->
+    IdxEq sig (KVal (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2))) u1 u2
 semRelToIdxEqFun sig w d1 d2 u1 u2 fw decl1 decl2 (MkSemRel _ Refl (SRArr _ _ appFn)) =
     IEFun
         decl1
@@ -2436,7 +2444,7 @@ idxEqToSemRelData ::
     foreach (sig :: Sig) (w :: List Entry) (d :: Nat) (u1 :: U) (u2 :: U) ->
     GroundDecl sig dom d ->
     GroundSettlement sig dom d u1 u1 ->
-    IdxEq sig (KTy (TCon d)) u1 u2 ->
+    IdxEq sig (KVal (TCon d)) u1 u2 ->
     SemRel sig w (TCon d) u1 u2
 idxEqToSemRelData sig _ d u1 u2 decl (GroundSettlement v decl1 val r1 _) (IEData decl2 obs) =
     case groundDeclUnique decl decl1 of

@@ -890,7 +890,7 @@ modeLTestSig =
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n1)]]
     , MkDecl [] [MkCon [], MkCon []]
     , MkNewDecl [] (TCon n1)
-    , MkNewDecl [KType] (TArr ModeL unm TMultMany (TVar n0) (TVar n0))
+    , MkNewDecl [kType] (tArrLifted ModeL unm TMultMany (TVar n0) (TVar n0))
     , MkDecl [] [MkCon [SPrimField PInt]]
     ]
 
@@ -899,8 +899,8 @@ testModePipelinePoly :: Bool
 testModePipelinePoly = case (wfSig modeLTestSig, checkLogicalSig modeLTestSig) of
     (Just ws, Just lsig) ->
         let lws = mkLogicalWfSig modeLTestSig ws lsig
-            idPolyL = ETLam ModeL KType (ELam ModeL TMultMany (TVar n0) (EVar n0))
-            idPolyLTy = TAll ModeL unm KType (TArr ModeL unm TMultMany (TVar n0) (TVar n0))
+            idPolyL = ETLam ModeL kType (ELam ModeL TMultMany (TVar n0) (EVar n0))
+            idPolyLTy = TAll ModeL unm kType (tArrLifted ModeL unm TMultMany (TVar n0) (TVar n0))
             zNat = ECon n1 n0 [] [] [] [] []
             sZNat = ECon n1 n1 [] [TagTm] [] [] [zNat]
             eAppId = EApp (ETApp idPolyL (TCon n1)) zNat
@@ -1076,14 +1076,14 @@ testModePipelineGuardsAndBridge =
             ELam
                 ModeL
                 TMultMany
-                (TAll ModeL unm KType (TArr ModeL unm TMultMany (TVar n0) (TVar n0)))
+                (TAll ModeL unm kType (tArrLifted ModeL unm TMultMany (TVar n0) (TVar n0)))
                 (EApp (ETApp (EVar n0) (TCon n1)) zNat)
         rej expr = case checkClosed modeLTestSig expr of
             Just (Checked _ ty ht) -> case checkLogicalModeOkClosed modeLTestSig L1 expr ty ht of
                 Nothing -> True
                 Just _ -> False
             Nothing -> False
-        idPolyL = ETLam ModeL KType (ELam ModeL TMultMany (TVar n0) (EVar n0))
+        idPolyL = ETLam ModeL kType (ELam ModeL TMultMany (TVar n0) (EVar n0))
         eBridgeOk = EApp (ETApp idPolyL (TCon n1)) zNat
         eIntAdd = EIntAdd Int64Bits (ELit (LInt (Nonnegative (B1 BZero)))) (ELit (LInt (Nonnegative (B1 BZero))))
         okBridgeRoundTrip = case checkClosed modeLTestSig eBridgeOk of

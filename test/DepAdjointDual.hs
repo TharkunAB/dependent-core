@@ -50,7 +50,7 @@ import DHCore.Dep.Logical.Universe (
     noExistsTypeAtL0,
  )
 import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Sig, Slot (..), lookupAt)
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), tArrLifted)
 import Data.Category.Tripos.Dependent (
     AllOk (..),
     BoolLE (..),
@@ -285,7 +285,7 @@ uFlag = TTm (EMatch Unmatchable)
 natThunkSig :: Sig
 natThunkSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0))]]
+    , MkDecl [] [MkCon [SField TMultMany (tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0))]]
     ]
 
 -- | Bare closed suspended @%P@ thunk @\(x :: Nat) %P -> fix y. y@.
@@ -300,13 +300,13 @@ bareSuspendedRetThunk = ELamR ModeP Required TMultMany (TCon n0) (EFix (TCon n0)
 applyConstToThunk :: Expr
 applyConstToThunk =
     EApp
-        (ELam ModeL TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
+        (ELam ModeL TMultMany (tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
         bareSuspendedThunk
 
 -- | Closed @%L@ case projecting a suspended @%P@ thunk from @MkThunkBox@.
 projectBoxedThunk :: Expr
 projectBoxedThunk =
-    let thunkTy = TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)
+    let thunkTy = tArrLifted ModeP uFlag TMultMany (TCon n0) (TCon n0)
      in ECase
             TMultMany
             (ECon n1 n0 [] [TagTm] [] [] [bareSuspendedThunk])

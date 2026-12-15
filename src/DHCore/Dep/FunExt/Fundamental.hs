@@ -357,6 +357,7 @@ import DHCore.Dep.Par (
  )
 import DHCore.Dep.Params (shiftReplNCoh)
 import DHCore.Dep.Prim (PrimLit (LInt))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Reflect (shiftReflect)
 import DHCore.Dep.Rel (toIrrel)
@@ -369,6 +370,9 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -378,6 +382,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     addNat (..),
     allTagTmLen (..),
     applyArgs (..),
@@ -423,10 +428,14 @@ import DHCore.Dep.Typing (
     RCoHas (..),
     Step (..),
     TypeRetKind (..),
+    WfResultKind (..),
+    kArrLifted,
     lenCtx (..),
+    liftedResult,
     relCtx (..),
     shiftEntry (..),
     substKindTRK,
+    wfKTyLifted,
  )
 import DHCore.Dep.Untyped (
     U (..),
@@ -531,6 +540,10 @@ noVarShiftAboveLocal c i (ULam b) le (NVLam nb) = NVLam (noVarShiftAboveLocal (S
 noVarShiftAboveLocal c i (UPack w e) le (NVPack nw ne) = NVPack (noVarShiftAboveLocal c i w le nw) (noVarShiftAboveLocal c i e le ne)
 noVarShiftAboveLocal c i (UOpen p b) le (NVOpen np nb) = NVOpen (noVarShiftAboveLocal c i p le np) (noVarShiftAboveLocal (Succ (Succ c)) (Succ (Succ i)) b (LESucc (LESucc le)) nb)
 noVarShiftAboveLocal c i (UIntAdd _ a b) le (NVIntAdd na nb) = NVIntAdd (noVarShiftAboveLocal c i a le na) (noVarShiftAboveLocal c i b le nb)
+noVarShiftAboveLocal c i (UPrimOp1 _ _ a) le (NVPrimOp1 na) = NVPrimOp1 (noVarShiftAboveLocal c i a le na)
+noVarShiftAboveLocal c i (UPrimOp2 _ _ a b) le (NVPrimOp2 na nb) = NVPrimOp2 (noVarShiftAboveLocal c i a le na) (noVarShiftAboveLocal c i b le nb)
+noVarShiftAboveLocal c i (UUSum _ a) le (NVUSum na) = NVUSum (noVarShiftAboveLocal c i a le na)
+noVarShiftAboveLocal c i (UCaseUSum s alts) le (NVCaseUSum ns nal) = NVCaseUSum (noVarShiftAboveLocal c i s le ns) (noVarShiftsAboveLocal c i alts le nal)
 noVarShiftAboveLocal c i (UApp f a) le (NVApp nf na) = NVApp (noVarShiftAboveLocal c i f le nf) (noVarShiftAboveLocal c i a le na)
 noVarShiftAboveLocal c i (UCon _ _ as) le (NVCon nas) = NVCon (noVarShiftsAboveLocal c i as le nas)
 noVarShiftAboveLocal c i (UNode _ _ as) le (NVNode nas) = NVNode (noVarShiftsAboveLocal c i as le nas)
@@ -558,6 +571,10 @@ noVarShiftZeroLocal (ULam b) = NVLam (noVarShiftAt (Succ Zero) b)
 noVarShiftZeroLocal (UPack w e) = NVPack (noVarShiftZeroLocal w) (noVarShiftZeroLocal e)
 noVarShiftZeroLocal (UOpen p b) = NVOpen (noVarShiftZeroLocal p) (noVarShiftAt (Succ (Succ Zero)) b)
 noVarShiftZeroLocal (UIntAdd _ a b) = NVIntAdd (noVarShiftZeroLocal a) (noVarShiftZeroLocal b)
+noVarShiftZeroLocal (UPrimOp1 _ _ a) = NVPrimOp1 (noVarShiftZeroLocal a)
+noVarShiftZeroLocal (UPrimOp2 _ _ a b) = NVPrimOp2 (noVarShiftZeroLocal a) (noVarShiftZeroLocal b)
+noVarShiftZeroLocal (UUSum _ a) = NVUSum (noVarShiftZeroLocal a)
+noVarShiftZeroLocal (UCaseUSum s alts) = NVCaseUSum (noVarShiftZeroLocal s) (noVarShiftsAt Zero alts)
 noVarShiftZeroLocal (UApp f a) = NVApp (noVarShiftZeroLocal f) (noVarShiftZeroLocal a)
 noVarShiftZeroLocal (UCon _ _ as) = NVCon (noVarShiftsAt Zero as)
 noVarShiftZeroLocal (UNode _ _ as) = NVNode (noVarShiftsAt Zero as)
@@ -579,6 +596,10 @@ noVarShiftAt c (ULam b) = NVLam (noVarShiftAt (Succ c) b)
 noVarShiftAt c (UPack w e) = NVPack (noVarShiftAt c w) (noVarShiftAt c e)
 noVarShiftAt c (UOpen p b) = NVOpen (noVarShiftAt c p) (noVarShiftAt (Succ (Succ c)) b)
 noVarShiftAt c (UIntAdd _ a b) = NVIntAdd (noVarShiftAt c a) (noVarShiftAt c b)
+noVarShiftAt c (UPrimOp1 _ _ a) = NVPrimOp1 (noVarShiftAt c a)
+noVarShiftAt c (UPrimOp2 _ _ a b) = NVPrimOp2 (noVarShiftAt c a) (noVarShiftAt c b)
+noVarShiftAt c (UUSum _ a) = NVUSum (noVarShiftAt c a)
+noVarShiftAt c (UCaseUSum s alts) = NVCaseUSum (noVarShiftAt c s) (noVarShiftsAt c alts)
 noVarShiftAt c (UApp f a) = NVApp (noVarShiftAt c f) (noVarShiftAt c a)
 noVarShiftAt c (UCon _ _ as) = NVCon (noVarShiftsAt c as)
 noVarShiftAt c (UNode _ _ as) = NVNode (noVarShiftsAt c as)
@@ -623,6 +644,10 @@ noVarShiftAboveAt0 c (ULam b) (NVLam nb) = NVLam (noVarShiftBelowAt (Succ c) (Su
 noVarShiftAboveAt0 c (UPack w e) (NVPack nw ne) = NVPack (noVarShiftAboveAt0 c w nw) (noVarShiftAboveAt0 c e ne)
 noVarShiftAboveAt0 c (UOpen p b) (NVOpen np nb) = NVOpen (noVarShiftAboveAt0 c p np) (noVarShiftBelowAt (Succ (Succ c)) (Succ (Succ Zero)) (LESucc (LESucc LEZero)) b nb)
 noVarShiftAboveAt0 c (UIntAdd _ a b) (NVIntAdd na nb) = NVIntAdd (noVarShiftAboveAt0 c a na) (noVarShiftAboveAt0 c b nb)
+noVarShiftAboveAt0 c (UPrimOp1 _ _ a) (NVPrimOp1 na) = NVPrimOp1 (noVarShiftAboveAt0 c a na)
+noVarShiftAboveAt0 c (UPrimOp2 _ _ a b) (NVPrimOp2 na nb) = NVPrimOp2 (noVarShiftAboveAt0 c a na) (noVarShiftAboveAt0 c b nb)
+noVarShiftAboveAt0 c (UUSum _ a) (NVUSum na) = NVUSum (noVarShiftAboveAt0 c a na)
+noVarShiftAboveAt0 c (UCaseUSum s alts) (NVCaseUSum ns nal) = NVCaseUSum (noVarShiftAboveAt0 c s ns) (noVarShiftsBelowAt c Zero LEZero alts nal)
 noVarShiftAboveAt0 c (UApp f a) (NVApp nf na) = NVApp (noVarShiftAboveAt0 c f nf) (noVarShiftAboveAt0 c a na)
 noVarShiftAboveAt0 c (UCon _ _ as) (NVCon nas) = NVCon (noVarShiftsBelowAt c Zero LEZero as nas)
 noVarShiftAboveAt0 c (UNode _ _ as) (NVNode nas) = NVNode (noVarShiftsBelowAt c Zero LEZero as nas)
@@ -660,6 +685,10 @@ noVarShiftBelowAt c i le (ULam b) (NVLam nb) = NVLam (noVarShiftBelowAt (Succ c)
 noVarShiftBelowAt c i le (UPack w e) (NVPack nw ne) = NVPack (noVarShiftBelowAt c i le w nw) (noVarShiftBelowAt c i le e ne)
 noVarShiftBelowAt c i le (UOpen p b) (NVOpen np nb) = NVOpen (noVarShiftBelowAt c i le p np) (noVarShiftBelowAt (Succ (Succ c)) (Succ (Succ i)) (LESucc (LESucc le)) b nb)
 noVarShiftBelowAt c i le (UIntAdd _ a b) (NVIntAdd na nb) = NVIntAdd (noVarShiftBelowAt c i le a na) (noVarShiftBelowAt c i le b nb)
+noVarShiftBelowAt c i le (UPrimOp1 _ _ a) (NVPrimOp1 na) = NVPrimOp1 (noVarShiftBelowAt c i le a na)
+noVarShiftBelowAt c i le (UPrimOp2 _ _ a b) (NVPrimOp2 na nb) = NVPrimOp2 (noVarShiftBelowAt c i le a na) (noVarShiftBelowAt c i le b nb)
+noVarShiftBelowAt c i le (UUSum _ a) (NVUSum na) = NVUSum (noVarShiftBelowAt c i le a na)
+noVarShiftBelowAt c i le (UCaseUSum s alts) (NVCaseUSum ns nal) = NVCaseUSum (noVarShiftBelowAt c i le s ns) (noVarShiftsBelowAt c i le alts nal)
 noVarShiftBelowAt c i le (UApp f a) (NVApp nf na) = NVApp (noVarShiftBelowAt c i le f nf) (noVarShiftBelowAt c i le a na)
 noVarShiftBelowAt c i le (UCon _ _ as) (NVCon nas) = NVCon (noVarShiftsBelowAt c i le as nas)
 noVarShiftBelowAt c i le (UNode _ _ as) (NVNode nas) = NVNode (noVarShiftsBelowAt c i le as nas)
@@ -724,6 +753,14 @@ noVarSubstAbove c i s (UOpen p b) le ns (NVOpen np nb) =
         (noVarSubstAbove (Succ (Succ c)) (Succ (Succ i)) (shiftU Zero (shiftU Zero s)) b (LESucc (LESucc le)) (noVarShiftAboveAt0 (Succ c) (shiftU Zero s) (noVarShiftAboveAt0 c s ns)) nb)
 noVarSubstAbove c i s (UIntAdd _ a b) le ns (NVIntAdd na nb) =
     NVIntAdd (noVarSubstAbove c i s a le ns na) (noVarSubstAbove c i s b le ns nb)
+noVarSubstAbove c i s (UPrimOp1 _ _ a) le ns (NVPrimOp1 na) =
+    NVPrimOp1 (noVarSubstAbove c i s a le ns na)
+noVarSubstAbove c i s (UPrimOp2 _ _ a b) le ns (NVPrimOp2 na nb) =
+    NVPrimOp2 (noVarSubstAbove c i s a le ns na) (noVarSubstAbove c i s b le ns nb)
+noVarSubstAbove c i s (UUSum _ a) le ns (NVUSum na) =
+    NVUSum (noVarSubstAbove c i s a le ns na)
+noVarSubstAbove c i s (UCaseUSum sc alts) le ns (NVCaseUSum nsc nal) =
+    NVCaseUSum (noVarSubstAbove c i s sc le ns nsc) (noVarSubstsAbove c i s alts le ns nal)
 noVarSubstAbove c i s (UApp f a) le ns (NVApp nf na) =
     NVApp (noVarSubstAbove c i s f le ns nf) (noVarSubstAbove c i s a le ns na)
 noVarSubstAbove c i s (UCon _ _ as) le ns (NVCon nas) =
@@ -817,6 +854,16 @@ substUNoVarAny c s1 s2 (UOpen p b) (NVOpen np nb) =
 substUNoVarAny c s1 s2 (UIntAdd _ a b) (NVIntAdd na nb) =
     case substUNoVarAny c s1 s2 a na of
         Refl -> case substUNoVarAny c s1 s2 b nb of Refl -> Refl
+substUNoVarAny c s1 s2 (UPrimOp1 _ _ a) (NVPrimOp1 na) =
+    case substUNoVarAny c s1 s2 a na of Refl -> Refl
+substUNoVarAny c s1 s2 (UPrimOp2 _ _ a b) (NVPrimOp2 na nb) =
+    case substUNoVarAny c s1 s2 a na of
+        Refl -> case substUNoVarAny c s1 s2 b nb of Refl -> Refl
+substUNoVarAny c s1 s2 (UUSum _ a) (NVUSum na) =
+    case substUNoVarAny c s1 s2 a na of Refl -> Refl
+substUNoVarAny c s1 s2 (UCaseUSum sc alts) (NVCaseUSum nsc nal) =
+    case substUNoVarAny c s1 s2 sc nsc of
+        Refl -> case substUsNoVarAny c s1 s2 alts nal of Refl -> Refl
 substUNoVarAny c s1 s2 (UApp f a) (NVApp nf na) =
     case substUNoVarAny c s1 s2 f nf of
         Refl -> case substUNoVarAny c s1 s2 a na of Refl -> Refl
@@ -1128,8 +1175,34 @@ actTyThinMatchFlag th c [] m = go (liftThinN c th) m
     go (_ : cs) m0 = go cs m0
 actTyThinMatchFlag th c (_ : rest) m = case actTyThinMatchFlag th (Succ c) rest m of Refl -> Refl
 
--- | Every 'FHasKind' derivation at an index kind @KTy a@ has shape 'ShLeaf'.
-fHasKindIdxIsLeaf :: FHasKind sig g mctx t (KTy a) -> tyShape t :~: ShLeaf
+-- | Helper: @actTyThin@ preserves 'TypeHeadLifted'.
+actTyThinTypeHeadLifted :: foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) -> actTyThin th c sl TypeHeadLifted :~: TypeHeadLifted
+actTyThinTypeHeadLifted th c [] = go (liftThinN c th)
+  where
+    go :: foreach (th0 :: Thin) -> shiftTyThin th0 TypeHeadLifted :~: TypeHeadLifted
+    go [] = Refl
+    go (_ : cs) = go cs
+actTyThinTypeHeadLifted th c (_ : rest) = case actTyThinTypeHeadLifted th (Succ c) rest of Refl -> Refl
+
+-- | Helper: 'actTyThin' distributes over a lifted 'TArr'.
+actTyThinArrLifted ::
+    foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    actTyThin th c sl (TArr tm mf mp TypeHeadLifted TypeHeadLifted a b)
+        :~: TArr tm (actTyThin th c sl mf) (actTyThin th c sl mp) TypeHeadLifted TypeHeadLifted (actTyThin th c sl a) (actTyThin th c sl b)
+actTyThinArrLifted th c sl tm mf mp a b =
+    case actTyThinArr th c sl tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b of
+        Refl -> case actTyThinTypeHeadLifted th c sl of Refl -> Refl
+
+-- | Helper: extract kernel 'HasKind' for a closed fragment-F index type in any context.
+idxKindFHasKindLocal :: IdxKindF sig (KVal a) -> HasKind sig g a KType
+idxKindFHasKindLocal (IKFData decl) = groundDeclKindLocal decl
+idxKindFHasKindLocal (IKFFun decl1 decl2) =
+    kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (groundDeclKindLocal decl1) (groundDeclKindLocal decl2)
+idxKindFHasKindLocal IKFMatch = KMatchability
+idxKindFHasKindLocal IKFMult = KMultiplicity
+
+-- | Every 'FHasKind' derivation at an index kind @KVal a@ has shape 'ShLeaf'.
+fHasKindIdxIsLeaf :: FHasKind sig g mctx t (KVal a) -> tyShape t :~: ShLeaf
 fHasKindIdxIsLeaf (FKMatch _) = Refl
 fHasKindIdxIsLeaf FKMultOne = Refl
 fHasKindIdxIsLeaf FKMultMany = Refl
@@ -1243,9 +1316,9 @@ lemmaKMasked sig g mctx w0 w th sl1 sl2 t cc sub1 sub2 jmask (FKEq _ _ fk0 fl fr
                                             (case sk1 of Refl -> case sl1Eq of Refl -> case sr1Eq of Refl -> Refl)
                                             (case sk2 of Refl -> case sl2Eq of Refl -> case sr2Eq of Refl -> Refl)
                                             (TEqApp (TEqApp (TEqApp TEqExact eqK) eqL) eqR)
-lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm mf mp a b) cc sub1 sub2 jmask (FKArr _ fmf fmp fa fb _ _) =
-    case actTyThinArr th Zero sl1 tm mf mp a b of
-        Refl -> case actTyThinArr th Zero sl2 tm mf mp a b of
+lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm mf mp _ _ a b) cc sub1 sub2 jmask (FKArr _ fmf fmp fa fb _ _) =
+    case actTyThinArrLifted th Zero sl1 tm mf mp a b of
+        Refl -> case actTyThinArrLifted th Zero sl2 tm mf mp a b of
             Refl -> case lemmaKMasked sig g mctx w0 w th sl1 sl2 mf cc sub1 sub2 jmask fmf of
                 MkTyEq shMf smf1 smf2 emf -> case lemmaKMasked sig g mctx w0 w th sl1 sl2 mp cc sub1 sub2 jmask fmp of
                     MkTyEq shMp smp1 smp2 emp -> case lemmaKMasked sig g mctx w0 w th sl1 sl2 a cc sub1 sub2 jmask fa of
@@ -1343,9 +1416,9 @@ lemmaKMasked sig g mctx w0 w th sl1 sl2 (TPi ModeP vis mp (TCon d) b) cc sub1 su
                                                                                                                                     Refl -> case s1' of Refl -> eqB
                                                     )
                                                 )
-lemmaKMasked sig g mctx w0 w th sl1 sl2 (TCoArr l r b) cc sub1 sub2 jmask (FKCoArr _ _ fl fr fb _) =
-    case actTyThinCoArr th Zero sl1 l r b of
-        Refl -> case actTyThinCoArr th Zero sl2 l r b of
+lemmaKMasked sig g mctx w0 w th sl1 sl2 (TCoArr k1 k2 l r b) cc sub1 sub2 jmask (FKCoArr _ _ fl fr fb _) =
+    case actTyThinCoArr th Zero sl1 k1 k2 l r b of
+        Refl -> case actTyThinCoArr th Zero sl2 k1 k2 l r b of
             Refl -> case lemmaKMasked sig g mctx w0 w th sl1 sl2 l cc sub1 sub2 jmask fl of
                 MkTyEq sh1 sl1Eq sl2Eq el -> case lemmaKMasked sig g mctx w0 w th sl1 sl2 r cc sub1 sub2 jmask fr of
                     MkTyEq sh2 sr1Eq sr2Eq er ->
@@ -1402,9 +1475,9 @@ lemmaKMasked sig g mctx w0 w th sl1 sl2 (TCoArr l r b) cc sub1 sub2 jmask (FKCoA
                                                             )
                                                         )
 lemmaKMasked sig g mctx w0 w th sl1 sl2 (TVar x) _ sub1 sub2 jmask (FKVarO lk ik mf) =
-    lemmaKMaskedLeaf sig g mctx w0 w th sl1 sl2 (TVar x) sub1 sub2 jmask ik (KVarO lk) Refl mf
+    lemmaKMaskedLeaf sig g mctx w0 w th sl1 sl2 (TVar x) sub1 sub2 jmask ik (KVarO lk (liftedResult (idxKindFHasKindLocal ik))) Refl mf
 lemmaKMasked sig g mctx w0 w th sl1 sl2 (TVar x) _ sub1 sub2 jmask (FKVarR lk ik mf) =
-    lemmaKMaskedLeaf sig g mctx w0 w th sl1 sl2 (TVar x) sub1 sub2 jmask ik (KVarR lk) Refl mf
+    lemmaKMaskedLeaf sig g mctx w0 w th sl1 sl2 (TVar x) sub1 sub2 jmask ik (KVarR lk (liftedResult (idxKindFHasKindLocal ik))) Refl mf
 lemmaKMasked sig _ _ _ w th sl1 sl2 (TPro d i [] []) _ _ _ _ (FKPro _ _ FProNil) =
     case actTyThinProNil th Zero sl1 d i of
         Refl -> case actTyThinProNil th Zero sl2 d i of
@@ -1437,7 +1510,7 @@ lemmaKMasked sig g mctx w0 w th sl1 sl2 (TPro d i [] [n]) cc sub1 sub2 jmask (FK
                                                                         Refl
                                                                         Refl
                                                                         ( LeafIdx
-                                                                            (KTy (TCon d))
+                                                                            (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d))
                                                                             (IKFData decl)
                                                                             hk1
                                                                             hk2
@@ -1491,31 +1564,7 @@ lemmaKMaskedLeaf sig g mctx w0 w th sl1 sl2 t sub1 sub2 jmask ik hk eqSh mf =
 
 -- | The erased coercion token 'UBulletU' is closed.
 uBulletClosed :: ClosedU UBulletU
-uBulletClosed =
-    SUNode
-        ( SUsCons
-            (SUNom (SUCon SUsNil))
-            ( SUsCons
-                (SUNode SUsNil)
-                ( SUsCons
-                    ( SUBind
-                        ( SUNode
-                            ( SUsCons
-                                SUVis
-                                ( SUsCons
-                                    (SUNom (SUCon SUsNil))
-                                    ( SUsCons
-                                        (SUNom (SUNode SUsNil))
-                                        (SUsCons (SUVar (LESucc LEZero)) (SUsCons (SUBind (SUVar (LESucc (LESucc LEZero)))) SUsNil))
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    SUsNil
-                )
-            )
-        )
+uBulletClosed = SUNode SUsNil
 
 -- | 'Apart' is invariant under thinning.
 apartShiftThin :: foreach (th :: Thin) -> Apart t1 t2 -> Apart (shiftTyThin th t1) (shiftTyThin th t2)
@@ -1880,11 +1929,11 @@ tConSpineAccEq TMultOne _ eq = case eq of {}
 tConSpineAccEq TMultMany _ eq = case eq of {}
 tConSpineAccEq (TMultMul _ _) _ eq = case eq of {}
 tConSpineAccEq (TVar _) _ eq = case eq of {}
-tConSpineAccEq (TArr _ _ _ _ _) _ eq = case eq of {}
+tConSpineAccEq (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TAll _ _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TExists _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TPi _ _ _ _ _) _ eq = case eq of {}
-tConSpineAccEq (TCoArr _ _ _) _ eq = case eq of {}
+tConSpineAccEq (TCoArr _ _ _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TCoArrR _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TCast _ _) _ eq = case eq of {}
 tConSpineAccEq (TCApp _ _) _ eq = case eq of {}
@@ -1900,8 +1949,20 @@ tConSpineAccEq TSizeInfty _ eq = case eq of {}
 tConSpineAccEq (TSizeLt _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TSizeLe _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TSizeSub _ _) _ eq = case eq of {}
-tConSpineAccEq (TDelayed _ _ _) _ eq = case eq of {}
+tConSpineAccEq (TDelayed _ _ _ _) _ eq = case eq of {}
 tConSpineAccEq (TSizeArr _ _) _ eq = case eq of {}
+tConSpineAccEq TSort _ eq = case eq of {}
+tConSpineAccEq (TTypeHead _ _) _ eq = case eq of {}
+tConSpineAccEq TLevity _ eq = case eq of {}
+tConSpineAccEq (TLevVal _) _ eq = case eq of {}
+tConSpineAccEq TRuntimeRep _ eq = case eq of {}
+tConSpineAccEq (TRepBoxed _) _ eq = case eq of {}
+tConSpineAccEq (TRepScalar _) _ eq = case eq of {}
+tConSpineAccEq (TRepTuple _) _ eq = case eq of {}
+tConSpineAccEq (TRepSum _) _ eq = case eq of {}
+tConSpineAccEq (TStatePrim _) _ eq = case eq of {}
+tConSpineAccEq (TUnboxedTuple _ _) _ eq = case eq of {}
+tConSpineAccEq (TUnboxedSum _ _) _ eq = case eq of {}
 
 -- | Inversion of 'tConSpine' to recover @u :~: tConApp d ts@.
 tConSpineEq :: foreach (u :: Ty) -> tConSpine u :~: IsConSpine d ts -> u :~: tConApp d ts
@@ -1952,9 +2013,9 @@ shLeafIsSizeFalse TMultMany _ = Refl
 shLeafIsSizeFalse (TMultMul _ _) _ = Refl
 shLeafIsSizeFalse TMatchability _ = Refl
 shLeafIsSizeFalse TMultiplicity _ = Refl
-shLeafIsSizeFalse (TArr _ _ _ _ _) _ = Refl
+shLeafIsSizeFalse (TArr _ _ _ _ _ _ _) _ = Refl
 shLeafIsSizeFalse (TPi _ _ _ _ _) _ = Refl
-shLeafIsSizeFalse (TCoArr _ _ _) _ = Refl
+shLeafIsSizeFalse (TCoArr _ _ _ _ _) _ = Refl
 shLeafIsSizeFalse (TSolo _) _ = Refl
 shLeafIsSizeFalse (TPrim _) _ = Refl
 shLeafIsSizeFalse (TAll _ _ _ _) _ = Refl
@@ -1974,8 +2035,20 @@ shLeafIsSizeFalse TSizeInfty _ = Refl
 shLeafIsSizeFalse (TSizeLt _ _ _) _ = Refl
 shLeafIsSizeFalse (TSizeLe _ _ _) _ = Refl
 shLeafIsSizeFalse (TSizeSub _ _) _ = Refl
-shLeafIsSizeFalse (TDelayed _ _ _) _ = Refl
+shLeafIsSizeFalse (TDelayed _ _ _ _) _ = Refl
 shLeafIsSizeFalse (TSizeArr _ _) _ = Refl
+shLeafIsSizeFalse TSort _ = Refl
+shLeafIsSizeFalse (TTypeHead _ _) _ = Refl
+shLeafIsSizeFalse TLevity eq = case eq of {}
+shLeafIsSizeFalse (TLevVal _) _ = Refl
+shLeafIsSizeFalse TRuntimeRep eq = case eq of {}
+shLeafIsSizeFalse (TRepBoxed _) _ = Refl
+shLeafIsSizeFalse (TRepScalar _) _ = Refl
+shLeafIsSizeFalse (TRepTuple _) _ = Refl
+shLeafIsSizeFalse (TRepSum _) _ = Refl
+shLeafIsSizeFalse (TStatePrim _) _ = Refl
+shLeafIsSizeFalse (TUnboxedTuple _ _) _ = Refl
+shLeafIsSizeFalse (TUnboxedSum _ _) _ = Refl
 
 -- | Helper: @shiftEN n@ preserves @isSizeTy (reflect e) :~: False@.
 isSizeTyReflectShiftEN ::
@@ -2040,9 +2113,9 @@ isSizeTyActThin sig (_ : g') w0 w th c (MkCloseItem _ _ : rest) t (CSCons _ sub 
     isSizeTySubstLocal _ _ TMultiplicity _ _ = Refl
     isSizeTySubstLocal _ _ (TCon _) _ _ = Refl
     isSizeTySubstLocal _ _ (TApp _ _) _ _ = Refl
-    isSizeTySubstLocal _ _ (TArr _ _ _ _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TArr _ _ _ _ _ _ _) _ _ = Refl
     isSizeTySubstLocal _ _ (TPi _ _ _ _ _) _ _ = Refl
-    isSizeTySubstLocal _ _ (TCoArr _ _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TCoArr _ _ _ _ _) _ _ = Refl
     isSizeTySubstLocal _ _ (TSolo _) _ _ = Refl
     isSizeTySubstLocal _ _ (TPrim _) _ _ = Refl
     isSizeTySubstLocal _ _ (TAll _ _ _ _) _ _ = Refl
@@ -2062,8 +2135,20 @@ isSizeTyActThin sig (_ : g') w0 w th c (MkCloseItem _ _ : rest) t (CSCons _ sub 
     isSizeTySubstLocal _ _ (TSizeLt _ _ _) _ _ = Refl
     isSizeTySubstLocal _ _ (TSizeLe _ _ _) _ _ = Refl
     isSizeTySubstLocal _ _ (TSizeSub _ _) _ _ = Refl
-    isSizeTySubstLocal _ _ (TDelayed _ _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TDelayed _ _ _ _) _ _ = Refl
     isSizeTySubstLocal _ _ (TSizeArr _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ TSort _ _ = Refl
+    isSizeTySubstLocal _ _ (TTypeHead _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ TLevity _ ns0 = case ns0 of {}
+    isSizeTySubstLocal _ _ (TLevVal _) _ _ = Refl
+    isSizeTySubstLocal _ _ TRuntimeRep _ ns0 = case ns0 of {}
+    isSizeTySubstLocal _ _ (TRepBoxed _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TRepScalar _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TRepTuple _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TRepSum _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TStatePrim _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TUnboxedTuple _ _) _ _ = Refl
+    isSizeTySubstLocal _ _ (TUnboxedSum _ _) _ _ = Refl
 
 -- | Helper: @arrsTy cbs rB@ is never a size sort when @rB@ is not.
 arrsTyIsSizeFalse :: foreach (cbs :: List LamB) (rB :: Ty) -> isSizeTy rB :~: False -> isSizeTy (arrsTy cbs rB) :~: False
@@ -2218,8 +2303,8 @@ castTrick2 sig shA w a1 a2 w1 w2 fw eqSh ns1 ns2 hk1 hk2 eqA12 (MkEnt (MkEntWitn
                                         de2_5 = coerWkTy sig w3 e2_3 wk35 de2_3
                                         hka1_5 = coerWkKindType sig w3 a1_3 [Zero, Zero] wk35 hka1_3
                                         hka2_5 = coerWkKindType sig w3 a2_3 [Zero, Zero] wk35 hka2_3
-                                        dCast1 = TyCast de1_5 (CVar (EThere EHere)) hka1_5
-                                        dCast2 = TyCast de2_5 (CVar EHere) hka2_5
+                                        dCast1 = TyCast de1_5 (CVar (EThere EHere)) (liftedResult hka1_5)
+                                        dCast2 = TyCast de2_5 (CVar EHere) (liftedResult hka2_5)
                                         eqA12_5 = tyEqWk sig w w5 th05 a1 a2 cc wk05 eqA12
                                         srA5 = semRelWkAt sig shA w w5 th05 a1 w1 w2 fw ww05 srA
                                         cu1 = coerCtxClosedTy sig wa1 ea1 cca1 dea1
@@ -2270,9 +2355,9 @@ semRelNotSize TSize (MkSemRel _ Refl sr) = case sr of {}
 semRelNotSize TExtSize (MkSemRel _ Refl sr) = case sr of {}
 semRelNotSize (TCon _) _ = Refl
 semRelNotSize (TApp _ _) _ = Refl
-semRelNotSize (TArr _ _ _ _ _) _ = Refl
+semRelNotSize (TArr _ _ _ _ _ _ _) _ = Refl
 semRelNotSize (TPi _ _ _ _ _) _ = Refl
-semRelNotSize (TCoArr _ _ _) _ = Refl
+semRelNotSize (TCoArr _ _ _ _ _) _ = Refl
 semRelNotSize (TCoArrR _ _ _) _ = Refl
 semRelNotSize (TVar _) _ = Refl
 semRelNotSize (TAll _ _ _ _) _ = Refl
@@ -2298,8 +2383,20 @@ semRelNotSize TSizeInfty _ = Refl
 semRelNotSize (TSizeLt _ _ _) _ = Refl
 semRelNotSize (TSizeLe _ _ _) _ = Refl
 semRelNotSize (TSizeSub _ _) _ = Refl
-semRelNotSize (TDelayed _ _ _) _ = Refl
+semRelNotSize (TDelayed _ _ _ _) _ = Refl
 semRelNotSize (TSizeArr _ _) _ = Refl
+semRelNotSize TSort _ = Refl
+semRelNotSize (TTypeHead _ _) _ = Refl
+semRelNotSize TLevity (MkSemRel _ Refl sr) = case sr of {}
+semRelNotSize (TLevVal _) _ = Refl
+semRelNotSize TRuntimeRep (MkSemRel _ Refl sr) = case sr of {}
+semRelNotSize (TRepBoxed _) _ = Refl
+semRelNotSize (TRepScalar _) _ = Refl
+semRelNotSize (TRepTuple _) _ = Refl
+semRelNotSize (TRepSum _) _ = Refl
+semRelNotSize (TStatePrim _) _ = Refl
+semRelNotSize (TUnboxedTuple _ _) _ = Refl
+semRelNotSize (TUnboxedSum _ _) _ = Refl
 
 -- | Any type equal in 'TyEq' to a type inhabiting 'SemRel' is not a size sort.
 tyEqNotSize :: foreach (t1 :: Ty) (t2 :: Ty) -> TyEq sig w t1 t2 -> SemRel sig w t1 u1 u2 -> isSizeTy t2 :~: False
@@ -2307,9 +2404,9 @@ tyEqNotSize _ TSize (MkTyEq _ Refl Refl _) (MkSemRel _ Refl sr) = case sr of {}
 tyEqNotSize _ TExtSize (MkTyEq _ Refl Refl _) (MkSemRel _ Refl sr) = case sr of {}
 tyEqNotSize _ (TCon _) _ _ = Refl
 tyEqNotSize _ (TApp _ _) _ _ = Refl
-tyEqNotSize _ (TArr _ _ _ _ _) _ _ = Refl
+tyEqNotSize _ (TArr _ _ _ _ _ _ _) _ _ = Refl
 tyEqNotSize _ (TPi _ _ _ _ _) _ _ = Refl
-tyEqNotSize _ (TCoArr _ _ _) _ _ = Refl
+tyEqNotSize _ (TCoArr _ _ _ _ _) _ _ = Refl
 tyEqNotSize _ (TCoArrR _ _ _) _ _ = Refl
 tyEqNotSize _ (TVar _) _ _ = Refl
 tyEqNotSize _ (TAll _ _ _ _) _ _ = Refl
@@ -2335,8 +2432,20 @@ tyEqNotSize _ TSizeInfty _ _ = Refl
 tyEqNotSize _ (TSizeLt _ _ _) _ _ = Refl
 tyEqNotSize _ (TSizeLe _ _ _) _ _ = Refl
 tyEqNotSize _ (TSizeSub _ _) _ _ = Refl
-tyEqNotSize _ (TDelayed _ _ _) _ _ = Refl
+tyEqNotSize _ (TDelayed _ _ _ _) _ _ = Refl
 tyEqNotSize _ (TSizeArr _ _) _ _ = Refl
+tyEqNotSize _ TSort _ _ = Refl
+tyEqNotSize _ (TTypeHead _ _) _ _ = Refl
+tyEqNotSize _ TLevity (MkTyEq _ Refl Refl _) (MkSemRel _ Refl sr) = case sr of {}
+tyEqNotSize _ (TLevVal _) _ _ = Refl
+tyEqNotSize _ TRuntimeRep (MkTyEq _ Refl Refl _) (MkSemRel _ Refl sr) = case sr of {}
+tyEqNotSize _ (TRepBoxed _) _ _ = Refl
+tyEqNotSize _ (TRepScalar _) _ _ = Refl
+tyEqNotSize _ (TRepTuple _) _ _ = Refl
+tyEqNotSize _ (TRepSum _) _ _ = Refl
+tyEqNotSize _ (TStatePrim _) _ _ = Refl
+tyEqNotSize _ (TUnboxedTuple _ _) _ _ = Refl
+tyEqNotSize _ (TUnboxedSum _ _) _ _ = Refl
 
 -- | Extract 'ModeLRestriction' from a 'TermBinderKind'.
 tbkToModeLRestriction :: TermBinderKind sig tm a st -> ModeLRestriction sig tm a
@@ -2423,11 +2532,11 @@ closeSubKindIdx sig g w0 w th sl t _ ik sub hk =
 -- | Thinning-based closing substitutions leave the index type of a closed fragment-F 'IdxKindF' unchanged.
 idxKindFActThinTy ::
     foreach (th :: Thin) (c :: Nat) (sl :: List CloseItem) (t :: Ty) ->
-    IdxKindF sig (KTy t) ->
+    IdxKindF sig (KVal t) ->
     actTyThin th c sl t :~: t
 idxKindFActThinTy th c sl (TCon d) (IKFData _) = actTyThinCon th c sl d
-idxKindFActThinTy th c sl (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2)) (IKFFun _ _) =
-    case actTyThinArr th c sl ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2) of
+idxKindFActThinTy th c sl (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany _ _ (TCon d1) (TCon d2)) (IKFFun _ _) =
+    case actTyThinArrLifted th c sl ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2) of
         Refl -> case actTyThinMatchFlag th c sl Unmatchable of
             Refl -> case actTyThinMultMany th c sl of
                 Refl -> case actTyThinCon th c sl d1 of
@@ -2593,7 +2702,7 @@ actTyThinArrsTy ::
     actTyThin th c sl (arrsTy cbs rB) :~: arrsTy (actLamBsThin th c sl cbs) (actTyThin th c sl rB)
 actTyThinArrsTy _ _ _ [] _ = Refl
 actTyThinArrsTy th c sl (MkLamB tm mp a : bs) rB =
-    case actTyThinArr th c sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs rB) of
+    case actTyThinArrLifted th c sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs rB) of
         Refl -> case actTyThinMatchFlag th c sl Unmatchable of
             Refl -> case actTyThinArrsTy th c sl bs rB of Refl -> Refl
 
@@ -2912,6 +3021,22 @@ parNomShiftLocal c a p = case p of
         UIntAdd _ l r -> PNIntAdd (parNomShiftLocal c l pa) (parNomShiftLocal c r pb)
     PNIntAddValues -> case a of
         UIntAdd _ (ULit (LInt _)) (ULit (LInt _)) -> PNIntAddValues
+    PNPrimOp1 pa -> case a of
+        UPrimOp1 _ _ x -> PNPrimOp1 (parNomShiftLocal c x pa)
+    PNPrimOp1Val eq -> case a of
+        UPrimOp1 _ _ (ULit _) -> PNPrimOp1Val eq
+    PNPrimOp2 pa pb -> case a of
+        UPrimOp2 _ _ l r -> PNPrimOp2 (parNomShiftLocal c l pa) (parNomShiftLocal c r pb)
+    PNPrimOp2Val eq -> case a of
+        UPrimOp2 _ _ (ULit _) (ULit _) -> PNPrimOp2Val eq
+    PNUSum pa -> case a of
+        UUSum _ x -> PNUSum (parNomShiftLocal c x pa)
+    PNCaseUSum ps palts -> case a of
+        UCaseUSum s alts -> PNCaseUSum (parNomShiftLocal c s ps) (parNomShiftsLocal c alts palts)
+    PNMatchUSum pa palts -> case a of
+        UCaseUSum (UUSum tag x) alts -> case parNomTargets alts palts of
+            Is alts' -> case shiftNthU c alts' tag of
+                Refl -> PNMatchUSum (parNomShiftLocal c x pa) (parNomShiftsLocal c alts palts)
     PNCaseLit ps pa pd -> case a of
         UCaseLit s _ as def -> PNCaseLit (parNomShiftLocal c s ps) (parNomShiftsLocal (Succ c) as pa) (parNomShiftLocal (Succ c) def pd)
     PNMatchLit pa pd -> case a of
@@ -3200,7 +3325,7 @@ stripTelFix sig gBase mctxBase w0 rB w th slBase1 slBase2 tailPre1 tailPre2 kOff
                 Refl ->
                     let rl1 = MkReachesLam (actUThin th (Succ Zero) (eraseCloseSub slAll1) (eraseE (lamsE (telLift (Succ (addNat j kOff)) bs) caseBody))) red1
                         rl2 = MkReachesLam (actUThin th (Succ Zero) (eraseCloseSub slAll2) (eraseE (lamsE (telLift (Succ (addNat j kOff)) bs) caseBody))) red2
-                     in case actTyThinArr th Zero slBase1 tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs rB) of
+                     in case actTyThinArrLifted th Zero slBase1 tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs rB) of
                             Refl -> case actTyThinMatchFlag th Zero slBase1 Unmatchable of
                                 Refl ->
                                     MkSemRel
@@ -3474,7 +3599,7 @@ fixNatLoop ::
         (sl2 :: List CloseItem)
         (n :: Nat) ->
     Lookup sig d (NatDecl m d) ->
-    HasType sig (appendCtx g w0) (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) ->
+    HasType sig (appendCtx g w0) (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA TypeHeadLifted TypeHeadLifted (TCon d) (arrsTy cbs rB)) ->
     FTelKinds sig (appendCtx g w0) (appendModeCtx mctx (coerModeCtx w0)) cbs (modeOfGround tm : appendModeCtx mctx (coerModeCtx w0)) mctxTel ->
     TermBinderKind sig ModeP (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) stIh ->
     isSizeTy rB :~: False ->
@@ -3716,8 +3841,8 @@ fixNatLoop sig w0 g mctx d a tm mp cbs rB q r z tm2 mp2 a2 s mfA mpA w th sl1 sl
                                                                                                                                                     (parNomStarCaseUnary (Succ d) (Succ Zero) predU (actUsThin thAll Zero (eraseCloseSub (appendClose pre0 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d (Succ predN)) : shiftCloseSubThin thFin sl0))) altsU) StarRefl)
                                                                                                                                                     (parNomStarBeta @sig (actUThin thAll (Succ Zero) (eraseCloseSub (appendClose pre0 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d (Succ predN)) : shiftCloseSubThin thFin sl0))) (eraseE sStepBody)) predU)
                                                                                                                                                 )
-                                                             in case actTyThinArr th Zero sl1 tm mfA mpA (TCon d) (arrsTy cbs rB) of
-                                                                    Refl -> case actTyThinArr th Zero sl2 tm mfA mpA (TCon d) (arrsTy cbs rB) of
+                                                             in case actTyThinArrLifted th Zero sl1 tm mfA mpA (TCon d) (arrsTy cbs rB) of
+                                                                    Refl -> case actTyThinArrLifted th Zero sl2 tm mfA mpA (TCon d) (arrsTy cbs rB) of
                                                                         Refl -> case shiftTyThinArrLocal thFin tm (actTyThin th Zero sl1 mfA) (actTyThin th Zero sl1 mpA) (TCon d) (actTyThin th Zero sl1 (arrsTy cbs rB)) of
                                                                             Refl -> case shiftTyThinArrLocal thFin tm (actTyThin th Zero sl2 mfA) (actTyThin th Zero sl2 mpA) (TCon d) (actTyThin th Zero sl2 (arrsTy cbs rB)) of
                                                                                 Refl -> case shiftTyThinConLocal thFin d of
@@ -3788,7 +3913,9 @@ fixNatLoop sig w0 g mctx d a tm mp cbs rB q r z tm2 mp2 a2 s mfA mpA w th sl1 sl
                                                                                                                                                                                                         srS
                                     )
   where
-    shiftTyThinArrLocal :: foreach (th0 :: Thin) (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (a0 :: Ty) (b0 :: Ty) -> shiftTyThin th0 (TArr tm0 mf0 mp0 a0 b0) :~: TArr tm0 (shiftTyThin th0 mf0) (shiftTyThin th0 mp0) (shiftTyThin th0 a0) (shiftTyThin th0 b0)
+    shiftTyThinArrLocal ::
+        foreach (th0 :: Thin) (tm0 :: TermMode) (mf0 :: Ty) (mp0 :: Ty) (a0 :: Ty) (b0 :: Ty) ->
+        shiftTyThin th0 (TArr tm0 mf0 mp0 TypeHeadLifted TypeHeadLifted a0 b0) :~: TArr tm0 (shiftTyThin th0 mf0) (shiftTyThin th0 mp0) TypeHeadLifted TypeHeadLifted (shiftTyThin th0 a0) (shiftTyThin th0 b0)
     shiftTyThinArrLocal [] _ _ _ _ _ = Refl
     shiftTyThinArrLocal (c0 : cs) tm0 mf0 mp0 a0 b0 = shiftTyThinArrLocal cs tm0 (shiftTy c0 mf0) (shiftTy c0 mp0) (shiftTy c0 a0) (shiftTy c0 b0)
     shiftTyThinConLocal :: foreach (th0 :: Thin) (d0 :: Nat) -> shiftTyThin th0 (TCon d0) :~: TCon d0
@@ -3832,7 +3959,7 @@ fixNatRLoop ::
     TermBinderKind sig ModeP (RetIhTy (lamsLen Zero cbs) (arrsTy cbs rB)) stIh ->
     isSizeTy rB :~: False ->
     FHasKind sig (appendCtx g w0) (appendModeCtx mctx (coerModeCtx w0)) (TPi tm vis mpA (TCon d) (arrsTy cbs rB)) KType ->
-    FHasKind sig (telCtx (telLift Zero cbs) (ERet (TCon d) : appendCtx g w0)) mctxTel i (KTy (TCon d)) ->
+    FHasKind sig (telCtx (telLift Zero cbs) (ERet (TCon d) : appendCtx g w0)) mctxTel i (KVal (TCon d)) ->
     FCoHas sig (telCtx (telLift Zero cbs) (ERet (TCon d) : appendCtx g w0)) mctxTel co i (TVar (lamsLen Zero cbs)) ->
     CPModeOk sig g mctx w0 w th sl1 sl2 ->
     ClosingPair sig g w0 w th sl1 sl2 ->
@@ -4017,7 +4144,7 @@ fixNatRLoop sig w0 g mctx d a tm vis mp cbs rB q i co r z tm2 vis2 mp2 a2 s mpA 
                                                                                                 dc2 = closeSubCo sig gTel w0 wFin thAll (appendClose preFin2 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl2)) co (closingPairRight cpFin) (fCoHasToCoHas fco)
                                                                                                 eqI12 = lemmaKMasked sig gTel mctxOutLoc w0 wFin thAll (appendClose preFin1 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl1)) (appendClose preFin2 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl2)) i ccFin subFin1 subFin2 (cpModeToJoinMask sig gTel mctxOutLoc w0 wFin thAll (appendClose preFin1 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl1)) (appendClose preFin2 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl2)) okFin cpFin) fi
                                                                                                 eqICo1 = coFn wFin thAll (appendClose preFin1 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl1)) (appendClose preFin2 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl2)) mctxOutLoc Refl okFin cpFin
-                                                                                                hkZero = reflectKind sig wFin (natValue d Zero) (groundValueInCoer sig wFin d (natValue d Zero) ccFin decl (NatValue Zero))
+                                                                                                hkZero = reflectKind sig wFin (natValue d Zero) (groundValueInCoer sig wFin d (natValue d Zero) ccFin decl (NatValue Zero)) (liftedResult (KCon lk))
                                                                                                 erCo =
                                                                                                     ERelCoer
                                                                                                         (actTyThin thAll Zero (appendClose preFin1 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d Zero) : shiftCloseSubThin thFin sl1)) i)
@@ -4110,7 +4237,7 @@ fixNatRLoop sig w0 g mctx d a tm vis mp cbs rB q i co r z tm2 vis2 mp2 a2 s mpA 
                                                                                                     hkDFin = natDeclHasKind lk :: HasKind sig wFin (TCon d) KType
                                                                                                     dPred = groundValueInWorld sig wFin d predE fwFin decl (NatValue predN)
                                                                                                     erPred = ERelRet (TCon d) (TCon d) predE predE Refl Refl hkDFin hkDFin dPred dPred (tyEqRefl sig wFin (TCon d)) (MkSemRel (ShCon d) Refl (SRGround (GroundSettlement predE decl (NatValue predN) StarRefl StarRefl)))
-                                                                                                    hkSucc = reflectKind sig wFin (natValue d (Succ predN)) (groundValueInCoer sig wFin d (natValue d (Succ predN)) ccFin decl (NatValue (Succ predN)))
+                                                                                                    hkSucc = reflectKind sig wFin (natValue d (Succ predN)) (groundValueInCoer sig wFin d (natValue d (Succ predN)) ccFin decl (NatValue (Succ predN))) (liftedResult (KCon lk))
                                                                                                     erCo =
                                                                                                         ERelCoer
                                                                                                             (actTyThin thAll Zero (appendClose preFin1 (MkCloseItem (RANom (CoRefl unitBody)) (natValue d (Succ predN)) : shiftCloseSubThin thFin sl1)) i)
@@ -4387,6 +4514,12 @@ stepReflectLocal (ECaseMatch _ _ _ _) _ = Refl
 stepReflectLocal (ESolo _) st = case st of {}
 stepReflectLocal (ECaseSolo _ _) _ = Refl
 stepReflectLocal (EIntAdd _ _ _) _ = Refl
+stepReflectLocal (EPrimOp1 _ _ _) _ = Refl
+stepReflectLocal (EPrimOp2 _ _ _ _) _ = Refl
+stepReflectLocal (EUTuple _ _ _) _ = Refl
+stepReflectLocal (ECaseUTuple _ _ _) _ = Refl
+stepReflectLocal (EUSum _ _ _ _) _ = Refl
+stepReflectLocal (ECaseUSum _ _ _) _ = Refl
 stepReflectLocal (ECaseLit _ _ _ _ _) _ = Refl
 stepReflectLocal (ECase _ _ _ _) _ = Refl
 stepReflectLocal (ECaseR _ _ _ _ _ _) _ = Refl
@@ -4431,7 +4564,7 @@ actTyThinWkSuccZero ::
 actTyThinWkSuccZero th sl t = case actTyThinWk th [Zero] (Succ Zero) sl t of Refl -> Refl
 
 -- | Every fragment-F index kind's underlying type satisfies @reflect (unreflect k0) == k0@.
-idxKindReflectUnreflect :: IdxKindF sig (KTy k0) -> reflect (unreflect k0) :~: k0
+idxKindReflectUnreflect :: IdxKindF sig (KVal k0) -> reflect (unreflect k0) :~: k0
 idxKindReflectUnreflect (IKFData _) = Refl
 idxKindReflectUnreflect (IKFFun _ _) = Refl
 idxKindReflectUnreflect IKFMatch = Refl
@@ -4461,24 +4594,24 @@ asTyEqPiP Refl x = x
 hasKindDataIdxIsLeaf ::
     forall w d.
     foreach (sig :: Sig) (t :: Ty) ->
-    HasKind sig w t (KTy (TCon d)) ->
+    HasKind sig w t (KVal (TCon d)) ->
     tyShape t :~: ShLeaf
-hasKindDataIdxIsLeaf _ _ (KVarT _) = Refl
-hasKindDataIdxIsLeaf _ _ (KVarTR _) = Refl
-hasKindDataIdxIsLeaf _ _ (KVarR _) = Refl
-hasKindDataIdxIsLeaf _ _ (KVarO _) = Refl
+hasKindDataIdxIsLeaf _ _ (KVarT _ _) = Refl
+hasKindDataIdxIsLeaf _ _ (KVarTR _ _) = Refl
+hasKindDataIdxIsLeaf _ _ (KVarR _ _) = Refl
+hasKindDataIdxIsLeaf _ _ (KVarO _ _) = Refl
 hasKindDataIdxIsLeaf _ _ (KHidden trk _) = case trk of {}
 hasKindDataIdxIsLeaf _ _ (KIdxFamily _ _ _) = Refl
 hasKindDataIdxIsLeaf _ (TApp _ a) (KApp _ _ trk) =
-    case substKindTRK @Zero @(typeRepl a) trk :: TypeRetKind (KTy (TCon d)) of {}
+    case substKindTRK @Zero @(typeRepl a) trk :: TypeRetKind (KVal (TCon d)) of {}
 hasKindDataIdxIsLeaf _ (TCApp _ co) (KCApp _ _ trk) =
-    case substKindTRK @Zero @(coerRepl co) trk :: TypeRetKind (KTy (TCon d)) of {}
+    case substKindTRK @Zero @(coerRepl co) trk :: TypeRetKind (KVal (TCon d)) of {}
 hasKindDataIdxIsLeaf _ _ (KCast sh _ _) = case sh of {}
 hasKindDataIdxIsLeaf _ _ (KPro _ _ _ _ _) = Refl
-hasKindDataIdxIsLeaf _ _ (KTm _ _) = Refl
+hasKindDataIdxIsLeaf _ _ (KTm _ _ _) = Refl
 
 -- | Every closed fragment-F index kind has a non-size type.
-idxKindNotSize :: IdxKindF sig (KTy a) -> isSizeTy a :~: False
+idxKindNotSize :: IdxKindF sig (KVal a) -> isSizeTy a :~: False
 idxKindNotSize (IKFData _) = Refl
 idxKindNotSize (IKFFun _ _) = Refl
 idxKindNotSize IKFMatch = Refl
@@ -4720,7 +4853,7 @@ fCoHasDevoidShape sig gExtra g _ w0 w th sl1 _ (CoStep e e') _ _ ccE _ (FCStep i
         fw0 = closingPairBaseWorld cp
      in case relCtxExtra ccE (cpModeRelCtx ok (worldCoerCtx fw0)) of
             Refl ->
-                let hk' = reflectKind sig (appendCtx gExtra (appendCtx g w0)) e' d'
+                let hk' = reflectKind sig (appendCtx gExtra (appendCtx g w0)) e' d' (liftedResult (idxKindFHasKindLocal ik))
                  in case actTyThinTmLocal th (lenCtx gExtra) sl1 e of
                         Refl -> case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (reflect e') sub1 hk' of
                             Refl -> symEqLocal (tyShapeReflectTyped e' d' (idxKindNotSize ik))
@@ -4731,19 +4864,19 @@ fCoHasDevoidShape sig gExtra g _ w0 w th sl1 _ (CoCall f kos) _ _ ccE _ (FCCall 
      in case fCallArgsTs sig (appendCtx gExtra (appendCtx g w0)) kos fargs of
             Is2 ts1 ts2 -> case relCtxExtra ccE (cpModeRelCtx ok (worldCoerCtx fw0)) of
                 Refl ->
-                    let hk1 = reflectKind sig (appendCtx gExtra (appendCtx g w0)) (applyArgs f (unreflects ts1)) d1
-                        hk2 = reflectKind sig (appendCtx gExtra (appendCtx g w0)) (applyArgs f (unreflects ts2)) d2
+                    let hk1 = reflectKind sig (appendCtx gExtra (appendCtx g w0)) (applyArgs f (unreflects ts1)) d1 (liftedResult (idxKindFHasKindLocal ik))
+                        hk2 = reflectKind sig (appendCtx gExtra (appendCtx g w0)) (applyArgs f (unreflects ts2)) d2 (liftedResult (idxKindFHasKindLocal ik))
                      in case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (reflect (applyArgs f (unreflects ts1))) sub1 hk1 of
                             Refl -> case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (reflect (applyArgs f (unreflects ts2))) sub1 hk2 of
                                 Refl -> case tyShapeReflectTyped (applyArgs f (unreflects ts1)) d1 (idxKindNotSize ik) of
                                     Refl -> case tyShapeReflectTyped (applyArgs f (unreflects ts2)) d2 (idxKindNotSize ik) of Refl -> Refl
-fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (CoCoArr e1 e2 b) (TCoArr t1 s1 b1) (TCoArr t2 s2 _) ccE (DCCoArr d1 d2 dbOuter) (FCCoArr _ _ _ _ _ _ _ _ _ hb2 _ _ fe1 fe2 fb dbInner) ok cp =
+fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (CoCoArr e1 e2 b) (TCoArr k1 k1' t1 s1 b1) (TCoArr k2 k2' t2 s2 _) ccE (DCCoArr d1 d2 dbOuter) (FCCoArr _ _ _ _ _ _ _ _ _ hb2 _ _ fe1 fe2 fb dbInner) ok cp =
     let sub1 = toIrrelCloseSub (closingPairLeft cp)
      in case coEnds sig (ECoer t1 s1 : appendCtx gExtra (appendCtx g w0)) b (fCoHasToCoHas fb) of
             Is2 _ b2 ->
                 let cTrans = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
-                 in case actTyThinCoArr th (lenCtx gExtra) sl1 t1 s1 b1 of
-                        Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 t2 s2 (instCo (shiftTy (Succ Zero) b2) cTrans) of
+                 in case actTyThinCoArr th (lenCtx gExtra) sl1 k1 k1' t1 s1 b1 of
+                        Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 k2 k2' t2 s2 (instCo (shiftTy (Succ Zero) b2) cTrans) of
                             Refl -> case fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 e1 t1 t2 ccE d1 fe1 ok cp of
                                 Refl -> case fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 e2 s1 s2 ccE d2 fe2 ok cp of
                                     Refl ->
@@ -4779,16 +4912,16 @@ fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (CoFieldR Zero _ _ _ _ r0) _
                         Refl -> tyShapeConAppProj d d [actTyThin th (lenCtx gExtra) sl1 k1, actTyThin th (lenCtx gExtra) sl1 a1, actTyThin th (lenCtx gExtra) sl1 b1] [actTyThin th (lenCtx gExtra) sl1 k2, actTyThin th (lenCtx gExtra) sl1 a2, actTyThin th (lenCtx gExtra) sl1 b2] eq (lookupActTys th (lenCtx gExtra) sl1 [k1, a1, b1] l1) (lookupActTys th (lenCtx gExtra) sl1 [k2, a2, b2] l2)
 fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (CoCoArrL r0) t1 u1 ccE (DCCoArrL dr) (FCCoArrL fr) ok cp =
     case rcoEnds sig (appendCtx gExtra (appendCtx g w0)) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr _ t2 b1) (TCoArr _ u2 b2) ->
-            case actTyThinCoArr th (lenCtx gExtra) sl1 t1 t2 b1 of
-                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 u1 u2 b2 of
-                    Refl -> case fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ccE dr fr ok cp of Refl -> Refl
+        Is2 (TCoArr k1 k1' _ t2 b1) (TCoArr k2 k2' _ u2 b2) ->
+            case actTyThinCoArr th (lenCtx gExtra) sl1 k1 k1' t1 t2 b1 of
+                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 k2 k2' u1 u2 b2 of
+                    Refl -> case fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ccE dr fr ok cp of Refl -> Refl
 fCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (CoCoArrR r0) t2 u2 ccE (DCCoArrR dr) (FCCoArrR fr) ok cp =
     case rcoEnds sig (appendCtx gExtra (appendCtx g w0)) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr t1 _ b1) (TCoArr u1 _ b2) ->
-            case actTyThinCoArr th (lenCtx gExtra) sl1 t1 t2 b1 of
-                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 u1 u2 b2 of
-                    Refl -> case fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ccE dr fr ok cp of Refl -> Refl
+        Is2 (TCoArr k1 k1' t1 _ b1) (TCoArr k2 k2' u1 _ b2) ->
+            case actTyThinCoArr th (lenCtx gExtra) sl1 k1 k1' t1 t2 b1 of
+                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 k2 k2' u1 u2 b2 of
+                    Refl -> case fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ccE dr fr ok cp of Refl -> Refl
 
 -- | Companion shape-preservation lemma for 'FRCoHas' under 'DevoidRCo'.
 fRCoHasDevoidShape ::
@@ -4843,15 +4976,15 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunDom r0) a1 a2 ccE (D
              in case v1 of
                     OrdinaryFun -> case v2 of
                         OrdinaryFun -> case t1 of
-                            TArr tm1 mf1 mp1 _ b1 -> case t2 of
-                                TArr tm2 mf2 mp2 _ b2 ->
-                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 a2 b2 of
+                            TArr tm1 mf1 mp1 h11 h12 _ b1 -> case t2 of
+                                TArr tm2 mf2 mp2 h21 h22 _ b2 ->
+                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
+                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of Refl -> Refl
                         RetainedFun -> case t1 of
-                            TArr tm1 mf1 mp1 _ b1 -> case t2 of
+                            TArr tm1 mf1 mp1 h11 h12 _ b1 -> case t2 of
                                 TPi tm2 vis2 mp2 _ b2 ->
-                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 a1 b1 of
+                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
                                         Refl -> case actTyThinPi th (lenCtx gExtra) sl1 tm2 vis2 mp2 a2 b2 of
                                             Refl -> case eq of {}
                     RetainedFun -> case v2 of
@@ -4863,9 +4996,9 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunDom r0) a1 a2 ccE (D
                                             Refl -> case eq of Refl -> Refl
                         OrdinaryFun -> case t1 of
                             TPi tm1 vis1 mp1 _ b1 -> case t2 of
-                                TArr tm2 mf2 mp2 _ b2 ->
+                                TArr tm2 mf2 mp2 h21 h22 _ b2 ->
                                     case actTyThinPi th (lenCtx gExtra) sl1 tm1 vis1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 a2 b2 of
+                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of {}
 fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ ccE (DRCFunInst dr) (FRCFunInst v1 v2 fr hk1 hk2 fe) ok cp =
     case rcoEnds sig (appendCtx gExtra (appendCtx g w0)) r0 (fRCoHasToRCoHas fr) of
@@ -4875,17 +5008,17 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ ccE (
              in case v1 of
                     OrdinaryFun -> case v2 of
                         OrdinaryFun -> case t1 of
-                            TArr tm1 mf1 mp1 a1 b1 -> case t2 of
-                                TArr tm2 mf2 mp2 a2 b2 ->
-                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 a2 b2 of
+                            TArr tm1 mf1 mp1 h11 h12 a1 b1 -> case t2 of
+                                TArr tm2 mf2 mp2 h21 h22 a2 b2 ->
+                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
+                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case substShiftTy Zero (termRepl (ECastR e (RCoSym (RCoFunDom r0)))) b1 of
                                                 Refl -> case substShiftTy Zero (termRepl e) b2 of
                                                     Refl -> case eq of Refl -> Refl
                         RetainedFun -> case t1 of
-                            TArr tm1 mf1 mp1 a1 b1 -> case t2 of
+                            TArr tm1 mf1 mp1 h11 h12 a1 b1 -> case t2 of
                                 TPi tm2 vis2 mp2 a2 b2 ->
-                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 a1 b1 of
+                                    case actTyThinArr th (lenCtx gExtra) sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
                                         Refl -> case actTyThinPi th (lenCtx gExtra) sl1 tm2 vis2 mp2 a2 b2 of
                                             Refl -> case eq of {}
                     RetainedFun -> case v2 of
@@ -4899,7 +5032,7 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ ccE (
                                                     Refl -> case actTyThinPi th (lenCtx gExtra) sl1 tm2 vis2 mp2 a2 b2 of
                                                         Refl ->
                                                             let de2 = fHasTypeToHasType fe
-                                                                de1 = TyCastR de2 (RCSym (RCFunDom v1 v2 (fRCoHasToRCoHas fr))) (groundDeclKindLocal decl1)
+                                                                de1 = TyCastR de2 (RCSym (RCFunDom v1 v2 (fRCoHasToRCoHas fr))) (liftedResult (groundDeclKindLocal decl1))
                                                              in case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (instTm b1 (ECastR e (RCoSym (RCoFunDom r0)))) sub1 (kindSubst sig Zero (ERet a1 : appendCtx gExtra (appendCtx g w0)) (appendCtx gExtra (appendCtx g w0)) (RANom (CoRefl unitBody)) (ECastR e (RCoSym (RCoFunDom r0))) b1 (SZ (Is (ERet a1)) (HitRet (Is (ECastR e (RCoSym (RCoFunDom r0)))) (toIrrel de1))) (fHasKindToHasKind fb1)) of
                                                                     Refl -> case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (instTm b2 e) sub1 (kindSubst sig Zero (ERet a2 : appendCtx gExtra (appendCtx g w0)) (appendCtx gExtra (appendCtx g w0)) (RANom (CoRefl unitBody)) e b2 (SZ (Is (ERet a2)) (HitRet (Is e) (toIrrel de2))) (fHasKindToHasKind fb2)) of
                                                                         Refl -> case tyShapeInstTmTyped b1 (ECastR e (RCoSym (RCoFunDom r0))) (toIrrel de1) Refl of
@@ -4909,23 +5042,23 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ ccE (
                                                                                         Refl -> case eq of Refl -> Refl
                         OrdinaryFun -> case t1 of
                             TPi tm1 vis1 mp1 a1 b1 -> case t2 of
-                                TArr tm2 mf2 mp2 a2 b2 ->
+                                TArr tm2 mf2 mp2 h21 h22 a2 b2 ->
                                     case actTyThinPi th (lenCtx gExtra) sl1 tm1 vis1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 a2 b2 of
+                                        Refl -> case actTyThinArr th (lenCtx gExtra) sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of {}
 fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoCoInst r0 c0) _ _ ccE (DRCCoInst dr _) (FRCCoInst fr hk1 hk2 fc) ok cp =
     case rcoEnds sig (appendCtx gExtra (appendCtx g w0)) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        Is2 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
             case hk1 of
                 FKCoArr _ _ _ _ fb1 nv1 -> case hk2 of
                     FKCoArr _ _ _ _ fb2 nv2 ->
                         let sub1 = toIrrelCloseSub (closingPairLeft cp)
-                            eq = fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ccE dr fr ok cp
+                            eq = fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ccE dr fr ok cp
                             c1 = CoTrans (CoCoArrL r0) (CoTrans c0 (CoSym (CoCoArrR r0)))
                             dc2 = fCoHasToCoHas fc
                             dc1 = CTrans (CCoArrL (fRCoHasToRCoHas fr)) (CTrans dc2 (CSym (CCoArrR (fRCoHasToRCoHas fr))))
-                         in case actTyThinCoArr th (lenCtx gExtra) sl1 t1 t2 b1 of
-                                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 u1 u2 b2 of
+                         in case actTyThinCoArr th (lenCtx gExtra) sl1 k1 k1' t1 t2 b1 of
+                                Refl -> case actTyThinCoArr th (lenCtx gExtra) sl1 k2 k2' u1 u2 b2 of
                                     Refl -> case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (instCo b1 c1) sub1 (kindSubst sig Zero (ECoer t1 t2 : appendCtx gExtra (appendCtx g w0)) (appendCtx gExtra (appendCtx g w0)) (RANom c1) (ETy unitBody) b1 (SZ (Is (ECoer t1 t2)) (HitCoer (Is c1) dc1)) (fHasKindToHasKind fb1)) of
                                         Refl -> case tyShapeActTyThinLoc sig g w0 w th sl1 gExtra (instCo b2 c0) sub1 (kindSubst sig Zero (ECoer u1 u2 : appendCtx gExtra (appendCtx g w0)) (appendCtx gExtra (appendCtx g w0)) (RANom c0) (ETy unitBody) b2 (SZ (Is (ECoer u1 u2)) (HitCoer (Is c0) dc2)) (fHasKindToHasKind fb2)) of
                                             Refl -> case tyShapeInstCo b1 c1 nv1 of
@@ -4946,8 +5079,8 @@ fRCoHasDevoidShape sig gExtra g mctx w0 w th sl1 sl2 (RCoField Zero _ _ _ _ r0) 
 -- | Helper: any two closed fragment-F index types related by 'TyEq' are identical.
 idxKindFTyEqEq ::
     foreach (a :: Ty) (b :: Ty) ->
-    IdxKindF sig (KTy a) ->
-    IdxKindF sig (KTy b) ->
+    IdxKindF sig (KVal a) ->
+    IdxKindF sig (KVal b) ->
     TyEq sig w a b ->
     a :~: b
 idxKindFTyEqEq _ _ (IKFData _) (IKFData _) (MkTyEq _ Refl Refl _) = Refl
@@ -5012,7 +5145,7 @@ applyCoArrShift ::
     FunExtWorld sig w ->
     WfEntry sig w (ECoer l r) ->
     TyEq sig w l r ->
-    SemRel sig w (TCoArr l r (shiftTy Zero res)) u1 u2 ->
+    SemRel sig w (TCoArr k1 k2 l r (shiftTy Zero res)) u1 u2 ->
     SemRel sig w res (UApp u1 UBulletU) (UApp u2 UBulletU)
 applyCoArrShift sig w l r res u1 u2 fw we eqLR (MkSemRel _ Refl srCA) =
     case srCA of
@@ -5100,9 +5233,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ELam tm mp a body) _ (FTyLam tbk fmp fa nsA
                 sub1 = toIrrelCloseSub (closingPairLeft cp)
                 sub2 = toIrrelCloseSub (closingPairRight cp)
                 fkArr = FKArr (tbkToModeLRestriction tbk) (FKMatch Unmatchable) fmp fa frK nsA nsR
-                hkFull1 = closeSubKindType sig g w0 w th sl1 (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r)) sub1 (fHasKindToHasKind fkArr)
-                hkFull2 = closeSubKindType sig g w0 w th sl2 (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r)) sub2 (fHasKindToHasKind fkArr)
-                eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r)) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fkArr
+                hkFull1 = closeSubKindType sig g w0 w th sl1 (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (lowerTy r)) sub1 (fHasKindToHasKind fkArr)
+                hkFull2 = closeSubKindType sig g w0 w th sl2 (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (lowerTy r)) sub2 (fHasKindToHasKind fkArr)
+                eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (lowerTy r)) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fkArr
                 a1 = actTyThin th Zero sl1 a
                 a2 = actTyThin th Zero sl2 a
                 hkA1 = closeSubKindType sig g w0 w th sl1 a sub1 (fHasKindToHasKind fa)
@@ -5113,7 +5246,7 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ELam tm mp a body) _ (FTyLam tbk fmp fa nsA
                 shA = tyShape a1
                 r1 = actTyThin th Zero sl1 (lowerTy r)
                 shR = tyShape r1
-             in case actTyThinArr th Zero sl1 tm (TTm (EMatch Unmatchable)) mp a (lowerTy r) of
+             in case actTyThinArrLifted th Zero sl1 tm (TTm (EMatch Unmatchable)) mp a (lowerTy r) of
                     Refl -> case actTyThinMatchFlag th Zero sl1 Unmatchable of
                         Refl -> case actUThinLam th Zero (eraseCloseSub sl1) (eraseE body) of
                             Refl -> case actUThinLam th Zero (eraseCloseSub sl2) (eraseE body) of
@@ -5240,8 +5373,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ELamR tm vis mp (TCon d) body) (TPi _ _ _ _
                                     )
 fundTerm sig g mctx w0 w th sl1 sl2 (EApp f arg) b (FTyApp df de _) ok cp =
     case typeOfD sig (appendCtx g w0) f (fHasTypeToHasType df) of
-        Is (TArr tm mf mp a _) ->
-            case fundTerm sig g mctx w0 w th sl1 sl2 f (TArr tm mf mp a b) df ok cp of
+        Is (TArr tm mf mp _ _ a _) ->
+            case fundTerm sig g mctx w0 w th sl1 sl2 f (TArr tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) df ok cp of
                 MkFundTermRes hkF1 hkF2 eqF srF ->
                     case fundTerm sig g mctx w0 w th sl1 sl2 arg a de ok cp of
                         MkFundTermRes hkA1 hkA2 eqA srE ->
@@ -5254,8 +5387,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (EApp f arg) b (FTyApp df de _) ok cp =
                                 a1 = actTyThin th Zero sl1 a
                                 a2 = actTyThin th Zero sl2 a
                                 b1 = actTyThin th Zero sl1 b
-                             in case actTyThinArr th Zero sl1 tm mf mp a b of
-                                    Refl -> case actTyThinArr th Zero sl2 tm mf mp a b of
+                             in case actTyThinArrLifted th Zero sl1 tm mf mp a b of
+                                    Refl -> case actTyThinArrLifted th Zero sl2 tm mf mp a b of
                                         Refl -> case eqF of
                                             MkTyEq _ Refl Refl (TEqArr _ _ _ eqB) -> case srF of
                                                 MkSemRel _ Refl (SRArr _ _ fBody) -> case srE of
@@ -5273,16 +5406,12 @@ fundTerm sig g mctx w0 w th sl1 sl2 (EApp f arg) b (FTyApp df de _) ok cp =
                                                                                     srEAt
                                                                                 )
                                                                      in case hkF1 of
-                                                                            KArr _ _ _ hkB1 -> case hkF2 of
-                                                                                KArr _ _ _ hkB2 ->
+                                                                            KArr _ _ _ _ _ hkB1 -> case hkF2 of
+                                                                                KArr _ _ _ _ _ hkB2 ->
                                                                                     case actUThinApp th Zero (eraseCloseSub sl1) (eraseE f) (eraseE arg) of
                                                                                         Refl -> case actUThinApp th Zero (eraseCloseSub sl2) (eraseE f) (eraseE arg) of
                                                                                             Refl -> MkFundTermRes hkB1 hkB2 (MkTyEq (tyShape b1) Refl Refl eqB) (MkSemRel (tyShape b1) Refl srRes)
-                                                                                KArrSolo _ _ _ _ -> case srRes of {}
-                                                                                KArrPrim _ _ _ -> case srRes of {}
-                                                                            KArrSolo _ _ _ _ -> case srRes of {}
-                                                                            KArrPrim _ _ _ -> case srRes of {}
-fundTerm sig g mctx w0 w th sl1 sl2 (EApp (ELam _ _ a body) arg) _ (FTyAppBeta _ lbk _ _ nsA de _ db fr) ok cp =
+fundTerm sig g mctx w0 w th sl1 sl2 (EApp (ELam _ _ a body) arg) _ (FTyAppBeta _ lbk _ _ nsA de _ db fr _) ok cp =
     case fundTerm sig g mctx w0 w th sl1 sl2 arg a de ok cp of
         MkFundTermRes hkA1 hkA2 eqA srE ->
             let e1 = actEThin th Zero sl1 arg
@@ -5386,25 +5515,25 @@ fundTerm sig g mctx w0 w th sl1 sl2 (EApp f arg) _ (FTyAppR decl df de _ fb) ok 
                                                                                                                                         hkRes2
                                                                                                                                         eqE1ToE2
                                                                                                                                         (semRelIndexInv sig w (instTm b1 valE) (instTm b1 e1) (UApp (actUThin th Zero (eraseCloseSub sl1) (eraseE f)) (eraseE e1)) (UApp (actUThin th Zero (eraseCloseSub sl2) (eraseE f)) (eraseE e2)) fw eqValToE1 hkVal hkRes1 (MkSemRel (tyShape b1) Refl srAtVal))
-fundTerm sig g mctx w0 w th sl1 sl2 (ECoLam l r body) (TCoArr _ _ b) (FTyCoLam fk1 fk2 fl fr fb nv db) ok cp =
+fundTerm sig g mctx w0 w th sl1 sl2 (ECoLam l r body) (TCoArr k1 k2 _ _ b) (FTyCoLam fk1 fk2 fl fr fb nv db) ok cp =
     let fw = closingPairWorld sig w0 cp
         cc = worldCoerCtx fw
         sub1 = toIrrelCloseSub (closingPairLeft cp)
         sub2 = toIrrelCloseSub (closingPairRight cp)
         fkCA = FKCoArr fk1 fk2 fl fr fb nv
-        hkFull1 = closeSubKindType sig g w0 w th sl1 (TCoArr l r b) sub1 (fHasKindToHasKind fkCA)
-        hkFull2 = closeSubKindType sig g w0 w th sl2 (TCoArr l r b) sub2 (fHasKindToHasKind fkCA)
-        eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TCoArr l r b) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fkCA
+        hkFull1 = closeSubKindType sig g w0 w th sl1 (TCoArr k1 k2 l r b) sub1 (fHasKindToHasKind fkCA)
+        hkFull2 = closeSubKindType sig g w0 w th sl2 (TCoArr k1 k2 l r b) sub2 (fHasKindToHasKind fkCA)
+        eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TCoArr k1 k2 l r b) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fkCA
         eqL = lemmaKMasked sig g mctx w0 w th sl1 sl2 l cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fl
         eqR = lemmaKMasked sig g mctx w0 w th sl1 sl2 r cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) fr
         hkL2 = closeSubKind sig g w0 w th sl2 l sub2 (fHasKindToHasKind fl)
         hkR2 = closeSubKind sig g w0 w th sl2 r sub2 (fHasKindToHasKind fr)
-     in case actTyThinCoArr th Zero sl1 l r b of
-            Refl -> case actTyThinCoArr th Zero sl2 l r b of
+     in case actTyThinCoArr th Zero sl1 k1 k2 l r b of
+            Refl -> case actTyThinCoArr th Zero sl2 k1 k2 l r b of
                 Refl -> case actUThinLam th Zero (eraseCloseSub sl1) (eraseE body) of
                     Refl -> case actUThinLam th Zero (eraseCloseSub sl2) (eraseE body) of
                         Refl -> case hkFull1 of
-                            KCoArr hl1 hr1 hb1 ->
+                            KCoArr _ _ hl1 hr1 hb1 ->
                                 let nvB1 = coerNoVarKindTop sig hb1
                                     uLam1 = ULam (actUThin th (Succ Zero) (eraseCloseSub sl1) (eraseE body))
                                     uLam2 = ULam (actUThin th (Succ Zero) (eraseCloseSub sl2) (eraseE body))
@@ -5518,8 +5647,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECoLam l r body) (TCoArr _ _ b) (FTyCoLam f
     liftThinAppendLocal (_ : xs) b0 = case liftThinAppendLocal xs b0 of Refl -> Refl
 fundTerm sig g mctx w0 w th sl1 sl2 (ECoApp f co) _ (FTyCoApp df fc fb _) ok cp =
     case typeOfD sig (appendCtx g w0) f (fHasTypeToHasType df) of
-        Is (TCoArr l r b) ->
-            case fundTerm sig g mctx w0 w th sl1 sl2 f (TCoArr l r b) df ok cp of
+        Is (TCoArr k1 k2 l r b) ->
+            case fundTerm sig g mctx w0 w th sl1 sl2 f (TCoArr k1 k2 l r b) df ok cp of
                 MkFundTermRes hkF1 hkF2 _ srF ->
                     let fw = closingPairWorld sig w0 cp
                         cc = worldCoerCtx fw
@@ -5530,13 +5659,13 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECoApp f co) _ (FTyCoApp df fc fb _) ok cp 
                         dc1 = closeSubCo sig g w0 w th sl1 co (closingPairLeft cp) (fCoHasToCoHas fc)
                         dc2 = closeSubCo sig g w0 w th sl2 co (closingPairRight cp) (fCoHasToCoHas fc)
                         eqLR1 = fundCo sig g mctx w0 w th sl1 sl1 co l r fc (cpModeDiagLeft ok) (closingPairDiagLeft sig w0 w cp)
-                     in case actTyThinCoArr th Zero sl1 l r b of
-                            Refl -> case actTyThinCoArr th Zero sl2 l r b of
+                     in case actTyThinCoArr th Zero sl1 k1 k2 l r b of
+                            Refl -> case actTyThinCoArr th Zero sl2 k1 k2 l r b of
                                 Refl -> case actEntryThinCoer th Zero sl1 l r of
                                     Refl -> case actEntryThinCoer th Zero sl2 l r of
                                         Refl -> case hkF1 of
-                                            KCoArr _ _ _ -> case hkF2 of
-                                                KCoArr _ _ _ -> case srF of
+                                            KCoArr _ _ _ _ _ -> case hkF2 of
+                                                KCoArr _ _ _ _ _ -> case srF of
                                                     MkSemRel _ Refl (SRCoArr nvB1 _ _ fBody) ->
                                                         let srAt = fBody WWId eqLR1 co1 dc1 UBulletU uBulletClosed
                                                             subC1 = CSCons (Is (ECoer l r)) sub1 (CHCoer (Is co1) dc1)
@@ -5618,8 +5747,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECon d _ ts _ _ rcos args) _ dCon ok cp =
                                                          in case actTyThinEq3 th Zero sl1 d k0 l r of
                                                                 Refl -> case idxKindFActThinTy th Zero sl1 k0 ik of
                                                                     Refl ->
-                                                                        let hl1 = closeSubKindIdx sig g w0 w th sl1 l (KTy k0) ik sub1 (fHasKindToHasKind hl)
-                                                                            hr1 = closeSubKindIdx sig g w0 w th sl1 r (KTy k0) ik sub1 (fHasKindToHasKind hr)
+                                                                        let hl1 = closeSubKindIdx sig g w0 w th sl1 l (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) ik sub1 (fHasKindToHasKind hl)
+                                                                            hr1 = closeSubKindIdx sig g w0 w th sl1 r (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) ik sub1 (fHasKindToHasKind hr)
                                                                          in case fHasKindIdxIsLeaf hl of
                                                                                 Refl -> case fHasKindIdxIsLeaf hr of
                                                                                     Refl -> case tyShapeActTyThin sig g w0 w th sl1 l sub1 (fHasKindToHasKind hl) of
@@ -5716,11 +5845,11 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECase _ s r alts) _ dCase ok cp =
                                                                                          in case dS of
                                                                                                 FNatSuccAltGen dSGen ->
                                                                                                     case typeOfD sig (appendCtx g w0) altS (fHasTypeToHasType dSGen) of
-                                                                                                        Is (TArr ModeP mf altPi _ _) ->
-                                                                                                            case fundTerm sig g mctx w0 w th sl1 sl2 altS (TArr ModeP mf altPi (TCon d) r) dSGen ok cp of
+                                                                                                        Is (TArr ModeP mf altPi _ _ _ _) ->
+                                                                                                            case fundTerm sig g mctx w0 w th sl1 sl2 altS (TArr ModeP mf altPi (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d) r) dSGen ok cp of
                                                                                                                 MkFundTermRes hkF1 hkF2 eqF srF ->
-                                                                                                                    case actTyThinArr th Zero sl1 ModeP mf altPi (TCon d) r of
-                                                                                                                        Refl -> case actTyThinArr th Zero sl2 ModeP mf altPi (TCon d) r of
+                                                                                                                    case actTyThinArrLifted th Zero sl1 ModeP mf altPi (TCon d) r of
+                                                                                                                        Refl -> case actTyThinArrLifted th Zero sl2 ModeP mf altPi (TCon d) r of
                                                                                                                             Refl -> case actTyThinCon th Zero sl1 d of
                                                                                                                                 Refl -> case eqF of
                                                                                                                                     MkTyEq _ Refl Refl (TEqArr _ _ _ eqR) -> case srF of
@@ -5728,13 +5857,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECase _ s r alts) _ dCase ok cp =
                                                                                                                                             let srAt = fBody predU predU (groundEnt sig w d predE fw decl (NatValue predN))
                                                                                                                                                 srRes = MkSemRel (tyShape (actTyThin th Zero sl1 r)) Refl srAt
                                                                                                                                              in case hkF1 of
-                                                                                                                                                    KArr _ _ _ hkR1 -> case hkF2 of
-                                                                                                                                                        KArr _ _ _ hkR2 ->
+                                                                                                                                                    KArr _ _ _ _ _ hkR1 -> case hkF2 of
+                                                                                                                                                        KArr _ _ _ _ _ hkR2 ->
                                                                                                                                                             MkFundTermRes hkR1 hkR2 (MkTyEq (tyShape (actTyThin th Zero sl1 r)) Refl Refl eqR) (semRelExpandBoth sig w (actTyThin th Zero sl1 r) uCase1 (UApp (actUThin th Zero (eraseCloseSub sl1) (eraseE altS)) predU) uCase2 (UApp (actUThin th Zero (eraseCloseSub sl2) (eraseE altS)) predU) red1 red2 srRes)
-                                                                                                                                                        KArrSolo _ _ _ _ -> case srAt of {}
-                                                                                                                                                        KArrPrim _ _ _ -> case srAt of {}
-                                                                                                                                                    KArrSolo _ _ _ _ -> case srAt of {}
-                                                                                                                                                    KArrPrim _ _ _ -> case srAt of {}
                                                                                                 FNatSuccAltLam _ dBody fr eqLow ->
                                                                                                     case altS of
                                                                                                         ELam ModeP _ _ body ->
@@ -5775,7 +5900,7 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECase _ s r alts) _ dCase ok cp =
                                     Is orient ->
                                         case fundTerm sig g mctx w0 w th sl1 sl2 s (tConApp d [k0, l, rEq]) ds ok cp of
                                             MkFundTermRes _ _ _ srS ->
-                                                case fundTerm sig g mctx w0 w th sl1 sl2 alt (eqAltTy orient l rEq r) dAlt ok cp of
+                                                case fundTerm sig g mctx w0 w th sl1 sl2 alt (eqAltTy k0 orient l rEq r) dAlt ok cp of
                                                     MkFundTermRes _ _ _ srAlt ->
                                                         let fw = closingPairWorld sig w0 cp
                                                             cc = worldCoerCtx fw
@@ -5797,7 +5922,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECase _ s r alts) _ dCase ok cp =
                                                                                                     SREq k0' _ ik' eqK' hl' hr' r1 r2 idxEq ->
                                                                                                         case idxKindFTyEqEq k0' k0 ik' ik eqK' of
                                                                                                             Refl ->
-                                                                                                                let eqLR = MkTyEq ShLeaf Refl Refl (TEqLeaf Refl Refl (LeafIdx (KTy k0) ik hl' hr' (kindAgreeSame hl' hr') idxEq))
+                                                                                                                let kValK0 = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0
+                                                                                                                    eqLR = MkTyEq ShLeaf Refl Refl (TEqLeaf Refl Refl (LeafIdx kValK0 ik hl' hr' (kindAgreeSame hl' hr') idxEq))
                                                                                                                     uAlt1 = actUThin th Zero (eraseCloseSub sl1) (eraseE alt)
                                                                                                                     uAlt2 = actUThin th Zero (eraseCloseSub sl2) (eraseE alt)
                                                                                                                     uCase1 = UCase (actUThin th Zero (eraseCloseSub sl1) (eraseE s)) [uAlt1]
@@ -5810,13 +5936,13 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECase _ s r alts) _ dCase ok cp =
                                                                                                                                 Refl ->
                                                                                                                                     let applyOrient ::
                                                                                                                                             foreach (o :: EqOrientation) ->
-                                                                                                                                            SemRel sig w (actTyThin th Zero sl1 (eqAltTy o l rEq r)) uAlt1 uAlt2 ->
+                                                                                                                                            SemRel sig w (actTyThin th Zero sl1 (eqAltTy k0 o l rEq r)) uAlt1 uAlt2 ->
                                                                                                                                             SemRel sig w (actTyThin th Zero sl1 r) (UApp uAlt1 UBulletU) (UApp uAlt2 UBulletU)
                                                                                                                                         applyOrient EqOrientAB srA =
-                                                                                                                                            case actTyThinCoArr th Zero sl1 l rEq (shiftTy Zero r) of
+                                                                                                                                            case actTyThinCoArr th Zero sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) l rEq (shiftTy Zero r) of
                                                                                                                                                 Refl -> applyCoArrShift sig w (actTyThin th Zero sl1 l) (actTyThin th Zero sl1 rEq) (actTyThin th Zero sl1 r) uAlt1 uAlt2 fw (NomEntry hl' hr') eqLR srA
                                                                                                                                         applyOrient EqOrientBA srA =
-                                                                                                                                            case actTyThinCoArr th Zero sl1 rEq l (shiftTy Zero r) of
+                                                                                                                                            case actTyThinCoArr th Zero sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0) rEq l (shiftTy Zero r) of
                                                                                                                                                 Refl -> applyCoArrShift sig w (actTyThin th Zero sl1 rEq) (actTyThin th Zero sl1 l) (actTyThin th Zero sl1 r) uAlt1 uAlt2 fw (NomEntry hr' hl') (tyEqSym sig w (actTyThin th Zero sl1 l) (actTyThin th Zero sl1 rEq) cc eqLR) srA
                                                                                                                                      in MkFundTermRes hkR1 hkR2 eqR (semRelExpandBoth sig w (actTyThin th Zero sl1 r) uCase1 (UApp uAlt1 UBulletU) uCase2 (UApp uAlt2 UBulletU) red1 red2 (applyOrient orient srAlt))
 fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
@@ -5853,8 +5979,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                     Refl -> case eraseReflect s1 of
                                                                                         Refl -> case eraseReflect valE of
                                                                                             Refl ->
-                                                                                                let hkS1 = reflectKind sig w s1 ds1
-                                                                                                    hkVal = reflectKind sig w valE (groundValueInCoer sig w d valE cc decl val)
+                                                                                                let hkS1 = reflectKind sig w s1 ds1 (liftedResult (KCon lk))
+                                                                                                    hkVal = reflectKind sig w valE (groundValueInCoer sig w d valE cc decl val) (liftedResult (KCon lk))
                                                                                                     eqSVal = tyEqFromJoinKinded sig w (reflect s1) (reflect valE) cc (kindAgreeSame hkS1 hkVal) (joinNomStar r1) (tyShapeReflectTyped s1 ds1 Refl) (tyShapeReflectTyped valE (groundValueInWorld sig w d valE fw decl val) Refl)
                                                                                                     eqIdxVal = tyEqTrans sig w (actTyThin th Zero sl1 idx) (reflect s1) (reflect valE) cc eqIdx eqSVal
                                                                                                     we = NomEntry hkIdx hkVal
@@ -5869,9 +5995,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                             Refl -> case actTyThinShiftCommLocal Zero Zero th sl1 r LEZero of
                                                                                                                 Refl -> case val of
                                                                                                                     BoolFalse ->
-                                                                                                                        case fundTerm sig g mctx w0 w th sl1 sl2 altF (TCoArr idx (TPro d Zero [] []) (shiftTy Zero r)) dF ok cp of
+                                                                                                                        case fundTerm sig g mctx w0 w th sl1 sl2 altF (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r)) dF ok cp of
                                                                                                                             MkFundTermRes _ _ _ srAlt ->
-                                                                                                                                case actTyThinCoArr th Zero sl1 idx (TPro d Zero [] []) (shiftTy Zero r) of
+                                                                                                                                case actTyThinCoArr th Zero sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r) of
                                                                                                                                     Refl -> case actTyThinProNil th Zero sl1 d Zero of
                                                                                                                                         Refl ->
                                                                                                                                             let srApp = applyCoArrShift sig w (actTyThin th Zero sl1 idx) (TPro d Zero [] []) (actTyThin th Zero sl1 r) uAltF1 uAltF2 fw we eqIdxVal srAlt
@@ -5879,9 +6005,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                                                                 red2 = parNomStarCaseRNullary (Succ d) Zero [uAltF2, uAltT2] r2
                                                                                                                                              in MkFundTermRes hkR1 hkR2 eqR (semRelExpandBoth sig w (actTyThin th Zero sl1 r) uCase1 (UApp uAltF1 UBulletU) uCase2 (UApp uAltF2 UBulletU) red1 red2 srApp)
                                                                                                                     BoolTrue ->
-                                                                                                                        case fundTerm sig g mctx w0 w th sl1 sl2 altT (TCoArr idx (TPro d (Succ Zero) [] []) (shiftTy Zero r)) dT ok cp of
+                                                                                                                        case fundTerm sig g mctx w0 w th sl1 sl2 altT (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d (Succ Zero) [] []) (shiftTy Zero r)) dT ok cp of
                                                                                                                             MkFundTermRes _ _ _ srAlt ->
-                                                                                                                                case actTyThinCoArr th Zero sl1 idx (TPro d (Succ Zero) [] []) (shiftTy Zero r) of
+                                                                                                                                case actTyThinCoArr th Zero sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d (Succ Zero) [] []) (shiftTy Zero r) of
                                                                                                                                     Refl -> case actTyThinProNil th Zero sl1 d (Succ Zero) of
                                                                                                                                         Refl ->
                                                                                                                                             let srApp = applyCoArrShift sig w (actTyThin th Zero sl1 idx) (TPro d (Succ Zero) [] []) (actTyThin th Zero sl1 r) uAltT1 uAltT2 fw we eqIdxVal srAlt
@@ -5922,8 +6048,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                         Refl -> case val of
                                                                                             NatValue n -> case (eraseActEThin th Zero sl1 s, eraseReflect s1, eraseReflect valE) of
                                                                                                 (Refl, Refl, Refl) ->
-                                                                                                    let hkS1 = reflectKind sig w s1 ds1
-                                                                                                        hkVal = reflectKind sig w valE (groundValueInCoer sig w d valE cc decl (NatValue n))
+                                                                                                    let hkS1 = reflectKind sig w s1 ds1 (liftedResult (KCon lk))
+                                                                                                        hkVal = reflectKind sig w valE (groundValueInCoer sig w d valE cc decl (NatValue n)) (liftedResult (KCon lk))
                                                                                                         eqSVal = tyEqFromJoinKinded sig w (reflect s1) (reflect valE) cc (kindAgreeSame hkS1 hkVal) (joinNomStar r1) (tyShapeReflectTyped s1 ds1 Refl) (tyShapeReflectTyped valE (groundValueInWorld sig w d valE fw decl (NatValue n)) Refl)
                                                                                                         eqIdxVal = tyEqTrans sig w (actTyThin th Zero sl1 idx) (reflect s1) (reflect valE) cc eqIdx eqSVal
                                                                                                         we1 = NomEntry hkIdx1 hkVal
@@ -5938,9 +6064,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                                 Refl -> case actTyThinShiftCommLocal Zero Zero th sl1 r LEZero of
                                                                                                                     Refl -> case n of
                                                                                                                         Zero ->
-                                                                                                                            case fundTerm sig g mctx w0 w th sl1 sl2 altZ (TCoArr idx (TPro d Zero [] []) (shiftTy Zero r)) dZ ok cp of
+                                                                                                                            case fundTerm sig g mctx w0 w th sl1 sl2 altZ (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r)) dZ ok cp of
                                                                                                                                 MkFundTermRes _ _ _ srAlt ->
-                                                                                                                                    case actTyThinCoArr th Zero sl1 idx (TPro d Zero [] []) (shiftTy Zero r) of
+                                                                                                                                    case actTyThinCoArr th Zero sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r) of
                                                                                                                                         Refl -> case actTyThinProNil th Zero sl1 d Zero of
                                                                                                                                             Refl ->
                                                                                                                                                 let srApp = applyCoArrShift sig w (actTyThin th Zero sl1 idx) (TPro d Zero [] []) (actTyThin th Zero sl1 r) uAltZ1 uAltZ2 fw we1 eqIdxVal srAlt
@@ -5964,7 +6090,7 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                                                                                     case groundDeclUnique decl declF of
                                                                                                                                                                         Refl ->
                                                                                                                                                                             let srCA = fBody predU predU (groundEnt sig w d predE fw decl (NatValue predN)) predE (NatValue predN) StarRefl StarRefl
-                                                                                                                                                                             in case actTyThinCoArr th (Succ Zero) sl1 (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)) of
+                                                                                                                                                                             in case actTyThinCoArr th (Succ Zero) sl1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)) of
                                                                                                                                                                                     Refl -> case actTyThinShiftCommLocal Zero Zero th sl1 idx LEZero of
                                                                                                                                                                                         Refl -> case actTyThinProOne th (Succ Zero) sl1 d (Succ Zero) (TVar Zero) of
                                                                                                                                                                                             Refl -> case actTyThinShiftCommLocal Zero (Succ Zero) th sl1 (shiftTy Zero r) LEZero of
@@ -5974,9 +6100,10 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                                                                                                                             Refl -> case shiftShiftTy @Zero @Zero LEZero (actTyThin th Zero sl1 r) of
                                                                                                                                                                                                                 Refl -> case substShiftTy (Succ Zero) (shiftRepl Zero (termRepl predE)) (shiftTy Zero (actTyThin th Zero sl1 r)) of
                                                                                                                                                                                                                     Refl -> case tyShapeShift Zero (shiftTy Zero (actTyThin th Zero sl1 r)) of
-                                                                                                                                                                                                                        Refl ->
-                                                                                                                                                                                                                            let srApp = applyCoArrShift sig w (actTyThin th Zero sl1 idx) (TPro d (Succ Zero) [] [reflect predE]) (actTyThin th Zero sl1 r) (UApp uAltS1 predU) (UApp uAltS2 predU) fw we1 eqIdxVal (MkSemRel (tyShape (TCoArr (actTyThin th Zero sl1 idx) (TPro d (Succ Zero) [] [reflect predE]) (shiftTy Zero (actTyThin th Zero sl1 r)))) Refl srCA)
-                                                                                                                                                                                                                             in MkFundTermRes hkR1 hkR2 eqR (semRelExpandBoth sig w (actTyThin th Zero sl1 r) uCase1 (UApp (UApp uAltS1 predU) UBulletU) uCase2 (UApp (UApp uAltS2 predU) UBulletU) red1 red2 srApp)
+                                                                                                                                                                                                                        Refl -> case closedKindActThin th (Succ Zero) sl1 (CKTy (CTCon @d)) of
+                                                                                                                                                                                                                            Refl ->
+                                                                                                                                                                                                                                let srApp = applyCoArrShift sig w (actTyThin th Zero sl1 idx) (TPro d (Succ Zero) [] [reflect predE]) (actTyThin th Zero sl1 r) (UApp uAltS1 predU) (UApp uAltS2 predU) fw we1 eqIdxVal (MkSemRel (tyShape (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (actTyThin th Zero sl1 idx) (TPro d (Succ Zero) [] [reflect predE]) (shiftTy Zero (actTyThin th Zero sl1 r)))) Refl srCA)
+                                                                                                                                                                                                                                 in MkFundTermRes hkR1 hkR2 eqR (semRelExpandBoth sig w (actTyThin th Zero sl1 r) uCase1 (UApp (UApp uAltS1 predU) UBulletU) uCase2 (UApp (UApp uAltS2 predU) UBulletU) red1 red2 srApp)
                                                                                                                                     FNatRSuccAltLam fpi fIdx kPro kr dBody ->
                                                                                                                                         case altS of
                                                                                                                                             ELamR ModeP Required _ _ (ECoLam _ _ body) ->
@@ -6033,7 +6160,7 @@ fundTerm sig g mctx w0 w th sl1 sl2 (ECaseR _ idx s co r alts) _ dCaseR ok cp =
                                                                                                                                                                                                                                         MkFundTermRes _ _ _ srBody ->
                                                                                                                                                                                                                                             case mkRetFunNatRSucc @_ @d @r idx of
                                                                                                                                                                                                                                                 Refl ->
-                                                                                                                                                                                                                                                    let dAltS = TyLamR (fHasKindToHasKind fpi) (KCon lk :: HasKind sig (appendCtx g w0) (TCon d) KType) (KCoArr (fHasKindToHasKind fIdx) kPro kr) (TyCoLam (fHasKindToHasKind fIdx) kPro kr (fHasTypeToHasType dBody))
+                                                                                                                                                                                                                                                    let dAltS = TyLamR (fHasKindToHasKind fpi) (KCon lk :: HasKind sig (appendCtx g w0) (TCon d) KType) (KCoArr (WRKBind (wfKTyLifted (KCon lk))) (WRKBind (wfKTyLifted (KCon lk))) (fHasKindToHasKind fIdx) kPro kr) (TyCoLam (WRKBind (wfKTyLifted (KCon lk))) (WRKBind (wfKTyLifted (KCon lk))) (fHasKindToHasKind fIdx) kPro kr (fHasTypeToHasType dBody))
                                                                                                                                                                                                                                                      in case eraseActEThin th Zero sl1 altS of
                                                                                                                                                                                                                                                             Refl -> case eraseActEThin th Zero sl2 altS of
                                                                                                                                                                                                                                                                 Refl ->
@@ -6177,9 +6304,9 @@ fundTerm sig g mctx w0 w th sl1 sl2 (EFix _ _) _ dFix ok cp =
                 sub2 = toIrrelCloseSub (closingPairRight cp)
                 decl = GroundNatDecl lk
                 fixE = natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s
-                hk1 = closeSubKindType sig g w0 w th sl1 (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) sub1 (fHasKindToHasKind hkFull)
-                hk2 = closeSubKindType sig g w0 w th sl2 (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) sub2 (fHasKindToHasKind hkFull)
-                eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) hkFull
+                hk1 = closeSubKindType sig g w0 w th sl1 (TArr tm mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d) (arrsTy cbs rB)) sub1 (fHasKindToHasKind hkFull)
+                hk2 = closeSubKindType sig g w0 w th sl2 (TArr tm mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d) (arrsTy cbs rB)) sub2 (fHasKindToHasKind hkFull)
+                eqFull = lemmaKMasked sig g mctx w0 w th sl1 sl2 (TArr tm mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d) (arrsTy cbs rB)) cc sub1 sub2 (cpModeToJoinMask sig g mctx w0 w th sl1 sl2 ok cp) hkFull
                 uF1 = actUThin th Zero (eraseCloseSub sl1) (eraseE fixE)
                 uF2 = actUThin th Zero (eraseCloseSub sl2) (eraseE fixE)
                 bsL = telLift (Succ Zero) cbs
@@ -6210,8 +6337,8 @@ fundTerm sig g mctx w0 w th sl1 sl2 (EFix _ _) _ dFix ok cp =
                             Refl -> case actUThinSubstZero th Zero us (eraseE fixE) lamBody of
                                 Refl -> case eqUnfold of
                                     Refl -> MkReachesLam (actUThin th (Succ Zero) us (eraseE (lamsE bsL unfoldedCase))) (parNomStarUnroll (actUThin th (Succ Zero) us lamBody))
-             in case actTyThinArr th Zero sl1 tm mfA mpA (TCon d) (arrsTy cbs rB) of
-                    Refl -> case actTyThinArr th Zero sl2 tm mfA mpA (TCon d) (arrsTy cbs rB) of
+             in case actTyThinArrLifted th Zero sl1 tm mfA mpA (TCon d) (arrsTy cbs rB) of
+                    Refl -> case actTyThinArrLifted th Zero sl2 tm mfA mpA (TCon d) (arrsTy cbs rB) of
                         Refl -> case actTyThinCon th Zero sl1 d of
                             Refl -> case actTyThinCon th Zero sl2 d of
                                 Refl -> case hkFull of
@@ -6445,7 +6572,7 @@ fundCallArgs ::
     SemRel sig w (actTyThin th Zero sl1 fTy) uAcc1 uAcc2 ->
     IdxEq
         sig
-        (KTy resTy)
+        (KVal resTy)
         (applyU uAcc1 (eraseEs (actEsThin th Zero sl1 (unreflects ts1))))
         (applyU uAcc2 (eraseEs (actEsThin th Zero sl1 (unreflects ts2))))
 fundCallArgs sig _ _ w0 w th sl1 _ resTy [] [] [] _ uAcc1 uAcc2 (FCANil ik) _ cp sr =
@@ -6455,7 +6582,7 @@ fundCallArgs sig _ _ w0 w th sl1 _ resTy [] [] [] _ uAcc1 uAcc2 (FCANil ik) _ cp
                 Is d -> case actTyThinCon th Zero sl1 d of
                     Refl -> semRelToIdxEqData sig d uAcc1 uAcc2 decl sr
             IKFFun decl1 decl2 -> case (groundDeclIdxIs decl1, groundDeclIdxIs decl2) of
-                (Is d1, Is d2) -> case actTyThinArr th Zero sl1 ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2) of
+                (Is d1, Is d2) -> case actTyThinArrLifted th Zero sl1 ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2) of
                     Refl -> case actTyThinMatchFlag th Zero sl1 Unmatchable of
                         Refl -> case actTyThinMultMany th Zero sl1 of
                             Refl -> case actTyThinCon th Zero sl1 d1 of
@@ -6463,7 +6590,7 @@ fundCallArgs sig _ _ w0 w th sl1 _ resTy [] [] [] _ uAcc1 uAcc2 (FCANil ik) _ cp
                                     Refl -> semRelToIdxEqFun sig w d1 d2 uAcc1 uAcc2 fw decl1 decl2 sr
             IKFMatch -> case actTyThinMatchTy th Zero sl1 of Refl -> case sr of MkSemRel _ Refl s -> case s of {}
             IKFMult -> case actTyThinMultTy th Zero sl1 of Refl -> case sr of MkSemRel _ Refl s -> case s of {}
-fundCallArgs sig g mctx w0 w th sl1 sl2 (TArr tm mf mp (TCon d) b) (co : kos) (t1 : ts1) (t2 : ts2) resTy uAcc1 uAcc2 (FCAConsArr decl fco dt1 dt2 eqRef1 eqRef2 rest) ok cp sr =
+fundCallArgs sig g mctx w0 w th sl1 sl2 (TArr tm mf mp _ _ (TCon d) b) (co : kos) (t1 : ts1) (t2 : ts2) resTy uAcc1 uAcc2 (FCAConsArr decl fco dt1 dt2 eqRef1 eqRef2 rest) ok cp sr =
     let eqArg = fundCo sig g mctx w0 w th sl1 sl2 co t1 t2 fco ok cp
      in case fundTerm sig g mctx w0 w th sl1 sl1 (unreflect t1) (TCon d) dt1 (cpModeDiagLeft ok) (closingPairDiagLeft sig w0 w cp) of
             MkFundTermRes hk1 _ _ sr1 ->
@@ -6473,8 +6600,7 @@ fundCallArgs sig g mctx w0 w th sl1 sl2 (TArr tm mf mp (TCon d) b) (co : kos) (t
                             e2 = actEThin th Zero sl1 (unreflect t2)
                             de1 = closeSubTy sig g w0 w th sl1 (unreflect t1) (closingPairLeft cp) (fHasTypeToHasType dt1)
                             de2 = closeSubTy sig g w0 w th sl1 (unreflect t2) (closingPairLeft cp) (fHasTypeToHasType dt2)
-                            hkT1 = reflectKind sig w e1 de1
-                         in case actTyThinArr th Zero sl1 tm mf mp (TCon d) b of
+                         in case actTyThinArrLifted th Zero sl1 tm mf mp (TCon d) b of
                                 Refl -> case actTyThinCon th Zero sl1 d of
                                     Refl -> case sr of
                                         MkSemRel _ Refl (SRArr _ _ fBody) -> case sr1 of
@@ -6488,7 +6614,8 @@ fundCallArgs sig g mctx w0 w th sl1 sl2 (TArr tm mf mp (TCon d) b) (co : kos) (t
                                                                         Refl -> case tyShapeReflectTyped e2 de2 Refl of
                                                                             Refl -> case eqArg of
                                                                                 MkTyEq _ Refl Refl (TEqLeaf _ _ lrArg) ->
-                                                                                    let idxArg = leafToIdxEq sig (reflect e1) (reflect e2) (IKFData decl) hkT1 lrArg
+                                                                                    let hkT1 = reflectKind sig w e1 de1 (liftedResult (idxKindFHasKindLocal (IKFData decl)))
+                                                                                        idxArg = leafToIdxEq sig (reflect e1) (reflect e2) (IKFData decl) hkT1 lrArg
                                                                                      in case eraseReflect e1 of
                                                                                             Refl -> case eraseReflect e2 of
                                                                                                 Refl -> case eraseActEThin th Zero sl1 (unreflect t1) of
@@ -6502,15 +6629,15 @@ fundCallArgs sig g mctx w0 w th sl1 sl2 (TArr tm mf mp (TCon d) b) (co : kos) (t
                                                                                                          in fundCallArgs sig g mctx w0 w th sl1 sl2 b kos ts1 ts2 resTy (UApp uAcc1 (eraseE e1)) (UApp uAcc2 (eraseE e2)) rest ok cp srNext
 
 -- | Helper: recover the result 'IdxKindF' from 'FCallArgs'.
-fCallArgsResIdx :: FCallArgs sig g mctx fTy kos ts1 ts2 resTy -> IdxKindF sig (KTy resTy)
+fCallArgsResIdx :: FCallArgs sig g mctx fTy kos ts1 ts2 resTy -> IdxKindF sig (KVal resTy)
 fCallArgsResIdx (FCANil ik) = ik
 fCallArgsResIdx (FCAConsArr _ _ _ _ _ _ rest) = fCallArgsResIdx rest
 
 -- | Helper: recover the runtime result type @resTy@ from an 'IdxKindF'.
-idxKindFResTy :: IdxKindF sig (KTy resTy) -> Is resTy
+idxKindFResTy :: IdxKindF sig (KVal resTy) -> Is resTy
 idxKindFResTy (IKFData decl) = case groundDeclIdxIs decl of Is d -> Is (TCon d)
 idxKindFResTy (IKFFun decl1 decl2) = case (groundDeclIdxIs decl1, groundDeclIdxIs decl2) of
-    (Is d1, Is d2) -> Is (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))
+    (Is d1, Is d2) -> Is (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d1) (TCon d2))
 idxKindFResTy IKFMatch = Is TMatchability
 idxKindFResTy IKFMult = Is TMultiplicity
 
@@ -6593,9 +6720,9 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoPro d i ps kos) _ _ (FCPro decl fargs h1 h2
                                      in case actTyThinProOne th Zero sl1 d i n1 of
                                             Refl -> case actTyThinProOne th Zero sl1 d i n2 of
                                                 Refl ->
-                                                    let hkN1 = closeSubKindIdx sig g w0 w th sl1 n1 (KTy (TCon d1)) (IKFData declN) sub1 hn1
-                                                        hkP1 = closeSubKindIdx sig g w0 w th sl1 (TPro d i [] [n1]) (KTy (TCon d)) (IKFData decl) sub1 h1
-                                                        hkP2 = closeSubKindIdx sig g w0 w th sl1 (TPro d i [] [n2]) (KTy (TCon d)) (IKFData decl) sub1 h2
+                                                    let hkN1 = closeSubKindIdx sig g w0 w th sl1 n1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d1)) (IKFData declN) sub1 hn1
+                                                        hkP1 = closeSubKindIdx sig g w0 w th sl1 (TPro d i [] [n1]) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (IKFData decl) sub1 h1
+                                                        hkP2 = closeSubKindIdx sig g w0 w th sl1 (TPro d i [] [n2]) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) (IKFData decl) sub1 h2
                                                      in case hasKindDataIdxIsLeaf sig (actTyThin th Zero sl1 n1) hkN1 of
                                                             Refl -> case eqN of
                                                                 MkTyEq _ Refl Refl (TEqLeaf _ _ lrN) ->
@@ -6611,7 +6738,7 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoPro d i ps kos) _ _ (FCPro decl fargs h1 h2
                                                                                             Refl
                                                                                             Refl
                                                                                             ( LeafIdx
-                                                                                                (KTy (TCon d))
+                                                                                                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d))
                                                                                                 (IKFData decl)
                                                                                                 hkP1
                                                                                                 hkP2
@@ -6635,8 +6762,8 @@ fundCo sig g _ w0 w th sl1 _ (CoStep e e') _ _ (FCStep ik st d' d) ok cp =
                                         Refl ->
                                             let de1 = closeSubTy sig g w0 w th sl1 e sub1 d
                                                 de'1 = closeSubTy sig g w0 w th sl1 e' sub1 d'
-                                                hk1 = KTm de1 Refl :: HasKind sig w (TTm (actEThin th Zero sl1 e)) (KTy a)
-                                                hk2 = reflectKind sig w (actEThin th Zero sl1 e') de'1
+                                                hk1 = KTm de1 (liftedResult (idxKindFHasKindLocal ik)) Refl :: HasKind sig w (TTm (actEThin th Zero sl1 e)) (KVal a)
+                                                hk2 = reflectKind sig w (actEThin th Zero sl1 e') de'1 (liftedResult (idxKindFHasKindLocal ik))
                                                 jStep = joinNomStar (stepParNom sig e st)
                                                 jClosed = joinNomActUThin th Zero (eraseCloseSub sl1) (eraseE e) (eraseE e') jStep
                                              in case actTyThinReflect th Zero sl1 e' of
@@ -6672,8 +6799,8 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoCall f kos) _ _ (FCCall df fargs d1 d2) ok 
                                                     Refl ->
                                                         let de1 = closeSubTy sig g w0 w th sl1 (applyArgs f (unreflects ts1)) sub1 d1
                                                             de2 = closeSubTy sig g w0 w th sl1 (applyArgs f (unreflects ts2)) sub1 d2
-                                                            hk1 = reflectKind sig w (actEThin th Zero sl1 (applyArgs f (unreflects ts1))) de1
-                                                            hk2 = reflectKind sig w (actEThin th Zero sl1 (applyArgs f (unreflects ts2))) de2
+                                                            hk1 = reflectKind sig w (actEThin th Zero sl1 (applyArgs f (unreflects ts1))) de1 (liftedResult (idxKindFHasKindLocal ik))
+                                                            hk2 = reflectKind sig w (actEThin th Zero sl1 (applyArgs f (unreflects ts2))) de2 (liftedResult (idxKindFHasKindLocal ik))
                                                          in case actTyThinReflect th Zero sl1 (applyArgs f (unreflects ts1)) of
                                                                 Refl -> case actTyThinReflect th Zero sl1 (applyArgs f (unreflects ts2)) of
                                                                     Refl -> case actEThinApplyArgs th Zero sl1 f (unreflects ts1) of
@@ -6686,8 +6813,8 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoCall f kos) _ _ (FCCall df fargs d1 d2) ok 
                                                                                                 Refl ->
                                                                                                     let s1 = tyShapeReflectTyped (applyArgs (actEThin th Zero sl1 f) (actEsThin th Zero sl1 (unreflects ts1))) de1 (idxKindNotSize ik)
                                                                                                         s2 = tyShapeReflectTyped (applyArgs (actEThin th Zero sl1 f) (actEsThin th Zero sl1 (unreflects ts2))) de2 (idxKindNotSize ik)
-                                                                                                     in MkTyEq ShLeaf s1 s2 (TEqLeaf s1 s2 (LeafIdx (KTy resTy) ik hk1 hk2 (kindAgreeSame hk1 hk2) idxEq))
-fundCo sig g mctx w0 w th sl1 sl2 (CoCoArr e1 e2 b) (TCoArr t1 s1 b1) (TCoArr t2 s2 _) (FCCoArr _ _ _ _ ht1 hs1 _ _ hb1 hb2 _ _ fe1 fe2 fb dv) ok cp =
+                                                                                                     in MkTyEq ShLeaf s1 s2 (TEqLeaf s1 s2 (LeafIdx (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) resTy) ik hk1 hk2 (kindAgreeSame hk1 hk2) idxEq))
+fundCo sig g mctx w0 w th sl1 sl2 (CoCoArr e1 e2 b) (TCoArr k1 k1' t1 s1 b1) (TCoArr k2 k2' t2 s2 _) (FCCoArr _ _ _ _ ht1 hs1 _ _ hb1 hb2 _ _ fe1 fe2 fb dv) ok cp =
     case coEnds sig (ECoer t1 s1 : appendCtx g w0) b (fCoHasToCoHas fb) of
         Is2 _ b2 ->
             case actEntryThinCoer th Zero sl1 t1 s1 of
@@ -6718,8 +6845,8 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoCoArr e1 e2 b) (TCoArr t1 s1 b1) (TCoArr t2
                         hkB2Inst = kindSubst sig Zero (ECoer (shiftTy Zero t1') (shiftTy Zero s1') : ECoer t2' s2' : w) (ECoer t2' s2' : w) (RANom cTrans) (ETy unitBody) (shiftTy (Succ Zero) b2') (SZ (Is (ECoer (shiftTy Zero t1') (shiftTy Zero s1'))) (HitCoer (Is cTrans) dcTrans)) hkB2Shift
                         nv2 = coerNoVarKindTop sig hkB2Inst
                         eqShapeB = fCoHasDevoidShape sig [ECoer t1 s1] g mctx w0 w th sl1 sl2 b b1 b2 (CoerCtxCons CoerCtxNil) dv fb ok cp
-                     in case actTyThinCoArr th Zero sl1 t1 s1 b1 of
-                            Refl -> case actTyThinCoArr th Zero sl1 t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))) of
+                     in case actTyThinCoArr th Zero sl1 k1 k1' t1 s1 b1 of
+                            Refl -> case actTyThinCoArr th Zero sl1 k2 k2' t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))) of
                                 Refl -> case actTyThinFCCoArrBody th sl1 b2 e1 e2 of
                                     Refl -> case eqE1 of
                                         MkTyEq sh1 Refl Refl eqE1At -> case eqE2 of
@@ -6864,20 +6991,20 @@ fundCo sig g mctx w0 w th sl1 sl2 (CoFieldR Zero _ _ _ _ r0) _ _ (FCFieldREq _ f
                         Refl -> tyEqConAppProj d d [actTyThin th Zero sl1 k1, actTyThin th Zero sl1 a1, actTyThin th Zero sl1 b1] [actTyThin th Zero sl1 k2, actTyThin th Zero sl1 a2, actTyThin th Zero sl1 b2] eq (lookupActTys th Zero sl1 [k1, a1, b1] l1) (lookupActTys th Zero sl1 [k2, a2, b2] l2)
 fundCo sig g mctx w0 w th sl1 sl2 (CoCoArrL r0) t1 u1 (FCCoArrL fr) ok cp =
     case rcoEnds sig (appendCtx g w0) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr _ t2 b1) (TCoArr _ u2 b2) ->
-            let eq = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) fr ok cp
-             in case actTyThinCoArr th Zero sl1 t1 t2 b1 of
-                    Refl -> case actTyThinCoArr th Zero sl1 u1 u2 b2 of
+        Is2 (TCoArr k1 k1' _ t2 b1) (TCoArr k2 k2' _ u2 b2) ->
+            let eq = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) fr ok cp
+             in case actTyThinCoArr th Zero sl1 k1 k1' t1 t2 b1 of
+                    Refl -> case actTyThinCoArr th Zero sl1 k2 k2' u1 u2 b2 of
                         Refl -> case eq of
                             MkTyEq _ Refl Refl teq -> case teq of
                                 TEqCoArrRefl -> tyEqRefl sig w (actTyThin th Zero sl1 t1)
                                 TEqCoArr _ _ eqL _ _ -> MkTyEq (tyShape (actTyThin th Zero sl1 t1)) Refl Refl eqL
 fundCo sig g mctx w0 w th sl1 sl2 (CoCoArrR r0) t2 u2 (FCCoArrR fr) ok cp =
     case rcoEnds sig (appendCtx g w0) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr t1 _ b1) (TCoArr u1 _ b2) ->
-            let eq = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) fr ok cp
-             in case actTyThinCoArr th Zero sl1 t1 t2 b1 of
-                    Refl -> case actTyThinCoArr th Zero sl1 u1 u2 b2 of
+        Is2 (TCoArr k1 k1' t1 _ b1) (TCoArr k2 k2' u1 _ b2) ->
+            let eq = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) fr ok cp
+             in case actTyThinCoArr th Zero sl1 k1 k1' t1 t2 b1 of
+                    Refl -> case actTyThinCoArr th Zero sl1 k2 k2' u1 u2 b2 of
                         Refl -> case eq of
                             MkTyEq _ Refl Refl teq -> case teq of
                                 TEqCoArrRefl -> tyEqRefl sig w (actTyThin th Zero sl1 t2)
@@ -6935,16 +7062,16 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunDom r0) a1 a2 (FRCFunDom v1 v2 fr) ok 
              in case v1 of
                     OrdinaryFun -> case v2 of
                         OrdinaryFun -> case t1 of
-                            TArr tm1 mf1 mp1 _ b1 -> case t2 of
-                                TArr tm2 mf2 mp2 _ b2 ->
-                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 a2 b2 of
+                            TArr tm1 mf1 mp1 h11 h12 _ b1 -> case t2 of
+                                TArr tm2 mf2 mp2 h21 h22 _ b2 ->
+                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
+                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of
                                                 MkTyEq _ Refl Refl (TEqArr _ _ eqA _) -> MkTyEq (tyShape (actTyThin th Zero sl1 a1)) Refl Refl eqA
                         RetainedFun -> case t1 of
-                            TArr tm1 mf1 mp1 _ b1 -> case t2 of
+                            TArr tm1 mf1 mp1 h11 h12 _ b1 -> case t2 of
                                 TPi tm2 vis2 mp2 _ b2 ->
-                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 a1 b1 of
+                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
                                         Refl -> case actTyThinPi th Zero sl1 tm2 vis2 mp2 a2 b2 of
                                             Refl -> case eq of MkTyEq _ Refl s2 _ -> case s2 of {}
                     RetainedFun -> case v2 of
@@ -6965,9 +7092,9 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunDom r0) a1 a2 (FRCFunDom v1 v2 fr) ok 
                                                             TEqPiP _ _ _ _ _ _ -> tyEqRefl sig w (actTyThin th Zero sl1 a1)
                         OrdinaryFun -> case t1 of
                             TPi tm1 vis1 mp1 _ b1 -> case t2 of
-                                TArr tm2 mf2 mp2 _ b2 ->
+                                TArr tm2 mf2 mp2 h21 h22 _ b2 ->
                                     case actTyThinPi th Zero sl1 tm1 vis1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 a2 b2 of
+                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of MkTyEq _ Refl s2 _ -> case s2 of {}
 fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ (FRCFunInst v1 v2 fr hk1 hk2 fe) ok cp =
     case rcoEnds sig (appendCtx g w0) r0 (fRCoHasToRCoHas fr) of
@@ -6979,18 +7106,18 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ (FRCFunInst v1 v2 fr hk
              in case v1 of
                     OrdinaryFun -> case v2 of
                         OrdinaryFun -> case t1 of
-                            TArr tm1 mf1 mp1 a1 b1 -> case t2 of
-                                TArr tm2 mf2 mp2 a2 b2 ->
-                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 a2 b2 of
+                            TArr tm1 mf1 mp1 h11 h12 a1 b1 -> case t2 of
+                                TArr tm2 mf2 mp2 h21 h22 a2 b2 ->
+                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
+                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case substShiftTy Zero (termRepl (ECastR e (RCoSym (RCoFunDom r0)))) b1 of
                                                 Refl -> case substShiftTy Zero (termRepl e) b2 of
                                                     Refl -> case eq of
                                                         MkTyEq _ Refl Refl (TEqArr _ _ _ eqB) -> MkTyEq (tyShape (actTyThin th Zero sl1 b1)) Refl Refl eqB
                         RetainedFun -> case t1 of
-                            TArr tm1 mf1 mp1 a1 b1 -> case t2 of
+                            TArr tm1 mf1 mp1 h11 h12 a1 b1 -> case t2 of
                                 TPi tm2 vis2 mp2 a2 b2 ->
-                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 a1 b1 of
+                                    case actTyThinArr th Zero sl1 tm1 mf1 mp1 h11 h12 a1 b1 of
                                         Refl -> case actTyThinPi th Zero sl1 tm2 vis2 mp2 a2 b2 of
                                             Refl -> case eq of MkTyEq _ Refl s2 _ -> case s2 of {}
                     RetainedFun -> case v2 of
@@ -7015,7 +7142,7 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ (FRCFunInst v1 v2 fr hk
                                                                                             e1' = ECastR e2' (RCoSym (RCoFunDom rco'))
                                                                                             de2' = closeSubTy sig g w0 w th sl1 e (closingPairLeft cp) (fHasTypeToHasType fe)
                                                                                             dr' = closeSubRCo sig g w0 w th sl1 r0 (closingPairLeft cp) (fRCoHasToRCoHas fr)
-                                                                                            de1' = TyCastR de2' (RCSym (RCFunDom RetainedFun RetainedFun dr')) (groundDeclKindLocal decl1 :: HasKind sig w (TCon d1) KType)
+                                                                                            de1' = TyCastR de2' (RCSym (RCFunDom RetainedFun RetainedFun dr')) (liftedResult (groundDeclKindLocal decl1 :: HasKind sig w (TCon d1) KType))
                                                                                             subE1 = CSCons (Is (ERet a1)) sub1 (CHRet (Is e1') Refl (toIrrel de1'))
                                                                                             subE2 = CSCons (Is (ERet a2)) sub1 (CHRet (Is e2') Refl (toIrrel de2'))
                                                                                             jMaskL = cpModeLeftJoinMask sig g mctx w0 w th sl1 sl2 ok cp
@@ -7066,24 +7193,24 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoFunInst r0 e) _ _ (FRCFunInst v1 v2 fr hk
                                                                                                                                                              in tyEqTrans sig w (instTm (actTyThin th (Succ Zero) sl1 b1) e1') (instTm (actTyThin th (Succ Zero) sl1 b1) e2') (instTm (actTyThin th (Succ Zero) sl1 b2) e2') cc eqL eqMid
                         OrdinaryFun -> case t1 of
                             TPi tm1 vis1 mp1 a1 b1 -> case t2 of
-                                TArr tm2 mf2 mp2 a2 b2 ->
+                                TArr tm2 mf2 mp2 h21 h22 a2 b2 ->
                                     case actTyThinPi th Zero sl1 tm1 vis1 mp1 a1 b1 of
-                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 a2 b2 of
+                                        Refl -> case actTyThinArr th Zero sl1 tm2 mf2 mp2 h21 h22 a2 b2 of
                                             Refl -> case eq of MkTyEq _ Refl s2 _ -> case s2 of {}
 fundRCo sig g mctx w0 w th sl1 sl2 (RCoCoInst r0 c0) _ _ (FRCCoInst fr hk1 _ fc) ok cp =
     case rcoEnds sig (appendCtx g w0) r0 (fRCoHasToRCoHas fr) of
-        Is2 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        Is2 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
             let cc = worldCoerCtx (closingPairWorld sig w0 cp)
                 sub1 = toIrrelCloseSub (closingPairLeft cp)
-                eqCA = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) fr ok cp
+                eqCA = fundRCo sig g mctx w0 w th sl1 sl2 r0 (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) fr ok cp
                 eqU = fundCo sig g mctx w0 w th sl1 sl2 c0 u1 u2 fc ok cp
                 rco' = actRCoThin th Zero sl1 r0
                 co' = actCoThin th Zero sl1 c0
                 c1 = CoTrans (CoCoArrL rco') (CoTrans co' (CoSym (CoCoArrR rco')))
                 dr' = closeSubRCo sig g w0 w th sl1 r0 (closingPairLeft cp) (fRCoHasToRCoHas fr)
                 dc2 = closeSubCo sig g w0 w th sl1 c0 (closingPairLeft cp) (fCoHasToCoHas fc)
-             in case actTyThinCoArr th Zero sl1 t1 t2 b1 of
-                    Refl -> case actTyThinCoArr th Zero sl1 u1 u2 b2 of
+             in case actTyThinCoArr th Zero sl1 k1 k1' t1 t2 b1 of
+                    Refl -> case actTyThinCoArr th Zero sl1 k2 k2' u1 u2 b2 of
                         Refl -> case actTyThinInstCo th sl1 b1 (CoTrans (CoCoArrL r0) (CoTrans c0 (CoSym (CoCoArrR r0)))) of
                             Refl -> case actTyThinInstCo th sl1 b2 c0 of
                                 Refl -> case actCoThinCoInstArg th Zero sl1 r0 c0 of
@@ -7193,7 +7320,7 @@ funExtSemStep sig g mctx w0 w th sl1 _ f gTm (MkFCoFunExtPremise d1 d2 dEq vis m
                                                                                                                                                         Refl -> case eraseActTyThin th Zero sl1 gTm of
                                                                                                                                                             Refl -> case idxEq of IEData _ obs -> obs
                                                                                 )
-                                                                     in MkTyEq ShLeaf Refl Refl (TEqLeaf Refl Refl (LeafIdx (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) ikFun hkF hkG (kindAgreeSame hkF hkG) ieFun))
+                                                                     in MkTyEq ShLeaf Refl Refl (TEqLeaf Refl Refl (LeafIdx (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d1) (TCon d2))) ikFun hkF hkG (kindAgreeSame hkF hkG) ieFun))
 
 --------------------------------------------------------------------------------
 -- Part 5: Corollaries 1 through 3 (closed consistency, canonicity, soundness)

@@ -80,11 +80,15 @@ import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
     Expr (..),
-    Kind (..),
+    KType,
+    KVal,
     MatchFlag (..),
     RetVis (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    kType,
+    kVal,
  )
 import DHCore.Dep.Typing (Entry (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
@@ -102,7 +106,7 @@ natSig = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]] : []
 natTagSig :: Sig
 natTagSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-    , MkDecl [KTy (TCon n0)] [MkCon [SField TMultMany (TCon n0)]]
+    , MkDecl [kVal (TCon n0)] [MkCon [SField TMultMany (TCon n0)]]
     ]
 
 -- | The closed term @case Z of { Z -> Z; S (x :: Nat) -> fix y. y }@.
@@ -192,6 +196,8 @@ modeOkFixInCaseRRejected ::
         (TCon n0) ->
     Void
 modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg (LThere l) _) _)) = case l of {}
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg LHere AlgInd) (AMRConsGadt g _ _))) = notProgGeLogical g
+modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg LHere AlgInd) (AMRCons _ _ (AMRConsGadt g _ _)))) = notProgGeLogical g
 modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg LHere AlgInd) (AMRCons _ _ (AMRCons (FieldsOfCons FieldsOfNil) arm1 AMRNil)))) =
     case arm1 of
         AltRArmProg g _ -> notProgGeLogical g
@@ -203,7 +209,7 @@ modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ _ (LookupAlg LHere AlgInd) (AMRC
 modeOkProgVarAppRejected ::
     ModeOk
         natSig
-        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon n0) (TCon n0))]
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon n0) (TCon n0))]
         [ModeL]
         ModeL
         (EApp (EVar n0) (ECon n0 n0 [] [] [] [] []))
@@ -222,21 +228,21 @@ modeOkProgVarAppRejected (MkModeOk _ (MSAppR _ mf _)) = case mf of
 tappFixInLogicalExpr :: Expr
 tappFixInLogicalExpr =
     ETApp
-        (ETLam ModeL (KTy (TCon n0)) (ECon n0 n0 [] [] [] [] []))
+        (ETLam ModeL (kVal (TCon n0)) (ECon n0 n0 [] [] [] [] []))
         (TTm (EFix (TCon n0) (EVar n0)))
 
 -- | Closed erased type application nesting 'EFix' inside @Tag (fix x. x)@ at a 'ModeL' type binder.
 tappNestedFixInLogicalExpr :: Expr
 tappNestedFixInLogicalExpr =
     ETApp
-        (ETLam ModeL KType (ECon n0 n0 [] [] [] [] []))
+        (ETLam ModeL kType (ECon n0 n0 [] [] [] [] []))
         (TApp (TCon n1) (TTm (EFix (TCon n0) (EVar n0))))
 
 -- | Closed strong existential package over 'KType': @pack (exists (a :: Type). a) Nat Z@.
 packKTypeExpr :: Expr
 packKTypeExpr =
     EPack
-        (TExists ExplicitExists KType (TVar n0))
+        (TExists ExplicitExists kType (TVar n0))
         (TCon n0)
         (ECon n0 n0 [] [] [] [] [])
 
@@ -244,7 +250,7 @@ packKTypeExpr =
 packIdxExpr :: Expr
 packIdxExpr =
     EPack
-        (TExists ExplicitExists (KTy (TCon n0)) (TCon n0))
+        (TExists ExplicitExists (kVal (TCon n0)) (TCon n0))
         (TPro n0 n0 [] [])
         (ECon n0 n0 [] [] [] [] [])
 
@@ -255,7 +261,7 @@ modeOkFixInErasedTAppRejected ::
         []
         []
         ModeL
-        (ETApp (ETLam ModeL (KTy (TCon n0)) (ECon n0 n0 [] [] [] [] [])) (TTm (EFix (TCon n0) (EVar n0))))
+        (ETApp (ETLam ModeL (KVal (TCon n0)) (ECon n0 n0 [] [] [] [] [])) (TTm (EFix (TCon n0) (EVar n0))))
         (TCon n0) ->
     Void
 modeOkFixInErasedTAppRejected = noFixInErasedTAppLogicalMode
@@ -311,7 +317,7 @@ universeExistsInLogicalKind0Rejected = noExistsInLogicalKind0
 
 -- | Small index existential @exists (n :: Nat). Nat@ remains valid at 'L0'.
 universeExistsIdxAtL0Ok ::
-    LogicalExistsKind natSig [] L0 (TExists ExplicitExists (KTy (TCon n0)) (TCon n0))
+    LogicalExistsKind natSig [] L0 (TExists ExplicitExists (KVal (TCon n0)) (TCon n0))
 universeExistsIdxAtL0Ok =
     LExistsIdx
         (LWIKTy (LKConApp (Is n0) (Is []) LHere LKArgsNil))

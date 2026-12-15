@@ -115,11 +115,9 @@ import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     Kind (..),
-    MatchFlag (..),
     RArg (..),
     RCo,
     Repl (..),
-    TermMode (..),
     Ty (..),
     cohEvidence (..),
     instCo (..),
@@ -222,6 +220,10 @@ scopedNoVarDrop n (UCaseR s alts) (SUCaseR ss sal) (NVCaseR ns nal) =
     SUCaseR (scopedNoVarDrop n s ss ns) (scopedUsNoVarDrop n alts sal nal)
 scopedNoVarDrop n (UFam _ args) (SUFam sas) (NVFam nas) = SUFam (scopedUsNoVarDrop n args sas nas)
 scopedNoVarDrop n (UFix b) (SUFix sb) (NVFix nb) = SUFix (scopedNoVarDrop (Succ n) b sb nb)
+scopedNoVarDrop n (UPrimOp1 _ _ a) (SUPrimOp1 sa) (NVPrimOp1 na) = SUPrimOp1 (scopedNoVarDrop n a sa na)
+scopedNoVarDrop n (UPrimOp2 _ _ a b) (SUPrimOp2 sa sb) (NVPrimOp2 na nb) = SUPrimOp2 (scopedNoVarDrop n a sa na) (scopedNoVarDrop n b sb nb)
+scopedNoVarDrop n (UUSum _ e) (SUUSum se) (NVUSum ne) = SUUSum (scopedNoVarDrop n e se ne)
+scopedNoVarDrop n (UCaseUSum e arms) (SUCaseUSum se sal) (NVCaseUSum ne nal) = SUCaseUSum (scopedNoVarDrop n e se ne) (scopedUsNoVarDrop n arms sal nal)
 
 -- | List form of 'scopedNoVarDrop'.
 scopedUsNoVarDrop :: foreach (n :: Nat) (us :: List U) -> ScopedUs (Succ n) us -> NoVarUs n us -> ScopedUs n us
@@ -323,6 +325,14 @@ shiftUScoped n c (UCaseR s alts) le (SUCaseR ss sal) =
         Refl -> case shiftUsScoped n c alts le sal of Refl -> Refl
 shiftUScoped n c (UFam _ args) le (SUFam sas) = case shiftUsScoped n c args le sas of Refl -> Refl
 shiftUScoped n c (UFix b) le (SUFix sb) = case shiftUScoped (Succ n) (Succ c) b (LESucc le) sb of Refl -> Refl
+shiftUScoped n c (UPrimOp1 _ _ a) le (SUPrimOp1 sa) = case shiftUScoped n c a le sa of Refl -> Refl
+shiftUScoped n c (UPrimOp2 _ _ a b) le (SUPrimOp2 sa sb) =
+    case shiftUScoped n c a le sa of
+        Refl -> case shiftUScoped n c b le sb of Refl -> Refl
+shiftUScoped n c (UUSum _ e) le (SUUSum se) = case shiftUScoped n c e le se of Refl -> Refl
+shiftUScoped n c (UCaseUSum e arms) le (SUCaseUSum se sal) =
+    case shiftUScoped n c e le se of
+        Refl -> case shiftUsScoped n c arms le sal of Refl -> Refl
 
 -- | List form of 'shiftUScoped'.
 shiftUsScoped :: foreach (n :: Nat) (c :: Nat) (us :: List U) -> LE n c -> ScopedUs n us -> shiftUs c us :~: us
@@ -381,6 +391,14 @@ substUScoped n c s (UCaseR scr alts) le (SUCaseR ss sal) =
 substUScoped n c s (UFam _ args) le (SUFam sas) = case substUsScoped n c s args le sas of Refl -> Refl
 substUScoped n c s (UFix b) le (SUFix sb) =
     case substUScoped (Succ n) (Succ c) (shiftU Zero s) b (LESucc le) sb of Refl -> Refl
+substUScoped n c s (UPrimOp1 _ _ a) le (SUPrimOp1 sa) = case substUScoped n c s a le sa of Refl -> Refl
+substUScoped n c s (UPrimOp2 _ _ a b) le (SUPrimOp2 sa sb) =
+    case substUScoped n c s a le sa of
+        Refl -> case substUScoped n c s b le sb of Refl -> Refl
+substUScoped n c s (UUSum _ e) le (SUUSum se) = case substUScoped n c s e le se of Refl -> Refl
+substUScoped n c s (UCaseUSum e arms) le (SUCaseUSum se sal) =
+    case substUScoped n c s e le se of
+        Refl -> case substUsScoped n c s arms le sal of Refl -> Refl
 
 -- | List form of 'substUScoped'.
 substUsScoped :: foreach (n :: Nat) (c :: Nat) (s :: U) (us :: List U) -> LE n c -> ScopedUs n us -> substUs c s us :~: us
@@ -473,7 +491,7 @@ substInstTm ::
     substTy c (cohEvidence k0 e0) (instTm b e)
         :~: instTm (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (substE c (cohEvidence k0 e0) e)
 substInstTm c k0 e0 b e =
-    case substSubstTy Zero c LEZero (cohEvidence k0 e0) (Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e) b of
+    case substSubstTy Zero c LEZero (cohEvidence k0 e0) (Repl (reflect e) (RANom (CoRefl TMatchability)) e) b of
         Refl -> case substReflect c k0 e0 e of Refl -> Refl
 
 -- | Any substitution commutes with nominal coercion instantiation 'instCo'.
@@ -482,7 +500,7 @@ substInstCo ::
     substTy c s (instCo b co)
         :~: instCo (substTy (Succ c) (shiftRepl Zero s) b) (substCo c s co)
 substInstCo c s b co =
-    substSubstTy Zero c LEZero s (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) b
+    substSubstTy Zero c LEZero s (Repl TMatchability (RANom co) (ETy TMatchability)) b
 
 --------------------------------------------------------------------------------
 -- Part 5: Closing substitutions and simultaneous erasure commutation
@@ -670,7 +688,7 @@ shiftInstTmAt ::
 shiftInstTmAt _ Zero _ _ = Refl
 shiftInstTmAt c (Succ n) b e =
     case shiftInstTmAt c n b e of
-        Refl -> case shiftInstTy Zero c LEZero (Repl (reflect (shiftENAt c n e)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (shiftENAt c n e)) (shiftTyNAt (Succ c) n b) of
+        Refl -> case shiftInstTy Zero c LEZero (Repl (reflect (shiftENAt c n e)) (RANom (CoRefl TMatchability)) (shiftENAt c n e)) (shiftTyNAt (Succ c) n b) of
             Refl -> case shiftReflect c (shiftENAt c n e) of Refl -> Refl
 
 -- | Shift a 'shiftTyNAt' through 'instCo' at cutoff @c@.
@@ -680,7 +698,7 @@ shiftInstCoAt ::
 shiftInstCoAt _ Zero _ _ = Refl
 shiftInstCoAt c (Succ n) b co =
     case shiftInstCoAt c n b co of
-        Refl -> shiftInstTy Zero c LEZero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (shiftCoNAt c n co)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (shiftTyNAt (Succ c) n b)
+        Refl -> shiftInstTy Zero c LEZero (Repl TMatchability (RANom (shiftCoNAt c n co)) (ETy TMatchability)) (shiftTyNAt (Succ c) n b)
 
 -- | Commute 'actTyAt' past retained term instantiation 'instTm'.
 actInstTm ::

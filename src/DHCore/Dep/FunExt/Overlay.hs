@@ -106,6 +106,7 @@ import DHCore.Dep.Logical.FixNatSyntax (
     telCtx (..),
     telLift (..),
  )
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (
@@ -122,6 +123,9 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -131,6 +135,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     applyArgs (..),
     instCo (..),
     instTm (..),
@@ -164,12 +169,17 @@ import DHCore.Dep.Typing (
     RCoArgs (..),
     RCoHas (..),
     RolesSig,
-    RuntimeType (..),
     SlotMultsOk (..),
     SlotsOkM (..),
     Step,
     TypeRetKind (..),
+    WfResultKind (..),
+    icrLifted,
+    kArrLifted,
+    liftedResult,
     relCtx (..),
+    wfKTyLifted,
+    wfKType,
  )
 import DHCore.Dep.Untyped (U (..))
 import Data.Kind (Type)
@@ -376,6 +386,12 @@ exprVarsFinite _ (ELit _) = False
 exprVarsFinite _ (ESolo _) = False
 exprVarsFinite _ (ECaseSolo _ _) = False
 exprVarsFinite _ (EIntAdd _ _ _) = False
+exprVarsFinite _ (EPrimOp1 _ _ _) = False
+exprVarsFinite _ (EPrimOp2 _ _ _ _) = False
+exprVarsFinite _ (EUTuple _ _ _) = False
+exprVarsFinite _ (ECaseUTuple _ _ _) = False
+exprVarsFinite _ (EUSum _ _ _ _) = False
+exprVarsFinite _ (ECaseUSum _ _ _) = False
 exprVarsFinite _ (ECaseLit _ _ _ _ _) = False
 exprVarsFinite _ (ECaseMatch _ _ _ _) = False
 exprVarsFinite _ (ETLam _ _ _) = False
@@ -515,14 +531,14 @@ data FProArgs sig g mctx fs where
     FProNil :: FProArgs sig g mctx []
     FProNat ::
         GroundDecl sig NatDatatype d ->
-        FHasKind sig g mctx n (KTy (TCon d)) ->
+        FHasKind sig g mctx n (KVal (TCon d)) ->
         FProArgs sig g mctx [n]
 
 -- | Argument coercions and typed endpoints of a fragment-F 'CoCall' (LAD item 8).
 type FCallArgs :: Sig -> List Entry -> ModeCtx -> Ty -> List Co -> List Ty -> List Ty -> Ty -> Type
 data FCallArgs sig g mctx fTy kos ts1 ts2 resTy where
     FCANil ::
-        IdxKindF sig (KTy resTy) ->
+        IdxKindF sig (KVal resTy) ->
         FCallArgs sig g mctx resTy [] [] [] resTy
     FCAConsArr ::
         forall sig g mctx tm mf mp d b kos ts1 ts2 resTy dom co t1 t2.
@@ -533,7 +549,7 @@ data FCallArgs sig g mctx fTy kos ts1 ts2 resTy where
         reflect (unreflect t1) :~: t1 ->
         reflect (unreflect t2) :~: t2 ->
         FCallArgs sig g mctx b kos ts1 ts2 resTy ->
-        FCallArgs sig g mctx (TArr tm mf mp (TCon d) b) (co : kos) (t1 : ts1) (t2 : ts2) resTy
+        FCallArgs sig g mctx (TArr tm mf mp TypeHeadLifted TypeHeadLifted (TCon d) b) (co : kos) (t1 : ts1) (t2 : ts2) resTy
 
 -- | Telescope kindings for trailing lambdas of 'FTyFixNat' and 'FTyFixNatR'.
 type FTelKinds :: Sig -> List Entry -> ModeCtx -> List LamB -> ModeCtx -> ModeCtx -> Type
@@ -541,7 +557,7 @@ data FTelKinds sig g mctx cbs mctxAcc mctxOut where
     FTelNil :: FTelKinds sig g mctx [] mctxAcc mctxAcc
     FTelCons ::
         TermBinderKind sig tm a st ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         FHasKind sig g mctx a KType ->
         isSizeTy a :~: False ->
         FTelKinds sig g mctx bs (st : mctxAcc) mctxOut ->
@@ -569,7 +585,7 @@ data FAppSpine sig g mctx fTy es resTy where
         FHasType sig g mctx e a ->
         AppFiniteOk tm mctx e ->
         FAppSpine sig g mctx b es resTy ->
-        FAppSpine sig g mctx (TArr tm mf mp a b) (e : es) resTy
+        FAppSpine sig g mctx (TArr tm mf mp TypeHeadLifted TypeHeadLifted a b) (e : es) resTy
 
 --------------------------------------------------------------------------------
 -- Part 3: Mutually inductive fragment-F overlay judgments
@@ -586,8 +602,14 @@ eqRight EqOrientAB _ r = r
 eqRight EqOrientBA l _ = l
 
 -- | Case alternative type for nominal equality @(:~:)@ under a given 'EqOrientation'.
-eqAltTy :: EqOrientation -> Ty -> Ty -> Ty -> Ty
-eqAltTy orient l rEq r = TCoArr (eqLeft orient l rEq) (eqRight orient l rEq) (shiftTy Zero r)
+eqAltTy :: Ty -> EqOrientation -> Ty -> Ty -> Ty -> Ty
+eqAltTy k0 orient l rEq r =
+    TCoArr
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0)
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) k0)
+        (eqLeft orient l rEq)
+        (eqRight orient l rEq)
+        (shiftTy Zero r)
 
 -- | Lowering a shifted type at index 0 returns the original type.
 lowerShiftTy :: foreach (r :: Ty) -> lowerTy (shiftTy Zero r) :~: r
@@ -595,9 +617,9 @@ lowerShiftTy r =
     substShiftTy
         Zero
         ( Repl
-            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            TMatchability
+            (RANom (CoRefl TMatchability))
+            (ETy TMatchability)
         )
         r
 
@@ -605,7 +627,7 @@ lowerShiftTy r =
 mkRetFunShift ::
     forall (tm :: TermMode) (mp :: Ty) (a :: Ty).
     foreach (r :: Ty) ->
-    mkRetFun tm Required mp a (shiftTy Zero r) :~: TArr tm (TTm (EMatch Unmatchable)) mp a r
+    mkRetFun tm Required mp a (shiftTy Zero r) :~: TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted TypeHeadLifted a r
 mkRetFunShift r = case freshDecisionTy Zero (shiftTy Zero r) of
     ProvenFresh _ -> case lowerShiftTy r of
         Refl -> Refl
@@ -615,8 +637,8 @@ mkRetFunShift r = case freshDecisionTy Zero (shiftTy Zero r) of
 mkRetFunNatRSucc ::
     forall (mp :: Ty) (d :: Nat) (r :: Ty).
     foreach (idx :: Ty) ->
-    mkRetFun ModeP Required mp (TCon d) (TCoArr (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))
-        :~: TPi ModeP Required mp (TCon d) (TCoArr (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))
+    mkRetFun ModeP Required mp (TCon d) (TCoArr (KVal (TCon d)) (KVal (TCon d)) (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))
+        :~: TPi ModeP Required mp (TCon d) (TCoArr (KVal (TCon d)) (KVal (TCon d)) (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))
 mkRetFunNatRSucc idx = case freshDecisionTy Zero (shiftTy Zero idx) of
     ProvenFresh _ -> Refl
     Mentioned refute -> absurd (refute (freshShiftedTy Zero idx))
@@ -628,10 +650,10 @@ inherits 'fieldBinderStatus' from the scrutinee (row (iii)).
 type FNatSuccAlt :: Sig -> List Entry -> ModeCtx -> Expr -> Ty -> Nat -> Ty -> Expr -> Type
 data FNatSuccAlt sig g mctx s altPi d r altS where
     FNatSuccAltGen ::
-        FHasType sig g mctx altS (TArr ModeP (TTm (EMatch Unmatchable)) altPi (TCon d) r) ->
+        FHasType sig g mctx altS (TArr ModeP (TTm (EMatch Unmatchable)) altPi TypeHeadLifted TypeHeadLifted (TCon d) r) ->
         FNatSuccAlt sig g mctx s altPi d r altS
     FNatSuccAltLam ::
-        FHasKind sig g mctx altPi (KTy TMultiplicity) ->
+        FHasKind sig g mctx altPi (KVal TMultiplicity) ->
         FHasType sig (ETerm (TCon d) : g) (fieldBinderStatus mctx s : mctx) body r' ->
         FreshTy Zero r' ->
         lowerTy r' :~: r ->
@@ -650,12 +672,12 @@ data FNatRSuccAlt sig g mctx s altPi idx d r altS where
             g
             mctx
             altS
-            (TPi ModeP Required altPi (TCon d) (TCoArr (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))) ->
+            (TPi ModeP Required altPi (TCon d) (TCoArr (KVal (TCon d)) (KVal (TCon d)) (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r)))) ->
         FNatRSuccAlt sig g mctx s altPi idx d r altS
     FNatRSuccAltLam ::
-        FHasKind sig g mctx altPi (KTy TMultiplicity) ->
-        FHasKind sig (ERet (TCon d) : g) (fieldBinderStatus mctx s : mctx) (shiftTy Zero idx) (KTy (TCon d)) ->
-        HasKind sig (ERet (TCon d) : g) (TPro d (Succ Zero) [] [TVar Zero]) (KTy (TCon d)) ->
+        FHasKind sig g mctx altPi (KVal TMultiplicity) ->
+        FHasKind sig (ERet (TCon d) : g) (fieldBinderStatus mctx s : mctx) (shiftTy Zero idx) (KVal (TCon d)) ->
+        HasKind sig (ERet (TCon d) : g) (TPro d (Succ Zero) [] [TVar Zero]) (KVal (TCon d)) ->
         HasKind sig (ECoer (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) : ERet (TCon d) : g) (shiftTy Zero (shiftTy Zero r)) KType ->
         FHasType
             sig
@@ -678,41 +700,41 @@ data FNatRSuccAlt sig g mctx s altPi idx d r altS where
 type FHasKind :: Sig -> List Entry -> ModeCtx -> Ty -> Kind -> Type
 data FHasKind sig g mctx t k where
     FKMatchability :: FHasKind sig g mctx TMatchability KType
-    FKMatch :: foreach (m :: MatchFlag) -> FHasKind sig g mctx (TTm (EMatch m)) (KTy TMatchability)
+    FKMatch :: foreach (m :: MatchFlag) -> FHasKind sig g mctx (TTm (EMatch m)) (KVal TMatchability)
     FKMultiplicity :: FHasKind sig g mctx TMultiplicity KType
-    FKMultOne :: FHasKind sig g mctx TMultOne (KTy TMultiplicity)
-    FKMultMany :: FHasKind sig g mctx TMultMany (KTy TMultiplicity)
+    FKMultOne :: FHasKind sig g mctx TMultOne (KVal TMultiplicity)
+    FKMultMany :: FHasKind sig g mctx TMultMany (KVal TMultiplicity)
     FKMultMul ::
-        FHasKind sig g mctx p (KTy TMultiplicity) ->
-        FHasKind sig g mctx q (KTy TMultiplicity) ->
-        FHasKind sig g mctx (TMultMul p q) (KTy TMultiplicity)
+        FHasKind sig g mctx p (KVal TMultiplicity) ->
+        FHasKind sig g mctx q (KVal TMultiplicity) ->
+        FHasKind sig g mctx (TMultMul p q) (KVal TMultiplicity)
     FKGroundCon ::
         GroundDecl sig dom d ->
         HasKind sig g (TCon d) KType ->
         FHasKind sig g mctx (TCon d) KType
     FKEq ::
         NominalEqDecl sig d ->
-        IdxKindF sig (KTy k0) ->
+        IdxKindF sig (KVal k0) ->
         FHasKind sig g mctx k0 KType ->
-        FHasKind sig g mctx l (KTy k0) ->
-        FHasKind sig g mctx r (KTy k0) ->
+        FHasKind sig g mctx l (KVal k0) ->
+        FHasKind sig g mctx r (KVal k0) ->
         HasKind sig g (tConApp d [k0, l, r]) KType ->
         FHasKind sig g mctx (tConApp d [k0, l, r]) KType
     FKArr ::
         ModeLRestriction sig tm a ->
-        FHasKind sig g mctx mf (KTy TMatchability) ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mf (KVal TMatchability) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         FHasKind sig g mctx a KType ->
         FHasKind sig g mctx b KType ->
         isSizeTy a :~: False ->
         isSizeTy b :~: False ->
-        FHasKind sig g mctx (TArr tm mf mp a b) KType
+        FHasKind sig g mctx (TArr tm mf mp TypeHeadLifted TypeHeadLifted a b) KType
     FKPi ::
         forall sig g mctx tm vis mp d b dom.
         mkRetFun tm vis mp (TCon d) b :~: TPi tm vis mp (TCon d) b ->
         GroundDecl sig dom d ->
         HasKind sig g (TCon d) KType ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         FHasKind sig (ERet (TCon d) : g) (modeOfGround tm : mctx) b KType ->
         FHasKind sig g mctx (TPi tm vis mp (TCon d) b) KType
     FKCoArr ::
@@ -722,29 +744,29 @@ data FHasKind sig g mctx t k where
         FHasKind sig g mctx r k2 ->
         FHasKind sig (ECoer l r : g) (VSCoer : mctx) b KType ->
         NoVarU Zero (eraseTy b) ->
-        FHasKind sig g mctx (TCoArr l r b) KType
+        FHasKind sig g mctx (TCoArr k1 k2 l r b) KType
     FKVarO ::
         LookupEntry g x (ETerm a) ->
-        IdxKindF sig (KTy a) ->
+        IdxKindF sig (KVal a) ->
         MaskFree Zero (rdepMask mctx) (UVar x) ->
-        FHasKind sig g mctx (TVar x) (KTy a)
+        FHasKind sig g mctx (TVar x) (KVal a)
     FKVarR ::
         LookupEntry g x (ERet a) ->
-        IdxKindF sig (KTy a) ->
+        IdxKindF sig (KVal a) ->
         MaskFree Zero (rdepMask mctx) (UVar x) ->
-        FHasKind sig g mctx (TVar x) (KTy a)
+        FHasKind sig g mctx (TVar x) (KVal a)
     FKPro ::
         GroundDecl sig dom d ->
-        HasKind sig g (TPro d i [] fs) (KTy (TCon d)) ->
+        HasKind sig g (TPro d i [] fs) (KVal (TCon d)) ->
         FProArgs sig g mctx fs ->
-        FHasKind sig g mctx (TPro d i [] fs) (KTy (TCon d))
+        FHasKind sig g mctx (TPro d i [] fs) (KVal (TCon d))
     FKTm ::
-        IdxKindF sig (KTy a) ->
+        IdxKindF sig (KVal a) ->
         FHasType sig g mctx e a ->
         reflect e :~: TTm e ->
-        HasKind sig g (TTm e) (KTy a) ->
+        HasKind sig g (TTm e) (KVal a) ->
         MaskFree Zero (rdepMask mctx) (eraseE e) ->
-        FHasKind sig g mctx (TTm e) (KTy a)
+        FHasKind sig g mctx (TTm e) (KVal a)
 
 -- | Fragment-F typing derivation (covers all F terms, A1, A2, ELet, and Peano recursors under Q1 = (B)).
 type FHasType :: Sig -> List Entry -> ModeCtx -> Expr -> Ty -> Type
@@ -757,38 +779,39 @@ data FHasType sig g mctx e a where
         FHasType sig g mctx (EVar x) a
     FTyLam ::
         TermBinderKind sig tm a st ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         FHasKind sig g mctx a KType ->
         isSizeTy a :~: False ->
         FHasKind sig g mctx (lowerTy r) KType ->
         isSizeTy (lowerTy r) :~: False ->
         FHasType sig (ETerm a : g) (st : mctx) body r ->
         FreshTy Zero r ->
-        FHasType sig g mctx (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r))
+        FHasType sig g mctx (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted TypeHeadLifted a (lowerTy r))
     FTyLamR ::
         forall sig g mctx tm vis mp d body b dom.
         mkRetFun tm vis mp (TCon d) b :~: TPi tm vis mp (TCon d) b ->
         GroundDecl sig dom d ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         HasKind sig g (TCon d) KType ->
         FHasKind sig (ERet (TCon d) : g) (modeOfGround tm : mctx) b KType ->
         FHasType sig (ERet (TCon d) : g) (modeOfGround tm : mctx) body b ->
         FHasType sig g mctx (ELamR tm vis mp (TCon d) body) (TPi tm vis mp (TCon d) b)
     FTyApp ::
-        FHasType sig g mctx f (TArr tm mf mp a b) ->
+        FHasType sig g mctx f (TArr tm mf mp TypeHeadLifted TypeHeadLifted a b) ->
         FHasType sig g mctx e a ->
         AppFiniteOk tm mctx e ->
         FHasType sig g mctx (EApp f e) b
     FTyAppBeta ::
         ModeLRestriction sig tm a ->
         LetBinderKind sig mctx e a st ->
-        FHasKind sig g mctx mp (KTy TMultiplicity) ->
+        FHasKind sig g mctx mp (KVal TMultiplicity) ->
         FHasKind sig g mctx a KType ->
         isSizeTy a :~: False ->
         FHasType sig g mctx e a ->
         AppFiniteOk tm mctx e ->
         FHasType sig (ETerm a : g) (st : mctx) body r ->
         FreshTy Zero r ->
+        FHasKind sig g mctx (lowerTy r) KType ->
         FHasType sig g mctx (EApp (ELam tm mp a body) e) (lowerTy r)
     FTyAppR ::
         forall sig g mctx tm vis mp d b f e dom.
@@ -806,9 +829,9 @@ data FHasType sig g mctx e a where
         FHasKind sig (ECoer l r : g) (VSCoer : mctx) b KType ->
         NoVarU Zero (eraseTy b) ->
         FHasType sig (ECoer l r : g) (VSCoer : mctx) body b ->
-        FHasType sig g mctx (ECoLam l r body) (TCoArr l r b)
+        FHasType sig g mctx (ECoLam l r body) (TCoArr k1 k2 l r b)
     FTyCoApp ::
-        FHasType sig g mctx f (TCoArr l r b) ->
+        FHasType sig g mctx f (TCoArr k1 k2 l r b) ->
         FCoHas sig g mctx co l r ->
         FHasKind sig (ECoer l r : g) (VSCoer : mctx) b KType ->
         NoVarU Zero (eraseTy b) ->
@@ -829,16 +852,16 @@ data FHasType sig g mctx e a where
     FTyConRefl ::
         forall sig g mctx d k0 l r co.
         foreach (orient :: EqOrientation) ->
-        Lookup sig d (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
-        IdxKindF sig (KTy k0) ->
+        Lookup sig d (MkDecl [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
+        IdxKindF sig (KVal k0) ->
         FHasKind sig g mctx k0 KType ->
-        FHasKind sig g mctx l (KTy k0) ->
-        FHasKind sig g mctx r (KTy k0) ->
+        FHasKind sig g mctx l (KVal k0) ->
+        FHasKind sig g mctx r (KVal k0) ->
         FCoHas sig g mctx co (eqLeft orient l r) (eqRight orient l r) ->
         FHasType sig g mctx (ECon d Zero [k0, l, r] [TagCo] [] [RANom co] []) (tConApp d [k0, l, r])
     FTyCaseBool ::
         Lookup sig d (MkDecl [] [MkCon [], MkCon []]) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasType sig g mctx s (TCon d) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
@@ -848,7 +871,7 @@ data FHasType sig g mctx e a where
     FTyCaseNat ::
         Is r ->
         Lookup sig d (NatDecl m d) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasType sig g mctx s (TCon d) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
@@ -858,7 +881,7 @@ data FHasType sig g mctx e a where
         FHasType sig g mctx (ECase q s r [altZ, altS]) r
     FTyCaseEmpty ::
         Lookup sig d (MkDecl [] []) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasType sig g mctx s (TCon d) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
@@ -866,39 +889,39 @@ data FHasType sig g mctx e a where
     FTyCaseEq ::
         forall sig g mctx r d k0 q l rEq s alt orient.
         Is orient ->
-        Lookup sig d (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
-        IdxKindF sig (KTy k0) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        Lookup sig d (MkDecl [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))] [MkCon [eqSlotFor orient]]) ->
+        IdxKindF sig (KVal k0) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasKind sig g mctx k0 KType ->
-        FHasKind sig g mctx l (KTy k0) ->
-        FHasKind sig g mctx rEq (KTy k0) ->
+        FHasKind sig g mctx l (KVal k0) ->
+        FHasKind sig g mctx rEq (KVal k0) ->
         FHasType sig g mctx s (tConApp d [k0, l, rEq]) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
-        FHasType sig g mctx alt (eqAltTy orient l rEq r) ->
+        FHasType sig g mctx alt (eqAltTy k0 orient l rEq r) ->
         FHasType sig g mctx (ECase q s r [alt]) r
     FTyCaseRBool ::
         Lookup sig d (MkDecl [] [MkCon [], MkCon []]) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasType sig g mctx s (TCon d) ->
-        FHasKind sig g mctx idx (KTy (TCon d)) ->
+        FHasKind sig g mctx idx (KVal (TCon d)) ->
         FCoHas sig g mctx co idx (reflect s) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
-        FHasType sig g mctx altF (TCoArr idx (TPro d Zero [] []) (shiftTy Zero r)) ->
-        FHasType sig g mctx altT (TCoArr idx (TPro d (Succ Zero) [] []) (shiftTy Zero r)) ->
+        FHasType sig g mctx altF (TCoArr (KVal (TCon d)) (KVal (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r)) ->
+        FHasType sig g mctx altT (TCoArr (KVal (TCon d)) (KVal (TCon d)) idx (TPro d (Succ Zero) [] []) (shiftTy Zero r)) ->
         FHasType sig g mctx (ECaseR q idx s co r [altF, altT]) r
     FTyCaseRNat ::
         Is idx ->
         Lookup sig d (NatDecl m d) ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         FHasType sig g mctx s (TCon d) ->
-        FHasKind sig g mctx idx (KTy (TCon d)) ->
+        FHasKind sig g mctx idx (KVal (TCon d)) ->
         FCoHas sig g mctx co idx (reflect s) ->
         FHasKind sig g mctx r KType ->
         isSizeTy r :~: False ->
         MultProd q (substParamsD Zero [] m) altPi ->
-        FHasType sig g mctx altZ (TCoArr idx (TPro d Zero [] []) (shiftTy Zero r)) ->
+        FHasType sig g mctx altZ (TCoArr (KVal (TCon d)) (KVal (TCon d)) idx (TPro d Zero [] []) (shiftTy Zero r)) ->
         FNatRSuccAlt sig g mctx s altPi idx d r altS ->
         FHasType sig g mctx (ECaseR q idx s co r [altZ, altS]) r
     FTyAbsurd ::
@@ -921,7 +944,7 @@ data FHasType sig g mctx e a where
         FHasType sig g mctx (ECastR e rco) t2
     FTyLet ::
         LetBinderKind sig mctx e a st ->
-        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g mp (KVal TMultiplicity) ->
         FHasKind sig g mctx a KType ->
         isSizeTy a :~: False ->
         FHasType sig g mctx e a ->
@@ -952,12 +975,12 @@ data FHasType sig g mctx e a where
         Is mfA ->
         Is mpA ->
         Lookup sig d (NatDecl m d) ->
-        HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) ->
+        HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA TypeHeadLifted TypeHeadLifted (TCon d) (arrsTy cbs rB)) ->
         FTelKinds sig g mctx cbs (modeOfGround tm : mctx) mctxTel ->
         TermBinderKind sig ModeP (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) stIh ->
         FHasKind sig g mctx rB KType ->
         isSizeTy rB :~: False ->
-        FHasKind sig g mctx (TArr tm mfA mpA (TCon d) (arrsTy cbs rB)) KType ->
+        FHasKind sig g mctx (TArr tm mfA mpA TypeHeadLifted TypeHeadLifted (TCon d) (arrsTy cbs rB)) KType ->
         FHasType sig (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) mctxTel z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
         FHasType
             sig
@@ -965,7 +988,7 @@ data FHasType sig g mctx e a where
             (stIh : modeOfGround tm : mctxTel)
             s
             (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
-        FHasType sig g mctx (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA (TCon d) (arrsTy cbs rB))
+        FHasType sig g mctx (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tm mfA mpA TypeHeadLifted TypeHeadLifted (TCon d) (arrsTy cbs rB))
     {- | Retained Peano recursor fixed point ('natFixR') under Q1 decision (B):
     @ih@ is always bound as non-finite ('ModeP' in 'TermBinderKind'), @co@ as
     'VSCoer', and @pred@ as 'modeOfGround tm' by row (iii).
@@ -998,7 +1021,7 @@ data FHasType sig g mctx e a where
         FHasKind sig (ERet (TCon d) : g) (modeOfGround tm : mctx) rB KType ->
         isSizeTy rB :~: False ->
         FHasKind sig g mctx (TPi tm vis mpA (TCon d) (arrsTy cbs rB)) KType ->
-        FHasKind sig (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) mctxTel i (KTy (TCon d)) ->
+        FHasKind sig (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) mctxTel i (KVal (TCon d)) ->
         FCoHas sig (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) mctxTel co i (TVar (lamsLen Zero cbs)) ->
         FHasType sig (RetZeroCtx d cbs i g) (VSCoer : mctxTel) z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
         FHasType
@@ -1041,11 +1064,11 @@ data FCoHas sig g mctx co t1 t2 where
     FCPro ::
         GroundDecl sig dom d ->
         FProCoArgs sig g mctx kos fs1 fs2 ->
-        HasKind sig g (TPro d i [] fs1) (KTy (TCon d)) ->
-        HasKind sig g (TPro d i [] fs2) (KTy (TCon d)) ->
+        HasKind sig g (TPro d i [] fs1) (KVal (TCon d)) ->
+        HasKind sig g (TPro d i [] fs2) (KVal (TCon d)) ->
         FCoHas sig g mctx (CoPro d i [] kos) (TPro d i [] fs1) (TPro d i [] fs2)
     FCStep ::
-        IdxKindF sig (KTy a) ->
+        IdxKindF sig (KVal a) ->
         Step sig (relCtx g) e e' ->
         HasTypeM Irrel sig (relCtx g) e' a ->
         HasTypeM Irrel sig (relCtx g) e a ->
@@ -1078,8 +1101,8 @@ data FCoHas sig g mctx co t1 t2 where
             g
             mctx
             (CoCoArr e1 e2 b)
-            (TCoArr t1 s1 b1)
-            (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
+            (TCoArr k1 k1' t1 s1 b1)
+            (TCoArr k2 k2' t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
     FCNthCon ::
         FCoHas sig g mctx co u1 u2 ->
         tConSpine u1 :~: IsConSpine d1 ts1 ->
@@ -1095,10 +1118,10 @@ data FCoHas sig g mctx co t1 t2 where
         Lookup [k2, l2, r2] paramIdx t2 ->
         FCoHas sig g mctx (CoFieldR Zero k xs kos es rco) t1 t2
     FCCoArrL ::
-        FRCoHas sig g mctx rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        FRCoHas sig g mctx rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         FCoHas sig g mctx (CoCoArrL rco) t1 u1
     FCCoArrR ::
-        FRCoHas sig g mctx rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        FRCoHas sig g mctx rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         FCoHas sig g mctx (CoCoArrR rco) t2 u2
 
 {- | Stage B plug-in premise bundle for @CFunExt@ (extensionality at @D1 ->L D2@).
@@ -1114,8 +1137,8 @@ data FCoFunExtPremise sig g mctx f gTm where
         GroundDecl sig dom1 d1 ->
         GroundDecl sig dom2 d2 ->
         NominalEqDecl sig dEq ->
-        FHasKind sig g mctx f (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) ->
-        FHasKind sig g mctx gTm (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) ->
+        FHasKind sig g mctx f (KVal (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2))) ->
+        FHasKind sig g mctx gTm (KVal (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d1) (TCon d2))) ->
         FHasType
             sig
             g
@@ -1143,8 +1166,8 @@ data FProCoArgs sig g mctx kos fs1 fs2 where
     FProCoNat ::
         GroundDecl sig NatDatatype d ->
         FCoHas sig g mctx co n1 n2 ->
-        HasKind sig g n1 (KTy (TCon d)) ->
-        HasKind sig g n2 (KTy (TCon d)) ->
+        HasKind sig g n1 (KVal (TCon d)) ->
+        HasKind sig g n2 (KVal (TCon d)) ->
         FProCoArgs sig g mctx [co] [n1] [n2]
 
 -- | Convert 'FProCoArgs' to kernel 'CoArgs'.
@@ -1190,9 +1213,9 @@ data FRCoHas sig g mctx rco t1 t2 where
         FHasType sig g mctx e a2 ->
         FRCoHas sig g mctx (RCoFunInst rco e) (instTm b1 (ECastR e (RCoSym (RCoFunDom rco)))) (instTm b2 e)
     FRCCoInst ::
-        FRCoHas sig g mctx rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
-        FHasKind sig g mctx (TCoArr t1 t2 b1) KType ->
-        FHasKind sig g mctx (TCoArr u1 u2 b2) KType ->
+        FRCoHas sig g mctx rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
+        FHasKind sig g mctx (TCoArr k1 k1' t1 t2 b1) KType ->
+        FHasKind sig g mctx (TCoArr k2 k2' u1 u2 b2) KType ->
         FCoHas sig g mctx co u1 u2 ->
         FRCoHas
             sig
@@ -1218,10 +1241,36 @@ data FRCoHas sig g mctx rco t1 t2 where
 -- Part 4: Embeddings into kernel judgments
 --------------------------------------------------------------------------------
 
+-- | Extract kernel 'HasKind' for a closed ground datatype declaration in any context.
+groundDeclToHasKind :: GroundDecl sig dom d -> HasKind sig g (TCon d) KType
+groundDeclToHasKind (GroundEmptyDecl lk) = KCon lk
+groundDeclToHasKind (GroundBoolDecl lk) = KCon lk
+groundDeclToHasKind (GroundNatDecl lk) = KCon lk
+
+-- | Extract kernel 'HasKind' for a closed fragment-F index type in any context.
+idxKindFToHasKind :: IdxKindF sig (KVal a) -> HasKind sig g a KType
+idxKindFToHasKind (IKFData decl) = groundDeclToHasKind decl
+idxKindFToHasKind (IKFFun decl1 decl2) =
+    kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (groundDeclToHasKind decl1) (groundDeclToHasKind decl2)
+idxKindFToHasKind IKFMatch = KMatchability
+idxKindFToHasKind IKFMult = KMultiplicity
+
+-- | Derive 'WfResultKind' from a G1-R coercion endpoint kind in any context.
+fCoKindToWfResultKind :: FCoKind sig k -> WfResultKind sig g k
+fCoKindToWfResultKind FCKType = WRKBind wfKType
+fCoKindToWfResultKind (FCKIdx (IKFData decl)) = WRKBind (wfKTyLifted (groundDeclToHasKind decl))
+fCoKindToWfResultKind (FCKIdx (IKFFun decl1 decl2)) =
+    WRKBind
+        ( wfKTyLifted
+            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (groundDeclToHasKind decl1) (groundDeclToHasKind decl2))
+        )
+fCoKindToWfResultKind (FCKIdx IKFMatch) = WRKBind (wfKTyLifted KMatchability)
+fCoKindToWfResultKind (FCKIdx IKFMult) = WRKBind (wfKTyLifted KMultiplicity)
+
 -- | Forget fragment-F restrictions on 'FHasKind' to obtain kernel 'HasKind'.
 fHasKindToHasKind :: FHasKind sig g mctx t k -> HasKind sig g t k
 fHasKindToHasKind FKMatchability = KMatchability
-fHasKindToHasKind (FKMatch _) = KTm TyMatch Refl
+fHasKindToHasKind (FKMatch _) = KTm TyMatch (liftedResult KMatchability) Refl
 fHasKindToHasKind FKMultiplicity = KMultiplicity
 fHasKindToHasKind FKMultOne = KMultOne
 fHasKindToHasKind FKMultMany = KMultMany
@@ -1229,26 +1278,26 @@ fHasKindToHasKind (FKMultMul fp fq) = KMultMul (fHasKindToHasKind fp) (fHasKindT
 fHasKindToHasKind (FKGroundCon _ hk) = hk
 fHasKindToHasKind (FKEq _ _ _ _ _ hk) = hk
 fHasKindToHasKind (FKArr _ fmf fmp fa fb _ _) =
-    KArr (fHasKindToHasKind fmf) (fHasKindToHasKind fmp) (fHasKindToHasKind fa) (fHasKindToHasKind fb)
+    kArrLifted (fHasKindToHasKind fmf) (fHasKindToHasKind fmp) (fHasKindToHasKind fa) (fHasKindToHasKind fb)
 fHasKindToHasKind (FKPi eqPi _ kd fmp fb) =
     KPi eqPi (fHasKindToHasKind fmp) kd (fHasKindToHasKind fb)
-fHasKindToHasKind (FKCoArr _ _ fl fr fb _) =
-    KCoArr (fHasKindToHasKind fl) (fHasKindToHasKind fr) (fHasKindToHasKind fb)
-fHasKindToHasKind (FKVarO lk _ _) = KVarO lk
-fHasKindToHasKind (FKVarR lk _ _) = KVarR lk
+fHasKindToHasKind (FKCoArr fk1 fk2 fl fr fb _) =
+    KCoArr (fCoKindToWfResultKind fk1) (fCoKindToWfResultKind fk2) (fHasKindToHasKind fl) (fHasKindToHasKind fr) (fHasKindToHasKind fb)
+fHasKindToHasKind (FKVarO lk ik _) = KVarO lk (liftedResult (idxKindFToHasKind ik))
+fHasKindToHasKind (FKVarR lk ik _) = KVarR lk (liftedResult (idxKindFToHasKind ik))
 fHasKindToHasKind (FKPro _ hk _) = hk
 fHasKindToHasKind (FKTm _ _ _ hk _) = hk
 
 -- | Embed an equality-spine kinding into 'FKinded' (dispatches on closed @k0@).
 fkeqToFKinded ::
     NominalEqDecl sig d ->
-    IdxKindF sig (KTy k0) ->
+    IdxKindF sig (KVal k0) ->
     FKinded sig g k0 KType ->
-    FKinded sig g l (KTy k0) ->
-    FKinded sig g r (KTy k0) ->
+    FKinded sig g l (KVal k0) ->
+    FKinded sig g r (KVal k0) ->
     HasKind sig g k0 KType ->
-    HasKind sig g l (KTy k0) ->
-    HasKind sig g r (KTy k0) ->
+    HasKind sig g l (KVal k0) ->
+    HasKind sig g r (KVal k0) ->
     FKinded sig g (tConApp d [k0, l, r]) KType
 fkeqToFKinded (MkNominalEqDecl _ lk) (IKFData _) fk0 fl fr hk0 hl hr =
     let hkCon = KCon lk
@@ -1278,7 +1327,7 @@ fkeqToFKinded (MkNominalEqDecl _ lk) IKFMult fk0 fl fr hk0 hl hr =
 -- | Embed any 'FHasKind' derivation into 'FKinded' for standalone Lemma K, Lemma 4', and Lemma 5.
 fHasKindToFKinded :: FHasKind sig g mctx t k -> FKinded sig g t k
 fHasKindToFKinded FKMatchability = TyEq.FKMatchTy
-fHasKindToFKinded (FKMatch _) = TyEq.FKLeaf Refl (CKTy CTMatchTy) (KTm TyMatch Refl)
+fHasKindToFKinded (FKMatch _) = TyEq.FKLeaf Refl (CKTy CTMatchTy) (KTm TyMatch (liftedResult KMatchability) Refl)
 fHasKindToFKinded FKMultiplicity = TyEq.FKMultTy
 fHasKindToFKinded FKMultOne = TyEq.FKLeaf Refl (CKTy CTMultTy) KMultOne
 fHasKindToFKinded FKMultMany = TyEq.FKLeaf Refl (CKTy CTMultTy) KMultMany
@@ -1299,10 +1348,10 @@ fHasKindToFKinded (FKArr _ fmf fmp fa fb _ _) =
     TyEq.FKArr (fHasKindToFKinded fmf) (fHasKindToFKinded fmp) (fHasKindToFKinded fa) (fHasKindToFKinded fb)
 fHasKindToFKinded (FKPi eqPi decl kd fmp fb) =
     TyEq.FKPi eqPi decl kd (fHasKindToFKinded fmp) (fHasKindToFKinded fb)
-fHasKindToFKinded (FKCoArr _ _ fl fr fb _) =
-    TyEq.FKCoArr (fHasKindToFKinded fl) (fHasKindToFKinded fr) (fHasKindToFKinded fb)
-fHasKindToFKinded (FKVarO lk ik _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) (KVarO lk)
-fHasKindToFKinded (FKVarR lk ik _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) (KVarR lk)
+fHasKindToFKinded (FKCoArr fk1 fk2 fl fr fb _) =
+    TyEq.FKCoArr (fCoKindToWfResultKind fk1) (fCoKindToWfResultKind fk2) (fHasKindToFKinded fl) (fHasKindToFKinded fr) (fHasKindToFKinded fb)
+fHasKindToFKinded (FKVarO lk ik _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) (KVarO lk (liftedResult (idxKindFToHasKind ik)))
+fHasKindToFKinded (FKVarR lk ik _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) (KVarR lk (liftedResult (idxKindFToHasKind ik)))
 fHasKindToFKinded (FKPro _ hk _) = TyEq.FKLeaf Refl (CKTy CTCon) hk
 fHasKindToFKinded (FKTm ik _ _ hk _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) hk
 
@@ -1310,23 +1359,23 @@ fHasKindToFKinded (FKTm ik _ _ hk _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) hk
 fHasTypeToHasType :: FHasType sig g mctx e a -> HasType sig g e a
 fHasTypeToHasType (FTyVar lk) = TyVar lk
 fHasTypeToHasType (FTyVarR lk) = TyVarR lk
-fHasTypeToHasType (FTyLam _ fmp fa _ _ _ db fr) =
-    TyLam (fHasKindToHasKind fmp) (fHasKindToHasKind fa) (fHasTypeToHasType db) fr
+fHasTypeToHasType (FTyLam _ fmp fa _ frB _ db fr) =
+    TyLam (fHasKindToHasKind fmp) icrLifted (fHasKindToHasKind fa) (fHasTypeToHasType db) fr (liftedResult (fHasKindToHasKind frB))
 fHasTypeToHasType (FTyLamR eqPi _ fmp kd fb db) =
     case eqPi of
         Refl -> TyLamR (fHasKindToHasKind fmp) kd (fHasKindToHasKind fb) (fHasTypeToHasType db)
 fHasTypeToHasType (FTyApp df de _) = TyApp (fHasTypeToHasType df) (fHasTypeToHasType de)
-fHasTypeToHasType (FTyAppBeta _ _ fmp fa _ de _ db fr) =
-    TyApp (TyLam (fHasKindToHasKind fmp) (fHasKindToHasKind fa) (fHasTypeToHasType db) fr) (fHasTypeToHasType de)
+fHasTypeToHasType (FTyAppBeta _ _ fmp fa _ de _ db fr frB) =
+    TyApp (TyLam (fHasKindToHasKind fmp) icrLifted (fHasKindToHasKind fa) (fHasTypeToHasType db) fr (liftedResult (fHasKindToHasKind frB))) (fHasTypeToHasType de)
 fHasTypeToHasType (FTyAppR _ df de _ _) = TyAppR (fHasTypeToHasType df) (fHasTypeToHasType de)
-fHasTypeToHasType (FTyCoLam _ _ fl fr fb _ db) =
-    TyCoLam (fHasKindToHasKind fl) (fHasKindToHasKind fr) (fHasKindToHasKind fb) (fHasTypeToHasType db)
+fHasTypeToHasType (FTyCoLam fk1 fk2 fl fr fb _ db) =
+    TyCoLam (fCoKindToWfResultKind fk1) (fCoKindToWfResultKind fk2) (fHasKindToHasKind fl) (fHasKindToHasKind fr) (fHasKindToHasKind fb) (fHasTypeToHasType db)
 fHasTypeToHasType (FTyCoApp df fc _ _) = TyCoApp (fHasTypeToHasType df) (fCoHasToCoHas fc)
 fHasTypeToHasType (FTyConBoolFalse lk) = TyCon (lookupAlgInd lk) LHere KArgsNil SlotsNil
 fHasTypeToHasType (FTyConBoolTrue lk) = TyCon (lookupAlgInd lk) (LThere LHere) KArgsNil SlotsNil
 fHasTypeToHasType (FTyConNatZero lk) = TyCon (lookupAlgInd lk) LHere KArgsNil SlotsNil
 fHasTypeToHasType (FTyConNatSucc lk dn) =
-    TyCon (lookupAlgInd lk) (LThere LHere) KArgsNil (SlotsField (fHasTypeToHasType dn) SlotsNil)
+    TyCon (lookupAlgInd lk) (LThere LHere) KArgsNil (SlotsField (KCon lk) (fHasTypeToHasType dn) SlotsNil)
 fHasTypeToHasType (FTyConRefl EqOrientAB lk _ hk0 hl hr fc) =
     TyCon
         (lookupAlgInd lk)
@@ -1345,7 +1394,7 @@ fHasTypeToHasType (FTyCaseBool lk hq ds hr _ dF dT) =
         (fHasTypeToHasType ds)
         (lookupAlgInd lk)
         KArgsNil
-        (LiftedResult (fHasKindToHasKind hr))
+        (liftedResult (fHasKindToHasKind hr))
         (AltsCons SlotMultsNil (fHasTypeToHasType dF) (AltsCons SlotMultsNil (fHasTypeToHasType dT) AltsNil))
 fHasTypeToHasType (FTyCaseNat (Is r) lk hq ds hr _ mpOk dZ dS) =
     TyCase
@@ -1353,17 +1402,17 @@ fHasTypeToHasType (FTyCaseNat (Is r) lk hq ds hr _ mpOk dZ dS) =
         (fHasTypeToHasType ds)
         (lookupAlgInd lk)
         KArgsNil
-        (LiftedResult (fHasKindToHasKind hr))
-        (AltsCons SlotMultsNil (fHasTypeToHasType dZ) (AltsCons (SlotMultsField mpOk SlotMultsNil) (mkRetFunShiftWrap r (fNatSuccAltToHasType lk dS)) AltsNil))
+        (liftedResult (fHasKindToHasKind hr))
+        (AltsCons SlotMultsNil (fHasTypeToHasType dZ) (AltsCons (SlotMultsField mpOk SlotMultsNil) (mkRetFunShiftWrap r (fNatSuccAltToHasType lk hr dS)) AltsNil))
 fHasTypeToHasType (FTyCaseEmpty lk hq ds hr _) =
-    TyCase hq (fHasTypeToHasType ds) (lookupAlgInd lk) KArgsNil (LiftedResult (fHasKindToHasKind hr)) AltsNil
+    TyCase hq (fHasTypeToHasType ds) (lookupAlgInd lk) KArgsNil (liftedResult (fHasKindToHasKind hr)) AltsNil
 fHasTypeToHasType (FTyCaseEq (Is EqOrientAB) lk _ hq hk0 hl hrEq ds hr _ dAlt) =
     TyCase
         hq
         (fHasTypeToHasType ds)
         (lookupAlgInd lk)
         (KArgsCons (fHasKindToHasKind hk0) (KArgsCons (fHasKindToHasKind hl) (KArgsCons (fHasKindToHasKind hrEq) KArgsNil)))
-        (LiftedResult (fHasKindToHasKind hr))
+        (liftedResult (fHasKindToHasKind hr))
         (AltsCons (SlotMultsEq SlotMultsNil) (fHasTypeToHasType dAlt) AltsNil)
 fHasTypeToHasType (FTyCaseEq (Is EqOrientBA) lk _ hq hk0 hl hrEq ds hr _ dAlt) =
     TyCase
@@ -1371,7 +1420,7 @@ fHasTypeToHasType (FTyCaseEq (Is EqOrientBA) lk _ hq hk0 hl hrEq ds hr _ dAlt) =
         (fHasTypeToHasType ds)
         (lookupAlgInd lk)
         (KArgsCons (fHasKindToHasKind hk0) (KArgsCons (fHasKindToHasKind hl) (KArgsCons (fHasKindToHasKind hrEq) KArgsNil)))
-        (LiftedResult (fHasKindToHasKind hr))
+        (liftedResult (fHasKindToHasKind hr))
         (AltsCons (SlotMultsEq SlotMultsNil) (fHasTypeToHasType dAlt) AltsNil)
 fHasTypeToHasType (FTyCaseRBool lk hq ds hi fc hr _ dF dT) =
     TyCaseR
@@ -1398,9 +1447,9 @@ fHasTypeToHasType (FTyCaseRNat (Is idx) lk hq ds hi fc hr _ mpOk dZ dS) =
             (fHasTypeToHasType dZ)
             (AltsRCons (FieldsOfCons FieldsOfNil) (FieldMultsCons mpOk FieldMultsNil) (fNatRSuccAltToHasType idx lk dS) AltsRNil)
         )
-fHasTypeToHasType (FTyAbsurd fc ap hr _) = TyAbsurd (fCoHasToCoHas fc) ap (fHasKindToHasKind hr)
-fHasTypeToHasType (FTyCast de fc ht2 _) = TyCast (fHasTypeToHasType de) (fCoHasToCoHas fc) (fHasKindToHasKind ht2)
-fHasTypeToHasType (FTyCastR de fr ht2 _) = TyCastR (fHasTypeToHasType de) (fRCoHasToRCoHas fr) (fHasKindToHasKind ht2)
+fHasTypeToHasType (FTyAbsurd fc ap hr _) = TyAbsurd (fCoHasToCoHas fc) ap (liftedResult (fHasKindToHasKind hr))
+fHasTypeToHasType (FTyCast de fc ht2 _) = TyCast (fHasTypeToHasType de) (fCoHasToCoHas fc) (liftedResult (fHasKindToHasKind ht2))
+fHasTypeToHasType (FTyCastR de fr ht2 _) = TyCastR (fHasTypeToHasType de) (fRCoHasToRCoHas fr) (liftedResult (fHasKindToHasKind ht2))
 fHasTypeToHasType (FTyLet _ hmp fa _ de db fr ok) =
     TyLet hmp (fHasKindToHasKind fa) (fHasTypeToHasType de) (fHasTypeToHasType db) fr ok
 fHasTypeToHasType (FTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _ _ _ _ _) = dF
@@ -1410,7 +1459,7 @@ fHasTypeToHasType (FTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _ _
 mkRetFunShiftWrap ::
     forall sig g altS tm mp a.
     foreach (r :: Ty) ->
-    HasType sig g altS (TArr tm (TTm (EMatch Unmatchable)) mp a r) ->
+    HasType sig g altS (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted TypeHeadLifted a r) ->
     HasType sig g altS (mkRetFun tm Required mp a (shiftTy Zero r))
 mkRetFunShiftWrap r d = case mkRetFunShift @tm @mp @a r of
     Refl -> d
@@ -1418,11 +1467,12 @@ mkRetFunShiftWrap r d = case mkRetFunShift @tm @mp @a r of
 -- | Forget fragment-F restrictions on 'FNatSuccAlt' to obtain kernel 'HasType'.
 fNatSuccAltToHasType ::
     Lookup sig d (NatDecl m d) ->
+    FHasKind sig g mctx r KType ->
     FNatSuccAlt sig g mctx s altPi d r altS ->
-    HasType sig g altS (TArr ModeP (TTm (EMatch Unmatchable)) altPi (TCon d) r)
-fNatSuccAltToHasType _ (FNatSuccAltGen dS) = fHasTypeToHasType dS
-fNatSuccAltToHasType lk (FNatSuccAltLam fpi dBody fr Refl) =
-    TyLam (fHasKindToHasKind fpi) (KCon lk) (fHasTypeToHasType dBody) fr
+    HasType sig g altS (TArr ModeP (TTm (EMatch Unmatchable)) altPi TypeHeadLifted TypeHeadLifted (TCon d) r)
+fNatSuccAltToHasType _ _ (FNatSuccAltGen dS) = fHasTypeToHasType dS
+fNatSuccAltToHasType lk hr (FNatSuccAltLam fpi dBody fr Refl) =
+    TyLam (fHasKindToHasKind fpi) icrLifted (KCon lk) (fHasTypeToHasType dBody) fr (liftedResult (fHasKindToHasKind hr))
 
 -- | Forget fragment-F restrictions on 'FNatRSuccAlt' to obtain kernel 'HasType'.
 fNatRSuccAltToHasType ::
@@ -1430,7 +1480,7 @@ fNatRSuccAltToHasType ::
     foreach (idx :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     FNatRSuccAlt sig g mctx s altPi idx d r altS ->
-    HasType sig g altS (TPi ModeP Required altPi (TCon d) (TCoArr (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r))))
+    HasType sig g altS (TPi ModeP Required altPi (TCon d) (TCoArr (KVal (TCon d)) (KVal (TCon d)) (shiftTy Zero idx) (TPro d (Succ Zero) [] [TVar Zero]) (shiftTy Zero (shiftTy Zero r))))
 fNatRSuccAltToHasType _ _ (FNatRSuccAltGen dS) = fHasTypeToHasType dS
 fNatRSuccAltToHasType idx lk (FNatRSuccAltLam fpi fIdx kPro kr dBody) =
     case mkRetFunNatRSucc @altPi @d @r idx of
@@ -1438,8 +1488,8 @@ fNatRSuccAltToHasType idx lk (FNatRSuccAltLam fpi fIdx kPro kr dBody) =
             TyLamR
                 (fHasKindToHasKind fpi)
                 (KCon lk)
-                (KCoArr (fHasKindToHasKind fIdx) kPro kr)
-                (TyCoLam (fHasKindToHasKind fIdx) kPro kr (fHasTypeToHasType dBody))
+                (KCoArr (WRKBind (wfKTyLifted (KCon lk))) (WRKBind (wfKTyLifted (KCon lk))) (fHasKindToHasKind fIdx) kPro kr)
+                (TyCoLam (WRKBind (wfKTyLifted (KCon lk))) (WRKBind (wfKTyLifted (KCon lk))) (fHasKindToHasKind fIdx) kPro kr (fHasTypeToHasType dBody))
 
 -- | Forget fragment-F restrictions on 'FCoHas' to obtain kernel 'CoHas' (placeholder-free terms).
 fCoHasToCoHas :: FCoHas sig g mctx co t1 t2 -> CoHas sig g co t1 t2
@@ -1511,11 +1561,11 @@ eqNatLocal (Succ _) Zero = False
 
 -- | Check whether a kind satisfies G1-R given the list of ground datatype indices.
 isClosedG1RKind :: List Nat -> Kind -> Bool
-isClosedG1RKind _ KType = True
-isClosedG1RKind groundDs (KTy (TCon d)) = elemNat d groundDs
-isClosedG1RKind _ (KTy TMatchability) = True
-isClosedG1RKind _ (KTy TMultiplicity) = True
-isClosedG1RKind groundDs (KTy (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d1) (TCon d2))) =
+isClosedG1RKind _ (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = True
+isClosedG1RKind groundDs (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon d)) = elemNat d groundDs
+isClosedG1RKind _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) = True
+isClosedG1RKind _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) = True
+isClosedG1RKind groundDs (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon d1) (TCon d2))) =
     andBool (elemNat d1 groundDs) (elemNat d2 groundDs)
 isClosedG1RKind _ _ = False
 
