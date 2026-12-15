@@ -181,6 +181,7 @@ module DepStatic (
     depSuperoptToBLCWithPlan,
 ) where
 
+import DHCore.Dep.Adjoint.Mode (TermModeGe (..))
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
 import DHCore.Dep.AppendixC (
     AppSpineKnownInv,
@@ -375,23 +376,27 @@ import DHCore.Dep.Logical (
     Level (..),
     LogicalHasType (..),
     LogicalKind (..),
-    LogicalModeOk,
+    LogicalModeOk (..),
     LogicalRuntimeType (..),
     LogicalWfSig,
+    ModeSideOk (..),
     NeedNormalizes (..),
     NegDataSig,
     NegDataVoidExpr,
     NegNewtypeSig,
     NegNewtypeVoidExpr,
     NormalizesTo,
+    StratSideOk (..),
     VoidSig,
     efixInhabitsVoid,
     logicalConsistent,
     logicalNormalize,
     logicalNormalizeNeed,
+    modeNormalize,
     negDataInhabitsVoid,
     negNewtypeInhabitsVoid,
  )
+import DHCore.Dep.Logical.ModeCheck (LookupMode (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
@@ -1527,6 +1532,50 @@ depLogicalConsistent ::
     LogicalModeOk VoidSig [] [] lvl e (TCon Zero) ->
     a
 depLogicalConsistent e lws d = logicalConsistent [MkDecl [] []] Zero e lws LHere d
+
+-- | Unified 'LogicalModeOk' Level-1 polymorphic identity normalization witness checked at compile time.
+depModeIdNorm ::
+    LogicalWfSig VoidSig ->
+    NormalizesTo
+        VoidSig
+        (EApp (ETApp (ETLam ModeL KType (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+depModeIdNorm lws =
+    modeNormalize
+        [MkDecl [] []]
+        (EApp (ETApp (ETLam ModeL KType (ELam ModeL TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        TMatchability
+        lws
+        ( MkLogicalModeOk
+            ( TyApp
+                ( TyTApp
+                    ( TyTLam
+                        WfKType
+                        (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))
+                        (TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)))
+                    )
+                    KMatchability
+                )
+                TyMatch
+            )
+            ( MSApp
+                TMGeRefl
+                (MSTApp TMGeRefl (MSTLam (MSLam (MSVar EHere LMHere TMGeRefl))))
+                MSMatch
+            )
+            ( SSApp
+                ( SSTAppType
+                    ( SSTLamType
+                        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+                        ( SSLam
+                            (LKVarT EHere)
+                            (SSVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
+                        )
+                    )
+                    LKMatchability
+                )
+                SSMatch
+            )
+        )
 
 -- | Slice 10a-1 Level-1 polymorphic identity normalization witness checked at compile time.
 depLogicalIdNorm ::

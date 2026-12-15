@@ -18,11 +18,23 @@ module DepAdjointCore (
 
 import Control.Monad (unless)
 import DHCore.Dep.Adjoint.Check (
+    AdjointLogicalOk (..),
     AdjointOk (..),
     LinearLogicalCertified (..),
+    LinearLogicalNbECertified (..),
+    adjointCanonicalData,
+    adjointCanonicalPrim,
+    adjointConsistent,
+    adjointConsistentApp,
     adjointNoCoDeclInLogicalMode,
     adjointNoFixInLogicalMode,
+    adjointNormalize,
+    adjointNormalizeNeed,
+    adjointNormalizeRuntime,
+    adjointReifyClosed,
     certifyLinearLogical,
+    certifyLinearLogicalNbE,
+    checkAdjointLogicalOkClosed,
     checkAdjointOkClosed,
  )
 import DHCore.Dep.Adjoint.Mode (
@@ -75,17 +87,33 @@ import DHCore.Dep.Linear.TierUsage (
     permUsageToInPermWeak,
  )
 import DHCore.Dep.Linear.TypedUsage (checkTypedUsageClosed)
-import DHCore.Dep.Logical (checkLogicalSig, mkLogicalWfSig)
+import DHCore.Dep.Logical (
+    CanonicalData (..),
+    CanonicalPrim (..),
+    Level (..),
+    LogicalNF (..),
+    LogicalWfSig,
+    NeedNormalizes (..),
+    NormalizesTo (..),
+    RNormalizes (..),
+    VoidSig,
+    checkLogicalSig,
+    mkLogicalWfSig,
+    voidSig,
+    wfVoidSig,
+ )
 import DHCore.Dep.Logical.ModeCheck (
     checkModeOkClosed,
     noCoDeclInLogicalMode,
     noFixInLogicalMode,
  )
-import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..))
-import qualified DHCore.Dep.SystemDE.Syntax as SDE
+import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
+import DHCore.Dep.Prim.IntAdd (IntWidth (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Is (..), Lookup (..), Sig, Slot (..), lookupAt)
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), tConApp (..))
+import DHCore.Dep.SystemDE.Syntax qualified as SDE
 import DHCore.Dep.Typing (EvalMode (..))
-import qualified DHCore.Dep.Typing as CoreTyping
+import DHCore.Dep.Typing qualified as CoreTyping
 import Data.Logic.Adjoint.Mode.Dependent (
     InPerm (..),
     LNLGe (..),
@@ -99,7 +127,7 @@ import Data.Logic.Adjoint.Mode.Dependent (
     StructPerm (..),
     StructRule (..),
  )
-import qualified Data.Logic.Adjoint.Mode.Dependent as Adj
+import Data.Logic.Adjoint.Mode.Dependent qualified as Adj
 import Data.Logic.Hilbert.Dependent (Tier (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -109,6 +137,7 @@ import DepModeOkFix (
     fixInCaseRExpr,
     modeOkFixInCaseRRejected,
     modeOkFixInCaseRejected,
+    modeOkProgVarAppRejected,
  )
 import GHC.List (List)
 import GHC.Tuple (Tuple2, Unit)
@@ -215,7 +244,28 @@ forEachLinLogOkExpr =
         (TCon n0)
         (ELam ModeL TMultMany (TApp (TCon n1) (TVar n0)) (EVar n1))
 
--- | Runtime and proof-forcing tests for Layer 2 Core adjoint mode unification.
+-- | Closed Rank-1 polymorphic @%L@ + @%1@ identity: @/\(a :: Type) %L. \(x %1 :: a) %L -> x@.
+linLogPolyIdExpr :: Expr
+linLogPolyIdExpr = ETLam ModeL KType (ELam ModeL TMultOne (TVar n0) (EVar n0))
+
+-- | Closed @%L@ machine integer addition @2 + 3@ (64-bit).
+logIntAddExpr :: Expr
+logIntAddExpr =
+    EIntAdd
+        Int64Bits
+        (ELit (LInt (Nonnegative (B2 BZero))))
+        (ELit (LInt (Nonnegative (B1 (B1 BZero)))))
+
+-- | Closed impredicative Rank-2 @%L@ + @%1@ function (passes 'checkAdjointOkClosed', rejected by 'checkAdjointLogicalOkClosed').
+rank2ImpredExpr :: Expr
+rank2ImpredExpr =
+    ELam
+        ModeL
+        TMultOne
+        (TAll ModeL uFlag KType (TArr ModeL uFlag TMultOne (TVar n0) (TVar n0)))
+        (EApp (ETApp (EVar n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
+
+-- | Runtime and proof-forcing tests for Layer 2 and Layer 3 Core adjoint unification.
 adjointCoreTests :: List (Tuple2 String Bool)
 adjointCoreTests =
     [
@@ -291,6 +341,7 @@ adjointCoreTests =
         ( "ModeCheck: closes DepModeOkFix gap on both ECase and ECaseR at ModeL (accepts at ModeP)"
         , let _vCase = modeOkFixInCaseRejected
               _vCaseR = modeOkFixInCaseRRejected
+              _vVar = modeOkProgVarAppRejected
               _vFix = noFixInLogicalMode
               _vCo = noCoDeclInLogicalMode
               okCase = case checkClosed natPairSig fixInCaseExpr of
@@ -389,6 +440,92 @@ adjointCoreTests =
                         Nothing -> False
                 Nothing -> False
            in okDrop && okKeep
+        )
+    ,
+        ( "Adjoint.Check Layer 3: L0 linear %L certifies NbE+Need+TierBCI and L1 Rank-1 poly linear %L normalizes via AdjointLogicalOk"
+        , case (wfSig natPairSig, checkLogicalSig natPairSig) of
+            (Just ws, Just lsig) ->
+                let lws = mkLogicalWfSig natPairSig ws lsig
+                    certNbE lvl expr = case checkClosed natPairSig expr of
+                        Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig lvl expr ty ht of
+                            Just ad -> case certifyLinearLogicalNbE natPairSig expr ty lws ad of
+                                Just (MkLinearLogicalNbECertified (NormalizesTo v _ _) (NeedNormalizes rv _ _ _) oneLam inBci) ->
+                                    case (adjointNormalize natPairSig expr ty lws ad, adjointNormalizeRuntime natPairSig expr ty lws ad, adjointReifyClosed natPairSig expr ty lws ad) of
+                                        (NormalizesTo v2 _ _, RNormalizes rv2 _ _, NFValue v3 _ _ _) ->
+                                            oneLam `seq` inBci `seq` (v == v2 && v == v3 && rv == rv2)
+                                Nothing -> False
+                            Nothing -> False
+                        Nothing -> False
+                    polyApp = EApp (ETApp linLogPolyIdExpr (TCon n0)) (ECon n0 n0 [] [] [] [] [])
+                    okPolyId = case checkClosed natPairSig linLogPolyIdExpr of
+                        Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L1 linLogPolyIdExpr ty ht of
+                            Just ad -> case (adjointNormalize natPairSig linLogPolyIdExpr ty lws ad, adjointNormalizeNeed natPairSig linLogPolyIdExpr ty lws ad, adjointReifyClosed natPairSig linLogPolyIdExpr ty lws ad) of
+                                (NormalizesTo v _ _, NeedNormalizes rv _ _ _, NFValue v2 _ _ _) -> rv `seq` (v == v2)
+                            Nothing -> False
+                        Nothing -> False
+                    okPolyApp = case checkClosed natPairSig polyApp of
+                        Just (Checked _ (TCon Zero) ht) -> case checkAdjointLogicalOkClosed natPairSig L1 polyApp (TCon Zero) ht of
+                            Just ad -> case lookupAt natPairSig Zero of
+                                Just (Found (MkDecl [] cs) ld) -> case adjointCanonicalData natPairSig Zero [] cs [] polyApp lws ld ad of
+                                    CanonicalData j _ _ _ _ _ _ -> j == n0
+                                _ -> False
+                            Nothing -> False
+                        _ -> False
+                 in certNbE L0 linLogIdExpr && certNbE L0 linLogCompExpr && okPolyId && okPolyApp
+            _ -> False
+        )
+    ,
+        ( "Adjoint.Check Layer 3: machine EIntAdd 2 + 3 normalizes to 5 via adjointCanonicalPrim"
+        , case (wfSig natPairSig, checkLogicalSig natPairSig) of
+            (Just ws, Just lsig) ->
+                let lws = mkLogicalWfSig natPairSig ws lsig
+                 in case checkClosed natPairSig logIntAddExpr of
+                        Just (Checked _ (TPrim PInt) ht) -> case checkAdjointLogicalOkClosed natPairSig L0 logIntAddExpr (TPrim PInt) ht of
+                            Just ad -> case adjointCanonicalPrim natPairSig PInt logIntAddExpr lws ad of
+                                CanonicalPrim l _ _ -> l == LInt (Nonnegative (B1 (B2 BZero)))
+                            Nothing -> False
+                        _ -> False
+            _ -> False
+        )
+    ,
+        ( "Adjoint.Check Layer 3: universe guard rejects Rank-2 impredicative term, suspended %P thunk, EFix, duplication, and MkCoDecl; consistency wired"
+        , let okRank2 = case checkClosed natPairSig rank2ImpredExpr of
+                Just (Checked _ ty ht) ->
+                    case (checkAdjointOkClosed natPairSig ModeL rank2ImpredExpr ht, checkAdjointLogicalOkClosed natPairSig L0 rank2ImpredExpr ty ht, checkAdjointLogicalOkClosed natPairSig L1 rank2ImpredExpr ty ht) of
+                        (Just _, Nothing, Nothing) -> True
+                        _ -> False
+                Nothing -> False
+              okThunkRej = case checkClosed natPairSig suspendedProgInLogExpr of
+                Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L1 suspendedProgInLogExpr ty ht of
+                    Nothing -> True
+                    Just _ -> False
+                Nothing -> False
+              okFixRej = case checkClosed natPairSig fixInCaseExpr of
+                Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L0 fixInCaseExpr ty ht of
+                    Nothing -> True
+                    Just _ -> False
+                Nothing -> False
+              okDupRej = case checkClosed natPairSig linLogDupExpr of
+                Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L0 linLogDupExpr ty ht of
+                    Nothing -> True
+                    Just _ -> False
+                Nothing -> False
+              okCoRej = case checkClosed natCoSig coBoxValExpr of
+                Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natCoSig L0 coBoxValExpr ty ht of
+                    Nothing -> True
+                    Just _ -> False
+                Nothing -> False
+              okConsistent = case checkLogicalSig voidSig of
+                Nothing -> False
+                Just ls ->
+                    let lws :: LogicalWfSig VoidSig
+                        lws = mkLogicalWfSig voidSig wfVoidSig ls
+                        _r0 :: forall e. Is e -> AdjointLogicalOk VoidSig [] [] L0 e (TCon Zero) [] -> Bool
+                        _r0 (Is e) d = adjointConsistent voidSig Zero e lws LHere d
+                        _rApp :: forall e. Is e -> AdjointLogicalOk VoidSig [] [] L1 e (tConApp Zero []) [] -> Bool
+                        _rApp (Is e) d = adjointConsistentApp voidSig Zero [] [] e lws LHere d
+                     in True
+           in okRank2 && okThunkRej && okFixRej && okDupRej && okCoRej && okConsistent
         )
     ]
 

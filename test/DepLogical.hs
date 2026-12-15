@@ -22,7 +22,7 @@ Tests cover:
 -}
 module DepLogical (logicalTests) where
 
-import DHCore.Dep.Check (wfSig)
+import DHCore.Dep.Check (Checked (..), checkClosed, wfSig)
 import DHCore.Dep.Desc (FreshArg4 (..), FreshArgs4 (..), FreshTm4 (..))
 import DHCore.Dep.EraseThm.CallByNeed (flatten)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedCompleteResult (..))
@@ -51,6 +51,7 @@ import DHCore.Dep.Logical (
     NormalizesTo (..),
     RNormalizes (..),
     VoidSig,
+    checkLogicalModeOkClosed,
     checkLogicalSig,
     efixInhabitsVoid,
     logicalCanonicalData,
@@ -63,6 +64,13 @@ import DHCore.Dep.Logical (
     logicalNormalizeRuntime,
     logicalToHasType,
     mkLogicalWfSig,
+    modeCanonicalData,
+    modeCanonicalMatch,
+    modeCanonicalPrim,
+    modeNormalize,
+    modeNormalizeNeed,
+    modeNormalizeRuntime,
+    modeReifyClosed,
     negDataInhabitsVoid,
     negDataSig (..),
     negNewtypeInhabitsVoid,
@@ -71,8 +79,13 @@ import DHCore.Dep.Logical (
     voidSig (..),
     wfVoidSig,
  )
+import DHCore.Dep.Logical.TypingBridge (
+    logicalHasTypeToLogicalModeOkClosed,
+    logicalModeOkToLogicalHasType,
+ )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd)
+import DHCore.Dep.Prim.IntAdd (IntWidth (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Found (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd, lookupAt)
 import DHCore.Dep.Step (Star (..))
 import DHCore.Dep.Syntax (
     Co (..),
@@ -841,4 +854,230 @@ logicalTests =
     , ("logical NbE canonicalizes ECaseLit via logicalCanonicalPrim", testCaseLitCanon)
     , ("logical NbE reduces strict primitive constructor field to bare literal", testStrictPrimFieldCon)
     , ("logical consistency and all three unconstrained-HasType necessity counterexamples", testConsistencyAndNecessity)
+    , ("Layer 3 ModeFundamental pipeline: L1 poly id and let-poly via checkClosed -> checkLogicalModeOkClosed -> modeNormalize*", testModePipelinePoly)
+    , ("Layer 3 ModeFundamental pipeline: ECase, ECaseR, ECaseMatch, ECaseLit", testModePipelineCases)
+    , ("Layer 3 ModeFundamental pipeline: acyclic newtypes Age and Endo (%L)", testModePipelineNewtypes)
+    , ("Layer 3 ModeFundamental pipeline: strict SPrimField and machine EIntAdd", testModePipelinePrimAndAdd)
+    , ("Layer 3 ModeFundamental guards and standalone TypingBridge round-trip", testModePipelineGuardsAndBridge)
     ]
+
+-- | Layer 3 ModeL test signature: 0=Void, 1=Nat, 2=Bool, 3=Age (newtype Nat), 4=Endo a (a %L -> a), 5=BoxInt (strict Int#).
+modeLTestSig :: Sig
+modeLTestSig =
+    [ MkDecl [] []
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n1)]]
+    , MkDecl [] [MkCon [], MkCon []]
+    , MkNewDecl [] (TCon n1)
+    , MkNewDecl [KType] (TArr ModeL unm TMultMany (TVar n0) (TVar n0))
+    , MkDecl [] [MkCon [SPrimField PInt]]
+    ]
+
+-- | Test 12: Automated Layer 3 pipeline on L1 polymorphic identity and let-polymorphism.
+testModePipelinePoly :: Bool
+testModePipelinePoly = case (wfSig modeLTestSig, checkLogicalSig modeLTestSig) of
+    (Just ws, Just lsig) ->
+        let lws = mkLogicalWfSig modeLTestSig ws lsig
+            idPolyL = ETLam ModeL KType (ELam ModeL TMultMany (TVar n0) (EVar n0))
+            idPolyLTy = TAll ModeL unm KType (TArr ModeL unm TMultMany (TVar n0) (TVar n0))
+            zNat = ECon n1 n0 [] [] [] [] []
+            sZNat = ECon n1 n1 [] [TagTm] [] [] [zNat]
+            eAppId = EApp (ETApp idPolyL (TCon n1)) zNat
+            eLetId = ELet TMultMany idPolyLTy idPolyL (EApp (ETApp (EVar n0) (TCon n1)) sZNat)
+            checkNatExpr expr expectedCon = case checkClosed modeLTestSig expr of
+                Just (Checked _ (TCon (Succ Zero)) ht) -> case checkLogicalModeOkClosed modeLTestSig L1 expr (TCon (Succ Zero)) ht of
+                    Just dMode ->
+                        let okN = case modeNormalize modeLTestSig expr (TCon (Succ Zero)) lws dMode of
+                                NormalizesTo v _ _ -> v == expectedCon
+                            okR = case modeNormalizeRuntime modeLTestSig expr (TCon (Succ Zero)) lws dMode of
+                                RNormalizes rv _ _ -> rv `seq` True
+                            okNeed = case modeNormalizeNeed modeLTestSig expr (TCon (Succ Zero)) lws dMode of
+                                NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) _ _ _) -> flatten ans `seq` True
+                            okC = case lookupAt modeLTestSig (Succ Zero) of
+                                Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ Zero) [] cs [] expr lws ld dMode of
+                                    CanonicalData j _ _ _ _ _ _ -> j == (if expectedCon == zNat then n0 else n1)
+                                _ -> False
+                            okReify = case modeReifyClosed modeLTestSig expr (TCon (Succ Zero)) lws dMode of
+                                NFValue v _ _ _ -> v == expectedCon
+                         in okN && okR && okNeed && okC && okReify
+                    Nothing -> False
+                _ -> False
+         in checkNatExpr eAppId zNat && checkNatExpr eLetId sZNat
+    _ -> False
+
+-- | Test 13a: Automated Layer 3 pipeline across ECase, ECaseR, ECaseMatch, and ECaseLit.
+testModePipelineCases :: Bool
+testModePipelineCases = case (wfSig modeLTestSig, checkLogicalSig modeLTestSig) of
+    (Just ws, Just lsig) ->
+        let lws = mkLogicalWfSig modeLTestSig ws lsig
+            zNat = ECon n1 n0 [] [] [] [] []
+            sZNat = ECon n1 n1 [] [TagTm] [] [] [zNat]
+            eTrue = ECon n2 n0 [] [] [] [] []
+            eFalse = ECon n2 n1 [] [] [] [] []
+            eCaseNat =
+                ECase
+                    TMultMany
+                    sZNat
+                    (TCon n2)
+                    [ eTrue
+                    , ELam ModeP TMultMany (TCon n1) eFalse
+                    ]
+            eCaseRNat =
+                EApp
+                    ( ELamR
+                        ModeL
+                        Required
+                        TMultMany
+                        (TCon n1)
+                        ( ECaseR
+                            TMultMany
+                            (TVar n0)
+                            (EVar n0)
+                            (CoRefl (TVar n0))
+                            (TCon n2)
+                            [ ECoLam (TVar n0) (TPro n1 n0 [] []) eTrue
+                            , ELamR ModeP Required TMultMany (TCon n1) (ECoLam (TVar n1) (TPro n1 n1 [] [TVar n0]) eFalse)
+                            ]
+                        )
+                    )
+                    sZNat
+            eCaseMatch = ECaseMatch (EMatch Matchable) TMatchability (EMatch Unmatchable) (EMatch Matchable)
+            lit1 = LInt (Nonnegative (B1 BZero))
+            lit2 = LInt (Nonnegative (B2 BZero))
+            lit3 = LInt (Nonnegative (B1 (B1 BZero)))
+            eCaseLit = ECaseLit (ELit lit1) (TPrim PInt) [lit1] [ELit lit2] (ELit lit3)
+            okCase = case checkClosed modeLTestSig eCaseNat of
+                Just (Checked _ (TCon (Succ (Succ Zero))) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eCaseNat (TCon (Succ (Succ Zero))) ht of
+                    Just dm -> case lookupAt modeLTestSig (Succ (Succ Zero)) of
+                        Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ (Succ Zero)) [] cs [] eCaseNat lws ld dm of
+                            CanonicalData j _ _ _ _ _ _ -> j == n1
+                        _ -> False
+                    Nothing -> False
+                _ -> False
+            okCaseR = case checkClosed modeLTestSig eCaseRNat of
+                Just (Checked _ (TCon (Succ (Succ Zero))) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eCaseRNat (TCon (Succ (Succ Zero))) ht of
+                    Just dm -> case lookupAt modeLTestSig (Succ (Succ Zero)) of
+                        Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ (Succ Zero)) [] cs [] eCaseRNat lws ld dm of
+                            CanonicalData j _ _ _ _ _ _ -> j == n1
+                        _ -> False
+                    Nothing -> False
+                _ -> False
+            okMatch = case checkClosed modeLTestSig eCaseMatch of
+                Just (Checked _ TMatchability ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eCaseMatch TMatchability ht of
+                    Just dm -> case modeCanonicalMatch modeLTestSig eCaseMatch lws dm of
+                        CanonicalMatch mf _ -> mf == Unmatchable
+                    Nothing -> False
+                _ -> False
+            okLit = case checkClosed modeLTestSig eCaseLit of
+                Just (Checked _ (TPrim PInt) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eCaseLit (TPrim PInt) ht of
+                    Just dm -> case modeCanonicalPrim modeLTestSig PInt eCaseLit lws dm of
+                        CanonicalPrim l _ _ -> l == lit2
+                    Nothing -> False
+                _ -> False
+         in okCase && okCaseR && okMatch && okLit
+    _ -> False
+
+-- | Test 13b: Automated Layer 3 pipeline across acyclic newtypes Age and Endo (%L).
+testModePipelineNewtypes :: Bool
+testModePipelineNewtypes = case (wfSig modeLTestSig, checkLogicalSig modeLTestSig) of
+    (Just ws, Just lsig) ->
+        let lws = mkLogicalWfSig modeLTestSig ws lsig
+            zNat = ECon n1 n0 [] [] [] [] []
+            sZNat = ECon n1 n1 [] [TagTm] [] [] [zNat]
+            eAge = ECastR (ECastR zNat (RCoSym (RCoNew n3 []))) (RCoNew n3 [])
+            eEndo =
+                EApp
+                    (ECastR (ECastR (ELam ModeL TMultMany (TCon n1) (EVar n0)) (RCoSym (RCoNew n4 [TCon n1]))) (RCoNew n4 [TCon n1]))
+                    sZNat
+            okAge = case checkClosed modeLTestSig eAge of
+                Just (Checked _ (TCon (Succ Zero)) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eAge (TCon (Succ Zero)) ht of
+                    Just dm ->
+                        let okC = case lookupAt modeLTestSig (Succ Zero) of
+                                Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ Zero) [] cs [] eAge lws ld dm of
+                                    CanonicalData j _ _ _ _ st _ -> j == n0 && stepLen st == n2
+                                _ -> False
+                            okR = case modeNormalizeRuntime modeLTestSig eAge (TCon (Succ Zero)) lws dm of
+                                RNormalizes rv rsteps _ -> rv == RCon n2 n0 [] [] && stepLen rsteps == n0
+                         in okC && okR
+                    Nothing -> False
+                _ -> False
+            okEndo = case checkClosed modeLTestSig eEndo of
+                Just (Checked _ (TCon (Succ Zero)) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eEndo (TCon (Succ Zero)) ht of
+                    Just dm ->
+                        let okC = case lookupAt modeLTestSig (Succ Zero) of
+                                Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ Zero) [] cs [] eEndo lws ld dm of
+                                    CanonicalData j _ _ _ _ _ _ -> j == n1
+                                _ -> False
+                            okR = case modeNormalizeRuntime modeLTestSig eEndo (TCon (Succ Zero)) lws dm of
+                                RNormalizes rv _ _ -> rv == RCon n2 n1 [TagTm] [RCon n2 n0 [] []]
+                         in okC && okR
+                    Nothing -> False
+                _ -> False
+         in okAge && okEndo
+    _ -> False
+
+-- | Test 13c: Automated Layer 3 pipeline across strict SPrimField and machine EIntAdd.
+testModePipelinePrimAndAdd :: Bool
+testModePipelinePrimAndAdd = case (wfSig modeLTestSig, checkLogicalSig modeLTestSig) of
+    (Just ws, Just lsig) ->
+        let lws = mkLogicalWfSig modeLTestSig ws lsig
+            lit2 = LInt (Nonnegative (B2 BZero))
+            lit3 = LInt (Nonnegative (B1 (B1 BZero)))
+            lit5 = LInt (Nonnegative (B1 (B2 BZero)))
+            eBoxInt = ECon n5 n0 [] [TagPrim] [] [] [EApp (ELam ModeL TMultMany TMatchability (ELit lit3)) (EMatch Matchable)]
+            eIntAdd = EIntAdd Int64Bits (ECastR (ELit lit2) (RCoRefl (TPrim PInt))) (ELit lit3)
+            okBox = case checkClosed modeLTestSig eBoxInt of
+                Just (Checked _ (TCon (Succ (Succ (Succ (Succ (Succ Zero)))))) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eBoxInt (TCon (Succ (Succ (Succ (Succ (Succ Zero)))))) ht of
+                    Just dm -> case lookupAt modeLTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) of
+                        Just (Found (MkDecl [] cs) ld) -> case modeCanonicalData modeLTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) [] cs [] eBoxInt lws ld dm of
+                            CanonicalData j _ _ es _ _ _ -> j == n0 && es == [ELit lit3]
+                        _ -> False
+                    Nothing -> False
+                _ -> False
+            okAdd = case checkClosed modeLTestSig eIntAdd of
+                Just (Checked _ (TPrim PInt) ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eIntAdd (TPrim PInt) ht of
+                    Just dm -> case modeCanonicalPrim modeLTestSig PInt eIntAdd lws dm of
+                        CanonicalPrim l _ _ -> l == lit5
+                    Nothing -> False
+                _ -> False
+         in okBox && okAdd
+    _ -> False
+
+-- | Test 14: Negative controls for checkLogicalModeOkClosed and standalone TypingBridge round-trip.
+testModePipelineGuardsAndBridge :: Bool
+testModePipelineGuardsAndBridge =
+    let zNat = ECon n1 n0 [] [] [] [] []
+        eFix = EFix (TCon n1) (EVar n0)
+        eFixCase = ECase TMultMany zNat (TCon n1) [zNat, ELamR ModeP Required TMultMany (TCon n1) (EFix (TCon n1) (EVar n0))]
+        eCallP = EApp (ELam ModeP TMultMany (TCon n1) (EVar n0)) zNat
+        eSolo = ESolo zNat
+        eRank2 =
+            ELam
+                ModeL
+                TMultMany
+                (TAll ModeL unm KType (TArr ModeL unm TMultMany (TVar n0) (TVar n0)))
+                (EApp (ETApp (EVar n0) (TCon n1)) zNat)
+        rej expr = case checkClosed modeLTestSig expr of
+            Just (Checked _ ty ht) -> case checkLogicalModeOkClosed modeLTestSig L1 expr ty ht of
+                Nothing -> True
+                Just _ -> False
+            Nothing -> False
+        idPolyL = ETLam ModeL KType (ELam ModeL TMultMany (TVar n0) (EVar n0))
+        eBridgeOk = EApp (ETApp idPolyL (TCon n1)) zNat
+        eIntAdd = EIntAdd Int64Bits (ELit (LInt (Nonnegative (B1 BZero)))) (ELit (LInt (Nonnegative (B1 BZero))))
+        okBridgeRoundTrip = case checkClosed modeLTestSig eBridgeOk of
+            Just (Checked _ ty ht) -> case checkLogicalModeOkClosed modeLTestSig L1 eBridgeOk ty ht of
+                Just dm -> case logicalModeOkToLogicalHasType modeLTestSig [] eBridgeOk dm of
+                    Just dl -> case logicalHasTypeToLogicalModeOkClosed modeLTestSig L1 eBridgeOk ty dl of
+                        Just _ -> True
+                        Nothing -> False
+                    Nothing -> False
+                Nothing -> False
+            Nothing -> False
+        okBridgeIntAdd = case checkClosed modeLTestSig eIntAdd of
+            Just (Checked _ ty ht) -> case checkLogicalModeOkClosed modeLTestSig L0 eIntAdd ty ht of
+                Just dm -> case logicalModeOkToLogicalHasType modeLTestSig [] eIntAdd dm of
+                    Nothing -> True
+                    Just _ -> False
+                Nothing -> False
+            Nothing -> False
+     in rej eFix && rej eFixCase && rej eCallP && rej eSolo && rej eRank2 && okBridgeRoundTrip && okBridgeIntAdd
