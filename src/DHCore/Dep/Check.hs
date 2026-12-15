@@ -4203,17 +4203,21 @@ synthScoped mode sig cr g wg (I.ECoAppR f co) =
                                 Just (TypedSynth typeHeadLifted (instRCo b (I.forgetRCo co)) (TyCoAppR df dco) (liftedResult (appRCoResult sig g t1 t2 b (I.forgetRCo co) dco kf)))
             _ -> Nothing
 synthScoped mode sig cr g wg (I.ECast e co) =
-    bindMaybeDep2 (synthScoped mode sig cr g wg e) (coSynthFinite sig cr g wg co) $ \(TypedSynth _ t1 de _) (CoSynth u1 u2 dco) ->
+    bindMaybeDep2 (synthScoped mode sig cr g wg e) (coSynthFinite sig cr g wg co) $ \(TypedSynth h1 t1 de _) (CoSynth u1 u2 dco) ->
         eqTy t1 u1 >>=? \Refl ->
             nominalRuntime sig cr g wg co u2 dco RightEnd >>=? \(SomeRuntimeType rt2) ->
                 case runtimeHeadOf sig g u2 rt2 of
-                    Is h2 -> Just (TypedSynth h2 u2 (TyCast de dco rt2) rt2)
+                    Is h2 ->
+                        eqTy h1 h2 >>=? \Refl ->
+                            Just (TypedSynth h2 u2 (TyCast de dco rt2) rt2)
 synthScoped mode sig cr g wg (I.ECastR e rco) =
-    bindMaybeDep2 (synthScoped mode sig cr g wg e) (rcoSynthFinite sig cr g wg rco) $ \(TypedSynth _ t1 de _) (RCoSynth u1 u2 drco) ->
+    bindMaybeDep2 (synthScoped mode sig cr g wg e) (rcoSynthFinite sig cr g wg rco) $ \(TypedSynth h1 t1 de _) (RCoSynth u1 u2 drco) ->
         eqTy t1 u1 >>=? \Refl ->
             representationalRuntime sig cr g wg rco u2 drco RightEnd >>=? \(SomeRuntimeType rt2) ->
                 case runtimeHeadOf sig g u2 rt2 of
-                    Is h2 -> Just (TypedSynth h2 u2 (TyCastR de drco rt2) rt2)
+                    Is h2 ->
+                        eqTy h1 h2 >>=? \Refl ->
+                            Just (TypedSynth h2 u2 (TyCastR de drco rt2) rt2)
 synthScoped mode sig cr g wg (I.ESubMult e sc) =
     bindMaybeDep2 (synthScoped mode sig cr g wg e) (subMultSynthFinite sig cr g wg sc) $ \(TypedSynth _ t1 de sourceSort) (SubMultSynth u1 u2 dsc) ->
         eqTy t1 u1 >>=? \Refl ->
@@ -4650,19 +4654,23 @@ checksForTerms mode sig cr g wg (e : es) = CheckTerm (Is (I.forgetE e)) (\t -> c
 checkFiniteWithRuntime :: SMode m -> foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (e :: I.Expr (LocalScope g)) (a :: Ty) -> Maybe (TypedCheckM m sig g (I.forgetE e) a)
 checkFiniteWithRuntime mode sig cr g wg e a = case e of
     I.ECast source co ->
-        bindMaybeDep2 (synthScoped mode sig cr g wg source) (coSynthFinite sig cr g wg co) $ \(TypedSynth _ t de _) (CoSynth u v dc) ->
+        bindMaybeDep2 (synthScoped mode sig cr g wg source) (coSynthFinite sig cr g wg co) $ \(TypedSynth h1 t de _) (CoSynth u v dc) ->
             eqTy t u >>=? \Refl ->
                 eqTy a v >>=? \Refl ->
                     nominalRuntime sig cr g wg co v dc RightEnd >>=? \(SomeRuntimeType rt2) ->
                         case runtimeHeadOf sig g v rt2 of
-                            Is h2 -> Just (TypedCheck h2 (TyCast de dc rt2) rt2)
+                            Is h2 ->
+                                eqTy h1 h2 >>=? \Refl ->
+                                    Just (TypedCheck h2 (TyCast de dc rt2) rt2)
     I.ECastR source co ->
-        bindMaybeDep2 (synthScoped mode sig cr g wg source) (rcoSynthFinite sig cr g wg co) $ \(TypedSynth _ t de _) (RCoSynth u v dc) ->
+        bindMaybeDep2 (synthScoped mode sig cr g wg source) (rcoSynthFinite sig cr g wg co) $ \(TypedSynth h1 t de _) (RCoSynth u v dc) ->
             eqTy t u >>=? \Refl ->
                 eqTy a v >>=? \Refl ->
                     representationalRuntime sig cr g wg co v dc RightEnd >>=? \(SomeRuntimeType rt2) ->
                         case runtimeHeadOf sig g v rt2 of
-                            Is h2 -> Just (TypedCheck h2 (TyCastR de dc rt2) rt2)
+                            Is h2 ->
+                                eqTy h1 h2 >>=? \Refl ->
+                                    Just (TypedCheck h2 (TyCastR de dc rt2) rt2)
     _ -> synthScoped mode sig cr g wg e >>=? \(TypedSynth h b d rt) -> eqTy a b >>=? \Refl -> Just (TypedCheck h d rt)
 
 -- | Check a finite expression against the supplied result type.

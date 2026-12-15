@@ -366,7 +366,9 @@ import DHCore.Dep.Typing (
     HasKind (..),
     HasTypeM (..),
     IsCloseCoVal (..),
+    IsConcreteLev (..),
     IsConcreteRep (..),
+    IsConcreteReps (..),
     IsRepIndexTy (..),
     IsSizeOrdPred (..),
     KArgs (..),
@@ -520,18 +522,32 @@ data StrengthenSizeSub sig c g sc a' b' where
 
 -- | Unshift 'IsSizeOrdPred' past 'shiftTy'.
 isSizeOrdPredUnshift :: foreach (c :: Nat) (p :: Ty) -> IsSizeOrdPred (shiftTy c p) -> IsSizeOrdPred p
-isSizeOrdPredUnshift c p sp = case substShiftTy c dummyRepl p of
-    Refl -> isSizeOrdPredSubst @c @dummyRepl sp
+isSizeOrdPredUnshift _ (TSizeLt _ _ _) ISOPLt = ISOPLt
+isSizeOrdPredUnshift _ (TSizeLe _ _ _) ISOPLe = ISOPLe
+
+-- | Unshift 'IsConcreteLev' past 'shiftTy'.
+isConcreteLevUnshift :: foreach (c :: Nat) (l :: Ty) -> IsConcreteLev (shiftTy c l) -> IsConcreteLev l
+isConcreteLevUnshift _ (TLevVal _) ICLev = ICLev
 
 -- | Unshift 'IsConcreteRep' past 'shiftTy'.
 isConcreteRepUnshift :: foreach (c :: Nat) (r :: Ty) -> IsConcreteRep (shiftTy c r) -> IsConcreteRep r
-isConcreteRepUnshift c r cr = case substShiftTy c dummyRepl r of
-    Refl -> isConcreteRepSubst @c @dummyRepl cr
+isConcreteRepUnshift c (TRepBoxed l) (ICRBoxed cl) = ICRBoxed (isConcreteLevUnshift c l cl)
+isConcreteRepUnshift _ (TRepScalar _) ICRScalar = ICRScalar
+isConcreteRepUnshift c (TRepTuple rs) (ICRTuple crs) = ICRTuple (isConcreteRepsUnshift c rs crs)
+isConcreteRepUnshift c (TRepSum rs) (ICRSum crs) = ICRSum (isConcreteRepsUnshift c rs crs)
+
+-- | Unshift 'IsConcreteReps' past 'shiftTys'.
+isConcreteRepsUnshift :: foreach (c :: Nat) (rs :: List Ty) -> IsConcreteReps (shiftTys c rs) -> IsConcreteReps rs
+isConcreteRepsUnshift _ [] ICRsNil = ICRsNil
+isConcreteRepsUnshift c (r : rs) (ICRsCons cr crs) = ICRsCons (isConcreteRepUnshift c r cr) (isConcreteRepsUnshift c rs crs)
 
 -- | Unshift 'IsRepIndexTy' past 'shiftTy'.
 isRepIndexTyUnshift :: foreach (c :: Nat) (t :: Ty) -> IsRepIndexTy (shiftTy c t) -> IsRepIndexTy t
-isRepIndexTyUnshift c t iri = case substShiftTy c dummyRepl t of
-    Refl -> isRepIndexTySubst @c @dummyRepl iri
+isRepIndexTyUnshift _ (TLevVal _) IRILevVal = IRILevVal
+isRepIndexTyUnshift _ (TRepBoxed _) IRIRepBoxed = IRIRepBoxed
+isRepIndexTyUnshift _ (TRepScalar _) IRIRepScalar = IRIRepScalar
+isRepIndexTyUnshift _ (TRepTuple _) IRIRepTuple = IRIRepTuple
+isRepIndexTyUnshift _ (TRepSum _) IRIRepSum = IRIRepSum
 
 -- | Unshift 'SameLenTys' past 'shiftTys'.
 sameLenTysUnshift :: foreach (c :: Nat) (ts1 :: List Ty) (ts2 :: List Ty) -> SameLenTys (shiftTys c ts1) (shiftTys c ts2) -> SameLenTys ts1 ts2
