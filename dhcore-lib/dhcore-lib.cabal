@@ -57,6 +57,7 @@ library
     Data.Lambda.Scott.Dependent
     Data.Logic.Adjoint.Herbelin.Dependent
     Data.Logic.Adjoint.Mode.Dependent
+    Data.Logic.Adjoint.NatDed.Dependent
     Data.Logic.Adjoint.Sequent.Dependent
     Data.Matrix.Semiring.Dependent
     Data.Matrix.Semiring.Ops.Dependent
