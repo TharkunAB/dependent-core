@@ -32,6 +32,8 @@ module DHCore.Dep.Adjoint.Check (
     -- * Joint soundness guards and strong normalization + linearity certification
     adjointNoFixInLogicalMode,
     adjointNoCoDeclInLogicalMode,
+    logicalModeToSystemTSN,
+    logicalModeExtToSystemTSN,
     adjointLogicalToSystemTSN,
     adjointLogicalExtToSystemTSN,
     LinearLogicalCertified (..),
@@ -39,7 +41,14 @@ module DHCore.Dep.Adjoint.Check (
 ) where
 
 import DHCore.Dep.Hilbert.Substructural (InTier)
-import DHCore.Dep.Hilbert.SystemTCompile (CompiledSN)
+import DHCore.Dep.Hilbert.SystemTCompile (
+    CompiledSN,
+    RecognizedLogicalSysT (..),
+    compileSystemTExtSN,
+    compileSystemTSN,
+    recognizeLogicalSystemT,
+    recognizeSystemTExt,
+ )
 import DHCore.Dep.Linear.Tier (
     LambdaProjection,
     OneLambda,
@@ -60,8 +69,7 @@ import DHCore.Dep.Logical.ModeCheck (
     ModeOk (..),
     ModeSideOk,
     checkModeSideOk,
-    logicalModeExtToSystemTSN,
-    logicalModeToSystemTSN,
+    modeOkToHasType,
     noCoDeclInLogicalMode,
     noFixInLogicalMode,
  )
@@ -181,6 +189,28 @@ adjointNoCoDeclInLogicalMode ::
     Lookup sig d (MkCoDecl ks cs) ->
     Void
 adjointNoCoDeclInLogicalMode d = noCoDeclInLogicalMode (adjointToModeOk d)
+
+-- | Bridge a closed 'ModeL' derivation into Layer-1 System T strong normalization ('SNT').
+logicalModeToSystemTSN ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalWfSig sig ->
+    ModeOk sig [] [] ModeL e ty ->
+    Maybe (CompiledSN sig e ty)
+logicalModeToSystemTSN sig e ty lws dm =
+    case recognizeLogicalSystemT sig e ty lws (modeOkToHasType dm) of
+        Nothing -> Nothing
+        Just (MkRecognizedLogicalSysT dl frag) -> Just (compileSystemTSN sig e ty dl frag)
+
+-- | Bridge a closed derivation into Layer-2 System T strong normalization ('SNT', primitive-recursive 'Nat').
+logicalModeExtToSystemTSN ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalWfSig sig ->
+    ModeOk sig [] [] m e ty ->
+    Maybe (CompiledSN sig e ty)
+logicalModeExtToSystemTSN sig e ty lws dm =
+    case recognizeSystemTExt sig e ty lws (modeOkToHasType dm) of
+        Nothing -> Nothing
+        Just frag -> Just (compileSystemTExtSN sig e ty (modeOkToHasType dm) frag)
 
 -- | Bridge a closed 'ModeL' adjoint derivation into Layer-1 System T strong normalization.
 adjointLogicalToSystemTSN ::

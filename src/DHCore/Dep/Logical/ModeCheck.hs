@@ -11,8 +11,7 @@
 {- | Certified @%L@/@%P@ termination-mode overlay ('ModeOk') over Dependent Core
 'HasType', parameterized by the adjoint preorder 'TermModeGe'
 ("DHCore.Dep.Adjoint.Mode"), with a single-pass checker ('checkModeOk') and
-bridge into the System T strong normalization compiler
-("DHCore.Dep.Hilbert.SystemTCompile").
+unconditional type determinacy ('modeSideTyEq').
 
 See Note [Adjoint mode checking and case-arm soundness].
 -}
@@ -41,13 +40,10 @@ module DHCore.Dep.Logical.ModeCheck (
     checkModeOk,
     checkModeOkClosed,
 
-    -- * Type-level soundness guards
+    -- * Determinacy and type-level soundness guards
+    modeSideTyEq,
     noFixInLogicalMode,
     noCoDeclInLogicalMode,
-
-    -- * System T strong normalization bridge
-    logicalModeToSystemTSN,
-    logicalModeExtToSystemTSN,
 ) where
 
 import DHCore.Dep.Adjoint.Mode (
@@ -56,6 +52,14 @@ import DHCore.Dep.Adjoint.Mode (
     declTermMode (..),
     notProgGeLogical,
  )
+import DHCore.Dep.AppendixC.Determinacy (
+    CoEndsEq (..),
+    coUnique,
+    lookupEntryUnique,
+    rcoUnique,
+    subMultUnique,
+ )
+import DHCore.Dep.AppendixC.Strengthen.Syntax (shiftTyInj)
 import DHCore.Dep.Context (
     Is (..),
     allMode,
@@ -64,15 +68,6 @@ import DHCore.Dep.Context (
     piMode,
     typeOfD,
  )
-import DHCore.Dep.Hilbert.SystemTCompile (
-    CompiledSN (..),
-    RecognizedLogicalSysT (..),
-    compileSystemTExtSN,
-    compileSystemTSN,
-    recognizeLogicalSystemT,
-    recognizeSystemTExt,
- )
-import DHCore.Dep.Logical.Universe (LogicalWfSig (..))
 import DHCore.Dep.Prim (PrimTy (PInt), litType (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (
@@ -88,6 +83,8 @@ import DHCore.Dep.Sig (
     lookupUnique,
     slotOrder (..),
  )
+import DHCore.Dep.Step (Eq2 (..), PackedWitness (..))
+import DHCore.Dep.Step qualified as Step
 import DHCore.Dep.Syntax (
     Expr (..),
     Kind (..),
@@ -117,8 +114,9 @@ import DHCore.Dep.Typing (
     KArgs,
     LitBranches,
     LitBranchesM (..),
-    PackedWitness,
+    LookupEntry,
     RCoHas,
+    SizeSubHas,
     SlotsOk,
     SlotsOkM (..),
     SubMultHas,
@@ -157,10 +155,17 @@ Tabareau, POPL 2020):
      admit 'EFix' inside a 'ModeL' case. 'AltArmModeOk', 'AltRArmModeOk', and
      'SoloArmModeOk' peel syntactic arm binders at the ambient mode @m@,
      requiring @TermModeGe ModeP m@ for any non-syntactic 'ModeP' arm.
-  4. Automated single-pass checking ('checkModeOk') drives 'ModeSideOk'
+  4. Unconditional determinacy ('modeSideTyEq'): 'MSVar', 'MSVarR', and
+     'MSVarTR' bind their context entry via 'LookupEntry', and 'SoloArmModeOk',
+     'MSUnpackPack', 'MSCoerceSize', 'MSSizeOrdLam', and 'MSSizeSubLam' record
+     their exact result type. Every 'ModeSideOk' derivation therefore agrees
+     with 'HasType' on every interior subterm type, closing variable-type
+     forging and enabling direct logical-relations proofs over
+     'HasType' + 'ModeSideOk ModeL' in "DHCore.Dep.Logical.ModeFundamental".
+  5. Automated single-pass checking ('checkModeOk') drives 'ModeSideOk'
      directly from 'HasType' using 'typeOfD', 'arrMode', 'piMode', and
-     'allMode', and closed 'ModeL' derivations bridge into System T strong
-     normalization via 'logicalModeToSystemTSN' and 'logicalModeExtToSystemTSN'.
+     'allMode', with zero dependency on "DHCore.Dep.Logical.Typing" or
+     "DHCore.Dep.Hilbert.SystemTCompile".
 -}
 
 -- ---------------------------------------------------------------------------
@@ -291,20 +296,22 @@ data LitBranchesModeOk sig g ms m arms where
         LitBranchesModeOk sig g ms m (arm : arms)
 
 -- | Mode-checked 'ECaseSolo' arm peeling its field binder at ambient mode @m@.
-type SoloArmModeOk :: Sig -> List Entry -> ModeCtx -> TermMode -> Expr -> Type
-data SoloArmModeOk sig g ms m arm where
+type SoloArmModeOk :: Sig -> List Entry -> ModeCtx -> TermMode -> Expr -> Ty -> Type
+data SoloArmModeOk sig g ms m arm r where
     SoloArmLam ::
-        ModeSideOk sig (ETerm a : g) (m : ms) m body r ->
-        SoloArmModeOk sig g ms m (ELam tm mp a body)
+        ModeSideOk sig (ETerm a : g) (m : ms) m body b ->
+        SoloArmModeOk sig g ms m (ELam tm mp a body) (lowerTy b)
     SoloArmProg ::
         TermModeGe ModeP m ->
-        ModeSideOk sig g ms ModeP arm r ->
-        SoloArmModeOk sig g ms m arm
+        ModeSideOk sig g ms ModeP arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+        SoloArmModeOk sig g ms m arm r
 
 -- | Adjoint termination-mode side-judgment @ModeSideOk sig g ms m e a@.
 type ModeSideOk :: Sig -> List Entry -> ModeCtx -> TermMode -> Expr -> Ty -> Type
 data ModeSideOk sig g ms m e a where
-    MSVar :: LookupMode ms x xm -> TermModeGe xm m -> ModeSideOk sig g ms m (EVar x) a
+    MSVar :: LookupEntry g x (ETerm a) -> LookupMode ms x xm -> TermModeGe xm m -> ModeSideOk sig g ms m (EVar x) a
+    MSVarR :: LookupEntry g x (ERet a) -> LookupMode ms x xm -> TermModeGe xm m -> ModeSideOk sig g ms m (EVar x) a
+    MSVarTR :: LookupEntry g x (ETypeR a) -> LookupMode ms x xm -> TermModeGe xm m -> ModeSideOk sig g ms m (EVar x) a
     MSMatch :: ModeSideOk sig g ms m (EMatch mf) TMatchability
     MSMultOne :: ModeSideOk sig g ms m EMultOne TMultiplicity
     MSMultMany :: ModeSideOk sig g ms m EMultMany TMultiplicity
@@ -383,7 +390,7 @@ data ModeSideOk sig g ms m e a where
     MSSolo :: ModeSideOk sig g ms m e a -> ModeSideOk sig g ms m (ESolo e) (TSolo a)
     MSCaseSolo ::
         ModeSideOk sig g ms m e (TSolo a) ->
-        SoloArmModeOk sig g ms m arm ->
+        SoloArmModeOk sig g ms m arm r ->
         ModeSideOk sig g ms m (ECaseSolo e arm) r
     MSCaseMatch ::
         ModeSideOk sig g ms m e TMatchability ->
@@ -427,6 +434,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig (ETerm b : EType k : g) (m : m : ms) m body (shiftTy Zero (shiftTy Zero r)) ->
         ModeSideOk sig g ms m (EUnpack mp (TExists f k b) p r body) r
     MSUnpackPack ::
+        Is r ->
         ModeSideOk sig g ms m (EPack (TExists flag k schema) w payload) (TExists flag k schema) ->
         ModeSideOk sig (ETerm schema : EType k : g) (m : m : ms) m body (shiftTy Zero (shiftTy Zero r)) ->
         ModeSideOk sig g ms m (EUnpackPack mp (TExists flag k schema) w payload body) r
@@ -474,6 +482,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (EForce j ev d) (TApp f j)
     MSCoerceSize ::
         TermModeGe ModeP m ->
+        SizeSubHas sig g sc a b ->
         ModeSideOk sig g ms ModeP e a ->
         ModeSideOk sig g ms m (ECoerceSize e sc) b
     MSCloseCo ::
@@ -482,6 +491,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (ECloseCo tgt body) (closeCoInftyTy tgt)
     MSSizeOrdLam ::
         TermModeGe ModeP m ->
+        Is b ->
         ModeSideOk sig (ESizeOrd p : g) (ModeP : ms) ModeP body (shiftTy Zero b) ->
         ModeSideOk sig g ms m (ESizeOrdLam p body) (TSizeArr p b)
     MSSizeOrdApp ::
@@ -490,6 +500,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (ESizeOrdApp f ev) b
     MSSizeSubLam ::
         TermModeGe ModeP m ->
+        Is r ->
         ModeSideOk sig (ESizeSub a b : g) (ModeP : ms) ModeP body (shiftTy Zero r) ->
         ModeSideOk sig g ms m (ESizeSubLam a b body) (TSizeArr (TSizeSub a b) r)
     MSSizeSubApp ::
@@ -704,8 +715,8 @@ checkLitBranchesModeOk sig g ms m (arm : arms) (LBCons dArm rest) =
 -- | Check a 'ECaseSolo' arm, peeling its field lambda at ambient mode @m@.
 checkSoloArmModeOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (arm :: Expr) ->
-    HasType sig g arm r ->
-    Maybe (SoloArmModeOk sig g ms m arm)
+    HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+    Maybe (SoloArmModeOk sig g ms m arm r)
 checkSoloArmModeOk sig g ms m arm dArm = case arm of
     ELam _ _ a body -> case dArm of
         TyLam _ _ db _ ->
@@ -725,9 +736,15 @@ checkModeSideOk ::
     Maybe (ModeSideOk sig g ms m e a)
 checkModeSideOk sig g ms m e d = case e of
     EVar x -> case d of
-        TyVar _ -> checkVarMode ms x m
-        TyVarR _ -> checkVarMode ms x m
-        TyVarTR _ -> checkVarMode ms x m
+        TyVar l -> case checkVarMode ms x m of
+            Nothing -> Nothing
+            Just (MkCheckedVarMode lm gxm) -> Just (MSVar l lm gxm)
+        TyVarR l -> case checkVarMode ms x m of
+            Nothing -> Nothing
+            Just (MkCheckedVarMode lm gxm) -> Just (MSVarR l lm gxm)
+        TyVarTR l -> case checkVarMode ms x m of
+            Nothing -> Nothing
+            Just (MkCheckedVarMode lm gxm) -> Just (MSVarTR l lm gxm)
     ETy _ -> case d of {}
     EMatch _ -> case d of TyMatch -> Just MSMatch
     EMultOne -> case d of TyMultOne -> Just MSMultOne
@@ -926,11 +943,11 @@ checkModeSideOk sig g ms m e d = case e of
                 Just mb -> Just (MSUnpack mp mb)
     EUnpack _ _ _ _ _ -> case d of {}
     EUnpackPack _ (TExists _ k schema) _ payload body -> case d of
-        TyUnpackPack _ _ (TyPack _ _ dPayload) db -> case checkModeSideOk sig g ms m payload dPayload of
+        TyUnpackPack _ ir (TyPack _ _ dPayload) db -> case checkModeSideOk sig g ms m payload dPayload of
             Nothing -> Nothing
             Just mp -> case checkModeSideOk sig (ETerm schema : EType k : g) (m : m : ms) m body db of
                 Nothing -> Nothing
-                Just mb -> Just (MSUnpackPack (MSPack mp) mb)
+                Just mb -> Just (MSUnpackPack ir (MSPack mp) mb)
     EUnpackPack _ _ _ _ _ -> case d of {}
     EUnpackCase (TExists _ k _) pkg _ arms -> case d of
         TyUnpackCase (Is d') (Is ts') _ dp ld _ _ altsOk -> case lookupAlgCons sig ld of
@@ -983,11 +1000,11 @@ checkModeSideOk sig g ms m e d = case e of
                 Nothing -> Nothing
                 Just md -> Just (MSForce gP md)
     ECoerceSize e0 _ -> case d of
-        TyCoerceSize de _ -> case decTermModeGe ModeP m of
+        TyCoerceSize de sc -> case decTermModeGe ModeP m of
             Nothing -> Nothing
             Just gP -> case checkModeSideOk sig g ms ModeP e0 de of
                 Nothing -> Nothing
-                Just me -> Just (MSCoerceSize gP me)
+                Just me -> Just (MSCoerceSize gP sc me)
     ECloseCo _ body -> case d of
         TyCloseCo _ db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
@@ -995,11 +1012,11 @@ checkModeSideOk sig g ms m e d = case e of
                 Nothing -> Nothing
                 Just mb -> Just (MSCloseCo gP mb)
     ESizeOrdLam p body -> case d of
-        TySizeOrdLam _ _ _ _ db -> case decTermModeGe ModeP m of
+        TySizeOrdLam _ _ ib _ db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
             Just gP -> case checkModeSideOk sig (ESizeOrd p : g) (ModeP : ms) ModeP body db of
                 Nothing -> Nothing
-                Just mb -> Just (MSSizeOrdLam gP mb)
+                Just mb -> Just (MSSizeOrdLam gP ib mb)
     ESizeOrdApp f _ -> case d of
         TySizeOrdApp df _ -> case decTermModeGe ModeP m of
             Nothing -> Nothing
@@ -1007,11 +1024,11 @@ checkModeSideOk sig g ms m e d = case e of
                 Nothing -> Nothing
                 Just mf -> Just (MSSizeOrdApp gP mf)
     ESizeSubLam a b body -> case d of
-        TySizeSubLam _ _ _ _ db -> case decTermModeGe ModeP m of
+        TySizeSubLam _ _ ir _ db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
             Just gP -> case checkModeSideOk sig (ESizeSub a b : g) (ModeP : ms) ModeP body db of
                 Nothing -> Nothing
-                Just mb -> Just (MSSizeSubLam gP mb)
+                Just mb -> Just (MSSizeSubLam gP ir mb)
     ESizeSubApp f _ -> case d of
         TySizeSubApp df _ -> case decTermModeGe ModeP m of
             Nothing -> Nothing
@@ -1019,15 +1036,20 @@ checkModeSideOk sig g ms m e d = case e of
                 Nothing -> Nothing
                 Just mf -> Just (MSSizeSubApp gP mf)
 
+-- | Result of checking that variable @x@ satisfies mode independence @xm >= m@.
+type CheckedVarMode :: ModeCtx -> Nat -> TermMode -> Type
+data CheckedVarMode ms x m where
+    MkCheckedVarMode :: LookupMode ms x xm -> TermModeGe xm m -> CheckedVarMode ms x m
+
 -- | Helper checking a variable's mode independence @xm >= m@.
 checkVarMode ::
     foreach (ms :: ModeCtx) (x :: Nat) (m :: TermMode) ->
-    Maybe (ModeSideOk sig g ms m (EVar x) a)
+    Maybe (CheckedVarMode ms x m)
 checkVarMode ms x m = case lookupModeAt ms x of
     Nothing -> Nothing
     Just (MkFoundMode xm lm) -> case decTermModeGe xm m of
         Nothing -> Nothing
-        Just gxm -> Just (MSVar lm gxm)
+        Just gxm -> Just (MkCheckedVarMode lm gxm)
 
 -- | Check termination mode on a typed Dependent Core expression.
 checkModeOk ::
@@ -1046,8 +1068,87 @@ checkModeOkClosed ::
 checkModeOkClosed sig m e ht = checkModeOk sig [] [] m e ht
 
 -- ---------------------------------------------------------------------------
--- 4. Type-level soundness guards and System T SN bridge
+-- 4. Determinacy and type-level soundness guards
 -- ---------------------------------------------------------------------------
+
+-- | Local determinacy helper for 'PackedWitness'.
+packedWitnessUnique :: PackedWitness sig g t schema w1 -> PackedWitness sig g t schema w2 -> w1 :~: w2
+packedWitnessUnique (BareWitness _) (BareWitness _) = Refl
+packedWitnessUnique (CastWitness _ _) (CastWitness _ _) = Refl
+
+-- | Unconditional type determinacy between 'HasType' and 'ModeSideOk' at every mode @m@.
+modeSideTyEq :: HasType sig g e a1 -> ModeSideOk sig g ms m e a2 -> a1 :~: a2
+modeSideTyEq (TyVar l1) (MSVar l2 _ _) = case lookupEntryUnique l1 l2 of Refl -> Refl
+modeSideTyEq (TyVar l1) (MSVarR l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVar l1) (MSVarTR l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVarR l1) (MSVar l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVarR l1) (MSVarR l2 _ _) = case lookupEntryUnique l1 l2 of Refl -> Refl
+modeSideTyEq (TyVarR l1) (MSVarTR l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVarTR l1) (MSVar l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVarTR l1) (MSVarR l2 _ _) = case lookupEntryUnique l1 l2 of {}
+modeSideTyEq (TyVarTR l1) (MSVarTR l2 _ _) = case lookupEntryUnique l1 l2 of Refl -> Refl
+modeSideTyEq TyMatch MSMatch = Refl
+modeSideTyEq TyMultOne MSMultOne = Refl
+modeSideTyEq TyMultMany MSMultMany = Refl
+modeSideTyEq (TyMultMul _ _) (MSMultMul _ _) = Refl
+modeSideTyEq (TyIntAdd _ _) (MSIntAdd _ _) = Refl
+modeSideTyEq TyLit MSLit = Refl
+modeSideTyEq TySize0 (MSSize0 _) = Refl
+modeSideTyEq (TySizeUp _) (MSSizeUp _ _) = Refl
+modeSideTyEq (TySizeMax _ _) (MSSizeMax _ _ _) = Refl
+modeSideTyEq (TySizeFin _) (MSSizeFin _ _) = Refl
+modeSideTyEq TySizeInfty (MSSizeInfty _) = Refl
+modeSideTyEq (TyLam _ _ db1 _) (MSLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyLamR _ _ _ db1) (MSLamR mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyTLam _ _ db1) (MSTLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyApp df1 _) (MSApp _ mf2 _) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TyApp df1 _) (MSAppR _ mf2 _) = case modeSideTyEq df1 mf2 of {}
+modeSideTyEq (TyAppR df1 _) (MSApp _ mf2 _) = case modeSideTyEq df1 mf2 of {}
+modeSideTyEq (TyAppR df1 _) (MSAppR _ mf2 _) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TyTApp df1 _) (MSTApp _ mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TyCoLam _ _ _ db1) (MSCoLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyCoLamR _ _ _ db1) (MSCoLamR mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyCoApp df1 _) (MSCoApp mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TyCoAppR df1 _) (MSCoAppR mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TyCast _ co1 _) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCastPrim _ co1) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCastSolo _ co1 _) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCastR _ rco1 _) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCastRPrim _ rco1) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCastRSolo _ rco1 _) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TySubMult _ sc1) (MSSubMult sc2 _) = case subMultUnique sc1 sc2 of CoEndsEq _ eq -> eq
+modeSideTyEq (TyCon _ _ _ _) (MSCon _ _ _ _ _) = Refl
+modeSideTyEq (TySolo _ de1) (MSSolo me2) = case modeSideTyEq de1 me2 of Refl -> Refl
+modeSideTyEq (TyCaseSolo _ _ da1 _) (MSCaseSolo _ sarm2) = case sarm2 of
+    SoloArmLam mb2 -> case da1 of
+        TyLam _ _ db1 _ -> case modeSideTyEq db1 mb2 of Refl -> Refl
+    SoloArmProg _ ma2 -> case modeSideTyEq da1 ma2 of Refl -> Refl
+modeSideTyEq (TyCaseMatch _ _ _ _) (MSCaseMatch _ _ _) = Refl
+modeSideTyEq (TyCaseLit _ _ _ _ _) (MSCaseLit _ _ _) = Refl
+modeSideTyEq (TyCase _ _ _ _ _ _) (MSCase _ _ _) = Refl
+modeSideTyEq (TyCaseR _ _ _ _ _ _ _ _) (MSCaseR _ _ _) = Refl
+modeSideTyEq (TyLet _ _ _ db1 _ _) (MSLet _ mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyFix _ _) (MSFix _ _) = Refl
+modeSideTyEq (TyAbsurd _ _ _) (MSAbsurd _ _) = Refl
+modeSideTyEq (TyPack _ _ _) (MSPack _) = Refl
+modeSideTyEq (TyUnpack _ _ _ _ _) (MSUnpack _ _) = Refl
+modeSideTyEq (TyUnpackPack _ (Is r1) _ db1) (MSUnpackPack (Is r2) _ mb2) =
+    shiftTyInj Zero r1 r2 (shiftTyInj Zero (shiftTy Zero r1) (shiftTy Zero r2) (modeSideTyEq db1 mb2))
+modeSideTyEq (TyUnpackCase _ _ _ _ _ _ _ _) (MSUnpackCase _ _ _) = Refl
+modeSideTyEq (TyUnpackNested _ _ _ _ _ _ _ _) (MSUnpackNested _ _ _) = Refl
+modeSideTyEq (TyPrivateField _ _ _ _ _) (MSPrivateField _ _) = Refl
+modeSideTyEq (TyObservedField obs1 _ _ _) (MSObservedField obs2 _ _) = case packedWitnessUnique obs1 obs2 of Refl -> Refl
+modeSideTyEq (TyObservedCase _ _ _ _ _ _ _ _ _ _) (MSObservedCase _ _ _ _) = Refl
+modeSideTyEq (TyDelay _ _ _) (MSDelay _ _) = Refl
+modeSideTyEq (TyForce dd1 _ _) (MSForce _ md2) = case modeSideTyEq dd1 md2 of Refl -> Refl
+modeSideTyEq (TyCoerceSize _ sc1) (MSCoerceSize _ sc2 _) = case Step.sizeSubUnique sc1 sc2 of Eq2 _ eq -> eq
+modeSideTyEq (TyCloseCo _ _) (MSCloseCo _ _) = Refl
+modeSideTyEq (TySizeOrdLam _ _ (Is b1) _ db1) (MSSizeOrdLam _ (Is b2) mb2) =
+    case shiftTyInj Zero b1 b2 (modeSideTyEq db1 mb2) of Refl -> Refl
+modeSideTyEq (TySizeOrdApp df1 _) (MSSizeOrdApp _ mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
+modeSideTyEq (TySizeSubLam _ _ (Is r1) _ db1) (MSSizeSubLam _ (Is r2) mb2) =
+    case shiftTyInj Zero r1 r2 (modeSideTyEq db1 mb2) of Refl -> Refl
+modeSideTyEq (TySizeSubApp df1 _) (MSSizeSubApp _ mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
 
 -- | General recursion ('EFix') cannot inhabit logical mode ('ModeL').
 noFixInLogicalMode :: ModeOk sig g ms ModeL (EFix a b) t -> Void
@@ -1061,25 +1162,3 @@ noCoDeclInLogicalMode ::
 noCoDeclInLogicalMode (MkModeOk _ (MSCon ld alg g _ _)) lco = case lookupUnique ld lco of
     Refl -> case alg of
         AlgCo -> notProgGeLogical g
-
--- | Bridge a closed 'ModeL' derivation into Layer-1 System T strong normalization ('SNT').
-logicalModeToSystemTSN ::
-    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
-    LogicalWfSig sig ->
-    ModeOk sig [] [] ModeL e ty ->
-    Maybe (CompiledSN sig e ty)
-logicalModeToSystemTSN sig e ty lws dm =
-    case recognizeLogicalSystemT sig e ty lws (modeOkToHasType dm) of
-        Nothing -> Nothing
-        Just (MkRecognizedLogicalSysT dl frag) -> Just (compileSystemTSN sig e ty dl frag)
-
--- | Bridge a closed derivation into Layer-2 System T strong normalization ('SNT', primitive-recursive 'Nat').
-logicalModeExtToSystemTSN ::
-    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
-    LogicalWfSig sig ->
-    ModeOk sig [] [] m e ty ->
-    Maybe (CompiledSN sig e ty)
-logicalModeExtToSystemTSN sig e ty lws dm =
-    case recognizeSystemTExt sig e ty lws (modeOkToHasType dm) of
-        Nothing -> Nothing
-        Just frag -> Just (compileSystemTExtSN sig e ty (modeOkToHasType dm) frag)

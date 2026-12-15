@@ -16,6 +16,7 @@ module DepModeOkFix (
     fixInCaseRExpr,
     modeOkFixInCaseRejected,
     modeOkFixInCaseRRejected,
+    modeOkProgVarAppRejected,
 ) where
 
 import DHCore.Dep.Adjoint.Mode (notProgGeLogical)
@@ -37,7 +38,8 @@ import DHCore.Dep.Sig (
     Sig,
     Slot (..),
  )
-import DHCore.Dep.Syntax (Co (..), Expr (..), RetVis (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), MatchFlag (..), RetVis (..), TermMode (..), Ty (..))
+import DHCore.Dep.Typing (Entry (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Void (Void)
 
@@ -142,3 +144,22 @@ modeOkFixInCaseRRejected (MkModeOk _ (MSCaseR _ (LookupAlg LHere AlgInd) (AMRCon
         AltRArmField rest -> case rest of
             AltRArmProg g _ -> notProgGeLogical g
             AltRArmCo (MSFix g _) -> notProgGeLogical g
+
+-- | 'ModeOk' rejects applying a 'ModeP'-arrow variable in 'ModeL' even under manual construction.
+modeOkProgVarAppRejected ::
+    ModeOk
+        natSig
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon n0) (TCon n0))]
+        [ModeL]
+        ModeL
+        (EApp (EVar n0) (ECon n0 n0 [] [] [] [] []))
+        (TCon n0) ->
+    Void
+modeOkProgVarAppRejected (MkModeOk _ (MSApp gtm mf _)) = case mf of
+    MSVar EHere _ _ -> notProgGeLogical gtm
+    MSVarR l _ _ -> case l of {}
+    MSVarTR l _ _ -> case l of {}
+modeOkProgVarAppRejected (MkModeOk _ (MSAppR _ mf _)) = case mf of
+    MSVar l _ _ -> case l of {}
+    MSVarR l _ _ -> case l of {}
+    MSVarTR l _ _ -> case l of {}
