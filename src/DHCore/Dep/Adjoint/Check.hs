@@ -374,7 +374,7 @@ checkAdjointLogicalOkClosed ::
     Maybe (AdjointLogicalOk sig [] [] lvl e a [])
 checkAdjointLogicalOkClosed sig lvl e a ht = case checkModeSideOk sig [] [] ModeL e ht of
     Nothing -> Nothing
-    Just mside -> case checkStratSideOk sig [] [] lvl e a SCNil ht mside of
+    Just mside -> case checkStratSideOk sig [] [] lvl e a StratCtxNil ht mside of
         Nothing -> Nothing
         Just sside -> case checkTypedUsageClosed sig e ht of
             Nothing -> Nothing

@@ -279,7 +279,7 @@ dependence on the duplicated "DHCore.Dep.Logical.Typing" judgment:
 -- | Stratified typing context witness parallel to @g@ for automated checking.
 type StratCtxOk :: Sig -> List Entry -> Type
 data StratCtxOk sig g where
-    SCNil :: StratCtxOk sig []
+    StratCtxNil :: StratCtxOk sig []
     SCType :: StratCtxOk sig g -> StratCtxOk sig (EType KType : g)
     SCTypeIdx :: LogicalWfIdxKind sig g k -> StratCtxOk sig g -> StratCtxOk sig (EType k : g)
     SCTerm :: LogicalRuntimeType sig g lvl a -> StratCtxOk sig g -> StratCtxOk sig (ETerm a : g)
@@ -1670,7 +1670,7 @@ checkLogicalModeOkClosed ::
     foreach (sig :: Sig) (lvl :: Level) (e :: Expr) (a :: Ty) ->
     HasType sig [] e a ->
     Maybe (LogicalModeOk sig [] [] lvl e a)
-checkLogicalModeOkClosed sig lvl e a ht = checkLogicalModeOk sig [] [] lvl e a SCNil ht
+checkLogicalModeOkClosed sig lvl e a ht = checkLogicalModeOk sig [] [] lvl e a StratCtxNil ht
 
 -- ---------------------------------------------------------------------------
 -- 5. Fundamental theorem over HasType + ModeSideOk ModeL + StratSideOk

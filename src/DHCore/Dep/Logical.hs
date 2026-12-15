@@ -92,7 +92,7 @@ module DHCore.Dep.Logical (
 
 import DHCore.Dep.Logical.Consistency
 import DHCore.Dep.Logical.Fundamental
-import DHCore.Dep.Logical.ModeCheck
+import DHCore.Dep.Logical.ModeCheck hiding (LookupMode (..))
 import DHCore.Dep.Logical.ModeFundamental
 import DHCore.Dep.Logical.NbE hiding (skelUWithBounded)
 import DHCore.Dep.Logical.Positivity
