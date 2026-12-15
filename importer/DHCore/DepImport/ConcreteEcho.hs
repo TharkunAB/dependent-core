@@ -9,7 +9,8 @@ import Control.Monad (unless)
 import DHCore.Dep.Prim.SequentialIO (EchoBody)
 import DHCore.DepImport (ExtEnv (..))
 import DHCore.DepImport.EchoWorker (nativeClosedEchoWorker, stateWorkerType)
-import Data.List (elemIndex)
+import Data.Char (isDigit)
+import Data.List (elemIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import GHC.Builtin.KnownKeys (bindMClassOpOcc, ioTyConKey, monadClassKey)
 import GHC.Builtin.Modules (gHC_INTERNAL_BASE)
@@ -33,8 +34,8 @@ import GHC.Types.Unique (hasKey)
 import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (isEmptyVarSet)
-import GHC.Unit.Module (moduleName, moduleNameString)
-import GHC.Unit.Types (moduleUnitId, unitIdString)
+import GHC.Unit.Module (moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Types (GenUnit (RealUnit), UnitId, moduleUnitId, unitIdString)
 
 -- | The checked syntax and the two external callback contract subjects.
 data ConcreteEcho = ConcreteEcho
@@ -90,8 +91,8 @@ nativeIOBindEcho action rhs = do
             , getOccString dictionary == "$fMonadIO"
             , Just (ioTc, []) <- splitTyConApp_maybe io
             , ioTc `hasKey` ioTyConKey
-            , isPinnedId "base-4.23.0.0-inplace" "System.IO" "getChar" reader
-            , isPinnedId "base-4.23.0.0-inplace" "System.IO" "putChar" writer
+            , isPinnedBaseId "System.IO" "getChar" reader
+            , isPinnedBaseId "System.IO" "putChar" writer
             , eqType a charTy && eqType b unitTy
             , eqType (exprType rhs) (idType action) ->
                 Right (selector, dictionary, io, tyConName ioTc, reader, writer)
@@ -175,8 +176,8 @@ specializeBind readFrom writeTo template = do
 -- | Obtain the two closed callbacks from the pinned standard provider.
 standardCallbacks :: ExtEnv -> Either String (Id, Id, Core.CoreExpr, Core.CoreExpr)
 standardCallbacks external = do
-    reader <- pinnedId external "base-4.23.0.0-inplace" "System.IO" "getChar"
-    writer <- pinnedId external "base-4.23.0.0-inplace" "System.IO" "putChar"
+    reader <- pinnedBaseId external "System.IO" "getChar"
+    writer <- pinnedBaseId external "System.IO" "putChar"
     (readFrom, writeTo) <- callbackExpansions (wrappedId external) reader writer
     pure (reader, writer, readFrom, writeTo)
 
@@ -193,20 +194,36 @@ callbackExpansions unwrap reader writer = do
     writeTo <- callbackPrefix writeWorker (Ty.mkVisFunTyManyU charTy (stateWorkerType unitTy))
     pure (readFrom, writeTo)
 
--- | Read one actual external Id from the pinned standard provider.
-pinnedId :: ExtEnv -> String -> String -> String -> Either String Id
-pinnedId external unit moduleLabel occurrence = case filter (isPinnedId unit moduleLabel occurrence) (Map.elems (extIds external)) of
+-- | Read one actual external Id from the loaded @base@ provider.
+pinnedBaseId :: ExtEnv -> String -> String -> Either String Id
+pinnedBaseId external moduleLabel occurrence = case filter (isPinnedBaseId moduleLabel occurrence) (Map.elems (extIds external)) of
     [v] -> Right v
     _ -> Left ("pinned IO declaration missing or ambiguous: " ++ occurrence)
 
--- | Check the complete native name of the loaded provider subject.
-isPinnedId :: String -> String -> String -> Id -> Bool
-isPinnedId unit moduleLabel occurrence v = case nameModule_maybe (idName v) of
-    Just moduleId ->
-        unitIdString (moduleUnitId moduleId) == unit
-            && moduleNameString (moduleName moduleId) == moduleLabel
-            && getOccString v == occurrence
-    Nothing -> False
+-- | Check the complete native name of a loaded @base@ provider subject.
+isPinnedBaseId :: String -> String -> Id -> Bool
+isPinnedBaseId moduleLabel occurrence v = case nameModule_maybe (idName v) of
+    Just moduleId
+        | RealUnit _ <- moduleUnit moduleId ->
+            isBaseUnitId (moduleUnitId moduleId)
+                && moduleNameString (moduleName moduleId) == moduleLabel
+                && getOccString v == occurrence
+    _ -> False
+
+-- | Match a real installed @base@ package unit id without pinning one version.
+isBaseUnitId :: UnitId -> Bool
+isBaseUnitId uid = case unitIdString uid of
+    "base" -> True
+    s -> case stripPrefix "base-" s of
+        Just rest -> isNumericVersion (takeWhile (/= '-') rest)
+        Nothing -> False
+  where
+    isNumericVersion "" = False
+    isNumericVersion ver = go ver
+      where
+        go xs = case break (== '.') xs of
+            (seg, "") -> not (null seg) && all isDigit seg
+            (seg, _ : more) -> not (null seg) && all isDigit seg && go more
 
 -- | Verify the provider's IO cast and recover the same imported worker Id.
 wrappedId :: ExtEnv -> (Ty.Coercion -> Bool) -> Id -> Either String Id

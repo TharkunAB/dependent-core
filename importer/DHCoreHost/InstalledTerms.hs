@@ -7,8 +7,8 @@ module DHCoreHost.InstalledTerms (
     writeInstalledTermProofs,
 ) where
 
-import Control.Exception (bracket_)
-import Control.Monad (foldM, forM, guard, unless)
+import Control.Exception (bracketOnError, finally)
+import Control.Monad (foldM, forM, guard, unless, when)
 import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
@@ -36,7 +36,7 @@ import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (toList)
 import Data.IORef (newIORef)
 import qualified Data.IntMap.Strict as IntMap
-import Data.List (partition)
+import Data.List (isPrefixOf, partition, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, mapMaybe, maybeToList)
 import qualified Data.Set as Set
@@ -49,7 +49,8 @@ import GHC.Data.FastString (fsLit, zEncodeFS, zString)
 import GHC.Data.Maybe (MaybeErr (Succeeded))
 import GHC.Driver.DynFlags (targetPlatform)
 import GHC.Driver.Env (HscEnv (hsc_dflags), hsc_all_home_unit_ids, lookupIfaceByModuleHsc)
-import GHC.Fingerprint (Fingerprint, getFileHash)
+import GHC.Fingerprint (Fingerprint, fingerprintString, getFileHash)
+import GHC.IO.Handle.Lock (LockMode (ExclusiveLock), hLock)
 import GHC.Iface.Load (findAndReadIface)
 import GHC.Iface.Syntax (
     IfaceAlt (IfaceAlt),
@@ -102,8 +103,9 @@ import GHC.Unit.Module.ModIface (
  )
 import GHC.Unit.Types (GenUnit (RealUnit), IsBootInterface (NotBoot), moduleUnitId)
 import GHC.Utils.Outputable (text)
-import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, removeDirectoryRecursive, renameFile)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
 import System.FilePath ((</>))
+import System.IO (Handle, IOMode (WriteMode), hClose, hPutStr, openBinaryTempFile, openTempFile, withFile)
 
 {- Note [Installed term proofs]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -160,9 +162,16 @@ data InstalledTermProof = InstalledTermProof
     , itpEquationIds :: !(Map.Map GlobalKey Id)
     }
 
--- | Form a path-safe artifact module label disjoint from native modules.
-installedProofModule :: Module -> String
-installedProofModule owner = "$InstalledTerm." ++ zString (zEncodeFS (fsLit (moduleStableString owner)))
+-- | Form a path-safe artifact module prefix disjoint from native modules.
+installedProofModulePrefix :: Module -> String
+installedProofModulePrefix owner = "$InstalledTerm." ++ zString (zEncodeFS (fsLit (moduleStableString owner)))
+
+-- | Form a path-safe artifact module label scoped to the requested bindings and optimization level.
+installedProofModule :: Module -> Int -> [String] -> String
+installedProofModule owner opt names =
+    installedProofModulePrefix owner
+        ++ "."
+        ++ show (fingerprintString (unlines (moduleStableString owner : show opt : sort names)))
 
 -- | Form a proof binding name disjoint from native occurrences.
 installedProofName :: String -> String
@@ -196,7 +205,7 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
             , moduleUnitId m `Set.notMember` hsc_all_home_unit_ids env
             , let label = moduleNameString (moduleName m)
             , label `notElem` explicitModules
-            , installedProofModule m `notElem` explicitModules
+            , not (any (installedProofModulePrefix m `isPrefixOf`) explicitModules)
             , Map.lookup label knownModules == Just (Set.singleton m)
             ]
     usages = interfaceUsages client
@@ -220,16 +229,20 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
                 readInstalled env owner iface >>= \case
                     Just (saved, digest) -> do
                         cores <- recoverGroups env owner saved authorized
-                        let label = installedProofModule owner
-                            check = checkedProof env label opt OhsVerified
-                            independent = filter (maybe False (const True) . check . pure) (mapMaybe asTerm cores)
+                        let probe = checkedProof env (installedProofModulePrefix owner) opt OhsVerified
+                            independent = filter (maybe False (const True) . probe . pure) (mapMaybe asTerm cores)
+                            names = [getOccString v | (v, _) <- Core.flattenBinds independent]
+                            label = installedProofModule owner opt names
                             pin = unwords [moduleStableString owner, show (mi_mod_hash iface), show digest]
                             slots =
                                 Map.fromList
                                     [ (idName v, GKBinding label (installedProofName (getOccString v)))
                                     | (v, _) <- Core.flattenBinds independent
                                     ]
-                            terms = maybeToList ((\proof -> InstalledTermProof proof pin slots Map.empty) <$> check independent)
+                            terms =
+                                if label `elem` explicitModules
+                                    then []
+                                    else maybeToList ((\proof -> InstalledTermProof proof pin slots Map.empty) <$> checkedProof env label opt OhsVerified independent)
                         pure (terms ++ if withEquations then mapMaybe (asEquation owner pin) cores else [])
                     Nothing -> pure []
     asTerm (Core.Rec [(v, rhs)]) = do
@@ -246,7 +259,7 @@ installedTermProofs env client explicitModules opt rulesDisabled ext binds =
             SourceTableId _ _ origin -> equationOrigin origin && sameTable
             _ -> False
         let occ = getOccString v
-            label = installedEquationPrefix ++ zString (zEncodeFS (fsLit (unwords [moduleStableString owner, occ])))
+            label = installedEquationPrefix ++ zString (zEncodeFS (fsLit (unwords [moduleStableString owner, occ, show opt])))
             key = GKBinding label occ
         guard (label `notElem` explicitModules)
         proof <- checkedProof env label opt OhsTransparent [Core.Rec [(setIdDetails v (idDetails live), rhs)]]
@@ -353,17 +366,18 @@ intermediateUsages :: HscEnv -> ModIface -> [Usage] -> IO [Maybe Usage]
 intermediateUsages env ownerIface usages = fmap concat $ forM (Map.toList bridges) $ \(bridge, recorded) ->
     lookupIfaceByModuleHsc env bridge >>= \case
         Just iface -> case ownerEdges iface of
-            [] -> pure []
-            [edge]
+            Just [] -> pure []
+            Just [edge]
                 | mi_module iface == bridge
                 , recorded == [mi_mod_hash iface] -> do
                     saved <- readInstalled env bridge iface
-                    pure [edge <$ guard (maybe False ((== [edge]) . ownerEdges . fst) saved)]
+                    pure [edge <$ guard (maybe False ((== Just [edge]) . ownerEdges . fst) saved)]
             _ -> pure [Nothing]
         Nothing -> pure []
   where
     owner = mi_module ownerIface
-    ownerEdges = filter (usageNamesModule owner) . interfaceUsages
+    ownerEdges iface =
+        filter (usageNamesModule owner) <$> ordinaryOwnerUsages ownerIface (interfaceUsages iface)
     bridges =
         Map.fromListWith
             (++)
@@ -552,25 +566,41 @@ writeInstalledTermProofs :: FilePath -> [InstalledTermProof] -> IO ()
 writeInstalledTermProofs _ [] = pure ()
 writeInstalledTermProofs out proofs = do
     createDirectoryIfMissing True out
-    let lock = out </> ".issuing"
-    bracket_ (createDirectory lock) (removeDirectoryRecursive lock) (mapM_ (write lock) proofs)
+    withFile (out </> ".issuing.lock") WriteMode $ \lockHandle -> do
+        hLock lockHandle ExclusiveLock
+        mapM_ write proofs
   where
-    write lock InstalledTermProof{itpArtifact = proof, itpPin = pin} = do
+    write InstalledTermProof{itpArtifact = proof, itpPin = pin} = do
         bytes <- either fail pure (encodeOhs proof)
         let path = out </> (ohsModuleName proof ++ ".ohs")
             pinPath = path ++ ".pin"
+            pinText = pin ++ "\n"
         existing <- doesFileExist path
         pinned <- doesFileExist pinPath
         previous <- if existing then LBS.readFile path else pure bytes
-        recorded <- if pinned then readFile pinPath else pure (pin ++ "\n")
-        unless (previous == bytes && recorded == pin ++ "\n") $
+        recorded <- if pinned then readFile pinPath else pure pinText
+        unless (previous == bytes && recorded == pinText) $
             fail ("stale installed term proof: " ++ path)
-        -- Publish complete files. A retry can recreate either missing file.
-        unless existing $ do
-            let staged = lock </> "proof"
-            LBS.writeFile staged bytes
-            renameFile staged path
-        unless pinned $ do
-            let staged = lock </> "pin"
-            writeFile staged (pin ++ "\n")
-            renameFile staged pinPath
+        -- Publish complete files through unique temporary files and atomic renames.
+        unless existing $
+            writeAtomically openBinaryTempFile out ".installed-proof.tmp" path (`LBS.hPut` bytes)
+        unless pinned $
+            writeAtomically openTempFile out ".installed-pin.tmp" pinPath (`hPutStr` pinText)
+
+-- | Write a file through a unique temporary file in @dir@ and atomic rename.
+writeAtomically ::
+    (FilePath -> String -> IO (FilePath, Handle)) ->
+    FilePath ->
+    String ->
+    FilePath ->
+    (Handle -> IO ()) ->
+    IO ()
+writeAtomically openTmp dir template target fill =
+    bracketOnError (openTmp dir template) cleanup $ \(tmp, h) -> do
+        fill h `finally` hClose h
+        renameFile tmp target
+  where
+    cleanup (tmp, h) = do
+        hClose h
+        exists <- doesFileExist tmp
+        when exists (removeFile tmp)
