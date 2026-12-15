@@ -58,8 +58,21 @@ import DHCore.Dep.Context (
  )
 import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
-import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), mapTVar (..), nextVar (..), patternArgs (..), patternArgsFrom (..), remainingVars (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Family.Equation (
+    FamilyRule (..),
+    executableRules (..),
+    gadtCoArgs (..),
+    gadtExArgsFrom (..),
+    gadtFieldArgsFrom (..),
+    nextVar (..),
+    paramPatTy (..),
+    paramPatTys (..),
+    patternArgs (..),
+    patternArgsFrom (..),
+    patternTy (..),
+    remainingVars (..),
+ )
+import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..), exSlotTag (..), gadtSlotOrder (..))
 import DHCore.Dep.Fresh (letIndexAdjustLamBody)
 import DHCore.Dep.Indexed (indexTypeScope)
 import DHCore.Dep.Indexed qualified as I
@@ -142,6 +155,7 @@ import DHCore.Dep.Syntax (
     MatchFlag (..),
     RArg (..),
     RCo (..),
+    SlotTag (..),
     TermMode (..),
     Ty (..),
     applyArgs (..),
@@ -159,6 +173,7 @@ import DHCore.Dep.Syntax (
     substParamsList (..),
     tConApp (..),
     tConSpine (..),
+    tagsTmTys (..),
     termRepl (..),
     tyArgs (..),
     typeRepl (..),
@@ -387,15 +402,10 @@ varKindImage _ (KVarTR l) = case lookupEntryFin l of I.Position i -> I.ImageTy (
 varKindImage _ (KVarR l) = case lookupEntryFin l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
 varKindImage _ (KVarO l) = case lookupEntryFin l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
 
--- | Extract scoped images for a list of kinded capture variables.
-mapTVarImage ::
-    foreach (ps :: List Entry) (tvs :: List Nat) ->
-    KArgs sig ps (mapTVar tvs) ks env ->
-    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (mapTVar tvs)
-mapTVarImage _ [] KArgsNil = I.ImageTys (Is []) Refl
-mapTVarImage ps (_ : tvs) (KArgsCons kt rest) = case varKindImage ps kt of
-    I.ImageTy (Is t0) Refl -> case mapTVarImage ps tvs rest of
-        I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
+-- | Context length is preserved by 'relCtx'.
+relCtxLen :: foreach (g :: List Entry) -> lenCtx (relCtx g) :~: lenCtx g
+relCtxLen [] = Refl
+relCtxLen (_ : g) = case relCtxLen g of Refl -> Refl
 
 -- | Build the scoped image of a curried type application from head and argument images.
 applyTyArgsImage ::
@@ -409,71 +419,351 @@ applyTyArgsImage _ _ _ (_ : _) _ (I.ImageTys (Is []) eq) = case eq of {}
 applyTyArgsImage d n f (t : ts) (I.ImageTy (Is f0) Refl) (I.ImageTys (Is (t0 : ts0)) Refl) =
     applyTyArgsImage d n (TApp f t) ts (I.ImageTy (Is (I.TApp f0 t0)) Refl) (I.ImageTys (Is ts0) Refl)
 
--- | Extract scoped images along an 'AppChain' of family pattern arguments.
-patternAppChainImage ::
-    foreach (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
-    AppChain sig ps f kf (patternArgsFrom n fps) k ->
-    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (patternArgsFrom n fps)
-patternAppChainImage _ _ [] ACNil = I.ImageTys (Is []) Refl
-patternAppChainImage ps n (Capture : fps) (ACCons kt _ rest) =
-    case varKindImage ps kt of
-        I.ImageTy (Is t0) Refl -> case patternAppChainImage ps (remainingVars n Capture) fps rest of
-            I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternAppChainImage ps n (Constructor d sub : fps) (ACCons kt _ rest) =
+-- | A constructor spine @applyTyArgs f ts@ starting at 'TCon' or 'TApp' is never 'TSolo'.
+conHeadNotSolo :: foreach (f :: Ty) (ts :: List Ty) -> ConOrApp f -> applyTyArgs f ts :~: TSolo field -> a
+conHeadNotSolo _ [] IsConHead eq = case eq of {}
+conHeadNotSolo _ [] IsAppHead eq = case eq of {}
+conHeadNotSolo f (u : us) _ eq = conHeadNotSolo (TApp f u) us IsAppHead eq
+
+-- | A constructor spine @applyTyArgs f ts@ starting at 'TCon' or 'TApp' is never 'TPrim'.
+conHeadNotPrim :: foreach (f :: Ty) (ts :: List Ty) -> ConOrApp f -> applyTyArgs f ts :~: TPrim p -> a
+conHeadNotPrim _ [] IsConHead eq = case eq of {}
+conHeadNotPrim _ [] IsAppHead eq = case eq of {}
+conHeadNotPrim f (u : us) _ eq = conHeadNotPrim (TApp f u) us IsAppHead eq
+
+-- | No 'ParamPat' reconstructs a 'TSolo' type.
+paramPatNotSolo :: foreach (p :: ParamPat) -> paramPatTy p :~: TSolo field -> a
+paramPatNotSolo (PVar _) eq = case eq of {}
+paramPatNotSolo (PCon d args) eq = conHeadNotSolo (TCon d) (paramPatTys args) IsConHead eq
+paramPatNotSolo (PApp _ _) eq = case eq of {}
+paramPatNotSolo (PArr _ _ _ _ _) eq = case eq of {}
+paramPatNotSolo (PMatch _) eq = case eq of {}
+paramPatNotSolo PMultOne eq = case eq of {}
+paramPatNotSolo PMultMany eq = case eq of {}
+paramPatNotSolo (PFam _ _) eq = case eq of {}
+paramPatNotSolo (PPromoted _ _ _ _) eq = case eq of {}
+
+-- | No 'ParamPat' reconstructs a 'TPrim' type.
+paramPatNotPrim :: foreach (p :: ParamPat) -> paramPatTy p :~: TPrim pt -> a
+paramPatNotPrim (PVar _) eq = case eq of {}
+paramPatNotPrim (PCon d args) eq = conHeadNotPrim (TCon d) (paramPatTys args) IsConHead eq
+paramPatNotPrim (PApp _ _) eq = case eq of {}
+paramPatNotPrim (PArr _ _ _ _ _) eq = case eq of {}
+paramPatNotPrim (PMatch _) eq = case eq of {}
+paramPatNotPrim PMultOne eq = case eq of {}
+paramPatNotPrim PMultMany eq = case eq of {}
+paramPatNotPrim (PFam _ _) eq = case eq of {}
+paramPatNotPrim (PPromoted _ _ _ _) eq = case eq of {}
+
+-- | Extract the scoped image of a binder-free parameter type pattern.
+paramPatImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (p :: ParamPat) ->
+    HasKind sig ps (paramPatTy p) k ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) (paramPatTy p)
+paramPatImage _ ps (PVar _) hk = varKindImage ps hk
+paramPatImage sig ps (PCon d args) hk =
+    case splitAppKind (TCon d) (paramPatTys args) hk of
+        SplitAppKind _ chain ->
+            applyTyArgsImage (lenCtx ps) (lenCtx ps) (TCon d) (paramPatTys args) (I.ImageTy (Is (I.TCon d)) Refl) (paramPatAppChainImage sig ps args chain)
+paramPatImage sig ps (PApp f a) (KApp hf ha _) =
+    case paramPatImage sig ps f hf of
+        I.ImageTy (Is f0) Refl -> case paramPatImage sig ps a ha of
+            I.ImageTy (Is a0) Refl -> I.ImageTy (Is (I.TApp f0 a0)) Refl
+paramPatImage sig ps (PArr tm mf mp a b) (KArr hmf hmp ha hb) =
+    case paramPatImage sig ps mf hmf of
+        I.ImageTy (Is mf0) Refl -> case paramPatImage sig ps mp hmp of
+            I.ImageTy (Is mp0) Refl -> case paramPatImage sig ps a ha of
+                I.ImageTy (Is a0) Refl -> case paramPatImage sig ps b hb of
+                    I.ImageTy (Is b0) Refl -> I.ImageTy (Is (I.TArr tm mf0 mp0 a0 b0)) Refl
+paramPatImage _ _ (PArr _ _ _ _ b) (KArrSolo _ _ _ _) = paramPatNotSolo b Refl
+paramPatImage _ _ (PArr _ _ _ _ b) (KArrPrim _ _ _) = paramPatNotPrim b Refl
+paramPatImage _ _ (PMatch flag) _ = I.ImageTy (Is (I.TTm (I.EMatch flag))) Refl
+paramPatImage _ _ PMultOne _ = I.ImageTy (Is I.TMultOne) Refl
+paramPatImage _ _ PMultMany _ = I.ImageTy (Is I.TMultMany) Refl
+paramPatImage sig ps (PFam f args) (KFamily _ ka) =
+    case paramPatKArgsImage sig ps args ka of
+        I.ImageTys (Is args0) Refl -> I.ImageTy (Is (I.TFam f args0)) Refl
+paramPatImage sig ps (PFam f args) (KIdxFamily _ ka _) =
+    case paramPatKArgsImage sig ps args ka of
+        I.ImageTys (Is args0) Refl -> I.ImageTy (Is (I.TFam f args0)) Refl
+paramPatImage sig ps (PPromoted d i ts fs) (KPro _ kts _ _ kfs) =
+    case paramPatKArgsImage sig ps ts kts of
+        I.ImageTys (Is ts0) Refl -> case paramPatKFieldsImage sig ps fs kfs of
+            I.ImageTys (Is fs0) Refl -> I.ImageTy (Is (I.TPro d i ts0 fs0)) Refl
+
+-- | Extract scoped images along an 'AppChain' of parameter type patterns.
+paramPatAppChainImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (args :: List ParamPat) ->
+    AppChain sig ps f kf (paramPatTys args) k ->
+    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (paramPatTys args)
+paramPatAppChainImage _ _ [] ACNil = I.ImageTys (Is []) Refl
+paramPatAppChainImage sig ps (p : args) (ACCons hp _ rest) =
+    case paramPatImage sig ps p hp of
+        I.ImageTy (Is p0) Refl -> case paramPatAppChainImage sig ps args rest of
+            I.ImageTys (Is args0) Refl -> I.ImageTys (Is (p0 : args0)) Refl
+
+-- | Extract scoped images along 'KArgs' of parameter type patterns.
+paramPatKArgsImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (args :: List ParamPat) ->
+    KArgs sig ps (paramPatTys args) ks env ->
+    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (paramPatTys args)
+paramPatKArgsImage _ _ [] KArgsNil = I.ImageTys (Is []) Refl
+paramPatKArgsImage sig ps (p : args) (KArgsCons hp rest) =
+    case paramPatImage sig ps p hp of
+        I.ImageTy (Is p0) Refl -> case paramPatKArgsImage sig ps args rest of
+            I.ImageTys (Is args0) Refl -> I.ImageTys (Is (p0 : args0)) Refl
+
+-- | Extract scoped images along 'KFields' of parameter type patterns.
+paramPatKFieldsImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (fs :: List ParamPat) ->
+    KFields sig ps (paramPatTys fs) fts env ->
+    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (paramPatTys fs)
+paramPatKFieldsImage _ _ [] KFieldsNil = I.ImageTys (Is []) Refl
+paramPatKFieldsImage sig ps (p : fs) (KFieldsCons hp rest) =
+    case paramPatImage sig ps p hp of
+        I.ImageTy (Is p0) Refl -> case paramPatKFieldsImage sig ps fs rest of
+            I.ImageTys (Is fs0) Refl -> I.ImageTys (Is (p0 : fs0)) Refl
+
+-- | Scoped images of the existential, coercion, and field arguments of a GADT pattern.
+type GadtSlotImages :: Nat -> List Ty -> List RArg -> List Expr -> Type
+data GadtSlotImages n xs kos es where
+    GadtSlotImages ::
+        I.ImageTys (I.Bounds n n) xs ->
+        I.ImageRArgs (I.Bounds n n) kos ->
+        I.ImageEs (I.Bounds n n) es ->
+        GadtSlotImages n xs kos es
+
+-- | Peel the head existential slot tag from a 'slotOrder' equality.
+slotOrderExTail ::
+    foreach (k :: Kind) (slots :: List Slot) ->
+    slotOrder (SEx k : slots) :~: tag : rest ->
+    slotOrder slots :~: rest
+slotOrderExTail KType _ Refl = Refl
+slotOrderExTail (KUnboxed _) _ Refl = Refl
+slotOrderExTail (KTy _) _ Refl = Refl
+slotOrderExTail (KFun _ _ _) _ Refl = Refl
+slotOrderExTail (KCoFun _ _ _) _ Refl = Refl
+
+-- | An 'ExSlotTag' never produces 'TagCo', 'TagPrim', or 'TagTm'.
+exSlotTagNotCo :: foreach (tag :: ExSlotTag) -> TagCo : rest1 :~: exSlotTag tag : rest2 -> a
+exSlotTagNotCo ExTagTy eq = case eq of {}
+exSlotTagNotCo ExTagTyK eq = case eq of {}
+exSlotTagNotCo ExTagTyArr eq = case eq of {}
+
+exSlotTagNotPrim :: foreach (tag :: ExSlotTag) -> TagPrim : rest1 :~: exSlotTag tag : rest2 -> a
+exSlotTagNotPrim ExTagTy eq = case eq of {}
+exSlotTagNotPrim ExTagTyK eq = case eq of {}
+exSlotTagNotPrim ExTagTyArr eq = case eq of {}
+
+exSlotTagNotTm :: foreach (tag :: ExSlotTag) -> TagTm : rest1 :~: exSlotTag tag : rest2 -> a
+exSlotTagNotTm ExTagTy eq = case eq of {}
+exSlotTagNotTm ExTagTyK eq = case eq of {}
+exSlotTagNotTm ExTagTyArr eq = case eq of {}
+
+exSlotTagNonEmpty :: foreach (tag :: ExSlotTag) -> [] :~: exSlotTag tag : rest -> a
+exSlotTagNonEmpty ExTagTy eq = case eq of {}
+exSlotTagNonEmpty ExTagTyK eq = case eq of {}
+exSlotTagNonEmpty ExTagTyArr eq = case eq of {}
+
+-- | Witness that a type head is either 'TCon' or 'TApp'.
+type ConOrApp :: Ty -> Type
+data ConOrApp f where
+    IsConHead :: ConOrApp (TCon d)
+    IsAppHead :: ConOrApp (TApp h x)
+
+-- | @HasTypeM Irrel _ _ (unreflect (applyTyArgs f ts)) _@ is uninhabited when @f@ is 'TCon' or 'TApp'.
+unreflectConHeadEmpty ::
+    foreach (f :: Ty) (ts :: List Ty) ->
+    ConOrApp f ->
+    HasTypeM Irrel sig g (unreflect (applyTyArgs f ts)) a ->
+    r
+unreflectConHeadEmpty _ [] IsConHead de = case de of {}
+unreflectConHeadEmpty _ [] IsAppHead de = case de of {}
+unreflectConHeadEmpty f (u : us) _ de = unreflectConHeadEmpty (TApp f u) us IsAppHead de
+
+-- | Extract the scoped image of @unreflect (patternTy n p)@ from its typing derivation.
+unreflectPatternImage ::
+    foreach (sig :: Sig) (g :: List Entry) (n :: Nat) (p :: FamilyPat) ->
+    HasTypeM Irrel sig g (unreflect (patternTy n p)) a ->
+    I.ImageE (I.Bounds (lenCtx g) (lenCtx g)) (unreflect (patternTy n p))
+unreflectPatternImage _ _ _ Capture (TyVar l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ _ Capture (TyVarR l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ _ Capture (TyVarTR l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ _ (Repeat _) (TyVar l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ _ (Repeat _) (TyVarR l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ _ (Repeat _) (TyVarTR l) = case lookupEntryFin l of I.Position i -> I.ImageE (Is (I.EVar i)) Refl
+unreflectPatternImage _ _ n (Constructor d sub) de =
+    unreflectConHeadEmpty (TCon d) (patternArgsFrom n sub) IsConHead de
+unreflectPatternImage sig g n (Promoted d i ts sub) (TyCon ld lc kts dSlots) =
+    case algConsVal sig ld of
+        Is cs -> case lookupVal cs lc of
+            Is (MkCon slots) ->
+                case paramPatKArgsImage sig g ts kts of
+                    I.ImageTys (Is ts0) Refl -> case unreflectFieldsImage sig g n sub slots Refl dSlots of
+                        I.ImageEs (Is es0) Refl ->
+                            I.ImageE (Is (I.ECon d i ts0 (tagsTmTys (patternArgsFrom n sub)) [] [] es0)) Refl
+unreflectPatternImage sig g n (PromotedGadt d i ts ss) (TyCon ld lc kts dSlots) =
+    case algConsVal sig ld of
+        Is cs -> case lookupVal cs lc of
+            Is (MkCon slots) ->
+                case paramPatKArgsImage sig g ts kts of
+                    I.ImageTys (Is ts0) Refl -> case gadtSlotsImage sig g n ss slots Refl dSlots of
+                        GadtSlotImages (I.ImageTys (Is xs0) Refl) (I.ImageRArgs (Is kos0) Refl) (I.ImageEs (Is es0) Refl) ->
+                            I.ImageE (Is (I.ECon d i ts0 (gadtSlotOrder ss) xs0 kos0 es0)) Refl
+
+-- | Extract scoped images for unreflected promoted fields along 'SlotsOkM'.
+unreflectFieldsImage ::
+    foreach (sig :: Sig) (g :: List Entry) (n :: Nat) (fps :: List FamilyPat) (slots :: List Slot) ->
+    slotOrder slots :~: tagsTmTys (patternArgsFrom n fps) ->
+    SlotsOkM Irrel sig g slots [] [] (unreflects (patternArgsFrom n fps)) env ->
+    I.ImageEs (I.Bounds (lenCtx g) (lenCtx g)) (unreflects (patternArgsFrom n fps))
+unreflectFieldsImage _ _ _ [] [] _ SlotsNil = I.ImageEs (Is []) Refl
+unreflectFieldsImage _ _ _ [] (SEx k : _) eq _ = case k of
+    KType -> case eq of {}
+    KUnboxed _ -> case eq of {}
+    KTy _ -> case eq of {}
+    KFun _ _ _ -> case eq of {}
+    KCoFun _ _ _ -> case eq of {}
+unreflectFieldsImage _ _ _ [] (SEq _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ [] (SEqR _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ [] (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ [] (SPrimField _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ [] (SField _ _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) [] eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SEx k : _) eq _ = case k of
+    KType -> case eq of {}
+    KUnboxed _ -> case eq of {}
+    KTy _ -> case eq of {}
+    KFun _ _ _ -> case eq of {}
+    KCoFun _ _ _ -> case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SEq _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SEqR _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SPrimField _ : _) eq _ = case eq of {}
+unreflectFieldsImage sig g n (p : fps) (SField _ _ : slots) Refl (SlotsField de rest) =
+    case unreflectPatternImage sig g n p de of
+        I.ImageE (Is e0) Refl -> case unreflectFieldsImage sig g (remainingVars n p) fps slots Refl rest of
+            I.ImageEs (Is es0) Refl -> I.ImageEs (Is (e0 : es0)) Refl
+
+-- | Extract scoped images for all slot arguments of a promoted GADT pattern.
+gadtSlotsImage ::
+    foreach (sig :: Sig) (g :: List Entry) (n :: Nat) (ss :: List GadtSlotPat) (slots :: List Slot) ->
+    slotOrder slots :~: gadtSlotOrder ss ->
+    SlotsOkM Irrel sig g slots (gadtExArgsFrom n ss) (gadtCoArgs ss) (gadtFieldArgsFrom n ss) env ->
+    GadtSlotImages (lenCtx g) (gadtExArgsFrom n ss) (gadtCoArgs ss) (gadtFieldArgsFrom n ss)
+gadtSlotsImage _ _ _ [] [] _ SlotsNil =
+    GadtSlotImages (I.ImageTys (Is []) Refl) (I.ImageRArgs (Is []) Refl) (I.ImageEs (Is []) Refl)
+gadtSlotsImage _ _ _ [] (SEx k : _) eq _ = case k of
+    KType -> case eq of {}
+    KUnboxed _ -> case eq of {}
+    KTy _ -> case eq of {}
+    KFun _ _ _ -> case eq of {}
+    KCoFun _ _ _ -> case eq of {}
+gadtSlotsImage _ _ _ [] (SEq _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ [] (SEqR _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ [] (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ [] (SPrimField _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ [] (SField _ _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) [] eq _ = exSlotTagNonEmpty tag eq
+gadtSlotsImage _ _ _ (GSlotEq _ : _) [] eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) [] eq _ = case eq of {}
+gadtSlotsImage sig g n (GSlotEx _ p : ss) (SEx k : slots) eq (SlotsEx kp rest) =
+    case slotOrderExTail k slots eq of
+        Refl -> case patternTyImage sig g n p kp of
+            I.ImageTy (Is x0) Refl -> case gadtSlotsImage sig g (remainingVars n p) ss slots Refl rest of
+                GadtSlotImages (I.ImageTys (Is xs0) Refl) kosImg esImg ->
+                    GadtSlotImages (I.ImageTys (Is (x0 : xs0)) Refl) kosImg esImg
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SEq _ : _) eq _ = exSlotTagNotCo tag eq
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SEqR _ : _) eq _ = exSlotTagNotCo tag eq
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SSizeOrd _ _ _ _ : _) eq _ = exSlotTagNotCo tag eq
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SPrimField _ : _) eq _ = exSlotTagNotPrim tag eq
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SField _ _ : _) eq _ = exSlotTagNotTm tag eq
+gadtSlotsImage _ _ _ (GSlotEq _ : _) (SEx k : _) eq _ = case k of
+    KType -> case eq of {}
+    KUnboxed _ -> case eq of {}
+    KTy _ -> case eq of {}
+    KFun _ _ _ -> case eq of {}
+    KCoFun _ _ _ -> case eq of {}
+gadtSlotsImage sig g n (GSlotEq ep : ss) (SEq _ : slots) Refl (SlotsEq (CRefl kep) rest) =
+    case paramPatImage sig g ep kep of
+        I.ImageTy (Is ep0) Refl -> case gadtSlotsImage sig g n ss slots Refl rest of
+            GadtSlotImages xsImg (I.ImageRArgs (Is kos0) Refl) esImg ->
+                GadtSlotImages xsImg (I.ImageRArgs (Is (I.RANom (I.CoRefl ep0) : kos0)) Refl) esImg
+gadtSlotsImage _ _ _ (GSlotEq _ : _) (SPrimField _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotEq _ : _) (SField _ _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SEx k : _) eq _ = case k of
+    KType -> case eq of {}
+    KUnboxed _ -> case eq of {}
+    KTy _ -> case eq of {}
+    KFun _ _ _ -> case eq of {}
+    KCoFun _ _ _ -> case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SEq _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SEqR _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SPrimField _ : _) eq _ = case eq of {}
+gadtSlotsImage sig g n (GSlotField p : ss) (SField _ _ : slots) Refl (SlotsField de rest) =
+    case unreflectPatternImage sig g n p de of
+        I.ImageE (Is e0) Refl -> case gadtSlotsImage sig g (remainingVars n p) ss slots Refl rest of
+            GadtSlotImages xsImg kosImg (I.ImageEs (Is es0) Refl) ->
+                GadtSlotImages xsImg kosImg (I.ImageEs (Is (e0 : es0)) Refl)
+
+-- | Extract the scoped image of one family pattern from its kinding derivation.
+patternTyImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (n :: Nat) (p :: FamilyPat) ->
+    HasKind sig ps (patternTy n p) k ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) (patternTy n p)
+patternTyImage _ ps _ Capture kt = varKindImage ps kt
+patternTyImage _ ps _ (Repeat _) kt = varKindImage ps kt
+patternTyImage sig ps n (Constructor d sub) kt =
     case splitAppKind (TCon d) (patternArgsFrom n sub) kt of
         SplitAppKind _ chain ->
-            case applyTyArgsImage (lenCtx ps) (lenCtx ps) (TCon d) (patternArgsFrom n sub) (I.ImageTy (Is (I.TCon d)) Refl) (patternAppChainImage ps n sub chain) of
-                I.ImageTy (Is t0) Refl -> case patternAppChainImage ps (remainingVars n (Constructor d sub)) fps rest of
-                    I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternAppChainImage ps n (Promoted d i tvs sub : fps) (ACCons (KPro _ kts _ _ kfs) _ rest) =
-    case mapTVarImage ps tvs kts of
-        I.ImageTys (Is ts0) Refl -> case patternFieldsImage ps n sub kfs of
-            I.ImageTys (Is fs0) Refl -> case patternAppChainImage ps (remainingVars n (Promoted d i tvs sub)) fps rest of
-                I.ImageTys (Is rs0) Refl -> I.ImageTys (Is (I.TPro d i ts0 fs0 : rs0)) Refl
+            applyTyArgsImage (lenCtx ps) (lenCtx ps) (TCon d) (patternArgsFrom n sub) (I.ImageTy (Is (I.TCon d)) Refl) (patternAppChainImage sig ps n sub chain)
+patternTyImage sig ps n (Promoted d i ts sub) (KPro _ kts _ _ kfs) =
+    case paramPatKArgsImage sig ps ts kts of
+        I.ImageTys (Is ts0) Refl -> case patternFieldsImage sig ps n sub kfs of
+            I.ImageTys (Is fs0) Refl -> I.ImageTy (Is (I.TPro d i ts0 fs0)) Refl
+patternTyImage sig ps n (PromotedGadt d i ts ss) (KTm (TyCon ld lc kts dSlots) _) =
+    case relCtxLen ps of
+        Refl -> case algConsVal sig ld of
+            Is cs -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    case paramPatKArgsImage sig (relCtx ps) ts kts of
+                        I.ImageTys (Is ts0) Refl -> case gadtSlotsImage sig (relCtx ps) n ss slots Refl dSlots of
+                            GadtSlotImages (I.ImageTys (Is xs0) Refl) (I.ImageRArgs (Is kos0) Refl) (I.ImageEs (Is es0) Refl) ->
+                                I.ImageTy (Is (I.TTm (I.ECon d i ts0 (gadtSlotOrder ss) xs0 kos0 es0))) Refl
+
+-- | Extract scoped images along an 'AppChain' of family pattern arguments.
+patternAppChainImage ::
+    foreach (sig :: Sig) (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
+    AppChain sig ps f kf (patternArgsFrom n fps) k ->
+    I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (patternArgsFrom n fps)
+patternAppChainImage _ _ _ [] ACNil = I.ImageTys (Is []) Refl
+patternAppChainImage sig ps n (p : fps) (ACCons kt _ rest) =
+    case patternTyImage sig ps n p kt of
+        I.ImageTy (Is t0) Refl -> case patternAppChainImage sig ps (remainingVars n p) fps rest of
+            I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
 
 -- | Extract scoped images along 'KFields' of promoted family pattern fields.
 patternFieldsImage ::
-    foreach (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
+    foreach (sig :: Sig) (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
     KFields sig ps (patternArgsFrom n fps) fts env ->
     I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (patternArgsFrom n fps)
-patternFieldsImage _ _ [] KFieldsNil = I.ImageTys (Is []) Refl
-patternFieldsImage ps n (Capture : fps) (KFieldsCons kt rest) =
-    case varKindImage ps kt of
-        I.ImageTy (Is t0) Refl -> case patternFieldsImage ps (remainingVars n Capture) fps rest of
+patternFieldsImage _ _ _ [] KFieldsNil = I.ImageTys (Is []) Refl
+patternFieldsImage sig ps n (p : fps) (KFieldsCons kt rest) =
+    case patternTyImage sig ps n p kt of
+        I.ImageTy (Is t0) Refl -> case patternFieldsImage sig ps (remainingVars n p) fps rest of
             I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternFieldsImage ps n (Constructor d sub : fps) (KFieldsCons kt rest) =
-    case splitAppKind (TCon d) (patternArgsFrom n sub) kt of
-        SplitAppKind _ chain ->
-            case applyTyArgsImage (lenCtx ps) (lenCtx ps) (TCon d) (patternArgsFrom n sub) (I.ImageTy (Is (I.TCon d)) Refl) (patternAppChainImage ps n sub chain) of
-                I.ImageTy (Is t0) Refl -> case patternFieldsImage ps (remainingVars n (Constructor d sub)) fps rest of
-                    I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternFieldsImage ps n (Promoted d i tvs sub : fps) (KFieldsCons (KPro _ kts _ _ kfs) rest) =
-    case mapTVarImage ps tvs kts of
-        I.ImageTys (Is ts0) Refl -> case patternFieldsImage ps n sub kfs of
-            I.ImageTys (Is fs0) Refl -> case patternFieldsImage ps (remainingVars n (Promoted d i tvs sub)) fps rest of
-                I.ImageTys (Is rs0) Refl -> I.ImageTys (Is (I.TPro d i ts0 fs0 : rs0)) Refl
 
 -- | Extract scoped images along 'KArgs' of top-level family pattern arguments.
 patternKArgsImage ::
-    foreach (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
+    foreach (sig :: Sig) (ps :: List Entry) (n :: Nat) (fps :: List FamilyPat) ->
     KArgs sig ps (patternArgsFrom n fps) ks env ->
     I.ImageTys (I.Bounds (lenCtx ps) (lenCtx ps)) (patternArgsFrom n fps)
-patternKArgsImage _ _ [] KArgsNil = I.ImageTys (Is []) Refl
-patternKArgsImage ps n (Capture : fps) (KArgsCons kt rest) =
-    case varKindImage ps kt of
-        I.ImageTy (Is t0) Refl -> case patternKArgsImage ps (remainingVars n Capture) fps rest of
+patternKArgsImage _ _ _ [] KArgsNil = I.ImageTys (Is []) Refl
+patternKArgsImage sig ps n (p : fps) (KArgsCons kt rest) =
+    case patternTyImage sig ps n p kt of
+        I.ImageTy (Is t0) Refl -> case patternKArgsImage sig ps (remainingVars n p) fps rest of
             I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternKArgsImage ps n (Constructor d sub : fps) (KArgsCons kt rest) =
-    case splitAppKind (TCon d) (patternArgsFrom n sub) kt of
-        SplitAppKind _ chain ->
-            case applyTyArgsImage (lenCtx ps) (lenCtx ps) (TCon d) (patternArgsFrom n sub) (I.ImageTy (Is (I.TCon d)) Refl) (patternAppChainImage ps n sub chain) of
-                I.ImageTy (Is t0) Refl -> case patternKArgsImage ps (remainingVars n (Constructor d sub)) fps rest of
-                    I.ImageTys (Is ts0) Refl -> I.ImageTys (Is (t0 : ts0)) Refl
-patternKArgsImage ps n (Promoted d i tvs sub : fps) (KArgsCons (KPro _ kts _ _ kfs) rest) =
-    case mapTVarImage ps tvs kts of
-        I.ImageTys (Is ts0) Refl -> case patternFieldsImage ps n sub kfs of
-            I.ImageTys (Is fs0) Refl -> case patternKArgsImage ps (remainingVars n (Promoted d i tvs sub)) fps rest of
-                I.ImageTys (Is rs0) Refl -> I.ImageTys (Is (I.TPro d i ts0 fs0 : rs0)) Refl
 
 -- | Extract the well-formed rule list of an ordinary family declaration.
 wfFamilyRulesAt ::
@@ -574,7 +864,7 @@ familyEndKinds sig g f ts ws ld li ka = case lookupVal sig ld of
         Is (MkFamilyRule binds ps rhs) -> case wfFamilyRuleAt (wfFamilyRulesAt mode ws ld) li of
             WfFamilyRuleAt wb kaPat hrhs scRhs ->
                 let eok = kargsToEnvOk @Irrel @sig @g [] binds wb EnvNil ka
-                 in case patternKArgsImage (paramCtx binds) (nextVar Zero ps) ps kaPat of
+                 in case patternKArgsImage sig (paramCtx binds) (nextVar Zero ps) ps kaPat of
                         I.ImageTys (Is ps0) Refl ->
                             let kl = paramsKind sig g (paramCtx binds) (tyArgs (revTys ts)) (TFam f (patternArgs Zero ps)) eok (I.ImageTy (Is (I.TFam f ps0)) Refl) (KFamily ld kaPat)
                                 kr = paramsKind sig g (paramCtx binds) (tyArgs (revTys ts)) rhs eok (widenImageTy (lenCtx (paramCtx binds)) rhs scRhs) hrhs
@@ -596,7 +886,7 @@ idxFamilyEndKinds sig g f ts ws ld li ka = case lookupVal sig ld of
                     let eokPat = kargsToEnvOk @Irrel @sig @(paramCtx binds) [] ks wksFam EnvNil kaPat
                         hresPat = paramsKind sig (paramCtx binds) (paramCtx ks) (tyArgs (revTys (patternArgs Zero ps))) res eokPat (widenImageTy (lenCtx (paramCtx ks)) res scRes) hres
                         eok = kargsToEnvOk @Irrel @sig @g [] binds wb EnvNil ka
-                     in case patternKArgsImage (paramCtx binds) (nextVar Zero ps) ps kaPat of
+                     in case patternKArgsImage sig (paramCtx binds) (nextVar Zero ps) ps kaPat of
                             I.ImageTys (Is ps0) Refl ->
                                 case paramsAnyKind sig g (paramCtx binds) (tyArgs (revTys ts)) (TFam f (patternArgs Zero ps)) eok (I.ImageTy (Is (I.TFam f ps0)) Refl) (KIdxFamily ld kaPat hresPat) of
                                     ExistsKind kl ->

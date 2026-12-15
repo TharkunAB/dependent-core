@@ -1570,6 +1570,10 @@ altsRRawScopedWith sig g (alt : alts) wgc (AltsRCons _ _ d rest) =
     case hasTypeRawScopedWith sig g alt wgc d of
         HasTypeRawScoped (I.ImageE (Is alt') Refl) _ -> case altsRRawScopedWith sig g alts wgc rest of
             I.ImageEs (Is alts') Refl -> I.ImageEs (Is (alt' : alts')) Refl
+altsRRawScopedWith sig g (alt : alts) wgc (AltsRConsGadt _ _ d rest) =
+    case hasTypeRawScopedWith sig g alt wgc d of
+        HasTypeRawScoped (I.ImageE (Is alt') Refl) _ -> case altsRRawScopedWith sig g alts wgc rest of
+            I.ImageEs (Is alts') Refl -> I.ImageEs (Is (alt' : alts')) Refl
 
 litBranchesRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->

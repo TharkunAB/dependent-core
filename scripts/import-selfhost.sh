@@ -384,7 +384,7 @@ run_pool() {
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' '$fCategorykDiscrete' \
     '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
     haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 140 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 141 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
     unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask evalHaskSpec genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
     idGenNT vCompGenNT natIsoRefl natIsoSym natIsoTrans \
     '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \

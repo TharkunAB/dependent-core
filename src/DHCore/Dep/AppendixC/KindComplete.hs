@@ -1129,7 +1129,7 @@ wfIdxFamRhsKind sig g ts res binds ps rhs (WfIdxRulesCons wb _ kaPat hr scRhs _)
         idxPat = substParams (revTys patArgs) res
         eok = kargsToEnvOk @Irrel @sig @g [] binds wb EnvNil ka
         scRhsW = widenImageTy n rhs scRhs
-        scPat = revTysImage n n patArgs (patternKArgsImage pCtx (nextVar Zero ps) ps kaPat)
+        scPat = revTysImage n n patArgs (patternKArgsImage sig pCtx (nextVar Zero ps) ps kaPat)
      in case scPat of
             I.ImageTys (Is revPat0) Refl ->
                 let eqShiftIdx =
