@@ -6,19 +6,24 @@
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns #-}
 
 {- | The 3-mode classical Higher-Order Logic (HOL) dual mode theory
-@v >= c >= d@ ('HOLMode', 'holDualModeTheory'), classical excluded middle and
-conservative Hilbert @epsilon_c@ choice semantics at @c@ ('ClassicalProp',
-'classicalLEM', 'classicalDNE', 'classicalPeirce', 'classicalDrinker',
-'classicalEpsConservative'), mode sensitivity of Hilbert's @epsilon@ operator
-('LinSeq', 'linDrinkerWithEps', 'linDrinkerNoEps'), boxed classical
-propositions ('HOLBox') preserving constructive @v@-mode non-degeneracy
-without Herbelin collapse ('holModelNonDegenerate', 'holNotCGeV'), and the
-Tripos-AL bridge instantiating both a classical Boolean 'Tripos' ('holTripos')
-and a classical Boolean 'Hyperdoctrine' ('holHyperdoctrine') over @Set@ via
-"Data.Category.Tripos.Dependent".
+@v >= c >= d@ ('HOLMode', 'holDualModeTheory'), Lafont's critical-pair proof
+irrelevance theorem at two-sided weakening modes ('SeqProof', 'CutStep',
+'ProofEquiv', 'lafontCriticalPairIrrel', 'holCProofIrrel', 'holSemBoxIrrel'),
+classical excluded middle and conservative Hilbert @epsilon_c@ choice semantics
+at @c@ ('ClassicalProp', 'classicalLEM', 'classicalDNE', 'classicalPeirce',
+'classicalDrinker', 'classicalEpsConservative'), syntactic soundness and
+non-degeneracy without Herbelin collapse for the @HOLV@/@HOLC@/@HOLBox@
+calculus ('HOLCalc', 'holSoundness', 'holCalcConsistent',
+'holNoHerbelinCollapse'), mode sensitivity of Hilbert's @epsilon@ operator
+('LinSeq', 'linDrinkerWithEps', 'linDrinkerNoEps'), the classical Boolean
+'Tripos' ('holTripos') and 'Hyperdoctrine' ('holHyperdoctrine'), and the
+mechanized intuitionistic adjoint mode theory @M_LJ + o_{j+}@ ('IntTriposMode',
+'intTriposModeTheory', 'LTNucleus', 'TriposALBridge') instantiated directly on
+'setPropTripos', 'localicTripos', 'sierpinskiTripos', and 'realizabilityTripos'.
 
 See Note [The 3-Mode Classical HOL Dual Mode Theory],
 Note [Mode Sensitivity of Hilbert Choice and Non-Degeneracy of v], and
@@ -48,7 +53,15 @@ module Data.Logic.Adjoint.HOL.Dependent (
     holLKEmbed (..),
     holLKEmbedHom,
 
-    -- * Classical LEM, conservative Hilbert epsilon_c, and HOLV non-degeneracy
+    -- * Lafont critical-pair proof irrelevance (Propositions 9.4 and 9.17)
+    SeqProof (..),
+    CutStep (..),
+    ProofEquiv (..),
+    lafontCriticalPairIrrel,
+    holCProofIrrel,
+    holVNoWeakenL,
+
+    -- * Classical LEM, conservative Hilbert epsilon_c, and HOLCalc soundness
     SumP (..),
     ExP (..),
     DrinkerWit (..),
@@ -63,17 +76,35 @@ module Data.Logic.Adjoint.HOL.Dependent (
     HOLBox (..),
     holBoxIntro,
     holBoxElim,
-    holBoxIrrel,
-    holVNonDegenerate,
     HOLSemBool (..),
     HOLSemProp (..),
     HOLSemBox (..),
-    holSemNeg,
-    holSemOr,
+    holSemNeg (..),
+    holSemOr (..),
+    holSemImp (..),
+    holSemBoolEq (..),
+    holSemBoolEqRefl,
     holSemLEM,
     holSemDNE,
     holSemEps,
     holSemBoxIntro,
+    holSemBoxIrrel,
+    HOLVBoolExpr (..),
+    HOLBoolPred (..),
+    HOLCForm (..),
+    HOLTy (..),
+    HOLCalc (..),
+    evalHOLVBool (..),
+    holApplyPred (..),
+    evalHOLBoolPred (..),
+    holSemEpsPred (..),
+    evalHOLCForm (..),
+    HOLSemVal,
+    extractHOLVBool (..),
+    holSoundness,
+    holCalcConsistent,
+    holNoHerbelinCollapse,
+    holVNonDegenerate,
     holModelNonDegenerate,
 
     -- * Mode sensitivity of Hilbert epsilon (Proposition 9.31)
@@ -134,10 +165,41 @@ module Data.Logic.Adjoint.HOL.Dependent (
     holHyperdoctrine,
     holHyperdoctrineDNE,
     holHyperdoctrineLEM,
+
+    -- * Intuitionistic adjoint mode theory M_LJ + o_{j+} and Tripos-AL bridges
+    IntTriposMode (..),
+    IntTriposGe (..),
+    IntTriposHasRule (..),
+    intTriposModeTheory,
+    intTriposDualEnvelope,
+    intTriposNotOGeV,
+    intTriposNotJGeV,
+    intTriposNotJGeO,
+    LTNucleus (..),
+    ltMeetEquiv,
+    TriposALBridge (..),
+    LocIdPred (..),
+    localicIdNucleus,
+    localicTriposBridge,
+    setPropTriposBridge,
+    sierpinskiTriposBridge,
+    sierpinskiSeparatesFromHOL,
+    LocDNPred (..),
+    localicDNNucleus,
+    localicDNTriposBridge,
+    PIdPred (..),
+    realizabilityIdNucleus,
+    realizabilityTriposBridge,
+    combTermTriposBridge,
+    skTriposBridge,
 ) where
 
+import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
+import Data.Algebra.Combinatory.Lowering.Dependent (SKEq, skIsCombinatoryAlgebra)
+import Data.Algebra.Combinatory.Term.Dependent (combTermIsCombinatoryAlgebra)
 import Data.Category.Tripos.Dependent (
     AllOk (..),
+    BoolLE (..),
     ChiRel (..),
     HeytingPreorder (..),
     Hyperdoctrine (..),
@@ -146,10 +208,24 @@ import Data.Category.Tripos.Dependent (
     IsImp (..),
     IsJoin (..),
     IsMeet (..),
+    IsPreorder (..),
     IsTop (..),
+    LocBot,
+    LocEnt (..),
+    LocExistsGraph (..),
+    LocForallGraph (..),
+    LocImp (..),
+    LocImpGraph (..),
+    LocMeet (..),
+    LocMeetGraph (..),
+    LocProp,
+    LocReidxGraph (..),
+    LocTr (..),
     PreEquiv (..),
+    SatDown (..),
     SetFun (..),
     SetPullback (..),
+    SierpMid (..),
     SomeBot (..),
     SomeCatPred (..),
     SomeImp (..),
@@ -161,20 +237,38 @@ import Data.Category.Tripos.Dependent (
     SomeTriposPred (..),
     TPred,
     TriCompRel (..),
+    TriUnit (..),
     Tripos (..),
+    UnitLE (..),
+    UnitOk (..),
+    boolOrderPreorder,
+    localicTripos,
+    satDownIntro,
+    satDownMono,
+    setPropTripos,
+    sierpinskiNotBoolean,
+    sierpinskiTripos,
+    unitPreorder,
  )
+import Data.Combinator.Confluence.Dependent (CombConv)
+import Data.Combinator.Dependent (CombOp (..), CombTerm (..))
 import Data.Kind (Type)
 import Data.Logic.Adjoint.Dual.Dependent (
     BothWeak (..),
     Compat (..),
+    DualCompHasRule (..),
+    DualCopy (..),
     DualModeHom (..),
     DualModeTheory (..),
     HypMode (..),
+    IntEnvGe (..),
     LKGe (..),
     LKHasRule (..),
     LKMode (..),
     Rigid (..),
     ValueMode (..),
+    dualCopyInv (..),
+    intuitionisticEnvelope,
     lkDual (..),
     valueModeNoCriticalPair,
  )
@@ -183,8 +277,23 @@ import Data.Logic.Adjoint.Mode.Dependent (
     StructRule (..),
  )
 import Data.Nat.Dependent (Nat (..))
+import Data.Realizability.Assembly.Dependent (iComb, iCombLaw)
+import Data.Realizability.Topos.Limits.Dependent (RTPred, SatPred (..))
+import Data.Realizability.Tripos.Dependent (
+    PEntails (..),
+    PExistsGraph (..),
+    PForallGraph (..),
+    PImpGraph (..),
+    PMeetGraph (..),
+    PMeetPred (..),
+    PReidxGraph (..),
+    PTrPred (..),
+    combTermTripos,
+    realizabilityTripos,
+    skTripos,
+ )
 import Data.Type.Equality ((:~:) (Refl))
-import Data.Type.Equality.Dependent (Inspect (..), Matchability (..))
+import Data.Type.Equality.Dependent (Inspect (..), Matchability (..), inspect)
 import Data.Void (Void)
 import Prelude (Bool (..), Eq, Show)
 
@@ -206,9 +315,13 @@ and 2.4), this separation is captured by the 3-mode linear order
     @sigma(c) = {W, C}@. Both @c@ and @dual c@ carry weakening and contraction
     ('holCBothWeak'), placing @c@ inside the Lafont structural critical-pair
     regime (Lafont 1995; Hăvărneanu, December 2026, Propositions 9.4 and
-    9.17). Classical proofs at @c@ are therefore automatically proof-irrelevant
-    up to conversion, and classical @LK@ embeds faithfully at @c@
-    ('holLKEmbedHom').
+    9.17). 'lafontCriticalPairIrrel' proves constructively that at any mode
+    with 'BothWeak', any two sequent derivations @d1, d2@ ('SeqProof') are
+    proof-equivalent ('ProofEquiv') via one-step cut reductions ('CutStep')
+    from @SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)@; 'holCProofIrrel'
+    instantiates this directly at @HOLC@, while 'holVNoWeakenL' shows
+    'SPWeakenL' is uninhabited at @HOLV@. Classical @LK@ embeds faithfully at
+    @c@ ('holLKEmbedHom').
   * @HOLD@ (@d@): hypothesis mode dual to @v@, with @dual d = v@ and
     @sigma(d) = {}@.
 
@@ -240,13 +353,17 @@ December 2026, Proposition 9.31): at a rigid linear mode @m@ with
 infinitely inhabited constant domain ('linDrinkerNoEps').
 
 Meanwhile, adding classical LEM, DNE, Peirce, and conservative Hilbert
-@epsilon_c@ at mode @c@ together with the upward shift @up^v_c@ ('HOLBox')
-does NOT collapse constructive @v@-values: because @not (c >= v)@
+@epsilon_c@ at mode @c@ together with the upward shift @up^v_c@ ('HOLBox' /
+'HVBox') does NOT collapse constructive @v@-values: because @not (c >= v)@
 ('holNotCGeV'), there is no downward elimination from @c@ to @v@ and thus no
 Herbelin collapse of booleans or strong Sigma-types (Herbelin 2005; contrast
-"Data.Logic.Adjoint.Herbelin.Dependent"). 'holModelNonDegenerate' proves
-@True /= False@ directly inside a 2-valued semantic model validating classical
-@HOLC@ + @epsilon_c@ + 'HOLBox'.
+"Data.Logic.Adjoint.Herbelin.Dependent"). 'holSoundness' interprets the
+syntactic 3-mode calculus 'HOLCalc' (with 'HCLem', 'HCDne', 'HCEpsAxiom',
+'HVBox', and 'HCUnbox') into the 2-valued semantic model ('HOLSemBool',
+'HOLSemProp', 'HOLSemBox'), proving consistency ('holCalcConsistent'),
+subsingleton equality for boxed truth values ('holSemBoxIrrel'), and zero
+Herbelin collapse ('holNoHerbelinCollapse':
+@HOLCalc HOLC (HTProp (HCEqBool HVBTrue HVBFalse)) -> Void@).
 -}
 
 {- Note [Tripos-AL Bridge: Classical HOL vs Intuitionistic and Realizability Triposes]
@@ -263,24 +380,30 @@ mapping each constructive @v@-carrier @A@ to classical @c@-predicates
   * a classical Boolean 'Tripos' ('holTripos') in
     "Data.Category.Tripos.Dependent", satisfying universal double-negation
     elimination ('holTriposDNE'), excluded middle ('holTriposLEM'), and
-    Peirce's law ('holTriposPeirce') — directly contrasting with the
-    non-Boolean Sierpinski tripos ('sierpinskiNotBoolean'); and
+    Peirce's law ('holTriposPeirce') — constructively separated from the
+    non-Boolean Sierpinski tripos ('sierpinskiSeparatesFromHOL'); and
   * a classical Boolean categorical 'Hyperdoctrine' ('holHyperdoctrine') over
     total @Set@ functions with wrapper 'HOLPred'.
 
-Replacing the self-dual classical mode @c@ by an intuitionistic adjoint pair
-@M_LJ@ (Reed 2009; Pruiksma, Chargin, Pfenning, and Reed 2018; represented in
-"Data.Logic.Adjoint.Dual.Dependent" via 'intuitionisticEnvelope') together
-with an intuitionistic proposition mode @o_{j+}@ (corresponding to a
-Lawvere-Tierney topology @j@) recovers the intuitionistic tripos family:
+Replacing the self-dual classical mode @c@ by the 3-mode intuitionistic adjoint
+theory @M_LJ + o_{j+}@ ('IntTriposMode': @ITV >= ITO >= ITJ@,
+'intTriposModeTheory', dual envelope 'intTriposDualEnvelope'; Reed 2009;
+Pruiksma, Chargin, Pfenning, and Reed 2018) together with a Lawvere-Tierney
+nucleus ('LTNucleus'; Lawvere 1971; Tierney 1972; Mac Lane and Moerdijk 1992)
+mechanizes the intuitionistic tripos family directly via 'TriposALBridge':
 
-  * @j = id@ over @TriUnit@ yields the constructive @Set@ tripos
-    'Data.Category.Tripos.Dependent.setPropTripos';
-  * @j@ over a preorder @(W, <=)@ yields the localic / Kripke tripos family
-    'Data.Category.Tripos.Dependent.localicTripos' (including
-    'Data.Category.Tripos.Dependent.sierpinskiTripos');
-  * realizability truth values @P(A)@ over a partial combinatory algebra yield
-    the Realizability Tripos ("Data.Realizability.Tripos.Dependent").
+  * @j = id@ over @TriUnit@ yields 'setPropTriposBridge' (wrapping
+    'Data.Category.Tripos.Dependent.setPropTripos');
+  * @j = id@ and the double-negation nucleus @j = ~~@ ('localicDNNucleus') over
+    any preorder @(W, <=)@ yield 'localicTriposBridge' and
+    'localicDNTriposBridge' (wrapping
+    'Data.Category.Tripos.Dependent.localicTripos'), with concrete instance
+    'sierpinskiTriposBridge' ('Data.Category.Tripos.Dependent.sierpinskiTripos');
+  * realizability predicates @P(A)@ over any combinatory algebra yield
+    'realizabilityTriposBridge' (wrapping
+    'Data.Realizability.Tripos.Dependent.realizabilityTripos'), with concrete
+    instances 'combTermTriposBridge' ('combTermTripos') and 'skTriposBridge'
+    ('skTripos').
 -}
 
 -- ---------------------------------------------------------------------------
@@ -465,6 +588,84 @@ holLKEmbedHom =
         }
 
 -- ---------------------------------------------------------------------------
+-- 1b. Lafont critical-pair proof irrelevance (Propositions 9.4 and 9.17)
+-- ---------------------------------------------------------------------------
+
+{- | Sequent proof trees at mode @m@ with atomic proof generators ('SPAxiom'),
+right weakening ('SPWeakenR', requiring @hasRule SRWeak m@), left weakening
+('SPWeakenL', requiring @hasRule SRWeak (dual m)@), and cut ('SPCut').
+-}
+type SeqProof ::
+    forall {mode :: Type}.
+    (StructRule -> mode -> Type) ->
+    (mode %Unmatchable -> mode) ->
+    mode ->
+    Type ->
+    Type
+data SeqProof hasRule dual m a where
+    SPAxiom :: a -> SeqProof hasRule dual m a
+    SPWeakenR :: hasRule SRWeak m -> SeqProof hasRule dual m a -> SeqProof hasRule dual m a
+    SPWeakenL :: hasRule SRWeak (dual m) -> SeqProof hasRule dual m a -> SeqProof hasRule dual m a
+    SPCut :: SeqProof hasRule dual m a -> SeqProof hasRule dual m a -> SeqProof hasRule dual m a
+
+{- | One-step cut reduction on 'SeqProof': cutting a right-weakened derivation
+eliminates the right branch ('CSCutWeakenR'), and cutting against a
+left-weakened derivation eliminates the left branch ('CSCutWeakenL').
+-}
+type CutStep ::
+    forall {mode :: Type} {hasRule :: StructRule -> mode -> Type} {dual :: mode %Unmatchable -> mode} {m :: mode} {a :: Type}.
+    SeqProof hasRule dual m a ->
+    SeqProof hasRule dual m a ->
+    Type
+data CutStep d1 d2 where
+    CSCutWeakenR ::
+        forall {mode :: Type} {hasRule :: StructRule -> mode -> Type} {dual :: mode %Unmatchable -> mode} {m :: mode} {a :: Type} {w :: hasRule SRWeak m} {d1 :: SeqProof hasRule dual m a} {d2 :: SeqProof hasRule dual m a}.
+        CutStep (SPCut (SPWeakenR w d1) d2) d1
+    CSCutWeakenL ::
+        forall {mode :: Type} {hasRule :: StructRule -> mode -> Type} {dual :: mode %Unmatchable -> mode} {m :: mode} {a :: Type} {w :: hasRule SRWeak (dual m)} {d1 :: SeqProof hasRule dual m a} {d2 :: SeqProof hasRule dual m a}.
+        CutStep (SPCut d1 (SPWeakenL w d2)) d2
+
+-- | Symmetric-transitive conversion closure generated by 'CutStep'.
+type ProofEquiv ::
+    forall {mode :: Type} {hasRule :: StructRule -> mode -> Type} {dual :: mode %Unmatchable -> mode} {m :: mode} {a :: Type}.
+    SeqProof hasRule dual m a ->
+    SeqProof hasRule dual m a ->
+    Type
+data ProofEquiv d1 d2 where
+    PERefl :: ProofEquiv d d
+    PEStepFwd :: CutStep d1 d2 -> ProofEquiv d1 d2
+    PEStepBwd :: CutStep d2 d1 -> ProofEquiv d1 d2
+    PETrans :: ProofEquiv d1 d2 -> ProofEquiv d2 d3 -> ProofEquiv d1 d3
+
+{- | Lafont's critical-pair proof irrelevance theorem (Lafont 1995, Appendix B;
+Aram Hăvărneanu, Adjoint Logic, manuscript, December 2026, Propositions 9.4
+and 9.17): at any mode @m@ admitting weakening on both sides ('BothWeak'),
+any two derivations @d1@ and @d2@ are proof-equivalent via the single
+intermediate cut @SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)@.
+-}
+lafontCriticalPairIrrel ::
+    forall {mode :: Type} {hasRule :: StructRule -> mode -> Type} {dual :: mode %Unmatchable -> mode} {m :: mode} {a :: Type}.
+    foreach (bw :: BothWeak hasRule dual m) (d1 :: SeqProof hasRule dual m a) (d2 :: SeqProof hasRule dual m a) ->
+    ProofEquiv d1 d2
+lafontCriticalPairIrrel (MkBothWeak wR wL) d1 d2 =
+    PETrans
+        (PEStepBwd (CSCutWeakenR :: CutStep (SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)) d1))
+        (PEStepFwd (CSCutWeakenL :: CutStep (SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)) d2))
+
+-- | Proof irrelevance at classical mode @HOLC@ instantiated via 'holCBothWeak'.
+holCProofIrrel ::
+    forall {a :: Type}.
+    foreach (d1 :: SeqProof HOLHasRule holDual HOLC a) (d2 :: SeqProof HOLHasRule holDual HOLC a) ->
+    ProofEquiv d1 d2
+holCProofIrrel = lafontCriticalPairIrrel holCBothWeak
+
+{- | Constructive value mode @HOLV@ lacks dual weakening, so 'SPWeakenL' and
+Lafont's critical pair cannot be formed at @HOLV@.
+-}
+holVNoWeakenL :: HOLHasRule SRWeak (holDual HOLV) -> Void
+holVNoWeakenL h = case h of {}
+
+-- ---------------------------------------------------------------------------
 -- 2. Classical LEM, conservative Hilbert epsilon_c, and HOLV non-degeneracy
 -- ---------------------------------------------------------------------------
 
@@ -556,14 +757,6 @@ holBoxIntro = MkHOLBox
 holBoxElim :: HOLBox p -> (ClassicalProp p -> ClassicalProp q) -> ClassicalProp q
 holBoxElim (MkHOLBox cp) f = f cp
 
--- | Classical proof irrelevance: any two boxed proofs satisfy the same classical predicate.
-holBoxIrrel :: HOLBox p -> HOLBox p -> ClassicalProp (SumP (HOLBox p) (HOLBox p))
-holBoxIrrel b1 _ = classicalIntro (InLP b1)
-
--- | Constructive @HOLV@ booleans remain non-degenerate (@True /= False@).
-holVNonDegenerate :: True :~: False -> Void
-holVNonDegenerate eq = case eq of {}
-
 -- | Semantic @HOLV@ boolean value in the 2-valued HOL non-degeneracy model.
 data HOLSemBool
     = SemFalse
@@ -592,6 +785,23 @@ holSemOr :: HOLSemProp -> HOLSemProp -> HOLSemProp
 holSemOr PropTrue _ = PropTrue
 holSemOr PropFalse q = q
 
+-- | Classical implication in the 2-valued @HOLC@ model.
+holSemImp :: HOLSemProp -> HOLSemProp -> HOLSemProp
+holSemImp PropFalse _ = PropTrue
+holSemImp PropTrue q = q
+
+-- | Semantic equality predicate on @HOLV@ booleans in the 2-valued model.
+holSemBoolEq :: HOLSemBool -> HOLSemBool -> HOLSemProp
+holSemBoolEq SemFalse SemFalse = PropTrue
+holSemBoolEq SemTrue SemTrue = PropTrue
+holSemBoolEq SemFalse SemTrue = PropFalse
+holSemBoolEq SemTrue SemFalse = PropFalse
+
+-- | Reflexivity of 'holSemBoolEq'.
+holSemBoolEqRefl :: foreach (b :: HOLSemBool) -> holSemBoolEq b b :~: PropTrue
+holSemBoolEqRefl SemFalse = Refl
+holSemBoolEqRefl SemTrue = Refl
+
 -- | Excluded middle holds identically in the 2-valued @HOLC@ model.
 holSemLEM :: foreach (p :: HOLSemProp) -> holSemOr p (holSemNeg p) :~: PropTrue
 holSemLEM PropFalse = Refl
@@ -612,12 +822,313 @@ holSemEps predF = case predF SemTrue of
 holSemBoxIntro :: foreach (p :: HOLSemProp) -> p :~: PropTrue -> HOLSemBox p
 holSemBoxIntro PropTrue Refl = MkHOLSemBox
 
-{- | Non-degeneracy of @HOLV@ in the 2-valued model validating classical @LEM@,
-@DNE@, Hilbert @epsilon_c@, and 'HOLSemBox': @SemTrue /= SemFalse@ (zero
-Herbelin collapse; contrast "Data.Logic.Adjoint.Herbelin.Dependent").
+-- | Semantic proof irrelevance: any two elements of 'HOLSemBox' are propositionally equal.
+holSemBoxIrrel :: foreach (b1 :: HOLSemBox p) (b2 :: HOLSemBox p) -> b1 :~: b2
+holSemBoxIrrel MkHOLSemBox MkHOLSemBox = Refl
+
+-- | Closed constructive boolean expressions at mode @HOLV@.
+data HOLVBoolExpr
+    = HVBTrue
+    | HVBFalse
+    | HVBIf HOLVBoolExpr HOLVBoolExpr HOLVBoolExpr
+    deriving (Eq, Show)
+
+-- | First-order predicates over @HOLV@ booleans for Hilbert's @epsilon_c@.
+data HOLBoolPred
+    = HBPFalse
+    | HBPTrue
+    | HBPIsTrue
+    | HBPIsFalse
+    | HBPNeg HOLBoolPred
+    | HBPOr HOLBoolPred HOLBoolPred
+    deriving (Eq, Show)
+
+{- | Classical formulas at mode @HOLC@ indexed by @HOLV@ boolean expressions
+(Definition 9.7(2) cross-mode indexing @v >= c, v >= dual c@).
 -}
-holModelNonDegenerate :: HOLSemBox PropTrue -> SemTrue :~: SemFalse -> Void
-holModelNonDegenerate MkHOLSemBox eq = case eq of {}
+data HOLCForm
+    = HCBot
+    | HCTop
+    | HCEqBool HOLVBoolExpr HOLVBoolExpr
+    | HCNeg HOLCForm
+    | HCOr HOLCForm HOLCForm
+    | HCImp HOLCForm HOLCForm
+    | HCExistsBool HOLBoolPred
+    | HCEpsApp HOLBoolPred
+    deriving (Eq, Show)
+
+-- | Types of the 3-mode syntactic calculus 'HOLCalc'.
+data HOLTy
+    = HTBool
+    | HTBox HOLCForm
+    | HTProp HOLCForm
+    deriving (Eq, Show)
+
+-- | Conditional branch on 'HOLSemBool' (non-recursive helper for 'evalHOLVBool').
+holSemIf :: HOLSemBool -> HOLSemBool -> HOLSemBool -> HOLSemBool
+holSemIf SemTrue t _ = t
+holSemIf SemFalse _ e = e
+
+-- | Evaluate a closed @HOLV@ boolean expression in the 2-valued semantic model.
+evalHOLVBool :: HOLVBoolExpr -> HOLSemBool
+evalHOLVBool HVBTrue = SemTrue
+evalHOLVBool HVBFalse = SemFalse
+evalHOLVBool (HVBIf c t e) = holSemIf (evalHOLVBool c) (evalHOLVBool t) (evalHOLVBool e)
+
+-- | Apply a syntactic 'HOLBoolPred' to a @HOLV@ boolean expression.
+holApplyPred :: HOLBoolPred -> HOLVBoolExpr -> HOLCForm
+holApplyPred HBPFalse _ = HCBot
+holApplyPred HBPTrue _ = HCTop
+holApplyPred HBPIsTrue e = HCEqBool e HVBTrue
+holApplyPred HBPIsFalse e = HCEqBool e HVBFalse
+holApplyPred (HBPNeg pr) e = HCNeg (holApplyPred pr e)
+holApplyPred (HBPOr pr1 pr2) e = HCOr (holApplyPred pr1 e) (holApplyPred pr2 e)
+
+-- | Evaluate a syntactic 'HOLBoolPred' at a semantic 'HOLSemBool'.
+evalHOLBoolPred :: HOLBoolPred -> HOLSemBool -> HOLSemProp
+evalHOLBoolPred HBPFalse _ = PropFalse
+evalHOLBoolPred HBPTrue _ = PropTrue
+evalHOLBoolPred HBPIsTrue b = holSemBoolEq b SemTrue
+evalHOLBoolPred HBPIsFalse b = holSemBoolEq b SemFalse
+evalHOLBoolPred (HBPNeg pr) b = holSemNeg (evalHOLBoolPred pr b)
+evalHOLBoolPred (HBPOr pr1 pr2) b = holSemOr (evalHOLBoolPred pr1 b) (evalHOLBoolPred pr2 b)
+
+-- | Non-recursive selector step for 'holSemEpsPred'.
+holSemEpsChoice :: HOLSemProp -> HOLSemBool
+holSemEpsChoice PropTrue = SemTrue
+holSemEpsChoice PropFalse = SemFalse
+
+-- | First-order semantic Hilbert @epsilon_c@ selector for syntactic 'HOLBoolPred'.
+holSemEpsPred :: HOLBoolPred -> HOLSemBool
+holSemEpsPred pr = holSemEpsChoice (evalHOLBoolPred pr SemTrue)
+
+-- | Retained view helper for 'evalHOLBoolPred'.
+inspectEvalBoolPred :: foreach (pr :: HOLBoolPred) (b :: HOLSemBool) -> Inspect (evalHOLBoolPred pr b)
+inspectEvalBoolPred pr b = Reveal (evalHOLBoolPred pr b) Refl
+
+-- | Evaluate a classical @HOLC@ formula in the 2-valued Boolean model.
+evalHOLCForm :: HOLCForm -> HOLSemProp
+evalHOLCForm HCBot = PropFalse
+evalHOLCForm HCTop = PropTrue
+evalHOLCForm (HCEqBool e1 e2) = holSemBoolEq (evalHOLVBool e1) (evalHOLVBool e2)
+evalHOLCForm (HCNeg p) = holSemNeg (evalHOLCForm p)
+evalHOLCForm (HCOr p q) = holSemOr (evalHOLCForm p) (evalHOLCForm q)
+evalHOLCForm (HCImp p q) = holSemImp (evalHOLCForm p) (evalHOLCForm q)
+evalHOLCForm (HCExistsBool pr) = holSemOr (evalHOLBoolPred pr SemTrue) (evalHOLBoolPred pr SemFalse)
+evalHOLCForm (HCEpsApp pr) = evalHOLBoolPred pr (holSemEpsPred pr)
+
+-- | Agreement between syntactic 'holApplyPred' and semantic 'evalHOLBoolPred'.
+evalHolApplyPred ::
+    foreach (pr :: HOLBoolPred) (e :: HOLVBoolExpr) ->
+    evalHOLCForm (holApplyPred pr e) :~: evalHOLBoolPred pr (evalHOLVBool e)
+evalHolApplyPred HBPFalse _ = Refl
+evalHolApplyPred HBPTrue _ = Refl
+evalHolApplyPred HBPIsTrue _ = Refl
+evalHolApplyPred HBPIsFalse _ = Refl
+evalHolApplyPred (HBPNeg pr) e = case evalHolApplyPred pr e of
+    Refl -> Refl
+evalHolApplyPred (HBPOr pr1 pr2) e = case evalHolApplyPred pr1 e of
+    Refl -> case evalHolApplyPred pr2 e of
+        Refl -> Refl
+
+-- | Semantic validity of Hilbert's @epsilon_c@ axiom @(exists x. P x) -> P (eps P)@.
+holSemEpsAxiomSound ::
+    foreach (pr :: HOLBoolPred) ->
+    holSemImp (holSemOr (evalHOLBoolPred pr SemTrue) (evalHOLBoolPred pr SemFalse)) (evalHOLBoolPred pr (holSemEpsPred pr)) :~: PropTrue
+holSemEpsAxiomSound pr = case inspectEvalBoolPred pr SemTrue of
+    Reveal bT Refl -> case bT of
+        PropTrue -> Refl
+        PropFalse -> case inspectEvalBoolPred pr SemFalse of
+            Reveal bF Refl -> case bF of
+                PropFalse -> Refl
+                PropTrue -> Refl
+
+-- | Semantic validity of classical K axiom.
+holSemKSound :: foreach (a :: HOLSemProp) (b :: HOLSemProp) -> holSemImp a (holSemImp b a) :~: PropTrue
+holSemKSound PropFalse _ = Refl
+holSemKSound PropTrue PropFalse = Refl
+holSemKSound PropTrue PropTrue = Refl
+
+-- | Semantic validity of classical S axiom.
+holSemSSound ::
+    foreach (a :: HOLSemProp) (b :: HOLSemProp) (c :: HOLSemProp) ->
+    holSemImp (holSemImp a (holSemImp b c)) (holSemImp (holSemImp a b) (holSemImp a c)) :~: PropTrue
+holSemSSound PropFalse _ _ = Refl
+holSemSSound PropTrue PropFalse _ = Refl
+holSemSSound PropTrue PropTrue PropFalse = Refl
+holSemSSound PropTrue PropTrue PropTrue = Refl
+
+-- | Semantic validity of negation forward equivalence @~p -> (p -> bot)@.
+holSemNegFwdSound :: foreach (a :: HOLSemProp) -> holSemImp (holSemNeg a) (holSemImp a PropFalse) :~: PropTrue
+holSemNegFwdSound PropFalse = Refl
+holSemNegFwdSound PropTrue = Refl
+
+-- | Semantic validity of negation backward equivalence @(p -> bot) -> ~p@.
+holSemNegBwdSound :: foreach (a :: HOLSemProp) -> holSemImp (holSemImp a PropFalse) (holSemNeg a) :~: PropTrue
+holSemNegBwdSound PropFalse = Refl
+holSemNegBwdSound PropTrue = Refl
+
+-- | Semantic validity of existential introduction @P(e) -> exists x. P(x)@.
+holSemExIntroSound ::
+    foreach (pr :: HOLBoolPred) (b :: HOLSemBool) ->
+    holSemImp (evalHOLBoolPred pr b) (holSemOr (evalHOLBoolPred pr SemTrue) (evalHOLBoolPred pr SemFalse)) :~: PropTrue
+holSemExIntroSound pr SemTrue = case inspectEvalBoolPred pr SemTrue of
+    Reveal bT Refl -> case bT of
+        PropFalse -> Refl
+        PropTrue -> Refl
+holSemExIntroSound pr SemFalse = case inspectEvalBoolPred pr SemTrue of
+    Reveal bT Refl -> case bT of
+        PropTrue -> case inspectEvalBoolPred pr SemFalse of
+            Reveal bF Refl -> case bF of
+                PropFalse -> Refl
+                PropTrue -> Refl
+        PropFalse -> case inspectEvalBoolPred pr SemFalse of
+            Reveal bF Refl -> case bF of
+                PropFalse -> Refl
+                PropTrue -> Refl
+
+{- | First-order, strictly positive 3-mode syntactic calculus combining
+constructive @HOLV@ booleans and upward-shifted boxes ('HVBoolTerm', 'HVIf',
+'HVBox') with full classical @HOLC@ logic ('HCLem', 'HCDne', 'HCEpsAxiom',
+'HCEqRefl', 'HCUnbox', Hilbert 'HCImpK'/'HCImpS'/'HCModusPonens'). Crucially,
+no constructor eliminates 'HOLC' into @HOLV@ booleans (zero Herbelin collapse).
+-}
+type HOLCalc :: HOLMode -> HOLTy -> Type
+data HOLCalc m t where
+    HVBoolTerm :: HOLVBoolExpr -> HOLCalc HOLV HTBool
+    HVIf :: HOLCalc HOLV HTBool -> HOLCalc HOLV t -> HOLCalc HOLV t -> HOLCalc HOLV t
+    HVBox :: foreach (p :: HOLCForm) -> HOLCalc HOLC (HTProp p) -> HOLCalc HOLV (HTBox p)
+    HCUnbox :: HOLCalc HOLV (HTBox p) -> HOLCalc HOLC (HTProp p)
+    HCTopIntro :: HOLCalc HOLC (HTProp HCTop)
+    HCBotElim :: HOLCalc HOLC (HTProp HCBot) -> HOLCalc HOLC (HTProp q)
+    HCEqRefl :: foreach (e :: HOLVBoolExpr) -> HOLCalc HOLC (HTProp (HCEqBool e e))
+    HCLem :: foreach (p :: HOLCForm) -> HOLCalc HOLC (HTProp (HCOr p (HCNeg p)))
+    HCDne :: foreach (p :: HOLCForm) -> HOLCalc HOLC (HTProp (HCNeg (HCNeg p))) -> HOLCalc HOLC (HTProp p)
+    HCEpsAxiom :: foreach (pr :: HOLBoolPred) -> HOLCalc HOLC (HTProp (HCImp (HCExistsBool pr) (HCEpsApp pr)))
+    HCImpK :: foreach (p :: HOLCForm) (q :: HOLCForm) -> HOLCalc HOLC (HTProp (HCImp p (HCImp q p)))
+    HCImpS ::
+        foreach (p :: HOLCForm) (q :: HOLCForm) (r :: HOLCForm) ->
+        HOLCalc HOLC (HTProp (HCImp (HCImp p (HCImp q r)) (HCImp (HCImp p q) (HCImp p r))))
+    HCModusPonens ::
+        foreach (p :: HOLCForm) (q :: HOLCForm) ->
+        HOLCalc HOLC (HTProp (HCImp p q)) ->
+        HOLCalc HOLC (HTProp p) ->
+        HOLCalc HOLC (HTProp q)
+    HCOrIntroL :: foreach (p :: HOLCForm) (q :: HOLCForm) -> HOLCalc HOLC (HTProp p) -> HOLCalc HOLC (HTProp (HCOr p q))
+    HCOrIntroR :: foreach (p :: HOLCForm) (q :: HOLCForm) -> HOLCalc HOLC (HTProp q) -> HOLCalc HOLC (HTProp (HCOr p q))
+    HCOrElim ::
+        foreach (p :: HOLCForm) (q :: HOLCForm) (r :: HOLCForm) ->
+        HOLCalc HOLC (HTProp (HCOr p q)) ->
+        HOLCalc HOLC (HTProp (HCImp p r)) ->
+        HOLCalc HOLC (HTProp (HCImp q r)) ->
+        HOLCalc HOLC (HTProp r)
+    HCNegDefFwd :: foreach (p :: HOLCForm) -> HOLCalc HOLC (HTProp (HCImp (HCNeg p) (HCImp p HCBot)))
+    HCNegDefBwd :: foreach (p :: HOLCForm) -> HOLCalc HOLC (HTProp (HCImp (HCImp p HCBot) (HCNeg p)))
+    HCExIntro ::
+        foreach (pr :: HOLBoolPred) (e :: HOLVBoolExpr) ->
+        HOLCalc HOLC (HTProp (HCImp (holApplyPred pr e) (HCExistsBool pr)))
+
+-- | Phase separation for @HOLV@ booleans: every @HOLV@ boolean term is free of @HOLC@ proofs.
+extractHOLVBool :: HOLCalc HOLV HTBool -> HOLVBoolExpr
+extractHOLVBool (HVBoolTerm e) = e
+extractHOLVBool (HVIf c t e) = HVBIf (extractHOLVBool c) (extractHOLVBool t) (extractHOLVBool e)
+
+-- | Semantic domain family for the 'HOLCalc' soundness interpreter.
+type HOLSemVal :: HOLMode -> HOLTy -> Type
+type family HOLSemVal m t where
+    HOLSemVal HOLV HTBool = HOLSemBool
+    HOLSemVal HOLV (HTBox p) = HOLSemBox (evalHOLCForm p)
+    HOLSemVal HOLC (HTProp p) = evalHOLCForm p :~: PropTrue
+    HOLSemVal _ _ = ()
+
+{- | Soundness theorem for the 3-mode classical HOL calculus 'HOLCalc' with
+excluded middle, double-negation elimination, Hilbert @epsilon_c@, and
+@up^v_c@ boxing/unboxing.
+-}
+holSoundness :: HOLCalc m t -> HOLSemVal m t
+holSoundness (HVBoolTerm e) = evalHOLVBool e
+holSoundness (HVIf c t e) = case holSoundness c of
+    SemTrue -> holSoundness t
+    SemFalse -> holSoundness e
+holSoundness (HVBox p d) = holSemBoxIntro (evalHOLCForm p) (holSoundness d)
+holSoundness (HCUnbox bx) = case holSoundness bx of
+    MkHOLSemBox -> Refl
+holSoundness HCTopIntro = Refl
+holSoundness (HCBotElim d) = case holSoundness d of {}
+holSoundness (HCEqRefl e) = holSemBoolEqRefl (evalHOLVBool e)
+holSoundness (HCLem p) = holSemLEM (evalHOLCForm p)
+holSoundness (HCDne p d) = case holSoundness d of
+    eq -> case holSemDNE (evalHOLCForm p) of
+        Refl -> eq
+holSoundness (HCEpsAxiom pr) = holSemEpsAxiomSound pr
+holSoundness (HCImpK p q) = holSemKSound (evalHOLCForm p) (evalHOLCForm q)
+holSoundness (HCImpS p q r) = holSemSSound (evalHOLCForm p) (evalHOLCForm q) (evalHOLCForm r)
+holSoundness (HCModusPonens p q df dx) = case holSoundness dx of
+    Refl -> case holSoundness df of
+        eq -> case inspect evalHOLCForm p of
+            Reveal vp Refl -> case vp of
+                PropTrue -> case inspect evalHOLCForm q of
+                    Reveal vq Refl -> case vq of
+                        PropTrue -> Refl
+                        PropFalse -> case eq of {}
+holSoundness (HCOrIntroL p _ dp) = case holSoundness dp of
+    Refl -> case inspect evalHOLCForm p of
+        Reveal vp Refl -> case vp of
+            PropTrue -> Refl
+holSoundness (HCOrIntroR p q dq) = case holSoundness dq of
+    Refl -> case inspect evalHOLCForm p of
+        Reveal vp Refl -> case vp of
+            PropTrue -> Refl
+            PropFalse -> case inspect evalHOLCForm q of
+                Reveal vq Refl -> case vq of
+                    PropTrue -> Refl
+holSoundness (HCOrElim p q r dor dpr dqr) = case inspect evalHOLCForm p of
+    Reveal vp Refl -> case vp of
+        PropTrue -> case holSoundness dpr of
+            eq -> case inspect evalHOLCForm r of
+                Reveal vr Refl -> case vr of
+                    PropTrue -> Refl
+                    PropFalse -> case eq of {}
+        PropFalse -> case inspect evalHOLCForm q of
+            Reveal vq Refl -> case vq of
+                PropTrue -> case holSoundness dqr of
+                    eq -> case inspect evalHOLCForm r of
+                        Reveal vr Refl -> case vr of
+                            PropTrue -> Refl
+                            PropFalse -> case eq of {}
+                PropFalse -> case holSoundness dor of {}
+holSoundness (HCNegDefFwd p) = holSemNegFwdSound (evalHOLCForm p)
+holSoundness (HCNegDefBwd p) = holSemNegBwdSound (evalHOLCForm p)
+holSoundness (HCExIntro pr e) = case evalHolApplyPred pr e of
+    Refl -> holSemExIntroSound pr (evalHOLVBool e)
+
+{- | Syntactic consistency of 'HOLCalc': no proof in @HOLC@ (with LEM, DNE,
+Hilbert @epsilon_c@, and @up^v_c@ boxing) derives 'HCBot'.
+-}
+holCalcConsistent :: HOLCalc HOLC (HTProp HCBot) -> Void
+holCalcConsistent d = case holSoundness d of {}
+
+{- | Zero Herbelin collapse (Herbelin 2005; contrast
+"Data.Logic.Adjoint.Herbelin.Dependent"): even with classical @LEM@, @DNE@,
+Hilbert @epsilon_c@, and boxed classical proofs 'HVBox' at @HOLV@, no
+derivation in 'HOLCalc' equates @HVBTrue@ and @HVBFalse@.
+-}
+holNoHerbelinCollapse :: HOLCalc HOLC (HTProp (HCEqBool HVBTrue HVBFalse)) -> Void
+holNoHerbelinCollapse d = case holSoundness d of {}
+
+-- | Constructive @HOLV@ booleans evaluate to distinct semantic values (@SemTrue /= SemFalse@).
+holVNonDegenerate :: evalHOLVBool HVBTrue :~: evalHOLVBool HVBFalse -> Void
+holVNonDegenerate eq = case eq of {}
+
+{- | Non-degeneracy of @HOLV@ even in the presence of a boxed classical @LEM@
+witness in @HOLV@: 'HOLCalc' still cannot equate @HVBTrue@ and @HVBFalse@.
+-}
+holModelNonDegenerate ::
+    HOLCalc HOLV (HTBox (HCOr HCBot (HCNeg HCBot))) ->
+    HOLCalc HOLC (HTProp (HCEqBool HVBTrue HVBFalse)) ->
+    Void
+holModelNonDegenerate bx eqProof = case holSoundness bx of
+    MkHOLSemBox -> holNoHerbelinCollapse eqProof
 
 -- ---------------------------------------------------------------------------
 -- 3. Mode sensitivity of Hilbert epsilon (Proposition 9.31)
@@ -1566,3 +2077,501 @@ holHyperdoctrineLEM ::
     HDEnt i (MkHOLPred (DNTop i)) (MkHOLPred (DNJoin i phi (DNImp i phi (DNBot i))))
 holHyperdoctrineLEM =
     MkHDEnt (\_ k -> k (DNJoinR (MkDNImp (\px _ -> k (DNJoinL px)))))
+
+-- ---------------------------------------------------------------------------
+-- 5. Intuitionistic adjoint mode theory M_LJ + o_{j+} and Tripos-AL bridges
+-- ---------------------------------------------------------------------------
+
+{- | The 3-mode intuitionistic tripos mode system @M_LJ + o_{j+}@:
+constructive carrier values (@ITV@), intuitionistic propositions (@ITO@),
+and Lawvere-Tierney @j@-modal propositions (@ITJ@), ordered
+@ITV >= ITO >= ITJ@.
+-}
+data IntTriposMode
+    = ITV
+    | ITO
+    | ITJ
+    deriving (Eq, Show)
+
+-- | Linear preorder @ITV >= ITO >= ITJ@ on 'IntTriposMode'.
+type IntTriposGe :: IntTriposMode -> IntTriposMode -> Type
+data IntTriposGe m n where
+    ITGRefl :: IntTriposGe m m
+    ITGVGeO :: IntTriposGe ITV ITO
+    ITGOGeJ :: IntTriposGe ITO ITJ
+    ITGVGeJ :: IntTriposGe ITV ITJ
+
+-- | Transitivity of 'IntTriposGe'.
+intTriposGeTrans :: IntTriposGe m k -> IntTriposGe k r -> IntTriposGe m r
+intTriposGeTrans ITGRefl q = q
+intTriposGeTrans p ITGRefl = p
+intTriposGeTrans ITGVGeO ITGOGeJ = ITGVGeJ
+
+-- | All three modes of @M_LJ + o_{j+}@ allow weakening and contraction.
+type IntTriposHasRule :: StructRule -> IntTriposMode -> Type
+data IntTriposHasRule r m where
+    ITRuleAll :: IntTriposHasRule r m
+
+-- | Intuitionistic 'ModeTheory' instance for @M_LJ + o_{j+}@.
+intTriposModeTheory :: ModeTheory IntTriposMode IntTriposGe IntTriposHasRule
+intTriposModeTheory =
+    MkModeTheory
+        { mtRefl = ITGRefl
+        , mtTrans = intTriposGeTrans
+        , mtMono = \_ ITRuleAll -> ITRuleAll
+        }
+
+-- | Dual adjoint envelope of @M_LJ + o_{j+}@ via 'intuitionisticEnvelope'.
+intTriposDualEnvelope ::
+    DualModeTheory (DualCopy IntTriposMode) (IntEnvGe IntTriposGe) dualCopyInv (DualCompHasRule IntTriposHasRule)
+intTriposDualEnvelope = intuitionisticEnvelope intTriposModeTheory
+
+-- | No large elimination from intuitionistic @Prop@ (@ITO@) into constructive values (@ITV@).
+intTriposNotOGeV :: IntTriposGe ITO ITV -> Void
+intTriposNotOGeV g = case g of {}
+
+-- | No large elimination from @j@-modal propositions (@ITJ@) into constructive values (@ITV@).
+intTriposNotJGeV :: IntTriposGe ITJ ITV -> Void
+intTriposNotJGeV g = case g of {}
+
+-- | The Lawvere-Tierney shift @ITO -> ITJ@ does not reverse unconditionally.
+intTriposNotJGeO :: IntTriposGe ITJ ITO -> Void
+intTriposNotJGeO g = case g of {}
+
+{- | Lawvere-Tierney nucleus / closure operator @j@ on a Heyting prealgebra
+@(p, ok, ent, meetR)@ (Lawvere 1971; Tierney 1972; Mac Lane and Moerdijk 1992),
+modeling the modal shift @ITO -> ITJ@.
+-}
+type LTNucleus ::
+    forall (p :: Type) ->
+    (p -> Type) ->
+    (p -> p -> Type) ->
+    (p -> p -> p -> Type) ->
+    (p %Matchable -> p) ->
+    Type
+data LTNucleus p ok ent meetR j where
+    MkLTNucleus ::
+        forall (p :: Type) (ok :: p -> Type) (ent :: p -> p -> Type) (meetR :: p -> p -> p -> Type) (j :: p %Matchable -> p).
+        { ltOk :: forall {x :: p}. ok x -> ok (j x)
+        , ltInfl :: forall {x :: p}. ok x -> ent x (j x)
+        , ltIdem :: forall {x :: p}. ok x -> ent (j (j x)) (j x)
+        , ltMono :: forall {x :: p} {y :: p}. ok x -> ok y -> ent x y -> ent (j x) (j y)
+        , ltMeet ::
+            forall {x :: p} {y :: p} {xy :: p} {jxjy :: p}.
+            ok x ->
+            ok y ->
+            meetR x y xy ->
+            meetR (j x) (j y) jxjy ->
+            ent jxjy (j xy)
+        } ->
+        LTNucleus p ok ent meetR j
+
+-- | Derived finite-meet preservation @j(x /\\ y) == j(x) /\\ j(y)@ for any 'LTNucleus'.
+ltMeetEquiv ::
+    forall {p :: Type} {ok :: p -> Type} {ent :: p -> p -> Type} {meetR :: p -> p -> p -> Type} {impR :: p -> p -> p -> Type} {j :: p %Matchable -> p} {x :: p} {y :: p} {xy :: p} {jxjy :: p}.
+    HeytingPreorder p ok ent meetR impR ->
+    LTNucleus p ok ent meetR j ->
+    ok x ->
+    ok y ->
+    ok xy ->
+    meetR x y xy ->
+    meetR (j x) (j y) jxjy ->
+    PreEquiv ent (j xy) jxjy
+ltMeetEquiv hp nuc ox oy oxy mXY mJ =
+    let specXY = hpMeetSpec hp mXY
+        specJ = hpMeetSpec hp mJ
+        fwd =
+            meetUniv
+                specJ
+                (ltOk nuc oxy)
+                (ltMono nuc oxy ox (meetProjL specXY))
+                (ltMono nuc oxy oy (meetProjR specXY))
+        bwd = ltMeet nuc ox oy mXY mJ
+     in MkPreEquiv fwd bwd
+
+{- | Typed bridge pairing the intuitionistic adjoint mode theory
+@M_LJ + o_{j+}@ ('intTriposModeTheory') with a concrete 'Tripos' and a
+fiberwise Lawvere-Tierney nucleus ('LTNucleus').
+-}
+type TriposALBridge ::
+    forall (prop :: Type) ->
+    (forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type) ->
+    (forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type) ->
+    (forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type) ->
+    (forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type) ->
+    (forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type) ->
+    (forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type) ->
+    TPred prop prop ->
+    (forall (i :: Type) -> TPred prop i %Matchable -> TPred prop i) ->
+    Type
+data TriposALBridge prop ent meetR impR reidxR exR allR tr j where
+    MkTriposALBridge ::
+        forall
+            (prop :: Type)
+            (ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type)
+            (meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type)
+            (impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type)
+            (reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type)
+            (exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type)
+            (allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type)
+            (tr :: TPred prop prop)
+            (j :: forall (i :: Type) -> TPred prop i %Matchable -> TPred prop i).
+        { tabModes :: ModeTheory IntTriposMode IntTriposGe IntTriposHasRule
+        , tabTripos :: Tripos prop ent meetR impR reidxR exR allR tr
+        , tabNucleus ::
+            forall (i :: Type) (okI :: i -> Type).
+            LTNucleus (TPred prop i) (AllOk (TPred prop i)) (ent i okI) (meetR i okI) (j i)
+        } ->
+        TriposALBridge prop ent meetR impR reidxR exR allR tr j
+
+-- | Matchable identity nucleus wrapper on localic predicates over @(w, leW)@.
+data LocIdPred (w :: Type) (i :: Type) (phi :: TPred (LocProp w) i) (x :: i) (u :: w) where
+    MkLocIdPred ::
+        forall {w :: Type} {i :: Type} {phi :: TPred (LocProp w) i} {x :: i} {u :: w}.
+        phi x u ->
+        LocIdPred w i phi x u
+
+-- | Identity Lawvere-Tierney nucleus @j = id@ on any localic fiber over @(w, leW)@.
+localicIdNucleus ::
+    forall (w :: Type) (leW :: w -> w -> Type) (i :: Type) (okI :: i -> Type).
+    IsPreorder w leW ->
+    LTNucleus (TPred (LocProp w) i) (AllOk (TPred (LocProp w) i)) (LocEnt w leW i okI) (LocMeetGraph w leW i okI) (LocIdPred w i)
+localicIdNucleus _ =
+    MkLTNucleus
+        { ltOk = \_ -> MkAllOk
+        , ltInfl = \_ -> MkLocEnt (\_ (MkSatDown leUV pv) -> MkSatDown leUV (MkLocIdPred pv))
+        , ltIdem = \_ -> MkLocEnt (\_ (MkSatDown leUV (MkLocIdPred (MkLocIdPred pv))) -> MkSatDown leUV (MkLocIdPred pv))
+        , ltMono = \_ _ (MkLocEnt h) ->
+            MkLocEnt
+                ( \ox (MkSatDown leUV (MkLocIdPred pv)) ->
+                    case h ox (MkSatDown leUV pv) of
+                        MkSatDown leUZ qz -> MkSatDown leUZ (MkLocIdPred qz)
+                )
+        , ltMeet = \_ _ MkLocMeetGraph MkLocMeetGraph ->
+            MkLocEnt
+                ( \_ (MkSatDown leUV (MkLocMeet (MkSatDown le1 (MkLocIdPred p1)) (MkSatDown le2 (MkLocIdPred p2)))) ->
+                    MkSatDown leUV (MkLocIdPred (MkLocMeet (MkSatDown le1 p1) (MkSatDown le2 p2)))
+                )
+        }
+
+-- | @M_LJ + o_{id}@ bridge to the general localic / Kripke tripos over any preorder.
+localicTriposBridge ::
+    forall (w :: Type) (leW :: w -> w -> Type).
+    IsPreorder w leW ->
+    TriposALBridge
+        (LocProp w)
+        (LocEnt w leW)
+        (LocMeetGraph w leW)
+        (LocImpGraph w leW)
+        (LocReidxGraph w leW)
+        (LocExistsGraph w leW)
+        (LocForallGraph w leW)
+        (LocTr w)
+        (LocIdPred w)
+localicTriposBridge po =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = localicTripos po
+        , tabNucleus = \ @i @okI -> localicIdNucleus @w @leW @i @okI po
+        }
+
+-- | @M_LJ + o_{id}@ bridge to the constructive @Set@ tripos 'setPropTripos'.
+setPropTriposBridge ::
+    TriposALBridge
+        (LocProp TriUnit)
+        (LocEnt TriUnit UnitLE)
+        (LocMeetGraph TriUnit UnitLE)
+        (LocImpGraph TriUnit UnitLE)
+        (LocReidxGraph TriUnit UnitLE)
+        (LocExistsGraph TriUnit UnitLE)
+        (LocForallGraph TriUnit UnitLE)
+        (LocTr TriUnit)
+        (LocIdPred TriUnit)
+setPropTriposBridge =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = setPropTripos
+        , tabNucleus = \ @i @okI -> localicIdNucleus @TriUnit @UnitLE @i @okI unitPreorder
+        }
+
+-- | @M_LJ + o_{id}@ bridge to the 3-valued intuitionistic Sierpinski tripos 'sierpinskiTripos'.
+sierpinskiTriposBridge ::
+    TriposALBridge
+        (LocProp Bool)
+        (LocEnt Bool BoolLE)
+        (LocMeetGraph Bool BoolLE)
+        (LocImpGraph Bool BoolLE)
+        (LocReidxGraph Bool BoolLE)
+        (LocExistsGraph Bool BoolLE)
+        (LocForallGraph Bool BoolLE)
+        (LocTr Bool)
+        (LocIdPred Bool)
+sierpinskiTriposBridge =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = sierpinskiTripos
+        , tabNucleus = \ @i @okI -> localicIdNucleus @Bool @BoolLE @i @okI boolOrderPreorder
+        }
+
+{- | Constructive separation between the classical HOL tripos ('holTripos')
+and the intuitionistic Sierpinski tripos ('sierpinskiTriposBridge'):
+double-negation elimination holds universally in 'holTripos' ('holTriposDNE')
+and is uninhabited on 'SierpMid' in 'sierpinskiTripos' ('sierpinskiNotBoolean').
+-}
+sierpinskiSeparatesFromHOL ::
+    forall (i :: Type) (okI :: i -> Type) (phi :: TPred Type i).
+    ( DNEnt i okI (DNImp i (DNImp i phi (DNBot i)) (DNBot i)) phi
+    , LocEnt
+        Bool
+        BoolLE
+        TriUnit
+        UnitOk
+        (LocImp Bool BoolLE TriUnit (LocImp Bool BoolLE TriUnit SierpMid (LocBot Bool TriUnit)) (LocBot Bool TriUnit))
+        SierpMid ->
+      Void
+    )
+sierpinskiSeparatesFromHOL = (holTriposDNE @i @okI @phi, sierpinskiNotBoolean)
+
+-- | Matchable double-negation Lawvere-Tierney nucleus @j(phi) = ~~phi@ on localic predicates.
+data LocDNPred (w :: Type) (leW :: w -> w -> Type) (i :: Type) (phi :: TPred (LocProp w) i) (x :: i) (u :: w) where
+    MkLocDNPred ::
+        forall {w :: Type} {leW :: w -> w -> Type} {i :: Type} {phi :: TPred (LocProp w) i} {x :: i} {u :: w}.
+        LocImp w leW i (LocImp w leW i phi (LocBot w i)) (LocBot w i) x u ->
+        LocDNPred w leW i phi x u
+
+-- | Non-trivial Lawvere-Tierney double-negation nucleus @j = ~~@ on any localic fiber.
+localicDNNucleus ::
+    forall (w :: Type) (leW :: w -> w -> Type) (i :: Type) (okI :: i -> Type).
+    IsPreorder w leW ->
+    LTNucleus (TPred (LocProp w) i) (AllOk (TPred (LocProp w) i)) (LocEnt w leW i okI) (LocMeetGraph w leW i okI) (LocDNPred w leW i)
+localicDNNucleus po =
+    MkLTNucleus
+        { ltOk = \_ -> MkAllOk
+        , ltInfl = \_ ->
+            MkLocEnt
+                ( \_ sdPhi ->
+                    satDownIntro
+                        po
+                        ( MkLocDNPred
+                            ( MkLocImp
+                                ( \leVU (MkSatDown leVW (MkLocImp fNotPhi)) ->
+                                    fNotPhi leVW (satDownMono po leVU sdPhi)
+                                )
+                            )
+                        )
+                )
+        , ltIdem = \_ ->
+            MkLocEnt
+                ( \_ (MkSatDown leUW (MkLocDNPred (MkLocImp gDDDD))) ->
+                    satDownIntro
+                        po
+                        ( MkLocDNPred
+                            ( MkLocImp
+                                ( \leVU sdNotPhi ->
+                                    gDDDD
+                                        (poTrans po leVU leUW)
+                                        ( satDownIntro
+                                            po
+                                            ( MkLocImp
+                                                ( \leZV (MkSatDown leZT (MkLocDNPred (MkLocImp hDD))) ->
+                                                    hDD leZT (satDownMono po leZV sdNotPhi)
+                                                )
+                                            )
+                                        )
+                                )
+                            )
+                        )
+                )
+        , ltMono = \_ _ (MkLocEnt h) ->
+            MkLocEnt
+                ( \ox (MkSatDown leUW (MkLocDNPred (MkLocImp gDD))) ->
+                    satDownIntro
+                        po
+                        ( MkLocDNPred
+                            ( MkLocImp
+                                ( \leVU (MkSatDown leVR (MkLocImp fNotPsi)) ->
+                                    gDD
+                                        (poTrans po leVU leUW)
+                                        ( satDownIntro
+                                            po
+                                            ( MkLocImp
+                                                ( \leZV sdPhiZ ->
+                                                    fNotPsi (poTrans po leZV leVR) (h ox sdPhiZ)
+                                                )
+                                            )
+                                        )
+                                )
+                            )
+                        )
+                )
+        , ltMeet = \_ _ MkLocMeetGraph MkLocMeetGraph ->
+            MkLocEnt
+                ( \_ (MkSatDown leUW (MkLocMeet (MkSatDown leW1 (MkLocDNPred (MkLocImp gPhi))) (MkSatDown leW2 (MkLocDNPred (MkLocImp gPsi))))) ->
+                    satDownIntro
+                        po
+                        ( MkLocDNPred
+                            ( MkLocImp
+                                ( \leVU (MkSatDown leVR (MkLocImp fNotMeet)) ->
+                                    gPhi
+                                        (poTrans po leVU (poTrans po leUW leW1))
+                                        ( satDownIntro
+                                            po
+                                            ( MkLocImp
+                                                ( \leZV sdPhiZ ->
+                                                    gPsi
+                                                        (poTrans po leZV (poTrans po leVU (poTrans po leUW leW2)))
+                                                        ( satDownIntro
+                                                            po
+                                                            ( MkLocImp
+                                                                ( \leRZ sdPsiR ->
+                                                                    fNotMeet
+                                                                        (poTrans po leRZ (poTrans po leZV leVR))
+                                                                        (satDownIntro po (MkLocMeet (satDownMono po leRZ sdPhiZ) sdPsiR))
+                                                                )
+                                                            )
+                                                        )
+                                                )
+                                            )
+                                        )
+                                )
+                            )
+                        )
+                )
+        }
+
+-- | @M_LJ + o_{~~}@ bridge equipping any localic tripos with its double-negation Lawvere-Tierney nucleus.
+localicDNTriposBridge ::
+    forall (w :: Type) (leW :: w -> w -> Type).
+    IsPreorder w leW ->
+    TriposALBridge
+        (LocProp w)
+        (LocEnt w leW)
+        (LocMeetGraph w leW)
+        (LocImpGraph w leW)
+        (LocReidxGraph w leW)
+        (LocExistsGraph w leW)
+        (LocForallGraph w leW)
+        (LocTr w)
+        (LocDNPred w leW)
+localicDNTriposBridge po =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = localicTripos po
+        , tabNucleus = \ @i @okI -> localicDNNucleus @w @leW @i @okI po
+        }
+
+-- | Matchable identity nucleus wrapper on realizability predicates over a combinatory algebra @a@.
+data PIdPred (a :: Type) (i :: Type) (phi :: TPred (RTPred a) i) (x :: i) (r :: a) where
+    MkPIdPred ::
+        forall {a :: Type} {i :: Type} {phi :: TPred (RTPred a) i} {x :: i} {r :: a}.
+        phi x r ->
+        PIdPred a i phi x r
+
+-- | Identity Lawvere-Tierney nucleus @j = id@ on the realizability tripos fiber over any combinatory algebra.
+realizabilityIdNucleus ::
+    forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (eqv :: a -> a -> Type) (i :: Type) (okI :: i -> Type).
+    foreach (k :: a) (s :: a) ->
+    IsCombinatoryAlgebra a app k s eqv ->
+    LTNucleus (TPred (RTPred a) i) (AllOk (TPred (RTPred a) i)) (PEntails a app eqv i okI) (PMeetGraph a app k s eqv i okI) (PIdPred a i)
+realizabilityIdNucleus k s ca =
+    MkLTNucleus
+        { ltOk = \_ -> MkAllOk
+        , ltInfl = \_ ->
+            case iComb k s ca of
+                Reveal iVal Refl ->
+                    MkPEntails
+                        iVal
+                        ( \_ r (MkSatPred r' eRR' h) ->
+                            case caApply ca iVal r of
+                                Reveal _ Refl -> MkSatPred r' (caTrans ca (iCombLaw k ca r) eRR') (MkPIdPred h)
+                        )
+        , ltIdem = \_ ->
+            case iComb k s ca of
+                Reveal iVal Refl ->
+                    MkPEntails
+                        iVal
+                        ( \_ r (MkSatPred r' eRR' (MkPIdPred (MkPIdPred h))) ->
+                            case caApply ca iVal r of
+                                Reveal _ Refl -> MkSatPred r' (caTrans ca (iCombLaw k ca r) eRR') (MkPIdPred h)
+                        )
+        , ltMono = \_ _ (MkPEntails e h) ->
+            MkPEntails
+                e
+                ( \ox r (MkSatPred r' eRR' (MkPIdPred px)) ->
+                    case h ox r (MkSatPred r' eRR' px) of
+                        MkSatPred s' eS' py -> MkSatPred s' eS' (MkPIdPred py)
+                )
+        , ltMeet = \_ _ MkPMeetGraph MkPMeetGraph ->
+            case iComb k s ca of
+                Reveal iVal Refl ->
+                    MkPEntails
+                        iVal
+                        ( \_ r (MkSatPred r' eRR' (MkPMeetPred (MkSatPred p1' e1 (MkPIdPred h1)) (MkSatPred p2' e2 (MkPIdPred h2)))) ->
+                            case caApply ca iVal r of
+                                Reveal _ Refl ->
+                                    MkSatPred
+                                        r'
+                                        (caTrans ca (iCombLaw k ca r) eRR')
+                                        (MkPIdPred (MkPMeetPred (MkSatPred p1' e1 h1) (MkSatPred p2' e2 h2)))
+                        )
+        }
+
+-- | @M_LJ + o_{id}@ bridge to the PCA realizability tripos 'realizabilityTripos' over any combinatory algebra.
+realizabilityTriposBridge ::
+    forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (eqv :: a -> a -> Type).
+    foreach (k :: a) (s :: a) ->
+    IsCombinatoryAlgebra a app k s eqv ->
+    TriposALBridge
+        (RTPred a)
+        (PEntails a app eqv)
+        (PMeetGraph a app k s eqv)
+        (PImpGraph a app eqv)
+        (PReidxGraph a eqv)
+        (PExistsGraph a eqv)
+        (PForallGraph a eqv)
+        (PTrPred a)
+        (PIdPred a)
+realizabilityTriposBridge k s ca =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = realizabilityTripos k s ca
+        , tabNucleus = \ @i @okI -> realizabilityIdNucleus @a @app @eqv @i @okI k s ca
+        }
+
+-- | Concrete @M_LJ + o_{id}@ bridge to the combinator term-model realizability tripos 'combTermTripos'.
+combTermTriposBridge ::
+    TriposALBridge
+        (RTPred CombTerm)
+        (PEntails CombTerm CApp CombConv)
+        (PMeetGraph CombTerm CApp (CComb CK) (CComb CS) CombConv)
+        (PImpGraph CombTerm CApp CombConv)
+        (PReidxGraph CombTerm CombConv)
+        (PExistsGraph CombTerm CombConv)
+        (PForallGraph CombTerm CombConv)
+        (PTrPred CombTerm)
+        (PIdPred CombTerm)
+combTermTriposBridge =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = combTermTripos
+        , tabNucleus = \ @i @okI -> realizabilityIdNucleus @CombTerm @CApp @CombConv @i @okI (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra
+        }
+
+-- | Concrete @M_LJ + o_{id}@ bridge to the @{S, K}@ realizability tripos 'skTripos'.
+skTriposBridge ::
+    TriposALBridge
+        (RTPred CombTerm)
+        (PEntails CombTerm CApp SKEq)
+        (PMeetGraph CombTerm CApp (CComb CK) (CComb CS) SKEq)
+        (PImpGraph CombTerm CApp SKEq)
+        (PReidxGraph CombTerm SKEq)
+        (PExistsGraph CombTerm SKEq)
+        (PForallGraph CombTerm SKEq)
+        (PTrPred CombTerm)
+        (PIdPred CombTerm)
+skTriposBridge =
+    MkTriposALBridge
+        { tabModes = intTriposModeTheory
+        , tabTripos = skTripos
+        , tabNucleus = \ @i @okI -> realizabilityIdNucleus @CombTerm @CApp @SKEq @i @okI (CComb CK) (CComb CS) skIsCombinatoryAlgebra
+        }

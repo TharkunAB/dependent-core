@@ -53,10 +53,19 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Sig, Slot (..), lookupAt
 import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Category.Tripos.Dependent (
     AllOk (..),
+    BoolLE (..),
     Hyperdoctrine (..),
     IdRel (..),
+    LocEnt (..),
+    LocMeetGraph (..),
+    LocProp,
     PreEquiv (..),
+    SierpMid (..),
+    TPred,
+    TriUnit (..),
     Tripos (..),
+    UnitOk (..),
+    boolOrderPreorder,
     chiSetFun,
     idSetFun,
     sierpinskiNotBoolean,
@@ -153,7 +162,10 @@ import Data.Logic.Adjoint.HOL.Dependent (
     FunOk (..),
     HDEnt (..),
     HDReidxGraph (..),
+    HOLBoolPred (..),
     HOLBox (..),
+    HOLCForm (..),
+    HOLCalc (..),
     HOLGe (..),
     HOLHasRule (..),
     HOLMode (..),
@@ -161,19 +173,31 @@ import Data.Logic.Adjoint.HOL.Dependent (
     HOLSemBool (..),
     HOLSemBox (..),
     HOLSemProp (..),
+    HOLTy (..),
+    HOLVBoolExpr (..),
+    IntTriposGe (..),
+    LTNucleus (..),
     LinDrinker,
     LinSeq (..),
+    ProofEquiv (..),
+    SeqProof (..),
     SumP (..),
+    TriposALBridge (..),
     classicalDNE,
     classicalDrinker,
     classicalEpsConservative,
     classicalIntro,
     classicalLEM,
     classicalPeirce,
+    combTermTriposBridge,
+    evalHOLVBool (..),
+    extractHOLVBool (..),
     holBoxElim,
     holBoxIntro,
     holCBothWeak,
     holCNotValue,
+    holCProofIrrel,
+    holCalcConsistent,
     holCompatCC,
     holCompatCD,
     holDef97IndexOk,
@@ -185,15 +209,18 @@ import Data.Logic.Adjoint.HOL.Dependent (
     holHyperdoctrineLEM,
     holLKEmbedHom,
     holModelNonDegenerate,
+    holNoHerbelinCollapse,
     holNotCGeV,
     holOnlyHypD,
     holOnlyValueV,
     holSemBoxIntro,
+    holSemBoxIrrel,
     holSemDNE,
     holSemEps,
     holSemLEM,
     holSemNeg (..),
     holSemOr (..),
+    holSoundness,
     holTripos,
     holTriposDNE,
     holTriposLEM,
@@ -202,10 +229,25 @@ import Data.Logic.Adjoint.HOL.Dependent (
     holVIncompatC,
     holVIncompatV,
     holVNoCriticalPair,
+    holVNoWeakenL,
     holVNonDegenerate,
     holValueV,
+    intTriposDualEnvelope,
+    intTriposModeTheory,
+    intTriposNotJGeO,
+    intTriposNotJGeV,
+    intTriposNotOGeV,
+    lafontCriticalPairIrrel,
     linDrinkerNoEps,
     linDrinkerWithEps,
+    localicDNTriposBridge,
+    localicTriposBridge,
+    ltMeetEquiv,
+    realizabilityTriposBridge,
+    setPropTriposBridge,
+    sierpinskiSeparatesFromHOL,
+    sierpinskiTriposBridge,
+    skTriposBridge,
  )
 import Data.Logic.Adjoint.Mode.Dependent (
     CtxGe (..),
@@ -459,7 +501,7 @@ testHOLDualModeTheory =
                 case (allHypV, wfHOLC) of
                     (AllHypBelowCons _ _ (AllHypBelowCons _ _ AllHypBelowNil), WfSeqCons _ _) -> True
 
--- | Compile-time and runtime witnesses for classical LEM, conservative Hilbert @epsilon_c@, Prop. 9.31, and @HOLV@ non-degeneracy.
+-- | Compile-time and runtime witnesses for Lafont proof irrelevance, classical LEM/Hilbert @epsilon_c@, Prop. 9.31, and 'HOLCalc' soundness without Herbelin collapse.
 testHOLChoiceAndProp931 :: Bool
 testHOLChoiceAndProp931 =
     let lemB = classicalLEM @(IsTruePred False)
@@ -477,18 +519,38 @@ testHOLChoiceAndProp931 =
         eqDneT = holSemDNE PropTrue :: holSemNeg (holSemNeg PropTrue) :~: PropTrue
         semBox :: HOLSemBox PropTrue
         semBox = holSemBoxIntro PropTrue Refl
+        semBoxEq = holSemBoxIrrel MkHOLSemBox MkHOLSemBox :: MkHOLSemBox :~: MkHOLSemBox
+        lafontC =
+            holCProofIrrel (SPAxiom True) (SPAxiom False) ::
+                ProofEquiv (SPAxiom True :: SeqProof HOLHasRule holDual HOLC Bool) (SPAxiom False)
+        lafontGen =
+            lafontCriticalPairIrrel holCBothWeak (SPAxiom Zero) (SPAxiom (Succ Zero)) ::
+                ProofEquiv (SPAxiom Zero :: SeqProof HOLHasRule holDual HOLC Nat) (SPAxiom (Succ Zero))
+        _noWeakenLV = holVNoWeakenL
         epsVal = holSemEps (\b -> case b of SemTrue -> PropTrue; SemFalse -> PropFalse)
-        _noCollapse1 = holVNonDegenerate :: True :~: False -> Void
-        _noCollapse2 = holModelNonDegenerate semBox :: SemTrue :~: SemFalse -> Void
+        boxLemTerm :: HOLCalc HOLV (HTBox (HCOr HCBot (HCNeg HCBot)))
+        boxLemTerm = HVBox (HCOr HCBot (HCNeg HCBot)) (HCLem HCBot)
+        unboxLemSound = holSoundness (HCUnbox boxLemTerm)
+        epsAxiomSound = holSoundness (HCEpsAxiom HBPIsTrue)
+        exIntroSound = holSoundness (HCExIntro HBPIsTrue HVBTrue)
+        eqReflSound = holSoundness (HCEqRefl HVBTrue)
+        ifBoxTerm :: HOLCalc HOLV (HTBox (HCOr HCBot (HCNeg HCBot)))
+        ifBoxTerm = HVIf (HVBoolTerm HVBTrue) boxLemTerm boxLemTerm
+        ifBoxSound = holSoundness ifBoxTerm
+        extBool = extractHOLVBool (HVIf (HVBoolTerm HVBTrue) (HVBoolTerm HVBFalse) (HVBoolTerm HVBTrue))
+        _calcCons = holCalcConsistent :: HOLCalc HOLC (HTProp HCBot) -> Void
+        _noHerbelin = holNoHerbelinCollapse :: HOLCalc HOLC (HTProp (HCEqBool HVBTrue HVBFalse)) -> Void
+        _noCollapse1 = holVNonDegenerate :: evalHOLVBool HVBTrue :~: evalHOLVBool HVBFalse -> Void
+        _noCollapse2 = holModelNonDegenerate boxLemTerm :: HOLCalc HOLC (HTProp (HCEqBool HVBTrue HVBFalse)) -> Void
         linWith = linDrinkerWithEps :: LinSeq WithEps Zero [LinDrinker]
         _linWithout = linDrinkerNoEps :: LinSeq NoEps Zero [LinDrinker] -> Void
-     in case (eqLemF, eqLemT, eqDneF, eqDneT) of
-            (Refl, Refl, Refl, Refl) ->
-                case (epsDerived, unboxed, linWith, epsVal) of
-                    (MkClassicalProp _, MkClassicalProp _, LSExists _ _ _, SemTrue) -> True
+     in case (eqLemF, eqLemT, eqDneF, eqDneT, semBoxEq, unboxLemSound, epsAxiomSound, exIntroSound, eqReflSound) of
+            (Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl) ->
+                case (semBox, ifBoxSound, lafontC, lafontGen, epsDerived, unboxed, linWith, epsVal, extBool) of
+                    (MkHOLSemBox, MkHOLSemBox, PETrans _ _, PETrans _ _, MkClassicalProp _, MkClassicalProp _, LSExists _ _ _, SemTrue, HVBIf HVBTrue HVBFalse HVBTrue) -> True
                     _ -> False
 
--- | Compile-time and runtime witnesses for the Tripos-AL bridge ('holTripos' and 'holHyperdoctrine').
+-- | Compile-time and runtime witnesses for the classical HOL Tripos/Hyperdoctrine and @M_LJ + o_{j+}@ Tripos-AL bridges.
 testHOLTriposBridge :: Bool
 testHOLTriposBridge =
     let dneB :: DNEnt Bool (AllOk Bool) (DNImp Bool (DNImp Bool IsTruePred (DNBot Bool)) (DNBot Bool)) IsTruePred
@@ -505,10 +567,34 @@ testHOLTriposBridge =
         hdDne = holHyperdoctrineDNE @Bool @IsTruePred
         hdLem = holHyperdoctrineLEM @Bool @IsTruePred
         hdIdEq = hdReidxId holHyperdoctrine MkAllOk (MkFunOk @(\b -> b)) (MkHOLPredOk @Bool @IsTruePred) (MkFunId Refl) (MkHDReidxGraph @Bool @Bool @(\b -> b) @IsTruePred)
-     in case (dneB, lemB, peirceB, genEq, idEq, hdDne, hdLem, hdIdEq) of
-            (MkDNEnt _, MkDNEnt _, MkDNEnt _, MkPreEquiv _ _, MkPreEquiv _ _, MkHDEnt _, MkHDEnt _, MkPreEquiv _ _) -> True
+        tIntVJ = mtTrans intTriposModeTheory ITGVGeO ITGOGeJ
+        _intEnv = intTriposDualEnvelope
+        _noOV = intTriposNotOGeV
+        _noJV = intTriposNotJGeV
+        _noJO = intTriposNotJGeO
+        setNuc = tabNucleus setPropTriposBridge @TriUnit @UnitOk
+        sierpNuc = tabNucleus sierpinskiTriposBridge @TriUnit @UnitOk
+        sierpDNNuc = tabNucleus (localicDNTriposBridge boolOrderPreorder) @TriUnit @UnitOk
+        sierpDNInfl = ltInfl sierpDNNuc (MkAllOk :: AllOk (TPred (LocProp Bool) TriUnit) SierpMid)
+        sierpDNIdem = ltIdem sierpDNNuc (MkAllOk :: AllOk (TPred (LocProp Bool) TriUnit) SierpMid)
+        sierpDNMeetEq =
+            ltMeetEquiv
+                (trFiber (tabTripos (localicDNTriposBridge boolOrderPreorder)) @TriUnit @UnitOk)
+                sierpDNNuc
+                (MkAllOk :: AllOk (TPred (LocProp Bool) TriUnit) SierpMid)
+                (MkAllOk :: AllOk (TPred (LocProp Bool) TriUnit) SierpMid)
+                MkAllOk
+                (MkLocMeetGraph @Bool @BoolLE @TriUnit @UnitOk @SierpMid @SierpMid)
+                MkLocMeetGraph
+        locBr = localicTriposBridge boolOrderPreorder
+        combBr = combTermTriposBridge
+        skBr = skTriposBridge
+        _realBr = realizabilityTriposBridge
+        (sepDne, _sepNoSierp) = sierpinskiSeparatesFromHOL @Bool @(AllOk Bool) @IsTruePred
+     in case (dneB, lemB, peirceB, genEq, idEq, hdDne, hdLem, hdIdEq, tIntVJ, setNuc, sierpNuc, sierpDNInfl, sierpDNIdem, sierpDNMeetEq, locBr, combBr, skBr, sepDne) of
+            (MkDNEnt _, MkDNEnt _, MkDNEnt _, MkPreEquiv _ _, MkPreEquiv _ _, MkHDEnt _, MkHDEnt _, MkPreEquiv _ _, ITGVGeJ, MkLTNucleus{}, MkLTNucleus{}, MkLocEnt _, MkLocEnt _, MkPreEquiv _ _, MkTriposALBridge{}, MkTriposALBridge{}, MkTriposALBridge{}, MkDNEnt _) -> True
 
--- | Verification tests for Layer 4 dual mode theories, §9 soundness gaps, suspended @%P@ thunks, and classical HOL Tripos-AL bridge.
+-- | Verification tests for Layer 4 dual mode theories, §9 soundness gaps, suspended @%P@ thunks, and classical HOL / @M_LJ + o_{j+}@ Tripos-AL bridges.
 adjointDualTests :: List (Tuple2 String Bool)
 adjointDualTests =
     [ ("Adjoint.Dual: dualCompletion and intuitionisticEnvelope laws and sequent equivalence", testDualCompletionWitness)
@@ -517,8 +603,8 @@ adjointDualTests =
     , ("Adjoint.Dual: Hook-Howe strong existential L0 rejection and MSTApp erased-arg mode soundness witnesses", testCommit2SoundnessWitnesses)
     , ("Adjoint.Dual: ModeFundamental admits SSLamProg/SSLamRProg suspended %P thunks and normalizes canonically", testSuspendedProgThunksInModeFundamental)
     , ("Adjoint.HOL: 3-mode v >= c >= d DualModeTheory, Lemma 9.2 uniqueness, BothWeak c, Def. 9.7(2) indexing, and LK embedding", testHOLDualModeTheory)
-    , ("Adjoint.HOL: classical LEM/DNE/Peirce/Drinker, conservative Hilbert epsilon_c, Prop. 9.31 linear Drinker Void, and HOLV non-degeneracy", testHOLChoiceAndProp931)
-    , ("Adjoint.HOL: Tripos-AL bridge instantiates classical Boolean Tripos and Hyperdoctrine with DNE/LEM/Peirce", testHOLTriposBridge)
+    , ("Adjoint.HOL: Lafont proof irrelevance, classical LEM/Hilbert epsilon_c, Prop. 9.31 linear Drinker Void, and HOLCalc soundness", testHOLChoiceAndProp931)
+    , ("Adjoint.HOL: classical HOL Tripos/Hyperdoctrine and M_LJ + o_{j+} bridges to Set/Localic/Sierpinski/Realizability Triposes", testHOLTriposBridge)
     ]
 
 -- | Standalone runner for the Layer 4 dual adjoint verification suite.
