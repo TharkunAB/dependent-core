@@ -70,7 +70,7 @@ allTagTmSlots sig g (SField _ _ : slots) (e : es) env (SlotsField de rest) eq =
         AllTagTmSlots fo kfs -> AllTagTmSlots (FieldsOfCons fo) (KFieldsCons (reflectKind sig g e de) kfs)
 allTagTmSlots _ _ (SPrimField _ : _) (_ : _) _ (SlotsPrim _ _) eq = case eq of {}
 allTagTmSlots _ _ (SEx _ : _) _ _ ok _ = case ok of {}
-allTagTmSlots _ _ (SEq _ : _) _ _ ok _ = case ok of {}
+allTagTmSlots _ _ (SEq _ _ _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ (SEqR _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ (SSizeOrd _ _ _ _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ [] (_ : _) _ ok _ = case ok of {}
@@ -199,7 +199,7 @@ kindedCanon TSizeInfty _ = Refl
 kindedCanon (TSizeLt _ _ _) _ = Refl
 kindedCanon (TSizeLe _ _ _) _ = Refl
 kindedCanon (TSizeSub _ _) _ = Refl
-kindedCanon (TDelayed _ _ _) _ = Refl
+kindedCanon (TDelayed _ _ _ _) _ = Refl
 kindedCanon (TSizeArr _ _) _ = Refl
 kindedCanon (TVar _) _ = Refl
 kindedCanon (TPro _ _ _ fs) (KPro _ _ _ _ kfs) = case allTagTmLenTags fs of
@@ -210,7 +210,7 @@ kindedCanon (TArr _ _ _ _ _) _ = Refl
 kindedCanon (TAll _ _ _ _) _ = Refl
 kindedCanon (TExists _ _ _) _ = Refl
 kindedCanon (TPi _ _ _ _ _) _ = Refl
-kindedCanon (TCoArr _ _ _) _ = Refl
+kindedCanon (TCoArr _ _ _ _ _) _ = Refl
 kindedCanon (TCoArrR _ _ _) _ = Refl
 kindedCanon (TCon _) _ = Refl
 kindedCanon (TPrim _) _ = Refl
@@ -410,9 +410,10 @@ substAltTy ::
     foreach (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
     substTy c (cohEvidence k0 e0) (altTy pis fs env i d j ts r acc)
         :~: altTy (substFieldPis c (cohEvidence k0 e0) pis) fs (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) i) d j (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) (substTys c (cohEvidence k0 e0) acc)
-substAltTy c k0 e0 _ [] [] _ _ _ r acc = case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
-    Refl -> case substRevTys c (cohEvidence k0 e0) acc of
-        Refl -> Refl
+substAltTy c k0 e0 _ [] [] _ _ ts r acc = case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+    Refl -> case substTConAppE @d c (cohEvidence k0 e0) ts of
+        Refl -> case substRevTys c (cohEvidence k0 e0) acc of
+            Refl -> Refl
 substAltTy c k0 e0 ur (_ : pis) (f : fs) env i ts r acc = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substAltTy @d @j
@@ -449,7 +450,7 @@ applyAlt ::
     FieldMultsOk q mpis env pis ->
     HasTypeM m sig g alt (altTy pis fts env i d j ts r acc) ->
     SlotsOkM m sig g slots [] [] es env ->
-    HasTypeM m sig g (applyArgs alt es) (TCoArr i (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r))
+    HasTypeM m sig g (applyArgs alt es) (TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r))
 applyAlt _ _ [] [] [] FieldsOfNil _ _ _ _ _ _ _ _ [] FieldMultsNil dalt SlotsNil = dalt
 applyAlt sig q (_ : mpis) (_ : pis) (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) (FieldMultsCons _ fmRest) dalt (SlotsField de des) =
     case substAltTy @d @j
@@ -511,7 +512,7 @@ substSizeOrdPred _ _ SizeLe _ _ _ = Refl
 substSlotPisNil :: foreach (c :: Nat) (s :: Repl) (slots :: List Slot) -> substSlotPis c s slots [] :~: []
 substSlotPisNil _ _ [] = Refl
 substSlotPisNil c s (SEx _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
-substSlotPisNil c s (SEq _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
+substSlotPisNil c s (SEq _ _ _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil c s (SEqR _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil c s (SPrimField _ : slots) = substSlotPisNil c s slots
 substSlotPisNil c s (SSizeOrd _ _ _ _ : slots) = substSlotPisNil c s slots
@@ -531,14 +532,16 @@ substGAltTyEnv c k0 e0 ur (SEx k : slots) pis env r = case shiftCohEvidence Zero
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUK Zero c k0 e0 ur env k of
                         Refl -> Refl
-substGAltTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
+substGAltTyEnv c k0 e0 ur (SEq k1 k2 (MkEqn l rt) : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
-                    Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
-                        Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
-                            Refl -> Refl
+                    Refl -> case substParamsDUK Zero c k0 e0 ur env k1 of
+                        Refl -> case substParamsDUK Zero c k0 e0 ur env k2 of
+                            Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
+                                Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
+                                    Refl -> Refl
 substGAltTyEnv c k0 e0 ur (SEqR (MkEqn l rt) : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (shiftArgs Zero env) (shiftTy Zero r) of
@@ -612,7 +615,7 @@ applyGAlt sig g alt (SEx _ : slots) pis (x : xs) kos es env r dalt (SlotsEx kx r
             Refl -> case substShiftArgs Zero (typeRepl x) env of
                 Refl -> case substShiftTy Zero (typeRepl x) r of
                     Refl -> applyGAlt sig g (ETApp alt x) slots (substSlotPis Zero (typeRepl x) slots pis) xs kos es (ArgTy x : env) r (TyTApp dalt kx) rest
-applyGAlt sig g alt (SEq _ : slots) pis xs (RANom k : kos) es env r dalt (SlotsEq dk rest) =
+applyGAlt sig g alt (SEq _ _ _ : slots) pis xs (RANom k : kos) es env r dalt (SlotsEq dk rest) =
     case substGAltTyEnv
         Zero
         (RANom k)
@@ -717,11 +720,12 @@ substGAltRTyEnv ::
         :~: galtRTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) i) d j (substTys c (cohEvidence k0 e0) ts) ord (substTy c (cohEvidence k0 e0) r) (substTys c (cohEvidence k0 e0) accXs) (substRArgs c (cohEvidence k0 e0) accKos) (substEs c (cohEvidence k0 e0) accEs)
 substGAltRTyEnv c k0 e0 _ [] _ _ _ ts ord r accXs accKos accEs =
     case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
-        Refl -> case substReflectCon @d @j c k0 e0 ts ord (revTys accXs) (revRArgs accKos) (revEs accEs) of
-            Refl -> case substRevTys c (cohEvidence k0 e0) accXs of
-                Refl -> case substRevRArgs c (cohEvidence k0 e0) accKos of
-                    Refl -> case substRevEs c (cohEvidence k0 e0) accEs of
-                        Refl -> Refl
+        Refl -> case substTConAppE @d c (cohEvidence k0 e0) ts of
+            Refl -> case substReflectCon @d @j c k0 e0 ts ord (revTys accXs) (revRArgs accKos) (revEs accEs) of
+                Refl -> case substRevTys c (cohEvidence k0 e0) accXs of
+                    Refl -> case substRevRArgs c (cohEvidence k0 e0) accKos of
+                        Refl -> case substRevEs c (cohEvidence k0 e0) accEs of
+                            Refl -> Refl
 substGAltRTyEnv c k0 e0 ur (SEx k : slots) pis env i ts ord r accXs accKos accEs =
     case shiftCohEvidence Zero k0 e0 of
         Refl ->
@@ -735,7 +739,7 @@ substGAltRTyEnv c k0 e0 ur (SEx k : slots) pis env i ts ord r accXs accKos accEs
                                         Refl -> case shiftSubstEs Zero c LEZero (cohEvidence k0 e0) accEs of
                                             Refl -> case substParamsDUK Zero c k0 e0 ur env k of
                                                 Refl -> Refl
-substGAltRTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
+substGAltRTyEnv c k0 e0 ur (SEq k1 k2 (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
     case shiftCohEvidence Zero k0 e0 of
         Refl ->
             case substGAltRTyEnv @d @j (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
@@ -746,9 +750,11 @@ substGAltRTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) pis env i ts ord r accXs a
                                 Refl -> case shiftSubstTys Zero c LEZero (cohEvidence k0 e0) accXs of
                                     Refl -> case shiftSubstRArgs Zero c LEZero (cohEvidence k0 e0) accKos of
                                         Refl -> case shiftSubstEs Zero c LEZero (cohEvidence k0 e0) accEs of
-                                            Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
-                                                Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
-                                                    Refl -> Refl
+                                            Refl -> case substParamsDUK Zero c k0 e0 ur env k1 of
+                                                Refl -> case substParamsDUK Zero c k0 e0 ur env k2 of
+                                                    Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
+                                                        Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
+                                                            Refl -> Refl
 substGAltRTyEnv c k0 e0 ur (SEqR (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
     case shiftCohEvidence Zero k0 e0 of
         Refl ->
@@ -814,7 +820,7 @@ applyGAltR ::
     GadtRetSlots slots ->
     HasTypeM m sig g alt (galtRTy slots pis env i d j ts ord r accXs accKos accEs) ->
     SlotsOkM m sig g slots xs kos es env ->
-    HasTypeM m sig g (applySlots slots alt xs kos es) (TCoArr i (reflect (ECon d j ts ord (revAppendTys accXs xs) (revAppendRArgs accKos kos) (revAppendEs accEs es))) (shiftTy Zero r))
+    HasTypeM m sig g (applySlots slots alt xs kos es) (TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (reflect (ECon d j ts ord (revAppendTys accXs xs) (revAppendRArgs accKos kos) (revAppendEs accEs es))) (shiftTy Zero r))
 applyGAltR _ _ _ [] _ [] [] [] _ _ _ _ _ _ _ _ _ _ GRSNil dalt SlotsNil = dalt
 applyGAltR sig g alt (SEx _ : slots) pis (x : xs) kos es env i d j ts ord r accXs accKos accEs (GRSEx grs) dalt (SlotsEx kx rest) =
     case kindedCanon x kx of
@@ -850,7 +856,7 @@ applyGAltR sig g alt (SEx _ : slots) pis (x : xs) kos es env i d j ts ord r accX
                                                     grs
                                                     (TyTApp dalt kx)
                                                     rest
-applyGAltR sig g alt (SEq _ : slots) pis xs (RANom k : kos) es env i d j ts ord r accXs accKos accEs (GRSEq grs) dalt (SlotsEq dk rest) =
+applyGAltR sig g alt (SEq _ _ _ : slots) pis xs (RANom k : kos) es env i d j ts ord r accXs accKos accEs (GRSEq grs) dalt (SlotsEq dk rest) =
     case substGAltRTyEnv @d @j Zero (RANom k) (ETy unitBody) Refl slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
         Refl -> case substShiftArgs Zero (coerRepl k) env of
             Refl -> case substShiftTy Zero (coerRepl k) i of
@@ -1072,7 +1078,7 @@ kindSpineWalk TSizeInfty _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TSizeLt _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TSizeLe _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TSizeSub _ _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TDelayed _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TDelayed _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TSizeArr _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TArr _ _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPrim _) _ _ _ _ _ eq = case eq of {}
@@ -1082,7 +1088,7 @@ kindSpineWalk (TFam _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TAll _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TExists _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPi _ _ _ _ _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TCoArr _ _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArrR _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCast _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCApp _ _) _ _ _ _ _ eq = case eq of {}

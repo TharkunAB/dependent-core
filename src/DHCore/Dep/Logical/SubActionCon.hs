@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -133,12 +134,14 @@ actTyAtAll n c (SLCons k0 e0 rest) tm mf k b =
     case actTyAtAll n (Succ c) rest tm mf k b of
         Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
 
-actTyAtCoArr :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> actTyAt n c sl (TCoArr t1 t2 b) :~: TCoArr (actTyAt n c sl t1) (actTyAt n c sl t2) (actTyAt n (Succ c) sl b)
-actTyAtCoArr Zero _ SLNil _ _ _ = Refl
-actTyAtCoArr (Succ n) c SLNil v0 v1 v2 = case actTyAtCoArr n c SLNil v0 v1 v2 of Refl -> Refl
-actTyAtCoArr n c (SLCons k0 e0 rest) t1 t2 b =
-    case actTyAtCoArr n (Succ c) rest t1 t2 b of
-        Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
+actTyAtCoArr :: forall (k1 :: Kind) (k2 :: Kind). foreach (n :: Nat) (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> actTyAt n c sl (TCoArr k1 k2 t1 t2 b) :~: TCoArr (actKindAt n c sl k1) (actKindAt n c sl k2) (actTyAt n c sl t1) (actTyAt n c sl t2) (actTyAt n (Succ c) sl b)
+actTyAtCoArr @k1 @k2 n c sl t1 t2 b = case sl of
+    SLNil -> case n of
+        Zero -> Refl
+        Succ n' -> case actTyAtCoArr @k1 @k2 n' c SLNil t1 t2 b of Refl -> Refl
+    SLCons k0 e0 rest ->
+        case actTyAtCoArr @k1 @k2 n (Succ c) rest t1 t2 b of
+            Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
 
 actTyAtCoArrR :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> actTyAt n c sl (TCoArrR t1 t2 b) :~: TCoArrR (actTyAt n c sl t1) (actTyAt n c sl t2) (actTyAt n (Succ c) sl b)
 actTyAtCoArrR Zero _ SLNil _ _ _ = Refl

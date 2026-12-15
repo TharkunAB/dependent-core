@@ -19,6 +19,7 @@ import DHCore.Dep.Context (NoCoer (NCNil))
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.FunExt.Observation (observeJoin)
 import DHCore.Dep.FunExt.Tree (AllObservations)
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.Fundamental (logicalCanonicalData)
 import DHCore.Dep.Logical.NbE (CanonicalData (..), ClosedSteps, ncsToSteps, preserveSteps, stepsCaseScrut)
 import DHCore.Dep.Logical.Typing (Level (L0), LogicalHasType (LTyAppR), LogicalWfSig (..), logicalToHasType)
@@ -35,7 +36,7 @@ import Data.Type.Equality ((:~:) (Refl))
 type NominalEqualityDecl =
     MkDecl
         [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))]
-        [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
 
 -- | The case obtains the pointwise coercion and enters its typed arm with it.
 type PointwiseMatch :: Sig -> Ty -> Expr -> Expr -> Ty -> Ty -> Ty -> Expr -> Type
@@ -67,7 +68,7 @@ logicalPointwiseMatch sig d q proof arg out a lhs rhs arm wf@(MkLogicalWfSig _ w
         sig
         d
         [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))]
-        [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
         [a, lhs, rhs]
         (EApp proof arg)
         wf
@@ -96,7 +97,7 @@ pointwiseMatchObservations ::
     PointwiseMatch sig q proof arg out lhs rhs arm ->
     AllObservations sig (eraseTy lhs) (eraseTy rhs)
 pointwiseMatchObservations sig lhs rhs (MkLogicalWfSig rt ws _ lr) (PointwiseMatch co evidence _ _) depth =
-    observeJoin sig depth (eraseTy lhs) (eraseTy rhs) (joinNomSym (completeN sig rt [] co ws lr NCNil evidence))
+    observeJoin sig depth (eraseTy lhs) (eraseTy rhs) (joinNomSym (completeN sig rt [] co ws lr EmptyCtx NCNil evidence))
 
 -- | Type the residual Pair cast with the two selected pointwise coercions.
 pointwisePairCast ::

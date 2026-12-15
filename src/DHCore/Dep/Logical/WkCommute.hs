@@ -223,12 +223,12 @@ wkTyAtAll (WkLift w) = wkTyAtAll @(Succ c) @tm @mf @k @b w
 
 -- | 'wkTyAt' commutes with 'TCoArr'. The body is under one binder.
 wkTyAtCoArr ::
-    forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Ty).
+    forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Ty) (k1 :: Kind) (k2 :: Kind).
     foreach (w :: Wk) ->
-    wkTyAt w c (TCoArr t1 t2 b) :~: TCoArr (wkTyAt w c t1) (wkTyAt w c t2) (wkTyAt w (Succ c) b)
+    wkTyAt w c (TCoArr k1 k2 t1 t2 b) :~: TCoArr (wkKindAt w c k1) (wkKindAt w c k2) (wkTyAt w c t1) (wkTyAt w c t2) (wkTyAt w (Succ c) b)
 wkTyAtCoArr WkId = Refl
-wkTyAtCoArr (WkStep w) = case wkTyAtCoArr @c @t1 @t2 @b w of Refl -> Refl
-wkTyAtCoArr (WkLift w) = wkTyAtCoArr @(Succ c) @t1 @t2 @b w
+wkTyAtCoArr @c @t1 @t2 @b @k1 @k2 (WkStep w) = case wkTyAtCoArr @c @t1 @t2 @b @k1 @k2 w of Refl -> Refl
+wkTyAtCoArr @c @t1 @t2 @b @k1 @k2 (WkLift w) = wkTyAtCoArr @(Succ c) @t1 @t2 @b @k1 @k2 w
 
 -- | 'wkTyAt' commutes with 'TCoArrR'. The body is under one binder.
 wkTyAtCoArrR ::

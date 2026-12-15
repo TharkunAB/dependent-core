@@ -12,6 +12,7 @@ module DHCore.Dep.Logical.Open.FixNatR (
 ) where
 
 import DHCore.Dep.Context (Is (..))
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Logical.FixNat (SkelB (..), natCodes, skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actTyAtTCon)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), NatDecl, lamsE (..), lamsLen (..), natCaseR (..), natFixR (..), shiftLamBs (..))
@@ -20,7 +21,7 @@ import DHCore.Dep.Logical.Neutral (NeReach)
 import DHCore.Dep.Logical.Open.FixNat (natIndO)
 import DHCore.Dep.Logical.Open.FixNatN (wkRArgAtK)
 import DHCore.Dep.Logical.Open.Regularity (appLamRArg)
-import DHCore.Dep.Logical.Open.Relation (ArrValO (..), Red0O, RedArrO (..), World (..), red0Expand, worldNoCoer, worldOk, worldTarget, worldWk)
+import DHCore.Dep.Logical.Open.Relation (ArrValO (..), Red0O, RedArrO (..), World (..), red0Expand, worldNoCoer, worldOk, worldTarget, worldWfCtx, worldWk)
 import DHCore.Dep.Logical.Open.SemSub (wkActE, wkActTy, wkSL (..))
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), ncsSingle)
 import DHCore.Dep.Logical.Skeleton (SkelTy (..))
@@ -199,6 +200,7 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                                                                                                                                         rt
                                                                                                                                         g'
                                                                                                                                         ws
+                                                                                                                                        (relWfCtx g' (worldWfCtx sig wd))
                                                                                                                                         (worldNoCoer wd)
                                                                                                                                         d
                                                                                                                                         m

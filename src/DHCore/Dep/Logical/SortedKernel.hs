@@ -53,7 +53,7 @@ module DHCore.Dep.Logical.SortedKernel (
     kernelSorted (..),
 ) where
 
-import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
+import DHCore.Dep.Context (Is (..), coEnds (..), coEndsArgs (..), kcoEnds (..), kindOfD (..), rcoArgsEnds (..), rcoEnds (..), sizeSubEnds (..), subMultEnds (..), typeOfD (..))
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..), shiftTm4 (..))
 import DHCore.Dep.Ends (allFreshPlan (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), gadtCoArgs (..), gadtExArgsFrom (..), gadtFieldArgsFrom (..), nextVar (..), paramPatTy (..), paramPatTys (..), patternArgs (..), patternArgsFrom (..), patternTy (..), remainingVars (..))
@@ -438,6 +438,12 @@ wfkS sig g cx (KCoFun t1 t2 k) (WfKCoFun d1 d2 dk _) =
         s2 = hkS sig g cx t2 d2
      in sCon (aO s1 (aO s2 (aU (sTail (wfkS sig (ECoer t1 t2 : g) (cCo s1 s2 cx) k dk)) (nl g))))
 
+-- | A result kind is sorted.
+wrkS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> WfResultKind sig g k -> SortedIn g (toDescK k)
+wrkS sig g cx k (WRKBind wk) = wfkS sig g cx k wk
+wrkS _ g _ (KUnboxed _) WRKUnboxed = k0 (clsList g)
+wrkS sig g cx (KTy (TSolo a)) (WRKSoloIndex ka) = sCon (aO (soloTyS g (hkS sig g cx a ka)) (nl g))
+
 -- | A kind coercion is sorted.
 kcoS :: forall k1 k2. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (kco :: KCo) -> KCoHas sig g kco k1 k2 -> SortedIn g (toDescKCo kco)
 kcoS sig g cx (KCoRefl k) (KCRefl d) = sCon (aO (wfkS sig g cx k d) (nl g))
@@ -460,6 +466,7 @@ kcoS sig g cx (KCoCoFun e1 e2 kc) (KCCoFun dt1 ds1 _ _ _ _ _ _ d1 d2 d _) =
                     body = kcoS sig (ECoer t1 s1 : g) (cCo st1 ss1 cx) kc d
                  in sCon (aO (coS sig g cx e1 d1) (aO (coS sig g cx e2 d2) (aU (sTail body) (nl g))))
 kcoS sig g cx (KCoAllDom r) (KCAllDom d) = sCon (aO (rcoS sig g cx r d) (nl g))
+kcoS sig g cx (KCoKind co) (KCKind _ _ _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
 
 -- | Nominal coercion arguments are sorted.
 coArgsS ::
@@ -639,8 +646,8 @@ coS sig g cx (CoCApp cf c1 c2) (CCApp df k1 k2) =
                 let rg = relCtx g
                     rc = relSC g cx
                  in sCon (aO (coS sig g cx cf df) (aO (relS g (coS sig rg rc c1 d1)) (aO (relS g (coS sig rg rc c2 d2)) (nl g))))
-coS sig g cx (CoAppL co) (CAppL _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoAppR co) (CAppR _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoAppL co) (CAppL _ d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoAppR co) (CAppR _ d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoPro _ _ ts cs) (CPro d k1 _) =
     case k1 of
         KPro _ ka _ _ _ -> sCon (aM (kargsS sig g cx ts ka) (aM (coArgsS sig g cx cs d) (nl g)))
@@ -717,7 +724,7 @@ coS sig g cx (CoCoArr c1 c2 cb) (CCoArr dt ds _ _ _ _ d1 d2 db _) =
                  in sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (aU (sTail sb) (nl g))))
 coS sig g cx (CoPiDom co) (CPiDom d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoDom co) (CDom _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoCod co) (CCod d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoCod co) (CCod d _ _ _) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoInst c1 c2) (CInst d1 d2 _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoInstR c1 c2) (CInstR d1 d2 _ _) =
@@ -795,7 +802,7 @@ coS sig g cx (CoSizeSub c1 c2) (CSizeSub d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSizeSubL co) (CSizeSubL d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoSizeSubR co) (CSizeSubR d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoDelayed _ c1 c2) (CDelayed d1 d2 _ _ _ _) =
+coS sig g cx (CoDelayed _ c1 c2) (CDelayed d1 d2 _ _ _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoDelayedSize co) (CDelayedSize d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoDelayedFn co) (CDelayedFn d) = sCon (aO (rcoS sig g cx co d) (nl g))
@@ -834,7 +841,7 @@ hkS _ g _ TSizeInfty KSizeInfty = k0 (clsList g)
 hkS sig g cx (TSizeLt _ i j) (KSizeLt di dj) = sCon (aO (hkS sig g cx i di) (aO (hkS sig g cx j dj) (nl g)))
 hkS sig g cx (TSizeLe _ i j) (KSizeLe di dj) = sCon (aO (hkS sig g cx i di) (aO (hkS sig g cx j dj) (nl g)))
 hkS sig g cx (TSizeSub a b) (KSizeSub da db) = sCon (aO (hkS sig g cx a da) (aO (hkS sig g cx b db) (nl g)))
-hkS sig g cx (TDelayed _ i f) (KDelayed di df) = sCon (aO (hkS sig g cx i di) (aO (hkS sig g cx f df) (nl g)))
+hkS sig g cx (TDelayed _ mf i f) (KDelayed dmf di df) = sCon (aO (hkS sig g cx mf dmf) (aO (hkS sig g cx i di) (aO (hkS sig g cx f df) (nl g))))
 hkS sig g cx (TSizeArr p b) (KSizeArr dp db) = sCon (aO (hkS sig g cx p dp) (aO (hkS sig g cx b db) (nl g)))
 hkS sig g cx (TArr _ m mp a b) (KArr dm dmp da db) =
     sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (hkS sig g cx b db) (nl g)))))
@@ -847,10 +854,12 @@ hkS sig g cx (TExists _ k b) (KExists dk db) =
 hkS sig g cx (TPi _ _ mp a b) (KPi Refl dmp da db) =
     let sa = hkS sig g cx a da
      in sCon (aO (hkS sig g cx mp dmp) (aO sa (aU (sTail (hkS sig (ERet a : g) (cRe sa cx) b db)) (nl g))))
-hkS sig g cx (TCoArr t1 t2 b) (KCoArr d1 d2 db) =
-    let s1 = hkS sig g cx t1 d1
+hkS sig g cx (TCoArr k1 k2 t1 t2 b) (KCoArr wrk1 wrk2 d1 d2 db) =
+    let sk1 = wrkS sig g cx k1 wrk1
+        sk2 = wrkS sig g cx k2 wrk2
+        s1 = hkS sig g cx t1 d1
         s2 = hkS sig g cx t2 d2
-     in sCon (aO s1 (aO s2 (aU (sTail (hkS sig (ECoer t1 t2 : g) (cCo s1 s2 cx) b db)) (nl g))))
+     in sCon (aO sk1 (aO sk2 (aO s1 (aO s2 (aU (sTail (hkS sig (ECoer t1 t2 : g) (cCo s1 s2 cx) b db)) (nl g))))))
 hkS sig g cx (TCoArrR t1 t2 b) (KCoArrR d1 d2 db) =
     let s1 = hkS sig g cx t1 d1
         s2 = hkS sig g cx t2 d2
@@ -1041,20 +1050,22 @@ sizeSubS sig g cx (SubFun _ mf mp s1 s2) (SSubFun dmf dmp _ ka2 _ kb2 d1 d2) = c
                      in SizeSubSorted
                             (sCon (aO smf (aO smp (aO t1 (aO t2 (nl g))))))
                             (sCon (aO smf (aO smp (aO (hkS sig g cx a2 ka2) (aO (hkS sig g cx b2 kb2) (nl g))))))
-sizeSubS sig g cx (SubDelay s i k f hh le pw) (SSubDelay di dk df dh dle dpw) =
-    let sk = hkS sig g cx k dk
-        skd = sCon (aO (k0 (clsList g)) (nl g))
-        cx1 :: SortedCtx (EType (KTy TSize) : g)
-        cx1 = cTy skd cx
-        sv = sVar (EType (KTy TSize) : g) Zero EHere AccTy
-        sbound = sCon (aO sv (aO (case toShiftTy Zero k of Refl -> sortedShift0 (toDescTy k) sk) (nl (EType (KTy TSize) : g))))
-        cx2 :: SortedCtx (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
-        cx2 = cSO sbound cx1
-     in case sizeSubS sig (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g) cx2 pw dpw of
-            SizeSubSorted sp _ ->
-                SizeSubSorted
-                    (sCon (aO (hkS sig g cx i di) (aO sk (aO (hkS sig g cx f df) (aO (hkS sig g cx hh dh) (aO (sizeOrdS sig g cx le dle) (aUU (sTail (sTail sp)) (nl g))))))))
-                    (sCon (aO sk (aO (hkS sig g cx hh dh) (nl g))))
+sizeSubS sig g cx (SubDelay s i k f hh le pw) (SSubDelay _ dmf2 di dk df dh dle dpw) =
+    case kindOfD sig g hh dh of
+        Is (KFun mf2 _ _) ->
+            let sk = hkS sig g cx k dk
+                skd = sCon (aO (k0 (clsList g)) (nl g))
+                cx1 :: SortedCtx (EType (KTy TSize) : g)
+                cx1 = cTy skd cx
+                sv = sVar (EType (KTy TSize) : g) Zero EHere AccTy
+                sbound = sCon (aO sv (aO (case toShiftTy Zero k of Refl -> sortedShift0 (toDescTy k) sk) (nl (EType (KTy TSize) : g))))
+                cx2 :: SortedCtx (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+                cx2 = cSO sbound cx1
+             in case sizeSubS sig (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g) cx2 pw dpw of
+                    SizeSubSorted sp _ ->
+                        SizeSubSorted
+                            (sCon (aO (hkS sig g cx i di) (aO sk (aO (hkS sig g cx f df) (aO (hkS sig g cx hh dh) (aO (sizeOrdS sig g cx le dle) (aUU (sTail (sTail sp)) (nl g))))))))
+                            (sCon (aO (hkS sig g cx mf2 dmf2) (aO sk (aO (hkS sig g cx hh dh) (nl g)))))
 sizeSubS sig g cx (SubCov _ d pre post i j ev) (SSubCov _ _ _ ka1 ka2 di dj _ dev) =
     let s1 = hkS sig g cx (tConApp d (appendTys pre (i : post))) ka1
         s2 = hkS sig g cx (tConApp d (appendTys pre (j : post))) ka2
@@ -1131,9 +1142,10 @@ closeCoTargetS sig g cx (CCTCon d pre post plans) (CCTOkCon ld _ _ kInf _ ccons)
                             ( sCon (aM sPre (aM (tmsTl sRest) (aM (closeCoConsS sig g cx cs plans ccons) (nl g))))
                             , sInf
                             )
-closeCoTargetS sig g cx (CCTDelay fn) (CCTOkDelay kf) =
-    let sfn = hkS sig g cx fn kf
-     in (sCon (aO sfn (nl g)), sCon (aO (k0 (clsList g)) (aO sfn (nl g))))
+closeCoTargetS sig g cx (CCTDelay mf fn) (CCTOkDelay kmf kf) =
+    let smf = hkS sig g cx mf kmf
+        sfn = hkS sig g cx fn kf
+     in (sCon (aO smf (aO sfn (nl g))), sCon (aO smf (aO (k0 (clsList g)) (aO sfn (nl g)))))
 closeCoTargetS sig g cx (CCTArr _ mf mp a tgt) (CCTOkArr kmf kmp ka dok) =
     let smf = hkS sig g cx mf kmf
         smp = hkS sig g cx mp kmp
@@ -1213,17 +1225,21 @@ tyS sig g cx (ETApp e t) (TyTApp de dt) = case typeOfD sig g e de of
              in TyS
                     (sCon (aO se (aO st (nl g))))
                     (instTySorted (clsList g) b t (argUnderOneInv (argsHead (argsTail (argsTail (sConInv te))))) st)
-tyS sig g cx (ECoLam t1 t2 e) (TyCoLam d1 d2 db de) =
-    let s1 = hkS sig g cx t1 d1
-        s2 = hkS sig g cx t2 d2
-        cx1 :: SortedCtx (ECoer t1 t2 : g)
-        cx1 = cCo s1 s2 cx
-     in case typeOfD sig (ECoer t1 t2 : g) e de of
-            Is b -> case tyS sig (ECoer t1 t2 : g) cx1 e de of
-                TyS se _ ->
-                    TyS
-                        (sCon (aO s1 (aO s2 (aU (sTail se) (nl g)))))
-                        (sCon (aO s1 (aO s2 (aU (sTail (hkS sig (ECoer t1 t2 : g) cx1 b db)) (nl g)))))
+tyS sig g cx (ECoLam t1 t2 e) (TyCoLam wrk1 wrk2 d1 d2 db de) =
+    case (kindOfD sig g t1 d1, kindOfD sig g t2 d2) of
+        (Is k1, Is k2) ->
+            let sk1 = wrkS sig g cx k1 wrk1
+                sk2 = wrkS sig g cx k2 wrk2
+                s1 = hkS sig g cx t1 d1
+                s2 = hkS sig g cx t2 d2
+                cx1 :: SortedCtx (ECoer t1 t2 : g)
+                cx1 = cCo s1 s2 cx
+             in case typeOfD sig (ECoer t1 t2 : g) e de of
+                    Is b -> case tyS sig (ECoer t1 t2 : g) cx1 e de of
+                        TyS se _ ->
+                            TyS
+                                (sCon (aO s1 (aO s2 (aU (sTail se) (nl g)))))
+                                (sCon (aO sk1 (aO sk2 (aO s1 (aO s2 (aU (sTail (hkS sig (ECoer t1 t2 : g) cx1 b db)) (nl g)))))))
 tyS sig g cx (ECoLamR t1 t2 e) (TyCoLamR d1 d2 db de) =
     let s1 = hkS sig g cx t1 d1
         s2 = hkS sig g cx t2 d2
@@ -1335,12 +1351,12 @@ tyS sig g cx (EUnpackPack mp schema@(TExists _ k b) w payload body) (TyUnpackPac
                                         )
                                         sr
 tyS sig g cx (ECoApp f co) (TyCoApp df dco) = case typeOfD sig g f df of
-    Is (TCoArr _ _ b) -> case tyS sig g cx f df of
+    Is (TCoArr _ _ _ _ b) -> case tyS sig g cx f df of
         TyS sf tf ->
             let sco = coS sig g cx co dco
              in TyS
                     (sCon (aO sf (aO sco (nl g))))
-                    (instCoSorted (clsList g) b co (argUnderOneInv (argsHead (argsTail (argsTail (sConInv tf))))) sco)
+                    (instCoSorted (clsList g) b co (argUnderOneInv (argsHead (argsTail (argsTail (argsTail (argsTail (sConInv tf))))))) sco)
 tyS sig g cx (ECoAppR f co) (TyCoAppR df dco) = case typeOfD sig g f df of
     Is (TCoArrR _ _ b) -> case tyS sig g cx f df of
         TyS sf tf ->
@@ -1433,16 +1449,19 @@ tyS sig g cx (ESizeOrdApp f ev) (TySizeOrdApp df dev) = case tyS sig g cx f df o
 tyS sig g cx (ESizeSubApp f sc) (TySizeSubApp df dsc) = case tyS sig g cx f df of
     TyS sf tf -> case sizeSubS sig g cx sc dsc of
         SizeSubSorted s _ -> TyS (sCon (aO sf (aO s (nl g)))) (argOneInv (argsHead (argsTail (sConInv tf))))
-tyS sig g cx (EDelay _ i f body) (TyDelay di df db) =
-    let si = hkS sig g cx i di
-        sf = hkS sig g cx f df
-     in TyS (sCon (aO si (aO sf (aO (sj (tyS sig g cx body db)) (nl g))))) (sCon (aO si (aO sf (nl g))))
+tyS sig g cx (EDelay _ i f body) (TyDelay dmf di df db) =
+    case kindOfD sig g f df of
+        Is (KFun mf _ _) ->
+            let smf = hkS sig g cx mf dmf
+                si = hkS sig g cx i di
+                sf = hkS sig g cx f df
+             in TyS (sCon (aO si (aO sf (aO (sj (tyS sig g cx body db)) (nl g))))) (sCon (aO smf (aO si (aO sf (nl g)))))
 tyS sig g cx (EForce j ev d) (TyForce dd dj dev) = case tyS sig g cx d dd of
     TyS sd td ->
         let sjj = hkS sig g cx j dj
          in TyS
                 (sCon (aO sjj (aO (sizeOrdS sig g cx ev dev) (aO sd (nl g)))))
-                (sCon (aO (argOneInv (argsHead (argsTail (sConInv td)))) (aO sjj (nl g))))
+                (sCon (aO (argOneInv (argsHead (argsTail (argsTail (sConInv td))))) (aO sjj (nl g))))
 tyS sig g cx (ECoerceSize e sc) (TyCoerceSize de dsc) = case sizeSubS sig g cx sc dsc of
     SizeSubSorted s sb -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO s (nl g)))) sb
 tyS sig g cx (ECloseCo tgt body) (TyCloseCo dok db) =

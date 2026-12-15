@@ -14,6 +14,7 @@ module DHCore.Dep.Logical.Open.Canonical (
 
 import DHCore.Dep.Context
 import DHCore.Dep.Erase (eraseTys (..))
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.NbE (CanonicalData (..), SubList (..), skel0ConAppEq, tConAppAbsurd (..), tConAppInj)
 import DHCore.Dep.Logical.Neutral (FieldsStuck (..), Ne (..), NeReach (..))
 import DHCore.Dep.Logical.Open.Elim (allCastClosedRed0, reflect0)
@@ -114,6 +115,7 @@ logicalCanonicalDataO sig d ks _ ts lvl e (MkLogicalWfSig rt ws ls lr) ld de =
                 ts
                 e
                 ws
+                EmptyCtx
                 NCNil
                 (allCastClosedRed0 sig rt (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys ts))) (declBases sig rt d)) [])
                 (logicalToHasType sig de)

@@ -98,9 +98,13 @@ module DHCore.Dep.Lemmas (
     shiftAppendTys (..),
     substAppendTys (..),
     shiftApplyTyArgs (..),
+    shiftApplyTyArgsE (..),
     substApplyTyArgs (..),
+    substApplyTyArgsE (..),
     shiftTConApp (..),
+    shiftTConAppE (..),
     substTConApp (..),
+    substTConAppE (..),
     shiftCloseCoInftyTy (..),
     shiftCloseCoBodyTy (..),
     substCloseCoInftyTy (..),
@@ -918,24 +922,42 @@ shiftApplyTyArgs :: foreach (c :: Nat) (f :: Ty) (ts :: List Ty) -> shiftTy c (a
 shiftApplyTyArgs _ _ [] = Refl
 shiftApplyTyArgs c f (t : ts) = shiftApplyTyArgs c (TApp f t) ts
 
+-- | Shifting commutes with 'applyTyArgs' when the head type is erased.
+shiftApplyTyArgsE :: forall (f :: Ty). foreach (c :: Nat) (ts :: List Ty) -> shiftTy c (applyTyArgs f ts) :~: applyTyArgs (shiftTy c f) (shiftTys c ts)
+shiftApplyTyArgsE _ [] = Refl
+shiftApplyTyArgsE c (t : ts) = shiftApplyTyArgsE @(TApp f t) c ts
+
 -- | Substitution commutes with 'applyTyArgs'.
 substApplyTyArgs :: foreach (c :: Nat) (s :: Repl) (f :: Ty) (ts :: List Ty) -> substTy c s (applyTyArgs f ts) :~: applyTyArgs (substTy c s f) (substTys c s ts)
 substApplyTyArgs _ _ _ [] = Refl
 substApplyTyArgs c s f (t : ts) = substApplyTyArgs c s (TApp f t) ts
 
+-- | Substitution commutes with 'applyTyArgs' when the head type is erased.
+substApplyTyArgsE :: forall (f :: Ty). foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> substTy c s (applyTyArgs f ts) :~: applyTyArgs (substTy c s f) (substTys c s ts)
+substApplyTyArgsE _ _ [] = Refl
+substApplyTyArgsE c s (t : ts) = substApplyTyArgsE @(TApp f t) c s ts
+
 -- | Shifting commutes with 'tConApp'.
 shiftTConApp :: foreach (c :: Nat) (d :: Nat) (ts :: List Ty) -> shiftTy c (tConApp d ts) :~: tConApp d (shiftTys c ts)
 shiftTConApp c d ts = shiftApplyTyArgs c (TCon d) ts
+
+-- | Shifting commutes with 'tConApp' when the constructor index is erased.
+shiftTConAppE :: forall (d :: Nat). foreach (c :: Nat) (ts :: List Ty) -> shiftTy c (tConApp d ts) :~: tConApp d (shiftTys c ts)
+shiftTConAppE c ts = shiftApplyTyArgsE @(TCon d) c ts
 
 -- | Substitution commutes with 'tConApp'.
 substTConApp :: foreach (c :: Nat) (s :: Repl) (d :: Nat) (ts :: List Ty) -> substTy c s (tConApp d ts) :~: tConApp d (substTys c s ts)
 substTConApp c s d ts = substApplyTyArgs c s (TCon d) ts
 
+-- | Substitution commutes with 'tConApp' when the constructor index is erased.
+substTConAppE :: forall (d :: Nat). foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> substTy c s (tConApp d ts) :~: tConApp d (substTys c s ts)
+substTConAppE c s ts = substApplyTyArgsE @(TCon d) c s ts
+
 -- | Shifting commutes with 'closeCoInftyTy'.
 shiftCloseCoInftyTy :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> shiftTy c (closeCoInftyTy tgt) :~: closeCoInftyTy (shiftCloseCoTarget c tgt)
 shiftCloseCoInftyTy c (CCTCon d pre post _) = case shiftTConApp c d (appendTys pre (TSizeInfty : post)) of
     Refl -> case shiftAppendTys c pre (TSizeInfty : post) of Refl -> Refl
-shiftCloseCoInftyTy _ (CCTDelay _) = Refl
+shiftCloseCoInftyTy _ (CCTDelay _ _) = Refl
 shiftCloseCoInftyTy c (CCTArr _ _ _ _ tgt) = case shiftCloseCoInftyTy c tgt of Refl -> Refl
 
 -- | Shifting commutes with 'closeCoBodyTy' under index 0.
@@ -944,7 +966,8 @@ shiftCloseCoBodyTy c (CCTCon d pre post _) = case shiftTConApp (Succ c) d (appen
     Refl -> case shiftAppendTys (Succ c) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
         Refl -> case shiftShiftTys (LEZero :: LE Zero c) pre of
             Refl -> case shiftShiftTys (LEZero :: LE Zero c) post of Refl -> Refl
-shiftCloseCoBodyTy c (CCTDelay fn) = case shiftShiftTy (LEZero :: LE Zero c) fn of Refl -> Refl
+shiftCloseCoBodyTy c (CCTDelay mf fn) = case shiftShiftTy (LEZero :: LE Zero c) mf of
+    Refl -> case shiftShiftTy (LEZero :: LE Zero c) fn of Refl -> Refl
 shiftCloseCoBodyTy c (CCTArr _ mf mp a tgt) =
     case shiftShiftTy (LEZero :: LE Zero c) mf of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) mp of
@@ -955,7 +978,7 @@ shiftCloseCoBodyTy c (CCTArr _ mf mp a tgt) =
 substCloseCoInftyTy :: foreach (c :: Nat) (s :: Repl) (tgt :: CloseCoTarget) -> substTy c s (closeCoInftyTy tgt) :~: closeCoInftyTy (substCloseCoTarget c s tgt)
 substCloseCoInftyTy c s (CCTCon d pre post _) = case substTConApp c s d (appendTys pre (TSizeInfty : post)) of
     Refl -> case substAppendTys c s pre (TSizeInfty : post) of Refl -> Refl
-substCloseCoInftyTy _ _ (CCTDelay _) = Refl
+substCloseCoInftyTy _ _ (CCTDelay _ _) = Refl
 substCloseCoInftyTy c s (CCTArr _ _ _ _ tgt) = case substCloseCoInftyTy c s tgt of Refl -> Refl
 
 -- | Substitution commutes with 'closeCoBodyTy' under index 0.
@@ -964,7 +987,8 @@ substCloseCoBodyTy c s (CCTCon d pre post _) = case substTConApp (Succ c) (shift
     Refl -> case substAppendTys (Succ c) (shiftRepl Zero s) (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post) of
         Refl -> case shiftSubstTys Zero c LEZero s pre of
             Refl -> case shiftSubstTys Zero c LEZero s post of Refl -> Refl
-substCloseCoBodyTy c s (CCTDelay fn) = case shiftSubstTy Zero c LEZero s fn of Refl -> Refl
+substCloseCoBodyTy c s (CCTDelay mf fn) = case shiftSubstTy Zero c LEZero s mf of
+    Refl -> case shiftSubstTy Zero c LEZero s fn of Refl -> Refl
 substCloseCoBodyTy c s (CCTArr _ mf mp a tgt) =
     case shiftSubstTy Zero c LEZero s mf of
         Refl -> case shiftSubstTy Zero c LEZero s mp of

@@ -52,7 +52,7 @@ import DHCoreHost.OHS (
  )
 import Data.List (isInfixOf)
 import Data.Nat.Dependent (Nat (..))
-import qualified Data.Set as Set
+import Data.Set qualified as Set
 import System.Environment (getArgs)
 
 n0, n1 :: Nat
@@ -133,7 +133,7 @@ transparentGroupSample =
             [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
             , MkDecl [] [MkCon [], MkCon []]
             , MkDecl [] [MkCon [SField TMultMany arrTy, SField TMultMany arrTy]]
-            , MkDecl [KTy boolTy] [MkCon [SEq (MkEqn (TVar (ix 0)) trueTy)]]
+            , MkDecl [KTy boolTy] [MkCon [SEq (KTy boolTy) (KTy boolTy) (MkEqn (TVar (ix 0)) trueTy)]]
             ]
         decls =
             [ DeclDef (DKTyCon modName "Nat" []) (sig !! 0) zeroFingerprint

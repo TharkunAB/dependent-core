@@ -50,7 +50,12 @@ module DHCore.Dep.Step (
     funViewMultUnique (..),
     CtxAgree (..),
     ctxAgreeSym,
+    ctxAgreeRel,
     ctxAgreeLookup,
+    kindUniqueAgree,
+    kindUnique (..),
+    tyUniqueAgree,
+    tyUnique (..),
     kcoUniqueAgree,
     kcoUnique (..),
     coUniqueAgree,
@@ -61,8 +66,11 @@ module DHCore.Dep.Step (
     rcoUnique (..),
     rcoArgsUniqueAgree,
     rcoArgsUnique (..),
+    subMultUniqueAgree,
     subMultUnique (..),
+    sizeOrdUniqueAgree,
     sizeOrdUnique (..),
+    sizeSubUniqueAgree,
     sizeSubUnique (..),
     valueNoStepAgree,
     valueNoStep (..),
@@ -72,9 +80,10 @@ module DHCore.Dep.Step (
     stepTarget (..),
 ) where
 
-import DHCore.Dep.Context (coEnds, isConSpineVal, lookupEntryUnique, rcoEnds)
+import DHCore.Dep.Context (Is (..), coEnds, isConSpineVal, lookupEntryUnique, rcoEnds)
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (neqIrrefl)
+import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (FunView (..))
@@ -220,6 +229,13 @@ ctxAgreeSym CtxAgreeNilL = CtxAgreeNilR
 ctxAgreeSym CtxAgreeNilR = CtxAgreeNilL
 ctxAgreeSym (CtxAgreeCons ag) = CtxAgreeCons (ctxAgreeSym ag)
 
+-- | Relevance lifting preserves context agreement.
+ctxAgreeRel :: CtxAgree g1 g2 -> CtxAgree (relCtx g1) (relCtx g2)
+ctxAgreeRel CtxAgreeRefl = CtxAgreeRefl
+ctxAgreeRel CtxAgreeNilL = CtxAgreeNilL
+ctxAgreeRel CtxAgreeNilR = CtxAgreeNilR
+ctxAgreeRel (CtxAgreeCons ag) = CtxAgreeCons (ctxAgreeRel ag)
+
 -- | Agreeing contexts assign equal entries at any shared variable index.
 ctxAgreeLookup :: CtxAgree g1 g2 -> LookupEntry g1 x en1 -> LookupEntry g2 x en2 -> en1 :~: en2
 ctxAgreeLookup CtxAgreeRefl l1 l2 = lookupEntryUnique l1 l2
@@ -227,6 +243,174 @@ ctxAgreeLookup CtxAgreeNilL l1 _ = case l1 of {}
 ctxAgreeLookup CtxAgreeNilR _ l2 = case l2 of {}
 ctxAgreeLookup (CtxAgreeCons _) EHere EHere = Refl
 ctxAgreeLookup (CtxAgreeCons ag) (EThere l1) (EThere l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+
+-- | Injectivity of 'shiftTy'.
+shiftTyInj :: foreach (c :: Nat) (t1 :: Ty) (t2 :: Ty) -> shiftTy c t1 :~: shiftTy c t2 -> t1 :~: t2
+shiftTyInj c t1 t2 eq =
+    case substShiftTy c (coerRepl (CoRefl unitBody)) t1 of
+        Refl -> case substShiftTy c (coerRepl (CoRefl unitBody)) t2 of
+            Refl -> case eq of Refl -> Refl
+
+-- | 'PackedWitness' determines the witness type uniquely from the package syntax.
+packedWitnessUnique :: PackedWitness sig g1 t schema w1 -> PackedWitness sig g2 t schema w2 -> w1 :~: w2
+packedWitnessUnique (BareWitness _) (BareWitness _) = Refl
+packedWitnessUnique (CastWitness _ _) (CastWitness _ _) = Refl
+
+-- | Kinding is unique across agreeing contexts.
+kindUniqueAgree :: CtxAgree g1 g2 -> HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2
+kindUniqueAgree ag (KVarT l1) (KVarT l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+kindUniqueAgree ag (KVarT l1) (KVarTR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarT l1) (KVarR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarT l1) (KVarO l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarTR l1) (KVarT l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarTR l1) (KVarTR l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+kindUniqueAgree ag (KVarTR l1) (KVarR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarTR l1) (KVarO l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarR l1) (KVarT l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarR l1) (KVarTR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarR l1) (KVarR l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+kindUniqueAgree ag (KVarR l1) (KVarO l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarO l1) (KVarT l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarO l1) (KVarTR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarO l1) (KVarR l2) = case ctxAgreeLookup ag l1 l2 of {}
+kindUniqueAgree ag (KVarO l1) (KVarO l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+kindUniqueAgree ag (KHidden _ d1) (KHidden _ d2) = case tyUniqueAgree (ctxAgreeRel ag) d1 d2 of Refl -> Refl
+kindUniqueAgree _ (KFamily _ _) (KFamily _ _) = Refl
+kindUniqueAgree _ (KIdxFamily l1 _ _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
+kindUniqueAgree _ (KFamily l1 _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of {}
+kindUniqueAgree _ (KIdxFamily l1 _ _) (KFamily l2 _) = case lookupUnique l1 l2 of {}
+kindUniqueAgree _ KPrim KPrim = Refl
+kindUniqueAgree _ (KArrPrim _ _ _) (KArrPrim _ _ _) = Refl
+kindUniqueAgree _ (KArrPrim _ _ _) (KArr _ _ _ _) = Refl
+kindUniqueAgree _ (KArr _ _ _ _) (KArrPrim _ _ _) = Refl
+kindUniqueAgree _ (KArr _ _ _ _) (KArr _ _ _ _) = Refl
+kindUniqueAgree _ (KArrSolo _ _ _ _) (KArrSolo _ _ _ _) = Refl
+kindUniqueAgree _ (KArrSolo _ _ _ _) (KArr _ _ _ _) = Refl
+kindUniqueAgree _ (KArr _ _ _ _) (KArrSolo _ _ _ _) = Refl
+kindUniqueAgree _ (KSolo _) (KSolo _) = Refl
+kindUniqueAgree _ KMatchability KMatchability = Refl
+kindUniqueAgree _ KMultiplicity KMultiplicity = Refl
+kindUniqueAgree _ KMultOne KMultOne = Refl
+kindUniqueAgree _ KMultMany KMultMany = Refl
+kindUniqueAgree _ (KMultMul _ _) (KMultMul _ _) = Refl
+kindUniqueAgree _ KSize KSize = Refl
+kindUniqueAgree _ KExtSize KExtSize = Refl
+kindUniqueAgree _ KSize0 KSize0 = Refl
+kindUniqueAgree _ (KSizeUp _) (KSizeUp _) = Refl
+kindUniqueAgree _ (KSizeMax _ _) (KSizeMax _ _) = Refl
+kindUniqueAgree _ (KSizeFin _) (KSizeFin _) = Refl
+kindUniqueAgree _ KSizeInfty KSizeInfty = Refl
+kindUniqueAgree _ (KSizeLt _ _) (KSizeLt _ _) = Refl
+kindUniqueAgree _ (KSizeLe _ _) (KSizeLe _ _) = Refl
+kindUniqueAgree _ (KSizeSub _ _) (KSizeSub _ _) = Refl
+kindUniqueAgree _ (KDelayed _ _ _) (KDelayed _ _ _) = Refl
+kindUniqueAgree _ (KSizeArr _ _) (KSizeArr _ _) = Refl
+kindUniqueAgree _ (KAll _ _ _) (KAll _ _ _) = Refl
+kindUniqueAgree _ (KExists _ _) (KExists _ _) = Refl
+kindUniqueAgree _ (KPi _ _ _ _) (KPi _ _ _ _) = Refl
+kindUniqueAgree _ (KCoArr _ _ _ _ _) (KCoArr _ _ _ _ _) = Refl
+kindUniqueAgree _ (KCoArrR _ _ _) (KCoArrR _ _ _) = Refl
+kindUniqueAgree _ (KCon l1) (KCon l2) = case lookupUnique l1 l2 of Refl -> Refl
+kindUniqueAgree ag (KApp hf1 _ _) (KApp hf2 _ _) = case kindUniqueAgree ag hf1 hf2 of Refl -> Refl
+kindUniqueAgree ag (KCApp hf1 _ _) (KCApp hf2 _ _) = case kindUniqueAgree ag hf1 hf2 of Refl -> Refl
+kindUniqueAgree ag (KCast _ _ hk1) (KCast _ _ hk2) = case kcoUniqueAgree ag hk1 hk2 of Eq2 _ Refl -> Refl
+kindUniqueAgree _ (KPro _ _ _ _ _) (KPro _ _ _ _ _) = Refl
+kindUniqueAgree ag (KTm d1 _) (KTm d2 _) = case tyUniqueAgree (ctxAgreeRel ag) d1 d2 of Refl -> Refl
+
+-- | Typing is unique across agreeing contexts.
+tyUniqueAgree :: CtxAgree g1 g2 -> HasTypeM m1 sig g1 e a1 -> HasTypeM m2 sig g2 e a2 -> a1 :~: a2
+tyUniqueAgree _ TyIntAdd{} TyIntAdd{} = Refl
+tyUniqueAgree ag (TySolo _ d1) (TySolo _ d2) = case tyUniqueAgree ag d1 d2 of Refl -> Refl
+tyUniqueAgree ag (TyCaseSolo _ _ da1 _) (TyCaseSolo _ _ da2 _) = case tyUniqueAgree ag da1 da2 of Refl -> Refl
+tyUniqueAgree ag (TyVar l1) (TyVar l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+tyUniqueAgree ag (TyVar l1) (TyVarR l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVar l1) (TyVarTR l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVarR l1) (TyVar l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVarR l1) (TyVarR l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+tyUniqueAgree ag (TyVarR l1) (TyVarTR l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVarTR l1) (TyVar l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVarTR l1) (TyVarR l2) = case ctxAgreeLookup ag l1 l2 of {}
+tyUniqueAgree ag (TyVarTR l1) (TyVarTR l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+tyUniqueAgree _ TyMatch TyMatch = Refl
+tyUniqueAgree _ TyMultOne TyMultOne = Refl
+tyUniqueAgree _ TyMultMany TyMultMany = Refl
+tyUniqueAgree _ (TyMultMul _ _) (TyMultMul _ _) = Refl
+tyUniqueAgree _ TySize0 TySize0 = Refl
+tyUniqueAgree _ (TySizeUp _) (TySizeUp _) = Refl
+tyUniqueAgree _ (TySizeMax _ _) (TySizeMax _ _) = Refl
+tyUniqueAgree _ (TySizeFin _) (TySizeFin _) = Refl
+tyUniqueAgree _ TySizeInfty TySizeInfty = Refl
+tyUniqueAgree ag (TySizeOrdLam _ _ (Is r1) _ d1) (TySizeOrdLam _ _ (Is r2) _ d2) =
+    case shiftTyInj Zero r1 r2 (tyUniqueAgree (CtxAgreeCons ag) d1 d2) of Refl -> Refl
+tyUniqueAgree ag (TySizeSubLam _ _ (Is r1) _ d1) (TySizeSubLam _ _ (Is r2) _ d2) =
+    case shiftTyInj Zero r1 r2 (tyUniqueAgree (CtxAgreeCons ag) d1 d2) of Refl -> Refl
+tyUniqueAgree ag (TySizeOrdApp df1 _) (TySizeOrdApp df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TySizeSubApp df1 _) (TySizeSubApp df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TyDelay _ _ kf1 _) (TyDelay _ _ kf2 _) = case kindUniqueAgree ag kf1 kf2 of Refl -> Refl
+tyUniqueAgree ag (TyForce dd1 _ _) (TyForce dd2 _ _) = case tyUniqueAgree ag dd1 dd2 of Refl -> Refl
+tyUniqueAgree ag (TyCoerceSize _ d1) (TyCoerceSize _ d2) = case sizeSubUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree _ (TyCloseCo _ _) (TyCloseCo _ _) = Refl
+tyUniqueAgree _ TyLit TyLit = Refl
+tyUniqueAgree ag (TyLam _ _ d1 _) (TyLam _ _ d2 _) = case tyUniqueAgree (CtxAgreeCons ag) d1 d2 of Refl -> Refl
+tyUniqueAgree ag (TyLamR _ _ _ d1) (TyLamR _ _ _ d2) = case tyUniqueAgree (CtxAgreeCons ag) d1 d2 of Refl -> Refl
+tyUniqueAgree ag (TyApp df1 _) (TyApp df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TyApp df1 _) (TyAppR df2 _) = case tyUniqueAgree ag df1 df2 of {}
+tyUniqueAgree ag (TyAppR df1 _) (TyApp df2 _) = case tyUniqueAgree ag df1 df2 of {}
+tyUniqueAgree ag (TyAppR df1 _) (TyAppR df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TyTLam _ _ d1) (TyTLam _ _ d2) = case tyUniqueAgree (CtxAgreeCons ag) d1 d2 of Refl -> Refl
+tyUniqueAgree ag (TyTApp de1 _) (TyTApp de2 _) = case tyUniqueAgree ag de1 de2 of Refl -> Refl
+tyUniqueAgree ag (TyCoLam _ _ kt1a kt2a _ d1) (TyCoLam _ _ kt1b kt2b _ d2) =
+    case kindUniqueAgree ag kt1a kt1b of
+        Refl -> case kindUniqueAgree ag kt2a kt2b of
+            Refl -> case tyUniqueAgree (CtxAgreeCons ag) d1 d2 of Refl -> Refl
+tyUniqueAgree ag (TyCoLamR _ _ _ d1) (TyCoLamR _ _ _ d2) = case tyUniqueAgree (CtxAgreeCons ag) d1 d2 of Refl -> Refl
+tyUniqueAgree _ (TyPack _ _ _) (TyPack _ _ _) = Refl
+tyUniqueAgree _ (TyUnpack _ _ _ _ _) (TyUnpack _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyPrivateField _ _ _ _ _) (TyPrivateField _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyObservedCase _ _ _ _ _ _ _ _ _ _) (TyObservedCase _ _ _ _ _ _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyObservedField obs1 _ _ _) (TyObservedField obs2 _ _ _) = case packedWitnessUnique obs1 obs2 of Refl -> Refl
+tyUniqueAgree _ (TyUnpackNested _ _ _ _ _ _ _ _) (TyUnpackNested _ _ _ _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyUnpackCase _ _ _ _ _ _ _ _) (TyUnpackCase _ _ _ _ _ _ _ _) = Refl
+tyUniqueAgree ag (TyUnpackPack _ (Is r1) _ db1) (TyUnpackPack _ (Is r2) _ db2) =
+    shiftTyInj Zero r1 r2 (shiftTyInj Zero (shiftTy Zero r1) (shiftTy Zero r2) (tyUniqueAgree (CtxAgreeCons (CtxAgreeCons ag)) db1 db2))
+tyUniqueAgree ag (TyCoApp df1 _) (TyCoApp df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TyCoAppR df1 _) (TyCoAppR df2 _) = case tyUniqueAgree ag df1 df2 of Refl -> Refl
+tyUniqueAgree ag (TyCastPrim _ d1) (TyCastPrim _ d2) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastPrim _ d1) (TyCast _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCast _ d1 _) (TyCastPrim _ d2) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCast _ d1 _) (TyCast _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastSolo _ d1 _) (TyCastSolo _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastSolo _ d1 _) (TyCast _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCast _ d1 _) (TyCastSolo _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastSolo _ d1 _) (TyCastPrim _ d2) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastPrim _ d1) (TyCastSolo _ d2 _) = case coUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRPrim _ d1) (TyCastRPrim _ d2) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRPrim _ d1) (TyCastR _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastR _ d1 _) (TyCastRPrim _ d2) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastR _ d1 _) (TyCastR _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRSolo _ d1 _) (TyCastRSolo _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRSolo _ d1 _) (TyCastR _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastR _ d1 _) (TyCastRSolo _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRSolo _ d1 _) (TyCastRPrim _ d2) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TyCastRPrim _ d1) (TyCastRSolo _ d2 _) = case rcoUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree ag (TySubMult _ d1) (TySubMult _ d2) = case subMultUniqueAgree ag d1 d2 of Eq2 _ eq -> eq
+tyUniqueAgree _ (TyCon _ _ _ _) (TyCon _ _ _ _) = Refl
+tyUniqueAgree _ (TyCaseMatch _ _ _ _) (TyCaseMatch _ _ _ _) = Refl
+tyUniqueAgree _ (TyCaseLit _ _ _ _ _) (TyCaseLit _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyCase _ _ _ _ _ _) (TyCase _ _ _ _ _ _) = Refl
+tyUniqueAgree _ (TyCaseR _ _ _ _ _ _ _ _) (TyCaseR _ _ _ _ _ _ _ _) = Refl
+tyUniqueAgree ag (TyLet _ _ _ db1 _ _) (TyLet _ _ _ db2 _ _) = case tyUniqueAgree (CtxAgreeCons ag) db1 db2 of Refl -> Refl
+tyUniqueAgree _ (TyFix _ _) (TyFix _ _) = Refl
+tyUniqueAgree _ (TyAbsurd _ _ _) (TyAbsurd _ _ _) = Refl
+tyUniqueAgree _ (TyIdxFamily l1 _ _) (TyIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
+
+-- | Kinding is unique in every context @g@.
+kindUnique :: HasKind sig g t k1 -> HasKind sig g t k2 -> k1 :~: k2
+kindUnique = kindUniqueAgree CtxAgreeRefl
+
+-- | Typing is unique in every context @g@.
+tyUnique :: HasTypeM m1 sig g e a1 -> HasTypeM m2 sig g e a2 -> a1 :~: a2
+tyUnique = tyUniqueAgree CtxAgreeRefl
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUniqueAgree :: CtxAgree g1 g2 -> KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2
@@ -248,6 +432,10 @@ kcoUniqueAgree ag (KCCoFun _ _ _ _ _ _ _ _ e1a e2a ka _) (KCCoFun _ _ _ _ _ _ _ 
             Eq2 Refl Refl -> Eq2 Refl Refl
 kcoUniqueAgree ag (KCAllDom d1) (KCAllDom d2) = case rcoUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+kcoUniqueAgree ag (KCKind ht1a ht2a _ _ d1) (KCKind ht1b ht2b _ _ d2) = case coUniqueAgree ag d1 d2 of
+    Eq2 Refl Refl -> case kindUniqueAgree ag ht1a ht1b of
+        Refl -> case kindUniqueAgree ag ht2a ht2b of
+            Refl -> Eq2 Refl Refl
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUniqueAgree :: CtxAgree g1 g2 -> CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2
@@ -283,9 +471,9 @@ coUniqueAgree ag (CAppE f1 a1 _ _) (CAppE f2 a2 _ _) = case coUniqueAgree ag f1 
         Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CCApp f1 _ _) (CCApp f2 _ _) = case coUniqueAgree ag f1 f2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CAppL _ _ d1) (CAppL _ _ d2) = case coUniqueAgree ag d1 d2 of
+coUniqueAgree ag (CAppL _ d1) (CAppL _ d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CAppR _ _ d1) (CAppR _ _ d2) = case coUniqueAgree ag d1 d2 of
+coUniqueAgree ag (CAppR _ d1) (CAppR _ d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CPro ds1 _ _) (CPro ds2 _ _) = case coArgsUniqueAgree ag ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
@@ -348,17 +536,21 @@ coUniqueAgree ag (CPiD _ p1 _ _ a1 _ _ _ _ b1) (CPiD _ p2 _ _ a2 _ _ _ _ b2) = c
     Eq2 Refl Refl -> case coUniqueAgree ag a1 a2 of
         Eq2 Refl Refl -> case coUniqueAgree (CtxAgreeCons ag) b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CCoArr _ _ _ _ _ _ d1a d2a dba _) (CCoArr _ _ _ _ _ _ d1b d2b dbb _) = case coUniqueAgree ag d1a d1b of
+coUniqueAgree ag (CCoArr kt1a ks1a kt2a ks2a _ _ d1a d2a dba _) (CCoArr kt1b ks1b kt2b ks2b _ _ d1b d2b dbb _) = case coUniqueAgree ag d1a d1b of
     Eq2 Refl Refl -> case coUniqueAgree ag d2a d2b of
-        Eq2 Refl Refl -> case coUniqueAgree (CtxAgreeCons ag) dba dbb of
-            Eq2 Refl Refl -> Eq2 Refl Refl
+        Eq2 Refl Refl -> case kindUniqueAgree ag kt1a kt1b of
+            Refl -> case kindUniqueAgree ag ks1a ks1b of
+                Refl -> case kindUniqueAgree ag kt2a kt2b of
+                    Refl -> case kindUniqueAgree ag ks2a ks2b of
+                        Refl -> case coUniqueAgree (CtxAgreeCons ag) dba dbb of
+                            Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CPiDom d1) (CPiDom d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CDom v11 v12 d1) (CDom v21 v22 d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> case funViewUnique v11 v21 of
         Eq2 Refl _ -> case funViewUnique v12 v22 of
             Eq2 Refl _ -> Eq2 Refl Refl
-coUniqueAgree ag (CCod d1) (CCod d2) = case coUniqueAgree ag d1 d2 of
+coUniqueAgree ag (CCod d1 _ _ _) (CCod d2 _ _ _) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CInst d1 a1 _ _) (CInst d2 a2 _ _) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> case coUniqueAgree ag a1 a2 of
@@ -447,9 +639,11 @@ coUniqueAgree ag (CSizeSubL d1) (CSizeSubL d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CSizeSubR d1) (CSizeSubR d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUniqueAgree ag (CDelayed a1 b1 _ _ _ _) (CDelayed a2 b2 _ _ _ _) = case coUniqueAgree ag a1 a2 of
+coUniqueAgree ag (CDelayed a1 b1 _ _ _ _ kf1a kf2a) (CDelayed a2 b2 _ _ _ _ kf1b kf2b) = case coUniqueAgree ag a1 a2 of
     Eq2 Refl Refl -> case coUniqueAgree ag b1 b2 of
-        Eq2 Refl Refl -> Eq2 Refl Refl
+        Eq2 Refl Refl -> case kindUniqueAgree ag kf1a kf1b of
+            Refl -> case kindUniqueAgree ag kf2a kf2b of
+                Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CDelayedSize d1) (CDelayedSize d2) = case rcoUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUniqueAgree ag (CDelayedFn d1) (CDelayedFn d2) = case rcoUniqueAgree ag d1 d2 of
@@ -593,84 +787,98 @@ rcoUnique = rcoUniqueAgree CtxAgreeRefl
 rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
 rcoArgsUnique = rcoArgsUniqueAgree CtxAgreeRefl
 
+-- | Directed sub-multiplicity coercion endpoints are unique across agreeing contexts.
+subMultUniqueAgree :: CtxAgree g1 g2 -> SubMultHas sig g1 sc t1 t2 -> SubMultHas sig g2 sc u1 u2 -> Eq2 t1 u1 t2 u2
+subMultUniqueAgree _ SMRefl SMRefl = Eq2 Refl Refl
+subMultUniqueAgree _ (SMOne _ _ _ _) (SMOne _ _ _ _) = Eq2 Refl Refl
+subMultUniqueAgree ag (SMArr _ _ _ _ _ _ a1 b1) (SMArr _ _ _ _ _ _ a2 b2) = case subMultUniqueAgree ag a1 a2 of
+    Eq2 Refl Refl -> case subMultUniqueAgree ag b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+subMultUniqueAgree ag (SMAll _ _ _ _ d1) (SMAll _ _ _ _ d2) = case subMultUniqueAgree (CtxAgreeCons ag) d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+subMultUniqueAgree ag (SMPi _ _ _ _ _ _ d1) (SMPi _ _ _ _ _ _ d2) = case subMultUniqueAgree (CtxAgreeCons ag) d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+subMultUniqueAgree ag (SMTrans a1 b1) (SMTrans a2 b2) = case subMultUniqueAgree ag a1 a2 of
+    Eq2 Refl _ -> case subMultUniqueAgree ag b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+
 -- | Directed sub-multiplicity coercion endpoints are unique in every context @g@.
 subMultUnique :: SubMultHas sig g sc t1 t2 -> SubMultHas sig g sc u1 u2 -> Eq2 t1 u1 t2 u2
-subMultUnique SMRefl SMRefl = Eq2 Refl Refl
-subMultUnique (SMOne _ _ _ _) (SMOne _ _ _ _) = Eq2 Refl Refl
-subMultUnique (SMArr _ _ _ _ _ _ a1 b1) (SMArr _ _ _ _ _ _ a2 b2) = case subMultUnique a1 a2 of
-    Eq2 Refl Refl -> case subMultUnique b1 b2 of
-        Eq2 Refl Refl -> Eq2 Refl Refl
-subMultUnique (SMAll _ _ _ _ d1) (SMAll _ _ _ _ d2) = case subMultUnique d1 d2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
-subMultUnique (SMPi _ _ _ _ _ _ d1) (SMPi _ _ _ _ _ _ d2) = case subMultUnique d1 d2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
-subMultUnique (SMTrans a1 b1) (SMTrans a2 b2) = case subMultUnique a1 a2 of
-    Eq2 Refl _ -> case subMultUnique b1 b2 of
-        Eq2 _ Refl -> Eq2 Refl Refl
+subMultUnique = subMultUniqueAgree CtxAgreeRefl
+
+-- | Size-ordering evidence predicates are unique across agreeing contexts.
+sizeOrdUniqueAgree :: CtxAgree g1 g2 -> SizeOrdHas sig g1 ev p1 -> SizeOrdHas sig g2 ev p2 -> p1 :~: p2
+sizeOrdUniqueAgree ag (SO_Var l1) (SO_Var l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_CastLt d1 a1 b1 _ _) (SO_CastLt d2 a2 b2 _ _) = case sizeOrdUniqueAgree ag d1 d2 of
+    Refl -> case coUniqueAgree ag a1 a2 of
+        Eq2 _ Refl -> case coUniqueAgree ag b1 b2 of
+            Eq2 _ Refl -> Refl
+sizeOrdUniqueAgree ag (SO_CastLt d1 _ _ _ _) (SO_CastLe d2 _ _ _ _) = case sizeOrdUniqueAgree ag d1 d2 of {}
+sizeOrdUniqueAgree ag (SO_CastLe d1 _ _ _ _) (SO_CastLt d2 _ _ _ _) = case sizeOrdUniqueAgree ag d1 d2 of {}
+sizeOrdUniqueAgree ag (SO_CastLe d1 a1 b1 _ _) (SO_CastLe d2 a2 b2 _ _) = case sizeOrdUniqueAgree ag d1 d2 of
+    Refl -> case coUniqueAgree ag a1 a2 of
+        Eq2 _ Refl -> case coUniqueAgree ag b1 b2 of
+            Eq2 _ Refl -> Refl
+sizeOrdUniqueAgree _ (SO_ReflLe _) (SO_ReflLe _) = Refl
+sizeOrdUniqueAgree _ (SO_ZeroLe _) (SO_ZeroLe _) = Refl
+sizeOrdUniqueAgree _ (SO_UpLt _) (SO_UpLt _) = Refl
+sizeOrdUniqueAgree ag (SO_TransLe a1 b1) (SO_TransLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_TransLt a1 b1) (SO_TransLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_TransLtLe a1 b1) (SO_TransLtLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_TransLeLt a1 b1) (SO_TransLeLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_LtToLe d1) (SO_LtToLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_UpMonoLe d1) (SO_UpMonoLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_UpMonoLt d1) (SO_UpMonoLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_LtUp d1) (SO_LtUp d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_UpLe d1) (SO_UpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree _ (SO_MaxL _ _) (SO_MaxL _ _) = Refl
+sizeOrdUniqueAgree _ (SO_MaxR _ _) (SO_MaxR _ _) = Refl
+sizeOrdUniqueAgree ag (SO_MaxLubLe a1 b1) (SO_MaxLubLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_MaxLubLt a1 b1) (SO_MaxLubLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree _ (SO_FinInf _) (SO_FinInf _) = Refl
+sizeOrdUniqueAgree _ (SO_LeInf _) (SO_LeInf _) = Refl
+sizeOrdUniqueAgree _ (SO_ExtZeroLe _) (SO_ExtZeroLe _) = Refl
+sizeOrdUniqueAgree ag (SO_FinMonoLe d1) (SO_FinMonoLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_FinUnpackLe d1) (SO_FinUnpackLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_FinLt d1) (SO_FinLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_FinUnpackLt d1) (SO_FinUnpackLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_ExtLtToLe d1) (SO_ExtLtToLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_ExtUpLe d1) (SO_ExtUpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_ExtLtToUpLe d1) (SO_ExtLtToUpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_ExtMaxLubLe a1 b1) (SO_ExtMaxLubLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
+    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
 
 -- | Size-ordering evidence predicates are unique in every context @g@.
 sizeOrdUnique :: SizeOrdHas sig g ev p1 -> SizeOrdHas sig g ev p2 -> p1 :~: p2
-sizeOrdUnique (SO_Var l1) (SO_Var l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
-sizeOrdUnique (SO_CastLt d1 a1 b1 _ _) (SO_CastLt d2 a2 b2 _ _) = case sizeOrdUnique d1 d2 of
-    Refl -> case coUnique a1 a2 of
-        Eq2 _ Refl -> case coUnique b1 b2 of
-            Eq2 _ Refl -> Refl
-sizeOrdUnique (SO_CastLt d1 _ _ _ _) (SO_CastLe d2 _ _ _ _) = case sizeOrdUnique d1 d2 of {}
-sizeOrdUnique (SO_CastLe d1 _ _ _ _) (SO_CastLt d2 _ _ _ _) = case sizeOrdUnique d1 d2 of {}
-sizeOrdUnique (SO_CastLe d1 a1 b1 _ _) (SO_CastLe d2 a2 b2 _ _) = case sizeOrdUnique d1 d2 of
-    Refl -> case coUnique a1 a2 of
-        Eq2 _ Refl -> case coUnique b1 b2 of
-            Eq2 _ Refl -> Refl
-sizeOrdUnique (SO_ReflLe _) (SO_ReflLe _) = Refl
-sizeOrdUnique (SO_ZeroLe _) (SO_ZeroLe _) = Refl
-sizeOrdUnique (SO_UpLt _) (SO_UpLt _) = Refl
-sizeOrdUnique (SO_TransLe a1 b1) (SO_TransLe a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_TransLt a1 b1) (SO_TransLt a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_TransLtLe a1 b1) (SO_TransLtLe a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_TransLeLt a1 b1) (SO_TransLeLt a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_LtToLe d1) (SO_LtToLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_UpMonoLe d1) (SO_UpMonoLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_UpMonoLt d1) (SO_UpMonoLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_LtUp d1) (SO_LtUp d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_UpLe d1) (SO_UpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_MaxL _ _) (SO_MaxL _ _) = Refl
-sizeOrdUnique (SO_MaxR _ _) (SO_MaxR _ _) = Refl
-sizeOrdUnique (SO_MaxLubLe a1 b1) (SO_MaxLubLe a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_MaxLubLt a1 b1) (SO_MaxLubLt a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
-sizeOrdUnique (SO_FinInf _) (SO_FinInf _) = Refl
-sizeOrdUnique (SO_LeInf _) (SO_LeInf _) = Refl
-sizeOrdUnique (SO_ExtZeroLe _) (SO_ExtZeroLe _) = Refl
-sizeOrdUnique (SO_FinMonoLe d1) (SO_FinMonoLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_FinUnpackLe d1) (SO_FinUnpackLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_FinLt d1) (SO_FinLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_FinUnpackLt d1) (SO_FinUnpackLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_ExtLtToLe d1) (SO_ExtLtToLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_ExtUpLe d1) (SO_ExtUpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_ExtLtToUpLe d1) (SO_ExtLtToUpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
-sizeOrdUnique (SO_ExtMaxLubLe a1 b1) (SO_ExtMaxLubLe a2 b2) = case sizeOrdUnique a1 a2 of
-    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique = sizeOrdUniqueAgree CtxAgreeRefl
+
+-- | Size-subtyping evidence endpoints are unique across agreeing contexts.
+sizeSubUniqueAgree :: CtxAgree g1 g2 -> SizeSubHas sig g1 sc a1 b1 -> SizeSubHas sig g2 sc a2 b2 -> Eq2 a1 a2 b1 b2
+sizeSubUniqueAgree ag (SSubVarEv l1) (SSubVarEv l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Eq2 Refl Refl
+sizeSubUniqueAgree ag (SSubCast _ c1 _ _ _) (SSubCast _ c2 _ _ _) = case coUniqueAgree ag c1 c2 of
+    Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUniqueAgree _ (SSubRefl _) (SSubRefl _) = Eq2 Refl Refl
+sizeSubUniqueAgree ag (SSubTrans a1 b1) (SSubTrans a2 b2) = case sizeSubUniqueAgree ag a1 a2 of
+    Eq2 Refl _ -> case sizeSubUniqueAgree ag b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUniqueAgree ag (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case sizeSubUniqueAgree ag a1 a2 of
+    Eq2 Refl Refl -> case sizeSubUniqueAgree ag b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+sizeSubUniqueAgree ag (SSubDelay _ _ _ _ kf1 kh1 _ _) (SSubDelay _ _ _ _ kf2 kh2 _ _) = case kindUniqueAgree ag kf1 kf2 of
+    Refl -> case kindUniqueAgree ag kh1 kh2 of
+        Refl -> Eq2 Refl Refl
+sizeSubUniqueAgree _ SSubCov{} SSubCov{} = Eq2 Refl Refl
+sizeSubUniqueAgree _ SSubContra{} SSubContra{} = Eq2 Refl Refl
 
 -- | Size-subtyping evidence endpoints are unique in every context @g@.
 sizeSubUnique :: SizeSubHas sig g sc a1 b1 -> SizeSubHas sig g sc a2 b2 -> Eq2 a1 a2 b1 b2
-sizeSubUnique (SSubVarEv l1) (SSubVarEv l2) = case lookupEntryUnique l1 l2 of Refl -> Eq2 Refl Refl
-sizeSubUnique (SSubCast _ c1 _ _ _) (SSubCast _ c2 _ _ _) = case coUnique c1 c2 of
-    Eq2 _ Refl -> Eq2 Refl Refl
-sizeSubUnique (SSubRefl _) (SSubRefl _) = Eq2 Refl Refl
-sizeSubUnique (SSubTrans a1 b1) (SSubTrans a2 b2) = case sizeSubUnique a1 a2 of
-    Eq2 Refl _ -> case sizeSubUnique b1 b2 of
-        Eq2 _ Refl -> Eq2 Refl Refl
-sizeSubUnique (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case sizeSubUnique a1 a2 of
-    Eq2 Refl Refl -> case sizeSubUnique b1 b2 of
-        Eq2 Refl Refl -> Eq2 Refl Refl
-sizeSubUnique SSubDelay{} SSubDelay{} = Eq2 Refl Refl
-sizeSubUnique SSubCov{} SSubCov{} = Eq2 Refl Refl
-sizeSubUnique SSubContra{} SSubContra{} = Eq2 Refl Refl
+sizeSubUnique = sizeSubUniqueAgree CtxAgreeRefl
 
 -- | A value does not step in any context @g@.
 valueNoStepAgree :: CtxAgree g1 g2 -> Value sig g1 e -> Step sig g2 e e' -> a

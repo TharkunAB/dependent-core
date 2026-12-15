@@ -6,6 +6,7 @@
 module DHCore.Dep.Logical.FixDataCaseOpen (OpenBodyAt, openStructuralCase) where
 
 import DHCore.Dep.Context (NoCoer)
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.FixDataAct (BoundFields, recursiveArgs (..))
 import DHCore.Dep.Logical.FixDataApplication (OpenCall)
 import DHCore.Dep.Logical.FixDataBranch (ActiveCase, FieldIHs, FieldSpineTyping, StructuralBranch (..), structuralBranch)
@@ -25,7 +26,7 @@ import DHCore.Dep.Logical.Skeleton (PosCode, SkelTy (SKCon), declBases (..), dec
 import DHCore.Dep.Logical.SubAction (actEAt (..), lenSL (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup, RoleTable, Sig, Slot, lookupUnique, lookupVal)
 import DHCore.Dep.Syntax (Expr (..), RArg, SlotTag, Ty, revTys (..), tConApp (..), tyArgs (..))
-import DHCore.Dep.Typing (AlgEq (..), Entry, HasType, HasTypeM (..), SlotsOk, WfSig, lookupAlgInd, lookupAlgUnique)
+import DHCore.Dep.Typing (AlgEq (..), Entry, HasType, HasTypeM (..), SlotsOk, WfSig, lookupAlgInd, lookupAlgUnique, relCtx)
 import Data.List.Dependent.All (All2)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -57,6 +58,7 @@ type OpenBodyAt v sig rt sk skB ys g d args kept cs f lam alts =
 openStructuralCase ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (d :: Nat) (args :: List Ty) (kept :: List SkelTy) (sk :: SkelTy) (skB :: SkelTy) (ys :: SubList) (f :: Expr) (lam :: Expr) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     Lookup sig d (MkDecl ks cs) ->
     FixAltsShape d (tConApp d args) (lenSL ys) cs alts ->
@@ -72,8 +74,8 @@ openStructuralCase ::
     MuDataO sig rt d (OpenEnv sig rt d kept) (declCodes sig rt d) g v ->
     HasType sig g (ActiveCase ys v f q r alts) res ->
     Red0O sig rt skB g (ActiveCase ys v f q r alts)
-openStructuralCase sig rt g d args kept _ skB ys f _ q r alts ws nc ld shapes eval j _ ord _ _ es _ lcode _ ih (Is v) dv (ForcedFields ts xs kos fs steps ready cast) related dc =
-    case muDataBareAtConAppO sig rt g d args v ws nc (allCastClosedRed0 sig rt (instOpenSkels kept (declBases sig rt d)) g) dv related of
+openStructuralCase sig rt g d args kept _ skB ys f _ q r alts ws wg nc ld shapes eval j _ ord _ _ es _ lcode _ ih (Is v) dv (ForcedFields ts xs kos fs steps ready cast) related dc =
+    case muDataBareAtConAppO sig rt g d args v ws wg nc (allCastClosedRed0 sig rt (instOpenSkels kept (declBases sig rt d)) g) dv related of
         BareMuNe nr -> reflectDataCaseAt sig rt skB ys q r alts v f nr
         BareMuDataO j2 ts2 ord2 xs2 kos2 fs2 co2 lcode2 st2 rdy2 ifields ->
             case sameConstructorFields steps ready st2 rdy2 of

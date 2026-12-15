@@ -344,7 +344,7 @@ applyRelGAltE sig rt ws d keptArgs (SEx k : slots) pis acc racc (x : xs) kos es 
                                                                 restScm
                                                                 ifields
                                                                 rStep
-applyRelGAltE sig rt ws d keptArgs (SEq _ : slots) pis acc racc xs (RANom k : kos) es rs env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+applyRelGAltE sig rt ws d keptArgs (SEq _ _ _ : slots) pis acc racc xs (RANom k : kos) es rs env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -920,7 +920,7 @@ type NoFieldSlots :: List Slot -> Type
 data NoFieldSlots slots where
     NFNil :: NoFieldSlots []
     NFEx :: NoFieldSlots slots -> NoFieldSlots (SEx k : slots)
-    NFEq :: NoFieldSlots slots -> NoFieldSlots (SEq eqn : slots)
+    NFEq :: NoFieldSlots slots -> NoFieldSlots (SEq k1 k2 eqn : slots)
     NFEqR :: NoFieldSlots slots -> NoFieldSlots (SEqR eqn : slots)
     NFSizeOrd :: NoFieldSlots slots -> NoFieldSlots (SSizeOrd a b c e : slots)
 
@@ -930,7 +930,7 @@ noFieldSlots [] = Just NFNil
 noFieldSlots (SEx _ : slots) = case noFieldSlots slots of
     Just nf -> Just (NFEx nf)
     Nothing -> Nothing
-noFieldSlots (SEq _ : slots) = case noFieldSlots slots of
+noFieldSlots (SEq _ _ _ : slots) = case noFieldSlots slots of
     Just nf -> Just (NFEq nf)
     Nothing -> Nothing
 noFieldSlots (SEqR _ : slots) = case noFieldSlots slots of
@@ -950,7 +950,7 @@ rApplyOrdNoFields (SEx (KUnboxed _) : slots) racc rs (NFEx nf) = rApplyOrdNoFiel
 rApplyOrdNoFields (SEx (KTy _) : slots) racc rs (NFEx nf) = rApplyOrdNoFields slots (RUnbox racc) rs nf
 rApplyOrdNoFields (SEx (KFun _ _ _) : slots) racc rs (NFEx nf) = rApplyOrdNoFields slots (RUnbox racc) rs nf
 rApplyOrdNoFields (SEx (KCoFun _ _ _) : slots) racc rs (NFEx nf) = rApplyOrdNoFields slots (RUnbox racc) rs nf
-rApplyOrdNoFields (SEq _ : slots) racc rs (NFEq nf) = rApplyOrdNoFields slots (RCoApp racc) rs nf
+rApplyOrdNoFields (SEq _ _ _ : slots) racc rs (NFEq nf) = rApplyOrdNoFields slots (RCoApp racc) rs nf
 rApplyOrdNoFields (SEqR _ : slots) racc rs (NFEqR nf) = rApplyOrdNoFields slots (RCoApp racc) rs nf
 rApplyOrdNoFields (SSizeOrd _ _ _ _ : slots) racc rs (NFSizeOrd nf) = rApplyOrdNoFields slots (RCoApp racc) rs nf
 

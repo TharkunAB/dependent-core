@@ -36,7 +36,7 @@ isAtomSizeSubDec (SubContra _ _ _ _ _ _ _) = Nothing
 
 -- | Recognize whether a finite close-co target yields a value.
 isCloseCoValDec :: forall {s}. foreach (tgt :: CloseCoTarget s) -> Maybe (IsCloseCoVal (forgetCloseCoTarget tgt))
-isCloseCoValDec (CCTDelay _) = Just ICCVDelay
+isCloseCoValDec (CCTDelay _ _) = Just ICCVDelay
 isCloseCoValDec (CCTArr _ _ _ _ _) = Just ICCVArr
 isCloseCoValDec (CCTCon _ _ _ _) = Nothing
 

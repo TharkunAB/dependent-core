@@ -42,6 +42,7 @@ module DHCore.Dep.Logical.Open.FixNatN (
 
 import DHCore.Arith (LE (..), leRefl)
 import DHCore.Dep.Context (Is (..))
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Lemmas (substShiftE (..), substShiftTy (..), substSubstE (..))
 import DHCore.Dep.Logical.FixNat (LamB (..), NatDecl, SkelB (..), TelLeaf (..), appSL (..), lamsE (..), lamsLen (..), natCaseN (..), natCodes (..), natFixN (..), shiftLamBs (..), skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actReplAtTerm, actTyAtTCon)
@@ -587,6 +588,7 @@ fixNatRedNO sig rt ws d m lNat gt sl a tm mp bs q r z tm2 mp2 a2 s tmA mfA mpA b
                                                                                         rt
                                                                                         g1
                                                                                         ws
+                                                                                        (relWfCtx g1 (worldWfCtx sig wd))
                                                                                         (worldNoCoer wd)
                                                                                         d
                                                                                         m

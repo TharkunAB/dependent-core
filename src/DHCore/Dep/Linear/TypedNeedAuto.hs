@@ -309,7 +309,7 @@ inspectConSlots sig g (SEx k : slots) (x : xs) kos es env wf (SlotsEx kx restTy)
         CSFloat isDom isMp isRhs isFs fl -> CSFloat isDom isMp isRhs isFs (FloatTreePastEx x fl)
         CSStep isFs st -> CSStep isFs (NeedPastEx kx st)
         CSStuck -> CSStuck
-inspectConSlots sig g (SEq _ : slots) xs (RANom co : kos) es env wf (SlotsEq cOk restTy) (TSUEq restUse) =
+inspectConSlots sig g (SEq _ _ _ : slots) xs (RANom co : kos) es env wf (SlotsEq cOk restTy) (TSUEq restUse) =
     case inspectConSlots sig g slots xs kos es (ArgCo co : env) wf restTy restUse of
         CSReady rE rR -> CSReady (ReadyErased EraseCo rE) (ReadyErased EraseCo rR)
         CSFloat isDom isMp isRhs isFs fl -> CSFloat isDom isMp isRhs isFs (FloatTreePastEq co fl)
@@ -363,7 +363,7 @@ inspectConSlots _ _ [] (_ : _) _ _ _ _ ok _ = case ok of {}
 inspectConSlots _ _ [] [] (_ : _) _ _ _ ok _ = case ok of {}
 inspectConSlots _ _ [] [] [] (_ : _) _ _ ok _ = case ok of {}
 inspectConSlots _ _ (SEx _ : _) [] _ _ _ _ ok _ = case ok of {}
-inspectConSlots _ _ (SEq _ : _) _ [] _ _ _ ok _ = case ok of {}
+inspectConSlots _ _ (SEq _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 inspectConSlots _ _ (SEqR _ : _) _ [] _ _ _ ok _ = case ok of {}
 inspectConSlots _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 inspectConSlots _ _ (SPrimField _ : _) _ _ [] _ _ ok _ = case ok of {}
@@ -574,31 +574,31 @@ inspectTApp sig g f t wf fTy kt fUse = case f of
 
 -- | Dispatch a nominal coercion application frame under 'NeedEvalUse'.
 inspectCoApp ::
-    forall l r b d.
+    forall k1 k2 l r b d.
     foreach (sig :: Sig) (g :: List Entry) (f :: Expr) (co :: Co) ->
     WfCtx sig g ->
-    HasType sig g f (TCoArr l r b) ->
+    HasType sig g f (TCoArr k1 k2 l r b) ->
     CoHas sig g co l r ->
-    NeedEvalUse sig g f (TCoArr l r b) d ->
+    NeedEvalUse sig g f (TCoArr k1 k2 l r b) d ->
     NeedAutoInspect sig g (ECoApp f co) (instCo b co) d
 inspectCoApp sig g f co wf fTy ev fUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
             case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
-                    (Is rLet, Is (TCoArr _ _ bVal)) ->
+                    (Is rLet, Is (TCoArr _ _ _ _ bVal)) ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet mpLet domLet rhsLet (ECoApp innerF (shiftCo Zero co)))) (TNSLift (preserveNeedLiftCoApp sig g domLet bVal co ev live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
             case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
                 Just Refl -> case typeOfD sig g f fTy of
-                    Is (TCoArr _ _ bVal) ->
+                    Is (TCoArr _ _ _ _ bVal) ->
                         NAIStep (Is (ELet TMultOne domLet rhsLet (ECoApp innerF (shiftCo Zero co)))) (TNSLiftSpent (preserveNeedLiftSpentCoApp sig g domLet innerF bVal co ev kdom rhsTy rv innerTy fresh idx Refl innerUse))
                 Nothing -> NAIStuck
         _ -> NAIStuck
     ECoLam lLam rLam body -> case (fTy, fUse) of
-        (TyCoLam kl kr _ bodyTy, NEULive (TUOCoLam bodyUse _)) ->
+        (TyCoLam _ _ kl kr _ bodyTy, NEULive (TUOCoLam _ _ bodyUse _)) ->
             case recoverMultTreeBudget sig (ECoer lLam rLam : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
                 Just (RecoveredMultTree bodyTree (SCCons _ _ _ tailSub)) ->
                     case preserveNeedCoAppBetaTree sig g lLam rLam co body ev bodyTy bodyTree of

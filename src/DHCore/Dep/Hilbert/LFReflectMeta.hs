@@ -349,21 +349,29 @@ reflectSynRule _ _ _ _ STPi _ _ eqIdx eqCon cur0 =
                                             Refl -> case eqSp2 of
                                                 Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TPi ModeP x0 TMultMany x1 x2) (supTPi x0 s1 s2) Refl))
 reflectSynRule _ _ _ _ STCoArr _ _ eqIdx eqCon cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 eqSp0 cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 eqSp1 cur2 ->
+    case popKind cur0 of
+        PopKindPi res -> res
+        PopKindOk k1 _ sk1 eqSpK1 cur1 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k2 _ sk2 eqSpK2 cur2 ->
                     case popTy cur2 of
                         PopTyPi res -> res
-                        PopTyOk x2 _ s2 eqSp2 cur3 ->
-                            case eqIdx of
-                                Refl -> case eqCon of
-                                    Refl -> case eqSp0 of
-                                        Refl -> case eqSp1 of
-                                            Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TCoArr x0 x1 x2) (supTCoArr s0 s1 s2) Refl))
+                        PopTyOk x0 _ s0 eqSp0 cur3 ->
+                            case popTy cur3 of
+                                PopTyPi res -> res
+                                PopTyOk x1 _ s1 eqSp1 cur4 ->
+                                    case popTy cur4 of
+                                        PopTyPi res -> res
+                                        PopTyOk x2 _ s2 eqSp2 cur5 ->
+                                            case eqIdx of
+                                                Refl -> case eqCon of
+                                                    Refl -> case eqSpK1 of
+                                                        Refl -> case eqSpK2 of
+                                                            Refl -> case eqSp0 of
+                                                                Refl -> case eqSp1 of
+                                                                    Refl -> case eqSp2 of
+                                                                        Refl -> finishCursor NPCon Refl cur5 (RV0 FTy (RVTy (TCoArr k1 k2 x0 x1 x2) (supTCoArr sk1 sk2 s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ STCoArrR _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -1161,17 +1169,25 @@ reflectSynRule _ _ _ _ SSEx _ _ eqIdx eqCon cur0 =
                     Refl -> case eqSp0 of
                         Refl -> finishCursor NPCon Refl cur1 (RV0 FSlot (RVSlot (SEx x0) (supSEx s0) Refl))
 reflectSynRule _ _ _ _ SSEq _ _ eqIdx eqCon cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 eqSp0 cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 eqSp1 cur2 ->
-                    case eqIdx of
-                        Refl -> case eqCon of
-                            Refl -> case eqSp0 of
-                                Refl -> case eqSp1 of
-                                    Refl -> finishCursor NPCon Refl cur2 (RV0 FSlot (RVSlot (SEq (MkEqn x0 x1)) (supSEq s0 s1) Refl))
+    case popKind cur0 of
+        PopKindPi res -> res
+        PopKindOk k1 _ sk1 eqSpK1 cur1 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k2 _ sk2 eqSpK2 cur2 ->
+                    case popTy cur2 of
+                        PopTyPi res -> res
+                        PopTyOk x0 _ s0 eqSp0 cur3 ->
+                            case popTy cur3 of
+                                PopTyPi res -> res
+                                PopTyOk x1 _ s1 eqSp1 cur4 ->
+                                    case eqIdx of
+                                        Refl -> case eqCon of
+                                            Refl -> case eqSpK1 of
+                                                Refl -> case eqSpK2 of
+                                                    Refl -> case eqSp0 of
+                                                        Refl -> case eqSp1 of
+                                                            Refl -> finishCursor NPCon Refl cur4 (RV0 FSlot (RVSlot (SEq k1 k2 (MkEqn x0 x1)) (supSEq sk1 sk2 s0 s1) Refl))
 reflectSynRule _ _ _ _ SSEqR _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -1529,40 +1545,62 @@ reflectMetaRule _ _ _ MShiftTyCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
         PopNatOk x0 _ _ cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
-                    case popTy cur2 of
-                        PopTyPi res -> res
-                        PopTyOk x2 _ s2 _ cur3 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k1 _ sk1 _ cur2 ->
+                    case popKind cur2 of
+                        PopKindPi res -> res
+                        PopKindOk k2 _ sk2 _ cur3 ->
                             case popTy cur3 of
                                 PopTyPi res -> res
-                                PopTyOk x3 _ s3 _ cur4 ->
+                                PopTyOk x1 _ s1 _ cur4 ->
                                     case popTy cur4 of
                                         PopTyPi res -> res
-                                        PopTyOk x4 _ s4 _ cur5 ->
+                                        PopTyOk x2 _ s2 _ cur5 ->
                                             case popTy cur5 of
                                                 PopTyPi res -> res
-                                                PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popTy cur6 of
-                                                        PopTyPi res -> res
-                                                        PopTyOk x6 _ s6 _ cur7 ->
-                                                            case popShiftTy x0 x1 x4 s1 s4 Refl cur7 of
-                                                                PopPremPi res -> res
-                                                                PopPremOk _ _ peq0 cur8 ->
-                                                                    case popShiftTy x0 x2 x5 s2 s5 Refl cur8 of
-                                                                        PopPremPi res -> res
-                                                                        PopPremOk _ _ peq1 cur9 ->
-                                                                            case popShiftTy (Succ x0) x3 x6 s3 s6 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq2 cur10 ->
-                                                                                    case peq0 of
-                                                                                        Refl ->
-                                                                                            case peq1 of
-                                                                                                Refl ->
-                                                                                                    case peq2 of
-                                                                                                        Refl ->
-                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftTy (RVShiftTy x0 (TCoArr x1 x2 x3) (TCoArr x4 x5 x6) Refl))
+                                                PopTyOk x3 _ s3 _ cur6 ->
+                                                    case popKind cur6 of
+                                                        PopKindPi res -> res
+                                                        PopKindOk k1' _ sk1' _ cur7 ->
+                                                            case popKind cur7 of
+                                                                PopKindPi res -> res
+                                                                PopKindOk k2' _ sk2' _ cur8 ->
+                                                                    case popTy cur8 of
+                                                                        PopTyPi res -> res
+                                                                        PopTyOk x4 _ s4 _ cur9 ->
+                                                                            case popTy cur9 of
+                                                                                PopTyPi res -> res
+                                                                                PopTyOk x5 _ s5 _ cur10 ->
+                                                                                    case popTy cur10 of
+                                                                                        PopTyPi res -> res
+                                                                                        PopTyOk x6 _ s6 _ cur11 ->
+                                                                                            case popShiftKind x0 k1 k1' sk1 sk1' Refl cur11 of
+                                                                                                PopPremPi res -> res
+                                                                                                PopPremOk _ _ peqk1 cur12 ->
+                                                                                                    case popShiftKind x0 k2 k2' sk2 sk2' Refl cur12 of
+                                                                                                        PopPremPi res -> res
+                                                                                                        PopPremOk _ _ peqk2 cur13 ->
+                                                                                                            case popShiftTy x0 x1 x4 s1 s4 Refl cur13 of
+                                                                                                                PopPremPi res -> res
+                                                                                                                PopPremOk _ _ peq0 cur14 ->
+                                                                                                                    case popShiftTy x0 x2 x5 s2 s5 Refl cur14 of
+                                                                                                                        PopPremPi res -> res
+                                                                                                                        PopPremOk _ _ peq1 cur15 ->
+                                                                                                                            case popShiftTy (Succ x0) x3 x6 s3 s6 Refl cur15 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ peq2 cur16 ->
+                                                                                                                                    case peqk1 of
+                                                                                                                                        Refl ->
+                                                                                                                                            case peqk2 of
+                                                                                                                                                Refl ->
+                                                                                                                                                    case peq0 of
+                                                                                                                                                        Refl ->
+                                                                                                                                                            case peq1 of
+                                                                                                                                                                Refl ->
+                                                                                                                                                                    case peq2 of
+                                                                                                                                                                        Refl ->
+                                                                                                                                                                            finishCursor NPApp Refl cur16 (RV3 FShiftTy (RVShiftTy x0 (TCoArr k1 k2 x1 x2 x3) (TCoArr k1' k2' x4 x5 x6) Refl))
 reflectMetaRule _ _ _ MShiftTyCoArrR _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -2950,45 +2988,67 @@ reflectMetaRule _ _ _ MSubstTyCoArr _ _ _ cur0 =
                     case popRepl cur2 of
                         PopReplPi res -> res
                         PopReplOk x2 _ s2 _ cur3 ->
-                            case popTy cur3 of
-                                PopTyPi res -> res
-                                PopTyOk x3 _ s3 _ cur4 ->
-                                    case popTy cur4 of
-                                        PopTyPi res -> res
-                                        PopTyOk x4 _ s4 _ cur5 ->
+                            case popKind cur3 of
+                                PopKindPi res -> res
+                                PopKindOk k1 _ sk1 _ cur4 ->
+                                    case popKind cur4 of
+                                        PopKindPi res -> res
+                                        PopKindOk k2 _ sk2 _ cur5 ->
                                             case popTy cur5 of
                                                 PopTyPi res -> res
-                                                PopTyOk x5 _ s5 _ cur6 ->
+                                                PopTyOk x3 _ s3 _ cur6 ->
                                                     case popTy cur6 of
                                                         PopTyPi res -> res
-                                                        PopTyOk x6 _ s6 _ cur7 ->
+                                                        PopTyOk x4 _ s4 _ cur7 ->
                                                             case popTy cur7 of
                                                                 PopTyPi res -> res
-                                                                PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popTy cur8 of
-                                                                        PopTyPi res -> res
-                                                                        PopTyOk x8 _ s8 _ cur9 ->
-                                                                            case popShiftRepl Zero x1 x2 s1 s2 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq0 cur10 ->
-                                                                                    case popSubstTy x0 x1 x3 x6 s1 s3 s6 Refl cur10 of
-                                                                                        PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq1 cur11 ->
-                                                                                            case popSubstTy x0 x1 x4 x7 s1 s4 s7 Refl cur11 of
-                                                                                                PopPremPi res -> res
-                                                                                                PopPremOk _ _ peq2 cur12 ->
-                                                                                                    case popSubstTy (Succ x0) x2 x5 x8 s2 s5 s8 Refl cur12 of
-                                                                                                        PopPremPi res -> res
-                                                                                                        PopPremOk _ _ peq3 cur13 ->
-                                                                                                            case peq0 of
-                                                                                                                Refl ->
-                                                                                                                    case peq1 of
-                                                                                                                        Refl ->
-                                                                                                                            case peq2 of
-                                                                                                                                Refl ->
-                                                                                                                                    case peq3 of
-                                                                                                                                        Refl ->
-                                                                                                                                            finishCursor NPApp Refl cur13 (RV4 FSubstTy (RVSubstTy x0 x1 (TCoArr x3 x4 x5) (TCoArr x6 x7 x8) Refl))
+                                                                PopTyOk x5 _ s5 _ cur8 ->
+                                                                    case popKind cur8 of
+                                                                        PopKindPi res -> res
+                                                                        PopKindOk k1' _ sk1' _ cur9 ->
+                                                                            case popKind cur9 of
+                                                                                PopKindPi res -> res
+                                                                                PopKindOk k2' _ sk2' _ cur10 ->
+                                                                                    case popTy cur10 of
+                                                                                        PopTyPi res -> res
+                                                                                        PopTyOk x6 _ s6 _ cur11 ->
+                                                                                            case popTy cur11 of
+                                                                                                PopTyPi res -> res
+                                                                                                PopTyOk x7 _ s7 _ cur12 ->
+                                                                                                    case popTy cur12 of
+                                                                                                        PopTyPi res -> res
+                                                                                                        PopTyOk x8 _ s8 _ cur13 ->
+                                                                                                            case popShiftRepl Zero x1 x2 s1 s2 Refl cur13 of
+                                                                                                                PopPremPi res -> res
+                                                                                                                PopPremOk _ _ peq0 cur14 ->
+                                                                                                                    case popSubstKind x0 x1 k1 k1' s1 sk1 sk1' Refl cur14 of
+                                                                                                                        PopPremPi res -> res
+                                                                                                                        PopPremOk _ _ peqk1 cur15 ->
+                                                                                                                            case popSubstKind x0 x1 k2 k2' s1 sk2 sk2' Refl cur15 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ peqk2 cur16 ->
+                                                                                                                                    case popSubstTy x0 x1 x3 x6 s1 s3 s6 Refl cur16 of
+                                                                                                                                        PopPremPi res -> res
+                                                                                                                                        PopPremOk _ _ peq1 cur17 ->
+                                                                                                                                            case popSubstTy x0 x1 x4 x7 s1 s4 s7 Refl cur17 of
+                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                PopPremOk _ _ peq2 cur18 ->
+                                                                                                                                                    case popSubstTy (Succ x0) x2 x5 x8 s2 s5 s8 Refl cur18 of
+                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                        PopPremOk _ _ peq3 cur19 ->
+                                                                                                                                                            case peq0 of
+                                                                                                                                                                Refl ->
+                                                                                                                                                                    case peqk1 of
+                                                                                                                                                                        Refl ->
+                                                                                                                                                                            case peqk2 of
+                                                                                                                                                                                Refl ->
+                                                                                                                                                                                    case peq1 of
+                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                            case peq2 of
+                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                    case peq3 of
+                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                            finishCursor NPApp Refl cur19 (RV4 FSubstTy (RVSubstTy x0 x1 (TCoArr k1 k2 x3 x4 x5) (TCoArr k1' k2' x6 x7 x8) Refl))
 reflectMetaRule _ _ _ MSubstTyCoArrR _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -4454,45 +4514,67 @@ reflectMetaRule _ _ _ MSubstParamsCoArr _ _ _ cur0 =
                     case popArgs cur2 of
                         PopArgsPi res -> res
                         PopArgsOk x2 _ s2 _ cur3 ->
-                            case popTy cur3 of
-                                PopTyPi res -> res
-                                PopTyOk x3 _ s3 _ cur4 ->
-                                    case popTy cur4 of
-                                        PopTyPi res -> res
-                                        PopTyOk x4 _ s4 _ cur5 ->
+                            case popKind cur3 of
+                                PopKindPi res -> res
+                                PopKindOk k1 _ sk1 _ cur4 ->
+                                    case popKind cur4 of
+                                        PopKindPi res -> res
+                                        PopKindOk k2 _ sk2 _ cur5 ->
                                             case popTy cur5 of
                                                 PopTyPi res -> res
-                                                PopTyOk x5 _ s5 _ cur6 ->
+                                                PopTyOk x3 _ s3 _ cur6 ->
                                                     case popTy cur6 of
                                                         PopTyPi res -> res
-                                                        PopTyOk x6 _ s6 _ cur7 ->
+                                                        PopTyOk x4 _ s4 _ cur7 ->
                                                             case popTy cur7 of
                                                                 PopTyPi res -> res
-                                                                PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popTy cur8 of
-                                                                        PopTyPi res -> res
-                                                                        PopTyOk x8 _ s8 _ cur9 ->
-                                                                            case popShiftArgs Zero x1 x2 s1 s2 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq0 cur10 ->
-                                                                                    case popSubstParamsD x0 x1 x3 x6 s1 s3 s6 Refl cur10 of
-                                                                                        PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq1 cur11 ->
-                                                                                            case popSubstParamsD x0 x1 x4 x7 s1 s4 s7 Refl cur11 of
-                                                                                                PopPremPi res -> res
-                                                                                                PopPremOk _ _ peq2 cur12 ->
-                                                                                                    case popSubstParamsD (Succ x0) ((ArgTy (TVar Zero)) : x2) x5 x8 (supArgsCons (supArgTy (supTVar Zero)) s2) s5 s8 Refl cur12 of
-                                                                                                        PopPremPi res -> res
-                                                                                                        PopPremOk _ _ peq3 cur13 ->
-                                                                                                            case peq0 of
-                                                                                                                Refl ->
-                                                                                                                    case peq1 of
-                                                                                                                        Refl ->
-                                                                                                                            case peq2 of
-                                                                                                                                Refl ->
-                                                                                                                                    case peq3 of
-                                                                                                                                        Refl ->
-                                                                                                                                            finishCursor NPApp Refl cur13 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TCoArr x3 x4 x5) (TCoArr x6 x7 x8) Refl))
+                                                                PopTyOk x5 _ s5 _ cur8 ->
+                                                                    case popKind cur8 of
+                                                                        PopKindPi res -> res
+                                                                        PopKindOk k1' _ sk1' _ cur9 ->
+                                                                            case popKind cur9 of
+                                                                                PopKindPi res -> res
+                                                                                PopKindOk k2' _ sk2' _ cur10 ->
+                                                                                    case popTy cur10 of
+                                                                                        PopTyPi res -> res
+                                                                                        PopTyOk x6 _ s6 _ cur11 ->
+                                                                                            case popTy cur11 of
+                                                                                                PopTyPi res -> res
+                                                                                                PopTyOk x7 _ s7 _ cur12 ->
+                                                                                                    case popTy cur12 of
+                                                                                                        PopTyPi res -> res
+                                                                                                        PopTyOk x8 _ s8 _ cur13 ->
+                                                                                                            case popShiftArgs Zero x1 x2 s1 s2 Refl cur13 of
+                                                                                                                PopPremPi res -> res
+                                                                                                                PopPremOk _ _ peq0 cur14 ->
+                                                                                                                    case popSubstParamsKindD x0 x1 k1 k1' s1 sk1 sk1' Refl cur14 of
+                                                                                                                        PopPremPi res -> res
+                                                                                                                        PopPremOk _ _ peqk1 cur15 ->
+                                                                                                                            case popSubstParamsKindD x0 x1 k2 k2' s1 sk2 sk2' Refl cur15 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ peqk2 cur16 ->
+                                                                                                                                    case popSubstParamsD x0 x1 x3 x6 s1 s3 s6 Refl cur16 of
+                                                                                                                                        PopPremPi res -> res
+                                                                                                                                        PopPremOk _ _ peq1 cur17 ->
+                                                                                                                                            case popSubstParamsD x0 x1 x4 x7 s1 s4 s7 Refl cur17 of
+                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                PopPremOk _ _ peq2 cur18 ->
+                                                                                                                                                    case popSubstParamsD (Succ x0) ((ArgTy (TVar Zero)) : x2) x5 x8 (supArgsCons (supArgTy (supTVar Zero)) s2) s5 s8 Refl cur18 of
+                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                        PopPremOk _ _ peq3 cur19 ->
+                                                                                                                                                            case peq0 of
+                                                                                                                                                                Refl ->
+                                                                                                                                                                    case peqk1 of
+                                                                                                                                                                        Refl ->
+                                                                                                                                                                            case peqk2 of
+                                                                                                                                                                                Refl ->
+                                                                                                                                                                                    case peq1 of
+                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                            case peq2 of
+                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                    case peq3 of
+                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                            finishCursor NPApp Refl cur19 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TCoArr k1 k2 x3 x4 x5) (TCoArr k1' k2' x6 x7 x8) Refl))
 reflectMetaRule _ _ _ MSubstParamsCoArrR _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -5173,56 +5255,94 @@ reflectMetaRule _ _ _ MFreshFlagTyCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
         PopNatOk x0 _ _ cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
-                    case popTy cur2 of
-                        PopTyPi res -> res
-                        PopTyOk x2 _ s2 _ cur3 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k0 _ sk0 _ cur2 ->
+                    case popKind cur2 of
+                        PopKindPi res -> res
+                        PopKindOk k1 _ sk1 _ cur3 ->
                             case popTy cur3 of
                                 PopTyPi res -> res
-                                PopTyOk x3 _ s3 _ cur4 ->
-                                    case popBool cur4 of
-                                        PopBoolPi res -> res
-                                        PopBoolOk x4 _ _ cur5 ->
-                                            case popBool cur5 of
-                                                PopBoolPi res -> res
-                                                PopBoolOk x5 _ _ cur6 ->
+                                PopTyOk x1 _ s1 _ cur4 ->
+                                    case popTy cur4 of
+                                        PopTyPi res -> res
+                                        PopTyOk x2 _ s2 _ cur5 ->
+                                            case popTy cur5 of
+                                                PopTyPi res -> res
+                                                PopTyOk x3 _ s3 _ cur6 ->
                                                     case popBool cur6 of
                                                         PopBoolPi res -> res
-                                                        PopBoolOk x6 _ _ cur7 ->
+                                                        PopBoolOk fk0 _ _ cur7 ->
                                                             case popBool cur7 of
                                                                 PopBoolPi res -> res
-                                                                PopBoolOk x7 _ _ cur8 ->
+                                                                PopBoolOk fk1 _ _ cur8 ->
                                                                     case popBool cur8 of
                                                                         PopBoolPi res -> res
-                                                                        PopBoolOk x8 _ _ cur9 ->
-                                                                            case popFreshFlagTy x0 x1 x4 s1 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq0 cur10 ->
-                                                                                    case popFreshFlagTy x0 x2 x5 s2 Refl cur10 of
-                                                                                        PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq1 cur11 ->
-                                                                                            case popFreshFlagTy (Succ x0) x3 x6 s3 Refl cur11 of
-                                                                                                PopPremPi res -> res
-                                                                                                PopPremOk _ _ peq2 cur12 ->
-                                                                                                    case popFreshBoth x5 x6 x7 Refl cur12 of
-                                                                                                        PopPremPi res -> res
-                                                                                                        PopPremOk _ _ peq3 cur13 ->
-                                                                                                            case popFreshBoth x4 x7 x8 Refl cur13 of
-                                                                                                                PopPremPi res -> res
-                                                                                                                PopPremOk _ _ peq4 cur14 ->
-                                                                                                                    case peq0 of
-                                                                                                                        Refl ->
-                                                                                                                            case peq1 of
-                                                                                                                                Refl ->
-                                                                                                                                    case peq2 of
-                                                                                                                                        Refl ->
-                                                                                                                                            case peq3 of
-                                                                                                                                                Refl ->
-                                                                                                                                                    case peq4 of
-                                                                                                                                                        Refl ->
-                                                                                                                                                            finishCursor NPApp Refl cur14 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TCoArr x1 x2 x3) x8 Refl))
+                                                                        PopBoolOk x4 _ _ cur9 ->
+                                                                            case popBool cur9 of
+                                                                                PopBoolPi res -> res
+                                                                                PopBoolOk x5 _ _ cur10 ->
+                                                                                    case popBool cur10 of
+                                                                                        PopBoolPi res -> res
+                                                                                        PopBoolOk x6 _ _ cur11 ->
+                                                                                            case popBool cur11 of
+                                                                                                PopBoolPi res -> res
+                                                                                                PopBoolOk x7 _ _ cur12 ->
+                                                                                                    case popBool cur12 of
+                                                                                                        PopBoolPi res -> res
+                                                                                                        PopBoolOk x8 _ _ cur13 ->
+                                                                                                            case popBool cur13 of
+                                                                                                                PopBoolPi res -> res
+                                                                                                                PopBoolOk bk1 _ _ cur14 ->
+                                                                                                                    case popBool cur14 of
+                                                                                                                        PopBoolPi res -> res
+                                                                                                                        PopBoolOk xres _ _ cur15 ->
+                                                                                                                            case popFreshFlagK x0 k0 fk0 sk0 Refl cur15 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ peqk0 cur16 ->
+                                                                                                                                    case popFreshFlagK x0 k1 fk1 sk1 Refl cur16 of
+                                                                                                                                        PopPremPi res -> res
+                                                                                                                                        PopPremOk _ _ peqk1 cur17 ->
+                                                                                                                                            case popFreshFlagTy x0 x1 x4 s1 Refl cur17 of
+                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                PopPremOk _ _ peq0 cur18 ->
+                                                                                                                                                    case popFreshFlagTy x0 x2 x5 s2 Refl cur18 of
+                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                        PopPremOk _ _ peq1 cur19 ->
+                                                                                                                                                            case popFreshFlagTy (Succ x0) x3 x6 s3 Refl cur19 of
+                                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                                PopPremOk _ _ peq2 cur20 ->
+                                                                                                                                                                    case popFreshBoth x5 x6 x7 Refl cur20 of
+                                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                                        PopPremOk _ _ peq3 cur21 ->
+                                                                                                                                                                            case popFreshBoth x4 x7 x8 Refl cur21 of
+                                                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                                                PopPremOk _ _ peq4 cur22 ->
+                                                                                                                                                                                    case popFreshBoth fk1 x8 bk1 Refl cur22 of
+                                                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                                                        PopPremOk _ _ peq5 cur23 ->
+                                                                                                                                                                                            case popFreshBoth fk0 bk1 xres Refl cur23 of
+                                                                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                                                                PopPremOk _ _ peq6 cur24 ->
+                                                                                                                                                                                                    case peqk0 of
+                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                            case peqk1 of
+                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                    case peq0 of
+                                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                                            case peq1 of
+                                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                                    case peq2 of
+                                                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                                                            case peq3 of
+                                                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                                                    case peq4 of
+                                                                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                                                                            case peq5 of
+                                                                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                                                                    case peq6 of
+                                                                                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                                                                                            finishCursor NPApp Refl cur24 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TCoArr k0 k1 x1 x2 x3) xres Refl))
 reflectMetaRule _ _ _ MFreshFlagTyCoArrR _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -6053,16 +6173,22 @@ reflectMetaRule _ _ _ MUnreflectPi _ _ _ cur0 =
                         PopTyOk x2 _ s2 _ cur3 ->
                             finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TPi ModeP x0 TMultMany x1 x2) (ETy (TPi ModeP x0 TMultMany x1 x2)) Refl))
 reflectMetaRule _ _ _ MUnreflectCoArr _ _ _ cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 _ cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
+    case popKind cur0 of
+        PopKindPi res -> res
+        PopKindOk k1 _ _ _ cur1 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k2 _ _ _ cur2 ->
                     case popTy cur2 of
                         PopTyPi res -> res
-                        PopTyOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TCoArr x0 x1 x2) (ETy (TCoArr x0 x1 x2)) Refl))
+                        PopTyOk x0 _ _ _ cur3 ->
+                            case popTy cur3 of
+                                PopTyPi res -> res
+                                PopTyOk x1 _ _ _ cur4 ->
+                                    case popTy cur4 of
+                                        PopTyPi res -> res
+                                        PopTyOk x2 _ _ _ cur5 ->
+                                            finishCursor NPApp Refl cur5 (RV2 FUnreflect (RVUnreflect (TCoArr k1 k2 x0 x1 x2) (ETy (TCoArr k1 k2 x0 x1 x2)) Refl))
 reflectMetaRule _ _ _ MUnreflectCoArrR _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6233,24 +6359,30 @@ reflectMetaRule _ _ _ MSlotOrderExFun _ _ _ cur0 =
                                                         Refl ->
                                                             finishCursor NPApp Refl cur6 (RV2 FSlotOrder (RVSlotOrder ((SEx (KFun x0 x1 x2)) : x3) (TagTyArr : x4) Refl))
 reflectMetaRule _ _ _ MSlotOrderEq _ _ _ cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 _ cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
-                    case popSlots cur2 of
-                        PopSlotsPi res -> res
-                        PopSlotsOk x2 _ s2 _ cur3 ->
-                            case popSlotTags cur3 of
-                                PopSlotTagsPi res -> res
-                                PopSlotTagsOk x3 _ _ cur4 ->
-                                    case popSlotOrder x2 x3 s2 Refl cur4 of
-                                        PopPremPi res -> res
-                                        PopPremOk _ _ peq0 cur5 ->
-                                            case peq0 of
-                                                Refl ->
-                                                    finishCursor NPApp Refl cur5 (RV2 FSlotOrder (RVSlotOrder ((SEq (MkEqn x0 x1)) : x2) (TagCo : x3) Refl))
+    case popKind cur0 of
+        PopKindPi res -> res
+        PopKindOk k1 _ _ _ cur1 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k2 _ _ _ cur2 ->
+                    case popTy cur2 of
+                        PopTyPi res -> res
+                        PopTyOk x0 _ _ _ cur3 ->
+                            case popTy cur3 of
+                                PopTyPi res -> res
+                                PopTyOk x1 _ _ _ cur4 ->
+                                    case popSlots cur4 of
+                                        PopSlotsPi res -> res
+                                        PopSlotsOk x2 _ s2 _ cur5 ->
+                                            case popSlotTags cur5 of
+                                                PopSlotTagsPi res -> res
+                                                PopSlotTagsOk x3 _ _ cur6 ->
+                                                    case popSlotOrder x2 x3 s2 Refl cur6 of
+                                                        PopPremPi res -> res
+                                                        PopPremOk _ _ peq0 cur7 ->
+                                                            case peq0 of
+                                                                Refl ->
+                                                                    finishCursor NPApp Refl cur7 (RV2 FSlotOrder (RVSlotOrder ((SEq k1 k2 (MkEqn x0 x1)) : x2) (TagCo : x3) Refl))
 reflectMetaRule _ _ _ MSlotOrderEqR _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6496,62 +6628,84 @@ reflectMetaRule _ _ _ MGaltTyEx _ _ _ cur0 =
                                                                                                                                 Refl ->
                                                                                                                                     finishCursor NPApp Refl cur12 (RV4 FGaltTy (RVGaltTy ((SEx x0) : x1) x2 x3 (TAll ModeP (TTm (EMatch Unmatchable)) x4 x7) Refl))
 reflectMetaRule _ _ _ MGaltTyEq _ _ _ cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 _ cur1 ->
-            case popTy cur1 of
-                PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
-                    case popSlots cur2 of
-                        PopSlotsPi res -> res
-                        PopSlotsOk x2 _ s2 _ cur3 ->
-                            case popArgs cur3 of
-                                PopArgsPi res -> res
-                                PopArgsOk x3 _ s3 _ cur4 ->
-                                    case popTy cur4 of
-                                        PopTyPi res -> res
-                                        PopTyOk x4 _ s4 _ cur5 ->
-                                            case popTy cur5 of
-                                                PopTyPi res -> res
-                                                PopTyOk x5 _ s5 _ cur6 ->
+    case popKind cur0 of
+        PopKindPi res -> res
+        PopKindOk k1 _ sk1 _ cur1 ->
+            case popKind cur1 of
+                PopKindPi res -> res
+                PopKindOk k2 _ sk2 _ cur2 ->
+                    case popTy cur2 of
+                        PopTyPi res -> res
+                        PopTyOk x0 _ s0 _ cur3 ->
+                            case popTy cur3 of
+                                PopTyPi res -> res
+                                PopTyOk x1 _ s1 _ cur4 ->
+                                    case popSlots cur4 of
+                                        PopSlotsPi res -> res
+                                        PopSlotsOk x2 _ s2 _ cur5 ->
+                                            case popArgs cur5 of
+                                                PopArgsPi res -> res
+                                                PopArgsOk x3 _ s3 _ cur6 ->
                                                     case popTy cur6 of
                                                         PopTyPi res -> res
-                                                        PopTyOk x6 _ s6 _ cur7 ->
-                                                            case popArgs cur7 of
-                                                                PopArgsPi res -> res
-                                                                PopArgsOk x7 _ s7 _ cur8 ->
-                                                                    case popTy cur8 of
-                                                                        PopTyPi res -> res
-                                                                        PopTyOk x8 _ s8 _ cur9 ->
+                                                        PopTyOk x4 _ s4 _ cur7 ->
+                                                            case popKind cur7 of
+                                                                PopKindPi res -> res
+                                                                PopKindOk k1' _ sk1' _ cur8 ->
+                                                                    case popKind cur8 of
+                                                                        PopKindPi res -> res
+                                                                        PopKindOk k2' _ sk2' _ cur9 ->
                                                                             case popTy cur9 of
                                                                                 PopTyPi res -> res
-                                                                                PopTyOk x9 _ s9 _ cur10 ->
-                                                                                    case popSubstParamsD Zero x3 x0 x5 s3 s0 s5 Refl cur10 of
-                                                                                        PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq0 cur11 ->
-                                                                                            case popSubstParamsD Zero x3 x1 x6 s3 s1 s6 Refl cur11 of
-                                                                                                PopPremPi res -> res
-                                                                                                PopPremOk _ _ peq1 cur12 ->
-                                                                                                    case popShiftArgs Zero x3 x7 s3 s7 Refl cur12 of
-                                                                                                        PopPremPi res -> res
-                                                                                                        PopPremOk _ _ peq2 cur13 ->
-                                                                                                            case popShiftTy Zero x4 x8 s4 s8 Refl cur13 of
-                                                                                                                PopPremPi res -> res
-                                                                                                                PopPremOk _ _ peq3 cur14 ->
-                                                                                                                    case popGaltTy x2 ((ArgCo (CoVar Zero)) : x7) x8 x9 s2 (supArgsCons (supArgCo (supCoVar Zero)) s7) s8 s9 Refl cur14 of
+                                                                                PopTyOk x5 _ s5 _ cur10 ->
+                                                                                    case popTy cur10 of
+                                                                                        PopTyPi res -> res
+                                                                                        PopTyOk x6 _ s6 _ cur11 ->
+                                                                                            case popArgs cur11 of
+                                                                                                PopArgsPi res -> res
+                                                                                                PopArgsOk x7 _ s7 _ cur12 ->
+                                                                                                    case popTy cur12 of
+                                                                                                        PopTyPi res -> res
+                                                                                                        PopTyOk x8 _ s8 _ cur13 ->
+                                                                                                            case popTy cur13 of
+                                                                                                                PopTyPi res -> res
+                                                                                                                PopTyOk x9 _ s9 _ cur14 ->
+                                                                                                                    case popSubstParamsKindD Zero x3 k1 k1' s3 sk1 sk1' Refl cur14 of
                                                                                                                         PopPremPi res -> res
-                                                                                                                        PopPremOk _ _ peq4 cur15 ->
-                                                                                                                            case peq0 of
-                                                                                                                                Refl ->
-                                                                                                                                    case peq1 of
-                                                                                                                                        Refl ->
-                                                                                                                                            case peq2 of
-                                                                                                                                                Refl ->
-                                                                                                                                                    case peq3 of
-                                                                                                                                                        Refl ->
-                                                                                                                                                            case peq4 of
-                                                                                                                                                                Refl ->
-                                                                                                                                                                    finishCursor NPApp Refl cur15 (RV4 FGaltTy (RVGaltTy ((SEq (MkEqn x0 x1)) : x2) x3 x4 (TCoArr x5 x6 x9) Refl))
+                                                                                                                        PopPremOk _ _ peqk1 cur15 ->
+                                                                                                                            case popSubstParamsKindD Zero x3 k2 k2' s3 sk2 sk2' Refl cur15 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ peqk2 cur16 ->
+                                                                                                                                    case popSubstParamsD Zero x3 x0 x5 s3 s0 s5 Refl cur16 of
+                                                                                                                                        PopPremPi res -> res
+                                                                                                                                        PopPremOk _ _ peq0 cur17 ->
+                                                                                                                                            case popSubstParamsD Zero x3 x1 x6 s3 s1 s6 Refl cur17 of
+                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                PopPremOk _ _ peq1 cur18 ->
+                                                                                                                                                    case popShiftArgs Zero x3 x7 s3 s7 Refl cur18 of
+                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                        PopPremOk _ _ peq2 cur19 ->
+                                                                                                                                                            case popShiftTy Zero x4 x8 s4 s8 Refl cur19 of
+                                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                                PopPremOk _ _ peq3 cur20 ->
+                                                                                                                                                                    case popGaltTy x2 ((ArgCo (CoVar Zero)) : x7) x8 x9 s2 (supArgsCons (supArgCo (supCoVar Zero)) s7) s8 s9 Refl cur20 of
+                                                                                                                                                                        PopPremPi res -> res
+                                                                                                                                                                        PopPremOk _ _ peq4 cur21 ->
+                                                                                                                                                                            case peqk1 of
+                                                                                                                                                                                Refl ->
+                                                                                                                                                                                    case peqk2 of
+                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                            case peq0 of
+                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                    case peq1 of
+                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                            case peq2 of
+                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                    case peq3 of
+                                                                                                                                                                                                                        Refl ->
+                                                                                                                                                                                                                            case peq4 of
+                                                                                                                                                                                                                                Refl ->
+                                                                                                                                                                                                                                    finishCursor NPApp Refl cur21 (RV4 FGaltTy (RVGaltTy ((SEq k1 k2 (MkEqn x0 x1)) : x2) x3 x4 (TCoArr k1' k2' x5 x6 x9) Refl))
 reflectMetaRule _ _ _ MGaltTyEqR _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6670,10 +6824,10 @@ reflectMetaRule _ _ _ MGaltTyField _ _ _ cur0 =
 reflectMetaRule _ _ _ MAltTyNil _ _ _ cur0 =
     case popArgs cur0 of
         PopArgsPi res -> res
-        PopArgsOk x0 _ s0 _ cur1 ->
+        PopArgsOk x0 _ _ _ cur1 ->
             case popTy cur1 of
                 PopTyPi res -> res
-                PopTyOk x1 _ s1 _ cur2 ->
+                PopTyOk x1 _ _ _ cur2 ->
                     case popNat cur2 of
                         PopNatPi res -> res
                         PopNatOk x2 _ _ cur3 ->
@@ -6695,17 +6849,25 @@ reflectMetaRule _ _ _ MAltTyNil _ _ _ cur0 =
                                                                     case popTy cur8 of
                                                                         PopTyPi res -> res
                                                                         PopTyOk x8 _ s8 _ cur9 ->
-                                                                            case popRevAppendTys x6 [] x7 s6 supTysNil s7 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq0 cur10 ->
-                                                                                    case popShiftTy Zero x5 x8 s5 s8 Refl cur10 of
+                                                                            case popTy cur9 of
+                                                                                PopTyPi res -> res
+                                                                                PopTyOk x9 _ s9 _ cur10 ->
+                                                                                    case popRevAppendTys x6 [] x7 s6 supTysNil s7 Refl cur10 of
                                                                                         PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq1 cur11 ->
-                                                                                            case peq0 of
-                                                                                                Refl ->
-                                                                                                    case peq1 of
-                                                                                                        Refl ->
-                                                                                                            finishCursor NPApp Refl cur11 (RV9 FAltTy (RVAltTy [] x0 x1 x2 x3 x4 x5 x6 (TCoArr x1 (TPro x2 x3 x4 x7) x8) Refl))
+                                                                                        PopPremOk _ _ peq0 cur11 ->
+                                                                                            case popShiftTy Zero x5 x8 s5 s8 Refl cur11 of
+                                                                                                PopPremPi res -> res
+                                                                                                PopPremOk _ _ peq1 cur12 ->
+                                                                                                    case popApplyTyArgs (TCon x2) x4 x9 (supTCon x2) s4 s9 Refl cur12 of
+                                                                                                        PopPremPi res -> res
+                                                                                                        PopPremOk _ _ peq2 cur13 ->
+                                                                                                            case peq0 of
+                                                                                                                Refl ->
+                                                                                                                    case peq1 of
+                                                                                                                        Refl ->
+                                                                                                                            case peq2 of
+                                                                                                                                Refl ->
+                                                                                                                                    finishCursor NPApp Refl cur13 (RV9 FAltTy (RVAltTy [] x0 x1 x2 x3 x4 x5 x6 (TCoArr (KTy x9) (KTy x9) x1 (TPro x2 x3 x4 x7) x8) Refl))
 reflectMetaRule _ _ _ MAltTyCons _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res

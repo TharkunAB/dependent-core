@@ -223,11 +223,12 @@ fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ (RUnbox rf) der@(LTy
         Is (TAll tm mf (KTy a) b) -> case fundE sig rt ws ls lr g f (TAll tm mf (KTy a) b) rf df pf of
             Left nr -> Left nr
             Right (FundE ff) -> Right (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf a b rs der df (ff sl rl rs)))
-fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLam t1 t2 body) _ (RCoLam rb) (LTyCoLam _ _ kb de) (PECoLam pb) =
-    case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> case fundE sig rt ws ls lr (ECoer t1 t2 : g) body b rb de pb of
-            Left nr -> Left nr
-            Right fb -> Right (FundE (\sl rl rs -> fundCoLamE sig rt rsig g sl rl t1 t2 body b rb rs kb fb))
+fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLam t1 t2 body) a (RCoLam rb) (LTyCoLam _ _ _ _ kb de) (PECoLam pb) =
+    case a of
+        TCoArr k1 k2 _ _ _ -> case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
+            Is b -> case fundE sig rt ws ls lr (ECoer t1 t2 : g) body b rb de pb of
+                Left nr -> Left nr
+                Right fb -> Right (FundE (\sl rl rs -> fundCoLamE @k1 @k2 sig rt rsig g sl rl t1 t2 body b rb rs kb fb))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLamR t1 t2 body) _ (RCoLam rb) (LTyCoLamR _ _ kb de) (PECoLamR pb) =
     case typeOfD sig (ECoerR t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> case fundE sig rt ws ls lr (ECoerR t1 t2 : g) body b rb de pb of
@@ -235,9 +236,9 @@ fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLamR t1 t2 body) _ (RCoLam rb)
             Right fb -> Right (FundE (\sl rl rs -> fundCoLamRE sig rt rsig g sl rl t1 t2 body b rb rs kb fb))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoApp f co) _ (RCoApp rf) der@(LTyCoApp df hco) (PECoApp pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) -> case fundE sig rt ws ls lr g f (TCoArr t1 t2 b) rf df pf of
+        Is (TCoArr k1 k2 t1 t2 b) -> case fundE sig rt ws ls lr g f (TCoArr k1 k2 t1 t2 b) rf df pf of
             Left nr -> Left nr
-            Right (FundE ff) -> Right (FundE (\sl rl rs -> fundCoAppE sig rt ws rsig g sl f rf co t1 t2 b rs der df (ff sl rl rs)))
+            Right (FundE ff) -> Right (FundE (\sl rl rs -> fundCoAppE @k1 @k2 sig rt ws rsig g sl f rf co t1 t2 b rs der df (ff sl rl rs)))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoAppR f rco) _ (RCoApp rf) der@(LTyCoAppR df hrco) (PECoAppR pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TCoArrR t1 t2 b) -> case fundE sig rt ws ls lr g f (TCoArrR t1 t2 b) rf df pf of
@@ -391,11 +392,12 @@ fundE1 sig rt ws ls lr g (ETApp f t) _ (RUnbox rf) der@(LTyTAppType df kt) (PETA
         Is (TAll tm mf KType b) -> case fundE1 sig rt ws ls lr g f (TAll tm mf KType b) rf df pf of
             Left nr -> Left nr
             Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (ff sl rl rs)))
-fundE1 sig rt ws ls lr g (ECoLam t1 t2 body) _ (RCoLam rb) (LTyCoLam _ _ _ de) (PECoLam pb) =
-    case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> case fundE1 sig rt ws ls lr (ECoer t1 t2 : g) body b rb de pb of
-            Left nr -> Left nr
-            Right fb -> Right (FundE1 (\sl rl rs -> fundCoLamE1 sig rt sl rl t1 t2 body b rb rs fb))
+fundE1 sig rt ws ls lr g (ECoLam t1 t2 body) a (RCoLam rb) (LTyCoLam _ _ _ _ _ de) (PECoLam pb) =
+    case a of
+        TCoArr k1 k2 _ _ _ -> case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
+            Is b -> case fundE1 sig rt ws ls lr (ECoer t1 t2 : g) body b rb de pb of
+                Left nr -> Left nr
+                Right fb -> Right (FundE1 (\sl rl rs -> fundCoLamE1 @k1 @k2 sig rt sl rl t1 t2 body b rb rs fb))
 fundE1 sig rt ws ls lr g (ECoLamR t1 t2 body) _ (RCoLam rb) (LTyCoLamR _ _ _ de) (PECoLamR pb) =
     case typeOfD sig (ECoerR t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> case fundE1 sig rt ws ls lr (ECoerR t1 t2 : g) body b rb de pb of
@@ -403,9 +405,9 @@ fundE1 sig rt ws ls lr g (ECoLamR t1 t2 body) _ (RCoLam rb) (LTyCoLamR _ _ _ de)
             Right fb -> Right (FundE1 (\sl rl rs -> fundCoLamRE1 sig rt sl rl t1 t2 body b rb rs fb))
 fundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoApp f co) _ (RCoApp rf) der@(LTyCoApp df hco) (PECoApp pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) -> case fundE1 sig rt ws ls lr g f (TCoArr t1 t2 b) rf df pf of
+        Is (TCoArr k1 k2 t1 t2 b) -> case fundE1 sig rt ws ls lr g f (TCoArr k1 k2 t1 t2 b) rf df pf of
             Left nr -> Left nr
-            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundCoAppE1 sig rt ws rsig g sl f rf co t1 t2 b rs der hco (ff sl rl rs)))
+            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundCoAppE1 @k1 @k2 sig rt ws rsig g sl f rf co t1 t2 b rs der hco (ff sl rl rs)))
 fundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoAppR f rco) _ (RCoApp rf) der@(LTyCoAppR df hrco) (PECoAppR pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TCoArrR t1 t2 b) -> case fundE1 sig rt ws ls lr g f (TCoArrR t1 t2 b) rf df pf of

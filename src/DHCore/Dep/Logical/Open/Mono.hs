@@ -543,8 +543,8 @@ monoRed1 sig rt rsig (TPi tm vis mp a b) w2 g e wd2 (R1Pi itm (Is body) st ka fn
                                     Refl -> case wkCompTy w1 w2 (Succ Zero) b of
                                         Refl -> fn (worldComp wd1 wd2) iu d r0
                             )
-monoRed1 sig _ _ (TCoArr t1 t2 b) w2 g e wd2 (R1CoArr (Is body) st fn) =
-    case wkTyAtCoArr @Zero @t1 @t2 @b w2 of
+monoRed1 sig _ _ (TCoArr k1 k2 t1 t2 b) w2 g e wd2 (R1CoArr (Is body) st fn) =
+    case wkTyAtCoArr @Zero @t1 @t2 @b @k1 @k2 w2 of
         Refl -> case wkEAtCoLam @Zero @t1 @t2 @body w2 of
             Refl ->
                 R1CoArr

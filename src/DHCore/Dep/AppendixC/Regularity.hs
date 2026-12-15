@@ -20,6 +20,18 @@ module DHCore.Dep.AppendixC.Regularity (
     SizeSubEndKinds (..),
     runtimeToResultKind (..),
     relWkRuntime (..),
+    paramsAnyKindExact (..),
+    kArgsFromSameLen,
+    unitBodyImage,
+    unitBodyKind,
+    algConsVal,
+    wfFamilyRulesAt,
+    WfFamilyRuleAt (..),
+    wfFamilyRuleAt,
+    WfIdxFamilyDeclAt (..),
+    wfIdxFamilyDeclAt,
+    WfIdxFamilyRuleAt (..),
+    wfIdxFamilyRuleAt,
     declKindWf (..),
     patternKArgsImage,
     sizeOrdRegularity (..),
@@ -77,6 +89,7 @@ import DHCore.Dep.Fresh (letIndexAdjustLamBody)
 import DHCore.Dep.Indexed (indexTypeScope)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Fixed (fixedBoundTy, fixedK, recoverTy)
+import DHCore.Dep.Indexed.Params qualified as IParams
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), lookupEntryWf, lookupRelRuntime, lookupRetRuntime, lookupTermRuntime)
 import DHCore.Dep.Meta (kArgsToKind, kindedCanon, reflectKind, unreflectTyping)
@@ -96,7 +109,7 @@ import DHCore.Dep.Preserve (
     wfKindsAt,
     widenImageK,
  )
-import DHCore.Dep.Preserve.Package (knownPackWitnessOpen)
+import DHCore.Dep.Preserve.Open (knownPackWitnessOpen)
 import DHCore.Dep.Prim (UnliftedRep (ZeroBitRep))
 import DHCore.Dep.Regularity (
     appCoResult,
@@ -170,6 +183,7 @@ import DHCore.Dep.Syntax (
     substParams (..),
     substParamsD (..),
     substParamsKind (..),
+    substParamsKindD (..),
     substParamsList (..),
     tConApp (..),
     tConSpine (..),
@@ -209,6 +223,7 @@ import DHCore.Dep.Typing (
     WfKind (..),
     WfKinds (..),
     WfNew (..),
+    WfResultKind (..),
     WfSig,
     WfSlots (..),
     castIndex,
@@ -239,20 +254,13 @@ kinds: unboxed representation kinds 'KUnboxed rep' (from 'KPrim', 'KSolo',
 'KSizeLt', 'KSizeLe', 'KSizeSub') and solo-typed term indices 'KTy (TSolo a)'
 (from 'KTm' applied to a solo-typed expression).
 
-'WfResultKind' captures this exact classification so that 'kindRegularity'
-(Lemma C.43) holds unconditionally for every constructor of 'HasKind'.
-Because 'typeRegularity' depends only on 'WfCtx', 'sizeSubRegularity', and
-'closeCoInftyKind', and '(coRegularity, rcoRegularity, kcoRegularity)' depend
-only on 'typeRegularity', the four regularity layers form a strictly acyclic
-dependency order with total structural recursion at each layer.
+'WfResultKind' (defined in "DHCore.Dep.Typing" and re-exported here) captures
+this exact classification so that 'kindRegularity' (Lemma C.43) holds
+unconditionally for every constructor of 'HasKind'. 'typeRegularity' depends
+only on 'WfCtx', 'sizeSubRegularity', and 'closeCoInftyKind'; then
+'(kcoRegularity, coRegularity, rcoRegularity, kindRegularity)' are mutually
+structurally recursive on their derivation argument.
 -}
-
--- | Regularity result for an arbitrary kind produced by 'HasKind'.
-type WfResultKind :: Sig -> List Entry -> Kind -> Type
-data WfResultKind sig g k where
-    WRKBind :: WfKind sig g k -> WfResultKind sig g k
-    WRKUnboxed :: WfResultKind sig g (KUnboxed rep)
-    WRKSoloIndex :: HasKind sig g field KType -> WfResultKind sig g (KTy (TSolo field))
 
 -- | Existential kinding witness for one type.
 type ExistsKind :: Sig -> List Entry -> Ty -> Type
@@ -324,17 +332,32 @@ widenImageTy ::
     I.ImageTy (I.Bounds n n) t
 widenImageTy n _ (I.ImageTy (Is t0) Refl) = recoverTy n (I.forgetTy t0) (fixedBoundTy Zero n LEZero t0)
 
+-- | Instantiate a scoped kinding derivation at its exact substituted result kind.
+paramsAnyKindExact ::
+    forall m.
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) (k0 :: Kind) ->
+    EnvOkM m sig g ps ts ->
+    I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k0 ->
+    I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
+    WfResultKind sig ps k0 ->
+    HasKind sig ps f k0 ->
+    HasKind sig g (substParamsD Zero ts f) (substParamsKindD Zero ts k0)
+paramsAnyKindExact sig g ps ts f k0 eok (I.ImageK (Is k0I) Refl) (I.ImageTy (Is f0) Refl) wrk hk =
+    case paramsKind sig g ps ts (TCoArr k0 k0 f f TMatchability) eok (I.ImageTy (Is (I.TCoArr k0I k0I f0 f0 I.TMatchability)) Refl) (KCoArr wrk wrk hk hk KMatchability) of
+        KCoArr _ _ hk' _ _ -> hk'
+
 -- | Instantiate a scoped kinding derivation of arbitrary result kind across an 'EnvOkM' telescope.
 paramsAnyKind ::
-    forall m k.
-    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) ->
+    forall m.
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Entry) (ts :: List Arg) (f :: Ty) (k0 :: Kind) ->
     EnvOkM m sig g ps ts ->
+    I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k0 ->
     I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
-    HasKind sig ps f k ->
+    WfResultKind sig ps k0 ->
+    HasKind sig ps f k0 ->
     ExistsKind sig g (substParamsD Zero ts f)
-paramsAnyKind sig g ps ts f eok (I.ImageTy (Is f0) Refl) hk =
-    case paramsKind sig g ps ts (TCoArr f f TMatchability) eok (I.ImageTy (Is (I.TCoArr f0 f0 I.TMatchability)) Refl) (KCoArr hk hk KMatchability) of
-        KCoArr hk' _ _ -> ExistsKind hk'
+paramsAnyKind sig g ps ts f k0 eok scK scF wrk hk =
+    ExistsKind (paramsAnyKindExact sig g ps ts f k0 eok scK scF wrk hk)
 
 -- | Build the well-formedness of 'declKind' from 'WfKinds'.
 declKindWfIn :: foreach (ks :: List Kind) -> WfKinds sig ps ks -> WfKind sig ps (declKind ks)
@@ -624,7 +647,7 @@ unreflectFieldsImage _ _ _ [] (SEx k : _) eq _ = case k of
     KTy _ -> case eq of {}
     KFun _ _ _ -> case eq of {}
     KCoFun _ _ _ -> case eq of {}
-unreflectFieldsImage _ _ _ [] (SEq _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ [] (SEq _ _ _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ [] (SEqR _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ [] (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ [] (SPrimField _ : _) eq _ = case eq of {}
@@ -636,7 +659,7 @@ unreflectFieldsImage _ _ _ (_ : _) (SEx k : _) eq _ = case k of
     KTy _ -> case eq of {}
     KFun _ _ _ -> case eq of {}
     KCoFun _ _ _ -> case eq of {}
-unreflectFieldsImage _ _ _ (_ : _) (SEq _ : _) eq _ = case eq of {}
+unreflectFieldsImage _ _ _ (_ : _) (SEq _ _ _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ (_ : _) (SEqR _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ (_ : _) (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
 unreflectFieldsImage _ _ _ (_ : _) (SPrimField _ : _) eq _ = case eq of {}
@@ -659,7 +682,7 @@ gadtSlotsImage _ _ _ [] (SEx k : _) eq _ = case k of
     KTy _ -> case eq of {}
     KFun _ _ _ -> case eq of {}
     KCoFun _ _ _ -> case eq of {}
-gadtSlotsImage _ _ _ [] (SEq _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ [] (SEq _ _ _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ [] (SEqR _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ [] (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ [] (SPrimField _ : _) eq _ = case eq of {}
@@ -673,7 +696,7 @@ gadtSlotsImage sig g n (GSlotEx _ p : ss) (SEx k : slots) eq (SlotsEx kp rest) =
             I.ImageTy (Is x0) Refl -> case gadtSlotsImage sig g (remainingVars n p) ss slots Refl rest of
                 GadtSlotImages (I.ImageTys (Is xs0) Refl) kosImg esImg ->
                     GadtSlotImages (I.ImageTys (Is (x0 : xs0)) Refl) kosImg esImg
-gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SEq _ : _) eq _ = exSlotTagNotCo tag eq
+gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SEq _ _ _ : _) eq _ = exSlotTagNotCo tag eq
 gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SEqR _ : _) eq _ = exSlotTagNotCo tag eq
 gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SSizeOrd _ _ _ _ : _) eq _ = exSlotTagNotCo tag eq
 gadtSlotsImage _ _ _ (GSlotEx tag _ : _) (SPrimField _ : _) eq _ = exSlotTagNotPrim tag eq
@@ -684,7 +707,7 @@ gadtSlotsImage _ _ _ (GSlotEq _ : _) (SEx k : _) eq _ = case k of
     KTy _ -> case eq of {}
     KFun _ _ _ -> case eq of {}
     KCoFun _ _ _ -> case eq of {}
-gadtSlotsImage sig g n (GSlotEq ep : ss) (SEq _ : slots) Refl (SlotsEq (CRefl kep) rest) =
+gadtSlotsImage sig g n (GSlotEq ep : ss) (SEq _ _ _ : slots) Refl (SlotsEq (CRefl kep) rest) =
     case paramPatImage sig g ep kep of
         I.ImageTy (Is ep0) Refl -> case gadtSlotsImage sig g n ss slots Refl rest of
             GadtSlotImages xsImg (I.ImageRArgs (Is kos0) Refl) esImg ->
@@ -697,7 +720,7 @@ gadtSlotsImage _ _ _ (GSlotField _ : _) (SEx k : _) eq _ = case k of
     KTy _ -> case eq of {}
     KFun _ _ _ -> case eq of {}
     KCoFun _ _ _ -> case eq of {}
-gadtSlotsImage _ _ _ (GSlotField _ : _) (SEq _ : _) eq _ = case eq of {}
+gadtSlotsImage _ _ _ (GSlotField _ : _) (SEq _ _ _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ (GSlotField _ : _) (SEqR _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ (GSlotField _ : _) (SSizeOrd _ _ _ _ : _) eq _ = case eq of {}
 gadtSlotsImage _ _ _ (GSlotField _ : _) (SPrimField _ : _) eq _ = case eq of {}
@@ -887,11 +910,16 @@ idxFamilyEndKinds sig g f ts ws ld li ka = case lookupVal sig ld of
                         hresPat = paramsKind sig (paramCtx binds) (paramCtx ks) (tyArgs (revTys (patternArgs Zero ps))) res eokPat (widenImageTy (lenCtx (paramCtx ks)) res scRes) hres
                         eok = kargsToEnvOk @Irrel @sig @g [] binds wb EnvNil ka
                      in case patternKArgsImage sig (paramCtx binds) (nextVar Zero ps) ps kaPat of
-                            I.ImageTys (Is ps0) Refl ->
-                                case paramsAnyKind sig g (paramCtx binds) (tyArgs (revTys ts)) (TFam f (patternArgs Zero ps)) eok (I.ImageTy (Is (I.TFam f ps0)) Refl) (KIdxFamily ld kaPat hresPat) of
-                                    ExistsKind kl ->
-                                        case paramsAnyKind sig g (paramCtx binds) (tyArgs (revTys ts)) rhs eok (widenImageTy (lenCtx (paramCtx binds)) rhs scRhs) hrhs of
-                                            ExistsKind kr -> CoEndKinds kl kr
+                            I.ImageTys (Is ps0) Refl -> case IParams.reverseInto ps0 [] of
+                                I.ImageTys (Is rps0) Refl -> case IParams.instantiateTy Zero IParams.Root rps0 res of
+                                    I.ImageTy (Is resPat0) Refl ->
+                                        let kPat = KTy (substParams (revTys (patternArgs Zero ps)) res)
+                                            scKPat = I.ImageK (Is (I.KTy resPat0)) Refl
+                                            wrkPat = WRKBind (WfKTy hresPat)
+                                         in case paramsAnyKind sig g (paramCtx binds) (tyArgs (revTys ts)) (TFam f (patternArgs Zero ps)) kPat eok scKPat (I.ImageTy (Is (I.TFam f ps0)) Refl) wrkPat (KIdxFamily ld kaPat hresPat) of
+                                                ExistsKind kl ->
+                                                    case paramsAnyKind sig g (paramCtx binds) (tyArgs (revTys ts)) rhs kPat eok scKPat (widenImageTy (lenCtx (paramCtx binds)) rhs scRhs) wrkPat hrhs of
+                                                        ExistsKind kr -> CoEndKinds kl kr
 
 -- | Instantiate both endpoints of 'RCNew' totally in @g@.
 newtypeEndKinds ::
@@ -1000,11 +1028,11 @@ slotAtEndKind sig g ps (SEx k0 : slots) (x : xs) kos es env (WfSlotsEx _ scK wf)
     case hk of
         HKFun -> slotAtEndKind sig g (EType k0 : ps) slots xs kos es (ArgTy x : env) wf (EnvType kx scK eok) rest sa eq
         HKCoFun -> slotAtEndKind sig g (EType k0 : ps) slots xs kos es (ArgTy x : env) wf (EnvType kx scK eok) rest sa eq
-slotAtEndKind sig g ps (SEq (MkEqn l _) : _) _ _ _ env (WfSlotsEq kl _ scL _ _) eok (SlotsEq _ _) SAEqL Refl =
-    paramsAnyKind sig g ps env l eok scL kl
-slotAtEndKind sig g ps (SEq (MkEqn _ rt) : _) _ _ _ env (WfSlotsEq _ kr _ scR _) eok (SlotsEq _ _) SAEqR Refl =
-    paramsAnyKind sig g ps env rt eok scR kr
-slotAtEndKind sig g ps (SEq (MkEqn l rt) : slots) xs (RANom c : kos) es env (WfSlotsEq _ _ scL scR wf) eok (SlotsEq dc rest) (SAEqThere sa) eq =
+slotAtEndKind sig g ps (SEq k1 _ (MkEqn l _) : _) _ _ _ env (WfSlotsEq wrk1 _ kl _ scK1 _ scL _ _) eok (SlotsEq _ _) SAEqL Refl =
+    paramsAnyKind sig g ps env l k1 eok scK1 scL wrk1 kl
+slotAtEndKind sig g ps (SEq _ k2 (MkEqn _ rt) : _) _ _ _ env (WfSlotsEq _ wrk2 _ kr _ scK2 _ scR _) eok (SlotsEq _ _) SAEqR Refl =
+    paramsAnyKind sig g ps env rt k2 eok scK2 scR wrk2 kr
+slotAtEndKind sig g ps (SEq _ _ (MkEqn l rt) : slots) xs (RANom c : kos) es env (WfSlotsEq _ _ _ _ _ _ scL scR wf) eok (SlotsEq dc rest) (SAEqThere sa) eq =
     slotAtEndKind sig g (ECoer l rt : ps) slots xs kos es (ArgCo c : env) wf (EnvCo (Is c) dc scL scR eok) rest sa eq
 slotAtEndKind sig g ps (SEqR (MkEqn l _) : _) _ _ _ env (WfSlotsEqR kl _ scL _ _) eok (SlotsEqR _ _) SAEqLRep Refl =
     ExistsKind (paramsKind sig g ps env l eok scL kl)
@@ -1204,10 +1232,10 @@ sizeSubRegularity _ g _ (SSubFun km kmp ka1 ka2 kb1 kb2 _ _) =
     SizeSubEndKinds
         (KArr (relWkKind g km) (relWkKind g kmp) (relWkKind g ka1) (relWkKind g kb1))
         (KArr (relWkKind g km) (relWkKind g kmp) (relWkKind g ka2) (relWkKind g kb2))
-sizeSubRegularity _ g _ (SSubDelay hi hk hf hh _ _) =
+sizeSubRegularity _ g _ (SSubDelay hmf1 hmf2 hi hk hf hh _ _) =
     SizeSubEndKinds
-        (KDelayed (relWkKind g hi) (relWkKind g hf))
-        (KDelayed (relWkKind g hk) (relWkKind g hh))
+        (KDelayed (relWkKind g hmf1) (relWkKind g hi) (relWkKind g hf))
+        (KDelayed (relWkKind g hmf2) (relWkKind g hk) (relWkKind g hh))
 sizeSubRegularity _ g _ (SSubCov _ _ _ h1 h2 _ _ _ _) = SizeSubEndKinds (relWkKind g h1) (relWkKind g h2)
 sizeSubRegularity _ g _ (SSubContra _ _ _ h1 h2 _ _ _ _) = SizeSubEndKinds (relWkKind g h1) (relWkKind g h2)
 
@@ -1217,7 +1245,7 @@ closeCoInftyKind ::
     CloseCoTargetOk sig g tgt ->
     HasKind sig (relCtx g) (closeCoInftyTy tgt) KType
 closeCoInftyKind _ g (CCTOkCon _ _ _ hk _ _) = relWkKind g hk
-closeCoInftyKind _ g (CCTOkDelay hf) = KDelayed KSizeInfty (relWkKind g hf)
+closeCoInftyKind _ g (CCTOkDelay hmf hf) = KDelayed (relWkKind g hmf) KSizeInfty (relWkKind g hf)
 closeCoInftyKind sig g (CCTOkArr km kmp ka rest) =
     KArr (relWkKind g km) (relWkKind g kmp) (relWkKind g ka) (closeCoInftyKind sig g rest)
 
@@ -1272,7 +1300,7 @@ typeRegularity sig g wg (ETApp f t) (TyTApp df kt) =
     case typeOfD sig g f df of
         Is (TAll _ _ k b) ->
             LiftedResult (appTypeResult sig (relCtx g) k b t (relWkKind g kt) (typeRegularity sig g wg f df))
-typeRegularity _ g _ _ (TyCoLam kt1 kt2 kb _) = LiftedResult (relWkKind g (KCoArr kt1 kt2 kb))
+typeRegularity _ g _ _ (TyCoLam wrk1 wrk2 kt1 kt2 kb _) = LiftedResult (relWkKind g (KCoArr wrk1 wrk2 kt1 kt2 kb))
 typeRegularity _ g _ _ (TyCoLamR kt1 kt2 kb _) = LiftedResult (relWkKind g (KCoArrR kt1 kt2 kb))
 typeRegularity _ g _ _ (TyPack ks _ _) = LiftedResult (relWkKind g ks)
 typeRegularity sig g wg (EUnpack _ (TExists _ k b) _ r body) (TyUnpack _ _ (KExists wk kb) _ dbody) =
@@ -1329,7 +1357,7 @@ typeRegularity sig g wg (EUnpackPack _ (TExists _ k schema) _ _ body) (TyUnpackP
             (runtimeStrengthenShift sig Zero (relCtx (EType k : g)) (shiftTy Zero r) InsZ rb)
 typeRegularity sig g wg (ECoApp f co) (TyCoApp df dc) =
     case typeOfD sig g f df of
-        Is (TCoArr t1 t2 b) ->
+        Is (TCoArr _ _ t1 t2 b) ->
             LiftedResult (appCoResult sig (relCtx g) t1 t2 b co (relWkCo g dc) (typeRegularity sig g wg f df))
 typeRegularity sig g wg (ECoAppR f co) (TyCoAppR df dc) =
     case typeOfD sig g f df of
@@ -1374,9 +1402,9 @@ typeRegularity sig g wg (ESizeOrdApp f _) (TySizeOrdApp df _) = case typeRegular
     LiftedResult (KSizeArr _ kr) -> LiftedResult kr
 typeRegularity sig g wg (ESizeSubApp f _) (TySizeSubApp df _) = case typeRegularity sig g wg f df of
     LiftedResult (KSizeArr _ kr) -> LiftedResult kr
-typeRegularity _ g _ _ (TyDelay hi hf _) = LiftedResult (KDelayed (relWkKind g hi) (relWkKind g hf))
+typeRegularity _ g _ _ (TyDelay hmf hi hf _) = LiftedResult (KDelayed (relWkKind g hmf) (relWkKind g hi) (relWkKind g hf))
 typeRegularity sig g wg (EForce j _ d) (TyForce dd hj _) = case typeRegularity sig g wg d dd of
-    LiftedResult (KDelayed _ hf) -> LiftedResult (KApp hf (relWkKind g hj) TRKType)
+    LiftedResult (KDelayed _ _ hf) -> LiftedResult (KApp hf (relWkKind g hj) TRKType)
 typeRegularity sig g wg _ (TyCoerceSize _ dsc) = case sizeSubRegularity sig g wg dsc of
     SizeSubEndKinds _ kb -> LiftedResult kb
 typeRegularity sig g _ _ (TyCloseCo ct _) = LiftedResult (closeCoInftyKind sig g ct)
@@ -1423,6 +1451,7 @@ kcoRegularity sig g (KCoCoFun e1 e2 kc) _ _ (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t
                         )
 kcoRegularity sig g (KCoAllDom rco) ws wg (KCAllDom dr) = case rcoRegularity sig g rco ws wg dr of
     CoEndKinds (KAll _ wk1 _) (KAll _ wk2 _) -> KCoEndWfs wk1 wk2
+kcoRegularity _ g _ _ _ (KCKind _ _ wk1 wk2 _) = KCoEndWfs (relWkWfKind g wk1) (relWkWfKind g wk2)
 
 -- | Project one argument kind from a kinded curried application spine.
 spineArgKind ::
@@ -1475,9 +1504,9 @@ coRegularity _ g _ _ _ (CApp _ _ h1 h2) = CoEndKinds (relWkKind g h1) (relWkKind
 coRegularity _ g _ _ _ (CAppE _ _ d1 d2) = case relIdem g of
     Refl -> CoEndKinds (KTm d1 Refl) (KTm d2 Refl)
 coRegularity _ g _ _ _ (CCApp _ h1 h2) = CoEndKinds (relWkKind g h1) (relWkKind g h2)
-coRegularity sig g (CoAppL c) ws wg (CAppL _ _ d) = case coRegularity sig g c ws wg d of
+coRegularity sig g (CoAppL c) ws wg (CAppL _ d) = case coRegularity sig g c ws wg d of
     CoEndKinds (KApp kf1 _ _) (KApp kf2 _ _) -> CoEndKinds kf1 kf2
-coRegularity sig g (CoAppR c) ws wg (CAppR _ _ d) = case coRegularity sig g c ws wg d of
+coRegularity sig g (CoAppR c) ws wg (CAppR _ d) = case coRegularity sig g c ws wg d of
     CoEndKinds (KApp _ ka1 _) (KApp _ ka2 _) -> CoEndKinds ka1 ka2
 coRegularity _ g _ _ _ (CPro _ h1 h2) = CoEndKinds (relWkKind g h1) (relWkKind g h2)
 coRegularity sig g (CoStep e e') _ _ (CStep st de' de) = case relIdem g of
@@ -1557,21 +1586,31 @@ coRegularity sig g (CoPiD tm vl vr cpi ca cb) _ _ (CPiD _ dcpi kmp1 kmp2 dca ka1
                                 (castBodyKind sig g a1 a2 ca b2 dca ka1 kb2)
                             )
                         )
-coRegularity sig g (CoCoArr e1 e2 cb) _ _ (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db _) =
+coRegularity sig g (CoCoArr e1 e2 cb) ws wg (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db _) =
     case coEnds sig g e1 d1 of
         Is2 t1 t2 -> case coEnds sig g e2 d2 of
             Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
                 Is2 _ b2 ->
                     CoEndKinds
-                        (relWkKind g (KCoArr kt1 ks1 kb1))
-                        (relWkKind g (KCoArr kt2 ks2 (castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b2 d1 d2 kb2)))
+                        ( KCoArr
+                            (kindRegularity sig g t1 ws wg kt1)
+                            (kindRegularity sig g s1 ws wg ks1)
+                            (relWkKind g kt1)
+                            (relWkKind g ks1)
+                            (relWkKind (ECoer t1 s1 : g) kb1)
+                        )
+                        ( KCoArr
+                            (kindRegularity sig g t2 ws wg kt2)
+                            (kindRegularity sig g s2 ws wg ks2)
+                            (relWkKind g kt2)
+                            (relWkKind g ks2)
+                            (relWkKind (ECoer t2 s2 : g) (castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b2 d1 d2 kb2))
+                        )
 coRegularity sig g (CoPiDom c) ws wg (CPiDom d) = case coRegularity sig g c ws wg d of
     CoEndKinds (KPi _ _ ka1 _) (KPi _ _ ka2 _) -> CoEndKinds ka1 ka2
 coRegularity sig g (CoDom c) ws wg (CDom v1 v2 d) = case coRegularity sig g c ws wg d of
     CoEndKinds h1 h2 -> CoEndKinds (domainKind v1 h1) (domainKind v2 h2)
-coRegularity sig g (CoCod c) ws wg (CCod d) = case coRegularity sig g c ws wg d of
-    CoEndKinds h1 h2 -> case (arrCodKind h1, arrCodKind h2) of
-        (ExistsKind kb1, ExistsKind kb2) -> CoEndKinds kb1 kb2
+coRegularity _ g _ _ _ (CCod _ kb1 kb2 _) = CoEndKinds (relWkKind g kb1) (relWkKind g kb2)
 coRegularity sig g (CoInst c arg) ws wg (CInst d darg kt1 kt2) =
     case coEnds sig g c d of
         Is2 (TAll _ _ k1 b1) (TAll _ _ k2 b2) -> case coEnds sig g arg darg of
@@ -1594,8 +1633,8 @@ coRegularity sig g (CoInstR c arg) ws wg (CInstR d darg kt1 kt2) =
                                     (kindSubst sig Zero (ERet a2 : relCtx g) (relCtx g) (RANom (CoRefl unitBody)) (unreflect t2) b2 (SZ (Is (ERet a2)) (HitRet (Is (unreflect t2)) (unreflectTyping (relCtx g) t2 kt2'))) kb2)
 coRegularity sig g (CoCoInst c c1 c2) ws wg (CCoInst d d1 d2) =
     case coEnds sig g c d of
-        Is2 (TCoArr l1 r1 b1) (TCoArr l2 r2 b2) -> case coRegularity sig g c ws wg d of
-            CoEndKinds (KCoArr _ _ kb1) (KCoArr _ _ kb2) ->
+        Is2 (TCoArr _ _ l1 r1 b1) (TCoArr _ _ l2 r2 b2) -> case coRegularity sig g c ws wg d of
+            CoEndKinds (KCoArr _ _ _ _ kb1) (KCoArr _ _ _ _ kb2) ->
                 CoEndKinds
                     (kindSubst sig Zero (ECoer l1 r1 : relCtx g) (relCtx g) (RANom c1) (ETy unitBody) b1 (SZ (Is (ECoer l1 r1)) (HitCoer (Is c1) (relWkCo g d1))) kb1)
                     (kindSubst sig Zero (ECoer l2 r2 : relCtx g) (relCtx g) (RANom c2) (ETy unitBody) b2 (SZ (Is (ECoer l2 r2)) (HitCoer (Is c2) (relWkCo g d2))) kb2)
@@ -1604,9 +1643,9 @@ coRegularity _ g _ _ _ (CGRefl kt1 _ kt2) = CoEndKinds (relWkKind g kt1) (relWkK
 coRegularity sig g (CoFieldR j _ xs kos es rco) ws wg (CFieldR drco eq1 eq2 ld lc sl1 sl2 sa ok eqL eqR) =
     fieldEndKinds sig g j xs kos es rco ws drco (rcoRegularity sig g rco ws wg drco) eq1 eq2 ld lc sl1 sl2 sa ok eqL eqR
 coRegularity sig g (CoCoArrL rco) ws wg (CCoArrL d) = case rcoRegularity sig g rco ws wg d of
-    CoEndKinds (KCoArr kt1 _ _) (KCoArr ku1 _ _) -> CoEndKinds kt1 ku1
+    CoEndKinds (KCoArr _ _ kt1 _ _) (KCoArr _ _ ku1 _ _) -> CoEndKinds kt1 ku1
 coRegularity sig g (CoCoArrR rco) ws wg (CCoArrR d) = case rcoRegularity sig g rco ws wg d of
-    CoEndKinds (KCoArr _ kt2 _) (KCoArr _ ku2 _) -> CoEndKinds kt2 ku2
+    CoEndKinds (KCoArr _ _ _ kt2 _) (KCoArr _ _ _ ku2 _) -> CoEndKinds kt2 ku2
 coRegularity sig g (CoKindDom kco) ws wg (CKindDom dk) = case kcoEnds sig g kco dk of
     Is2 (KTy _) (KTy _) -> case kcoRegularity sig g kco ws wg dk of
         KCoEndWfs w1 w2 ->
@@ -1649,7 +1688,7 @@ coRegularity sig g (CoTLam _ kco cb) _ _ (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du
                          in CoEndKinds
                                 (KTm (TyTLam (relWkWfKind g wk1) kr1 du1) Refl)
                                 (KTm (TyTLam (relWkWfKind g wk2) kr2' du2') Refl)
-coRegularity sig g (CoCoLam e1 e2 cb) _ _ (CCoLam kt1 ks1 kt2 ks2 d1 d2 db _ kr1 du1 kr2 du2) =
+coRegularity sig g (CoCoLam e1 e2 cb) ws wg (CCoLam kt1 ks1 kt2 ks2 d1 d2 db _ kr1 du1 kr2 du2) =
     case coEnds sig g e1 d1 of
         Is2 t1 t2 -> case coEnds sig g e2 d2 of
             Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
@@ -1659,8 +1698,8 @@ coRegularity sig g (CoCoLam e1 e2 cb) _ _ (CCoLam kt1 ks1 kt2 ks2 d1 d2 db _ kr1
                             let kr2' = castCoArrBodyKind sig (relCtx g) t1 s1 t2 s2 e1 e2 r2 (relWkCo g d1) (relWkCo g d2) kr2
                                 du2' = adjustCoLamBodyTy sig g t1 s1 t2 s2 e1 e2 (unreflect u2) r2 d1 d2 du2
                              in CoEndKinds
-                                    (KTm (TyCoLam (relWkKind g kt1) (relWkKind g ks1) kr1 du1) Refl)
-                                    (KTm (TyCoLam (relWkKind g kt2) (relWkKind g ks2) kr2' du2') Refl)
+                                    (KTm (TyCoLam (kindRegularity sig g t1 ws wg kt1) (kindRegularity sig g s1 ws wg ks1) (relWkKind g kt1) (relWkKind g ks1) kr1 du1) Refl)
+                                    (KTm (TyCoLam (kindRegularity sig g t2 ws wg kt2) (kindRegularity sig g s2 ws wg ks2) (relWkKind g kt2) (relWkKind g ks2) kr2' du2') Refl)
 coRegularity sig g (CoFix ca cb) _ _ (CFix da ka1 ka2 db du1 du2) =
     case coEnds sig g ca da of
         Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
@@ -1709,12 +1748,14 @@ coRegularity sig g (CoSizeSubL c) ws wg (CSizeSubL d) = case coRegularity sig g 
     CoEndKinds (KSizeSub ka1 _) (KSizeSub ka2 _) -> CoEndKinds ka1 ka2
 coRegularity sig g (CoSizeSubR c) ws wg (CSizeSubR d) = case coRegularity sig g c ws wg d of
     CoEndKinds (KSizeSub _ kb1) (KSizeSub _ kb2) -> CoEndKinds kb1 kb2
-coRegularity _ g _ _ _ (CDelayed _ _ ki1 ki2 kf1 kf2) =
-    CoEndKinds (KDelayed (relWkKind g ki1) (relWkKind g kf1)) (KDelayed (relWkKind g ki2) (relWkKind g kf2))
+coRegularity _ g _ _ _ (CDelayed _ _ hmf1 hmf2 ki1 ki2 kf1 kf2) =
+    CoEndKinds
+        (KDelayed (relWkKind g hmf1) (relWkKind g ki1) (relWkKind g kf1))
+        (KDelayed (relWkKind g hmf2) (relWkKind g ki2) (relWkKind g kf2))
 coRegularity sig g (CoDelayedSize r) ws wg (CDelayedSize d) = case rcoRegularity sig g r ws wg d of
-    CoEndKinds (KDelayed ki1 _) (KDelayed ki2 _) -> CoEndKinds ki1 ki2
+    CoEndKinds (KDelayed _ ki1 _) (KDelayed _ ki2 _) -> CoEndKinds ki1 ki2
 coRegularity sig g (CoDelayedFn r) ws wg (CDelayedFn d) = case rcoRegularity sig g r ws wg d of
-    CoEndKinds (KDelayed _ kf1) (KDelayed _ kf2) -> CoEndKinds kf1 kf2
+    CoEndKinds (KDelayed _ _ kf1) (KDelayed _ _ kf2) -> CoEndKinds kf1 kf2
 coRegularity _ g _ _ _ (CSizeArr _ _ kp1 kp2 kb1 kb2) =
     CoEndKinds (KSizeArr (relWkKind g kp1) (relWkKind g kb1)) (KSizeArr (relWkKind g kp2) (relWkKind g kb2))
 coRegularity sig g (CoSizeArrDom r) ws wg (CSizeArrDom d) = case rcoRegularity sig g r ws wg d of
@@ -1909,8 +1950,8 @@ rcoRegularity sig g (RCoInstR r e) ws wg (RCInstR d de) =
                         (kindSubst sig Zero (ERet a2 : relCtx g) (relCtx g) (RANom (CoRefl unitBody)) e b2 (SZ (Is (ERet a2)) (HitRet (Is e) (relWk g de))) kb2)
 rcoRegularity sig g (RCoCoInst r co) ws wg (RCCoInst d dc) =
     case rcoEnds sig g r d of
-        Is2 (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) -> case rcoRegularity sig g r ws wg d of
-            CoEndKinds (KCoArr _ _ kb1) (KCoArr _ _ kb2) ->
+        Is2 (TCoArr _ _ t1 t2 b1) (TCoArr _ _ u1 u2 b2) -> case rcoRegularity sig g r ws wg d of
+            CoEndKinds (KCoArr _ _ _ _ kb1) (KCoArr _ _ _ _ kb2) ->
                 let c1 = CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))
                     dc1 = CTrans (CCoArrL (relWkRCo g d)) (CTrans (relWkCo g dc) (CSym (CCoArrR (relWkRCo g d))))
                  in CoEndKinds
@@ -1969,13 +2010,13 @@ kindRegularity _ _ _ _ _ KSizeInfty = WRKBind (WfKTy KExtSize)
 kindRegularity _ _ _ _ _ (KSizeLt _ _) = WRKUnboxed
 kindRegularity _ _ _ _ _ (KSizeLe _ _) = WRKUnboxed
 kindRegularity _ _ _ _ _ (KSizeSub _ _) = WRKUnboxed
-kindRegularity _ _ _ _ _ (KDelayed _ _) = WRKBind WfKType
+kindRegularity _ _ _ _ _ (KDelayed _ _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KSizeArr _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KArr _ _ _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KAll _ _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KExists _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KPi _ _ _ _) = WRKBind WfKType
-kindRegularity _ _ _ _ _ (KCoArr _ _ _) = WRKBind WfKType
+kindRegularity _ _ _ _ _ (KCoArr _ _ _ _ _) = WRKBind WfKType
 kindRegularity _ _ _ _ _ (KCoArrR _ _ _) = WRKBind WfKType
 kindRegularity sig g _ ws _ (KCon ld) = WRKBind (declKindWf sig (relCtx g) ws ld)
 kindRegularity sig g (TApp f a) ws wg (KApp kf ka _) =

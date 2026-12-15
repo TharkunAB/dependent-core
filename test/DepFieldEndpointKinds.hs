@@ -27,12 +27,12 @@ fieldEndpointTests =
         i = Succ (Succ f)
         higher = MkDecl [] [MkCon [SEx (KFun matchableTy KType KType), SField TMultMany (TApp (TVar Zero) TMatchability)]]
         prim = MkDecl [] [MkCon [SEx (KTy (TPrim PInt)), SField TMultMany (TApp (TCon i) (TVar Zero))]]
-        flagFields = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany (TArr ModeP (TVar Zero) TMultMany TMatchability TMatchability), SEq (MkEqn (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability) (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability))]
+        flagFields = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany (TArr ModeP (TVar Zero) TMultMany TMatchability TMatchability), SEq KType KType (MkEqn (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability) (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability))]
         param = TVar n2
         dependentField = TArr ModeP (TVar Zero) TMultMany param param
         equationType = TArr ModeP (TVar n2) TMultMany (TVar n3) (TVar n3)
-        slots = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany dependentField, SEq (MkEqn equationType equationType)]
-        coBindSlots = [SField TMultMany (TVar Zero), SEq (MkEqn (TVar n1) TMatchability), SField TMultMany (TArr ModeP (TTm (ECast (EVar n1) (CoVar Zero))) TMultMany TMatchability TMatchability)]
+        slots = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany dependentField, SEq KType KType (MkEqn equationType equationType)]
+        coBindSlots = [SField TMultMany (TVar Zero), SEq KType KType (MkEqn (TVar n1) TMatchability), SField TMultMany (TArr ModeP (TTm (ECast (EVar n1) (CoVar Zero))) TMultMany TMatchability TMatchability)]
      in run
             [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
             slots

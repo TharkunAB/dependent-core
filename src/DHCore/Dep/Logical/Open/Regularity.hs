@@ -253,10 +253,10 @@ red1ToRed0 sig rt rsig g (TPi _ vis mp a b) _ _ ntv eq lrt (R1Pi (Is tm) (Is bod
                                                         (fn wd (Is u) dApp ru)
                         )
             LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-red1ToRed0 sig rt rsig g (TCoArr t1 t2 b) _ _ ntv eq lrt (R1CoArr (Is body) st fn) =
+red1ToRed0 sig rt rsig g (TCoArr _ _ t1 t2 b) _ _ ntv eq lrt (R1CoArr (Is body) st fn) =
     case lrt of
         LLiftedResult k -> case k of
-            LKCoArr _ _ kb -> case eq of
+            LKCoArr _ _ _ _ kb -> case eq of
                 Refl ->
                     RedCoArrO
                         (Is (ECoLam t1 t2 body))
@@ -267,7 +267,7 @@ red1ToRed0 sig rt rsig g (TCoArr t1 t2 b) _ _ ntv eq lrt (R1CoArr (Is body) st f
                                     Refl -> case wkKindAtType @(Succ Zero) w of
                                         Refl -> case wkEAtCoLam @Zero @t1 @t2 @body w of
                                             Refl -> case dCoApp of
-                                                TyCoApp (TyCoLam _ _ _ _) hco ->
+                                                TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                                     let kbW = logicalKindWkOk sig (WkLift w) (ECoer t1 t2 : g) b (WkOkLift (worldOk wd)) kb
                                                         vb = logicalKindToValidU sig rt rsig b (NTVCoer ntv) kb
                                                         kbInst =

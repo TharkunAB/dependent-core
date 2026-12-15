@@ -63,6 +63,7 @@ module DHCore.Dep.Typing (
     sameLenKindsShift (..),
     sameLenKindsSubst (..),
     WfKind (..),
+    WfResultKind (..),
     castIndex (..),
     HasKind (..),
     KArgs (..),
@@ -149,7 +150,7 @@ module DHCore.Dep.Typing (
     WfCon (..),
     WfKinds (..),
     WfSlots (..),
-    MatchHead (..),
+    MatchHeads (..),
     RigidHead (..),
     rigidHead (..),
     TyHead (..),
@@ -490,6 +491,13 @@ data WfKind sig g k where
     WfKFun :: HasKind sig g m (KTy TMatchability) -> WfKind sig g k1 -> WfKind sig (EType k1 : g) k2 -> TypeRetKind k2 -> WfKind sig g (KFun m k1 k2)
     WfKCoFun :: HasKind sig g t1 k1 -> HasKind sig g t2 k2 -> WfKind sig (ECoer t1 t2 : g) k -> TypeRetKind k -> WfKind sig g (KCoFun t1 t2 k)
 
+-- | Well-formed result kind of 'HasKind', extending bindable 'WfKind' with unboxed and solo index kinds.
+type WfResultKind :: Sig -> List Entry -> Kind -> Type
+data WfResultKind sig g k where
+    WRKBind :: WfKind sig g k -> WfResultKind sig g k
+    WRKUnboxed :: WfResultKind sig g (KUnboxed rep)
+    WRKSoloIndex :: HasKind sig g field KType -> WfResultKind sig g (KTy (TSolo field))
+
 {- | Kinding. See Note [Expressions in types and their kinds]. The domain of
 a dependent function type has kind 'KType'.
 -}
@@ -547,9 +555,10 @@ data HasKind sig g t k where
         HasKind sig g b KType ->
         HasKind sig g (TSizeSub a b) (KUnboxed ZeroBitRep)
     KDelayed ::
+        HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g i (sizeSortKind s) ->
         HasKind sig g f (KFun mf (KTy TSize) KType) ->
-        HasKind sig g (TDelayed s i f) KType
+        HasKind sig g (TDelayed s mf i f) KType
     KSizeArr ::
         HasKind sig g p (KUnboxed ZeroBitRep) ->
         HasKind sig g b KType ->
@@ -569,10 +578,12 @@ data HasKind sig g t k where
         HasKind sig (ERet a : g) b KType ->
         HasKind sig g (TPi tm vis mp a b) KType
     KCoArr ::
+        WfResultKind sig g k1 ->
+        WfResultKind sig g k2 ->
         HasKind sig g t1 k1 ->
         HasKind sig g t2 k2 ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
-        HasKind sig g (TCoArr t1 t2 b) KType
+        HasKind sig g (TCoArr k1 k2 t1 t2 b) KType
     KCoArrR ::
         HasKind sig g t1 KType ->
         HasKind sig g t2 KType ->
@@ -675,6 +686,13 @@ data KCoHas sig g kco k1 k2 where
     KCAllDom ::
         RCoHas sig g rco (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2) ->
         KCoHas sig g (KCoAllDom rco) k1 k2
+    KCKind ::
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
+        WfKind sig g k1 ->
+        WfKind sig g k2 ->
+        CoHas sig g co t1 t2 ->
+        KCoHas sig g (KCoKind co) k1 k2
 
 {- Note [Existential congruence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -750,8 +768,8 @@ data CoHas sig g co t1 t2 where
         HasKind sig g (TCApp f1 c1) k1 ->
         HasKind sig g (TCApp f2 c2) k2 ->
         CoHas sig g (CoCApp c0 c1 c2) (TCApp f1 c1) (TCApp f2 c2)
-    CAppL :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
-    CAppR :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
+    CAppL :: MatchHeads sig g f1 f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
+    CAppR :: MatchHeads sig g f1 f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
     CPro ::
         CoArgs sig g kos fs1 fs2 ->
         HasKind sig g (TPro d i ts fs1) k1 ->
@@ -894,8 +912,8 @@ data CoHas sig g co t1 t2 where
             sig
             g
             (CoCoArr e1 e2 b)
-            (TCoArr t1 s1 b1)
-            (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
+            (TCoArr k1 k1' t1 s1 b1)
+            (TCoArr k2 k2' t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
     CPiDom ::
         CoHas sig g co (TPi tm1 vl mp1 a1 b1) (TPi tm2 vr mp2 a2 b2) ->
         CoHas sig g (CoPiDom co) a1 a2
@@ -906,6 +924,9 @@ data CoHas sig g co t1 t2 where
         CoHas sig g (CoDom co) a1 a2
     CCod ::
         CoHas sig g co (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2) ->
+        HasKind sig g b1 k1 ->
+        HasKind sig g b2 k2 ->
+        SameKindTag k1 k2 ->
         CoHas sig g (CoCod co) b1 b2
     CInst ::
         CoHas sig g co (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2) ->
@@ -920,7 +941,7 @@ data CoHas sig g co t1 t2 where
         HasKind sig g t2 (KTy a2) ->
         CoHas sig g (CoInstR co arg) (instTy b1 t1) (instTy b2 t2)
     CCoInst ::
-        CoHas sig g co (TCoArr l1 r1 b1) (TCoArr l2 r2 b2) ->
+        CoHas sig g co (TCoArr k1 k1' l1 r1 b1) (TCoArr k2 k2' l2 r2 b2) ->
         CoHas sig g c1 l1 r1 ->
         CoHas sig g c2 l2 r2 ->
         CoHas sig g (CoCoInst co c1 c2) (instCo b1 c1) (instCo b2 c2)
@@ -953,10 +974,10 @@ data CoHas sig g co t1 t2 where
             :~: Just t2 ->
         CoHas sig g (CoFieldR j k xs kos es rco) t1 t2
     CCoArrL ::
-        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        RCoHas sig g rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         CoHas sig g (CoCoArrL rco) t1 u1
     CCoArrR ::
-        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        RCoHas sig g rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         CoHas sig g (CoCoArrR rco) t2 u2
     CKindDom ::
         KCoHas sig g kco (KTy a1) (KTy a2) ->
@@ -1130,13 +1151,15 @@ data CoHas sig g co t1 t2 where
     CDelayed ::
         CoHas sig g c1 i1 i2 ->
         CoHas sig g c2 f1 f2 ->
+        HasKind sig g mf1 (KTy TMatchability) ->
+        HasKind sig g mf2 (KTy TMatchability) ->
         HasKind sig g i1 (sizeSortKind s) ->
         HasKind sig g i2 (sizeSortKind s) ->
         HasKind sig g f1 (KFun mf1 (KTy TSize) KType) ->
         HasKind sig g f2 (KFun mf2 (KTy TSize) KType) ->
-        CoHas sig g (CoDelayed s c1 c2) (TDelayed s i1 f1) (TDelayed s i2 f2)
-    CDelayedSize :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedSize rco) i1 i2
-    CDelayedFn :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedFn rco) f1 f2
+        CoHas sig g (CoDelayed s c1 c2) (TDelayed s mf1 i1 f1) (TDelayed s mf2 i2 f2)
+    CDelayedSize :: RCoHas sig g rco (TDelayed s1 mf1 i1 f1) (TDelayed s2 mf2 i2 f2) -> CoHas sig g (CoDelayedSize rco) i1 i2
+    CDelayedFn :: RCoHas sig g rco (TDelayed s1 mf1 i1 f1) (TDelayed s2 mf2 i2 f2) -> CoHas sig g (CoDelayedFn rco) f1 f2
     CSizeArr ::
         CoHas sig g c1 p1 p2 ->
         CoHas sig g c2 b1 b2 ->
@@ -1166,11 +1189,11 @@ data SlotAt slots k f r where
     SAExUThere :: SlotAt slots k f r -> SlotAt (SEx (KUnboxed rep) : slots) k f r
     SAExKThere :: SlotAt slots k f r -> SlotAt (SEx (KTy a) : slots) (Succ k) f r
     SAExArrThere :: HigherKind k -> SlotAt slots n f r -> SlotAt (SEx k : slots) (Succ n) f r
-    SAEqL :: SlotAt (SEq (MkEqn l rt) : slots) Zero l RNom
+    SAEqL :: SlotAt (SEq k1 k2 (MkEqn l rt) : slots) Zero l RNom
     SAEqLRep :: SlotAt (SEqR (MkEqn l rt) : slots) Zero l RRep
-    SAEqR :: SlotAt (SEq (MkEqn l rt) : slots) (Succ Zero) rt RNom
+    SAEqR :: SlotAt (SEq k1 k2 (MkEqn l rt) : slots) (Succ Zero) rt RNom
     SAEqRRep :: SlotAt (SEqR (MkEqn l rt) : slots) (Succ Zero) rt RRep
-    SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
+    SAEqThere :: SlotAt slots k f r -> SlotAt (SEq k1 k2 eqn : slots) (Succ (Succ k)) f r
     SAEqThereRep :: SlotAt slots k f r -> SlotAt (SEqR eqn : slots) (Succ (Succ k)) f r
     SAPrimThere :: SlotAt slots k f r -> SlotAt (SPrimField p : slots) (Succ k) f r
     SASizeOrdL :: SlotAt (SSizeOrd rel s l rt : slots) Zero l RNom
@@ -1237,17 +1260,19 @@ data RoleTy rt rs t req where
     RTSizeLt :: RoleTy rt rs i RNom -> RoleTy rt rs j RNom -> RoleTy rt rs (TSizeLt s i j) req
     RTSizeLe :: RoleTy rt rs i RNom -> RoleTy rt rs j RNom -> RoleTy rt rs (TSizeLe s i j) req
     RTSizeSub :: RoleTy rt rs a RNom -> RoleTy rt rs b RNom -> RoleTy rt rs (TSizeSub a b) req
-    RTDelayed :: RoleTy rt rs i RNom -> RoleTy rt rs f RNom -> RoleTy rt rs (TDelayed s i f) req
+    RTDelayed :: RoleTy rt rs mf RNom -> RoleTy rt rs i RNom -> RoleTy rt rs f RNom -> RoleTy rt rs (TDelayed s mf i f) req
     RTSizeArr :: RoleTy rt rs p RNom -> RoleTy rt rs b req -> RoleTy rt rs (TSizeArr p b) req
     RTArr :: RoleTy rt rs mf RNom -> RoleTy rt rs mp RNom -> RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr tm mf mp a b) req
     RTAll :: RoleTy rt rs mf RNom -> RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll tm mf k b) req
     RTExists :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TExists flag k b) req
     RTPi :: RoleTy rt rs mp RNom -> RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi tm vis mp a b) req
     RTCoArr ::
+        RoleKind rt rs k1 ->
+        RoleKind rt rs k2 ->
         RoleTy rt rs t1 RNom ->
         RoleTy rt rs t2 RNom ->
         RoleTy rt (RNom : rs) b req ->
-        RoleTy rt rs (TCoArr t1 t2 b) req
+        RoleTy rt rs (TCoArr k1 k2 t1 t2 b) req
     RTCoArrR ::
         RoleTy rt rs t1 req ->
         RoleTy rt rs t2 req ->
@@ -1365,8 +1390,9 @@ data RoleCloseCoTarget rt rs tgt where
         RoleTys rt rs post RNom ->
         RoleCloseCoTarget rt rs (CCTCon d pre post plans)
     RCCTDelay ::
+        RoleTy rt rs mf RNom ->
         RoleTy rt rs fn RNom ->
-        RoleCloseCoTarget rt rs (CCTDelay fn)
+        RoleCloseCoTarget rt rs (CCTDelay mf fn)
     RCCTArr ::
         RoleTy rt rs mf RNom ->
         RoleTy rt rs mp RNom ->
@@ -1663,8 +1689,10 @@ variable.
 freshFlagSlots :: Nat -> List Slot -> Bool
 freshFlagSlots _ [] = True
 freshFlagSlots x (SEx k : slots) = freshBoth (freshFlagK x k) (freshFlagSlots (Succ x) slots)
-freshFlagSlots x (SEq (MkEqn l r) : slots) =
-    freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots (Succ x) slots))
+freshFlagSlots x (SEq k1 k2 (MkEqn l r) : slots) =
+    freshBoth
+        (freshFlagK x k1)
+        (freshBoth (freshFlagK x k2) (freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots (Succ x) slots))))
 freshFlagSlots x (SEqR (MkEqn l r) : slots) =
     freshBoth (freshFlagTy x l) (freshBoth (freshFlagTy x r) (freshFlagSlots x slots))
 freshFlagSlots x (SPrimField _ : slots) = freshFlagSlots x slots
@@ -1694,10 +1722,12 @@ data RoleSlots rt rs slots where
         RoleSlots rt (RNom : rs) slots ->
         RoleSlots rt rs (SEx k : slots)
     RSEq ::
+        RoleKind rt rs k1 ->
+        RoleKind rt rs k2 ->
         RoleTy rt rs l RNom ->
         RoleTy rt rs r RNom ->
         RoleSlots rt (RNom : rs) slots ->
-        RoleSlots rt rs (SEq (MkEqn l r) : slots)
+        RoleSlots rt rs (SEq k1 k2 (MkEqn l r) : slots)
     RSEqR ::
         RoleTy rt rs l RRep ->
         RoleTy rt rs r RRep ->
@@ -1925,7 +1955,7 @@ data RCoHas sig g rco t1 t2 where
         HasTypeM Irrel sig g e a2 ->
         RCoHas sig g (RCoInstR rco e) (instTm b1 (ECastR e (RCoSym (RCoPiDom rco)))) (instTm b2 e)
     RCCoInst ::
-        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        RCoHas sig g rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         CoHas sig g co u1 u2 ->
         RCoHas
             sig
@@ -2039,7 +2069,7 @@ data SlotsOkM m sig g slots xs kos es env where
     SlotsEq ::
         CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         SlotsOkM m sig g slots xs kos es (ArgCo ko : env) ->
-        SlotsOkM m sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
+        SlotsOkM m sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env
     SlotsEqR ::
         RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         SlotsOkM m sig g slots xs kos es env ->
@@ -2129,7 +2159,7 @@ type FreshSlots :: Nat -> List Slot -> Type
 data FreshSlots x slots where
     FSNil :: FreshSlots x []
     FSEx :: FreshK x k -> FreshSlots (Succ x) slots -> FreshSlots x (SEx k : slots)
-    FSEq :: FreshTy x l -> FreshTy x r -> FreshSlots (Succ x) slots -> FreshSlots x (SEq (MkEqn l r) : slots)
+    FSEq :: FreshK x k1 -> FreshK x k2 -> FreshTy x l -> FreshTy x r -> FreshSlots (Succ x) slots -> FreshSlots x (SEq k1 k2 (MkEqn l r) : slots)
     FSEqR :: FreshTy x l -> FreshTy x r -> FreshSlots x slots -> FreshSlots x (SEqR (MkEqn l r) : slots)
     FSPrim :: FreshSlots x slots -> FreshSlots x (SPrimField p : slots)
     FSSizeOrd :: FreshTy x l -> FreshTy x r -> FreshSlots x slots -> FreshSlots x (SSizeOrd rel s l r : slots)
@@ -2172,9 +2202,10 @@ data PolarField sig x sIn dir f where
         PolarField sig x sIn dir b ->
         PolarField sig x sIn dir (TArr tm mf mp a b)
     PFDelay ::
+        FreshTy x mf ->
         SizeMono x sIn s bound ->
         FreshTy x fn ->
-        PolarField sig x sIn VarContra (TDelayed s bound fn)
+        PolarField sig x sIn VarContra (TDelayed s mf bound fn)
     PFConCov ::
         Lookup sig d' (MkDecl ks' cs') ->
         Lookup ks' (lenTys pre') (sizeSortKind s') ->
@@ -2201,7 +2232,7 @@ type PolarSlots :: Sig -> Nat -> SizeSort -> VarianceDir -> List Slot -> Type
 data PolarSlots sig x sIn dir slots where
     PSNil :: PolarSlots sig x sIn dir []
     PSEx :: FreshK x k -> PolarSlots sig (Succ x) sIn dir slots -> PolarSlots sig x sIn dir (SEx k : slots)
-    PSEq :: FreshTy x l -> FreshTy x r -> PolarSlots sig (Succ x) sIn dir slots -> PolarSlots sig x sIn dir (SEq (MkEqn l r) : slots)
+    PSEq :: FreshK x k1 -> FreshK x k2 -> FreshTy x l -> FreshTy x r -> PolarSlots sig (Succ x) sIn dir slots -> PolarSlots sig x sIn dir (SEq k1 k2 (MkEqn l r) : slots)
     PSEqR :: FreshTy x l -> FreshTy x r -> PolarSlots sig x sIn dir slots -> PolarSlots sig x sIn dir (SEqR (MkEqn l r) : slots)
     PSPrim :: PolarSlots sig x sIn dir slots -> PolarSlots sig x sIn dir (SPrimField p : slots)
     PSSizeOrdCov ::
@@ -2284,8 +2315,9 @@ data CloseCoTargetOk sig g tgt where
         CloseCoConsOk sig g (lenTys post) pre post cs plans ->
         CloseCoTargetOk sig g (CCTCon d pre post plans)
     CCTOkDelay ::
+        HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g fn (KFun mf (KTy TSize) KType) ->
-        CloseCoTargetOk sig g (CCTDelay fn)
+        CloseCoTargetOk sig g (CCTDelay mf fn)
     CCTOkArr ::
         HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g mp (KTy TMultiplicity) ->
@@ -2296,7 +2328,7 @@ data CloseCoTargetOk sig g tgt where
 -- | Targets where @ECloseCo tgt v@ is a value when @v@ is a value.
 type IsCloseCoVal :: CloseCoTarget -> Type
 data IsCloseCoVal tgt where
-    ICCVDelay :: IsCloseCoVal (CCTDelay fn)
+    ICCVDelay :: IsCloseCoVal (CCTDelay mf fn)
     ICCVArr :: IsCloseCoVal (CCTArr tm mf mp a tgt)
 
 -- | Shifting preserves 'IsCloseCoVal'.
@@ -2451,6 +2483,8 @@ data SizeSubHas sig g sc a b where
         SizeSubHas sig g s2 b1 b2 ->
         SizeSubHas sig g (SubFun tm mf mp s1 s2) (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
     SSubDelay ::
+        HasKind sig g mf1 (KTy TMatchability) ->
+        HasKind sig g mf2 (KTy TMatchability) ->
         HasKind sig g i (sizeSortKind s) ->
         HasKind sig g k (sizeSortKind s) ->
         HasKind sig g f (KFun mf1 (KTy TSize) KType) ->
@@ -2462,7 +2496,7 @@ data SizeSubHas sig g sc a b where
             pw
             (TApp (shiftTy Zero (shiftTy Zero f)) (TVar (Succ Zero)))
             (TApp (shiftTy Zero (shiftTy Zero h)) (TVar (Succ Zero))) ->
-        SizeSubHas sig g (SubDelay s i k f h le pw) (TDelayed s i f) (TDelayed s k h)
+        SizeSubHas sig g (SubDelay s i k f h le pw) (TDelayed s mf1 i f) (TDelayed s mf2 k h)
     SSubCov ::
         Lookup sig d (MkDecl ks cs) ->
         Lookup ks (lenTys pre) (sizeSortKind s) ->
@@ -2531,11 +2565,14 @@ cases. The existential rule requires an unmatchable scoped forall. Retained
 term binders use 'TPi' and have their own visibility rules.
 -}
 
--- | Evidence that nominal application equality can be projected at this head.
-type MatchHead :: Sig -> List Entry -> Ty -> Type
-data MatchHead sig g f where
-    MHRigid :: RigidHead f -> MatchHead sig g f
-    MHTyped :: HasKind sig g f (KFun (TTm (EMatch Matchable)) k1 k2) -> MatchHead sig g f
+-- | Evidence that nominal application equality can be projected at two heads.
+type MatchHeads :: Sig -> List Entry -> Ty -> Ty -> Type
+data MatchHeads sig g f1 f2 where
+    MHsRigid :: RigidHead f1 -> RigidHead f2 -> MatchHeads sig g f1 f2
+    MHsSameKind ::
+        HasKind sig g f1 (KFun (TTm (EMatch Matchable)) k1 k2) ->
+        HasKind sig g f2 (KFun (TTm (EMatch Matchable)) k1 k2) ->
+        MatchHeads sig g f1 f2
 
 -- | A bare or partially applied algebraic type constructor.
 type RigidHead :: Ty -> Type
@@ -2557,7 +2594,7 @@ data TyHead t h where
     THArr :: TyHead (TArr tm mf mp a b) Zero
     THAll :: TyHead (TAll tm mf k b) (Succ Zero)
     THPi :: TyHead (TPi tm vis mp a b) (retHeadTag vis)
-    THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
+    THCoArr :: TyHead (TCoArr k1 k2 t1 t2 b) (Succ (Succ (Succ Zero)))
     THCoArrR :: TyHead (TCoArrR t1 t2 b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
@@ -2580,8 +2617,8 @@ data TyHead t h where
     THSizeLeFin :: TyHead (TSizeLe SortSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
     THSizeLeExt :: TyHead (TSizeLe SortExtSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
     THSizeSub :: TyHead (TSizeSub a b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
-    THDelayedFin :: TyHead (TDelayed SortSize i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))
-    THDelayedExt :: TyHead (TDelayed SortExtSize i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))))
+    THDelayedFin :: TyHead (TDelayed SortSize mf i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))
+    THDelayedExt :: TyHead (TDelayed SortExtSize mf i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))))
     THSizeArr :: TyHead (TSizeArr p b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
@@ -2659,11 +2696,13 @@ data HasTypeM em sig g e a where
     TyTLam :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasTypeM em sig (EType k : g) e b -> HasTypeM em sig g (ETLam tm k e) (TAll tm (TTm (EMatch Unmatchable)) k b)
     TyTApp :: HasTypeM em sig g e (TAll tm mf k b) -> HasKind sig g t k -> HasTypeM em sig g (ETApp e t) (instTy b t)
     TyCoLam ::
+        WfResultKind sig g k1 ->
+        WfResultKind sig g k2 ->
         HasKind sig g t1 k1 ->
         HasKind sig g t2 k2 ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasTypeM em sig (ECoer t1 t2 : g) e b ->
-        HasTypeM em sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
+        HasTypeM em sig g (ECoLam t1 t2 e) (TCoArr k1 k2 t1 t2 b)
     TyCoLamR ::
         HasKind sig g t1 KType ->
         HasKind sig g t2 KType ->
@@ -2734,7 +2773,7 @@ data HasTypeM em sig g e a where
         HasTypeM em sig g (EPack (TExists flag k schema) w payload) (TExists flag k schema) ->
         HasTypeM em sig (ETerm schema : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
         HasTypeM em sig g (EUnpackPack mp (TExists flag k schema) w payload body) r
-    TyCoApp :: HasTypeM em sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasTypeM em sig g (ECoApp f co) (instCo b co)
+    TyCoApp :: HasTypeM em sig g f (TCoArr k1 k2 t1 t2 b) -> CoHas sig g co t1 t2 -> HasTypeM em sig g (ECoApp f co) (instCo b co)
     TyCoAppR :: HasTypeM em sig g f (TCoArrR t1 t2 b) -> RCoHas sig g co t1 t2 -> HasTypeM em sig g (ECoAppR f co) (instRCo b co)
     TyCastPrim :: HasTypeM em sig g e t -> CoHas sig g co t (TPrim p) -> HasTypeM em sig g (ECast e co) (TPrim p)
     TyCast :: HasTypeM em sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasTypeM em sig g (ECast e co) t2
@@ -2821,12 +2860,13 @@ data HasTypeM em sig g e a where
         SizeSubHas sig g sc a b ->
         HasTypeM em sig g (ESizeSubApp f sc) r
     TyDelay ::
+        HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g i (sizeSortKind s) ->
         HasKind sig g f (KFun mf (KTy TSize) KType) ->
         HasTypeM em sig g body (TAll tm mfa (KTy TSize) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero)))) ->
-        HasTypeM em sig g (EDelay s i f body) (TDelayed s i f)
+        HasTypeM em sig g (EDelay s i f body) (TDelayed s mf i f)
     TyForce ::
-        HasTypeM em sig g d (TDelayed s i f) ->
+        HasTypeM em sig g d (TDelayed s mf i f) ->
         HasKind sig g j (KTy TSize) ->
         SizeOrdHas sig g ev (TSizeLt s j i) ->
         HasTypeM em sig g (EForce j ev d) (TApp f j)
@@ -2875,7 +2915,7 @@ data SlotMultsOk q slots env pis where
         SlotMultsOk q (SEx k : slots) env pis
     SlotMultsEq ::
         SlotMultsOk (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) pis ->
-        SlotMultsOk q (SEq (MkEqn l rt) : slots) env pis
+        SlotMultsOk q (SEq k1 k2 (MkEqn l rt) : slots) env pis
     SlotMultsEqR ::
         SlotMultsOk (shiftTy Zero q) slots (shiftArgs Zero env) pis ->
         SlotMultsOk q (SEqR (MkEqn l rt) : slots) env pis
@@ -3005,12 +3045,16 @@ data WfSlots sig ps slots where
         WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
+        WfResultKind sig ps k1 ->
+        WfResultKind sig ps k2 ->
         HasKind sig ps l k1 ->
         HasKind sig ps rt k2 ->
+        I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k1 ->
+        I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k2 ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) rt ->
         WfSlots sig (ECoer l rt : ps) slots ->
-        WfSlots sig ps (SEq (MkEqn l rt) : slots)
+        WfSlots sig ps (SEq k1 k2 (MkEqn l rt) : slots)
     WfSlotsEqR ::
         HasKind sig ps l KType ->
         HasKind sig ps rt KType ->
@@ -3181,6 +3225,7 @@ typeRetKindAdjust k1a kc1@(KCoTy _) k2b trk = typeRetKindSubst Zero (typeRepl (c
 typeRetKindAdjust k1a kc1@(KCoFunK _ _ _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
 typeRetKindAdjust k1a kc1@(KCoCoFun _ _ _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
 typeRetKindAdjust k1a kc1@(KCoAllDom _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoKind _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
 
 -- | Instantiating a shifted coercion-function codomain preserves 'TypeRetKind'.
 typeRetKindInstCo :: foreach (kb :: Kind) (co :: Co) -> TypeRetKind kb -> TypeRetKind (instKindCo (shiftKind (Succ Zero) kb) co)
@@ -3218,7 +3263,7 @@ type DelayValue :: Sig -> List Entry -> Expr -> Type
 data DelayValue sig g e where
     DVDelay :: DelayValue sig g (EDelay s i f body)
     DVCoerceDelay :: Value sig g v -> DelayValue sig g (ECoerceSize v (SubDelay s i j f h le pw))
-    DVCloseCoDelay :: Value sig (EType (KTy TSize) : g) v -> DelayValue sig g (ECloseCo (CCTDelay fn) v)
+    DVCloseCoDelay :: Value sig (EType (KTy TSize) : g) v -> DelayValue sig g (ECloseCo (CCTDelay mf fn) v)
 
 -- | Atomic sub-multiplicity coercions whose endpoints are term functions ('TArr' or 'TPi').
 type FunSubMult :: SubMultCo -> Type
@@ -3917,7 +3962,7 @@ data Step sig g e e' where
         Step
             sig
             g
-            (EForce j ev (ECloseCo (CCTDelay fn) v))
+            (EForce j ev (ECloseCo (CCTDelay mf fn) v))
             (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v))
     SAppCloseCo ::
         Value sig (EType (KTy TSize) : g) v ->
@@ -3949,7 +3994,7 @@ data Step sig g e e' where
             (ECastR (ESizeSubApp (ESizeSubLam a1 b1 e) (SubCast sc (CoSym (CoSizeArrDom rco)))) (RCoSizeArrCod rco))
     SPushRForce ::
         DelayValue sig g v ->
-        RCoHas sig g rco (TDelayed s i1 f1) (TDelayed s i2 f2) ->
+        RCoHas sig g rco (TDelayed s mf1 i1 f1) (TDelayed s mf2 i2 f2) ->
         Step
             sig
             g

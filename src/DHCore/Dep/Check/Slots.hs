@@ -46,7 +46,7 @@ checkSlots ::
 checkSlots [] NoTypeChecks NoCoArgChecks NoTermChecks _ = Just SlotsNil
 checkSlots (SEx k : slots) (CheckType (Is x) atKind xs) kos es env =
     bindMaybeDep2 (atKind (substParamsKindD Zero env k)) (checkSlots slots xs kos es (ArgTy x : env)) (\d ds -> Just (SlotsEx d ds))
-checkSlots (SEq (MkEqn l r) : slots) xs (CheckNom (Is c) atEnds kos) es env =
+checkSlots (SEq _ _ (MkEqn l r) : slots) xs (CheckNom (Is c) atEnds kos) es env =
     bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es (ArgCo c : env)) (\d ds -> Just (SlotsEq d ds))
 checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
     bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))

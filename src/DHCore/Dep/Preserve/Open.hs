@@ -1,17 +1,26 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Preservation of visible existential opening in an arbitrary context.
-module DHCore.Dep.Preserve.Open (openVisible (..)) where
+-- | Preservation of visible existential opening and open package-cast push in an arbitrary context.
+module DHCore.Dep.Preserve.Open (
+    openVisible (..),
+    knownPackWitnessOpen (..),
+    pushedPackageTypingOpen (..),
+) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy)
+import DHCore.Dep.Meta (unreflectTyping)
 import DHCore.Dep.Reflect (shiftCohRepl)
-import DHCore.Dep.Subst (HitM (..), SubstAtM (..), tySubst, under)
+import DHCore.Dep.Rel (relWkKind, relWkRCo, toIrrel)
+import DHCore.Dep.Step (Value)
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst, tySubst, under)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Entry (..), HasKind, HasType, Is (..), Sig)
+import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import GHC.Internal.Tuple (Tuple2)
 import GHC.List (List)
 
 {- | Substitute a type witness under the payload binder, then substitute
@@ -49,3 +58,39 @@ openVisible sig g k schema w payload body r kw dp db =
                                 (under @(ETerm schema) sig Zero g (SZ (Is (EType k)) (HitType (Is w) kw)))
                                 db
                             )
+
+-- | At a package WHNF, convert the known witness with the marker.
+knownPackWitnessOpen ::
+    foreach (g :: List Entry) (k2 :: Kind) (w :: Ty) (co :: RCo) ->
+    WfKind sig g k2 ->
+    SameKindTag k1 k2 ->
+    HasKind sig g w k1 ->
+    RCoHas sig g co (PackMarker k1) (PackMarker k2) ->
+    HasKind sig g (adjustPackWitness k2 w co) k2
+knownPackWitnessOpen _ KType _ _ _ SKType kw _ = kw
+knownPackWitnessOpen _ (KUnboxed _) _ _ wk _ _ _ = case wk of {}
+knownPackWitnessOpen g (KTy _) w _ wk SKTy kw dc =
+    let wkRel = case wk of
+            WfKPrimIndex -> WfKPrimIndex
+            WfKTy ka -> WfKTy (relWkKind g ka)
+     in KTm (castIndex wkRel (unreflectTyping g w kw) (CKindDom (KCAllDom (relWkRCo g dc)))) Refl
+knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (KCAllDom dc)
+knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (KCAllDom dc)
+
+-- | Recover the precise witness and payload produced by a package cast step in any context @g@.
+pushedPackageTypingOpen ::
+    foreach (sig :: Sig) (g :: List Entry) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
+    Value sig g e ->
+    SameKindTag k1 k2 ->
+    HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
+    HasKind sig g (TExists h k2 b2) KType ->
+    RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
+    Tuple2 (HasKind sig g (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig g (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
+pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) target@(KExists wk kb) dc =
+    let pkg = EPack (TExists f k1 b1) w e
+        marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        dm = RCPackKind v (toIrrel dp) target dc
+        w2 = adjustPackWitness k2 w marker
+        kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
+        kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
+     in (kw2, TyCastR de (RCPackField v tags (toIrrel dp) target dc) kr)

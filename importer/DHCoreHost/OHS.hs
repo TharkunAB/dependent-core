@@ -219,6 +219,9 @@ Version history:
   'NSubContra' ('SubContra'), and 'NECloseCo' ('ECloseCo'), and adds
   'FCloseCoSlot' plus 'NCCTCon', 'NCCTDelay', and 'NCCTArr' for
   'CloseCoTarget'.
+- v24: adds explicit endpoint kinds to 'NTCoArr' and 'FSEq', adds the
+  explicit matchability flag to 'NTDelayed' and 'NCCTDelay', and adds
+  'NKCoKind' for irreducible kind coercions ('KCoKind').
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -272,7 +275,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 23
+ohsVersion = 24
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -646,7 +649,7 @@ instance Data.Binary.Binary FEqn
 -- | Compact wire tags for 'Slot'. See Note [OHS format version].
 data FSlot
     = FSEx !NodeId
-    | FSEq !FEqn
+    | FSEq !NodeId !NodeId !FEqn
     | FSEqR !FEqn
     | FSField !NodeId !NodeId
     | FSPrimField !FPrimTy
@@ -727,13 +730,13 @@ data FlatNode
     | NTSizeLt !FSizeSort !NodeId !NodeId
     | NTSizeLe !FSizeSort !NodeId !NodeId
     | NTSizeSub !NodeId !NodeId
-    | NTDelayed !FSizeSort !NodeId !NodeId
+    | NTDelayed !FSizeSort !NodeId !NodeId !NodeId
     | NTSizeArr !NodeId !NodeId
     | NTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
     | NTAll !FTermMode !NodeId !NodeId !NodeId
     | NTExists !FExistsFlag !NodeId !NodeId
     | NTPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
-    | NTCoArr !NodeId !NodeId !NodeId
+    | NTCoArr !NodeId !NodeId !NodeId !NodeId !NodeId
     | NTCoArrR !NodeId !NodeId !NodeId
     | NTCon !Word32
     | NTFam !Word32 ![NodeId]
@@ -752,6 +755,7 @@ data FlatNode
     | NKCoFunK !NodeId !NodeId !NodeId
     | NKCoCoFun !NodeId !NodeId !NodeId
     | NKCoAllDom !NodeId
+    | NKCoKind !NodeId
     | -- Co
       NCoVar !Word32
     | NCoRefl !NodeId
@@ -905,7 +909,7 @@ data FlatNode
     | NSubContra !FSizeSort !Word32 ![NodeId] ![NodeId] !NodeId !NodeId !NodeId
     | -- CloseCoTarget
       NCCTCon !Word32 ![NodeId] ![NodeId] ![[FCloseCoSlot]]
-    | NCCTDelay !NodeId
+    | NCCTDelay !NodeId !NodeId
     | NCCTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
     | -- Expr
       NEVar !Word32
@@ -1236,10 +1240,11 @@ internTy ty = case ty of
         a' <- internTy a
         b' <- internTy b
         internNode (NTSizeSub a' b')
-    TDelayed s i fn -> do
+    TDelayed s mf i fn -> do
+        mf' <- internTy mf
         i' <- internTy i
         fn' <- internTy fn
-        internNode (NTDelayed (toFSizeSort s) i' fn')
+        internNode (NTDelayed (toFSizeSort s) mf' i' fn')
     TSizeArr p b -> do
         p' <- internTy p
         b' <- internTy b
@@ -1264,11 +1269,13 @@ internTy ty = case ty of
         a' <- internTy a
         b' <- internTy b
         internNode (NTPi (toFTermMode tm) (toFRetVis vis) mp' a' b')
-    TCoArr t1 t2 b -> do
+    TCoArr k1 k2 t1 t2 b -> do
+        k1' <- internKind k1
+        k2' <- internKind k2
         t1' <- internTy t1
         t2' <- internTy t2
         b' <- internTy b
-        internNode (NTCoArr t1' t2' b')
+        internNode (NTCoArr k1' k2' t1' t2' b')
     TCoArrR t1 t2 b -> do
         t1' <- internTy t1
         t2' <- internTy t2
@@ -1319,6 +1326,7 @@ internKCo kco = case kco of
         kb' <- internKCo kb
         internNode (NKCoCoFun e1' e2' kb')
     KCoAllDom rco -> internRCo rco >>= internNode . NKCoAllDom
+    KCoKind co -> internCo co >>= internNode . NKCoKind
 
 internCo :: Co -> IM NodeId
 internCo co = case co of
@@ -1752,7 +1760,10 @@ internCloseCoTarget tgt = case tgt of
         post' <- mapM internTy post
         plans' <- mapM (mapM internCloseCoSlot) plans
         internNode (NCCTCon (encodeNat d) pre' post' plans')
-    CCTDelay fn -> internTy fn >>= internNode . NCCTDelay
+    CCTDelay mf fn -> do
+        mf' <- internTy mf
+        fn' <- internTy fn
+        internNode (NCCTDelay mf' fn')
     CCTArr tm mf mp a cod -> do
         mf' <- internTy mf
         mp' <- internTy mp
@@ -2003,10 +2014,12 @@ internExpr expr = case expr of
 
 internSlot :: Slot -> IM FSlot
 internSlot (SEx k) = FSEx <$> internKind k
-internSlot (SEq (MkEqn l r)) = do
+internSlot (SEq k1 k2 (MkEqn l r)) = do
+    k1' <- internKind k1
+    k2' <- internKind k2
     l' <- internTy l
     r' <- internTy r
-    pure (FSEq (FMkEqn l' r'))
+    pure (FSEq k1' k2' (FMkEqn l' r'))
 internSlot (SEqR (MkEqn l r)) = do
     l' <- internTy l
     r' <- internTy r
@@ -2145,13 +2158,13 @@ decodeTableFast total flatNodes = do
             NTSizeLt s i j -> (\i' j' -> DT (TSizeLt (fromFSizeSort s) i' j')) <$> getT i <*> getT j
             NTSizeLe s i j -> (\i' j' -> DT (TSizeLe (fromFSizeSort s) i' j')) <$> getT i <*> getT j
             NTSizeSub a b -> (\a' b' -> DT (TSizeSub a' b')) <$> getT a <*> getT b
-            NTDelayed s i fn -> (\i' fn' -> DT (TDelayed (fromFSizeSort s) i' fn')) <$> getT i <*> getT fn
+            NTDelayed s mf i fn -> (\mf' i' fn' -> DT (TDelayed (fromFSizeSort s) mf' i' fn')) <$> getT mf <*> getT i <*> getT fn
             NTSizeArr p b -> (\p' b' -> DT (TSizeArr p' b')) <$> getT p <*> getT b
             NTArr tm m mp a b -> (\m' mp' a' b' -> DT (TArr (fromFTermMode tm) m' mp' a' b')) <$> getT m <*> getT mp <*> getT a <*> getT b
             NTAll tm m k b -> (\m' k' b' -> DT (TAll (fromFTermMode tm) m' k' b')) <$> getT m <*> getK k <*> getT b
             NTExists f k b -> (\k' b' -> DT (TExists (fromFExistsFlag f) k' b')) <$> getK k <*> getT b
             NTPi tm vis mp a b -> (\mp' a' b' -> DT (TPi (fromFTermMode tm) (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getT b
-            NTCoArr t1 t2 b -> (\t1' t2' b' -> DT (TCoArr t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
+            NTCoArr k1 k2 t1 t2 b -> (\k1' k2' t1' t2' b' -> DT (TCoArr k1' k2' t1' t2' b')) <$> getK k1 <*> getK k2 <*> getT t1 <*> getT t2 <*> getT b
             NTCoArrR t1 t2 b -> (\t1' t2' b' -> DT (TCoArrR t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
             NTCon d -> Right (DT (TCon (decodeNat d)))
             NTFam f args -> DT . TFam (decodeNat f) <$> mapM getT args
@@ -2170,6 +2183,7 @@ decodeTableFast total flatNodes = do
             NKCoFunK cm k1 k2 -> (\cm' k1' k2' -> DKC (KCoFunK cm' k1' k2')) <$> getC cm <*> getKC k1 <*> getKC k2
             NKCoCoFun e1 e2 kb -> (\e1' e2' kb' -> DKC (KCoCoFun e1' e2' kb')) <$> getC e1 <*> getC e2 <*> getKC kb
             NKCoAllDom r -> DKC . KCoAllDom <$> getR r
+            NKCoKind c -> DKC . KCoKind <$> getC c
             NCoVar n -> Right (DC (CoVar (decodeNat n)))
             NCoRefl t -> DC . CoRefl <$> getT t
             NCoSym c -> DC . CoSym <$> getC c
@@ -2359,7 +2373,7 @@ decodeTableFast total flatNodes = do
                     <$> mapM getT pre
                     <*> mapM getT post
                     <*> mapM (mapM decCloseCoSlot) plans
-            NCCTDelay fn -> DCCT . CCTDelay <$> getT fn
+            NCCTDelay mf fn -> (\mf' fn' -> DCCT (CCTDelay mf' fn')) <$> getT mf <*> getT fn
             NCCTArr tm mf mp a cod ->
                 (\mf' mp' a' cod' -> DCCT (CCTArr (fromFTermMode tm) mf' mp' a' cod'))
                     <$> getT mf
@@ -3046,7 +3060,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                 getT w = lookupNode w >>= \case DT t -> Right t; _ -> Left ("expected Ty at node " ++ show w)
                 getE w = lookupNode w >>= \case DE e -> Right e; _ -> Left ("expected Expr at node " ++ show w)
                 decSlot (FSEx k) = SEx <$> getK k
-                decSlot (FSEq (FMkEqn l r)) = (\l' r' -> SEq (MkEqn l' r')) <$> getT l <*> getT r
+                decSlot (FSEq k1 k2 (FMkEqn l r)) = (\k1' k2' l' r' -> SEq k1' k2' (MkEqn l' r')) <$> getK k1 <*> getK k2 <*> getT l <*> getT r
                 decSlot (FSEqR (FMkEqn l r)) = (\l' r' -> SEqR (MkEqn l' r')) <$> getT l <*> getT r
                 decSlot (FSField mp t) = SField <$> getT mp <*> getT t
                 decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))

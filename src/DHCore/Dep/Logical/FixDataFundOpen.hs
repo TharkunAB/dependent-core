@@ -8,6 +8,7 @@
 module DHCore.Dep.Logical.FixDataFundOpen (BranchOpenIH (..), fixDataFundOpen) where
 
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Logical.FixDataAct (
     actDataFix,
@@ -57,7 +58,7 @@ import DHCore.Dep.Logical.Open.FixNatFund (arrsRuntimeCod, invBase, invStep, ske
 import DHCore.Dep.Logical.Open.FundBase (FundIH, logicalRuntimeSubstList, worldHere)
 import DHCore.Dep.Logical.Open.FundData (logicalKArgsSubstList)
 import DHCore.Dep.Logical.Open.Mono (monoAtRed0List, skelWkRuntime)
-import DHCore.Dep.Logical.Open.Relation (ArrValO (..), MuDataO, Red0ListO, Red0O, Red1O (..), RedArrO (..), World (..), worldComp, worldNoCoer, worldNoTypeVar, worldOk, worldTarget, worldWk)
+import DHCore.Dep.Logical.Open.Relation (ArrValO (..), MuDataO, Red0ListO, Red0O, Red1O (..), RedArrO (..), World (..), worldComp, worldNoCoer, worldNoTypeVar, worldOk, worldTarget, worldWfCtx, worldWk)
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubToSubOk, semSubWk, wkActE, wkActTy, wkSL (..), wkSLId)
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), preserveNcs)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
@@ -270,6 +271,7 @@ openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp 
                                                                                                                                                                                     r2
                                                                                                                                                                                     alts2
                                                                                                                                                                                     ws
+                                                                                                                                                                                    (relWfCtx target (worldWfCtx sig both))
                                                                                                                                                                                     (worldNoCoer both)
                                                                                                                                                                                     ld
                                                                                                                                                                                     (actFixAltsShape n2 (lamsLen Zero cbs) ambient2 sourceDom alts shape)

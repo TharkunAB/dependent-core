@@ -209,8 +209,8 @@ leaves this field unchanged because TPrim p contains no parameters.
 data Slot
     = -- | An existential type variable of the given kind.
       SEx Kind
-    | -- | An equation.
-      SEq Eqn
+    | -- | A nominal equation with explicit endpoint kinds.
+      SEq Kind Kind Eqn
     | SEqR Eqn
     | {- | A value field with its multiplicity and type. It binds index 0 in the
       scope of later slots, so later slot types can mention its value.
@@ -327,7 +327,7 @@ slotOrder (SEx (KUnboxed _) : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEx (KCoFun _ _ _) : slots) = TagTyArr : slotOrder slots
-slotOrder (SEq _ : slots) = TagCo : slotOrder slots
+slotOrder (SEq _ _ _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
 slotOrder (SSizeOrd _ _ _ _ : slots) = TagCo : slotOrder slots
@@ -342,12 +342,12 @@ envTysFrom :: List Arg -> List Slot -> List Ty -> List RArg -> List Expr -> List
 envTysFrom env [] _ _ _ = env
 envTysFrom env (SEx _ : slots) (x : xs) kos es = envTysFrom (ArgTy x : env) slots xs kos es
 envTysFrom env (SEx _ : _) [] _ _ = env
-envTysFrom env (SEq _ : slots) xs (RANom ko : kos) es = envTysFrom (ArgCo ko : env) slots xs kos es
-envTysFrom env (SEq _ : _) _ [] _ = env
-envTysFrom env (SEq _ : _) _ (RARep _ : _) _ = env
-envTysFrom env (SEq _ : _) _ (RAPhant _ _ : _) _ = env
-envTysFrom env (SEq _ : _) _ (RASizeOrd _ : _) _ = env
-envTysFrom env (SEq _ : _) _ (RASizeSub _ : _) _ = env
+envTysFrom env (SEq _ _ _ : slots) xs (RANom ko : kos) es = envTysFrom (ArgCo ko : env) slots xs kos es
+envTysFrom env (SEq _ _ _ : _) _ [] _ = env
+envTysFrom env (SEq _ _ _ : _) _ (RARep _ : _) _ = env
+envTysFrom env (SEq _ _ _ : _) _ (RAPhant _ _ : _) _ = env
+envTysFrom env (SEq _ _ _ : _) _ (RASizeOrd _ : _) _ = env
+envTysFrom env (SEq _ _ _ : _) _ (RASizeSub _ : _) _ = env
 envTysFrom env (SEqR _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
 envTysFrom env (SEqR _ : _) _ [] _ = env
 envTysFrom env (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
@@ -381,16 +381,16 @@ instSlotAt (SEx (KCoFun t1 t2 k) : _) Zero env _ _ _ =
     Just (TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KCoFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KCoFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
-instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
+instSlotAt (SEq _ _ (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
 instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
-instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
+instSlotAt (SEq _ _ (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
 instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
-instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs (RANom ko : kos) es = instSlotAt slots k (ArgCo ko : env) xs kos es
-instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
-instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RARep _ : _) _ = Nothing
-instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ = Nothing
-instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RASizeOrd _ : _) _ = Nothing
-instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RASizeSub _ : _) _ = Nothing
+instSlotAt (SEq _ _ _ : slots) (Succ (Succ k)) env xs (RANom ko : kos) es = instSlotAt slots k (ArgCo ko : env) xs kos es
+instSlotAt (SEq _ _ _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
+instSlotAt (SEq _ _ _ : _) (Succ (Succ _)) _ _ (RARep _ : _) _ = Nothing
+instSlotAt (SEq _ _ _ : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ = Nothing
+instSlotAt (SEq _ _ _ : _) (Succ (Succ _)) _ _ (RASizeOrd _ : _) _ = Nothing
+instSlotAt (SEq _ _ _ : _) (Succ (Succ _)) _ _ (RASizeSub _ : _) _ = Nothing
 instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs (_ : kos) es = instSlotAt slots k env xs kos es
 instSlotAt (SEqR _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
 instSlotAt (SSizeOrd _ _ l _ : _) Zero env _ _ _ = Just (substParamsD Zero env l)
@@ -434,7 +434,7 @@ type GadtRetSlots :: List Slot -> Type
 data GadtRetSlots slots where
     GRSNil :: GadtRetSlots []
     GRSEx :: GadtRetSlots slots -> GadtRetSlots (SEx k : slots)
-    GRSEq :: GadtRetSlots slots -> GadtRetSlots (SEq eq : slots)
+    GRSEq :: GadtRetSlots slots -> GadtRetSlots (SEq k1 k2 eq : slots)
     GRSEqR :: GadtRetSlots slots -> GadtRetSlots (SEqR eq : slots)
     GRSField :: GadtRetSlots slots -> GadtRetSlots (SField mpi f : slots)
 
@@ -442,7 +442,7 @@ data GadtRetSlots slots where
 gadtRetSlotsDec :: foreach (slots :: List Slot) -> Maybe (GadtRetSlots slots)
 gadtRetSlotsDec [] = Just GRSNil
 gadtRetSlotsDec (SEx _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEx r)
-gadtRetSlotsDec (SEq _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEq r)
+gadtRetSlotsDec (SEq _ _ _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEq r)
 gadtRetSlotsDec (SEqR _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSEqR r)
 gadtRetSlotsDec (SField _ _ : ss) = gadtRetSlotsDec ss >>=? \r -> Just (GRSField r)
 gadtRetSlotsDec (SPrimField _ : _) = Nothing
@@ -460,7 +460,7 @@ gadtRetSlotsLen (GRSField r) = Succ (gadtRetSlotsLen r)
 type HasExOrEq :: List Slot -> Type
 data HasExOrEq slots where
     HExHere :: HasExOrEq (SEx k : slots)
-    HEqHere :: HasExOrEq (SEq eq : slots)
+    HEqHere :: HasExOrEq (SEq k1 k2 eq : slots)
     HEqRHere :: HasExOrEq (SEqR eq : slots)
     HFieldThere :: HasExOrEq slots -> HasExOrEq (SField mpi f : slots)
 
@@ -468,7 +468,7 @@ data HasExOrEq slots where
 hasExOrEqDec :: foreach (slots :: List Slot) -> Maybe (HasExOrEq slots)
 hasExOrEqDec [] = Nothing
 hasExOrEqDec (SEx _ : _) = Just HExHere
-hasExOrEqDec (SEq _ : _) = Just HEqHere
+hasExOrEqDec (SEq _ _ _ : _) = Just HEqHere
 hasExOrEqDec (SEqR _ : _) = Just HEqRHere
 hasExOrEqDec (SField _ _ : ss) = hasExOrEqDec ss >>=? \h -> Just (HFieldThere h)
 hasExOrEqDec (SPrimField _ : _) = Nothing
@@ -561,13 +561,13 @@ caseFieldMultOtherOk TSizeInfty = MPMul
 caseFieldMultOtherOk (TSizeLt _ _ _) = MPMul
 caseFieldMultOtherOk (TSizeLe _ _ _) = MPMul
 caseFieldMultOtherOk (TSizeSub _ _) = MPMul
-caseFieldMultOtherOk (TDelayed _ _ _) = MPMul
+caseFieldMultOtherOk (TDelayed _ _ _ _) = MPMul
 caseFieldMultOtherOk (TSizeArr _ _) = MPMul
 caseFieldMultOtherOk (TArr _ _ _ _ _) = MPMul
 caseFieldMultOtherOk (TAll _ _ _ _) = MPMul
 caseFieldMultOtherOk (TExists _ _ _) = MPMul
 caseFieldMultOtherOk (TPi _ _ _ _ _) = MPMul
-caseFieldMultOtherOk (TCoArr _ _ _) = MPMul
+caseFieldMultOtherOk (TCoArr _ _ _ _ _) = MPMul
 caseFieldMultOtherOk (TCoArrR _ _ _) = MPMul
 caseFieldMultOtherOk (TCon _) = MPMul
 caseFieldMultOtherOk (TFam _ _) = MPMul
@@ -598,13 +598,13 @@ caseFieldMultOk TSizeInfty q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeLt _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeLe _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeSub _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TDelayed _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TDelayed _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeArr _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TArr _ _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TAll _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TExists _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TPi _ _ _ _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TCoArr _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCoArr _ _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TCoArrR _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TCon _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TFam _ _) q = caseFieldMultOtherOk q
@@ -644,7 +644,7 @@ substParamsMultProd MPMul = MPMul
 shiftSlotPis :: Nat -> List Slot -> List Ty -> List Ty
 shiftSlotPis _ [] pis = pis
 shiftSlotPis c (SEx _ : slots) pis = shiftSlotPis (Succ c) slots pis
-shiftSlotPis c (SEq _ : slots) pis = shiftSlotPis (Succ c) slots pis
+shiftSlotPis c (SEq _ _ _ : slots) pis = shiftSlotPis (Succ c) slots pis
 shiftSlotPis c (SEqR _ : slots) pis = shiftSlotPis (Succ c) slots pis
 shiftSlotPis c (SPrimField _ : slots) pis = shiftSlotPis c slots pis
 shiftSlotPis c (SSizeOrd _ _ _ _ : slots) pis = shiftSlotPis c slots pis
@@ -655,7 +655,7 @@ shiftSlotPis _ (SField _ _ : _) [] = []
 substSlotPis :: Nat -> Repl -> List Slot -> List Ty -> List Ty
 substSlotPis _ _ [] pis = pis
 substSlotPis c s (SEx _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
-substSlotPis c s (SEq _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
+substSlotPis c s (SEq _ _ _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
 substSlotPis c s (SEqR _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
 substSlotPis c s (SPrimField _ : slots) pis = substSlotPis c s slots pis
 substSlotPis c s (SSizeOrd _ _ _ _ : slots) pis = substSlotPis c s slots pis
@@ -731,8 +731,8 @@ retained-field binder conses index 0 onto @env@.
 galtTy :: List Slot -> List Ty -> List Arg -> Ty -> Ty
 galtTy [] _ _ r = r
 galtTy (SEx k : slots) pis env r = TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SEq (MkEqn l rt) : slots) pis env r =
-    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SEq k1 k2 (MkEqn l rt) : slots) pis env r =
+    TCoArr (substParamsKindD Zero env k1) (substParamsKindD Zero env k2) (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) pis env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SPrimField p : slots) pis env r = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
@@ -765,7 +765,7 @@ galtRTy ::
     List Expr ->
     Ty
 galtRTy [] _ _ i d j ts ord r accXs accKos accEs =
-    TCoArr i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)
+    TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)
 galtRTy (SEx k : slots) pis env i d j ts ord r accXs accKos accEs =
     TAll
         ModeP
@@ -785,8 +785,10 @@ galtRTy (SEx k : slots) pis env i d j ts ord r accXs accKos accEs =
             (shiftRArgs Zero accKos)
             (shiftEs Zero accEs)
         )
-galtRTy (SEq (MkEqn l rt) : slots) pis env i d j ts ord r accXs accKos accEs =
+galtRTy (SEq k1 k2 (MkEqn l rt) : slots) pis env i d j ts ord r accXs accKos accEs =
     TCoArr
+        (substParamsKindD Zero env k1)
+        (substParamsKindD Zero env k2)
         (substParamsD Zero env l)
         (substParamsD Zero env rt)
         ( galtRTy

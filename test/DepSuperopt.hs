@@ -106,8 +106,8 @@ superSig =
     , MkDecl [KTy natTy] [MkCon [SField TMultMany boolTy]]
     , MkDecl
         [KType, KTy natTy]
-        [ MkCon [SEq (MkEqn (TVar n0) proZ)]
-        , MkCon [SEx (KTy natTy), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
+        [ MkCon [SEq (KTy natTy) (KTy natTy) (MkEqn (TVar n0) proZ)]
+        , MkCon [SEx (KTy natTy), SEq (KTy natTy) (KTy natTy) (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
         ]
     , MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
     , MkDecl [] [MkCon [], MkCon [], MkCon []]

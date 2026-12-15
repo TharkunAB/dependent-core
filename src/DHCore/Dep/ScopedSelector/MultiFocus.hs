@@ -61,6 +61,7 @@ import DHCore.Dep.EraseThm.Step (
     substRTerm (..),
     substRTerms (..),
  )
+import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -114,6 +115,7 @@ import DHCore.Dep.ScopedSelector.OpenReflect (
     OpenWitnessKind (..),
     ReflectOpen (..),
     framesNoCoer,
+    framesRelWfCtx,
     observeHeadOpen,
     progressOpen,
     reflectOpenStep,
@@ -346,7 +348,8 @@ releaseOpenReady sig r ps i p parents ws frames sel openRv =
                 FrameInfo (Is parentLocal) _ -> case typeOfD sig parentLocal p dp of
                     Is (TExists f k a) ->
                         let nc = framesNoCoer parentFrames NCNil
-                         in case observeHeadOpen sig parentLocal ws nc f k a p dp openRv of
+                            wg = framesRelWfCtx sig [] parents parentFrames EmptyCtx
+                         in case observeHeadOpen sig parentLocal ws wg nc f k a p dp openRv of
                                 OpenWitnessAt (Is terminal) steps dt witness _ ->
                                     case witnessKindOpen sig parentLocal f k a terminal dt witness of
                                         OpenWitnessKind (Is w) kw -> AuthenticatedAt (Is terminal) (Is w) witness steps dt kw
@@ -1475,7 +1478,8 @@ releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k
     case eqFill of
         Refl ->
             let ncParent = framesNoCoer parentFrames NCNil
-             in case observeHeadOpen sig parentLocal ws ncParent f k a cur dcur openRv of
+                wgParent = framesRelWfCtx sig [] parents parentFrames EmptyCtx
+             in case observeHeadOpen sig parentLocal ws wgParent ncParent f k a cur dcur openRv of
                     OpenWitnessAt (Is terminal) stepsT dt witness eqTerm ->
                         case witnessKindOpen sig parentLocal f k a terminal dt witness of
                             OpenWitnessKind (Is w) kw ->
@@ -1484,6 +1488,7 @@ releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k
                                         FocusStackOpened (Is ps') (Is local') (Is rW) (Is rO) (Is rObs) (Is eO) (Is eAct) rem' frames' op eqClose eqRepl obsTrace eqTermClose ->
                                             let qOpen = openContextAt i rW rO q
                                                 nc' = framesNoCoer frames' NCNil
+                                                wg' = framesRelWfCtx sig [] ps' frames' EmptyCtx
                                                 rqOpen = openCtxReadyAt sig i local local' rW rO rObs q (EVar i) op rq de
                                              in case applyOpen sig i local local' rW rO rObs (fill q (EVar i)) op de of
                                                     OpenedExpr deOpen _ ->
@@ -1491,7 +1496,7 @@ releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k
                                                             Refl -> case openExprAtVarEq i rW rO of
                                                                 Refl -> case eqRepl of
                                                                     Refl ->
-                                                                        case liftStepsOpen sig local' qOpen eO eAct ws nc' rqOpen deOpen obsTrace of
+                                                                        case liftStepsOpen sig local' qOpen eO eAct ws wg' nc' rqOpen deOpen obsTrace of
                                                                             LiftedStep (Is qFinal) _ lifted eqCtx ->
                                                                                 let eFinal = fill qFinal eAct
                                                                                     deFinal = preserveStepsOpen sig local' (fill qOpen eO) eFinal ws deOpen lifted
@@ -1614,7 +1619,8 @@ stepActiveFocusBound sig r bound ps local frameT ty e _ ws le (DirectFocus (Is i
             case first parents (eraseTerm cur) rsCur of
                 BodyStep localStep eqSub ->
                     let ncParent = framesNoCoer parentFrames NCNil
-                     in case reflectOpenStep sig parentLocal ws ncParent cur dcur localStep of
+                        wgParent = framesRelWfCtx sig [] parents parentFrames EmptyCtx
+                     in case reflectOpenStep sig parentLocal ws wgParent ncParent cur dcur localStep of
                             ReflectOpen (Is cur') stepsCur dcur' eqCur' ->
                                 case eqCur' of
                                     Refl -> case eqSub of
@@ -1807,7 +1813,8 @@ reflectPlainBound sig r d ps e ws (Nested frames de) bound rs =
             case frameInfo sig [] r ps frames of
                 FrameInfo (Is local) _ ->
                     let nc = framesNoCoer frames NCNil
-                     in case reflectOpenStep sig local ws nc e de localStep of
+                        wg = framesRelWfCtx sig [] ps frames EmptyCtx
+                     in case reflectOpenStep sig local ws wg nc e de localStep of
                             ReflectOpen (Is e') _ de' eqE' ->
                                 case eqE' of
                                     Refl -> case eqOut of
@@ -2032,7 +2039,8 @@ progressInFramesBound sig r d ps n e ws dBound wBound frames de =
     case frameInfo sig [] r ps frames of
         FrameInfo (Is local) _ ->
             let nc = framesNoCoer frames NCNil
-             in case progressOpen sig local ws nc e de of
+                wg = framesRelWfCtx sig [] ps frames EmptyCtx
+             in case progressOpen sig local ws wg nc e de of
                     OpenDone v -> Left (closeValue ps e v)
                     OpenNext (Is e') st -> case eraseStepW sig e de st of
                         SimOneW rstep -> Right (RStepOut (Is (closeFrames ps (eraseTerm e'))) (closeStep ps (eraseTerm e) rstep))

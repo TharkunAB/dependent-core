@@ -119,3 +119,8 @@ lookupRelRuntime sig g wg l = case lookupEntryWf sig g wg l of
 indexRuntime :: WfKind sig g (KTy a) -> RuntimeType sig g a
 indexRuntime WfKPrimIndex = PrimitiveResult
 indexRuntime (WfKTy ka) = LiftedResult ka
+
+-- | Every size-only context is well-formed.
+sizeOnlyWfCtx :: SizeOnlyCtx g -> WfCtx sig g
+sizeOnlyWfCtx SCNil = EmptyCtx
+sizeOnlyWfCtx (SCCons sc) = ExtendCtx (TypeEntry (WfKTy KSize)) (sizeOnlyWfCtx sc)

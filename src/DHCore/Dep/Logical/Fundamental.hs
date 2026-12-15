@@ -231,7 +231,7 @@ evalLogicalSlots sig rt ws ls lr g sl d keptArgs (SEx (KTy _) : slots) (x : xs) 
                     Refl -> case evalLogicalSlots sig rt ws ls lr g sl d keptArgs slots xs kos es (ArgTy x : env) conCodes cs lrest screst of
                         EvalSlotsRes esFinal fs rdy ifields ->
                             EvalSlotsRes esFinal (fieldStepsErased EraseTyK fs) (ReadyErased EraseTyK rdy) ifields
-evalLogicalSlots sig rt ws ls lr g sl d keptArgs (SEq _ : slots) xs (RANom co : kos) es env conCodes cs (LSlotsEq _ lrest) scm =
+evalLogicalSlots sig rt ws ls lr g sl d keptArgs (SEq _ _ _ : slots) xs (RANom co : kos) es env conCodes cs (LSlotsEq _ lrest) scm =
     case closeRArgsAtConsNom Zero sl co kos of
         Refl -> case scm of
             SCMEq screst ->
@@ -862,11 +862,11 @@ fundamental sig rt ws ls lr g sl L1 (ETApp f t) _ cs der@(LTyTAppType df kt) =
                                             let stepsL = stepsTAppL st
                                                 dLam = preserveNcs sig ws (ETApp (closeE sl f) (closeT sl t)) (ETApp (ETLam tm KType body) (closeT sl t)) dTApp stepsL
                                              in red1Expand sig rt (instTy (closeTAt (Succ Zero) sl b) (closeT sl t)) stepsL (fn (Is (closeT sl t)) kt' dLam)
-fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoLam t1 t2 body) _ cs (LTyCoLam _ _ kb de) =
+fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) cs (LTyCoLam _ _ _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
         Is b ->
             case closeEAtCoLam Zero sl t1 t2 body of
-                Refl -> case closeTAtCoArr Zero sl t1 t2 b of
+                Refl -> case closeTAtCoArr @k1 @k2 Zero sl t1 t2 b of
                     Refl -> case closeEntryAtCoer Zero sl t1 t2 of
                         Refl -> case lvl of
                             L0 ->
@@ -878,7 +878,7 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoLam t1 t2 body) _
                                                 (Is (ECoLam (closeT sl t1) (closeT sl t2) (closeEAt (Succ Zero) sl body)))
                                                 (CAVBare (Is (closeT sl t1)) (Is (closeT sl t2)) (Is (closeEAt (Succ Zero) sl body)) StarRefl)
                                                 ( \(Is co) dCoApp -> case dCoApp of
-                                                    TyCoApp (TyCoLam _ _ _ _) hco ->
+                                                    TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                                         let cs' =
                                                                 CSCons
                                                                     cs
@@ -940,19 +940,19 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoLamR t1 t2 body) 
                                     )
 fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoApp f co) _ cs der@(LTyCoApp df hco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) ->
+        Is (TCoArr k1 k2 t1 t2 b) ->
             case closeEAtCoApp Zero sl f co of
-                Refl -> case closeTAtCoArr Zero sl t1 t2 b of
+                Refl -> case closeTAtCoArr @k1 @k2 Zero sl t1 t2 b of
                     Refl -> case closeTAtInstCo Zero sl b co of
                         Refl ->
-                            let rf = fundamental sig rt ws ls lr g sl lvl f (TCoArr t1 t2 b) cs df
+                            let rf = fundamental sig rt ws ls lr g sl lvl f (TCoArr k1 k2 t1 t2 b) cs df
                                 dCoApp = closeHasType sig rt g sl (ECoApp f co) (instCo b co) cs (logicalToHasType sig der)
                                 hco' = closeCoHas sig rt g sl co t1 t2 cs hco
                              in case lvl of
                                     L0 ->
-                                        case closeLogicalRuntime sig rt g sl (TCoArr t1 t2 b) cs (logicalRegularity0 sig g f (TCoArr t1 t2 b) df) of
+                                        case closeLogicalRuntime sig rt g sl (TCoArr k1 k2 t1 t2 b) cs (logicalRegularity0 sig g f (TCoArr k1 k2 t1 t2 b) df) of
                                             LLiftedResult kFun -> case kFun of
-                                                LKCoArr _ _ kb' ->
+                                                LKCoArr _ _ _ _ kb' ->
                                                     let vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVCoer NTVNil) kb'
                                                         rRes =
                                                             elimRedCoArr
@@ -974,7 +974,7 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl lvl (ECoApp f co) _ cs de
                                         R1Base lrtFun r0Fun ->
                                             case lrtFun of
                                                 LLiftedResult kFun -> case kFun of
-                                                    LKCoArr _ _ kb' ->
+                                                    LKCoArr _ _ _ _ kb' ->
                                                         let vb' = logicalKindToValidU sig rt rsig (closeTAt (Succ Zero) sl b) (NTVCoer NTVNil) kb'
                                                             kbInst =
                                                                 logicalKindSubst

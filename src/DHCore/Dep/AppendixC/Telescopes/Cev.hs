@@ -262,10 +262,10 @@ data TeleCevOk sig g vs ds where
         HasKind sig g t (KTy (applyTeleVals ds vs a)) ->
         TeleCevOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TelePi tm vis mp a])
     TCSnocCo ::
-        foreach (vs :: List TeleVal) (ds :: List TeleEntry) (l :: Ty) (rt :: Ty) (co :: Co) ->
+        foreach (vs :: List TeleVal) (ds :: List TeleEntry) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (rt :: Ty) (co :: Co) ->
         TeleCevOk sig g vs ds ->
         CoHas sig g co (applyTeleVals ds vs l) (applyTeleVals ds vs rt) ->
-        TeleCevOk sig g (appendTeleVals vs [TVCo co]) (appendTele ds [TeleCo l rt])
+        TeleCevOk sig g (appendTeleVals vs [TVCo co]) (appendTele ds [TeleCo k1 k2 l rt])
 
 -- | Lemma C.28 (Vector lengths) for snoc-ordered 'TeleCevOk'.
 teleCevLen ::
@@ -286,10 +286,10 @@ teleCevLen sig g _ _ cev = case cev of
                 Refl -> case lenAppendTele ds0 [TelePi tm vis mp a] of
                     Refl -> case addNatSuccR (lenTeleVals vs0) Zero of
                         Refl -> Refl
-    TCSnocCo vs0 ds0 l rt co rest _ ->
+    TCSnocCo vs0 ds0 k1 k2 l rt co rest _ ->
         case teleCevLen sig g vs0 ds0 rest of
             Refl -> case lenAppendTeleVals vs0 [TVCo co] of
-                Refl -> case lenAppendTele ds0 [TeleCo l rt] of
+                Refl -> case lenAppendTele ds0 [TeleCo k1 k2 l rt] of
                     Refl -> case addNatSuccR (lenTeleVals vs0) Zero of
                         Refl -> Refl
 
@@ -348,10 +348,10 @@ substTeleTailPiLocal c s (_ : ds) tm vis mp a = substTeleTailPiLocal (Succ c) (s
 
 -- | Local singleton 'substTeleTail' reduction for 'TeleCo'.
 substTeleTailCoLocal ::
-    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (l :: Ty) (rt :: Ty) ->
-    substTeleTail c s ds [TeleCo l rt] :~: [TeleCo (substTeleBody c s ds l) (substTeleBody c s ds rt)]
-substTeleTailCoLocal _ _ [] _ _ = Refl
-substTeleTailCoLocal c s (_ : ds) l rt = substTeleTailCoLocal (Succ c) (shiftRepl Zero s) ds l rt
+    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (rt :: Ty) ->
+    substTeleTail c s ds [TeleCo k1 k2 l rt] :~: [TeleCo (substTeleKind c s ds k1) (substTeleKind c s ds k2) (substTeleBody c s ds l) (substTeleBody c s ds rt)]
+substTeleTailCoLocal _ _ [] _ _ _ _ = Refl
+substTeleTailCoLocal c s (_ : ds) k1 k2 l rt = substTeleTailCoLocal (Succ c) (shiftRepl Zero s) ds k1 k2 l rt
 
 -- | Generalized helper for Lemmas C.21–C.23: prepend any single valid head binder to 'TeleCevOk'.
 teleCevConsStep ::
@@ -384,8 +384,8 @@ teleCevConsStep sig g v d _ _ ds headOne eqSub cev = case cev of
                         TelePi tmL visL mpL aL ->
                             case substTeleTailPiLocal Zero (teleValRepl v) pre tmL visL mpL aL of
                                 Refl -> case eqTail of {}
-                        TeleCo lL rtL ->
-                            case substTeleTailCoLocal Zero (teleValRepl v) pre lL rtL of
+                        TeleCo k1L k2L lL rtL ->
+                            case substTeleTailCoLocal Zero (teleValRepl v) pre k1L k2L lL rtL of
                                 Refl -> case eqTail of {}
     TCSnocPi vs0 ds0 tmLast visLast mpLast aLast tLast rest htLast ->
         case substTeleEqSnoc Zero (teleValRepl v) ds ds0 (TelePi tmLast visLast mpLast aLast) (symEq eqSub) of
@@ -409,11 +409,11 @@ teleCevConsStep sig g v d _ _ ds headOne eqSub cev = case cev of
                                             tLast
                                             (teleCevConsStep sig g v d vs0 (substTele Zero (teleValRepl v) pre) pre headOne Refl rest)
                                             htLast
-                        TeleCo lL rtL ->
-                            case substTeleTailCoLocal Zero (teleValRepl v) pre lL rtL of
+                        TeleCo k1L k2L lL rtL ->
+                            case substTeleTailCoLocal Zero (teleValRepl v) pre k1L k2L lL rtL of
                                 Refl -> case eqTail of {}
-    TCSnocCo vs0 ds0 lLast rtLast coLast rest hcLast ->
-        case substTeleEqSnoc Zero (teleValRepl v) ds ds0 (TeleCo lLast rtLast) (symEq eqSub) of
+    TCSnocCo vs0 ds0 k1Last k2Last lLast rtLast coLast rest hcLast ->
+        case substTeleEqSnoc Zero (teleValRepl v) ds ds0 (TeleCo k1Last k2Last lLast rtLast) (symEq eqSub) of
             MkSubstTeleSnoc pre lastD eqDs eqPre eqTail -> case eqDs of
                 Refl -> case eqPre of
                     Refl -> case lastD of
@@ -423,13 +423,15 @@ teleCevConsStep sig g v d _ _ ds headOne eqSub cev = case cev of
                         TelePi tmL visL mpL aL ->
                             case substTeleTailPiLocal Zero (teleValRepl v) pre tmL visL mpL aL of
                                 Refl -> case eqTail of {}
-                        TeleCo lL rtL ->
-                            case substTeleTailCoLocal Zero (teleValRepl v) pre lL rtL of
+                        TeleCo k1L k2L lL rtL ->
+                            case substTeleTailCoLocal Zero (teleValRepl v) pre k1L k2L lL rtL of
                                 Refl -> case eqTail of
                                     Refl ->
                                         TCSnocCo
                                             (v : vs0)
                                             (d : pre)
+                                            k1L
+                                            k2L
                                             lL
                                             rtL
                                             coLast
@@ -480,20 +482,20 @@ teleCevConsAll sig g tm mf k t vs ds ht cev =
 
 -- | Lemma C.23 (Cev prepend coercion): prepend a 'TeleCo' binder to 'TeleCevOk'.
 teleCevConsCo ::
-    foreach (sig :: Sig) (g :: List Entry) (l :: Ty) (rt :: Ty) (co :: Co) (vs :: List TeleVal) (ds :: List TeleEntry) ->
+    foreach (sig :: Sig) (g :: List Entry) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (rt :: Ty) (co :: Co) (vs :: List TeleVal) (ds :: List TeleEntry) ->
     CoHas sig g co l rt ->
     TeleCevOk sig g vs (substTele Zero (coerRepl co) ds) ->
-    TeleCevOk sig g (TVCo co : vs) (TeleCo l rt : ds)
-teleCevConsCo sig g l rt co vs ds hc cev =
+    TeleCevOk sig g (TVCo co : vs) (TeleCo k1 k2 l rt : ds)
+teleCevConsCo sig g k1 k2 l rt co vs ds hc cev =
     teleCevConsStep
         sig
         g
         (TVCo co)
-        (TeleCo l rt)
+        (TeleCo k1 k2 l rt)
         vs
         (substTele Zero (coerRepl co) ds)
         ds
-        (TCSnocCo [] [] l rt co TCNil hc)
+        (TCSnocCo [] [] k1 k2 l rt co TCNil hc)
         Refl
         cev
 
@@ -539,10 +541,12 @@ teleVecToCev sig g vs ds ok = case ok of
                     (teleVecToCev sig g vs' (substTele Zero (typeRepl t) ds') rest)
     TVCoer hc rest -> case vs of
         TVCo co : vs' -> case ds of
-            TeleCo l rt : ds' ->
+            TeleCo k1 k2 l rt : ds' ->
                 teleCevConsCo
                     sig
                     g
+                    k1
+                    k2
                     l
                     rt
                     co
@@ -562,5 +566,5 @@ teleCevToVec sig g _ _ cev = case cev of
         teleVecSnocAll sig g vs0 ds0 tm mf k t (teleCevToVec sig g vs0 ds0 rest) ht
     TCSnocPi vs0 ds0 tm vis mp a t rest ht ->
         teleVecSnocPi sig g vs0 ds0 tm vis mp a t (teleCevToVec sig g vs0 ds0 rest) ht
-    TCSnocCo vs0 ds0 l rt co rest hc ->
-        teleVecSnocCo sig g vs0 ds0 l rt co (teleCevToVec sig g vs0 ds0 rest) hc
+    TCSnocCo vs0 ds0 k1 k2 l rt co rest hc ->
+        teleVecSnocCo sig g vs0 ds0 k1 k2 l rt co (teleCevToVec sig g vs0 ds0 rest) hc

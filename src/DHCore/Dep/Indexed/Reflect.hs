@@ -6,7 +6,7 @@
 module DHCore.Dep.Indexed.Reflect where
 
 import DHCore.Dep.Indexed
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -31,7 +31,7 @@ unreflect TSizeInfty = ESizeInfty
 unreflect (TSizeLt s i j) = ETy (TSizeLt s i j)
 unreflect (TSizeLe s i j) = ETy (TSizeLe s i j)
 unreflect (TSizeSub a b) = ETy (TSizeSub a b)
-unreflect (TDelayed s i f) = ETy (TDelayed s i f)
+unreflect (TDelayed s mf i f) = ETy (TDelayed s mf i f)
 unreflect (TSizeArr p b) = ETy (TSizeArr p b)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (R.tagsTmTys (forgetTys fs)) [] [] (unreflects fs)
@@ -40,7 +40,7 @@ unreflect (TArr tm mf pi a b) = ETy (TArr tm mf pi a b)
 unreflect (TAll tm mf k b) = ETy (TAll tm mf k b)
 unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi tm vis pi a b) = ETy (TPi tm vis pi a b)
-unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
+unreflect (TCoArr k1 k2 t1 t2 b) = ETy (TCoArr k1 k2 t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
 unreflect (TFam f args) = ETy (TFam f args)
 unreflect (TCon d) = ETy (TCon d)
@@ -72,7 +72,7 @@ forgetUnreflect TSizeInfty = Refl
 forgetUnreflect (TSizeLt _ _ _) = Refl
 forgetUnreflect (TSizeLe _ _ _) = Refl
 forgetUnreflect (TSizeSub _ _) = Refl
-forgetUnreflect (TDelayed _ _ _) = Refl
+forgetUnreflect (TDelayed _ _ _ _) = Refl
 forgetUnreflect (TSizeArr _ _) = Refl
 forgetUnreflect (TVar x) = Refl
 forgetUnreflect (TPro d i ts fs) = case forgetUnreflects fs of Refl -> Refl
@@ -81,7 +81,7 @@ forgetUnreflect (TArr tm mf pi a b) = Refl
 forgetUnreflect (TAll tm mf k b) = Refl
 forgetUnreflect (TExists flag k b) = Refl
 forgetUnreflect (TPi tm vis pi a b) = Refl
-forgetUnreflect (TCoArr t1 t2 b) = Refl
+forgetUnreflect (TCoArr k1 k2 t1 t2 b) = Refl
 forgetUnreflect (TCoArrR t1 t2 b) = Refl
 forgetUnreflect (TFam _ _) = Refl
 forgetUnreflect (TCon d) = Refl

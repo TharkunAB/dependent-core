@@ -53,6 +53,7 @@ import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRCons)
 import DHCore.Dep.Fresh (FreshTy)
 import DHCore.Dep.Lemmas (substShiftTy (..))
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), tConAppAbsurd (..))
 import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, RelE1 (..), RelMatch (..), RelMult (..), RelPrim (..), SrcVal (..), relCast, relE1ToRelE0, relExpandS)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList)
@@ -232,7 +233,7 @@ fundAbsurdE ::
 fundAbsurdE sig rt ws lr g sl r co rs der =
     case actEAtAbsurd Zero Zero sl r co of
         Refl -> case hasTypeSubstList sig [] g sl [] (EAbsurd r co) (relSubToSubOk rs) (logicalToHasType sig der) of
-            TyAbsurd hco' ap' _ -> absurdOpenWith sig rt [] ws lr NCNil (actCoAt Zero Zero sl co) hco' ap'
+            TyAbsurd hco' ap' _ -> absurdOpenWith sig rt [] ws lr EmptyCtx NCNil (actCoAt Zero Zero sl co) hco' ap'
 
 --------------------------------------------------------------------------------
 -- Term abstractions
@@ -498,16 +499,17 @@ fundTAppIdxE sig rt ws rsig g sl f _ t tm mf a b rs der df relF =
 
 -- | 'LTyCoLam' at Level 0. The runtime argument of the coercion is 'RAbsurd'.
 fundCoLamE ::
+    forall (k1 :: Kind) (k2 :: Kind).
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
     foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (t1 :: Ty) (t2 :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
     RelSub sig rt g sl rl ->
     LogicalKind sig (ECoer t1 t2 : g) L0 b KType ->
     FundE sig rt (ECoer t1 t2 : g) body b rb ->
-    RelRes sig rt sl rl (ECoLam t1 t2 body) (TCoArr t1 t2 b) (RCoLam rb)
-fundCoLamE sig rt rsig g sl rl t1 t2 body b rb rs kb (FundE fe) =
+    RelRes sig rt sl rl (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b) (RCoLam rb)
+fundCoLamE @k1 @k2 sig rt rsig g sl rl t1 t2 body b rb rs kb (FundE fe) =
     case actEAtCoLam Zero Zero sl t1 t2 body of
-        Refl -> case actTyAtCoArr Zero Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 Zero Zero sl t1 t2 b of
             Refl -> case actKindType Zero (Succ Zero) sl of
                 Refl -> case skelUEnvIndep
                     sig
@@ -521,7 +523,7 @@ fundCoLamE sig rt rsig g sl rl t1 t2 body b rb rs kb (FundE fe) =
                             (CAVBare (Is (actTyAt Zero Zero sl t1)) (Is (actTyAt Zero Zero sl t2)) (Is (actEAt Zero (Succ Zero) sl body)) StarRefl)
                             StarRefl
                             ( \(Is co) dCoApp -> case dCoApp of
-                                TyCoApp (TyCoLam _ _ _ _) hco -> case skelSubstCo
+                                TyCoApp (TyCoLam _ _ _ _ _ _) hco -> case skelSubstCo
                                     sig
                                     rt
                                     rsig
@@ -584,34 +586,36 @@ fundCoLamRE sig rt rsig g sl rl t1 t2 body b rb rs kb (FundE fe) =
 
 -- | 'LTyCoApp' at Level 0: eliminate the function result on the coercion.
 fundCoAppE ::
+    forall (k1 :: Kind) (k2 :: Kind) rl.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
     foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (co :: Co) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (ECoApp f co) (instCo b co) ->
-    LogicalHasType sig g L0 f (TCoArr t1 t2 b) ->
-    RelRes sig rt sl rl f (TCoArr t1 t2 b) rf ->
+    LogicalHasType sig g L0 f (TCoArr k1 k2 t1 t2 b) ->
+    RelRes sig rt sl rl f (TCoArr k1 k2 t1 t2 b) rf ->
     RelRes sig rt sl rl (ECoApp f co) (instCo b co) (RCoApp rf)
-fundCoAppE sig rt ws rsig g sl f _ co t1 t2 b rs der df relF =
+fundCoAppE @k1 @k2 sig rt ws rsig g sl f _ co t1 t2 b rs der df relF =
     case actEAtCoApp Zero Zero sl f co of
-        Refl -> case actTyAtCoArr Zero Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 Zero Zero sl t1 t2 b of
             Refl -> case actTyAtInstCo Zero Zero sl b co of
-                Refl -> case logicalRuntimeSubstList sig [] g sl [] (TCoArr t1 t2 b) (relSubToSubOk rs) (logicalRegularity0 sig g f (TCoArr t1 t2 b) df) of
-                    LLiftedResult kFun -> case kFun of
-                        LKCoArr _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVCoer NTVNil) kb') of
-                            Refl -> case skelSubstCo sig rt rsig (actCoAt Zero Zero sl co) (actTyAt Zero (Succ Zero) sl b) (NTVCoer NTVNil) kb' of
-                                Refl ->
-                                    elimRelCoArr
-                                        sig
-                                        rt
-                                        ws
-                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (actTyAt Zero (Succ Zero) sl b)))
-                                        (actEAt Zero Zero sl f)
-                                        (actCoAt Zero Zero sl co)
-                                        (hasTypeSubstList sig [] g sl [] (ECoApp f co) (relSubToSubOk rs) (logicalToHasType sig der))
-                                        relF
-                        LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+                Refl -> case typeOfD sig g f (logicalToHasType sig df) of
+                    Is (TCoArr k1' k2' _ _ _) -> case logicalRuntimeSubstList sig [] g sl [] (TCoArr k1' k2' t1 t2 b) (relSubToSubOk rs) (logicalRegularity0 sig g f (TCoArr k1' k2' t1 t2 b) df) of
+                        LLiftedResult kFun -> case kFun of
+                            LKCoArr _ _ _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVCoer NTVNil) kb') of
+                                Refl -> case skelSubstCo sig rt rsig (actCoAt Zero Zero sl co) (actTyAt Zero (Succ Zero) sl b) (NTVCoer NTVNil) kb' of
+                                    Refl ->
+                                        elimRelCoArr
+                                            sig
+                                            rt
+                                            ws
+                                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (actTyAt Zero (Succ Zero) sl b)))
+                                            (actEAt Zero Zero sl f)
+                                            (actCoAt Zero Zero sl co)
+                                            (hasTypeSubstList sig [] g sl [] (ECoApp f co) (relSubToSubOk rs) (logicalToHasType sig der))
+                                            relF
+                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 
 -- | 'LTyCoAppR' at Level 0: eliminate the function result on the coercion.
 fundCoAppRE ::

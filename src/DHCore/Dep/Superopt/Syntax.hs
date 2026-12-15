@@ -414,7 +414,7 @@ efixReflSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl
         [KTy (TCon Zero), KTy (TCon Zero)]
-        [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [MkCon [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
     ]
 
 -- | Divergent closed equality proof @fix (x :: EqBool True True) -> x@.

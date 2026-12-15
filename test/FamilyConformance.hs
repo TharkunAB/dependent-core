@@ -273,7 +273,7 @@ checkIdxFamily = do
                 [kF, KType, KTy (tConApp 2 [TVar 1, TVar 0])]
                 [ MkCon
                     [ SEx (KTy (TFam 1 [TVar 2, TVar 1]))
-                    , SEq (MkEqn (TVar 1) (TPro 2 0 [TVar 3, TVar 2] [TVar 0]))
+                    , SEq (KTy (tConApp 2 [TVar 3, TVar 2])) (KTy (tConApp 2 [TVar 3, TVar 2])) (MkEqn (TVar 1) (TPro 2 0 [TVar 3, TVar 2] [TVar 0]))
                     , SField TMultMany (TFam 5 [TVar 4, TVar 3, TVar 1])
                     ]
                 ]
@@ -725,7 +725,7 @@ checkPromotedGadtFamily = do
         homDecl =
             MkDecl
                 [KType, KType]
-                [ MkCon [SEq (MkEqn (TVar 0) (TVar 1))]
+                [ MkCon [SEq KType KType (MkEqn (TVar 0) (TVar 1))]
                 , MkCon
                     [ SEx KType
                     , SField TMultMany (homTy (TVar 0) (TVar 1))
@@ -734,8 +734,8 @@ checkPromotedGadtFamily = do
                 , MkCon
                     [ SEx KType
                     , SEx KType
-                    , SEq (MkEqn (TVar 3) (maybeTy (TVar 1)))
-                    , SEq (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    , SEq KType KType (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    , SEq KType KType (MkEqn (TVar 3) (maybeTy (TVar 1)))
                     , SField TMultMany (homTy (TVar 3) (TVar 2))
                     ]
                 , MkCon [SField TMultMany (TVar 0)]

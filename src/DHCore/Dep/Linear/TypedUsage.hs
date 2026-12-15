@@ -59,6 +59,7 @@ import DHCore.Dep.Context (
     coArrParts,
     coEnds,
     entryAt,
+    kindOfD,
     lookupVal,
     piParts,
     rcoArrParts,
@@ -231,7 +232,7 @@ data TypedSlotsUsageOk sig g slots xs kos es env delta where
         TypedSlotsUsageOk sig g (SEx k : slots) (x : xs) kos es env delta
     TSUEq ::
         TypedSlotsUsageOk sig g slots xs kos es (ArgCo ko : env) delta ->
-        TypedSlotsUsageOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env delta
+        TypedSlotsUsageOk sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env delta
     TSUEqR ::
         TypedSlotsUsageOk sig g slots xs kos es env delta ->
         TypedSlotsUsageOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env delta
@@ -383,15 +384,17 @@ data TypedUsageOk sig g e a delta where
         TypedUsageOk sig g e (TAll tm mf k b) delta ->
         TypedUsageOk sig g (ETApp e t) (instTy b t) delta
     TUOCoLam ::
+        Is k1 ->
+        Is k2 ->
         TypedUsageOk sig (ECoer t1 t2 : g) b r (d0 : delta) ->
         SubUsage d0 UZero ->
-        TypedUsageOk sig g (ECoLam t1 t2 b) (TCoArr t1 t2 r) delta
+        TypedUsageOk sig g (ECoLam t1 t2 b) (TCoArr k1 k2 t1 t2 r) delta
     TUOCoLamR ::
         TypedUsageOk sig (ECoerR t1 t2 : g) b r (d0 : delta) ->
         SubUsage d0 UZero ->
         TypedUsageOk sig g (ECoLamR t1 t2 b) (TCoArrR t1 t2 r) delta
     TUOCoApp ::
-        TypedUsageOk sig g f (TCoArr t1 t2 b) delta ->
+        TypedUsageOk sig g f (TCoArr k1 k2 t1 t2 b) delta ->
         TypedUsageOk sig g (ECoApp f co) (instCo b co) delta
     TUOCoAppR ::
         TypedUsageOk sig g f (TCoArrR t1 t2 b) delta ->
@@ -631,7 +634,7 @@ typedUsageLen (TUOApp (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxL
 typedUsageLen (TUOAppR (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
 typedUsageLen (TUOTLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOTApp d) = typedUsageLen d
-typedUsageLen (TUOCoLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
+typedUsageLen (TUOCoLam _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOCoLamR d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOCoApp d) = typedUsageLen d
 typedUsageLen (TUOCoAppR d) = typedUsageLen d
@@ -701,7 +704,7 @@ typedUsageBF (TUOAppR (Is pm) _ df de) =
         (scaleCtxBF pm (typedUsageBF de))
 typedUsageBF (TUOTLam d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOTApp d) = typedUsageBF d
-typedUsageBF (TUOCoLam d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
+typedUsageBF (TUOCoLam _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOCoLamR d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOCoApp d) = typedUsageBF d
 typedUsageBF (TUOCoAppR d) = typedUsageBF d
@@ -802,8 +805,10 @@ data IsAbsurdBranch (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) where
         IsAbsurdBranch sig (EType k : g) body b ->
         IsAbsurdBranch sig g (ETLam tm k body) (TAll tm (TTm (EMatch Unmatchable)) k b)
     ABCoLam ::
+        Is k1 ->
+        Is k2 ->
         IsAbsurdBranch sig (ECoer t1 t2 : g) body b ->
-        IsAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr t1 t2 b)
+        IsAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b)
     ABCoLamR ::
         IsAbsurdBranch sig (ECoerR t1 t2 : g) body b ->
         IsAbsurdBranch sig g (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
@@ -847,8 +852,10 @@ instantiateAbsurd g (ETLam _ k body) delta (ABTLam ab) bf sl =
     TUOTLam
         (instantiateAbsurd (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (EType k) UZero sl))
         SUZero
-instantiateAbsurd g (ECoLam t1 t2 body) delta (ABCoLam ab) bf sl =
+instantiateAbsurd g (ECoLam t1 t2 body) delta (ABCoLam ik1 ik2 ab) bf sl =
     TUOCoLam
+        ik1
+        ik2
         (instantiateAbsurd (ECoer t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoer t1 t2) UZero sl))
         SUZero
 instantiateAbsurd g (ECoLamR t1 t2 body) delta (ABCoLamR ab) bf sl =
@@ -1107,7 +1114,7 @@ checkTypedSlots sig g (SEx _ : slots) (x : xs) kos es env (SlotsEx _ rest) =
     case checkTypedSlots sig g slots xs kos es (ArgTy x : env) rest of
         Just (CheckedTypedSlots d dr) -> Just (CheckedTypedSlots d (TSUEx dr))
         Nothing -> Nothing
-checkTypedSlots sig g (SEq (MkEqn _ _) : slots) xs (RANom ko : kos) es env (SlotsEq _ rest) =
+checkTypedSlots sig g (SEq _ _ (MkEqn _ _) : slots) xs (RANom ko : kos) es env (SlotsEq _ rest) =
     case checkTypedSlots sig g slots xs kos es (ArgCo ko : env) rest of
         Just (CheckedTypedSlots d dr) -> Just (CheckedTypedSlots d (TSUEq dr))
         Nothing -> Nothing
@@ -1354,13 +1361,15 @@ checkTypedUsageRes sig g e d = case e of
                     AllParts _ _ b -> Just (URConcrete (Is (instTy b t)) de (TUOTApp uE))
             Nothing -> Nothing
     ECoLam t1 t2 body -> case d of
-        TyCoLam _ _ _ db -> case checkTypedUsageRes sig (ECoer t1 t2 : g) body db of
-            Just (URAbsurd (Is b) ab) -> Just (URAbsurd (Is (TCoArr t1 t2 b)) (ABCoLam ab))
-            Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 UZero of
-                Just sub -> Just (URConcrete (Is (TCoArr t1 t2 b)) db' (TUOCoLam uB sub))
-                Nothing -> Nothing
-            Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
-            Nothing -> Nothing
+        TyCoLam _ _ kt1 kt2 _ db -> case kindOfD sig g t1 kt1 of
+            Is k1 -> case kindOfD sig g t2 kt2 of
+                Is k2 -> case checkTypedUsageRes sig (ECoer t1 t2 : g) body db of
+                    Just (URAbsurd (Is b) ab) -> Just (URAbsurd (Is (TCoArr k1 k2 t1 t2 b)) (ABCoLam (Is k1) (Is k2) ab))
+                    Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 UZero of
+                        Just sub -> Just (URConcrete (Is (TCoArr k1 k2 t1 t2 b)) db' (TUOCoLam (Is k1) (Is k2) uB sub))
+                        Nothing -> Nothing
+                    Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
+                    Nothing -> Nothing
     ECoLamR t1 t2 body -> case d of
         TyCoLamR _ _ _ db -> case checkTypedUsageRes sig (ECoerR t1 t2 : g) body db of
             Just (URAbsurd (Is b) ab) -> Just (URAbsurd (Is (TCoArrR t1 t2 b)) (ABCoLamR ab))

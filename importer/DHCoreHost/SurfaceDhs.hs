@@ -531,7 +531,7 @@ inferExprTy env sc = \case
         Just (TAll _ _ _ body) -> Just (substTy Zero (typeRepl t) body)
         _ -> Nothing
     ECoApp f _ -> case inferExprTy env sc f of
-        Just (TCoArr _ _ cod) -> Just (shiftTyMinus1 cod)
+        Just (TCoArr _ _ _ _ cod) -> Just (shiftTyMinus1 cod)
         _ -> Nothing
     ECoAppR f _ -> case inferExprTy env sc f of
         Just (TCoArrR _ _ cod) -> Just (shiftTyMinus1 cod)
@@ -564,7 +564,7 @@ inferExprTy env sc = \case
     ETLam tm k body ->
         fmap (TAll tm (TTm (EMatch Unmatchable)) k) (inferExprTy env (pushLocal "_" Nothing sc) body)
     ECoLam l r body ->
-        fmap (TCoArr l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
+        fmap (TCoArr KType KType l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
     ECoLamR l r body ->
         fmap (TCoArrR l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
     EUnpackPack{} -> Nothing
@@ -583,9 +583,9 @@ inferExprTy env sc = \case
     ESizeSubApp f _ -> case inferExprTy env sc f of
         Just (TSizeArr _ cod) -> Just (shiftTyMinus1 cod)
         _ -> Nothing
-    EDelay s i fn _ -> Just (TDelayed s i fn)
+    EDelay s i fn _ -> Just (TDelayed s (TTm (EMatch Matchable)) i fn)
     EForce j _ x -> case inferExprTy env sc x of
-        Just (TDelayed _ _ fn) -> Just (TApp fn j)
+        Just (TDelayed _ _ _ fn) -> Just (TApp fn j)
         _ -> Nothing
     ECoerceSize _ _ -> Nothing
     ECloseCo tgt _ -> Just (closeCoInftyTy tgt)
@@ -673,7 +673,7 @@ varFreeInSlots :: Int -> [Slot] -> Bool
 varFreeInSlots _ [] = False
 varFreeInSlots target (slot : rest) = case slot of
     SEx k -> varFreeInKind target k || varFreeInSlots (target + 1) rest
-    SEq (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots (target + 1) rest
+    SEq k1 k2 (MkEqn l r) -> varFreeInKind target k1 || varFreeInKind target k2 || varFreeInTy target l || varFreeInTy target r || varFreeInSlots (target + 1) rest
     SEqR (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots target rest
     SField mp f -> varFreeInTy target mp || varFreeInTy target f || varFreeInSlots (target + 1) rest
     SPrimField _ -> varFreeInSlots target rest
@@ -920,12 +920,17 @@ renderTy env sc = \case
             Required -> Right ("foreach " ++ tmStr ++ "(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
             Specified -> Right ("foreach " ++ tmStr ++ "{" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
             _ -> Right ("foreach " ++ tmStr ++ "[" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-    TCoArr l r b -> do
+    TCoArr k1 k2 l r b -> do
         let nm = if varFreeInTy 0 b then freshLocal "c" sc else "_"
         sl <- renderTy env sc l
         sr <- renderTy env sc r
         sb <- renderTy env (pushLocal nm Nothing sc) b
-        Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ sb)
+        case (k1, k2) of
+            (KType, KType) -> Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ sb)
+            _ -> do
+                sk1 <- renderKindAtom env sc k1
+                sk2 <- renderKindAtom env sc k2
+                Right ("(" ++ nm ++ " :: " ++ sl ++ " ~@" ++ sk1 ++ " @" ++ sk2 ++ " " ++ sr ++ ") => " ++ sb)
     TCoArrR l r b -> do
         let nm = if varFreeInTy 0 b then freshLocal "c" sc else "_"
         sl <- renderTy env sc l
@@ -990,13 +995,17 @@ renderTy env sc = \case
         sa <- renderTyAtom env sc a
         sb <- renderTyAtom env sc b
         Right ("SizeSub# " ++ sa ++ " " ++ sb)
-    TDelayed s i fn -> do
+    TDelayed s mf i fn -> do
         si <- renderTyAtom env sc i
         sfn <- renderTyAtom env sc fn
         let hd = case s of
                 SortSize -> "Delayed "
                 SortExtSize -> "ExtDelayed "
-        Right (hd ++ si ++ " " ++ sfn)
+        if mf == TTm (EMatch Matchable)
+            then Right (hd ++ si ++ " " ++ sfn)
+            else do
+                smf <- renderTyAtom env sc mf
+                Right (hd ++ "@" ++ smf ++ " " ++ si ++ " " ++ sfn)
     TSizeArr p b -> do
         sp <- renderTy env sc p
         sb <- renderTy env sc b
@@ -1072,6 +1081,7 @@ renderKCo env sc = \case
         skb <- renderKCoAtom env (pushLocal nm Nothing sc) kb
         Right ("kcoFun (" ++ nm ++ " :: " ++ s1 ++ " ~ " ++ s2 ++ ") " ++ skb)
     KCoAllDom r -> ("kallDom " ++) <$> renderRCoAtom env sc r
+    KCoKind c -> ("kkind " ++) <$> renderCoAtom env sc c
 
 renderKCoAtom :: RenderEnv -> Scope -> KCo -> Either String String
 renderKCoAtom env sc kco = do
@@ -1759,7 +1769,13 @@ renderCloseCoTarget env sc = \case
         spost <- traverse (renderTy env sc) post
         splans <- traverse (fmap renderBraceList . traverse (renderCloseCoSlot env sc)) plans
         Right ("cctCon " ++ unwords [dnm, renderBraceList spre, renderBraceList spost, renderBraceList splans])
-    CCTDelay fn -> ("cctDelay " ++) <$> renderTyAtom env sc fn
+    CCTDelay mf fn -> do
+        sfn <- renderTyAtom env sc fn
+        if mf == TTm (EMatch Matchable)
+            then Right ("cctDelay " ++ sfn)
+            else do
+                smf <- renderTyAtom env sc mf
+                Right ("cctDelay @" ++ smf ++ " " ++ sfn)
     CCTArr tm mf mp a inner -> do
         let tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
@@ -1781,7 +1797,7 @@ slotFieldPis :: Ty -> [Slot] -> [Arg] -> [Ty]
 slotFieldPis _ [] _ = []
 slotFieldPis q (SEx _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
-slotFieldPis q (SEq _ : slots) argEnv =
+slotFieldPis q (SEq _ _ _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero argEnv)
 slotFieldPis q (SEqR _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
@@ -1802,7 +1818,7 @@ peelCaseAlt q (SEx k : slots) argEnv r sc (ETLam ModeP kGot inner)
          in do
                 (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
                 Just (nm : nms, sc', body)
-peelCaseAlt q (SEq (MkEqn l rt) : slots) argEnv r sc (ECoLam lGot rtGot inner)
+peelCaseAlt q (SEq _ _ (MkEqn l rt) : slots) argEnv r sc (ECoLam lGot rtGot inner)
     | lGot == substParamsD Zero argEnv l && rtGot == substParamsD Zero argEnv rt =
         let nm = freshLocal "c" sc
             argEnv' = ArgCo (CoVar Zero) : shiftArgs Zero argEnv
@@ -2331,12 +2347,17 @@ renderConSlots env sc retStr (slot : rest) = case slot of
         sk <- renderKind env sc k
         tailStr <- renderConSlots env (pushLocal nm Nothing sc) retStr rest
         Right ("forall (" ++ nm ++ " :: " ++ sk ++ "). " ++ tailStr)
-    SEq (MkEqn l r) -> do
+    SEq k1 k2 (MkEqn l r) -> do
         let nm = if varFreeInSlots 0 rest then freshLocal "c" sc else "_"
         sl <- renderTy env sc l
         sr <- renderTy env sc r
         tailStr <- renderConSlots env (pushLocal nm Nothing sc) retStr rest
-        Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ tailStr)
+        case (k1, k2) of
+            (KType, KType) -> Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ tailStr)
+            _ -> do
+                sk1 <- renderKindAtom env sc k1
+                sk2 <- renderKindAtom env sc k2
+                Right ("(" ++ nm ++ " :: " ++ sl ++ " ~@" ++ sk1 ++ " @" ++ sk2 ++ " " ++ sr ++ ") => " ++ tailStr)
     SEqR (MkEqn l r) -> do
         sl <- renderTy env sc l
         sr <- renderTy env sc r

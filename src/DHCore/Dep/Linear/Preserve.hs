@@ -2071,7 +2071,7 @@ kpushEsUsage slots c xs kos es dfs = case slots of
             KCoFun _ _ _ -> case dfs of
                 FUsTyArr dr -> case xs of
                     x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs' kos es dr)
-        SEq _ -> case dfs of
+        SEq _ _ _ -> case dfs of
             FUsCo dr -> case kos of
                 ko : kos' -> FUsCo (kpushEsUsage slots' (kpushNextEq c ko) xs kos' es dr)
         SEqR _ -> case dfs of

@@ -46,6 +46,7 @@ import DHCore.Arith (LE (..), LTNat, invLESucc, leRefl, leToLtSucc, leTrans, ltL
 import DHCore.Dep.Complete (completeN)
 import DHCore.Dep.Context (Is2 (..), NoCoer (..), coEnds)
 import DHCore.Dep.Erase (eraseTy (..))
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Par (All2 (..), JoinNom, NodeJoinNom (..), nodeJoinNom, nomJoinNom)
 import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), RoleTable, Sig, Slot (..))
@@ -214,7 +215,7 @@ pureSizeCoEq ::
     CoHas sig [] co t1 t2 ->
     t1 :~: t2
 pureSizeCoEq sig rt co t1 t2 ws lr p1 p2 dco =
-    pureSizeJoinEq sig t1 t2 p1 p2 (completeN sig rt [] co ws lr NCNil dco)
+    pureSizeJoinEq sig t1 t2 p1 p2 (completeN sig rt [] co ws lr EmptyCtx NCNil dco)
 
 -- | Closed nominal coercion between pure extended sizes forces syntactic equality.
 pureExtSizeCoEq ::
@@ -226,7 +227,7 @@ pureExtSizeCoEq ::
     CoHas sig [] co x1 x2 ->
     x1 :~: x2
 pureExtSizeCoEq sig rt co x1 x2 ws lr p1 p2 dco =
-    pureExtSizeJoinEq sig x1 x2 p1 p2 (completeN sig rt [] co ws lr NCNil dco)
+    pureExtSizeJoinEq sig x1 x2 p1 p2 (completeN sig rt [] co ws lr EmptyCtx NCNil dco)
 
 -- | Semantic truth of a Core size-ordering predicate in U7 'NatInf'.
 type SizeOrdHolds :: Ty -> Type
@@ -682,7 +683,7 @@ tySizePolarity _ TSizeInfty = Irr
 tySizePolarity x (TSizeLt _ l r) = joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)
 tySizePolarity x (TSizeLe _ l r) = joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)
 tySizePolarity x (TSizeSub a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b)
-tySizePolarity x (TDelayed _ i f) = joinPol (flipPol (tySizePolarity x i)) (tySizePolarity x f)
+tySizePolarity x (TDelayed _ mf i f) = joinPol (invarIfUsed (tySizePolarity x mf)) (joinPol (flipPol (tySizePolarity x i)) (tySizePolarity x f))
 tySizePolarity x (TSizeArr p b) = joinPol (flipPol (tySizePolarity x p)) (tySizePolarity x b)
 tySizePolarity x (TArr _ mf mp a b) =
     joinPol
@@ -690,7 +691,7 @@ tySizePolarity x (TArr _ mf mp a b) =
         (joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b))
 tySizePolarity x (TPi _ _ _ a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity (Succ x) b)
 tySizePolarity x (TAll _ _ _ b) = tySizePolarity (Succ x) b
-tySizePolarity x (TCoArr t1 t2 b) = joinPol (invarIfUsed (joinPol (tySizePolarity x t1) (tySizePolarity x t2))) (tySizePolarity (Succ x) b)
+tySizePolarity x (TCoArr k1 k2 t1 t2 b) = joinPol (invarIfUsed (joinPol (joinPol (kindSizePolarity x k1) (kindSizePolarity x k2)) (joinPol (tySizePolarity x t1) (tySizePolarity x t2)))) (tySizePolarity (Succ x) b)
 tySizePolarity x (TCoArrR t1 t2 b) = joinPol (invarIfUsed (joinPol (tySizePolarity x t1) (tySizePolarity x t2))) (tySizePolarity (Succ x) b)
 tySizePolarity x (TExists _ _ b) = tySizePolarity (Succ x) b
 tySizePolarity x (TApp f a) = joinPol (tySizePolarity x f) (invarIfUsed (tySizePolarity x a))
@@ -723,8 +724,8 @@ slotSizePolarity :: Nat -> List Slot -> Polarity
 slotSizePolarity _ [] = Irr
 slotSizePolarity x (SEx k : slots) =
     joinPol (invarIfUsed (kindSizePolarity x k)) (slotSizePolarity (Succ x) slots)
-slotSizePolarity x (SEq (MkEqn l r) : slots) =
-    joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity (Succ x) slots)
+slotSizePolarity x (SEq k1 k2 (MkEqn l r) : slots) =
+    joinPol (invarIfUsed (joinPol (joinPol (kindSizePolarity x k1) (kindSizePolarity x k2)) (joinPol (tySizePolarity x l) (tySizePolarity x r)))) (slotSizePolarity (Succ x) slots)
 slotSizePolarity x (SEqR (MkEqn l r) : slots) =
     joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity x slots)
 slotSizePolarity x (SPrimField _ : slots) = slotSizePolarity x slots

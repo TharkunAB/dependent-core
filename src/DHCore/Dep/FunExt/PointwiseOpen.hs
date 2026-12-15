@@ -12,15 +12,17 @@ module DHCore.Dep.FunExt.PointwiseOpen (
 ) where
 
 import DHCore.Dep.Context (NoCoer (..))
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.FunExt.PointwiseNominal (NominalEqualityDecl, PointwiseMatch (..))
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), lenEntries (..), skel0ConAppEq, tConAppInj)
 import DHCore.Dep.Logical.Neutral (Ne (NeCase), NeReach (..))
 import DHCore.Dep.Logical.Open.Canonical (neClosed)
 import DHCore.Dep.Logical.Open.Elim (allCastClosedRed0)
 import DHCore.Dep.Logical.Open.FundData (BareMuDataO (..), muDataBareAtConAppO)
 import DHCore.Dep.Logical.Open.Fundamental (fundamentalO)
-import DHCore.Dep.Logical.Open.Relation (Red0O, World, worldId, worldNoCoer)
+import DHCore.Dep.Logical.Open.Relation (Red0O, World, worldId, worldNoCoer, worldWfCtx)
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubToSubOk)
 import DHCore.Dep.Logical.Open.Steps (ncsToSteps, preserveSteps, stepsCaseScrut)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
@@ -65,13 +67,14 @@ data OpenPointwiseMatch sig g q proof out lhs rhs arm where
 matchAtTarget ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (d :: Nat) (q :: Ty) (proof :: Expr) (out :: Ty) (a :: Ty) (lhs :: Ty) (rhs :: Ty) (arm :: Expr) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     Lookup sig d NominalEqualityDecl ->
     HasType sig g proof (tConApp d [a, lhs, rhs]) ->
     HasType sig g (ECase q proof out [ECoLam rhs lhs arm]) out ->
     Red0O sig rt (skel0 sig rt (tConApp d [a, lhs, rhs])) g proof ->
     OpenPointwiseMatch sig g q proof out lhs rhs arm
-matchAtTarget sig rt g d q proof out a lhs rhs arm ws nc decl typedProof typedCase red =
+matchAtTarget sig rt g d q proof out a lhs rhs arm ws wg nc decl typedProof typedCase red =
     case skel0ConAppEq sig rt d [a, lhs, rhs] decl of
         Refl ->
             case muDataBareAtConAppO
@@ -82,6 +85,7 @@ matchAtTarget sig rt g d q proof out a lhs rhs arm ws nc decl typedProof typedCa
                 [a, lhs, rhs]
                 proof
                 ws
+                (relWfCtx g wg)
                 nc
                 (allCastClosedRed0 sig rt (instOpenSkels (keepParamList [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys [a, lhs, rhs]))) (declBases sig rt d)) g)
                 typedProof
@@ -173,6 +177,7 @@ openPointwiseMatch sig rt gt g sl d q proof out a lhs rhs arm ws ls lr wd ss dec
                                                     (actTyAt n Zero sl rhs)
                                                     (actEAt n (Succ Zero) sl arm)
                                                     ws
+                                                    (worldWfCtx sig wd)
                                                     (worldNoCoer wd)
                                                     decl
                                                     (hasTypeSubstList sig gt g sl [] proof sub (logicalToHasType sig typedProof))

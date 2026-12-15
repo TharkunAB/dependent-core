@@ -218,11 +218,11 @@ declVec =
     SDataDecl
         nmVec
         (SParam nmA SKType : SParam nmN (SKTy (STCon nmNat)) : [])
-        ( SCon nmVNil (SSEq Nothing (STVar nmN) (STPro nmZ [] []) : [])
+        ( SCon nmVNil (SSEq Nothing (SKTy (STCon nmNat)) (SKTy (STCon nmNat)) (STVar nmN) (STPro nmZ [] []) : [])
             : SCon
                 nmVCons
                 ( SSEx nmM (SKTy (STCon nmNat))
-                    : SSEq Nothing (STVar nmN) (STPro nmS [] (STVar nmM : []))
+                    : SSEq Nothing (SKTy (STCon nmNat)) (SKTy (STCon nmNat)) (STVar nmN) (STPro nmS [] (STVar nmM : []))
                     : SSField STMultMany (STVar nmA)
                     : SSField STMultMany (sTConApp nmVec (STVar nmA : STVar nmM : []))
                     : []
@@ -243,7 +243,7 @@ declCmp =
         ( SCon
             nmMkLt
             ( SSRField STMultMany nmZVar (STCon nmNat)
-                : SSEq Nothing (STVar nmN) (STPro nmS [] (STVar nmZVar : []))
+                : SSEq Nothing (SKTy (STCon nmNat)) (SKTy (STCon nmNat)) (STVar nmN) (STPro nmS [] (STVar nmZVar : []))
                 : SSField STMultMany (STCon nmBool)
                 : []
             )

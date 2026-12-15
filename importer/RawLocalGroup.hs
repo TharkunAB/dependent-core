@@ -27,7 +27,7 @@ import Data.Maybe (isJust)
 import Data.Nat.Dependent (Nat (..))
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, manyDataConTy, trueDataCon)
-import qualified GHC.Core as C
+import GHC.Core qualified as C
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.TyCon (tyConDataCons)
 import GHC.Core.Type (splitTyConApp_maybe)
@@ -156,7 +156,7 @@ run lib out file = do
                         let isTrueD = ix (length sig)
                             boolTyK = TCon boolD
                             trueTyK = TPro boolD (Succ Zero) [] []
-                            sig' = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (MkEqn (TVar Zero) trueTyK)]]]
+                            sig' = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (KTy boolTyK) (KTy boolTyK) (MkEqn (TVar Zero) trueTyK)]]]
                             zeroE = ECon natD Zero [] [] [] [] []
                             boolE tagI = ECon boolD tagI [] [] [] [] []
                             expectedBool = boolE (if closed || input then Succ Zero else Zero)
@@ -201,7 +201,7 @@ run lib out file = do
                         -- Also verify a false reduction for closed = True (claiming IsFalse (a Z) when a Z ~ True) is rejected!
                         let isFalseD = ix (length sig)
                             falseTyK = TPro boolD Zero [] []
-                            sigFalse = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (MkEqn (TVar Zero) falseTyK)]]]
+                            sigFalse = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (KTy boolTyK) (KTy boolTyK) (MkEqn (TVar Zero) falseTyK)]]]
                             claimFalse =
                                 ECon
                                     isFalseD

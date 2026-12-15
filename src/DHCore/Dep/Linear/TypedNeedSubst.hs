@@ -154,7 +154,7 @@ import DHCore.Dep.Subst (
     under,
  )
 import DHCore.Dep.Subst qualified as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substKind (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (CoHas, Entry (..), HasKind, HasType, HasTypeM (TyLit), LitBranches, LitBranchesM (LBCons, LBNil), LookupEntry (EHere), RCoHas, SizeOrdHas, SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal)
 import Data.Kind (Type)
@@ -643,7 +643,7 @@ substErasedLeaf sig c g g' k0 e0 (ETApp f t) esh sub (ErasedBetaTApp form) (TUOT
                     MultAppType (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (substErasedLeaf sig c g g' k0 e0 f esh sub form use)
 substErasedLeaf sig c g g' k0 e0 (ECoApp f co) esh sub (ErasedBetaCoApp form) (TUOCoApp use) =
     case erasedUseType g f form use of
-        Is (TCoArr _ _ b) ->
+        Is (TCoArr _ _ _ _ b) ->
             case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl co) b of
                 Refl ->
                     MultAppCo (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (substErasedLeaf sig c g g' k0 e0 f esh sub form use)
@@ -847,11 +847,11 @@ substErasedMultAppTree sig c g g' k0 e0 e esh sub tree =
                         case substErasedMultAppTree sig (Succ c) (EType k : g) (substEntry c (cohEvidence k0 e0) (EType k) : g') (shiftRArg Zero k0) (shiftE Zero e0) body (shiftESH k0 e0 esh) (under sig c g' sub) child of
                             Just child' -> Just (MultAppTLam child' (subUsageUnshift level headBound))
                             Nothing -> Nothing
-            MultAppCoLam child headBound -> case e of
+            MultAppCoLam (Is k1) (Is k2) child headBound -> case e of
                 ECoLam l r body -> case shiftCohEvidence Zero k0 e0 of
                     Refl ->
                         case substErasedMultAppTree sig (Succ c) (ECoer l r : g) (substEntry c (cohEvidence k0 e0) (ECoer l r) : g') (shiftRArg Zero k0) (shiftE Zero e0) body (shiftESH k0 e0 esh) (under sig c g' sub) child of
-                            Just child' -> Just (MultAppCoLam child' (subUsageUnshift level headBound))
+                            Just child' -> Just (MultAppCoLam (Is (substKind c (cohEvidence k0 e0) k1)) (Is (substKind c (cohEvidence k0 e0) k2)) child' (subUsageUnshift level headBound))
                             Nothing -> Nothing
             MultAppRepLam child headBound -> case e of
                 ECoLamR l r body -> case shiftCohEvidence Zero k0 e0 of
@@ -1055,7 +1055,7 @@ substErasedMultSlots sig c g g' k0 e0 slots xs kos es env esh sub sTree =
                             Just rest' -> Just (MultSlotsEx rest')
                             Nothing -> Nothing
             MultSlotsEq rest -> case slots of
-                SEq (MkEqn _ _) : slots' -> case kos of
+                SEq _ _ (MkEqn _ _) : slots' -> case kos of
                     RANom ko : kos' ->
                         case substErasedMultSlots sig c g g' k0 e0 slots' xs kos' es (ArgCo ko : env) esh sub rest of
                             Just rest' -> Just (MultSlotsEq rest')

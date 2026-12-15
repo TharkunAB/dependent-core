@@ -207,7 +207,7 @@ scopeTests =
                 [ SEx R.KType
                 , SEx (R.KTy R.TMatchability)
                 , SEx hk
-                , SEq (MkEqn R.TMatchability R.TMatchability)
+                , SEq R.KType R.KType (MkEqn R.TMatchability R.TMatchability)
                 , SEqR (MkEqn R.TMatchability R.TMatchability)
                 , SEqR (MkEqn R.TMatchability R.TMatchability)
                 , SField R.TMultMany R.TMatchability

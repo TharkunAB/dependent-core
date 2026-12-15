@@ -18,9 +18,10 @@ module DHCore.Dep.Logical.FixDataForce (
 import DHCore.Dep.Context (NoCoer (NCNil), tConSpineConApp)
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos, kpushNextEq (..), kpushParams (..), kpushXs, pushEsOrdR (..), pushKosOrdR, pushXsOrdR)
 import DHCore.Dep.Fresh (neqIrrefl)
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.FixDataInduction (DirectIH, inductData, inductDataO)
 import DHCore.Dep.Logical.NbE (ConVal, InterpFields, MuData)
-import qualified DHCore.Dep.Logical.NbE as Closed
+import DHCore.Dep.Logical.NbE qualified as Closed
 import DHCore.Dep.Logical.Neutral (NeReach, forceNeVal)
 import DHCore.Dep.Logical.Open.Elim (ConSlotsOkO (..), algDeclVal, castConNoActive, castConSlotsOk, castRConNoActive)
 import DHCore.Dep.Logical.Open.Relation (ConValO (..), InterpFieldsO, MuDataO (..))
@@ -70,7 +71,7 @@ nominalFields (SEx k : slots) co (x : xs) kos es (SlotsEx _ ok) = case k of
     KTy _ -> nominalFields slots (CoInst co (CoGRefl x (CoKindDom (KCoAllDom (RCoSub co))))) xs kos es ok
     KFun _ _ _ -> nominalFields slots (CoInst co (CoGReflFun x (KCoAllDom (RCoSub co)))) xs kos es ok
     KCoFun _ _ _ -> nominalFields slots (CoInst co (CoGReflFun x (KCoAllDom (RCoSub co)))) xs kos es ok
-nominalFields (SEq _ : slots) co xs (ko : kos) es (SlotsEq _ ok) =
+nominalFields (SEq _ _ _ : slots) co xs (ko : kos) es (SlotsEq _ ok) =
     nominalFields slots (kpushNextEq co ko) xs kos es ok
 nominalFields (SEqR _ : slots) co xs (_ : kos) es (SlotsEqR _ ok) =
     nominalFields slots (CoCod (CoCod co)) xs kos es ok
@@ -93,7 +94,7 @@ representationalFields (SEx kind : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _
     KTy _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
     KFun _ _ _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
     KCoFun _ _ _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
-representationalFields (SEq _ : slots) j rco xs0 k (_ : kos) es kos0 es0 (SlotsEq _ ok) =
+representationalFields (SEq _ _ _ : slots) j rco xs0 k (_ : kos) es kos0 es0 (SlotsEq _ ok) =
     representationalFields slots j rco xs0 (Succ (Succ k)) kos es kos0 es0 ok
 representationalFields (SEqR _ : slots) j rco xs0 k (_ : kos) es kos0 es0 (SlotsEqR _ ok) =
     representationalFields slots j rco xs0 (Succ (Succ k)) kos es kos0 es0 ok
@@ -129,18 +130,19 @@ closedConVal (Closed.CVRep e c cv steps) = CVRep e c (closedConVal cv) steps
 forceDataCon ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (args :: List Ty) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (cs :: CastStack) (e :: Expr) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     HasType sig g (wrapCS cs e) (tConApp d args) ->
     ConValO sig d g e j ts ord xs kos es ->
     ForcedFields sig g d (wrapCS cs e) j ord es
-forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVBare ncs ready) = case cs of
+forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVBare ncs ready) = case cs of
     CSNone -> ForcedFields ts xs kos es (ncsToSteps ncs) ready (unchangedFields es)
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
             dc = preserveSteps sig g ws (ECast e co) (ECast (ECon d j ts ord xs kos es) co) de stepsToCast
          in case dc of
-                TyCast _ hco _ -> case progressOpen sig g ws nc (ECast (ECon d j ts ord xs kos es) co) dc of
+                TyCast _ hco _ -> case progressOpen sig g ws wg nc (ECast (ECon d j ts ord xs kos es) co) dc of
                     OpenDone v -> case v of {}
                     OpenBlocked _ act -> castConNoActive ready act
                     OpenNext _ st -> case st of
@@ -171,7 +173,7 @@ forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVBare ncs ready) = 
         let stepsToCast = liftCastRNonCast rco ncs
             dc = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
          in case dc of
-                TyCastR (TyCon ld lcon _ ok) hrco _ -> case progressOpen sig g ws nc (ECastR (ECon d j ts ord xs kos es) rco) dc of
+                TyCastR (TyCon ld lcon _ ok) hrco _ -> case progressOpen sig g ws wg nc (ECastR (ECon d j ts ord xs kos es) rco) dc of
                     OpenDone (VCastR crv) -> case crv of
                         CRVLam lv -> case lv of {}
                         CRVNew _ neq hrco' eqSp -> case rcoUnique hrco hrco' of
@@ -200,32 +202,32 @@ forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVBare ncs ready) = 
                                                     (representationalFields slots j rco xs Zero kos es kos es ok)
                 TyCastRPrim _ _ -> Closed.tConAppAbsurd d args Refl
                 TyCastRSolo _ _ _ -> Closed.tConAppAbsurd d args Refl
-forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVNom e0 co cv ncs) = case cs of
+forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVNom e0 co cv ncs) = case cs of
     CSNone ->
         let st = ncsToSteps ncs
             dc = preserveSteps sig g ws e (ECast e0 co) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSNom co) e0 j ts ord xs kos es dc cv)
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSNom co) e0 j ts ord xs kos es dc cv)
     CSNom c ->
         let st = stepsTrans (liftCastNonCast c ncs) (stepsSingle SCastTrans)
             dc = preserveSteps sig g ws (ECast e c) (ECast e0 (CoTrans co c)) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSNom (CoTrans co c)) e0 j ts ord xs kos es dc cv)
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSNom (CoTrans co c)) e0 j ts ord xs kos es dc cv)
     CSRep c ->
         let st = stepsTrans (liftCastRNonCast c ncs) (stepsSingle SCastRNom)
             dc = preserveSteps sig g ws (ECastR e c) (ECastR e0 (RCoTrans (RCoSub co) c)) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSRep (RCoTrans (RCoSub co) c)) e0 j ts ord xs kos es dc cv)
-forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVRep e0 co cv ncs) = case cs of
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSRep (RCoTrans (RCoSub co) c)) e0 j ts ord xs kos es dc cv)
+forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVRep e0 co cv ncs) = case cs of
     CSNone ->
         let st = ncsToSteps ncs
             dc = preserveSteps sig g ws e (ECastR e0 co) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSRep co) e0 j ts ord xs kos es dc cv)
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSRep co) e0 j ts ord xs kos es dc cv)
     CSNom c ->
         let st = stepsTrans (liftCastNonCast c ncs) (stepsSingle SCastNomR)
             dc = preserveSteps sig g ws (ECast e c) (ECastR e0 (RCoTrans co (RCoSub c))) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSRep (RCoTrans co (RCoSub c))) e0 j ts ord xs kos es dc cv)
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSRep (RCoTrans co (RCoSub c))) e0 j ts ord xs kos es dc cv)
     CSRep c ->
         let st = stepsTrans (liftCastRNonCast c ncs) (stepsSingle SCastRTrans)
             dc = preserveSteps sig g ws (ECastR e c) (ECastR e0 (RCoTrans co c)) de st
-         in prependForce st (forceDataCon sig g d args ws nc (CSRep (RCoTrans co c)) e0 j ts ord xs kos es dc cv)
+         in prependForce st (forceDataCon sig g d args ws wg nc (CSRep (RCoTrans co c)) e0 j ts ord xs kos es dc cv)
 
 {- Note [Induction through constructor casts]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -295,7 +297,7 @@ atClosedCon sig d args ws con j ts ord xs kos es cs at cv fields ih =
                 ih
                 (Is (wrapCS cast e))
                 dt
-                (forceDataCon sig [] d args ws NCNil cast e j ts ord xs kos es dt (closedConVal cv))
+                (forceDataCon sig [] d args ws EmptyCtx NCNil cast e j ts ord xs kos es dt (closedConVal cv))
                 (Closed.MkMuData j ts ord xs kos es cs at (wrapClosedCon cast e cv) fields)
         )
 
@@ -317,20 +319,22 @@ type TypedConCaseO sig rt d args env codes g p =
 inductTypedDataO ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (args :: List Ty) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     TypedConCaseO sig rt d args env codes g p ->
     (forall x. Is x -> HasType sig g x (tConApp d args) -> NeReach sig g x -> p x) ->
     MuDataO sig rt d env codes g e ->
     CastIH sig g (tConApp d args) p e
-inductTypedDataO sig g d args ws nc con neutral =
+inductTypedDataO sig g d args ws wg nc con neutral =
     inductDataO
-        (atOpenCon sig g d args ws nc con)
+        (atOpenCon sig g d args ws wg nc con)
         (\nv -> CastIH (\(Is e) (Is cast) dt -> neutral (Is (wrapCS cast e)) dt (forceNeVal cast nv)))
 
 -- | Use the open constructor case after forcing its pending cast.
 atOpenCon ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (args :: List Ty) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     TypedConCaseO sig rt d args env codes g p ->
     forall e.
@@ -340,7 +344,7 @@ atOpenCon ::
     InterpFieldsO sig env (MuDataO sig rt d env codes) cs g es ->
     All2 (DirectIH (CastIH sig g (tConApp d args) p)) cs es ->
     CastIH sig g (tConApp d args) p e
-atOpenCon sig g d args ws nc con j ts ord xs kos es cs at cv fields ih =
+atOpenCon sig g d args ws wg nc con j ts ord xs kos es cs at cv fields ih =
     CastIH
         ( \(Is e) (Is cast) dt ->
             con
@@ -356,7 +360,7 @@ atOpenCon sig g d args ws nc con j ts ord xs kos es cs at cv fields ih =
                 ih
                 (Is (wrapCS cast e))
                 dt
-                (forceDataCon sig g d args ws nc cast e j ts ord xs kos es dt cv)
+                (forceDataCon sig g d args ws wg nc cast e j ts ord xs kos es dt cv)
                 (MkMuData j ts ord xs kos es cs at (wrapOpenCon cast e cv) fields)
         )
 

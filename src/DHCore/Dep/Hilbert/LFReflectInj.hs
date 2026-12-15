@@ -704,8 +704,8 @@ supTAll Refl Refl Refl = Refl
 supTPi :: foreach (v :: RetVis) -> SupTy a -> SupTy b -> SupTy (TPi ModeP v TMultMany a b)
 supTPi v Refl Refl = case supRetVis v of Refl -> Refl
 
-supTCoArr :: SupTy t1 -> SupTy t2 -> SupTy b -> SupTy (TCoArr t1 t2 b)
-supTCoArr Refl Refl Refl = Refl
+supTCoArr :: SupKind k1 -> SupKind k2 -> SupTy t1 -> SupTy t2 -> SupTy b -> SupTy (TCoArr k1 k2 t1 t2 b)
+supTCoArr Refl Refl Refl Refl Refl = Refl
 
 supTCoArrR :: SupTy t1 -> SupTy t2 -> SupTy b -> SupTy (TCoArrR t1 t2 b)
 supTCoArrR Refl Refl Refl = Refl
@@ -914,8 +914,8 @@ supCtxCons Refl Refl = Refl
 supSEx :: SupKind k -> SupSlot (SEx k)
 supSEx Refl = Refl
 
-supSEq :: SupTy l -> SupTy r -> SupSlot (SEq (MkEqn l r))
-supSEq Refl Refl = Refl
+supSEq :: SupKind k1 -> SupKind k2 -> SupTy l -> SupTy r -> SupSlot (SEq k1 k2 (MkEqn l r))
+supSEq Refl Refl Refl Refl = Refl
 
 supSEqR :: SupTy l -> SupTy r -> SupSlot (SEqR (MkEqn l r))
 supSEqR Refl Refl = Refl
@@ -992,7 +992,7 @@ viewFieldMult (TArr _ _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TAll _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TExists _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TPi _ _ _ _ _) _ = FMVUnsup Refl
-viewFieldMult (TCoArr _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TCoArr _ _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TCoArrR _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TCon _) _ = FMVUnsup Refl
 viewFieldMult (TFam _ _) _ = FMVUnsup Refl
@@ -1014,7 +1014,7 @@ viewFieldMult TSizeInfty _ = FMVUnsup Refl
 viewFieldMult (TSizeLt _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TSizeLe _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TSizeSub _ _) _ = FMVUnsup Refl
-viewFieldMult (TDelayed _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TDelayed _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TSizeArr _ _) _ = FMVUnsup Refl
 
 -- | Case split on whether 'ifMultMany' returns @ok@ or 'UnsupObj'.
@@ -1033,7 +1033,7 @@ viewMultMany (TArr _ _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TAll _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TExists _ _ _) _ = MMVUnsup Refl
 viewMultMany (TPi _ _ _ _ _) _ = MMVUnsup Refl
-viewMultMany (TCoArr _ _ _) _ = MMVUnsup Refl
+viewMultMany (TCoArr _ _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TCoArrR _ _ _) _ = MMVUnsup Refl
 viewMultMany (TCon _) _ = MMVUnsup Refl
 viewMultMany (TFam _ _) _ = MMVUnsup Refl
@@ -1055,7 +1055,7 @@ viewMultMany TSizeInfty _ = MMVUnsup Refl
 viewMultMany (TSizeLt _ _ _) _ = MMVUnsup Refl
 viewMultMany (TSizeLe _ _ _) _ = MMVUnsup Refl
 viewMultMany (TSizeSub _ _) _ = MMVUnsup Refl
-viewMultMany (TDelayed _ _ _) _ = MMVUnsup Refl
+viewMultMany (TDelayed _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TSizeArr _ _) _ = MMVUnsup Refl
 
 -- | Case split on whether 'ifCoReflMultMany' returns @ok@ or 'UnsupObj'.
@@ -1252,26 +1252,38 @@ decodeEncodeTyOnly (TPi ModeP vis mp a b) _ eq =
                                                     case decodeEncodeTyOnly a a1 eq1 of
                                                         Refl ->
                                                             case decodeEncodeTyOnly b b1 eq2 of Refl -> Refl
-decodeEncodeTyOnly (TCoArr t1 t2 b) _ eq =
-    case isMaybe (decodeTy (encodeTy t1)) of
-        IsNothing eq1 -> case eq1 of Refl -> case eq of {}
-        IsJust u1 eq1 -> case eq1 of
+decodeEncodeTyOnly (TCoArr k1 k2 t1 t2 b) _ eq =
+    case isMaybe (decodeKind (encodeKind k1)) of
+        IsNothing eqk1 -> case eqk1 of Refl -> case eq of {}
+        IsJust k1' eqk1 -> case eqk1 of
             Refl ->
-                case isMaybe (decodeTy (encodeTy t2)) of
-                    IsNothing eq2 -> case eq2 of Refl -> case eq of {}
-                    IsJust u2 eq2 -> case eq2 of
+                case isMaybe (decodeKind (encodeKind k2)) of
+                    IsNothing eqk2 -> case eqk2 of Refl -> case eq of {}
+                    IsJust k2' eqk2 -> case eqk2 of
                         Refl ->
-                            case isMaybe (decodeTy (encodeTy b)) of
-                                IsNothing eq3 -> case eq3 of Refl -> case eq of {}
-                                IsJust b1 eq3 -> case eq3 of
+                            case isMaybe (decodeTy (encodeTy t1)) of
+                                IsNothing eq1 -> case eq1 of Refl -> case eq of {}
+                                IsJust u1 eq1 -> case eq1 of
                                     Refl ->
-                                        case justInj eq of
-                                            Refl ->
-                                                case decodeEncodeTyOnly t1 u1 eq1 of
-                                                    Refl ->
-                                                        case decodeEncodeTyOnly t2 u2 eq2 of
+                                        case isMaybe (decodeTy (encodeTy t2)) of
+                                            IsNothing eq2 -> case eq2 of Refl -> case eq of {}
+                                            IsJust u2 eq2 -> case eq2 of
+                                                Refl ->
+                                                    case isMaybe (decodeTy (encodeTy b)) of
+                                                        IsNothing eq3 -> case eq3 of Refl -> case eq of {}
+                                                        IsJust b1 eq3 -> case eq3 of
                                                             Refl ->
-                                                                case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
+                                                                case justInj eq of
+                                                                    Refl ->
+                                                                        case decodeEncodeKindOnly k1 k1' eqk1 of
+                                                                            Refl ->
+                                                                                case decodeEncodeKindOnly k2 k2' eqk2 of
+                                                                                    Refl ->
+                                                                                        case decodeEncodeTyOnly t1 u1 eq1 of
+                                                                                            Refl ->
+                                                                                                case decodeEncodeTyOnly t2 u2 eq2 of
+                                                                                                    Refl ->
+                                                                                                        case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
 decodeEncodeTyOnly (TCoArrR t1 t2 b) _ eq =
     case isMaybe (decodeTy (encodeTy t1)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
@@ -1354,7 +1366,7 @@ decodeEncodeTyOnly TSizeInfty _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeLt _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeLe _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeSub _ _) _ eq = case eq of {}
-decodeEncodeTyOnly (TDelayed _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TDelayed _ _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeArr _ _) _ eq = case eq of {}
 
 decodeEncodeTysOnly :: foreach (ts :: List Ty) (ts' :: List Ty) -> decodeTys (encodeTys ts) :~: Just ts' -> ts :~: ts'
@@ -2299,20 +2311,32 @@ decodeEncodeSlotOnly (SEx k) _ eq =
                 case justInj eq of
                     Refl ->
                         case decodeEncodeKindOnly k k1 eq1 of Refl -> Refl
-decodeEncodeSlotOnly (SEq (MkEqn l r)) _ eq =
-    case isMaybe (decodeTy (encodeTy l)) of
-        IsNothing eq1 -> case eq1 of Refl -> case eq of {}
-        IsJust l1 eq1 -> case eq1 of
+decodeEncodeSlotOnly (SEq k1 k2 (MkEqn l r)) _ eq =
+    case isMaybe (decodeKind (encodeKind k1)) of
+        IsNothing eqk1 -> case eqk1 of Refl -> case eq of {}
+        IsJust k1' eqk1 -> case eqk1 of
             Refl ->
-                case isMaybe (decodeTy (encodeTy r)) of
-                    IsNothing eq2 -> case eq2 of Refl -> case eq of {}
-                    IsJust r1 eq2 -> case eq2 of
+                case isMaybe (decodeKind (encodeKind k2)) of
+                    IsNothing eqk2 -> case eqk2 of Refl -> case eq of {}
+                    IsJust k2' eqk2 -> case eqk2 of
                         Refl ->
-                            case justInj eq of
-                                Refl ->
-                                    case decodeEncodeTyOnly l l1 eq1 of
-                                        Refl ->
-                                            case decodeEncodeTyOnly r r1 eq2 of Refl -> Refl
+                            case isMaybe (decodeTy (encodeTy l)) of
+                                IsNothing eq1 -> case eq1 of Refl -> case eq of {}
+                                IsJust l1 eq1 -> case eq1 of
+                                    Refl ->
+                                        case isMaybe (decodeTy (encodeTy r)) of
+                                            IsNothing eq2 -> case eq2 of Refl -> case eq of {}
+                                            IsJust r1 eq2 -> case eq2 of
+                                                Refl ->
+                                                    case justInj eq of
+                                                        Refl ->
+                                                            case decodeEncodeKindOnly k1 k1' eqk1 of
+                                                                Refl ->
+                                                                    case decodeEncodeKindOnly k2 k2' eqk2 of
+                                                                        Refl ->
+                                                                            case decodeEncodeTyOnly l l1 eq1 of
+                                                                                Refl ->
+                                                                                    case decodeEncodeTyOnly r r1 eq2 of Refl -> Refl
 decodeEncodeSlotOnly (SEqR (MkEqn l r)) _ eq =
     case isMaybe (decodeTy (encodeTy l)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}

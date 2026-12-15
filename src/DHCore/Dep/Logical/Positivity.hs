@@ -359,7 +359,7 @@ data DeclBoundTy bound t where
         DeclBoundTy bound t1 ->
         DeclBoundTy bound t2 ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TCoArr t1 t2 b)
+        DeclBoundTy bound (TCoArr k1 k2 t1 t2 b)
     DBCoArrR ::
         DeclBoundTy bound t1 ->
         DeclBoundTy bound t2 ->
@@ -451,7 +451,7 @@ checkDeclBoundTy _ (TAll _ _ KType _) = Nothing
 checkDeclBoundTy _ (TAll _ _ (KUnboxed _) _) = Nothing
 checkDeclBoundTy _ (TAll _ _ (KFun _ _ _) _) = Nothing
 checkDeclBoundTy _ (TAll _ _ (KCoFun _ _ _) _) = Nothing
-checkDeclBoundTy bound (TCoArr t1 t2 b) = case checkDeclBoundTy bound t1 of
+checkDeclBoundTy bound (TCoArr _ _ t1 t2 b) = case checkDeclBoundTy bound t1 of
     Nothing -> Nothing
     Just d1 -> case checkDeclBoundTy bound t2 of
         Nothing -> Nothing
@@ -498,7 +498,7 @@ checkDeclBoundTy _ TSizeInfty = Nothing
 checkDeclBoundTy _ (TSizeLt _ _ _) = Nothing
 checkDeclBoundTy _ (TSizeLe _ _ _) = Nothing
 checkDeclBoundTy _ (TSizeSub _ _) = Nothing
-checkDeclBoundTy _ (TDelayed _ _ _) = Nothing
+checkDeclBoundTy _ (TDelayed _ _ _ _) = Nothing
 checkDeclBoundTy _ (TSizeArr _ _) = Nothing
 
 -- | Decide 'DeclBoundTys'.
@@ -575,7 +575,7 @@ data StrictPosTy d ks penv t where
         DeclBoundTy d t1 ->
         DeclBoundTy d t2 ->
         StrictPosTy d ks (Nothing : penv) b ->
-        StrictPosTy d ks penv (TCoArr t1 t2 b)
+        StrictPosTy d ks penv (TCoArr k1 k2 t1 t2 b)
     SPCoArrR ::
         DeclBoundTy d t1 ->
         DeclBoundTy d t2 ->
@@ -598,7 +598,7 @@ data StrictPosSlots d ks penv slots where
         DeclBoundTy d l ->
         DeclBoundTy d r ->
         StrictPosSlots d ks (Nothing : penv) slots ->
-        StrictPosSlots d ks penv (SEq (MkEqn l r) : slots)
+        StrictPosSlots d ks penv (SEq k1 k2 (MkEqn l r) : slots)
     SPSEqR ::
         DeclBoundTy d l ->
         DeclBoundTy d r ->
@@ -737,7 +737,7 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
                     Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
                         Nothing -> Nothing
                         Just spb -> Just (SPAllIdx dmf da spb)
-            TCoArr t1 t2 b -> case checkDeclBoundTy d t1 of
+            TCoArr _ _ t1 t2 b -> case checkDeclBoundTy d t1 of
                 Nothing -> Nothing
                 Just d1 -> case checkDeclBoundTy d t2 of
                     Nothing -> Nothing
@@ -767,7 +767,7 @@ checkStrictPosSlots _ _ _ (SEx KType : _) = Nothing
 checkStrictPosSlots _ _ _ (SEx (KUnboxed _) : _) = Nothing
 checkStrictPosSlots _ _ _ (SEx (KFun _ _ _) : _) = Nothing
 checkStrictPosSlots _ _ _ (SEx (KCoFun _ _ _) : _) = Nothing
-checkStrictPosSlots d ks penv (SEq (MkEqn l r) : slots) = case checkDeclBoundTy d l of
+checkStrictPosSlots d ks penv (SEq _ _ (MkEqn l r) : slots) = case checkDeclBoundTy d l of
     Nothing -> Nothing
     Just dl -> case checkDeclBoundTy d r of
         Nothing -> Nothing

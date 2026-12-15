@@ -22,6 +22,7 @@ module DHCore.Dep.Weaken (
     shiftSizeSortKind (..),
     shiftSizeOrdPred (..),
     wfKindWk (..),
+    wfResultKindWk (..),
     kindWk (..),
     kcoWk (..),
     coWk (..),
@@ -72,9 +73,10 @@ shiftAltTy ::
     foreach (c :: Nat) (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
     shiftTy c (altTy pis fs env i d j ts r acc)
         :~: altTy (shiftFieldPis c pis) fs (shiftArgs c env) (shiftTy c i) d j (shiftTys c ts) (shiftTy c r) (shiftTys c acc)
-shiftAltTy c [] [] _ _ _ r acc = case shiftShiftTy (LEZero :: LE Zero c) r of
-    Refl -> case shiftRevTys c acc of
-        Refl -> Refl
+shiftAltTy c [] [] _ _ ts r acc = case shiftShiftTy (LEZero :: LE Zero c) r of
+    Refl -> case shiftTConAppE @d c ts of
+        Refl -> case shiftRevTys c acc of
+            Refl -> Refl
 shiftAltTy c (_ : pis) (f : fs) env i ts r acc =
     case shiftAltTy @d @j
         (Succ c)
@@ -142,6 +144,17 @@ wfKindWk sig c g (KFun m k1 k2) ins (WfKFun km wk1 wk2 trk) =
 wfKindWk sig c g (KCoFun t1 t2 k2) ins (WfKCoFun k1 ks wk2 trk) =
     WfKCoFun (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins ks) (wfKindWk sig (Succ c) (ECoer t1 t2 : g) k2 (InsS ins) wk2) (shiftKindTRK @(Succ c) trk)
 
+-- | Weakening for result-kind well-formedness.
+wfResultKindWk ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (k :: Kind) ->
+    Insert c en g g' ->
+    WfResultKind sig g k ->
+    WfResultKind sig g' (shiftKind c k)
+wfResultKindWk sig c g k ins (WRKBind wk) = WRKBind (wfKindWk sig c g k ins wk)
+wfResultKindWk _ _ _ (KUnboxed _) _ WRKUnboxed = WRKUnboxed
+wfResultKindWk sig c g (KTy (TSolo a)) ins (WRKSoloIndex ha) = WRKSoloIndex (kindWk sig c g a ins ha)
+
 -- | Weakening for kinding.
 kindWk ::
     forall en g' k.
@@ -166,8 +179,8 @@ kindWk sig c g (TSizeLt s i j) ins (KSizeLt hi hj) = case shiftSizeSortKind c s 
 kindWk sig c g (TSizeLe s i j) ins (KSizeLe hi hj) = case shiftSizeSortKind c s of
     Refl -> KSizeLe (kindWk sig c g i ins hi) (kindWk sig c g j ins hj)
 kindWk sig c g (TSizeSub a b) ins (KSizeSub ha hb) = KSizeSub (kindWk sig c g a ins ha) (kindWk sig c g b ins hb)
-kindWk sig c g (TDelayed s i f) ins (KDelayed hi hf) = case shiftSizeSortKind c s of
-    Refl -> KDelayed (kindWk sig c g i ins hi) (kindWk sig c g f ins hf)
+kindWk sig c g (TDelayed s mf i f) ins (KDelayed kmf hi hf) = case shiftSizeSortKind c s of
+    Refl -> KDelayed (kindWk sig c g mf ins kmf) (kindWk sig c g i ins hi) (kindWk sig c g f ins hf)
 kindWk sig c g (TSizeArr p b) ins (KSizeArr hp hb) = KSizeArr (kindWk sig c g p ins hp) (kindWk sig c g b ins hb)
 kindWk _ _ g (TVar _) ins (KVarT l) = KVarT (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarTR l) = KVarTR (lookupWk g ins l)
@@ -185,8 +198,8 @@ kindWk sig c g (TExists _ k b) ins (KExists wk kb) =
     KExists (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
 kindWk sig c g (TPi tm vis mp a b) ins (KPi Refl kpi ka kb) = case shiftRetFun c tm vis mp a b of
     Refl -> KPi Refl (kindWk sig c g mp ins kpi) (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb)
-kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
-    KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
+kindWk sig c g (TCoArr kk1 kk2 t1 t2 b) ins (KCoArr wrk1 wrk2 k1 k2 kb) =
+    KCoArr (wfResultKindWk sig c g kk1 ins wrk1) (wfResultKindWk sig c g kk2 ins wrk2) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c g (TCoArrR t1 t2 b) ins (KCoArrR k1 k2 kb) =
     KCoArrR (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoerR t1 t2 : g) b (InsS ins) kb)
 kindWk sig c _ (TCon _) _ (KCon l) = case lookupVal sig l of
@@ -245,12 +258,12 @@ kfieldsWk sig c g (f : fs) (ft : fts) env ins (KFieldsCons k kf) =
         Refl -> KFieldsCons (kindWk sig c g f ins k) (kfieldsWk sig c g fs fts (ArgTy f : env) ins kf)
 
 -- | Weakening preserves nominal head matchability.
-matchHeadWk ::
+matchHeadsWk ::
     forall en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (f :: Ty) ->
-    Insert c en g g' -> MatchHead sig g f -> MatchHead sig g' (shiftTy c f)
-matchHeadWk _ c _ _ _ (MHRigid h) = MHRigid (rigidHeadShift @c h)
-matchHeadWk sig c g f ins (MHTyped hk) = MHTyped (kindWk sig c g f ins hk)
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (f1 :: Ty) (f2 :: Ty) ->
+    Insert c en g g' -> MatchHeads sig g f1 f2 -> MatchHeads sig g' (shiftTy c f1) (shiftTy c f2)
+matchHeadsWk _ c _ _ _ _ (MHsRigid h1 h2) = MHsRigid (rigidHeadShift @c h1) (rigidHeadShift @c h2)
+matchHeadsWk sig c g f1 f2 ins (MHsSameKind hk1 hk2) = MHsSameKind (kindWk sig c g f1 ins hk1) (kindWk sig c g f2 ins hk2)
 
 -- | Weakening for kind coercions.
 kcoWk ::
@@ -301,6 +314,16 @@ kcoWk sig c g (KCoCoFun e1 e2 kc) ins (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t1 t2 d
                         (kcoWk sig (Succ c) (ECoer t1' s1' : g) kc (InsS ins) dk)
                         (devoidKShift (Succ c) (True : []) kc ad)
 kcoWk sig c g (KCoAllDom rco) ins (KCAllDom r) = KCAllDom (rcoWk sig c g rco ins r)
+kcoWk sig c g (KCoKind co) ins (KCKind hk1 hk2 wk1 wk2 d) = case coEnds sig g co d of
+    Is2 t1 t2 -> case kindOfD sig g t1 hk1 of
+        Is k1 -> case kindOfD sig g t2 hk2 of
+            Is k2 ->
+                KCKind
+                    (kindWk sig c g t1 ins hk1)
+                    (kindWk sig c g t2 ins hk2)
+                    (wfKindWk sig c g k1 ins wk1)
+                    (wfKindWk sig c g k2 ins wk2)
+                    (coWk sig c g co ins d)
 
 -- | Weakening for coercions.
 coWk ::
@@ -376,12 +399,12 @@ coWk sig c g (CoCApp c0 c1 c2) ins (CCApp d0 k1 k2) = case coEnds sig g c0 d0 of
             (coWk sig c g c0 ins d0)
             (kindWk sig c g (TCApp f1 c1) ins k1)
             (kindWk sig c g (TCApp f2 c2) ins k2)
-coWk sig c g (CoAppL co) ins (CAppL h1 h2 d) = case coEnds sig g co d of
+coWk sig c g (CoAppL co) ins (CAppL hs d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) ->
-        CAppL (matchHeadWk sig c g f1 ins h1) (matchHeadWk sig c g f2 ins h2) (coWk sig c g co ins d)
-coWk sig c g (CoAppR co) ins (CAppR h1 h2 d) = case coEnds sig g co d of
+        CAppL (matchHeadsWk sig c g f1 f2 ins hs) (coWk sig c g co ins d)
+coWk sig c g (CoAppR co) ins (CAppR hs d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) ->
-        CAppR (matchHeadWk sig c g f1 ins h1) (matchHeadWk sig c g f2 ins h2) (coWk sig c g co ins d)
+        CAppR (matchHeadsWk sig c g f1 f2 ins hs) (coWk sig c g co ins d)
 coWk sig c g (CoPro d i ts kos) ins (CPro ks k1 k2) = case coEndsArgs sig g kos ks of
     Is2 fs1 fs2 -> CPro (coArgsWk sig c g kos ins ks) (kindWk sig c g (TPro d i ts fs1) ins k1) (kindWk sig c g (TPro d i ts fs2) ins k2)
 coWk sig c g (CoStep e e') ins (CStep st de' de) = case shiftReflect c e' of
@@ -531,7 +554,15 @@ coWk sig c g (CoCoArr e1 e2 b) ins (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) 
 coWk sig c g (CoPiDom co) ins (CPiDom d) = CPiDom (coWk sig c g co ins d)
 coWk sig c g (CoDom co) ins (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CDom (shiftFunView c t1 v1) (shiftFunView c t2 v2) (coWk sig c g co ins d)
-coWk sig c g (CoCod co) ins (CCod d) = CCod (coWk sig c g co ins d)
+coWk sig c g (CoCod co) ins (CCod d hb1 hb2 skt) = case coEnds sig g co d of
+    Is2 (TArr _ _ _ _ b1) (TArr _ _ _ _ b2) -> case kindOfD sig g b1 hb1 of
+        Is k1 -> case kindOfD sig g b2 hb2 of
+            Is k2 ->
+                CCod
+                    (coWk sig c g co ins d)
+                    (kindWk sig c g b1 ins hb1)
+                    (kindWk sig c g b2 ins hb2)
+                    (shiftSameKindTag c k1 k2 skt)
 coWk sig c g (CoInst co arg) ins (CInst d darg kt1 kt2) = case coEnds sig g co d of
     Is2 (TAll _ _ _ b1) (TAll _ _ _ b2) -> case coEnds sig g arg darg of
         Is2 t1 t2 -> case shiftInstTy Zero c LEZero (typeRepl t1) b1 of
@@ -551,7 +582,7 @@ coWk sig c g (CoInstR co arg) ins (CInstR d darg kt1 kt2) = case coEnds sig g co
                             Refl -> case shiftUnreflect c t2 of
                                 Refl -> CInstR (coWk sig c g co ins d) (coWk sig c g arg ins darg) (kindWk sig c g t1 ins kt1) (kindWk sig c g t2 ins kt2)
 coWk sig c g (CoCoInst co c1 c2) ins (CCoInst d d1 d2) = case coEnds sig g co d of
-    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl c1) b1 of
+    Is2 (TCoArr _ _ _ _ b1) (TCoArr _ _ _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl c1) b1 of
         Refl -> case shiftInstTy Zero c LEZero (coerRepl c2) b2 of
             Refl -> CCoInst (coWk sig c g co ins d) (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoGReflFun t co) ins (CGReflFun kt) = CGReflFun (kindWk sig c g (TCast t co) ins kt)
@@ -743,10 +774,21 @@ coWk sig c g (CoSizeSub c1 c2) ins (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = case coEnd
         Is2 b1 b2 -> CSizeSub (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2) (kindWk sig c g a1 ins ka1) (kindWk sig c g a2 ins ka2) (kindWk sig c g b1 ins kb1) (kindWk sig c g b2 ins kb2)
 coWk sig c g (CoSizeSubL co) ins (CSizeSubL d) = CSizeSubL (coWk sig c g co ins d)
 coWk sig c g (CoSizeSubR co) ins (CSizeSubR d) = CSizeSubR (coWk sig c g co ins d)
-coWk sig c g (CoDelayed s c1 c2) ins (CDelayed d1 d2 ki1 ki2 kf1 kf2) = case shiftSizeSortKind c s of
+coWk sig c g (CoDelayed s c1 c2) ins (CDelayed d1 d2 kmf1 kmf2 ki1 ki2 kf1 kf2) = case shiftSizeSortKind c s of
     Refl -> case coEnds sig g c1 d1 of
         Is2 i1 i2 -> case coEnds sig g c2 d2 of
-            Is2 f1 f2 -> CDelayed (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2) (kindWk sig c g i1 ins ki1) (kindWk sig c g i2 ins ki2) (kindWk sig c g f1 ins kf1) (kindWk sig c g f2 ins kf2)
+            Is2 f1 f2 -> case kindOfD sig g f1 kf1 of
+                Is (KFun mf1 _ _) -> case kindOfD sig g f2 kf2 of
+                    Is (KFun mf2 _ _) ->
+                        CDelayed
+                            (coWk sig c g c1 ins d1)
+                            (coWk sig c g c2 ins d2)
+                            (kindWk sig c g mf1 ins kmf1)
+                            (kindWk sig c g mf2 ins kmf2)
+                            (kindWk sig c g i1 ins ki1)
+                            (kindWk sig c g i2 ins ki2)
+                            (kindWk sig c g f1 ins kf1)
+                            (kindWk sig c g f2 ins kf2)
 coWk sig c g (CoDelayedSize rco) ins (CDelayedSize d) = CDelayedSize (rcoWk sig c g rco ins d)
 coWk sig c g (CoDelayedFn rco) ins (CDelayedFn d) = CDelayedFn (rcoWk sig c g rco ins d)
 coWk sig c g (CoSizeArr c1 c2) ins (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = case coEnds sig g c1 d1 of
@@ -929,7 +971,7 @@ rcoWk sig c g (RCoInstR r e) ins (RCInstR d de) = case rcoEnds sig g r d of
                 Refl -> case shiftCohRepl c (CoRefl unitBody) e of
                     Refl -> RCInstR (rcoWk sig c g r ins d) (tyWk sig c g e ins de)
 rcoWk sig c g (RCoCoInst r co) ins (RCCoInst d dco) = case rcoEnds sig g r d of
-    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
+    Is2 (TCoArr _ _ _ _ b1) (TCoArr _ _ _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
         Refl -> case shiftInstTy Zero c LEZero (coerRepl co) b2 of
             Refl -> RCCoInst (rcoWk sig c g r ins d) (coWk sig c g co ins dco)
 rcoWk sig c g (RCoRCoInst r co) ins (RCCoInstR d dco) = case rcoEnds sig g r d of
@@ -1136,28 +1178,32 @@ sizeSubWk sig c g (SubFun _ mf mp s1 s2) ins (SSubFun kmf kmp ka1 ka2 kb1 kb2 d1
                     (kindWk sig c g b2 ins kb2)
                     (sizeSubWk sig c g s1 ins d1)
                     (sizeSubWk sig c g s2 ins d2)
-sizeSubWk sig c g (SubDelay s i k f h le pw) ins (SSubDelay ki kk kf kh dle dpw) =
-    case shiftSizeSortKind c s of
-        Refl -> case shiftShiftTy (LEZero :: LE Zero c) k of
-            Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero f) of
-                Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
-                    Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero h) of
-                        Refl -> case shiftShiftTy (LEZero :: LE Zero c) h of
-                            Refl ->
-                                SSubDelay
-                                    (kindWk sig c g i ins ki)
-                                    (kindWk sig c g k ins kk)
-                                    (kindWk sig c g f ins kf)
-                                    (kindWk sig c g h ins kh)
-                                    (sizeOrdWk sig c g le ins dle)
-                                    ( sizeSubWk
-                                        sig
-                                        (Succ (Succ c))
-                                        (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
-                                        pw
-                                        (InsS (InsS ins))
-                                        dpw
-                                    )
+sizeSubWk sig c g (SubDelay s i k f h le pw) ins (SSubDelay kmf1 kmf2 ki kk kf kh dle dpw) =
+    case kindOfD sig g f kf of
+        Is (KFun mf1 _ _) -> case kindOfD sig g h kh of
+            Is (KFun mf2 _ _) -> case shiftSizeSortKind c s of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) k of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero f) of
+                        Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
+                            Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero h) of
+                                Refl -> case shiftShiftTy (LEZero :: LE Zero c) h of
+                                    Refl ->
+                                        SSubDelay
+                                            (kindWk sig c g mf1 ins kmf1)
+                                            (kindWk sig c g mf2 ins kmf2)
+                                            (kindWk sig c g i ins ki)
+                                            (kindWk sig c g k ins kk)
+                                            (kindWk sig c g f ins kf)
+                                            (kindWk sig c g h ins kh)
+                                            (sizeOrdWk sig c g le ins dle)
+                                            ( sizeSubWk
+                                                sig
+                                                (Succ (Succ c))
+                                                (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+                                                pw
+                                                (InsS (InsS ins))
+                                                dpw
+                                            )
 sizeSubWk sig c g (SubCov s d pre post i j ev) ins (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
     case lookupVal sig ld of
         Is (MkDecl ks _) -> case shiftSizeSortKind c s of
@@ -1301,7 +1347,8 @@ closeCoTargetOkWk sig c g (CCTCon d pre post plans) ins (CCTOkCon ld lk sl kInf 
                                                     (kindWk sig c g (tConApp d (appendTys pre (TSizeInfty : post))) ins kInf)
                                                     (kindWk sig (Succ c) (EType (KTy TSize) : g) (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) (InsS ins) kFin)
                                                     (closeCoConsOkWk sig c g pre post cs plans ins csOk)
-closeCoTargetOkWk sig c g (CCTDelay fn) ins (CCTOkDelay kfn) = CCTOkDelay (kindWk sig c g fn ins kfn)
+closeCoTargetOkWk sig c g (CCTDelay mf fn) ins (CCTOkDelay kmf kfn) =
+    CCTOkDelay (kindWk sig c g mf ins kmf) (kindWk sig c g fn ins kfn)
 closeCoTargetOkWk sig c g (CCTArr _ mf mp a tgt) ins (CCTOkArr kmf kmp ka okTgt) =
     CCTOkArr (kindWk sig c g mf ins kmf) (kindWk sig c g mp ins kmp) (kindWk sig c g a ins ka) (closeCoTargetOkWk sig c g tgt ins okTgt)
 
@@ -1353,8 +1400,17 @@ tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) 
         Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t) of
             Refl -> case shiftUnreflect c t of
                 Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
-tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 kb db) = case typeOfD sig (ECoer t1 t2 : g) body db of
-    Is b -> TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
+tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam wrk1 wrk2 k1 k2 kb db) = case kindOfD sig g t1 k1 of
+    Is kk1 -> case kindOfD sig g t2 k2 of
+        Is kk2 -> case typeOfD sig (ECoer t1 t2 : g) body db of
+            Is b ->
+                TyCoLam
+                    (wfResultKindWk sig c g kk1 ins wrk1)
+                    (wfResultKindWk sig c g kk2 ins wrk2)
+                    (kindWk sig c g t1 ins k1)
+                    (kindWk sig c g t2 ins k2)
+                    (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
+                    (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
 tyWk sig c g (ECoLamR t1 t2 body) ins (TyCoLamR k1 k2 kb db) = case typeOfD sig (ECoerR t1 t2 : g) body db of
     Is b -> TyCoLamR (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoerR t1 t2 : g) b (InsS ins) kb) (tyWk sig (Succ c) (ECoerR t1 t2 : g) body (InsS ins) db)
 tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
@@ -1543,10 +1599,11 @@ tyWk sig c g (ESizeOrdApp f ev) ins (TySizeOrdApp df dev) =
     TySizeOrdApp (tyWk sig c g f ins df) (sizeOrdWk sig c g ev ins dev)
 tyWk sig c g (ESizeSubApp f sc) ins (TySizeSubApp df dsc) =
     TySizeSubApp (tyWk sig c g f ins df) (sizeSubWk sig c g sc ins dsc)
-tyWk sig c g (EDelay s i f body) ins (TyDelay ki kf dbody) = case shiftSizeSortKind c s of
-    Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
-        Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
-            Refl -> TyDelay (kindWk sig c g i ins ki) (kindWk sig c g f ins kf) (tyWk sig c g body ins dbody)
+tyWk sig c g (EDelay s i f body) ins (TyDelay kmf ki kf dbody) = case kindOfD sig g f kf of
+    Is (KFun mf _ _) -> case shiftSizeSortKind c s of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
+                Refl -> TyDelay (kindWk sig c g mf ins kmf) (kindWk sig c g i ins ki) (kindWk sig c g f ins kf) (tyWk sig c g body ins dbody)
 tyWk sig c g (EForce j ev d) ins (TyForce dd kj dev) =
     TyForce (tyWk sig c g d ins dd) (kindWk sig c g j ins kj) (sizeOrdWk sig c g ev ins dev)
 tyWk sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
@@ -1612,7 +1669,7 @@ slotsOkWkEnv _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
 slotsOkWkEnv sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
     case shiftParamsDK Zero c env k of
         Refl -> SlotsEx (kindWk sig c g x ins kx) (slotsOkWkEnv sig c g slots xs kos es (ArgTy x : env) ins rest)
-slotsOkWkEnv sig c g (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (SlotsEq dk rest) =
+slotsOkWkEnv sig c g (SEq _ _ (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (SlotsEq dk rest) =
     case shiftParamsDTy Zero c env l of
         Refl -> case shiftParamsDTy Zero c env rt of
             Refl -> SlotsEq (coWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es (ArgCo k : env) ins rest)
@@ -1695,7 +1752,7 @@ apartShift (ApartHead h1 h2 n) = ApartHead (tyHeadShift @c h1) (tyHeadShift @c h
 shiftSlotPisNil :: foreach (c :: Nat) (slots :: List Slot) -> shiftSlotPis c slots [] :~: []
 shiftSlotPisNil _ [] = Refl
 shiftSlotPisNil c (SEx _ : slots) = shiftSlotPisNil (Succ c) slots
-shiftSlotPisNil c (SEq _ : slots) = shiftSlotPisNil (Succ c) slots
+shiftSlotPisNil c (SEq _ _ _ : slots) = shiftSlotPisNil (Succ c) slots
 shiftSlotPisNil c (SEqR _ : slots) = shiftSlotPisNil (Succ c) slots
 shiftSlotPisNil c (SPrimField _ : slots) = shiftSlotPisNil c slots
 shiftSlotPisNil c (SSizeOrd _ _ _ _ : slots) = shiftSlotPisNil c slots
@@ -1712,13 +1769,15 @@ shiftGAltTyEnv c (SEx k : slots) pis env r =
             Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
                 Refl -> case shiftParamsDK Zero c env k of
                     Refl -> Refl
-shiftGAltTyEnv c (SEq (MkEqn l rt) : slots) pis env r =
+shiftGAltTyEnv c (SEq k1 k2 (MkEqn l rt) : slots) pis env r =
     case shiftGAltTyEnv (Succ c) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
             Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case shiftParamsDTy Zero c env l of
-                    Refl -> case shiftParamsDTy Zero c env rt of
-                        Refl -> Refl
+                Refl -> case shiftParamsDK Zero c env k1 of
+                    Refl -> case shiftParamsDK Zero c env k2 of
+                        Refl -> case shiftParamsDTy Zero c env l of
+                            Refl -> case shiftParamsDTy Zero c env rt of
+                                Refl -> Refl
 shiftGAltTyEnv c (SEqR (MkEqn l rt) : slots) pis env r =
     case shiftGAltTyEnv (Succ c) slots pis (shiftArgs Zero env) (shiftTy Zero r) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
@@ -1771,11 +1830,12 @@ shiftGAltRTyEnv ::
         :~: galtRTy slots (shiftSlotPis c slots pis) (shiftArgs c env) (shiftTy c i) d j (shiftTys c ts) ord (shiftTy c r) (shiftTys c accXs) (shiftRArgs c accKos) (shiftEs c accEs)
 shiftGAltRTyEnv c [] _ _ _ ts ord r accXs accKos accEs =
     case shiftShiftTy (LEZero :: LE Zero c) r of
-        Refl -> case shiftReflectCon @d @j c ts ord (revTys accXs) (revRArgs accKos) (revEs accEs) of
-            Refl -> case shiftRevTys c accXs of
-                Refl -> case shiftRevRArgs c accKos of
-                    Refl -> case shiftRevEs c accEs of
-                        Refl -> Refl
+        Refl -> case shiftTConAppE @d c ts of
+            Refl -> case shiftReflectCon @d @j c ts ord (revTys accXs) (revRArgs accKos) (revEs accEs) of
+                Refl -> case shiftRevTys c accXs of
+                    Refl -> case shiftRevRArgs c accKos of
+                        Refl -> case shiftRevEs c accEs of
+                            Refl -> Refl
 shiftGAltRTyEnv c (SEx k : slots) pis env i ts ord r accXs accKos accEs =
     case shiftGAltRTyEnv @d @j (Succ c) slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (TVar Zero : shiftTys Zero accXs) (shiftRArgs Zero accKos) (shiftEs Zero accEs) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
@@ -1787,7 +1847,7 @@ shiftGAltRTyEnv c (SEx k : slots) pis env i ts ord r accXs accKos accEs =
                                 Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
                                     Refl -> case shiftParamsDK Zero c env k of
                                         Refl -> Refl
-shiftGAltRTyEnv c (SEq (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
+shiftGAltRTyEnv c (SEq k1 k2 (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
     case shiftGAltRTyEnv @d @j (Succ c) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
             Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
@@ -1796,9 +1856,11 @@ shiftGAltRTyEnv c (SEq (MkEqn l rt) : slots) pis env i ts ord r accXs accKos acc
                         Refl -> case shiftShiftTys (LEZero :: LE Zero c) accXs of
                             Refl -> case shiftShiftRArgs (LEZero :: LE Zero c) accKos of
                                 Refl -> case shiftShiftEs (LEZero :: LE Zero c) accEs of
-                                    Refl -> case shiftParamsDTy Zero c env l of
-                                        Refl -> case shiftParamsDTy Zero c env rt of
-                                            Refl -> Refl
+                                    Refl -> case shiftParamsDK Zero c env k1 of
+                                        Refl -> case shiftParamsDK Zero c env k2 of
+                                            Refl -> case shiftParamsDTy Zero c env l of
+                                                Refl -> case shiftParamsDTy Zero c env rt of
+                                                    Refl -> Refl
 shiftGAltRTyEnv c (SEqR (MkEqn l rt) : slots) pis env i ts ord r accXs accKos accEs =
     case shiftGAltRTyEnv @d @j (Succ c) slots pis (shiftArgs Zero env) (shiftTy Zero i) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RARep (RCoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of

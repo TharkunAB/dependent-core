@@ -12,7 +12,7 @@ import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (StepsTo, stepTarget)
 import DHCore.Dep.Untyped (U (..))
-import qualified Data.IntSet as Set
+import Data.IntSet qualified as Set
 import Data.List (isInfixOf)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -151,7 +151,7 @@ checkTransport index provider transport = do
     let sig = checkedEnvSig env
     closure <- maybe (fail "cannot close the open transport body over its imports") pure (closeInCheckedEnv env (EVar transportSlot))
     (openSig, openClosure) <- either fail pure (reachableSignature sig closure)
-    case (findDecl openSig (MkDecl [] [MkCon [], MkCon []]), findDecl openSig (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]])) of
+    case (findDecl openSig (MkDecl [] [MkCon [], MkCon []]), findDecl openSig (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]])) of
         (Just openBool, Just openEq) -> do
             putStrLn ("open body reachable declarations " ++ show (length openSig) ++ "/" ++ show (length sig))
             checkOpenBody recognizeLogicalBinding openSig openBool openEq openClosure
@@ -263,32 +263,32 @@ swapTransportSlots m = do
                             )
                     ]
             )
-        | let dropCo = coerRepl (CoRefl unitBody)
-        , shiftE Zero (substE Zero dropCo e2) == e2
-        , shiftTy Zero (substTy Zero dropCo q2) == q2
-        , r2 == shiftTy Zero r1
-        , shiftTy Zero (substTy Zero dropCo l2) == l2
-        , shiftTy Zero (substTy Zero dropCo h2) == h2
-        , r1 == tConApp p [l1, substTy Zero dropCo l2]
-        , payload == EVar (Succ (Succ Zero)) =
-            Just
-                ( ECase
-                    q1
-                    e1
-                    r1
-                    [ ECoLam
-                        l1
-                        h1
-                        ( ECase
-                            q2
-                            e2
-                            r2
-                            [ ECoLam
-                                l2
-                                h2
-                                (ECastR payload (RCoSub (CoCon p [CoSym (CoVar Zero), CoSym (CoVar (Succ Zero))])))
-                            ]
-                        )
-                    ]
-                )
+            | let dropCo = coerRepl (CoRefl unitBody)
+            , shiftE Zero (substE Zero dropCo e2) == e2
+            , shiftTy Zero (substTy Zero dropCo q2) == q2
+            , r2 == shiftTy Zero r1
+            , shiftTy Zero (substTy Zero dropCo l2) == l2
+            , shiftTy Zero (substTy Zero dropCo h2) == h2
+            , r1 == tConApp p [l1, substTy Zero dropCo l2]
+            , payload == EVar (Succ (Succ Zero)) =
+                Just
+                    ( ECase
+                        q1
+                        e1
+                        r1
+                        [ ECoLam
+                            l1
+                            h1
+                            ( ECase
+                                q2
+                                e2
+                                r2
+                                [ ECoLam
+                                    l2
+                                    h2
+                                    (ECastR payload (RCoSub (CoCon p [CoSym (CoVar Zero), CoSym (CoVar (Succ Zero))])))
+                                ]
+                            )
+                        ]
+                    )
     swapCase _ = Nothing

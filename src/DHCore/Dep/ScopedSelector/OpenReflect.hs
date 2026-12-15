@@ -10,6 +10,10 @@ reflection in any coercion-free context ('NoCoer').
 -}
 module DHCore.Dep.ScopedSelector.OpenReflect (
     framesNoCoer,
+    framesRelWfCtx,
+    OpenCtx (..),
+    openNoCoer,
+    extendSizeCtx,
     preserveOpenSteps,
     OpenStepProgress (..),
     VisiblePackageOpen (..),
@@ -26,10 +30,24 @@ module DHCore.Dep.ScopedSelector.OpenReflect (
     reflectOpenStep,
     OpenStrippedLit (..),
     stripLitCastsOpen,
+    stripLitCastsOpenCtx,
 ) where
 
 import DHCore.Arith (LE, ltLeTrans)
-import DHCore.Dep.Complete
+import DHCore.Dep.AppendixC.ContextLemmas (relIdem)
+import DHCore.Dep.AppendixC.Regularity (typeRegularity)
+import DHCore.Dep.Complete (
+    JoinCon (..),
+    NonMatchHead (..),
+    NonMultHead (..),
+    NonPrimHead (..),
+    OpenFunSpine (..),
+    RigidNodeHead (..),
+    openFunSpine,
+    tConSpineAccCast,
+    tagEq,
+ )
+import DHCore.Dep.Complete qualified as C
 import DHCore.Dep.Context (
     AllParts (..),
     ArrParts (..),
@@ -38,6 +56,7 @@ import DHCore.Dep.Context (
     Is2 (..),
     NoCoer (..),
     RCoArrParts (..),
+    Relax (..),
     allParts,
     applyTyArgsAppend,
     arrParts,
@@ -45,13 +64,14 @@ import DHCore.Dep.Context (
     conPartsKArgs,
     lookupEntryUnique,
     lookupVal,
-    noSizeOrdLookup,
-    noSizeSubLookup,
     rcoArrParts,
     rcoEnds,
+    relNoCoer,
+    relaxAll,
     tConSpineConApp,
     typeOfD,
  )
+import DHCore.Dep.Context qualified as Ctx
 import DHCore.Dep.Ends (
     allFreshPlan (..),
     conPushTy (..),
@@ -85,15 +105,17 @@ import DHCore.Dep.EraseThm.Step (
     substRTerm (..),
     substRTerms (..),
  )
-import DHCore.Dep.Eval (Picked (..), SoloSelection (..), pickAlt, pickAltR, selectSoloValue)
+import DHCore.Dep.Eval (Picked (..), SoloSelection (..), pickAlt, pickAltR)
+import DHCore.Dep.Eval qualified as Eval
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
+import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), indexRuntime)
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
 import DHCore.Dep.Preserve.Package (pushedPackageTypingOpen)
 import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Rel (toIrrel)
+import DHCore.Dep.Rel (relWkCo, relWkKind, relWkRCo, rxKind, rxTy, toIrrel)
 import DHCore.Dep.Retained (FunView (..), retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..))
@@ -139,6 +161,469 @@ framesNoCoer :: Frames sig g r ps local t -> NoCoer g -> NoCoer local
 framesNoCoer Base nc = nc
 framesNoCoer (Push _ frames) nc = NCTerm (NCType (framesNoCoer frames nc))
 
+-- | Retained local context paired with its relevant context well-formedness proof.
+data FramesRelWf sig local where
+    FramesRelWf :: Is local -> WfCtx sig (relCtx local) -> FramesRelWf sig local
+
+-- | Every lexical frame stack over a well-formed relevant outer context stays well-formed under 'relCtx'.
+framesRelWfCtx ::
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Expr) ->
+    Frames sig g r ps local t ->
+    WfCtx sig (relCtx g) ->
+    WfCtx sig (relCtx local)
+framesRelWfCtx sig g ps frames wg = case framesRelWfCtxWith sig g ps frames wg of
+    FramesRelWf _ wgRel -> wgRel
+
+framesRelWfCtxWith ::
+    foreach (sig :: Sig) (g :: List Entry) (ps :: List Expr) ->
+    Frames sig g r ps local t ->
+    WfCtx sig (relCtx g) ->
+    FramesRelWf sig local
+framesRelWfCtxWith _ g [] Base wg = FramesRelWf (Is g) wg
+framesRelWfCtxWith sig g (p : ps) (Push dp frames) wg =
+    case framesRelWfCtxWith sig g ps frames wg of
+        FramesRelWf (Is local) wgRel -> case typeOfD sig local p dp of
+            Is (TExists _ k a) ->
+                FramesRelWf
+                    (Is (ETerm a : EType k : local))
+                    (framesRelWfPush sig local p k wgRel dp)
+
+framesRelWfPush ::
+    foreach (sig :: Sig) (local :: List Entry) (p :: Expr) (k :: Kind) ->
+    WfCtx sig (relCtx local) ->
+    HasType sig local p (TExists f k a) ->
+    WfCtx sig (relCtx (ETerm a : EType k : local))
+framesRelWfPush sig local p k wgRel dp =
+    case relIdem local of
+        Refl -> case typeRegularity sig (relCtx local) wgRel p (rxTy (relaxAll local) dp) of
+            LiftedResult (KExists wk ka) -> case k of
+                KType -> ExtendCtx (TermEntry (LiftedResult ka)) (ExtendCtx (TypeEntry wk) wgRel)
+                KUnboxed _ -> case wk of {}
+                KTy _ ->
+                    let kaRel = rxKind (RRel (relaxId (relCtx local))) ka
+                     in ExtendCtx (TermEntry (LiftedResult kaRel)) (ExtendCtx (RelevantEntry (indexRuntime wk)) wgRel)
+                KFun _ _ _ -> ExtendCtx (TermEntry (LiftedResult ka)) (ExtendCtx (TypeEntry wk) wgRel)
+                KCoFun _ _ _ -> ExtendCtx (TermEntry (LiftedResult ka)) (ExtendCtx (TypeEntry wk) wgRel)
+
+-- | Reflexive relaxation identity on a context.
+relaxId :: foreach (g :: List Entry) -> Relax g g
+relaxId [] = RNil
+relaxId (_ : gs) = RSame (relaxId gs)
+
+-- | Combined relevant context well-formedness and coercion-freeness witness for open reflection.
+data OpenCtx sig g = OpenCtx (WfCtx sig (relCtx g)) (NoCoer g)
+
+-- | Extract the 'NoCoer' witness from an 'OpenCtx'.
+openNoCoer :: OpenCtx sig g -> NoCoer g
+openNoCoer (OpenCtx _ nc) = nc
+
+-- | Extend an 'OpenCtx' with a finite size variable binder @EType (KTy TSize)@.
+extendSizeCtx :: OpenCtx sig g -> OpenCtx sig (EType (KTy TSize) : g)
+extendSizeCtx (OpenCtx wg nc) = OpenCtx (ExtendCtx (RelevantEntry (LiftedResult KSize)) wg) (NCType nc)
+
+noSizeOrdLookup :: foreach (g :: List Entry) -> OpenCtx sig g -> LookupEntry g x (ESizeOrd p) -> a
+noSizeOrdLookup g (OpenCtx _ nc) = Ctx.noSizeOrdLookup g nc
+
+noSizeSubLookup :: foreach (g :: List Entry) -> OpenCtx sig g -> LookupEntry g x (ESizeSub a b) -> r
+noSizeSubLookup g (OpenCtx _ nc) = Ctx.noSizeSubLookup g nc
+
+selectSoloValue ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    foreach (producer :: Expr) (arm :: Expr) ->
+    Value sig g producer ->
+    HasType sig g producer (TSolo a) ->
+    SoloSelection sig g producer arm
+selectSoloValue sig rt g ws lr (OpenCtx wg nc) = Eval.selectSoloValue sig rt g ws lr wg nc
+
+openConWith ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    foreach (co :: Co) (d :: Nat) (ts1 :: List Ty) ->
+    CoHas sig g co (tConApp d ts1) t2 ->
+    HasKind sig g t2 KType ->
+    JoinCon d t2
+openConWith sig rt g ws lr (OpenCtx wg nc) co d ts1 dco kt =
+    C.openConWith sig rt (relCtx g) ws lr wg (relNoCoer g nc) co d ts1 (relWkCo g dco) (relWkKind g kt)
+
+absurdOpenWith ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    foreach (co :: Co) ->
+    CoHas sig g co t1 t2 ->
+    Apart t1 t2 ->
+    a
+absurdOpenWith sig rt g ws lr (OpenCtx wg nc) co dco ap =
+    C.absurdOpenWith sig rt (relCtx g) ws lr wg (relNoCoer g nc) co (relWkCo g dco) ap
+
+rOpenAllSameKind ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TAll tm1 m1 k1 b1) (TAll tm2 m2 k2 b2) ->
+    SameKindTag k1 k2
+rOpenAllSameKind sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenAllSameKind sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenDataEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d1 :: Nat) (ts1 :: List Ty) (d2 :: Nat) (ts2 :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d1 ks1 cs1 ->
+    LookupAlg sig d2 ks2 cs2 ->
+    RCoHas sig g rco (tConApp d1 ts1) (tConApp d2 ts2) ->
+    d1 :~: d2
+rOpenDataEq sig rt g rco d1 ts1 d2 ts2 ws lr (OpenCtx wg nc) l1 l2 d = C.rOpenDataEq sig rt (relCtx g) rco d1 ts1 d2 ts2 ws lr wg (relNoCoer g nc) l1 l2 (relWkRCo g d)
+
+rOpenMatchNotHead ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco TMatchability t ->
+    NonMatchHead t ->
+    a
+rOpenMatchNotHead sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenMatchNotHead sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenDataNotMatch ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) TMatchability ->
+    a
+rOpenDataNotMatch sig rt g rco d ts ws lr (OpenCtx wg nc) l c = C.rOpenDataNotMatch sig rt (relCtx g) rco d ts ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenMultNotHead ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco TMultiplicity t ->
+    NonMultHead t ->
+    a
+rOpenMultNotHead sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenMultNotHead sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenDataNotMult ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) TMultiplicity ->
+    a
+rOpenDataNotMult sig rt g rco d ts ws lr (OpenCtx wg nc) l c = C.rOpenDataNotMult sig rt (relCtx g) rco d ts ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenPrimEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TPrim p) (TPrim q) ->
+    p :~: q
+rOpenPrimEq sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenPrimEq sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenPrimNotHead ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TPrim p) t ->
+    NonPrimHead t ->
+    a
+rOpenPrimNotHead sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenPrimNotHead sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenDataNotPrim ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TPrim p) ->
+    a
+rOpenDataNotPrim sig rt g rco d ts ws lr (OpenCtx wg nc) l c = C.rOpenDataNotPrim sig rt (relCtx g) rco d ts ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotVarApp ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (x :: Nat) (us :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (applyTyArgs (TVar x) us) ->
+    r
+rOpenDataNotVarApp sig rt g rco d ts x us ws lr (OpenCtx wg nc) l c = C.rOpenDataNotVarApp sig rt (relCtx g) rco d ts x us ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TArr tm m1 mp1 a b) ->
+    r
+rOpenDataNotArr sig rt g rco d ts a b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotArr sig rt (relCtx g) rco d ts a b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TAll tm m1 k b) ->
+    r
+rOpenDataNotAll sig rt g rco d ts k b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotAll sig rt (relCtx g) rco d ts k b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotExists ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TExists flag k b) ->
+    r
+rOpenDataNotExists sig rt g rco d ts k b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotExists sig rt (relCtx g) rco d ts k b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TPi tm vis mp a b) ->
+    r
+rOpenDataNotPi sig rt g rco d ts a b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotPi sig rt (relCtx g) rco d ts a b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TCoArr k1 k2 t1 t2 b) ->
+    r
+rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotCoArr sig rt (relCtx g) rco d ts t1 t2 b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDataNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) (TCoArrR t1 t2 b) ->
+    r
+rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr (OpenCtx wg nc) l c = C.rOpenDataNotCoArrR sig rt (relCtx g) rco d ts t1 t2 b ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenExistsNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TExists flag k b) (TArr tm m1 mp1 a c) ->
+    r
+rOpenExistsNotArr sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenExistsNotArr sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenExistsNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TExists flag k b) (TPi tm vis mp a c) ->
+    r
+rOpenExistsNotPi sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenExistsNotPi sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenExistsNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TExists flag k b) (TAll tm m1 k2 c) ->
+    r
+rOpenExistsNotAll sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenExistsNotAll sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenExistsNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TExists flag k b) (TCoArr k1 k2 a1 a2 c) ->
+    r
+rOpenExistsNotCoArr sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenExistsNotCoArr sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenExistsNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TExists flag k b) (TCoArrR a1 a2 c) ->
+    r
+rOpenExistsNotCoArrR sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenExistsNotCoArrR sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenArrNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (k :: Kind) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TArr tm1 m1 mp1 a b) (TAll tm2 m2 k c) ->
+    r
+rOpenArrNotAll sig rt g rco a b k c ws lr (OpenCtx wg nc) d = C.rOpenArrNotAll sig rt (relCtx g) rco a b k c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenArrNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TArr tm m1 mp1 a b) (TCoArr k1 k2 t1 t2 c) ->
+    r
+rOpenArrNotCoArr sig rt g rco a b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenArrNotCoArr sig rt (relCtx g) rco a b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenArrNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TArr tm m1 mp1 a b) (TCoArrR t1 t2 c) ->
+    r
+rOpenArrNotCoArrR sig rt g rco a b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenArrNotCoArrR sig rt (relCtx g) rco a b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenAllNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (a :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TAll tm1 m1 k b) (TPi tm2 vis mp a c) ->
+    r
+rOpenAllNotPi sig rt g rco k b a c ws lr (OpenCtx wg nc) d = C.rOpenAllNotPi sig rt (relCtx g) rco k b a c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenAllNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TAll tm m1 k b) (TCoArr k1 k2 t1 t2 c) ->
+    r
+rOpenAllNotCoArr sig rt g rco k b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenAllNotCoArr sig rt (relCtx g) rco k b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenAllNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TAll tm m1 k b) (TCoArrR t1 t2 c) ->
+    r
+rOpenAllNotCoArrR sig rt g rco k b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenAllNotCoArrR sig rt (relCtx g) rco k b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenPiNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TPi tm vis mp a b) (TCoArr k1 k2 t1 t2 c) ->
+    r
+rOpenPiNotCoArr sig rt g rco a b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenPiNotCoArr sig rt (relCtx g) rco a b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenPiNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TPi tm vis mp a b) (TCoArrR t1 t2 c) ->
+    r
+rOpenPiNotCoArrR sig rt g rco a b t1 t2 c ws lr (OpenCtx wg nc) d = C.rOpenPiNotCoArrR sig rt (relCtx g) rco a b t1 t2 c ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenCoArrRoles ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TCoArr k1 k2 a b c) (TCoArrR x y z) ->
+    r
+rOpenCoArrRoles sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenCoArrRoles sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenRigidDisjoint ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco t1 t2 ->
+    RigidNodeHead t1 tag1 ->
+    RigidNodeHead t2 tag2 ->
+    tagEq tag1 tag2 :~: False ->
+    a
+rOpenRigidDisjoint sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenDataNotRigid ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) t ->
+    RigidNodeHead t tag ->
+    a
+rOpenDataNotRigid sig rt g rco d ts ws lr (OpenCtx wg nc) l c = C.rOpenDataNotRigid sig rt (relCtx g) rco d ts ws lr wg (relNoCoer g nc) l (relWkRCo g c)
+
+rOpenDelayedSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TDelayed s1 mf1 i1 f1) (TDelayed s2 mf2 i2 f2) ->
+    s1 :~: s2
+rOpenDelayedSortEq sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenDelayedSortEq sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenSizeArrLtSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLt s2 i2 j2) r2) ->
+    s1 :~: s2
+rOpenSizeArrLtSortEq sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenSizeArrLtSortEq sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenSizeArrLeSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    s1 :~: s2
+rOpenSizeArrLeSortEq sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenSizeArrLeSortEq sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenSizeArrLtNotLe ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    a
+rOpenSizeArrLtNotLe sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenSizeArrLtNotLe sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenSizeArrLtNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rOpenSizeArrLtNotSub sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenSizeArrLtNotSub sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
+rOpenSizeArrLeNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    RCoHas sig g rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rOpenSizeArrLeNotSub sig rt g rco ws lr (OpenCtx wg nc) d = C.rOpenSizeArrLeNotSub sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d)
+
 -- | Progress outcome in an open context @g@ (either a value or a contextual step).
 data OpenStepProgress (sig :: Sig) (g :: List Entry) (e :: Expr) where
     OSDone :: Value sig g e -> OpenStepProgress sig g e
@@ -165,7 +650,7 @@ absurdConSpine eq = case eq of {}
 
 -- | Type head of a 'VCloseCo' value.
 data CloseCoValTy t where
-    CCVTDelay :: CloseCoValTy (TDelayed SortExtSize TSizeInfty fn)
+    CCVTDelay :: CloseCoValTy (TDelayed SortExtSize mf TSizeInfty fn)
     CCVTArr :: CloseCoValTy (TArr tm mf mp a b)
 
 -- | Classify the type of a well-typed 'VCloseCo' value.
@@ -430,89 +915,101 @@ observePackageOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) ->
     Value sig g p ->
     HasType sig g p (TExists h k2 b2) ->
     VisiblePackageOpen sig g p (TExists h k2 b2)
-observePackageOpen _ _ _ _ _ _ _ _ _ _ (VPack v) TyPack{} = VisiblePackageOpen (BareWitness v)
-observePackageOpen sig rt g ws lr nc _ k2 _ (ECastR pkg co) (VCastR (CRVPack v)) (TyCastR dp@TyPack{} dc kt) = case pkg of
+observePackageOpen sig rt g ws lr wg nc = observePackageOpenCtx sig rt g ws lr (OpenCtx wg nc)
+
+observePackageOpenCtx ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    OpenCtx sig g ->
+    foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) ->
+    Value sig g p ->
+    HasType sig g p (TExists h k2 b2) ->
+    VisiblePackageOpen sig g p (TExists h k2 b2)
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ (VPack v) TyPack{} = VisiblePackageOpen (BareWitness v)
+observePackageOpenCtx sig rt g ws lr nc _ k2 _ (ECastR pkg co) (VCastR (CRVPack v)) (TyCastR dp@TyPack{} dc kt) = case pkg of
     EPack (TExists _ k1 _) _ _ ->
         let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
             tags = rOpenAllSameKind sig rt g marker ws lr nc (RCPackKind v (toIrrel dp) kt dc)
          in VisiblePackageOpen (CastWitness v tags)
-observePackageOpen _ _ _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-observePackageOpen sig _ g _ _ _ _ _ _ (ELamR tm vis mp a body) VLamR dt = case retainedLambdaHeadOpen sig g tm vis mp a body dt of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+observePackageOpenCtx sig _ g _ _ _ _ _ _ (ELamR tm vis mp a body) VLamR dt = case retainedLambdaHeadOpen sig g tm vis mp a body dt of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-observePackageOpen _ _ g _ _ nc _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+observePackageOpenCtx _ _ g _ _ nc _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ (VCloseCo iccv _) d@TyCloseCo{} = case closeCoValHasTy iccv d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSize0 d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VDelay d = case d of {}
-observePackageOpen sig rt g ws lr nc _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) =
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ (VCloseCo iccv _) d@TyCloseCo{} = case closeCoValHasTy iccv d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VDelay d = case d of {}
+observePackageOpenCtx sig rt g ws lr nc _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) =
     rOpenDataNotExists sig rt g co d ts k b ws lr nc l dc
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMatch) (TyCastR TyMatch dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMatch) (TyCastR TyMatch dc _) =
     rOpenMatchNotHead sig rt g co ws lr nc dc NMExists
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultOne) (TyCastR TyMultOne dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultOne) (TyCastR TyMultOne dc _) =
     rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMany) (TyCastR TyMultMany dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMany) (TyCastR TyMultMany dc _) =
     rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMul) (TyCastR TyMultMul{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMul) (TyCastR TyMultMul{} dc _) =
     rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSize0) (TyCastR TySize0 dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSize0) (TyCastR TySize0 dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSize RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeUp) (TyCastR TySizeUp{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeUp) (TyCastR TySizeUp{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSize RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeMax) (TyCastR TySizeMax{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeMax) (TyCastR TySizeMax{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSize RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeFin) (TyCastR TySizeFin{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeFin) (TyCastR TySizeFin{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHExtSize RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeInfty) (TyCastR TySizeInfty dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSizeInfty) (TyCastR TySizeInfty dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHExtSize RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVDelay) (TyCastR TyDelay{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVDelay) (TyCastR TyDelay{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHDelayed RNHExists Refl
-observePackageOpen _ _ _ _ _ _ _ _ _ _ VSolo d = case d of {}
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSolo) (TyCastR TySolo{} dc _) =
+observePackageOpenCtx _ _ _ _ _ _ _ _ _ _ VSolo d = case d of {}
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVSolo) (TyCastR TySolo{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSolo RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) =
     rOpenPrimNotHead sig rt g co ws lr nc dc NPExists
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) =
     rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR (ELamR tm vis mp a e) co) (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR (ELamR tm vis mp a e) co) (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) =
     case retainedLambdaHeadOpen sig g tm vis mp a e dt of
         OrdinaryArrow -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
         RetainedArrow -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) =
     rOpenExistsNotAll sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLam)) (TyCastR TyCoLam{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLam)) (TyCastR TyCoLam{} dc _) =
     rOpenExistsNotCoArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) =
     rOpenExistsNotCoArrR sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeOrdLam)) (TyCastR TySizeOrdLam{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeOrdLam)) (TyCastR TySizeOrdLam{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSizeArr RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeSubLam)) (TyCastR TySizeSubLam{} dc _) =
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeSubLam)) (TyCastR TySizeSubLam{} dc _) =
     rOpenRigidDisjoint sig rt g co ws lr nc dc RNHSizeArr RNHExists Refl
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVSubMult eq _)) (TyCastR (TySubMult _ dsc) dc _) = case dsc of
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVSubMult eq _)) (TyCastR (TySubMult _ dsc) dc _) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
     SMArr{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
     SMAll{} -> rOpenExistsNotAll sig rt g (RCoSym co) ws lr nc (RCSym dc)
     SMPi{} -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize eq _)) (TyCastR (TyCoerceSize _ dsc) dc _) = case dsc of
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize eq _)) (TyCastR (TyCoerceSize _ dsc) dc _) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
@@ -521,7 +1018,7 @@ observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize 
     SSubDelay{} -> rOpenRigidDisjoint sig rt g co ws lr nc dc RNHDelayed RNHExists Refl
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVCloseCo iccv _)) (TyCastR dv@TyCloseCo{} dc _) = case closeCoValHasTy iccv dv of
+observePackageOpenCtx sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVCloseCo iccv _)) (TyCastR dv@TyCloseCo{} dc _) = case closeCoValHasTy iccv dv of
     CCVTDelay -> rOpenRigidDisjoint sig rt g co ws lr nc dc RNHDelayed RNHExists Refl
     CCVTArr -> rOpenRigidDisjoint sig rt g co ws lr nc dc RNHArr RNHExists Refl
 
@@ -530,7 +1027,7 @@ primitiveObservationOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) ->
     Value sig g e ->
     HasType sig g e (TPrim p) ->
@@ -630,7 +1127,7 @@ castStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (v :: Expr) (co :: Co) ->
     Value sig g v ->
     HasType sig g v t1 ->
@@ -692,7 +1189,7 @@ castRConTargetOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (d2 :: Nat) (ts2 :: List Ty) ->
     LookupAlg sig d ks cs ->
     Lookup sig d2 decl2 ->
@@ -723,7 +1220,7 @@ castRConStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (u2 :: Ty) ->
     LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) u2 ->
@@ -749,7 +1246,7 @@ castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ TSizeInfty _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TSizeLt _ _ _) _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TSizeLe _ _ _) _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TSizeSub _ _) _ _ kt _ = case kt of {}
-castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TDelayed _ _ _) l drco (KDelayed _ _) _ =
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TDelayed _ _ _ _) l drco (KDelayed _ _ _) _ =
     rOpenDataNotRigid sig rt g rco d ts ws lr nc l drco RNHDelayed
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TSizeArr _ _) l drco (KSizeArr _ _) _ =
     rOpenDataNotRigid sig rt g rco d ts ws lr nc l drco RNHSizeArr
@@ -778,7 +1275,7 @@ castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TExists _ k b) l drco (KE
     rOpenDataNotExists sig rt g rco d ts k b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TPi _ _ _ a b) l drco (KPi _ _ _ _) _ =
     rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
-castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArr t1 t2 b) l drco (KCoArr _ _ _) _ =
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArr _ _ t1 t2 b) l drco (KCoArr _ _ _ _ _) _ =
     rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) l drco (KCoArrR _ _ _) _ =
     rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr nc l drco
@@ -795,7 +1292,7 @@ castRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (v :: Expr) (rco :: RCo) ->
     Value sig g v ->
     HasType sig g v t1 ->
@@ -840,7 +1337,7 @@ strictFieldRValueOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (slots :: List Slot) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es env ->
     FieldsReady RLit (slotOrder slots) (eraseTerms es) ->
@@ -862,7 +1359,7 @@ strictFieldRValueOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) read
     KCoFun _ _ _ -> case ready of
         ReadyErased _ r' -> skipErased EraseTyArr (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
         ReadyLazy l _ -> disjointFields EraseTyArr l
-strictFieldRValueOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) ready = case ready of
+strictFieldRValueOpen sig rt g ws lr nc (SEq _ _ _ : slots) es (SlotsEq _ rest) ready = case ready of
     ReadyErased _ r' -> skipErased EraseCo (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
     ReadyLazy l _ -> disjointFields EraseCo l
 strictFieldRValueOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) ready = case ready of
@@ -890,7 +1387,7 @@ progressRValueOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RValue (eraseTerm e) ->
@@ -1008,17 +1505,17 @@ progressRValueOpen sig rt g ws lr nc (ECoerceSize e sc) (TyCoerceSize de dsc) rv
             OSNext e' st -> OSNext (ECoerceSize e' sc) (SCoerceSizeCong Refl st)
             OSDone v -> coerceSizeConStepContraOpen sig rt g ws lr nc s d pre post i j ev e v de ld
 progressRValueOpen sig rt g ws lr nc (ECloseCo tgt body) (TyCloseCo okTgt db) rv =
-    case progressRValueOpen sig rt (EType (KTy TSize) : g) ws lr (NCType nc) body db (unsubstRValue (eraseTerm body) rv) of
+    case progressRValueOpen sig rt (EType (KTy TSize) : g) ws lr (extendSizeCtx nc) body db (unsubstRValue (eraseTerm body) rv) of
         OSNext body' st -> OSNext (ECloseCo tgt body') (SCloseCoCong st)
         OSDone vv -> case okTgt of
-            CCTOkDelay _ -> OSDone (VCloseCo ICCVDelay vv)
+            CCTOkDelay _ _ -> OSDone (VCloseCo ICCVDelay vv)
             CCTOkArr{} -> OSDone (VCloseCo ICCVArr vv)
             CCTOkCon ld _ _ _ _ consOk -> case tgt of
                 CCTCon d pre post plans -> closeCoConStepOpen sig rt g ws lr nc d pre post plans body vv db ld consOk
 progressRValueOpen sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cur) (TyPrivateField trk _ _ dq _) rv =
     case progressRValueOpen sig rt g ws lr nc cur dq rv of
         OSNext q' st -> OSNext (EPrivateField schema orig q') (SSuspendScrut st)
-        OSDone v -> case observePackageOpen sig rt g ws lr nc h k b cur v dq of
+        OSDone v -> case observePackageOpenCtx sig rt g ws lr nc h k b cur v dq of
             VisiblePackageOpen (BareWitness fieldValue) -> case cur of
                 EPack _ w field -> OSNext (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack trk fieldValue)
             VisiblePackageOpen (CastWitness fieldValue tags) -> case cur of
@@ -1062,7 +1559,7 @@ appStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (f :: Expr) (e :: Expr) ->
     FunctionHead t ->
     Value sig g f ->
@@ -1123,7 +1620,7 @@ appStepOpen sig rt g ws lr nc (ECastR v rco) e target (VCastR crv) (TyCastR dv d
                 RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr nc drco
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
-            Is2 (TCoArr x y b1) t2 -> case target of
+            Is2 (TCoArr _ _ x y b1) t2 -> case target of
                 OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
                 RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenPiNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
     CRVLam LVCoLamR -> case dv of
@@ -1239,7 +1736,7 @@ tappStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) (t :: Ty) ->
     Value sig g e ->
     HasType sig g e (TAll tm mf k b) ->
@@ -1376,14 +1873,14 @@ tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _)
 
 -- | Nominal coercion application of a value in a coercion-free context.
 coappStepOpen ::
-    forall t1 t2 b.
+    forall k1 k2 t1 t2 b.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (f :: Expr) (co :: Co) ->
     Value sig g f ->
-    HasType sig g f (TCoArr t1 t2 b) ->
+    HasType sig g f (TCoArr k1 k2 t1 t2 b) ->
     OpenStepProgress sig g (ECoApp f co)
 coappStepOpen _ _ _ _ _ _ f co VCoLam _ = case f of
     ECoLam _ _ body -> OSNext (substE Zero (coerRepl co) body) SCoBeta
@@ -1428,7 +1925,7 @@ coappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco 
                     CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case rcoEnds sig g rco drco of
-            Is2 u1 (TCoArr v1 v2 b2) -> case retainedLambdaHeadOpen sig g tm vis mp a body dv of
+            Is2 u1 (TCoArr _ _ v1 v2 b2) -> case retainedLambdaHeadOpen sig g tm vis mp a body dv of
                 OrdinaryArrow -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
                 RetainedArrow -> case u1 of TPi _ _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVTLam -> case dv of
@@ -1469,7 +1966,7 @@ coappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco 
                     AllParts _ k1 b1 -> case coArrParts (Is u2) of
                         CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
             SMPi{} -> case rcoEnds sig g rco drco of
-                Is2 (TPi _ _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                Is2 (TPi _ _ _ a1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
@@ -1501,7 +1998,7 @@ rcoappStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (f :: Expr) (co :: RCo) ->
     Value sig g f ->
     HasType sig g f (TCoArrR t1 t2 b) ->
@@ -1622,7 +2119,7 @@ matchStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) (m :: Expr) (u :: Expr) ->
     Value sig g e ->
     HasType sig g e TMatchability ->
@@ -1723,7 +2220,7 @@ observeIntOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) ->
     Value sig g e -> HasType sig g e (TPrim PInt) -> OpenIntOperand sig g e
 observeIntOpen sig rt g ws lr nc e v d = case primitiveObservationOpen sig rt g ws lr nc e v d of
@@ -1737,7 +2234,7 @@ literalStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) (keys :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
     Value sig g e ->
     HasType sig g e (TPrim p) ->
@@ -1753,7 +2250,7 @@ castRNotDataOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (v :: Expr) (rco :: RCo) (u1 :: Ty) (d2 :: Nat) (ts2 :: List Ty) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
@@ -1770,7 +2267,7 @@ castRNotDataOpen sig rt g ws lr nc v rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case u1 of TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr nc l (RCSym drco)
     CRVLam LVCoLam -> case dv of
-        TyCoLam{} -> case u1 of TCoArr t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr nc l (RCSym drco)
+        TyCoLam{} -> case u1 of TCoArr _ _ t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr nc l (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case u1 of TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr nc l (RCSym drco)
     CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco) RNHSizeArr
@@ -1828,7 +2325,7 @@ caseStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (q :: Ty) (d :: Nat) (ts :: List Ty) (e :: Expr) (r :: Ty) (alts :: List Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d ts) ->
@@ -1894,7 +2391,7 @@ caseRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (q :: Ty) (d :: Nat) (ts :: List Ty) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d ts) ->
@@ -1956,7 +2453,7 @@ caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ (VCloseCo iccv _) (TyCloseCo _ _) _ _
     ICCVArr -> absurdConSpine (tConSpineConApp d ts)
 
 -- | Every coercion-free size-order evidence derivation witnesses a strict or weak size predicate.
-sizeOrdHasPredOpen :: foreach (g :: List Entry) -> NoCoer g -> SizeOrdHas sig g ev p -> IsSizeOrdPred p
+sizeOrdHasPredOpen :: foreach (g :: List Entry) -> OpenCtx sig g -> SizeOrdHas sig g ev p -> IsSizeOrdPred p
 sizeOrdHasPredOpen g nc (SO_Var l) = noSizeOrdLookup g nc l
 sizeOrdHasPredOpen _ _ SO_CastLt{} = ISOPLt
 sizeOrdHasPredOpen _ _ SO_CastLe{} = ISOPLe
@@ -1994,7 +2491,7 @@ sizeOrdAppStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (f :: Expr) (ev :: SizeOrdEv) ->
     Value sig g f ->
     HasType sig g f (TSizeArr p r) ->
@@ -2041,7 +2538,7 @@ sizeOrdAppCastRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (v :: Expr) (rco :: RCo) (ev :: SizeOrdEv) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
@@ -2116,7 +2613,7 @@ sizeSubAppStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (f :: Expr) (sc :: SizeSubEv) ->
     Value sig g f ->
     HasType sig g f (TSizeArr (TSizeSub a b) r) ->
@@ -2162,7 +2659,7 @@ sizeSubAppCastRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (v :: Expr) (rco :: RCo) (sc :: SizeSubEv) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
@@ -2221,14 +2718,14 @@ sizeSubAppCastRStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) rco _ (CRVCast _
 
 -- | Canonical forms at a delayed computation type in a coercion-free context.
 forceStepOpen ::
-    forall s i f.
+    forall s mf i f.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (j :: Ty) (ev :: SizeOrdEv) (d0 :: Expr) ->
     Value sig g d0 ->
-    HasType sig g d0 (TDelayed s i f) ->
+    HasType sig g d0 (TDelayed s mf i f) ->
     OpenStepProgress sig g (EForce j ev d0)
 forceStepOpen _ _ _ _ _ _ j ev (EDelay _ _ _ body) VDelay _ = OSNext (ESizeOrdApp (ETApp body j) ev) SForceBeta
 forceStepOpen _ _ g _ _ nc j ev (ECoerceSize v sc) (VCoerceSize eq vv) (TyCoerceSize _ dsc) = case dsc of
@@ -2270,15 +2767,15 @@ forceStepOpen sig rt g ws lr nc j ev (ECastR v rco) (VCastR crv) (TyCastR dv drc
 
 -- | Forcing a representational-cast value at a delayed type in a coercion-free context.
 forceCastRStepOpen ::
-    forall u1 s i f.
+    forall u1 s mf i f.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (j :: Ty) (ev :: SizeOrdEv) (v :: Expr) (rco :: RCo) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
-    RCoHas sig g rco u1 (TDelayed s i f) ->
+    RCoHas sig g rco u1 (TDelayed s mf i f) ->
     OpenStepProgress sig g (EForce j ev (ECastR v rco))
 forceCastRStepOpen sig rt g ws lr nc j ev v rco CRVDelay TyDelay{} drco =
     case rOpenDelayedSortEq sig rt g rco ws lr nc drco of
@@ -2344,13 +2841,13 @@ openPackageCaseOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) (r :: Ty) (arms :: List Expr) ->
     Value sig g p ->
     HasType sig g p (TExists h k2 b2) ->
     OpenStepProgress sig g (EUnpackCase (TExists h k2 b2) p r arms)
 openPackageCaseOpen sig rt g ws lr nc h k2 b2 p r arms value d =
-    case observePackageOpen sig rt g ws lr nc h k2 b2 p value d of
+    case observePackageOpenCtx sig rt g ws lr nc h k2 b2 p value d of
         VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase TMultMany e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v)
         VisiblePackageOpen (CastWitness v tags) -> case p of
             ECastR (EPack source w e) gamma -> case d of
@@ -2363,13 +2860,13 @@ openNestedPackageOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) (r :: Ty) (arms :: List Expr) ->
     Value sig g p ->
     HasType sig g p (TExists h k2 b2) ->
     OpenStepProgress sig g (EUnpackNested (TExists h k2 b2) p r arms)
 openNestedPackageOpen sig rt g ws lr nc h k2 b2 p r arms value d =
-    case observePackageOpen sig rt g ws lr nc h k2 b2 p value d of
+    case observePackageOpenCtx sig rt g ws lr nc h k2 b2 p value d of
         VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (EUnpackCase (instTy b2 w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v)
         VisiblePackageOpen (CastWitness v tags) -> case p of
             ECastR (EPack source w e) gamma -> case d of
@@ -2382,7 +2879,7 @@ strictFieldRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (slots :: List Slot) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es env ->
     FieldStep RLit RStep (slotOrder slots) (eraseTerms es) fs ->
@@ -2394,7 +2891,7 @@ strictFieldRStepOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) fs = 
     KTy _ -> skipErased EraseTyK (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyK fs))
     KFun _ _ _ -> skipErased EraseTyArr (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyArr fs))
     KCoFun _ _ _ -> skipErased EraseTyArr (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyArr fs))
-strictFieldRStepOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) fs =
+strictFieldRStepOpen sig rt g ws lr nc (SEq _ _ _ : slots) es (SlotsEq _ rest) fs =
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
 strictFieldRStepOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) fs =
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
@@ -2421,7 +2918,7 @@ progressRStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) next ->
@@ -2540,7 +3037,7 @@ progressRStepOpen sig rt g ws lr nc (ECoerceSize e sc) (TyCoerceSize de dsc) rs 
         OSDone v -> case rValueNoStep (eraseValue v) rs of {}
 progressRStepOpen sig rt g ws lr nc (ECloseCo tgt body) (TyCloseCo _ db) rs =
     case unsubstRStep (eraseTerm body) rs of
-        HasRStep rsBody -> case progressRStepOpen sig rt (EType (KTy TSize) : g) ws lr (NCType nc) body db rsBody of
+        HasRStep rsBody -> case progressRStepOpen sig rt (EType (KTy TSize) : g) ws lr (extendSizeCtx nc) body db rsBody of
             OSNext body' st -> OSNext (ECloseCo tgt body') (SCloseCoCong st)
             OSDone v -> case rValueNoStep (eraseValue v) rsBody of {}
 progressRStepOpen sig rt g ws lr nc (EPrivateField schema orig cur) (TyPrivateField _ _ _ dq _) rs =
@@ -2689,7 +3186,7 @@ progressRStepOpen sig rt g ws lr nc (EObservedCase schema@(TExists h k2 b2) orig
         OSDone v -> case rValueNoStep (eraseValue v) rsP of {}
     RSCase ready _ -> case progressRValueOpen sig rt g ws lr nc p dp (RVCon ready) of
         OSNext p' st -> OSNext (EObservedCase schema orig p' r arms) (SObservedScrut st)
-        OSDone val -> case observePackageOpen sig rt g ws lr nc h k2 b2 p val dp of
+        OSDone val -> case observePackageOpenCtx sig rt g ws lr nc h k2 b2 p val dp of
             VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase TMultMany e r (openPackArms w (EObservedField schema orig p) arms)) (SObservedPack v)
             VisiblePackageOpen (CastWitness v tags) -> case p of
                 ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
@@ -2721,7 +3218,7 @@ observeHeadBoundOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (n :: Nat) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (p :: Expr) ->
     LE (headCastWeight p) n ->
     HasType sig g p (TExists f k a) ->
@@ -2729,7 +3226,7 @@ observeHeadBoundOpen ::
     OpenWitnessAt sig g p (TExists f k a)
 observeHeadBoundOpen sig rt g ws lr nc n f k a p le dp ready =
     case progressRValueOpen sig rt g ws lr nc p dp ready of
-        OSDone v -> case observePackageOpen sig rt g ws lr nc f k a p v dp of
+        OSDone v -> case observePackageOpenCtx sig rt g ws lr nc f k a p v dp of
             VisiblePackageOpen obs -> OpenWitnessAt (Is p) StarRefl dp obs Refl
         OSNext p' st -> case eraseStepW sig p dp st of
             SimOneW rs -> case rValueNoStep ready rs of {}
@@ -2743,13 +3240,14 @@ observeHeadBoundOpen sig rt g ws lr nc n f k a p le dp ready =
 observeHeadOpen ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (f :: ExistsFlag) (k :: Kind) (a :: Ty) (p :: Expr) ->
     HasType sig g p (TExists f k a) ->
     RValue (eraseTerm p) ->
     OpenWitnessAt sig g p (TExists f k a)
-observeHeadOpen sig g ws nc f k a p = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> observeHeadBoundOpen sig rt g ws lr nc (headCastWeight p) f k a p (leRefl (headCastWeight p))
+observeHeadOpen sig g ws wg nc f k a p = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> observeHeadBoundOpen sig rt g ws lr (OpenCtx wg nc) (headCastWeight p) f k a p (leRefl (headCastWeight p))
 
 -- | Witness value and kind extracted from an open 'PackedWitness'.
 data OpenWitnessKind sig g k w where
@@ -2781,7 +3279,7 @@ reflectOpenBound ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (n :: Nat) (e :: Expr) ->
     LE (headCastWeight e) n ->
     HasType sig g e a ->
@@ -2812,13 +3310,14 @@ reflectOpenStep ::
     forall a r'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) r' ->
     ReflectOpen sig g e a r'
-reflectOpenStep sig g ws nc e = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> reflectOpenBound sig rt g ws lr nc (headCastWeight e) e (leRefl (headCastWeight e))
+reflectOpenStep sig g ws wg nc e = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> reflectOpenBound sig rt g ws lr (OpenCtx wg nc) (headCastWeight e) e (leRefl (headCastWeight e))
 
 -- | An open literal-erasing strict field reduced to a bare literal via 'PrimFieldReduction'.
 data OpenStrippedLit sig g x l where
@@ -2830,7 +3329,7 @@ stripLitBoundOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (n :: Nat) (x :: Expr) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     LE (headCastWeight x) n ->
     HasType sig g x (TPrim p) ->
     eraseTerm x :~: RLit l ->
@@ -2853,11 +3352,21 @@ stripLitBoundOpen sig rt g n x ws lr nc bound dx eq = case eq of
 stripLitCastsOpen ::
     foreach (sig :: Sig) (g :: List Entry) (x :: Expr) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     HasType sig g x (TPrim p) ->
     eraseTerm x :~: RLit l ->
     OpenStrippedLit sig g x l
-stripLitCastsOpen sig g x ws nc = case inferLeastRoles sig ws of
+stripLitCastsOpen sig g x ws wg nc = stripLitCastsOpenCtx sig g x ws (OpenCtx wg nc)
+
+stripLitCastsOpenCtx ::
+    foreach (sig :: Sig) (g :: List Entry) (x :: Expr) ->
+    WfSig sig ->
+    OpenCtx sig g ->
+    HasType sig g x (TPrim p) ->
+    eraseTerm x :~: RLit l ->
+    OpenStrippedLit sig g x l
+stripLitCastsOpenCtx sig g x ws nc = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> stripLitBoundOpen sig rt g (headCastWeight x) x ws lr nc (leRefl (headCastWeight x))
 
 -- | Unconditional progress outcome in a coercion-free open context.
@@ -2913,7 +3422,7 @@ strictFieldProgressOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (slots :: List Slot) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es env ->
     OpenFieldProgress sig g (slotOrder slots) es
@@ -2924,7 +3433,7 @@ strictFieldProgressOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) = 
     KTy _ -> ofSkipErased EraseTyK (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
     KFun _ _ _ -> ofSkipErased EraseTyArr (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
     KCoFun _ _ _ -> ofSkipErased EraseTyArr (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
-strictFieldProgressOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) =
+strictFieldProgressOpen sig rt g ws lr nc (SEq _ _ _ : slots) es (SlotsEq _ rest) =
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) =
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
@@ -2945,7 +3454,7 @@ progressOpenWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     OpenProgress sig g e a
@@ -3075,12 +3584,12 @@ progressOpenWith sig rt g ws lr nc (ECoerceSize e sc) d@(TyCoerceSize de dsc) = 
             OpenBlocked idx act -> OpenBlocked idx (Through d SizeSubCast act)
             OpenDone v -> fromProgress (coerceSizeConStepContraOpen sig rt g ws lr nc s d0 pre post i j ev e v de ld)
 progressOpenWith sig rt g ws lr nc (ECloseCo tgt body) d@(TyCloseCo okTgt db) =
-    case progressOpenWith sig rt (EType (KTy TSize) : g) ws lr (NCType nc) body db of
+    case progressOpenWith sig rt (EType (KTy TSize) : g) ws lr (extendSizeCtx nc) body db of
         OpenNext (Is body') st -> OpenNext (Is (ECloseCo tgt body')) (SCloseCoCong st)
         OpenBlocked (Is Zero) act -> case activeNoTypeAt EHere act of {}
         OpenBlocked (Is (Succ idx)) act -> OpenBlocked (Is idx) (UnderCloseCo d act)
         OpenDone vv -> case okTgt of
-            CCTOkDelay _ -> OpenDone (VCloseCo ICCVDelay vv)
+            CCTOkDelay _ _ -> OpenDone (VCloseCo ICCVDelay vv)
             CCTOkArr{} -> OpenDone (VCloseCo ICCVArr vv)
             CCTOkCon ld _ _ _ _ consOk -> case tgt of
                 CCTCon d0 pre post plans -> fromProgress (closeCoConStepOpen sig rt g ws lr nc d0 pre post plans body vv db ld consOk)
@@ -3088,7 +3597,7 @@ progressOpenWith sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cu
     case progressOpenWith sig rt g ws lr nc cur dq of
         OpenNext (Is q') st -> OpenNext (Is (EPrivateField schema orig q')) (SSuspendScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d PrivateCursor act)
-        OpenDone v -> case observePackageOpen sig rt g ws lr nc h k b cur v dq of
+        OpenDone v -> case observePackageOpenCtx sig rt g ws lr nc h k b cur v dq of
             VisiblePackageOpen (BareWitness fieldValue) -> case cur of
                 EPack _ w field -> OpenNext (Is (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur))) (SSuspendPack trk fieldValue)
             VisiblePackageOpen (CastWitness fieldValue tags) -> case cur of
@@ -3198,7 +3707,7 @@ progressOpenWith sig rt g ws lr nc (EObservedCase schema@(TExists h k2 b2) orig 
     case progressOpenWith sig rt g ws lr nc p dp of
         OpenNext (Is p') st -> OpenNext (Is (EObservedCase schema orig p' r arms)) (SObservedScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d ObservedScrut act)
-        OpenDone val -> case observePackageOpen sig rt g ws lr nc h k2 b2 p val dp of
+        OpenDone val -> case observePackageOpenCtx sig rt g ws lr nc h k2 b2 p val dp of
             VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OpenNext (Is (ECase TMultMany e r (openPackArms w (EObservedField schema orig p) arms))) (SObservedPack v)
             VisiblePackageOpen (CastWitness v tags) -> case p of
                 ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
@@ -3222,12 +3731,13 @@ progressOpenWith sig rt g ws lr nc (ECon d i ts ord xs kos es) dty@(TyCon (Looku
 progressOpen ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     OpenProgress sig g e a
-progressOpen sig g ws nc e de = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> progressOpenWith sig rt g ws lr nc e de
+progressOpen sig g ws wg nc e de = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> progressOpenWith sig rt g ws lr (OpenCtx wg nc) e de
 
 -- | Push a covariant polarized size cast into a datatype constructor value in a coercion-free context.
 coerceSizeConStepCovOpen ::
@@ -3235,7 +3745,7 @@ coerceSizeConStepCovOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (s :: SizeSort) (d :: Nat) (pre :: List Ty) (post :: List Ty) (i :: Ty) (j :: Ty) (ev :: SizeOrdEv) (e :: Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d (appendTys pre (i : post))) ->
@@ -3312,7 +3822,7 @@ coerceSizeConStepContraOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (s :: SizeSort) (d :: Nat) (pre :: List Ty) (post :: List Ty) (i :: Ty) (j :: Ty) (ev :: SizeOrdEv) (e :: Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d (appendTys pre (i : post))) ->
@@ -3420,7 +3930,7 @@ allFreshPlanMatchesOpen (SEx (KUnboxed _) : slots) (_ : xs) kos es (SlotsEx _ re
 allFreshPlanMatchesOpen (SEx (KTy _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
 allFreshPlanMatchesOpen (SEx (KFun _ _ _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
 allFreshPlanMatchesOpen (SEx (KCoFun _ _ _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
-allFreshPlanMatchesOpen (SEq _ : slots) xs (_ : kos) es (SlotsEq _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
+allFreshPlanMatchesOpen (SEq _ _ _ : slots) xs (_ : kos) es (SlotsEq _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
 allFreshPlanMatchesOpen (SEqR _ : slots) xs (_ : kos) es (SlotsEqR _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
 allFreshPlanMatchesOpen (SPrimField _ : slots) xs kos (_ : es) (SlotsPrim _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
 allFreshPlanMatchesOpen (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ rest) = allFreshPlanMatchesOpen slots xs kos es rest
@@ -3446,7 +3956,7 @@ closeCoConStepOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    NoCoer g ->
+    OpenCtx sig g ->
     foreach (d :: Nat) (pre :: List Ty) (post :: List Ty) (plans :: List (List CloseCoSlot)) (body :: Expr) ->
     Value sig (EType (KTy TSize) : g) body ->
     HasType sig (EType (KTy TSize) : g) body (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) ->
@@ -3470,7 +3980,7 @@ closeCoConStepOpen sig _ _ _ _ _ d pre post plans (ECon d' c ts' ord xs kos es) 
                                     (SCloseCoCon ready lp (closeCoSlotsPlanMatchesOpen slots plan xs kos es ok slotsOk))
 closeCoConStepOpen sig rt g ws lr nc d pre post _ (ECastR v rco) (VCastR crv) (TyCastR dv drco _) ld _ =
     case rcoEnds sig (EType (KTy TSize) : g) rco drco of
-        Is2 u1 _ -> castRNotDataOpen sig rt (EType (KTy TSize) : g) ws lr (NCType nc) v rco u1 d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) crv dv drco (LookupAlg ld AlgCo)
+        Is2 u1 _ -> castRNotDataOpen sig rt (EType (KTy TSize) : g) ws lr (extendSizeCtx nc) v rco u1 d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) crv dv drco (LookupAlg ld AlgCo)
 closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
 closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ (VCastR _) TyCastRSolo{} _ _ = absurdConSpine (tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
 closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
@@ -3487,7 +3997,7 @@ closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ VSizeOrdLam TySizeOrdLam{} _ _ = a
 closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ VSizeSubLam TySizeSubLam{} _ _ = absurdConSpine (tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
 closeCoConStepOpen _ _ _ _ _ _ d pre post _ _ VDelay TyDelay{} _ _ = absurdConSpine (tConSpineConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)))
 closeCoConStepOpen _ _ g _ _ nc d pre post _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) _ _ = case dsc of
-    SSubVarEv l0 -> noSizeSubLookup (EType (KTy TSize) : g) (NCType nc) l0
+    SSubVarEv l0 -> noSizeSubLookup (EType (KTy TSize) : g) (extendSizeCtx nc) l0
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}

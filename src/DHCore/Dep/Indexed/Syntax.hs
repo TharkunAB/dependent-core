@@ -77,14 +77,14 @@ data Ty s where
     TSizeLt :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TSizeLe :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TSizeSub :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
-    TDelayed :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TDelayed :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TSizeArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     THidden :: Expr (Bounds d n) -> Ty (Bounds d n)
     TArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TAll :: R.TermMode -> Ty (Bounds d n) -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TExists :: R.ExistsFlag -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TPi :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
-    TCoArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
+    TCoArr :: Kind (Bounds d n) -> Kind (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCoArrR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCon :: Nat -> Ty (Bounds d n)
     TFam :: Nat -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
@@ -175,6 +175,7 @@ data KCo s where
     KCoFunK :: Co (Bounds d n) -> KCo (Bounds d n) -> KCo (Bounds (Succ d) (Succ n)) -> KCo (Bounds d n)
     KCoCoFun :: Co (Bounds d n) -> Co (Bounds d n) -> KCo (Bounds (Succ d) (Succ n)) -> KCo (Bounds d n)
     KCoAllDom :: RCo (Bounds d n) -> KCo (Bounds d n)
+    KCoKind :: Co (Bounds d n) -> KCo (Bounds d n)
 
 -- | The scope-indexed form of 'R.RCo'.
 type RCo :: Scope -> Type
@@ -287,7 +288,7 @@ data CloseCoSlot s where
 type CloseCoTarget :: Scope -> Type
 data CloseCoTarget s where
     CCTCon :: Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> List (List (CloseCoSlot (Bounds d n))) -> CloseCoTarget (Bounds d n)
-    CCTDelay :: Ty (Bounds d n) -> CloseCoTarget (Bounds d n)
+    CCTDelay :: Ty (Bounds d n) -> Ty (Bounds d n) -> CloseCoTarget (Bounds d n)
     CCTArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> CloseCoTarget (Bounds d n) -> CloseCoTarget (Bounds d n)
 
 -- | The scope-indexed form of 'R.Expr'.
@@ -372,14 +373,14 @@ forgetTy TSizeInfty = R.TSizeInfty
 forgetTy (TSizeLt s x0 x1) = R.TSizeLt s (forgetTy x0) (forgetTy x1)
 forgetTy (TSizeLe s x0 x1) = R.TSizeLe s (forgetTy x0) (forgetTy x1)
 forgetTy (TSizeSub x0 x1) = R.TSizeSub (forgetTy x0) (forgetTy x1)
-forgetTy (TDelayed s x0 x1) = R.TDelayed s (forgetTy x0) (forgetTy x1)
+forgetTy (TDelayed s x0 x1 x2) = R.TDelayed s (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TSizeArr x0 x1) = R.TSizeArr (forgetTy x0) (forgetTy x1)
 forgetTy (THidden x0) = R.THidden (forgetE x0)
 forgetTy (TArr tm x0 x1 x2 x3) = R.TArr tm (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3)
 forgetTy (TAll tm x0 x1 x2) = R.TAll tm (forgetTy x0) (forgetK x1) (forgetTy x2)
 forgetTy (TExists x0 x1 x2) = R.TExists x0 (forgetK x1) (forgetTy x2)
 forgetTy (TPi tm x0 x1 x2 x3) = R.TPi tm x0 (forgetTy x1) (forgetTy x2) (forgetTy x3)
-forgetTy (TCoArr x0 x1 x2) = R.TCoArr (forgetTy x0) (forgetTy x1) (forgetTy x2)
+forgetTy (TCoArr k0 k1 x0 x1 x2) = R.TCoArr (forgetK k0) (forgetK k1) (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TCoArrR x0 x1 x2) = R.TCoArrR (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TCon x0) = R.TCon x0
 forgetTy (TFam x0 x1) = R.TFam x0 (forgetTys x1)
@@ -468,6 +469,7 @@ forgetKCo (KCoTy x0) = R.KCoTy (forgetCo x0)
 forgetKCo (KCoFunK x0 x1 x2) = R.KCoFunK (forgetCo x0) (forgetKCo x1) (forgetKCo x2)
 forgetKCo (KCoCoFun x0 x1 x2) = R.KCoCoFun (forgetCo x0) (forgetCo x1) (forgetKCo x2)
 forgetKCo (KCoAllDom x0) = R.KCoAllDom (forgetRCo x0)
+forgetKCo (KCoKind x0) = R.KCoKind (forgetCo x0)
 
 -- | Forget the finite bounds of RCo.
 forgetRCo :: forall {s :: Scope}. RCo s -> R.RCo
@@ -583,7 +585,7 @@ forgetCloseCoPlans (x : xs) = forgetCloseCoSlots x : forgetCloseCoPlans xs
 -- | Forget the finite bounds of CloseCoTarget.
 forgetCloseCoTarget :: forall {s :: Scope}. CloseCoTarget s -> R.CloseCoTarget
 forgetCloseCoTarget (CCTCon d pre post plans) = R.CCTCon d (forgetTys pre) (forgetTys post) (forgetCloseCoPlans plans)
-forgetCloseCoTarget (CCTDelay fn) = R.CCTDelay (forgetTy fn)
+forgetCloseCoTarget (CCTDelay mf fn) = R.CCTDelay (forgetTy mf) (forgetTy fn)
 forgetCloseCoTarget (CCTArr tm mf mp a tgt) = R.CCTArr tm (forgetTy mf) (forgetTy mp) (forgetTy a) (forgetCloseCoTarget tgt)
 
 -- | Forget the finite bounds of E.

@@ -133,7 +133,8 @@ import DHCore.Arith (LE (LESucc, LEZero), LTNat, invLESucc, leRefl, leToLtSucc, 
 import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), coUnique, rcoUnique, subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU, lookupEntryLtLen, tyTypeScopedU)
 import DHCore.Dep.Check.EndpointKinds (FoundEntry (FoundEntry))
-import DHCore.Dep.Context (AllParts (AllParts), ArrParts (ArrParts), CoArrParts (CoArrParts), Insert (InsS, InsZ), PiParts (PiParts), RCoArrParts (RCoArrParts), SizeArrParts (SizeArrParts), allParts, arrParts, coArrParts, coEnds, conPartsKArgs, entryAt, fieldMultsPis, fieldsMultsVal, lookupEntryUnique, lookupWk, piParts, rcoArrParts, rcoEnds, sizeArrParts, slotMultsPis, subMultEnds, typeOfD)
+import DHCore.Dep.Context (AllParts (AllParts), ArrParts (ArrParts), CoArrParts (CoArrParts), Insert (InsS, InsZ), PiParts (PiParts), RCoArrParts (RCoArrParts), SizeArrParts (SizeArrParts), allParts, arrParts, coArrParts, coEnds, conPartsKArgs, entryAt, fieldMultsPis, fieldsMultsVal, kindOfD, lookupEntryUnique, lookupWk, piParts, rcoArrParts, rcoEnds, sizeArrParts, slotMultsPis, subMultEnds, typeOfD)
+import DHCore.Dep.Eq (eqKind)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs, NCUnbox), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLit, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NCoAppCong, NCoBeta, NConField, NDeref, NFix, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftCoApp, NLiftConField, NLiftIntAddLeft, NLiftIntAddRight, NLiftLet, NLiftUnbox, NUnbox, NUnboxCong), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR, thickSame)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RLit, RVar))
@@ -227,7 +228,7 @@ import DHCore.Dep.StepLemmas (applyOrdSlotOrder, shiftApplyTyArgs, shiftCohEvide
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm), disjointFields)
 import DHCore.Dep.Subst (Hit, HitM (HitCoer, HitRep, HitSizeOrd, HitTerm, HitType), LookupSub (LSHit, LSMiss), SubstAt, SubstAtM (SS, SZ), Thick (ThS0, ThSS, ThZ), apartSubst, coSubst, hitOf, lookupSubst, rcoSubst, thickOf, tySubst, under)
 import DHCore.Dep.Subst qualified as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo (RCoVar), Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substParamsD (..), substParamsKindD (..), substRArgs (..), substTy (..), substTys (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl, CoTrans, CoVar), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo (RCoVar), Repl, RetVis (Required), SizeOrdEv, SlotTag (TagPrim, TagTm), TermMode (ModeP), Ty (..), altTy (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), reflects (..), repRepl (..), replE (..), revAppendTys (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArg (..), shiftRArgs (..), shiftRCo (..), shiftRepl (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdPred (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substKind (..), substParamsD (..), substParamsKindD (..), substRArgs (..), substTy (..), substTys (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unmatchableTy (..), unreflect (..))
 import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), Apart, CoHas (CTrans), Entry (..), FieldMultsOk (..), HasKind (KArr, KMatchability, KMultMany, KMultMul, KMultOne, KTm, KVarT), HasType, HasTypeM (..), KArgs, LitBranches, LitBranchesM (..), LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SubMultHas, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltRTy, shiftGAltTy, sizeOrdWk, tyWk)
 import DHCore.Type (thick (..))
@@ -523,7 +524,7 @@ preserveNeedTApp kind (LiveNeedStep typing use bound edge) =
 -- | Step a nominal application without changing its evidence.
 preserveNeedCoApp ::
     CoHas sig g co l r ->
-    LiveNeedStep sig g f f' (TCoArr l r b) d ->
+    LiveNeedStep sig g f f' (TCoArr k1 k2 l r b) d ->
     LiveNeedStep sig g (ECoApp f co) (ECoApp f' co) (instCo b co) d
 preserveNeedCoApp evidence (LiveNeedStep typing use bound edge) =
     LiveNeedStep (TyCoApp typing evidence) (TUOCoApp use) bound (NCoAppCong edge)
@@ -619,7 +620,7 @@ data NeedSlotStep sig g slots xs kos es fs env bound where
     NeedPastEq ::
         CoHas sig g co (substParamsD Zero env l) (substParamsD Zero env r) ->
         NeedSlotStep sig g slots xs kos es fs (ArgCo co : env) dr ->
-        NeedSlotStep sig g (SEq (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
+        NeedSlotStep sig g (SEq k1 k2 (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
     NeedPastEqR ::
         RCoHas sig g co (substParamsD Zero env l) (substParamsD Zero env r) ->
         NeedSlotStep sig g slots xs kos es fs env dr ->
@@ -679,7 +680,7 @@ needSlotTarget (SEx k : slots) (NeedPastEx typing step) =
                 KTy _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyK edge)
                 KFun _ _ _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyArr edge)
                 KCoFun _ _ _ -> NeedSlotTarget (SlotsEx typing types) (TSUEx uses) bound (FieldPastErased EraseTyArr edge)
-needSlotTarget (SEq _ : slots) (NeedPastEq typing step) =
+needSlotTarget (SEq _ _ _ : slots) (NeedPastEq typing step) =
     case needSlotTarget slots step of
         NeedSlotTarget types uses bound edge ->
             NeedSlotTarget (SlotsEq typing types) (TSUEq uses) bound (FieldPastErased EraseCo edge)
@@ -938,7 +939,7 @@ applyTypedRetainedFields ::
     HasType sig g arm (altTy typePis fs env idx d j ts r acc) ->
     FieldMultsOk q mpis env usePis ->
     TypedUsageOk sig g arm (altTy usePis fs env idx d j ts r acc) da ->
-    TypedAppliedArm sig g (applyOrd (slotOrder slots) arm [] [] es) (TCoArr idx (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r)) (addCtx (scaleCtx m ds) da)
+    TypedAppliedArm sig g (applyOrd (slotOrder slots) arm [] [] es) (TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) idx (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r)) (addCtx (scaleCtx m ds) da)
 applyTypedRetainedFields _ m _ [] [] [] [] [] FieldsOfNil _ _ _ _ _ _ _ _ [] _ SlotsNil (TSUNil (Is g)) FieldMultsNil typing FieldMultsNil use =
     case scaleZeroCtx m g of
         Refl -> case addCtxZeroL (typedUsageLen use) of
@@ -1077,7 +1078,7 @@ eraseCaseArm (SEx k : slots) arm (x : xs) kos es (SlotsEx _ rest) ready =
             KTy _ -> (Refl, ReadyErased EraseTyK tailReady)
             KFun _ _ _ -> (Refl, ReadyErased EraseTyArr tailReady)
             KCoFun _ _ _ -> (Refl, ReadyErased EraseTyArr tailReady)
-eraseCaseArm (SEq _ : slots) arm xs (RANom co : kos) es (SlotsEq _ rest) ready =
+eraseCaseArm (SEq _ _ _ : slots) arm xs (RANom co : kos) es (SlotsEq _ rest) ready =
     case eraseCaseArm slots (ECoApp arm co) xs kos es rest (caseReadyAfterErased EraseCo ready) of
         (Refl, ready) -> (Refl, ReadyErased EraseCo ready)
 eraseCaseArm (SEqR _ : slots) arm xs (RARep co : kos) es (SlotsEqR _ rest) ready =
@@ -1096,7 +1097,7 @@ eraseCaseArm [] _ [] (_ : _) _ ok _ = case ok of {}
 eraseCaseArm [] _ [] [] (_ : _) ok _ = case ok of {}
 eraseCaseArm (SField _ _ : _) _ _ _ [] ok _ = case ok of {}
 eraseCaseArm (SEx _ : _) _ [] _ _ ok _ = case ok of {}
-eraseCaseArm (SEq _ : _) _ _ [] _ ok _ = case ok of {}
+eraseCaseArm (SEq _ _ _ : _) _ _ [] _ ok _ = case ok of {}
 eraseCaseArm (SEqR _ : _) _ _ [] _ ok _ = case ok of {}
 eraseCaseArm (SPrimField _ : _) _ _ _ [] ok _ = case ok of {}
 eraseCaseArm (SSizeOrd _ _ _ _ : _) _ _ [] _ ok _ = case ok of {}
@@ -1121,7 +1122,7 @@ gadtRetSlotsReady (SEx k : slots) (GRSEx grs) (SlotsEx _ rest) = case k of
     KTy _ -> ReadyErased EraseTyK (gadtRetSlotsReady slots grs rest)
     KFun _ _ _ -> ReadyErased EraseTyArr (gadtRetSlotsReady slots grs rest)
     KCoFun _ _ _ -> ReadyErased EraseTyArr (gadtRetSlotsReady slots grs rest)
-gadtRetSlotsReady (SEq _ : slots) (GRSEq grs) (SlotsEq _ rest) = ReadyErased EraseCo (gadtRetSlotsReady slots grs rest)
+gadtRetSlotsReady (SEq _ _ _ : slots) (GRSEq grs) (SlotsEq _ rest) = ReadyErased EraseCo (gadtRetSlotsReady slots grs rest)
 gadtRetSlotsReady (SEqR _ : slots) (GRSEqR grs) (SlotsEqR _ rest) = ReadyErased EraseCo (gadtRetSlotsReady slots grs rest)
 gadtRetSlotsReady (SField _ _ : slots) (GRSField grs) (SlotsField _ rest) = ReadyLazy LazyTm (gadtRetSlotsReady slots grs rest)
 
@@ -1139,7 +1140,7 @@ applyTypedRetainedGadtSlots ::
     HasType sig g arm (galtRTy slots typePis env idx d j ts ord r accXs accKos accEs) ->
     SlotMultsOk q slots env usePis ->
     TypedUsageOk sig g arm (galtRTy slots usePis env idx d j ts ord r accXs accKos accEs) da ->
-    TypedAppliedArm sig g (applySlots slots arm xs kos es) (TCoArr idx (reflect (ECon d j ts ord (revAppendTys accXs xs) (revAppendRArgs accKos kos) (revAppendEs accEs es))) (shiftTy Zero r)) (addCtx (scaleCtx m ds) da)
+    TypedAppliedArm sig g (applySlots slots arm xs kos es) (TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) idx (reflect (ECon d j ts ord (revAppendTys accXs xs) (revAppendRArgs accKos kos) (revAppendEs accEs es))) (shiftTy Zero r)) (addCtx (scaleCtx m ds) da)
 applyTypedRetainedGadtSlots _ m _ [] [] [] GRSNil _ _ _ _ _ _ _ _ _ _ _ [] [] [] _ SlotsNil (TSUNil (Is g)) SlotMultsNil typing SlotMultsNil use =
     case scaleZeroCtx m g of
         Refl -> case addCtxZeroL (typedUsageLen use) of
@@ -1189,7 +1190,7 @@ applyTypedRetainedGadtSlots sig m q (SEx _ : slots) typePis usePis (GRSEx grs) a
                         (TyTApp armType kx)
                         (substSlotMultsOk Zero (RANom (CoRefl unitBody)) (unreflect x) Refl (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) useRest)
                         (TUOTApp armUse)
-applyTypedRetainedGadtSlots sig m q (SEq (MkEqn _ _) : slots) typePis usePis (GRSEq grs) arm env idx d j ts ord r accXs accKos accEs xs (RANom co : kos) es grade (SlotsEq dc restTypes) (TSUEq restUses) (SlotMultsEq typeRest) armType (SlotMultsEq useRest) armUse =
+applyTypedRetainedGadtSlots sig m q (SEq _ _ (MkEqn _ _) : slots) typePis usePis (GRSEq grs) arm env idx d j ts ord r accXs accKos accEs xs (RANom co : kos) es grade (SlotsEq dc restTypes) (TSUEq restUses) (SlotMultsEq typeRest) armType (SlotMultsEq useRest) armUse =
     case ( substGAltRTyEnv @d @j Zero (RANom co) (ETy unitBody) Refl slots typePis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero idx) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs)
          , substGAltRTyEnv @d @j Zero (RANom co) (ETy unitBody) Refl slots usePis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero idx) (shiftTys Zero ts) ord (shiftTy Zero r) (shiftTys Zero accXs) (RANom (CoVar Zero) : shiftRArgs Zero accKos) (shiftEs Zero accEs)
          , substShiftArgs Zero (coerRepl co) env
@@ -1324,7 +1325,7 @@ applyTypedRetainedGadtSlots _ _ _ [] [] [] GRSNil _ _ _ _ _ _ _ _ _ _ _ (_ : _) 
 applyTypedRetainedGadtSlots _ _ _ [] [] [] GRSNil _ _ _ _ _ _ _ _ _ _ _ [] (_ : _) _ _ ok _ _ _ _ _ = case ok of {}
 applyTypedRetainedGadtSlots _ _ _ [] [] [] GRSNil _ _ _ _ _ _ _ _ _ _ _ [] [] (_ : _) _ ok _ _ _ _ _ = case ok of {}
 applyTypedRetainedGadtSlots _ _ _ (SEx _ : _) _ _ (GRSEx _) _ _ _ _ _ _ _ _ _ _ _ [] _ _ _ ok _ _ _ _ _ = case ok of {}
-applyTypedRetainedGadtSlots _ _ _ (SEq _ : _) _ _ (GRSEq _) _ _ _ _ _ _ _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ = case ok of {}
+applyTypedRetainedGadtSlots _ _ _ (SEq _ _ _ : _) _ _ (GRSEq _) _ _ _ _ _ _ _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ = case ok of {}
 applyTypedRetainedGadtSlots _ _ _ (SEqR _ : _) _ _ (GRSEqR _) _ _ _ _ _ _ _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ = case ok of {}
 applyTypedRetainedGadtSlots _ _ _ (SField _ _ : _) [] _ (GRSField _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ sm _ _ _ = case sm of {}
 applyTypedRetainedGadtSlots _ _ _ (SField _ _ : _) (_ : _) [] (GRSField _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ sm _ = case sm of {}
@@ -1519,7 +1520,7 @@ applyTypedOrdinarySlots sig m q (SEx k : slots) typePis usePis arm env r (x : xs
                     (substSlotMultsOk Zero (RANom (CoRefl unitBody)) (unreflect x) Refl (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) useRest)
                     (TUOTApp armUse)
                     (caseReadyAfterEx k slots ready)
-applyTypedOrdinarySlots sig m q (SEq (MkEqn _ _) : slots) typePis usePis arm env r xs (RANom co : kos) es grade (SlotsEq dc restTypes) (TSUEq restUses) (SlotMultsEq typeRest) armType (SlotMultsEq useRest) armUse ready =
+applyTypedOrdinarySlots sig m q (SEq _ _ (MkEqn _ _) : slots) typePis usePis arm env r xs (RANom co : kos) es grade (SlotsEq dc restTypes) (TSUEq restUses) (SlotMultsEq typeRest) armType (SlotMultsEq useRest) armUse ready =
     case ( substGAltTyEnv Zero (RANom co) (ETy unitBody) Refl slots typePis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)
          , substGAltTyEnv Zero (RANom co) (ETy unitBody) Refl slots usePis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)
          , substShiftArgs Zero (coerRepl co) env
@@ -1635,7 +1636,7 @@ applyTypedOrdinarySlots _ _ _ (SField _ _ : _) [] _ _ _ _ _ _ _ _ _ _ fm _ _ _ _
 applyTypedOrdinarySlots _ _ _ (SField _ _ : _) (_ : _) [] _ _ _ _ _ _ _ _ _ _ _ fm _ _ = case fm of {}
 applyTypedOrdinarySlots _ _ _ (SField _ _ : _) (_ : _) (_ : _) _ _ _ _ _ [] _ ok _ _ _ _ _ _ = case ok of {}
 applyTypedOrdinarySlots _ _ _ (SEx _ : _) _ _ _ _ _ [] _ _ _ ok _ _ _ _ _ _ = case ok of {}
-applyTypedOrdinarySlots _ _ _ (SEq _ : _) _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ _ = case ok of {}
+applyTypedOrdinarySlots _ _ _ (SEq _ _ _ : _) _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ _ = case ok of {}
 applyTypedOrdinarySlots _ _ _ (SEqR _ : _) _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ _ = case ok of {}
 applyTypedOrdinarySlots _ _ _ (SPrimField _ : _) _ _ _ _ _ _ _ [] _ ok _ _ _ _ _ _ = case ok of {}
 applyTypedOrdinarySlots _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ _ _ [] _ _ ok _ _ _ _ _ _ = case ok of {}
@@ -1910,7 +1911,7 @@ erasedUseType g body form use = case form of
             TUOTApp inner -> case erasedUseType g f child inner of Is (TAll _ _ _ b) -> Is (instTy b t)
     ErasedBetaCoApp child -> case body of
         ECoApp f co -> case use of
-            TUOCoApp inner -> case erasedUseType g f child inner of Is (TCoArr _ _ b) -> Is (instCo b co)
+            TUOCoApp inner -> case erasedUseType g f child inner of Is (TCoArr _ _ _ _ b) -> Is (instCo b co)
     ErasedBetaCoAppR child -> case body of
         ECoAppR f co -> case use of
             TUOCoAppR inner -> case erasedUseType g f child inner of Is (TCoArrR _ _ b) -> Is (instRCo b co)
@@ -1936,7 +1937,7 @@ openErasedUseAt c g g' k0 e0 (ETApp f t) hd sub canon (ErasedBetaTApp form) (TUO
                     Refl -> TUOTApp (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
 openErasedUseAt c g g' k0 e0 (ECoApp f co) hd sub canon (ErasedBetaCoApp form) (TUOCoApp use) =
     case erasedUseType g f form use of
-        Is (TCoArr _ _ b) -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl co) b of
+        Is (TCoArr _ _ _ _ b) -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl co) b of
             Refl -> TUOCoApp (openErasedUseAt c g g' k0 e0 f hd sub canon form use)
 openErasedUseAt c g g' k0 e0 (ECoAppR f co) hd sub canon (ErasedBetaCoAppR form) (TUOCoAppR use) =
     case erasedUseType g f form use of
@@ -2319,9 +2320,9 @@ data MultAppTree sig g e a d where
         MultAppTree sig g f (TAll mode mf k b) d ->
         MultAppTree sig g (ETApp f u) (instTy b u) d
     MultAppCo ::
-        forall {sig} {g} {d} {f} {l} {r} {co}.
+        forall {sig} {g} {d} {f} {k1} {k2} {l} {r} {co}.
         foreach (b :: Ty) ->
-        MultAppTree sig g f (TCoArr l r b) d ->
+        MultAppTree sig g f (TCoArr k1 k2 l r b) d ->
         MultAppTree sig g (ECoApp f co) (instCo b co) d
     MultAppRep ::
         forall {sig} {g} {d} {f} {l} {r} {co}.
@@ -2352,9 +2353,11 @@ data MultAppTree sig g e a d where
         SubUsage u UZero ->
         MultAppTree sig g (ETLam mode k body) (TAll mode (TTm (EMatch Unmatchable)) k a) d
     MultAppCoLam ::
+        Is k1 ->
+        Is k2 ->
         MultAppTree sig (ECoer l r : g) body a (u : d) ->
         SubUsage u UZero ->
-        MultAppTree sig g (ECoLam l r body) (TCoArr l r a) d
+        MultAppTree sig g (ECoLam l r body) (TCoArr k1 k2 l r a) d
     MultAppRepLam ::
         MultAppTree sig (ECoerR l r : g) body a (u : d) ->
         SubUsage u UZero ->
@@ -2457,7 +2460,7 @@ data MultSlots sig g slots xs kos es env delta where
         MultSlots sig g (SEx k : slots) (x : xs) kos es env delta
     MultSlotsEq ::
         MultSlots sig g slots xs kos es (ArgCo ko : env) delta ->
-        MultSlots sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env delta
+        MultSlots sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env delta
     MultSlotsEqR ::
         MultSlots sig g slots xs kos es env delta ->
         MultSlots sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env delta
@@ -2554,7 +2557,7 @@ multTreeUsage (MultAppOrder f) = TUOSizeOrdApp (multTreeUsage f)
 multTreeUsage (MultAppLam _ grade _ _ _ parsed body sub) = TUOLam (Is grade) parsed (multTreeUsage body) sub
 multTreeUsage (MultAppLamR _ grade _ _ _ parsed body sub) = TUOLamR (Is grade) parsed (multTreeUsage body) sub
 multTreeUsage (MultAppTLam body sub) = TUOTLam (multTreeUsage body) sub
-multTreeUsage (MultAppCoLam body sub) = TUOCoLam (multTreeUsage body) sub
+multTreeUsage (MultAppCoLam ik1 ik2 body sub) = TUOCoLam ik1 ik2 (multTreeUsage body) sub
 multTreeUsage (MultAppRepLam body sub) = TUOCoLamR (multTreeUsage body) sub
 multTreeUsage (MultAppOrderLam _ body sub) = TUOSizeOrdLam (multTreeUsage body) sub
 multTreeUsage (MultAppCon decl ctor slots) = TUOCon decl ctor (multSlotsUsage slots)
@@ -2653,7 +2656,7 @@ recoverMultAppTree sig g e wf typing use = case e of
     ECoApp f _ -> case (typing, use) of
         (TyCoApp fnTy _, TUOCoApp fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
             Just (Refl, fn) -> case typeOfD sig g f fnTy of
-                Is (TCoArr _ _ b) -> Just (Refl, MultAppCo b fn)
+                Is (TCoArr _ _ _ _ b) -> Just (Refl, MultAppCo b fn)
             Nothing -> Nothing
     ECoAppR f _ -> case (typing, use) of
         (TyCoAppR fnTy _, TUOCoAppR fnUse) -> case recoverMultAppTree sig g f wf fnTy fnUse of
@@ -2700,10 +2703,14 @@ recoverMultAppTree sig g e wf typing use = case e of
                 Just (Refl, tree) -> Just (Refl, MultAppTLam tree headBound)
                 Nothing -> Nothing
     ECoLam l r body -> case (typing, use) of
-        (TyCoLam kl kr _ bodyTy, TUOCoLam bodyUse headBound) ->
-            case recoverMultAppTree sig (ECoer l r : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
-                Just (Refl, tree) -> Just (Refl, MultAppCoLam tree headBound)
-                Nothing -> Nothing
+        (TyCoLam _ _ kl kr _ bodyTy, TUOCoLam (Is k1') (Is k2') bodyUse headBound) ->
+            case (kindOfD sig g l kl, kindOfD sig g r kr) of
+                (Is k1, Is k2) -> case (eqKind k1 k1', eqKind k2 k2') of
+                    (Just Refl, Just Refl) ->
+                        case recoverMultAppTree sig (ECoer l r : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
+                            Just (Refl, tree) -> Just (Refl, MultAppCoLam (Is k1) (Is k2) tree headBound)
+                            Nothing -> Nothing
+                    _ -> Nothing
     ECoLamR l r body -> case (typing, use) of
         (TyCoLamR kl kr _ bodyTy, TUOCoLamR bodyUse headBound) ->
             case recoverMultAppTree sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
@@ -2824,7 +2831,7 @@ recoverMultSlots sig g (SEx _ : slots) (x : xs) kos es env wf (SlotsEx _ restTy)
     case recoverMultSlots sig g slots xs kos es (ArgTy x : env) wf restTy restUse of
         Just rest -> Just (MultSlotsEx rest)
         Nothing -> Nothing
-recoverMultSlots sig g (SEq _ : slots) xs (RANom co : kos) es env wf (SlotsEq _ restTy) (TSUEq restUse) =
+recoverMultSlots sig g (SEq _ _ _ : slots) xs (RANom co : kos) es env wf (SlotsEq _ restTy) (TSUEq restUse) =
     case recoverMultSlots sig g slots xs kos es (ArgCo co : env) wf restTy restUse of
         Just rest -> Just (MultSlotsEq rest)
         Nothing -> Nothing
@@ -2851,7 +2858,7 @@ recoverMultSlots _ _ [] (_ : _) _ _ _ _ ok _ = case ok of {}
 recoverMultSlots _ _ [] [] (_ : _) _ _ _ ok _ = case ok of {}
 recoverMultSlots _ _ [] [] [] (_ : _) _ _ ok _ = case ok of {}
 recoverMultSlots _ _ (SEx _ : _) [] _ _ _ _ ok _ = case ok of {}
-recoverMultSlots _ _ (SEq _ : _) _ [] _ _ _ ok _ = case ok of {}
+recoverMultSlots _ _ (SEq _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlots _ _ (SEqR _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlots _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlots _ _ (SPrimField _ : _) _ _ [] _ _ ok _ = case ok of {}
@@ -3040,13 +3047,13 @@ openMultAppTree sig c g g' k0 e0 m e sub mult tree = case tree of
                         (TUOTLam old headBound)
                         (TUOTLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                         rest
-    MultAppCoLam child headBound -> case e of
+    MultAppCoLam (Is k1) (Is k2) child headBound -> case e of
         ECoLam l r body -> case shiftCohEvidence Zero k0 e0 of
             Refl -> case openMultAppTreeUnder sig c g g' k0 e0 m (ECoer l r) body sub mult child of
                 InstantiatedAppUse old new (SCCons _ middle headUse rest) ->
                     InstantiatedAppUse
-                        (TUOCoLam old headBound)
-                        (TUOCoLam new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
+                        (TUOCoLam (Is k1) (Is k2) old headBound)
+                        (TUOCoLam (Is (substKind c (cohEvidence k0 e0) k1)) (Is (substKind c (cohEvidence k0 e0) k2)) new (subUsageTrans middle headUse (subUsageSubst (subLevel (lenCtx g) c) m headBound)))
                         rest
     MultAppRepLam child headBound -> case e of
         ECoLamR l r body -> case shiftCohEvidence Zero k0 e0 of
@@ -3278,7 +3285,7 @@ openMultSlots sig c g g' k0 e0 m slots xs kos es env sub mult tree = case tree o
             x : moreXs -> case openMultSlots sig c g g' k0 e0 m more moreXs kos es (ArgTy x : env) sub mult rest of
                 InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUEx oldR) (TSUEx newR) bound
     MultSlotsEq rest -> case slots of
-        SEq _ : more -> case kos of
+        SEq _ _ _ : more -> case kos of
             RANom co : moreKos -> case openMultSlots sig c g g' k0 e0 m more xs moreKos es (ArgCo co : env) sub mult rest of
                 InstantiatedMultSlots oldR newR bound -> InstantiatedMultSlots (TSUEq oldR) (TSUEq newR) bound
     MultSlotsEqR rest -> case slots of
@@ -3807,8 +3814,10 @@ data MultAbsurdBranch sig g e a where
         MultAbsurdBranch sig (EType k : g) body b ->
         MultAbsurdBranch sig g (ETLam tm k body) (TAll tm (TTm (EMatch Unmatchable)) k b)
     MABCoLam ::
+        Is k1 ->
+        Is k2 ->
         MultAbsurdBranch sig (ECoer t1 t2 : g) body b ->
-        MultAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr t1 t2 b)
+        MultAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b)
     MABCoLamR ::
         MultAbsurdBranch sig (ECoerR t1 t2 : g) body b ->
         MultAbsurdBranch sig g (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
@@ -3849,8 +3858,10 @@ instantiateAbsurdMultTree sig g (ETLam _ k body) delta (MABTLam ab) bf sl =
     MultAppTLam
         (instantiateAbsurdMultTree sig (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (EType k) UZero sl))
         SUZero
-instantiateAbsurdMultTree sig g (ECoLam t1 t2 body) delta (MABCoLam ab) bf sl =
+instantiateAbsurdMultTree sig g (ECoLam t1 t2 body) delta (MABCoLam ik1 ik2 ab) bf sl =
     MultAppCoLam
+        ik1
+        ik2
         (instantiateAbsurdMultTree sig (ECoer t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoer t1 t2) UZero sl))
         SUZero
 instantiateAbsurdMultTree sig g (ECoLamR t1 t2 body) delta (MABCoLamR ab) bf sl =
@@ -3892,8 +3903,8 @@ multTreeType _ _ (ELam tm _ _ _) (MultAppLam p _ dom r _ _ _ _) = Is (TArr tm (T
 multTreeType _ _ (ELamR tm vis _ _ _) (MultAppLamR p _ dom r _ _ _ _) = Is (mkRetFun tm vis p dom r)
 multTreeType sig g (ETLam tm k body) (MultAppTLam b _) = case multTreeType sig (EType k : g) body b of
     Is r -> Is (TAll tm (TTm (EMatch Unmatchable)) k r)
-multTreeType sig g (ECoLam l r body) (MultAppCoLam b _) = case multTreeType sig (ECoer l r : g) body b of
-    Is a -> Is (TCoArr l r a)
+multTreeType sig g (ECoLam l r body) (MultAppCoLam (Is k1) (Is k2) b _) = case multTreeType sig (ECoer l r : g) body b of
+    Is a -> Is (TCoArr k1 k2 l r a)
 multTreeType sig g (ECoLamR l r body) (MultAppRepLam b _) = case multTreeType sig (ECoerR l r : g) body b of
     Is a -> Is (TCoArrR l r a)
 multTreeType _ _ (ESizeOrdLam p _) (MultAppOrderLam r _ _) = Is (TSizeArr p r)
@@ -4103,7 +4114,7 @@ checkMultSlots sig g (SEx _ : slots) (x : xs) kos es env (SlotsEx _ rest) =
     case checkMultSlots sig g slots xs kos es (ArgTy x : env) rest of
         Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsEx dr))
         Nothing -> Nothing
-checkMultSlots sig g (SEq _ : slots) xs (RANom ko : kos) es env (SlotsEq _ rest) =
+checkMultSlots sig g (SEq _ _ _ : slots) xs (RANom ko : kos) es env (SlotsEq _ rest) =
     case checkMultSlots sig g slots xs kos es (ArgCo ko : env) rest of
         Just (CheckedMultSlots d dr) -> Just (CheckedMultSlots d (MultSlotsEq dr))
         Nothing -> Nothing
@@ -4138,7 +4149,7 @@ checkMultSlots _ _ [] (_ : _) _ _ _ ok = case ok of {}
 checkMultSlots _ _ [] [] (_ : _) _ _ ok = case ok of {}
 checkMultSlots _ _ [] [] [] (_ : _) _ ok = case ok of {}
 checkMultSlots _ _ (SEx _ : _) [] _ _ _ ok = case ok of {}
-checkMultSlots _ _ (SEq _ : _) _ [] _ _ ok = case ok of {}
+checkMultSlots _ _ (SEq _ _ _ : _) _ [] _ _ ok = case ok of {}
 checkMultSlots _ _ (SEqR _ : _) _ [] _ _ ok = case ok of {}
 checkMultSlots _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ ok = case ok of {}
 checkMultSlots _ _ (SPrimField _ : _) _ _ [] _ ok = case ok of {}
@@ -4377,13 +4388,15 @@ checkMultAppTreeRes sig g e d = case e of
                     AllParts _ _ b -> Just (MTRConcrete (Is (instTy b t)) de (MultAppType b tE))
             Nothing -> Nothing
     ECoLam t1 t2 body -> case d of
-        TyCoLam _ _ _ db -> case checkMultAppTreeRes sig (ECoer t1 t2 : g) body db of
-            Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TCoArr t1 t2 b)) (MABCoLam ab))
-            Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 UZero of
-                Just sub -> Just (MTRConcrete (Is (TCoArr t1 t2 b)) db' (MultAppCoLam tB sub))
-                Nothing -> Nothing
-            Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
-            Nothing -> Nothing
+        TyCoLam _ _ kt1 kt2 _ db -> case kindOfD sig g t1 kt1 of
+            Is k1 -> case kindOfD sig g t2 kt2 of
+                Is k2 -> case checkMultAppTreeRes sig (ECoer t1 t2 : g) body db of
+                    Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TCoArr k1 k2 t1 t2 b)) (MABCoLam (Is k1) (Is k2) ab))
+                    Just (MTRConcrete (Is b) (d0 : db') tB) -> case checkSubUsage d0 UZero of
+                        Just sub -> Just (MTRConcrete (Is (TCoArr k1 k2 t1 t2 b)) db' (MultAppCoLam (Is k1) (Is k2) tB sub))
+                        Nothing -> Nothing
+                    Just (MTRConcrete _ [] tB) -> case typedUsageLen (multTreeUsage tB) of {}
+                    Nothing -> Nothing
     ECoLamR t1 t2 body -> case d of
         TyCoLamR _ _ _ db -> case checkMultAppTreeRes sig (ECoerR t1 t2 : g) body db of
             Just (MTRAbsurd (Is b) ab) -> Just (MTRAbsurd (Is (TCoArrR t1 t2 b)) (MABCoLamR ab))
@@ -5017,7 +5030,7 @@ preserveNeedLiftTApp sig g dom b t kind (LiveLet kmp kdom rhs body q grade rhsUs
 preserveNeedLiftCoApp ::
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (b :: Ty) (co :: Co) ->
     CoHas sig g co l r ->
-    LiveLet sig g mp dom rhs f (TCoArr l r b) budget ->
+    LiveLet sig g mp dom rhs f (TCoArr k1 k2 l r b) budget ->
     LiveNeedStep sig g (ECoApp (ELet mp dom rhs f) co) (ELet mp dom rhs (ECoApp f (shiftCo Zero co))) (instCo b co) budget
 preserveNeedLiftCoApp sig g dom b co evidence (LiveLet kmp kdom rhs body q grade rhsUse bodyUse binderUse index) =
     case shiftTyInstCo Zero b co of
@@ -5528,10 +5541,10 @@ data NeedSlotFloat sig g dom mp rhs slots xs kos es fs env bound where
         NeedSlotFloat sig g dom mp rhs slots xs kos es fs (ArgTy x : env) dr ->
         NeedSlotFloat sig g dom mp rhs (SEx k : slots) (x : xs) kos es fs env dr
     FloatPastEq ::
-        forall {sig} {g} {dom} {mp} {rhs} {xs} {es} {fs} {env} {dr} {slots} {kos} {l} {r}.
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {es} {fs} {env} {dr} {slots} {kos} {k1} {k2} {l} {r}.
         foreach (co :: Co) ->
         NeedSlotFloat sig g dom mp rhs slots xs kos es fs (ArgCo co : env) dr ->
-        NeedSlotFloat sig g dom mp rhs (SEq (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
+        NeedSlotFloat sig g dom mp rhs (SEq k1 k2 (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
     FloatPastEqR ::
         NeedSlotFloat sig g dom mp rhs slots xs kos es fs env dr ->
         NeedSlotFloat sig g dom mp rhs (SEqR (MkEqn l r) : slots) xs (RARep co : kos) es fs env dr
@@ -5548,7 +5561,7 @@ weakenSlotUsage ::
 weakenSlotUsage g dom [] _ _ _ _ _ (TSUNil _) = TSUNil (Is (ETerm dom : g))
 weakenSlotUsage g dom (SEx _ : slots) env (x : xs) kos es forms (TSUEx uses) =
     TSUEx (weakenSlotUsage g dom slots (ArgTy x : env) xs kos es forms uses)
-weakenSlotUsage g dom (SEq _ : slots) env xs (RANom co : kos) es forms (TSUEq uses) =
+weakenSlotUsage g dom (SEq _ _ _ : slots) env xs (RANom co : kos) es forms (TSUEq uses) =
     TSUEq (weakenSlotUsage g dom slots (ArgCo co : env) xs kos es forms uses)
 weakenSlotUsage g dom (SEqR _ : slots) env xs (RARep _ : kos) es forms (TSUEqR uses) =
     TSUEqR (weakenSlotUsage g dom slots env xs kos es forms uses)
@@ -5638,7 +5651,7 @@ slotFloatTarget g dom (SEx k : slots) env (_ : xs) kos (FloatPastEx x step) (Slo
             KTy _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyK lf)
             KFun _ _ _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf)
             KCoFun _ _ _ -> SlotFloatResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf)
-slotFloatTarget g dom (SEq _ : slots) env xs (_ : kos) (FloatPastEq co step) (SlotsEq typing weakened) =
+slotFloatTarget g dom (SEq _ _ _ : slots) env xs (_ : kos) (FloatPastEq co step) (SlotsEq typing weakened) =
     case slotFloatTarget g dom slots (ArgCo co : env) xs kos step weakened of
         SlotFloatResult kind rhs rhsUse types uses bound lf ->
             SlotFloatResult kind rhs rhsUse (SlotsEq typing types) (TSUEq uses) bound (LFAfterErased EraseCo lf)

@@ -1460,13 +1460,15 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   `CoAllDom`, and `AdjustedBody` are retired. `TCast :: Ty -> KCo -> Ty`
   (`KCast`) and `CoGReflFun :: Ty -> KCo -> Co` (`CGReflFun`) cast forward
   from `k1` to `k2` along a `KCo`.
-* **Scoping boundary (Option A, deferred to Slice 11c):** the kernel omits an
-  irreducible `KCoKind` constructor (Pico `Co_Kind`, extracting a kind coercion
-  from an arbitrary heterogeneous `Co`), because its soundness in `Complete`
-  requires proposition regularity (Lemma C.44) and kind-joinability completeness
-  (Lemma C.62 part 2). `DHCore.DepImport` translates reducible `R.KindCo` forms
-  (`Refl`, `GRefl`, `SymCo`, `TransCo`, `SubCo`, and homogeneous coercions) and
-  rejects irreducible heterogeneous `R.KindCo` cleanly.
+* **Irreducible `KCoKind` (closed in Slice 11c, `.ohs` format v24):** Slice 9b
+  item 3 initially omitted irreducible `KCoKind` (Pico `Co_Kind`) under Option A
+  until Slice 11c proved proposition regularity (Lemma C.44) and unconditional
+  kind-joinability completeness (Lemma C.62 part 2). Slice 11c adds
+  `KCoKind Co` (`KCKind`) together with endpoint kinds on `TCoArr`/`SEq`,
+  matchability flag on `TDelayed`/`CCTDelay`, and `.ohs` format v24 (`ohsVersion = 24`)
+  with lossless `.dhs` syntax (`kkind c`, `~@k1 @k2`, and `Delayed @mf`).
+  `DHCore.DepImport` translates reducible `R.KindCo` forms compactly and emits
+  `KCoKind` for irreducible heterogeneous nominal `R.KindCo`.
 * **`.ohs` format v7 (`ohsVersion = 7`) and lossless `.dhs`:** adds `NKCoRefl`
   through `NKCoAllDom`, `NCoKindDom`, `NCoAllD`, and `NRCoAllD`, updates
   `NTCast` and `NCoGReflFun` to `KCo`, and retires `NCoAllDom`, `NCoAllFunFlag`,
@@ -1619,7 +1621,7 @@ Status values:
 | C.59 | Coercion substitution/erasure (`⌊τ[γ/c]⌋ = ⌊τ⌋`) | `DHCore.Dep.Erase.eraseSubstTy`, `eraseSubstE` | `differs` (single-namespace coercion binders substitute a coherent `unitBody` dummy and shift higher indices rather than leaving `eraseTy` unchanged; tracked in 11d) |
 | C.60 | Type constant kinds shape | `DHCore.Dep.AppendixC.KindComplete` (`TConSpineKind`, `tConSpineKindShape`, `declKindJoinNom`, `declArgKindJoinNom`) | `exact` (splits any rigid type-constructor spine `tConApp d ts` into prefix `KArgs` and remaining instantiated `declKind`, with joinability corollaries for spine kinds and spine argument kinds) |
 | C.61 | Def: Joinability | `DHCore.Dep.Par.JoinNom`, `JoinRep` | `exact` |
-| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete` (`completeNDevoid`, `completeRDevoid`, `completeKCoDevoid`, `completeN`, `completeR`, `completeKCo`); `DHCore.Dep.AppendixC.KindComplete` (`KindCompleteCo`, `completeCoKindDevoid`, `completeCoKind`, `completeAppLKind`, `completeAppRKind`, `completeDelayedFnKind`, `c62BoxRepUnsound`, `c62BoxLeastRoles`, `c62LamBoxPhantUnsound`, `c62LamBoxRepUnsound`, `c62LamBoxLeastRoles`, `c62CastRBoxPhantUnsound`, `c62CastRBoxRepUnsound`, `c62CastRBoxLeastRoles`) | `differs (11c-4 Part 2 tracks TCoArr endpoint kinds and KCoKind)` (part 1 holds unconditionally for `CoHas`, `RCoHas`, and `KCoHas` under per-coercion `AllAlmostDevoid`/`AllAlmostDevoidR`/`AllAlmostDevoidK`; part 2 kind joinability holds across the sound nominal fragment `KindCompleteCo` — including rigid and non-hidden `CAppL`/`CAppR`, `CNthCon` via C.60, `CNthPro`, `CAppE`, `CCall`, and all congruence/binder rules. Both role-soundness prerequisites are closed and match GHC: strengthened `RSField` (`fieldSlotRole`) forces `RNom` on dependent fields (`c62BoxRepUnsound`, `c62BoxLeastRoles`), and strengthened `RoleExpr` (`RoleRCo`, `RoleRArgs`, `RoleSubMultCo`, `RoleSizeSubEv`, `RoleCloseCoTarget`) forces `RNom` on type-level expression annotations and representational/subtyping casts (`c62LamBox*`, `c62CastRBox*`). Stage 11c-4 Part 2 remains for `TCoArr` endpoint kinds (`CCoArrL`/`CCoArrR`), `CFieldR` kind joinability, and irreducible `KCoKind`) |
+| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete` (`completeNDevoid`, `completeRDevoid`, `completeKCoDevoid`, `completeCoKindDevoid`, `completeN`, `completeR`, `completeKCo`, `completeCoKind`); `DHCore.Dep.AppendixC.KindComplete` (`completeCoKindDevoid`, `completeCoKind`, `c62BoxRepUnsound`, `c62BoxLeastRoles`, `c62LamBoxPhantUnsound`, `c62LamBoxRepUnsound`, `c62LamBoxLeastRoles`, `c62CastRBoxPhantUnsound`, `c62CastRBoxRepUnsound`, `c62CastRBoxLeastRoles`) | `exact` (both parts hold unconditionally across all 48 `CoHas` rules, all 8 `KCoHas` rules including irreducible `KCoKind` / `KCKind`, and all `RCoHas` rules under per-coercion `AllAlmostDevoid`/`AllAlmostDevoidR`/`AllAlmostDevoidK`, mutually in `DHCore.Dep.Complete`. Endpoint kinds on `TCoArr`/`SEq`, matchability flags on `TDelayed`/`CCTDelay`, `MatchHeads` on `CAppL`/`CAppR`, `SameKindTag` on `CCod`, and strengthened `RSField` + `RoleExpr`/`RoleRCo` close `CCoArrL`/`CCoArrR`, `CDelayedFn`, `CFieldR`, `CAppL`/`CAppR`, `CCod`, `CKindDom`, and `KCKind`) |
 | C.63 | Def: Erased values | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromVarNom`) | `differs` (no separate `ErasedValue` predicate; head preservation is stated per constructor of `U`) |
 | C.64 | Def: Consistency over erased types | `DHCore.Dep.Complete` | `differs` (omits an intermediate `∝` relation and proves head agreement/disjointness directly from `JoinNom`/`JoinRep`) |
 | C.65 | Consistency is reflexive | `DHCore.Dep.Par.joinNomRefl`, `joinRepRefl` | `differs` (subsumed by joinability reflexivity; no `∝` relation) |

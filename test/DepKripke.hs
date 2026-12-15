@@ -106,8 +106,8 @@ compLiftStep = Refl
 
 -- | Instance of the composition law in the Lift after Step case, on a type with a binder.
 compLiftStepTy ::
-    wkTyAt (compWk (WkLift (WkStep WkId)) (WkStep WkId)) Zero (TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))
-        :~: wkTyAt (WkLift (WkStep WkId)) Zero (wkTyAt (WkStep WkId) Zero (TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))))
+    wkTyAt (compWk (WkLift (WkStep WkId)) (WkStep WkId)) Zero (TCoArr KType KType (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))
+        :~: wkTyAt (WkLift (WkStep WkId)) Zero (wkTyAt (WkStep WkId) Zero (TCoArr KType KType (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))))
 compLiftStepTy = Refl
 
 -- | logrel-mltt @wkVar@ (Definition/Untyped.agda), as a reference.
@@ -131,7 +131,7 @@ sampleTys :: List Ty
 sampleTys =
     [ TVar Zero
     , TVar (Succ (Succ Zero))
-    , TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))
+    , TCoArr KType KType (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))
     ]
 
 -- | 'wkVarAt' at cutoff 0 agrees with logrel-mltt @wkVar@.
@@ -280,8 +280,8 @@ testInh =
         , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
         , MkDecl [] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
         , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
-        , MkDecl [] [MkCon [SEq (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
-        , MkDecl [] [MkCon [], MkCon [SEq (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        , MkDecl [] [MkCon [SEq KType KType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        , MkDecl [] [MkCon [], MkCon [SEq KType KType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
         ]
         == [0, 0, 0, 2, 2, 2, 2, 2, 2, 2]
 

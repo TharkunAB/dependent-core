@@ -10,8 +10,8 @@ data Bool where {
 };
 
 data Vec (a :: Type) (n :: Nat) where {
-    VNil :: (n ~ 'Z) => Vec a n;
-    VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n;
+    VNil :: (n ~@Nat @Nat 'Z) => Vec a n;
+    VCons :: forall (m :: Nat). (n ~@Nat @Nat 'S m) => a -> Vec a m -> Vec a n;
 };
 
 def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a =

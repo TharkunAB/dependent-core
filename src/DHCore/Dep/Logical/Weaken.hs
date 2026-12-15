@@ -95,7 +95,7 @@ import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShif
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..), tyWk (..))
+import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..), tyWk (..), wfResultKindWk (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -159,8 +159,15 @@ logicalHasTypeWk sig c g (ETApp e t) ins (LTyTAppType de kt) = case allBody (tyO
         Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t) of
             Refl -> case shiftUnreflect c t of
                 Refl -> LTyTAppType (logicalHasTypeWk sig c g e ins de) (logicalKindWk sig c g t ins kt)
-logicalHasTypeWk sig c g (ECoLam t1 t2 body) ins (LTyCoLam k1 k2 kb db) = case tyOf sig (ECoer t1 t2 : g) body db of
-    Is b -> LTyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (logicalKindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb) (logicalHasTypeWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
+logicalHasTypeWk sig c g (ECoLam t1 t2 body) ins (LTyCoLam wrk1 wrk2 k1 k2 kb db) = case (kindOfD sig g t1 k1, kindOfD sig g t2 k2, tyOf sig (ECoer t1 t2 : g) body db) of
+    (Is kk1, Is kk2, Is b) ->
+        LTyCoLam
+            (wfResultKindWk sig c g kk1 ins wrk1)
+            (wfResultKindWk sig c g kk2 ins wrk2)
+            (kindWk sig c g t1 ins k1)
+            (kindWk sig c g t2 ins k2)
+            (logicalKindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
+            (logicalHasTypeWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
 logicalHasTypeWk sig c g (ECoLamR t1 t2 body) ins (LTyCoLamR k1 k2 kb db) = case tyOf sig (ECoerR t1 t2 : g) body db of
     Is b -> LTyCoLamR (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (logicalKindWk sig (Succ c) (ECoerR t1 t2 : g) b (InsS ins) kb) (logicalHasTypeWk sig (Succ c) (ECoerR t1 t2 : g) body (InsS ins) db)
 logicalHasTypeWk sig c g (ECoApp f co) ins (LTyCoApp df dco) = case coArrBody (tyOf sig g f df) of
@@ -436,7 +443,7 @@ logicalSlotsOkWkEnv _ _ _ [] [] [] [] _ _ LSlotsNil = LSlotsNil
 logicalSlotsOkWkEnv sig c g (SEx k : slots) (x : xs) kos es env ins (LSlotsExIdx kx rest) =
     case shiftParamsDK Zero c env k of
         Refl -> LSlotsExIdx (kindWk sig c g x ins kx) (logicalSlotsOkWkEnv sig c g slots xs kos es (ArgTy x : env) ins rest)
-logicalSlotsOkWkEnv sig c g (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (LSlotsEq dk rest) =
+logicalSlotsOkWkEnv sig c g (SEq _ _ (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (LSlotsEq dk rest) =
     case shiftParamsDTy Zero c env l of
         Refl -> case shiftParamsDTy Zero c env rt of
             Refl -> LSlotsEq (coWk sig c g k ins dk) (logicalSlotsOkWkEnv sig c g slots xs kos es (ArgCo k : env) ins rest)

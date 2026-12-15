@@ -14,8 +14,9 @@ import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm,
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
-import DHCore.Dep.Prim (PrimTy (PInt))
+import DHCore.Dep.Prim (PrimTy (PInt), litType)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
@@ -115,12 +116,12 @@ sigTag =
     , MkDecl [natK] [MkCon [SField TMultMany (TCon n1)]]
     , MkDecl
         [KType, natK]
-        [ MkCon [SEq (MkEqn (TVar n0) proZ)]
-        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
+        [ MkCon [SEq natK natK (MkEqn (TVar n0) proZ)]
+        , MkCon [SEx natK, SEq natK natK (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
         ]
-    , MkDecl [natK] [MkCon [SEx natK, SField TMultMany (TCon n0), SEq (MkEqn (TVar n2) (proS (TVar n1))), SField TMultMany (TCon n1)]]
+    , MkDecl [natK] [MkCon [SEx natK, SField TMultMany (TCon n0), SEq natK natK (MkEqn (TVar n2) (proS (TVar n1))), SField TMultMany (TCon n1)]]
     , MkDecl [] [MkCon [SField TMultMany (TCon n0), SEx natK, SField TMultMany (tagTy (TVar n0))]]
-    , MkDecl [natK] [MkCon [SField TMultMany (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TCon n1)]]
+    , MkDecl [natK] [MkCon [SField TMultMany (TCon n0), SEq natK natK (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TCon n1)]]
     , MkNewDecl [] natTy
     , MkNewDecl [KType] (TArr ModeP unmatchableTy TMultMany (TVar n0) (TVar n0))
     , MkNewDecl [natK] (tagTy (TVar n0))
@@ -399,7 +400,7 @@ coFunCastE :: Expr
 coFunCastE =
     ECastR
         (ECoLam proZ proZ zeroE)
-        (RCoSub (CoRefl (TCoArr proZ proZ natTy)))
+        (RCoSub (CoRefl (TCoArr natK natK proZ proZ natTy)))
 
 -- | A vector of one @Age@ element coerced to @Vec Nat (S Z)@.
 oneAgeToNatE :: Expr
@@ -573,6 +574,8 @@ tyTests =
                     TMultMany
                     funTy
                     ( TCoArr
+                        natK
+                        natK
                         (TVar n1)
                         proZ
                         ( TArr
@@ -650,7 +653,7 @@ tyTests =
     , TyTest
         "a congruence into a call by an equation"
         (ETLam ModeP natK (ECoLam (TVar n0) proZ (ELam ModeP TMultMany (tagTy (TTm (EApp idE (EVar n1)))) (ECast (EVar n0) (CoCon n2 [CoCall idE [CoVar n1]])))))
-        (Just (TAll ModeP unmatchableTy natK (TCoArr (TVar n0) proZ (TArr ModeP unmatchableTy TMultMany (tagTy (TTm (EApp idE (EVar n1)))) (tagTy (TTm (EApp idE zeroE)))))))
+        (Just (TAll ModeP unmatchableTy natK (TCoArr natK natK (TVar n0) proZ (TArr ModeP unmatchableTy TMultMany (tagTy (TTm (EApp idE (EVar n1)))) (tagTy (TTm (EApp idE zeroE)))))))
     , TyTest
         "a closed congruence into a call"
         (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl proZ]]))
@@ -706,7 +709,7 @@ tyTests =
     , TyTest "coerce Endo Age to Endo Nat and unwrap" endoIncNatE (Just (TArr ModeP unmatchableTy TMultMany natTy natTy))
     , TyTest "coerce dependent function via RCoPi" tagWE (Just (TPi ModeP Required TMultMany natTy (tagWTy (TVar n0))))
     , TyTest "coerce polymorphic function via RCoAll" polyAgeE (Just (TAll ModeP unmatchableTy KType (TArr ModeP unmatchableTy TMultMany (TVar n0) ageTy)))
-    , TyTest "coerce coercion lambda via RCoSub" coFunCastE (Just (TCoArr proZ proZ natTy))
+    , TyTest "coerce coercion lambda via RCoSub" coFunCastE (Just (TCoArr natK natK proZ proZ natTy))
     , TyTest "coerce Vec Age (S Z) to Vec Nat (S Z)" oneAgeToNatE (Just (vecTy natTy (proS proZ)))
     , TyTest "recursive newtype self-application" (EApp (ECastR constRecE (RCoNew n10 [])) constRecE) (Just boolTy)
     , TyTest "CoStep through representational cast in a type index" ageStepTagE (Just (tagTy proZ))
@@ -792,7 +795,7 @@ sigTests =
         "accept promoted constructor of datatype with newtype field"
         (sigTag ++ [MkDecl [] [MkCon [], MkCon [SField TMultMany ageTy]]])
         (ECoLam (TPro (Succ n11) n0 [] []) (TPro (Succ n11) n0 [] []) trueE)
-        (Just (TCoArr (TPro (Succ n11) n0 [] []) (TPro (Succ n11) n0 [] []) boolTy))
+        (Just (TCoArr (KTy (TCon (Succ n11))) (KTy (TCon (Succ n11))) (TPro (Succ n11) n0 [] []) (TPro (Succ n11) n0 [] []) boolTy))
     , SigTest
         "reject promoted constructor of non-vanilla GADT (Vec)"
         sigTag
@@ -817,7 +820,7 @@ sigTests =
                         [ SField TMultMany (TArr ModeP unmatchableTy TMultMany (TVar n1) (tagTy (TVar n0)))
                         , SField TMultMany (TAll ModeP unmatchableTy KType (TArr ModeP unmatchableTy TMultMany (TVar n0) (TVar n3)))
                         , SField TMultMany (TPi ModeP Required TMultMany natTy (tagTy (TVar n0)))
-                        , SField TMultMany (TCoArr (TVar n3) proZ boolTy)
+                        , SField TMultMany (TCoArr natK natK (TVar n3) proZ boolTy)
                         ]
                     ]
                ]
@@ -881,7 +884,7 @@ sigTests =
                 )
             )
         )
-    , SigTest "accept heterogeneous nominal ECoLam (Nat ~ 'Z)" sigTypeEq (ECoLam natTy proZ trueE) (Just (TCoArr natTy proZ boolTy))
+    , SigTest "accept heterogeneous nominal ECoLam (Nat ~ 'Z)" sigTypeEq (ECoLam natTy proZ trueE) (Just (TCoArr KType natK natTy proZ boolTy))
     , SigTest "reject EAbsurd on identical datatype head (Nat ~ Nat)" sigTypeEq (EAbsurd boolTy (CoRefl natTy)) Nothing
     , SigTest "reject EAbsurd on identical arrow head" sigTypeEq (EAbsurd boolTy (CoRefl (TArr ModeP unmatchableTy TMultMany natTy boolTy))) Nothing
     , SigTest "reject CoDom on non-arrow" sigTypeEq (ECast zeroE (CoDom (CoRefl natTy))) Nothing
@@ -970,9 +973,9 @@ hoBoxCastApplyE =
 sigTypeEq :: Sig
 sigTypeEq =
     sigTag
-        ++ [ MkDecl [KType, KType] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
-           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) boolTy)]]
-           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) natTy), SField TMultMany (TVar n1)]]
+        ++ [ MkDecl [KType, KType] [MkCon [SEq KType KType (MkEqn (TVar n1) (TVar n0))]]
+           , MkDecl [KType] [MkCon [SEq KType KType (MkEqn (TVar n0) boolTy)]]
+           , MkDecl [KType] [MkCon [SEq KType KType (MkEqn (TVar n0) natTy), SField TMultMany (TVar n1)]]
            ]
 
 tyEqTy :: Ty -> Ty -> Ty
@@ -1085,7 +1088,7 @@ litApartTest name a b succeeds =
     let l = TTm (ELit a)
         r = TTm (ELit b)
         term = ECoLam l r (EAbsurd boolTy (CoVar n0))
-     in TyTest name term (if succeeds then Just (TCoArr l r boolTy) else Nothing)
+     in TyTest name term (if succeeds then Just (TCoArr (KTy (TPrim (litType a))) (KTy (TPrim (litType b))) l r boolTy) else Nothing)
 
 absurdTBE :: Expr
 absurdTBE = ELam ModeP TMultMany (tbTy natTy) (ECase TMultMany (EVar n0) boolTy [ECoLam natTy boolTy (EAbsurd boolTy (CoVar n0))])
@@ -1257,7 +1260,7 @@ pushRCoFieldKTypeE =
 pushRCoArrKTypeE :: Expr
 pushRCoArrKTypeE =
     ECoApp
-        (ECastR (ECoLam natTy natTy zeroE) (RCoSub (CoRefl (TCoArr natTy natTy natTy))))
+        (ECastR (ECoLam natTy natTy zeroE) (RCoSub (CoRefl (TCoArr KType KType natTy natTy natTy))))
         (CoRefl natTy)
 
 {- | @sigTag@ extended with Slice 6b declarations exercising dependent parameter
@@ -1273,8 +1276,8 @@ GHC-aligned role checking:
 sigSlice6b :: Sig
 sigSlice6b =
     sigTag
-        ++ [ MkDecl [KType, KTy (TVar n0), KTy (TVar n1)] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
-           , MkDecl [KType, KTy (TVar n0)] [MkCon [SField TMultMany (TVar n1), SEq (MkEqn (TVar n1) (TVar n0))]]
+        ++ [ MkDecl [KType, KTy (TVar n0), KTy (TVar n1)] [MkCon [SEq (KTy (TVar n2)) (KTy (TVar n2)) (MkEqn (TVar n1) (TVar n0))]]
+           , MkDecl [KType, KTy (TVar n0)] [MkCon [SField TMultMany (TVar n1), SEq (KTy (TVar n2)) (KTy (TVar n2)) (MkEqn (TVar n1) (TVar n0))]]
            , MkDecl [KType] [MkCon [SEx (KTy (TVar n0)), SField TMultMany (TVar n1)]]
            , MkDecl [KType, KTy (TVar n0)] [MkCon []]
            , MkDecl [KType] [MkCon [SField TMultMany (TVar n0), SField TMultMany boolTy]]
@@ -1571,12 +1574,12 @@ slice7SigTests =
                 )
             )
         )
-        (Just (TAll ModeP unmatchableTy (kArr KType KType) (TCoArr (TVar n0) (TCon n12) (TArr ModeP unmatchableTy TMultMany (TApp (TVar n1) boolTy) (tConApp n12 [boolTy])))))
+        (Just (TAll ModeP unmatchableTy (kArr KType KType) (TCoArr (kArr KType KType) (kArr KType KType) (TVar n0) (TCon n12) (TArr ModeP unmatchableTy TMultMany (TApp (TVar n1) boolTy) (tConApp n12 [boolTy])))))
     , SigTest
         "matchable variable projects argument equality"
         sigSlice7
         (ETLam ModeP (kArr KType KType) (ECoLam (TApp (TVar n0) natTy) (TApp (TVar n0) boolTy) (EAbsurd boolTy (CoAppR (CoVar n0)))))
-        (Just (TAll ModeP unmatchableTy (kArr KType KType) (TCoArr (TApp (TVar n0) natTy) (TApp (TVar n0) boolTy) boolTy)))
+        (Just (TAll ModeP unmatchableTy (kArr KType KType) (TCoArr KType KType (TApp (TVar n0) natTy) (TApp (TVar n0) boolTy) boolTy)))
     , SigTest
         "projection requires a matchable right head"
         sigSlice7
@@ -1623,12 +1626,12 @@ slice7SigTests =
         "CoAppL decomposition enables ApartCon on curried applications"
         sigSlice7
         (ECoLam (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) (EAbsurd boolTy (CoAppL (CoVar n0))))
-        (Just (TCoArr (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) boolTy))
+        (Just (TCoArr KType KType (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) boolTy))
     , SigTest
         "CoAppR decomposition on curried applications"
         sigSlice7
         (ECoLam (tConApp n12 [natTy]) (tConApp n12 [boolTy]) (EAbsurd boolTy (CoAppR (CoVar n0))))
-        (Just (TCoArr (tConApp n12 [natTy]) (tConApp n12 [boolTy]) boolTy))
+        (Just (TCoArr KType KType (tConApp n12 [natTy]) (tConApp n12 [boolTy]) boolTy))
     , SigTest
         "reject unsaturated RCoCon in RCoField (sameLenKinds check)"
         sigSlice7
@@ -1732,7 +1735,7 @@ sigSlice8c =
                 [natK]
                 [ MkCon
                     [ SEx natK
-                    , SEq (MkEqn (TVar n1) (TTm (EApp doubleE (EVar n0))))
+                    , SEq natK natK (MkEqn (TVar n1) (TTm (EApp doubleE (EVar n0))))
                     , SField TMultMany (tagTy (TVar n1))
                     ]
                 ]
@@ -1967,7 +1970,7 @@ sigEqBind =
                 [KType, natK]
                 [ MkCon
                     [ SField TMultMany (TVar n1)
-                    , SEq (MkEqn (TVar n2) natTy)
+                    , SEq KType KType (MkEqn (TVar n2) natTy)
                     , SField TMultMany (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
                     ]
                 ]
@@ -2069,7 +2072,7 @@ slice9bStep2SigTests =
         ( sigTag
             ++ [ MkDecl
                     [KType]
-                    [MkCon [SEq (MkEqn (TVar n0) natTy), SField TMultMany (TVar n0)]]
+                    [MkCon [SEq KType KType (MkEqn (TVar n0) natTy), SField TMultMany (TVar n0)]]
                ]
         )
         trueE
@@ -2123,9 +2126,13 @@ slice9bStep3SigTests =
                 unmatchableTy
                 KType
                 ( TCoArr
+                    KType
+                    KType
                     natTy
                     (TVar n0)
                     ( TCoArr
+                        KType
+                        KType
                         (TAll ModeP unmatchableTy natK (vecTy boolTy (TVar n0)))
                         (TAll ModeP unmatchableTy (KTy (TVar n1)) (vecTy boolTy (TTm (ECast (EVar n0) (CoSym (CoVar n1))))))
                         (TArr ModeP unmatchableTy TMultMany (vecTy boolTy proZ) (vecTy boolTy (TTm (ECast (ECast zeroE (CoVar n1)) (CoSym (CoVar n1))))))
@@ -2165,6 +2172,8 @@ slice9bStep3SigTests =
                 unmatchableTy
                 KType
                 ( TCoArr
+                    KType
+                    KType
                     natTy
                     (TVar n0)
                     ( TPi
@@ -2201,11 +2210,13 @@ slice9bStep3SigTests =
                 ModeP
                 TMultMany
                 (vecTy boolTy (TTm (ECast zeroE (CoVar n0))))
-                (ECast (EVar n0) (CoCoInst (CoRefl (TCoArr natTy natTy (vecTy boolTy (TTm (ECast zeroE (CoVar n0)))))) (CoVar n1) (CoRefl natTy)))
+                (ECast (EVar n0) (CoCoInst (CoRefl (TCoArr KType KType natTy natTy (vecTy boolTy (TTm (ECast zeroE (CoVar n0)))))) (CoVar n1) (CoRefl natTy)))
             )
         )
         ( Just
             ( TCoArr
+                KType
+                KType
                 natTy
                 natTy
                 (TArr ModeP unmatchableTy TMultMany (vecTy boolTy (TTm (ECast zeroE (CoVar n0)))) (vecTy boolTy (TTm (ECast zeroE (CoRefl natTy)))))
@@ -2238,12 +2249,12 @@ slice9bStep3SigTests =
     , SigTest
         "reject CoCoInst with mismatched left evidence"
         sigTag
-        (ECast zeroE (CoCoInst (CoRefl (TCoArr natTy natTy natTy)) (CoRefl boolTy) (CoRefl natTy)))
+        (ECast zeroE (CoCoInst (CoRefl (TCoArr KType KType natTy natTy natTy)) (CoRefl boolTy) (CoRefl natTy)))
         Nothing
     , SigTest
         "reject CoCoInst with mismatched right evidence"
         sigTag
-        (ECast zeroE (CoCoInst (CoRefl (TCoArr natTy natTy natTy)) (CoRefl natTy) (CoRefl boolTy)))
+        (ECast zeroE (CoCoInst (CoRefl (TCoArr KType KType natTy natTy natTy)) (CoRefl natTy) (CoRefl boolTy)))
         Nothing
     ]
 
@@ -2506,7 +2517,7 @@ slice9bItem2SigTests =
             (ECoLam (TTm (EApp idE zeroE)) proZ (mkTag (TTm (EApp idE zeroE)) trueE))
             (CoCoArr (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (CoCon n2 [CoStep (EApp idE zeroE) zeroE]))
         )
-        (Just (TCoArr proZ proZ (tagTy proZ)))
+        (Just (TCoArr natK natK proZ proZ (tagTy proZ)))
     , SigTest
         "accept CoCoArr with almost-devoid CoVar Zero inside a type argument"
         sigTag
@@ -2516,7 +2527,7 @@ slice9bItem2SigTests =
             ( ELam
                 ModeP
                 TMultMany
-                (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+                (TCoArr KType KType natTy natTy (TCApp (TVar n1) (CoVar n0)))
                 (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoRefl (TCApp (TVar n2) (CoVar n0)))))
             )
         )
@@ -2529,8 +2540,10 @@ slice9bItem2SigTests =
                     ModeP
                     unmatchableTy
                     TMultMany
-                    (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+                    (TCoArr KType KType natTy natTy (TCApp (TVar n1) (CoVar n0)))
                     ( TCoArr
+                        KType
+                        KType
                         natTy
                         natTy
                         (TCApp (TVar n1) (CoTrans (CoTrans (CoRefl natTy) (CoVar n0)) (CoSym (CoRefl natTy))))
@@ -2541,28 +2554,28 @@ slice9bItem2SigTests =
     , SigTest
         "reject CoCoArr with bare CoVar Zero in body coercion position"
         sigTag
-        (ELam ModeP TMultMany (TCoArr natTy natTy natTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoVar n0))))
+        (ELam ModeP TMultMany (TCoArr KType KType natTy natTy natTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoVar n0))))
         Nothing
     , SigTest
         "reject CoCoArr with CoVar Zero under CoCon in body coercion"
         sigTag
-        (ELam ModeP TMultMany (TCoArr proZ proZ (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl proZ) (CoRefl proZ) (CoCon n2 [CoVar n0]))))
+        (ELam ModeP TMultMany (TCoArr natK natK proZ proZ (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl proZ) (CoRefl proZ) (CoCon n2 [CoVar n0]))))
         Nothing
     , SigTest
         "reject CoCoArr with CoVar Zero inside CoGRefl coercion argument (thesis 5.10.5.2)"
         sigTag
-        (ELam ModeP TMultMany (TCoArr natTy natTy (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoCon n2 [CoGRefl proZ (CoVar n0)]))))
+        (ELam ModeP TMultMany (TCoArr KType KType natTy natTy (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoCon n2 [CoGRefl proZ (CoVar n0)]))))
         Nothing
     , SigTest
         "reject CoCoArr whose left endpoint disagrees with scrutinee"
         sigTag
-        (ELam ModeP TMultMany (TCoArr natTy natTy boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
+        (ELam ModeP TMultMany (TCoArr KType KType natTy natTy boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
         Nothing
     , SigTest
         "accept heterogeneous CoCoArr on Nat ~ 'Z"
         sigTag
-        (ELam ModeP TMultMany (TCoArr natTy proZ boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
-        (Just (TArr ModeP unmatchableTy TMultMany (TCoArr natTy proZ boolTy) (TCoArr natTy proZ boolTy)))
+        (ELam ModeP TMultMany (TCoArr KType natK natTy proZ boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
+        (Just (TArr ModeP unmatchableTy TMultMany (TCoArr KType natK natTy proZ boolTy) (TCoArr KType natK natTy proZ boolTy)))
     , SigTest
         "accept KCast and RCoInstArr at KCoFun"
         sigCoFun
@@ -2610,20 +2623,22 @@ slice9bItem2RCoTests =
         "RCoSub CoCoArr with non-reflexive endpoints and body"
         (RCoSub (CoCoArr (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (CoCon n2 [CoStep (EApp idE zeroE) zeroE])))
         ( Just
-            ( TCoArr (TTm (EApp idE zeroE)) proZ (tagTy (TTm (EApp idE zeroE)))
-            , TCoArr proZ proZ (tagTy proZ)
+            ( TCoArr natK natK (TTm (EApp idE zeroE)) proZ (tagTy (TTm (EApp idE zeroE)))
+            , TCoArr natK natK proZ proZ (tagTy proZ)
             )
         )
     , RCoTest
         "RCoSub CoCoArr with almost-devoid CoVar Zero in type argument (coerUnusedKind + devoidUnion)"
         (RCoAll ModeP unmatchableTy (KCoFun natTy natTy KType) (RCoSub (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoRefl (TCApp (TVar n1) (CoVar n0))))))
         ( Just
-            ( TAll ModeP unmatchableTy (KCoFun natTy natTy KType) (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+            ( TAll ModeP unmatchableTy (KCoFun natTy natTy KType) (TCoArr KType KType natTy natTy (TCApp (TVar n1) (CoVar n0)))
             , TAll
                 ModeP
                 unmatchableTy
                 (KCoFun natTy natTy KType)
                 ( TCoArr
+                    KType
+                    KType
                     natTy
                     natTy
                     (TCApp (TVar n1) (CoTrans (CoTrans (CoRefl natTy) (CoVar n0)) (CoSym (CoRefl natTy))))
@@ -2680,9 +2695,9 @@ slice9bItem3SigTests :: [SigTest]
 slice9bItem3SigTests =
     [ SigTest
         "accept heterogeneous SEq constructor slot in WfSig"
-        (sigTag ++ [MkDecl [KType, natK] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]])
+        (sigTag ++ [MkDecl [KType, natK] [MkCon [SEq KType natK (MkEqn (TVar n1) (TVar n0))]]])
         (ETLam ModeP KType (ETLam ModeP natK (ECoLam (TVar n1) (TVar n0) (ECon n12 n0 [TVar n2, TVar n1] [TagCo] [] [RANom (CoVar n0)] []))))
-        (Just (TAll ModeP unmatchableTy KType (TAll ModeP unmatchableTy natK (TCoArr (TVar n1) (TVar n0) (tConApp n12 [TVar n2, TVar n1])))))
+        (Just (TAll ModeP unmatchableTy KType (TAll ModeP unmatchableTy natK (TCoArr KType natK (TVar n1) (TVar n0) (tConApp n12 [TVar n2, TVar n1])))))
     , SigTest
         "accept CoAllD ModeP changing outer matchability flag via CoStep"
         sigTag
@@ -2735,7 +2750,7 @@ slice9bItem3SigTests =
         ( ELam
             ModeP
             TMultMany
-            (TCoArr natTy natTy (TAll ModeP unmatchableTy (KFun matchableTy (KTy natTy) KType) boolTy))
+            (TCoArr KType KType natTy natTy (TAll ModeP unmatchableTy (KFun matchableTy (KTy natTy) KType) boolTy))
             ( ECast
                 (EVar n0)
                 ( CoCoArr
@@ -2754,6 +2769,91 @@ slice9bItem3SigTests =
             TMultMany
             (TAll ModeP unmatchableTy KType boolTy)
             (ECast (EVar n0) (CoAllD ModeP (CoRefl unmatchableTy) (KCoTy (CoRefl natTy)) (CoRefl boolTy)))
+        )
+        Nothing
+    , SigTest
+        "accept irreducible KCoKind + CoKindDom extracting kind equality from heterogeneous CoVar"
+        sigTag
+        ( ETLam
+            ModeP
+            KType
+            ( ETLam
+                ModeP
+                KType
+                ( ETLam
+                    ModeP
+                    (KTy (TVar n1))
+                    ( ETLam
+                        ModeP
+                        (KTy (TVar n1))
+                        ( ECoLam
+                            (TVar n1)
+                            (TVar n0)
+                            ( ELam
+                                ModeP
+                                TMultMany
+                                (TVar n4)
+                                (ECast (EVar n0) (CoKindDom (KCoKind (CoVar n1))))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        ( Just
+            ( TAll
+                ModeP
+                unmatchableTy
+                KType
+                ( TAll
+                    ModeP
+                    unmatchableTy
+                    KType
+                    ( TAll
+                        ModeP
+                        unmatchableTy
+                        (KTy (TVar n1))
+                        ( TAll
+                            ModeP
+                            unmatchableTy
+                            (KTy (TVar n1))
+                            ( TCoArr
+                                (KTy (TVar n3))
+                                (KTy (TVar n2))
+                                (TVar n1)
+                                (TVar n0)
+                                (TArr ModeP unmatchableTy TMultMany (TVar n4) (TVar n3))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    , SigTest
+        "reject KCoKind over an unboxed primitive coercion (KUnboxed not a bindable WfKind)"
+        sigTag
+        ( ELam
+            ModeP
+            TMultMany
+            (TAll ModeP unmatchableTy KType boolTy)
+            (ECast (EVar n0) (CoAllD ModeP (CoRefl unmatchableTy) (KCoKind (CoRefl (TPrim PInt))) (CoRefl boolTy)))
+        )
+        Nothing
+    , SigTest
+        "reject CoCoArr with masked CoVar Zero inside KCoKind (DevoidKCo)"
+        sigTag
+        ( ELam
+            ModeP
+            TMultMany
+            (TCoArr KType KType natTy natTy (TAll ModeP unmatchableTy KType boolTy))
+            ( ECast
+                (EVar n0)
+                ( CoCoArr
+                    (CoRefl natTy)
+                    (CoRefl natTy)
+                    (CoAllD ModeP (CoRefl unmatchableTy) (KCoKind (CoVar n0)) (CoRefl boolTy))
+                )
+            )
         )
         Nothing
     ]
@@ -2800,6 +2900,14 @@ slice9bItem3RCoTests =
         "reject RCoAllD ModeP with non-Matchability matchability coercion"
         (RCoAllD ModeP (CoRefl natTy) (KCoRefl KType) (RCoRefl boolTy))
         Nothing
+    , RCoTest
+        "RCoAllD with KCoKind from heterogeneous CoStep on Tag index"
+        (RCoAllD ModeP (CoRefl unmatchableTy) (KCoKind (CoGRefl (TPro n2 n0 [TTm (EApp idE zeroE)] [TPro n1 n0 [] []]) (CoCon n2 [CoStep (EApp idE zeroE) zeroE]))) (RCoNew n7 []))
+        ( Just
+            ( TAll ModeP unmatchableTy (KTy (tagTy (TTm (EApp idE zeroE)))) ageTy
+            , TAll ModeP unmatchableTy (KTy (tagTy proZ)) natTy
+            )
+        )
     ]
 
 -- | Slice 9b item 4 tests: CoLam, CoLamR, CoTLam, CoCoLam, CoFix, CoLet, CoAbsurd, and negative controls.
@@ -2814,7 +2922,7 @@ slice9bItem4SigTests =
             ( ELam
                 ModeP
                 TMultMany
-                (TCoArr (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
+                (TCoArr (KTy (tagTy (TTm (EApp idE zeroE)))) KType (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
                 ( ECast
                     (EVar n0)
                     (CoCoArr (CoAbsurd tagStepCo (CoVar n1) (CoVar n1)) (CoRefl natTy) (CoRefl boolTy))
@@ -2823,14 +2931,16 @@ slice9bItem4SigTests =
         )
         ( Just
             ( TCoArr
+                KType
+                KType
                 natTy
                 boolTy
                 ( TArr
                     ModeP
                     unmatchableTy
                     TMultMany
-                    (TCoArr (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
-                    (TCoArr (TTm (EAbsurd (tagTy proZ) (CoVar n0))) natTy boolTy)
+                    (TCoArr (KTy (tagTy (TTm (EApp idE zeroE)))) KType (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
+                    (TCoArr (KTy (tagTy proZ)) KType (TTm (EAbsurd (tagTy proZ) (CoVar n0))) natTy boolTy)
                 )
             )
         )
@@ -2841,6 +2951,8 @@ slice9bItem4SigTests =
             ModeP
             TMultMany
             ( TCoArr
+                (KTy (TCoArr KType KType (tagTy (TTm (EApp idE zeroE))) (tagTy proZ) (TArr ModeP unmatchableTy TMultMany (tagTy (TTm (EApp idE zeroE))) (tagTy proZ))))
+                KType
                 (TTm (ECoLam (tagTy (TTm (EApp idE zeroE))) (tagTy proZ) (ELam ModeP TMultMany (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1)))))
                 natTy
                 boolTy
@@ -2864,7 +2976,9 @@ slice9bItem4SigTests =
                     (tagTy proZ)
                     (tagTy proZ)
                     (adjustCoLamBody tagStepCo (CoRefl (tagTy proZ)) (ELam ModeP TMultMany (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1))))
-           in Just (TArr ModeP unmatchableTy TMultMany (TCoArr (TTm lhsE) natTy boolTy) (TCoArr (TTm rhsE) natTy boolTy))
+              lhsK = KTy (TCoArr KType KType (tagTy (TTm (EApp idE zeroE))) (tagTy proZ) (TArr ModeP unmatchableTy TMultMany (tagTy (TTm (EApp idE zeroE))) (tagTy proZ)))
+              rhsK = KTy (TCoArr KType KType (tagTy proZ) (tagTy proZ) (TArr ModeP unmatchableTy TMultMany (tagTy (TTm (EApp idE zeroE))) (tagTy proZ)))
+           in Just (TArr ModeP unmatchableTy TMultMany (TCoArr lhsK KType (TTm lhsE) natTy boolTy) (TCoArr rhsK KType (TTm rhsE) natTy boolTy))
         )
     , SigTest
         "reject CoAbsurd with non-apart witness endpoints"
@@ -2875,7 +2989,7 @@ slice9bItem4SigTests =
             ( ELam
                 ModeP
                 TMultMany
-                (TCoArr (TTm (EAbsurd natTy (CoVar n0))) natTy boolTy)
+                (TCoArr natK KType (TTm (EAbsurd natTy (CoVar n0))) natTy boolTy)
                 ( ECast
                     (EVar n0)
                     (CoCoArr (CoAbsurd (CoRefl natTy) (CoVar n1) (CoVar n1)) (CoRefl natTy) (CoRefl boolTy))
@@ -3411,7 +3525,7 @@ existsTyTests =
     , TyTest
         "a universal and an existential have distinct nominal heads"
         (ECoLam allType exType (EAbsurd natTy (CoVar n0)))
-        (Just (TCoArr allType exType natTy))
+        (Just (TCoArr KType KType allType exType natTy))
     ]
   where
     exType = TExists ExplicitExists KType (TVar n0)
@@ -3674,7 +3788,7 @@ rcoTests =
         )
     , RCoTest
         "coercion function instantiation RCoCoInst"
-        (RCoCoInst (RCoSub (CoRefl (TCoArr proZ proZ natTy))) (CoRefl proZ))
+        (RCoCoInst (RCoSub (CoRefl (TCoArr natK natK proZ proZ natTy))) (CoRefl proZ))
         (Just (natTy, natTy))
     , RCoTest
         "constructor field projection RCoField on Vec Age -> Vec Nat"
@@ -3700,7 +3814,7 @@ runRCoSigTest :: Sig -> RCoTest -> IO Bool
 runRCoSigTest sig (RCoTest name rco expected) = do
     let actual = case checkRCoClosed sig rco of
             Just (RCoChecked ws rt lr t1 t2 d) ->
-                wfSigSize ws `seq` rcoSize d `seq` case completeR sig rt [] rco ws lr NCNil d of
+                wfSigSize ws `seq` rcoSize d `seq` case completeR sig rt [] rco ws lr EmptyCtx NCNil d of
                     MkJoin _ _ -> Just (t1, t2)
             Nothing -> Nothing
         ok = actual == expected
@@ -3888,8 +4002,8 @@ sigSlice9d =
     sigTag
         ++ [ MkDecl
                 [natK, natK]
-                [ MkCon [SEq (MkEqn (TVar n1) (TVar n0))]
-                , MkCon [SEx natK, SEq (MkEqn (TVar n2) (proS (TVar n0))), SField TMultMany boolTy]
+                [ MkCon [SEq natK natK (MkEqn (TVar n1) (TVar n0))]
+                , MkCon [SEx natK, SEq natK natK (MkEqn (TVar n2) (proS (TVar n0))), SField TMultMany boolTy]
                 ]
            , MkDecl
                 [natK, natK, KTy (tConApp n12 [TVar n1, TVar n0])]
@@ -4022,7 +4136,7 @@ gadtBridgeE =
   where
     coCast = CoCon n12 [CoSym (CoVar n0), CoRefl (TVar n2)]
     eGhc = ECast (ECon n12 n0 [TVar n2, TVar n2] [TagCo] [] [RANom (CoRefl (TVar n2))] []) coCast
-    slots0 = [SEq (MkEqn (TVar n1) (TVar n0))]
+    slots0 = [SEq natK natK (MkEqn (TVar n1) (TVar n0))]
     coP = kpushParams [natK, natK] coCast (CoRefl (substParams [] (conPushTy [natK, natK] slots0))) Zero
     kosP = kpushKos slots0 coP [] [RANom (CoRefl (TVar n2))] []
     koP = case kosP of
@@ -4030,7 +4144,7 @@ gadtBridgeE =
         _ -> CoRefl (TVar n2)
     ePushed = ECon n12 n0 [TVar n3, TVar n2] [TagCo] [] kosP []
     eConVar = TTm (ECon n12 n0 [TVar n4, TVar n3] [TagCo] [] [RANom (CoVar n0)] [])
-    tTele = TCoArr (TVar n3) (TVar n2) (TCoArr eConVar eConVar TMatchability)
+    tTele = TCoArr natK natK (TVar n3) (TVar n2) (TCoArr (KTy (gadtMorTy (TVar n4) (TVar n3))) (KTy (gadtMorTy (TVar n4) (TVar n3))) eConVar eConVar TMatchability)
     coBridge = CoTrans (CoStep eGhc ePushed) (CoCoArrL (RCoSub (CoCoInst (CoRefl tTele) koP (CoVar n0))))
     tGhc1 = shiftTy Zero (TTm eGhc)
 

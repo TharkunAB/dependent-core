@@ -14,9 +14,8 @@ import DHCore.Dep.Context (kindOfD, wfAlgAt, wfConAt)
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Meta (unreflectTyping)
-import DHCore.Dep.Prim (primRep (..))
 import DHCore.Dep.Rel (relWkCo, relWkKind)
-import DHCore.Dep.Sig (instSlotAt (..), lookupVal, slotOrder (..))
+import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -49,17 +48,25 @@ stored type with the requested field endpoint before returning its kind.
 data Schema sig ps where
     Schema :: foreach (t :: Ty) -> HasKind sig ps t KType -> Schema sig ps
 
-selectType :: foreach (t :: Ty) -> HasKind sig ps t k -> Schema sig ps
-selectType t h = Schema (TCoArr t t TMatchability) (KCoArr h h KMatchability)
+selectType :: foreach (t :: Ty) (k :: Kind) -> WfResultKind sig ps k -> HasKind sig ps t k -> Schema sig ps
+selectType t k wrk h = Schema (TCoArr k k t t TMatchability) (KCoArr wrk wrk h h KMatchability)
 
 typeBinder :: foreach (k :: Kind) -> WfKind sig ps k -> Schema sig (EType k : ps) -> Schema sig ps
 typeBinder k wk (Schema body h) = Schema (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk h)
 
-coerBinder :: foreach (l :: Ty) (r :: Ty) -> HasKind sig ps l k1 -> HasKind sig ps r k2 -> Schema sig (ECoer l r : ps) -> Schema sig ps
-coerBinder l r kl kr (Schema body h) = Schema (TCoArr l r body) (KCoArr kl kr h)
+coerBinder :: foreach (k1 :: Kind) (k2 :: Kind) (l :: Ty) (r :: Ty) -> WfResultKind sig ps k1 -> WfResultKind sig ps k2 -> HasKind sig ps l k1 -> HasKind sig ps r k2 -> Schema sig (ECoer l r : ps) -> Schema sig ps
+coerBinder k1 k2 l r wrk1 wrk2 kl kr (Schema body h) = Schema (TCoArr k1 k2 l r body) (KCoArr wrk1 wrk2 kl kr h)
 
 termBinder :: foreach (a :: Ty) -> HasKind sig ps a KType -> Schema sig (ERet a : ps) -> Schema sig ps
 termBinder a ka (Schema body h) = Schema (TPi ModeP Specified TMultMany a body) (KPi Refl KMultMany ka h)
+
+sizeSortWfResultKind :: foreach (s :: SizeSort) -> WfResultKind sig ps (sizeSortKind s)
+sizeSortWfResultKind SortSize = WRKBind (WfKTy KSize)
+sizeSortWfResultKind SortExtSize = WRKBind (WfKTy KExtSize)
+
+sizeOrdLeftWfResultKind :: foreach (rel :: SizeOrdRel) (s :: SizeSort) -> WfResultKind sig ps (sizeOrdLeftKind rel s)
+sizeOrdLeftWfResultKind SizeLt _ = WRKBind (WfKTy KSize)
+sizeOrdLeftWfResultKind SizeLe s = sizeSortWfResultKind s
 
 -- | Close only the type, nominal equality, and retained term slots before the requested field.
 slotSchema :: foreach (slots :: List Slot) -> SlotAt slots k f r -> WfSlots sig ps slots -> Schema sig ps
@@ -71,24 +78,24 @@ slotSchema (SEx k : slots) sa (WfSlotsEx wk _ rest) = case sa of
     SAExArrThere _ s -> typeBinder k wk (slotSchema slots s rest)
     SAExKHere -> case k of
         KTy a -> case wk of
-            WfKTy ka -> selectType a ka
-            WfKPrimIndex -> selectType a KPrim
-    SAExArrHere _ -> selectType (TAll ModeP (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
-slotSchema (SEq (MkEqn l r) : slots) sa (WfSlotsEq kl kr _ _ rest) = case sa of
-    SAEqL -> selectType l kl
-    SAEqR -> selectType r kr
-    SAEqThere s -> coerBinder l r kl kr (slotSchema slots s rest)
+            WfKTy ka -> selectType a KType (WRKBind WfKType) ka
+            WfKPrimIndex -> case a of TPrim p -> selectType (TPrim p) (KUnboxed (primRep p)) WRKUnboxed KPrim
+    SAExArrHere _ -> selectType (TAll ModeP (TTm (EMatch Unmatchable)) k unitBody) KType (WRKBind WfKType) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
+slotSchema (SEq k1 k2 (MkEqn l r) : slots) sa (WfSlotsEq wrk1 wrk2 kl kr _ _ _ _ rest) = case sa of
+    SAEqL -> selectType l k1 wrk1 kl
+    SAEqR -> selectType r k2 wrk2 kr
+    SAEqThere s -> coerBinder k1 k2 l r wrk1 wrk2 kl kr (slotSchema slots s rest)
 slotSchema (SEqR (MkEqn l r) : slots) sa (WfSlotsEqR kl kr _ _ rest) = case sa of
-    SAEqLRep -> selectType l kl
-    SAEqRRep -> selectType r kr
+    SAEqLRep -> selectType l KType (WRKBind WfKType) kl
+    SAEqRRep -> selectType r KType (WRKBind WfKType) kr
     SAEqThereRep s -> slotSchema slots s rest
 slotSchema (SPrimField _ : slots) (SAPrimThere s) (WfSlotsPrim rest) = slotSchema slots s rest
-slotSchema (SSizeOrd _ _ l r : slots) sa (WfSlotsSizeOrd kl kr _ _ rest) = case sa of
-    SASizeOrdL -> selectType l kl
-    SASizeOrdR -> selectType r kr
-    SASizeOrdThere s -> slotSchema slots s rest
+slotSchema (SSizeOrd rel s l r : slots) sa (WfSlotsSizeOrd kl kr _ _ rest) = case sa of
+    SASizeOrdL -> selectType l (sizeOrdLeftKind rel s) (sizeOrdLeftWfResultKind rel s) kl
+    SASizeOrdR -> selectType r (sizeSortKind s) (sizeSortWfResultKind s) kr
+    SASizeOrdThere s' -> slotSchema slots s' rest
 slotSchema (SField _ f : slots) sa (WfSlotsField _ _ kf _ rest) = case sa of
-    SAFieldHere -> selectType f kf
+    SAFieldHere -> selectType f KType (WRKBind WfKType) kf
     SAFieldThere s -> termBinder f kf (slotSchema slots s rest)
 
 -- | A projection for a type or term binder in the original constructor.
@@ -120,7 +127,7 @@ prefix sig g (SEx _ : slots) env (x : xs) kos es sa (SlotsEx kx rest) at =
             SAExUThere s -> more s Nothing (\i r p -> at i r (SAExUThere p))
             SAExKThere s -> more s (at Zero RNom SAExKHere) (\i r p -> at (Succ i) r (SAExKThere p))
             SAExArrThere hk s -> more s (at Zero RNom (SAExArrHere hk)) (\i r p -> at (Succ i) r (SAExArrThere hk p))
-prefix sig g (SEq (MkEqn l r) : slots) env xs (RANom c : kos) es sa (SlotsEq dc rest) at = case sa of
+prefix sig g (SEq _ _ (MkEqn l r) : slots) env xs (RANom c : kos) es sa (SlotsEq dc rest) at = case sa of
     SAEqL -> EndInputs
     SAEqR -> EndInputs
     SAEqThere s ->
@@ -237,12 +244,12 @@ openTerm sig g a b e kb de = kindSubst sig Zero (ERet a : g) g (RANom (replCo (t
 
 -- | Open the source and destination schemas in lockstep. Each cast uses the proof of its own earlier slot.
 pushPrefix :: foreach (sig :: Sig) (g :: List Entry) (source :: Ty) (dest :: Ty) (want :: Ty) -> HasKind sig g source KType -> HasKind sig g dest KType -> Inputs m sig g -> Maybe (FieldKind sig g want)
-pushPrefix _ _ _ (TCoArr t _ _) want _ (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
+pushPrefix _ _ _ (TCoArr _ _ t _ _) want _ (KCoArr _ _ kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
 pushPrefix sig g (TAll _ _ s a) (TAll _ _ d b) want (KAll _ ws hsa) (KAll _ wd hdb) (TypeInput x k kx cast rest) =
     eqKind s k >>=? \Refl ->
         castWitness g s d x ws wd kx cast >>=? \(Witness y ky) ->
             pushPrefix sig g (instTy a x) (instTy b y) want (openType sig g s a x hsa kx) (openType sig g d b y hdb ky) rest
-pushPrefix sig g (TCoArr sl sr a) (TCoArr dl dr b) want (KCoArr _ _ hsa) (KCoArr _ _ hdb) (CoInput c l r dc castL castR rest) =
+pushPrefix sig g (TCoArr _ _ sl sr a) (TCoArr _ _ dl dr b) want (KCoArr _ _ _ _ hsa) (KCoArr _ _ _ _ hdb) (CoInput c l r dc castL castR rest) =
     eqTy sl l >>=? \Refl ->
         eqTy sr r >>=? \Refl ->
             castCoer sl sr dl dr c dc castL castR >>=? \(CoAt c' dc') ->
@@ -254,11 +261,11 @@ pushPrefix sig g (TPi _ _ _ s a) (TPi _ _ _ d b) want (KPi _ _ _ hsa) (KPi _ _ k
 pushPrefix _ _ _ _ _ _ _ _ = Nothing
 
 applyPrefix :: foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (want :: Ty) -> HasKind sig g schema KType -> Inputs m sig g -> Maybe (FieldKind sig g want)
-applyPrefix _ _ (TCoArr t _ _) want (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
+applyPrefix _ _ (TCoArr _ _ t _ _) want (KCoArr _ _ kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
 applyPrefix sig g (TAll _ _ dom b) want (KAll _ _ kb) (TypeInput x k kx _ rest) =
     eqKind dom k >>=? \Refl ->
         applyPrefix sig g (instTy b x) want (openType sig g dom b x kb kx) rest
-applyPrefix sig g (TCoArr dl dr b) want (KCoArr _ _ kb) (CoInput c l r dc _ _ rest) =
+applyPrefix sig g (TCoArr _ _ dl dr b) want (KCoArr _ _ _ _ kb) (CoInput c l r dc _ _ rest) =
     eqTy dl l >>=? \Refl ->
         eqTy dr r >>=? \Refl ->
             applyPrefix sig g (instCo b c) want (openCoer sig g dl dr b c kb dc) rest

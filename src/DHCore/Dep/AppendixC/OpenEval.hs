@@ -105,10 +105,12 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     typeOfD,
  )
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.EraseThm (rStepNotValue)
 import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (Absurd, RStep, RStepsTo, eraseStep, eraseTerm (..), rStepUnique)
 import DHCore.Dep.Fresh (neqIrrefl)
+import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Retained (FunView (..), retFunction)
@@ -265,7 +267,7 @@ data CanonHead sig t where
     CHArr :: CanonHead sig (TArr tm mf mp a b)
     CHPi :: CanonHead sig (TPi tm vis mp a b)
     CHAll :: CanonHead sig (TAll tm mf k b)
-    CHCoArr :: CanonHead sig (TCoArr t1 t2 b)
+    CHCoArr :: CanonHead sig (TCoArr k1 k2 t1 t2 b)
     CHCoArrR :: CanonHead sig (TCoArrR t1 t2 b)
     CHExists :: Is flag -> Is k -> Is b -> CanonHead sig (TExists flag k b)
     CHCon :: Is d -> Is ts -> Lookup sig d (MkDecl ks cs) -> CanonHead sig (tConApp d ts)
@@ -279,7 +281,7 @@ data CanonicalForm sig g t v where
     CFArr :: CanonArr sig v -> CanonicalForm sig g (TArr tm mf mp a b) v
     CFPi :: CanonPi sig v -> CanonicalForm sig g (TPi tm vis mp a b) v
     CFAll :: CanonAll sig v -> CanonicalForm sig g (TAll tm mf k b) v
-    CFCoArr :: CanonCoArr sig v -> CanonicalForm sig g (TCoArr t1 t2 b) v
+    CFCoArr :: CanonCoArr sig v -> CanonicalForm sig g (TCoArr k1 k2 t1 t2 b) v
     CFCoArrR :: CanonCoArrR sig v -> CanonicalForm sig g (TCoArrR t1 t2 b) v
     CFExists :: VisiblePackageOpen sig g v (TExists flag k b) -> CanonicalForm sig g (TExists flag k b) v
     CFCon :: CanonCon sig d ts v -> CanonicalForm sig g (tConApp d ts) v
@@ -293,37 +295,38 @@ canonArrWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TArr tm mf mp a b) ->
     CanonArr sig v
-canonArrWith _ _ _ _ _ _ (ELam _ _ _ _) VLam _ = CanonArrLam
-canonArrWith _ _ _ _ _ _ (ELamR _ _ _ _ _) VLamR _ = CanonArrLamR
-canonArrWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonArrWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonArrWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonArrWith _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonArrWith _ _ _ _ _ _ _ (ELam _ _ _ _) VLam _ = CanonArrLam
+canonArrWith _ _ _ _ _ _ _ (ELamR _ _ _ _ _) VLamR _ = CanonArrLamR
+canonArrWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonArrWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonArrWith _ _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> CanonArrSubMult FSMOne
     SMArr{} -> CanonArrSubMult FSMArr
-canonArrWith _ _ g _ _ nc (ECoerceSize _ _) (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonArrWith _ _ g _ _ _ nc (ECoerceSize _ _) (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
@@ -331,37 +334,37 @@ canonArrWith _ _ g _ _ nc (ECoerceSize _ _) (VCoerceSize eq _) (TyCoerceSize _ d
     SSubFun{} -> CanonArrCoerceSize
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonArrWith _ _ _ _ _ _ (ECloseCo _ _) (VCloseCo iv _) d = case iv of
+canonArrWith _ _ _ _ _ _ _ (ECloseCo _ _) (VCloseCo iv _) d = case iv of
     ICCVArr -> CanonArrCloseCo
     ICCVDelay -> case d of {}
-canonArrWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
+canonArrWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonArrWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVLam -> case v of ELam _ _ _ _ -> CanonArrCastLam
     CRVLam LVLamR -> case v of ELamR _ _ _ _ _ -> CanonArrCastLamR
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
-            Is2 (TAll _ _ k b1) (TArr _ _ _ a2 b2) -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k b1 ws lr nc (RCSym drco)
+            Is2 (TAll _ _ k b1) (TArr _ _ _ a2 b2) -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k b1 ws lr wg nc (RCSym drco)
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
-            Is2 (TCoArr x y b1) (TArr _ _ _ a2 b2) -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x y b1 ws lr nc (RCSym drco)
+            Is2 (TCoArr _ _ x y b1) (TArr _ _ _ a2 b2) -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x y b1 ws lr wg nc (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case rcoEnds sig g rco drco of
-            Is2 (TCoArrR x y b1) (TArr _ _ _ a2 b2) -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x y b1 ws lr nc (RCSym drco)
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHArr Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHArr Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHArr Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHArr Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHArr Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHArr Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHArr Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSolo RNHArr Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHArr Refl
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMArr
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPArr
-    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotArr sig rt g rco ws lr nc drco
+            Is2 (TCoArrR x y b1) (TArr _ _ _ a2 b2) -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x y b1 ws lr wg nc (RCSym drco)
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHArr Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHArr Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHArr Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHArr Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHArr Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHArr Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHArr Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSolo RNHArr Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHArr Refl
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc drco NMArr
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuArr
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuArr
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuArr
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc drco NPArr
+    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotArr sig rt g rco ws lr wg nc drco
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
@@ -370,7 +373,7 @@ canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
             SMArr{} -> CanonArrCastSubMult FSMArr
             SMPi{} -> CanonArrCastSubMult FSMPi
             SMAll{} -> case rcoEnds sig g rco drco of
-                Is2 (TAll _ _ k b1) (TArr _ _ _ a2 b2) -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k b1 ws lr nc (RCSym drco)
+                Is2 (TAll _ _ k b1) (TArr _ _ _ a2 b2) -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k b1 ws lr wg nc (RCSym drco)
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
@@ -378,20 +381,20 @@ canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
             SSubFun{} -> CanonArrCastCoerceSize
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHArr Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHArr Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
         ICCVArr -> case v of ECloseCo (CCTArr _ _ _ _ _) _ -> CanonArrCastCloseCo
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHArr Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHArr Refl
     CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
-                Is2 _ (TArr _ _ _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr nc l drco
+                Is2 _ (TArr _ _ _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr wg nc l drco
     CRVCast _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
-                Is2 _ (TArr _ _ _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr nc l drco
+                Is2 _ (TArr _ _ _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr wg nc l drco
 
 -- | Canonical forms for dependent retained arrow types in any coercion-free context.
 canonPiWith ::
@@ -399,73 +402,74 @@ canonPiWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TPi tm vis mp a b) ->
     CanonPi sig v
-canonPiWith _ _ _ _ _ _ (ELamR _ _ _ _ _) VLamR _ = CanonPiLamR
-canonPiWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonPiWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonPiWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonPiWith _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonPiWith _ _ _ _ _ _ _ (ELamR _ _ _ _ _) VLamR _ = CanonPiLamR
+canonPiWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonPiWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonPiWith _ _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMPi{} -> CanonPiSubMult
-canonPiWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonPiWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonPiWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonPiWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonPiWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
+canonPiWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonPiWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVLam -> case v of ELam _ _ _ _ -> CanonPiCastLam
     CRVLam LVLamR -> case v of ELamR _ _ _ _ _ -> CanonPiCastLamR
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
-            Is2 (TAll _ _ k b1) (TPi _ _ _ a2 b2) -> rOpenAllNotPi sig rt g rco k b1 a2 b2 ws lr nc drco
+            Is2 (TAll _ _ k b1) (TPi _ _ _ a2 b2) -> rOpenAllNotPi sig rt g rco k b1 a2 b2 ws lr wg nc drco
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
-            Is2 (TCoArr x y b1) (TPi _ _ _ a2 b2) -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x y b1 ws lr nc (RCSym drco)
+            Is2 (TCoArr _ _ x y b1) (TPi _ _ _ a2 b2) -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x y b1 ws lr wg nc (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case rcoEnds sig g rco drco of
-            Is2 (TCoArrR x y b1) (TPi _ _ _ a2 b2) -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x y b1 ws lr nc (RCSym drco)
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHPi Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHPi Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHPi Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHPi Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHPi Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHPi Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHPi Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSolo RNHPi Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHPi Refl
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMPi
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPPi
-    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotPi sig rt g rco ws lr nc drco
+            Is2 (TCoArrR x y b1) (TPi _ _ _ a2 b2) -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x y b1 ws lr wg nc (RCSym drco)
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHPi Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHPi Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHPi Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHPi Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHPi Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHPi Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHPi Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSolo RNHPi Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHPi Refl
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc drco NMPi
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuPi
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuPi
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuPi
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc drco NPPi
+    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotPi sig rt g rco ws lr wg nc drco
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
@@ -474,7 +478,7 @@ canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = 
             SMArr{} -> CanonPiCastSubMult FSMArr
             SMPi{} -> CanonPiCastSubMult FSMPi
             SMAll{} -> case rcoEnds sig g rco drco of
-                Is2 (TAll _ _ k b1) (TPi _ _ _ a2 b2) -> rOpenAllNotPi sig rt g rco k b1 a2 b2 ws lr nc drco
+                Is2 (TAll _ _ k b1) (TPi _ _ _ a2 b2) -> rOpenAllNotPi sig rt g rco k b1 a2 b2 ws lr wg nc drco
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
@@ -482,20 +486,20 @@ canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = 
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
             SSubFun{} -> CanonPiCastCoerceSize
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHPi Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHPi Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
         ICCVArr -> case v of ECloseCo (CCTArr _ _ _ _ _) _ -> CanonPiCastCloseCo
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHPi Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHPi Refl
     CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
-                Is2 _ (TPi _ _ _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr nc l drco
+                Is2 _ (TPi _ _ _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr wg nc l drco
     CRVCast _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
-                Is2 _ (TPi _ _ _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr nc l drco
+                Is2 _ (TPi _ _ _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr wg nc l drco
 
 -- | Canonical forms for universal types in any coercion-free context.
 canonAllWith ::
@@ -503,83 +507,84 @@ canonAllWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TAll tm mf k b) ->
     CanonAll sig v
-canonAllWith _ _ _ _ _ _ (ETLam _ _ _) VTLam _ = CanonAllTLam
-canonAllWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonAllWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonAllWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonAllWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonAllWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonAllWith _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonAllWith _ _ _ _ _ _ _ (ETLam _ _ _) VTLam _ = CanonAllTLam
+canonAllWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonAllWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonAllWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonAllWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonAllWith _ _ _ _ _ _ _ (ESubMult _ _) (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMAll{} -> CanonAllSubMult
-canonAllWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonAllWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonAllWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonAllWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonAllWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonAllWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
+canonAllWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonAllWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVTLam -> case v of ETLam _ _ _ -> CanonAllCastTLam
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
                 ArrParts _ _ a1 b1 -> case allParts (Is u2) of
-                    AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+                    AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr wg nc drco
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case rcoEnds sig g rco drco of
             Is2 u1 (TAll _ _ k2 b2) -> case retLamHead sig g tm vis mp a body dv of
-                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
-                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr nc (RCSym drco)
+                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr wg nc drco
+                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr wg nc (RCSym drco)
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case coArrParts (Is u1) of
                 CoArrParts t1' t2' b1 -> case allParts (Is u2) of
-                    AllParts _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr nc (RCSym drco)
+                    AllParts _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr wg nc (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case rcoArrParts (Is u1) of
                 RCoArrParts t1' t2' b1 -> case allParts (Is u2) of
-                    AllParts _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr nc (RCSym drco)
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHAll Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHAll Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHAll Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHAll Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHAll Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHAll Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHAll Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSolo RNHAll Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHAll Refl
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMAll
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPAll
-    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotAll sig rt g rco ws lr nc drco
+                    AllParts _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr wg nc (RCSym drco)
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHAll Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHAll Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHAll Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHAll Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHAll Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHAll Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHAll Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSolo RNHAll Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHAll Refl
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc drco NMAll
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuAll
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuAll
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuAll
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc drco NPAll
+    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotAll sig rt g rco ws lr wg nc drco
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
@@ -588,115 +593,116 @@ canonAllWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
             SMOne{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case allParts (Is u2) of
-                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr wg nc drco
             SMArr{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case allParts (Is u2) of
-                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr wg nc drco
             SMPi{} -> case rcoEnds sig g rco drco of
-                Is2 (TPi _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr nc (RCSym drco)
+                Is2 (TPi _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr wg nc (RCSym drco)
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHAll Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHAll Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHAll Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHAll Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHAll Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHAll Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHAll Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHAll Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case allParts (Is u2) of
-                    AllParts _ k2 b2 -> rOpenDataNotAll sig rt g rco d0 ts0 k2 b2 ws lr nc l drco
+                    AllParts _ k2 b2 -> rOpenDataNotAll sig rt g rco d0 ts0 k2 b2 ws lr wg nc l drco
     CRVCast _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case allParts (Is u2) of
-                    AllParts _ k2 b2 -> rOpenDataNotAll sig rt g rco d0 ts0 k2 b2 ws lr nc l drco
+                    AllParts _ k2 b2 -> rOpenDataNotAll sig rt g rco d0 ts0 k2 b2 ws lr wg nc l drco
 
 -- | Canonical forms for nominal coercion arrow types in any coercion-free context.
 canonCoArrWith ::
-    forall t1 t2 b.
+    forall k1 k2 t1 t2 b.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
-    HasType sig g v (TCoArr t1 t2 b) ->
+    HasType sig g v (TCoArr k1 k2 t1 t2 b) ->
     CanonCoArr sig v
-canonCoArrWith _ _ _ _ _ _ (ECoLam _ _ _) VCoLam _ = CanonCoArrLam
-canonCoArrWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonCoArrWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonCoArrWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonCoArrWith _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonCoArrWith _ _ _ _ _ _ _ (ECoLam _ _ _) VCoLam _ = CanonCoArrLam
+canonCoArrWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonCoArrWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonCoArrWith _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-canonCoArrWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonCoArrWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonCoArrWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonCoArrWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonCoArrWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonCoArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
+canonCoArrWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonCoArrWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLam -> case v of ECoLam _ _ _ -> CanonCoArrCastLam
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
                 ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
-                    CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                    CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case rcoEnds sig g rco drco of
-            Is2 u1 (TCoArr v1 v2 b2) -> case retLamHead sig g tm vis mp a body dv of
-                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
-                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+            Is2 u1 (TCoArr _ _ v1 v2 b2) -> case retLamHead sig g tm vis mp a body dv of
+                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
+                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case allParts (Is u1) of
                 AllParts _ k1 b1 -> case coArrParts (Is u2) of
-                    CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr nc (RCSym drco)
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHCoArr Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHCoArr Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArr Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArr Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArr Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHCoArr Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHCoArr Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSolo RNHCoArr Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArr Refl
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArr
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArr
-    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArr sig rt g rco ws lr nc drco
+                    CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr wg nc drco
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr wg nc (RCSym drco)
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHCoArr Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHCoArr Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArr Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArr Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArr Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHCoArr Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHCoArr Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSolo RNHCoArr Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArr Refl
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc drco NMCoArr
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArr
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArr
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArr
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc drco NPCoArr
+    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArr sig rt g rco ws lr wg nc drco
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
@@ -704,40 +710,40 @@ canonCoArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _)
             SMOne{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
-                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
             SMArr{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
-                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
             SMAll{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case allParts (Is u1) of
                     AllParts _ k1 b1 -> case coArrParts (Is u2) of
-                        CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
+                        CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr wg nc drco
             SMPi{} -> case rcoEnds sig g rco drco of
-                Is2 (TPi _ _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                Is2 (TPi _ _ _ a1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArr Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArr Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHCoArr Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArr Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArr Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArr Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHCoArr Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArr Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case coArrParts (Is u2) of
-                    CoArrParts v1 v2 b2 -> rOpenDataNotCoArr sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
+                    CoArrParts v1 v2 b2 -> rOpenDataNotCoArr sig rt g rco d0 ts0 v1 v2 b2 ws lr wg nc l drco
     CRVCast _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case coArrParts (Is u2) of
-                    CoArrParts v1 v2 b2 -> rOpenDataNotCoArr sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
+                    CoArrParts v1 v2 b2 -> rOpenDataNotCoArr sig rt g rco d0 ts0 v1 v2 b2 ws lr wg nc l drco
 
 -- | Canonical forms for representational coercion arrow types in any coercion-free context.
 canonCoArrRWith ::
@@ -745,78 +751,79 @@ canonCoArrRWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TCoArrR t1 t2 b) ->
     CanonCoArrR sig v
-canonCoArrRWith _ _ _ _ _ _ (ECoLamR _ _ _) VCoLamR _ = CanonCoArrRLam
-canonCoArrRWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonCoArrRWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonCoArrRWith _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonCoArrRWith _ _ _ _ _ _ _ (ECoLamR _ _ _) VCoLamR _ = CanonCoArrRLam
+canonCoArrRWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonCoArrRWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonCoArrRWith _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-canonCoArrRWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonCoArrRWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonCoArrRWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonCoArrRWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonCoArrRWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonCoArrRWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
+canonCoArrRWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonCoArrRWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLamR -> case v of ECoLamR _ _ _ -> CanonCoArrRCastLam
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
                 ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
-                    RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                    RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case rcoEnds sig g rco drco of
             Is2 u1 (TCoArrR v1 v2 b2) -> case retLamHead sig g tm vis mp a body dv of
-                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
-                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
+                RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case allParts (Is u1) of
                 AllParts _ k1 b1 -> case rcoArrParts (Is u2) of
-                    RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenCoArrRoles sig rt g rco ws lr nc drco
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHCoArrR Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSizeArr RNHCoArrR Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArrR Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArrR Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSize RNHCoArrR Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHCoArrR Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHExtSize RNHCoArrR Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHSolo RNHCoArrR Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArrR Refl
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArrR
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArrR
-    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArrR sig rt g rco ws lr nc drco
+                    RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr wg nc drco
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenCoArrRoles sig rt g rco ws lr wg nc drco
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHCoArrR Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSizeArr RNHCoArrR Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArrR Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArrR Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSize RNHCoArrR Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHCoArrR Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHExtSize RNHCoArrR Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHSolo RNHCoArrR Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArrR Refl
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc drco NMCoArrR
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArrR
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArrR
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc drco NMuCoArrR
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc drco NPCoArrR
+    CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArrR sig rt g rco ws lr wg nc drco
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
@@ -824,40 +831,40 @@ canonCoArrRWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _
             SMOne{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
-                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
             SMArr{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case arrParts (Is u1) of
                     ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
-                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
             SMAll{} -> case rcoEnds sig g rco drco of
                 Is2 u1 u2 -> case allParts (Is u1) of
                     AllParts _ k1 b1 -> case rcoArrParts (Is u2) of
-                        RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
+                        RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr wg nc drco
             SMPi{} -> case rcoEnds sig g rco drco of
-                Is2 (TPi _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                Is2 (TPi _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr wg nc drco
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArrR Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArrR Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHCoArrR Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArrR Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHArr RNHCoArrR Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc drco RNHDelayed RNHCoArrR Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHArr RNHCoArrR Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc drco RNHDelayed RNHCoArrR Refl
     CRVNew _ _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case rcoArrParts (Is u2) of
-                    RCoArrParts v1 v2 b2 -> rOpenDataNotCoArrR sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
+                    RCoArrParts v1 v2 b2 -> rOpenDataNotCoArrR sig rt g rco d0 ts0 v1 v2 b2 ws lr wg nc l drco
     CRVCast _ _ _ -> case dv of
         TyCon l@(LookupAlg l' _) _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l' (Is u1) ka of
                 Is2 d0 ts0 -> case rcoArrParts (Is u2) of
-                    RCoArrParts v1 v2 b2 -> rOpenDataNotCoArrR sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
+                    RCoArrParts v1 v2 b2 -> rOpenDataNotCoArrR sig rt g rco d0 ts0 v1 v2 b2 ws lr wg nc l drco
 
 -- | Canonical forms for algebraic datatypes in any coercion-free context.
 canonConWith ::
@@ -865,103 +872,104 @@ canonConWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (d :: Nat) (ts :: List Ty) (v :: Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Value sig g v ->
     HasType sig g v (tConApp d ts) ->
     CanonCon sig d ts v
-canonConWith _ _ _ _ _ _ d ts (ECon d' _ ts' _ _ _ _) l (VCon ready) (TyCon l' _ _ _) =
+canonConWith _ _ _ _ _ _ _ d ts (ECon d' _ ts' _ _ _ _) l (VCon ready) (TyCon l' _ _ _) =
     case tConSpineConApp d ts of
         Refl -> case tConSpineConApp d' ts' of
             Refl -> case lookupAlgUnique (lookupAlgInd l) l' of
                 AlgEq Refl Refl -> CanonCon ready
-canonConWith sig rt g ws lr nc d ts (ECastR v rco) l0 (VCastR crv) (TyCastR dv drco _) =
+canonConWith sig rt g ws lr wg nc d ts (ECastR v rco) l0 (VCastR crv) (TyCastR dv drco _) =
     let l = lookupAlgInd l0
      in case rcoEnds sig g rco drco of
             Is2 u1 _ -> case crv of
                 CRVLam LVLam -> case dv of
-                    TyLam{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
+                    TyLam{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
                 CRVLam LVLamR -> case v of
                     ELamR tm vis mp a body -> case retLamHead sig g tm vis mp a body dv of
-                        RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
-                        RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
+                        RLOrdinary -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
+                        RLRetained -> case u1 of TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
                 CRVLam LVTLam -> case dv of
-                    TyTLam{} -> case u1 of TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d ts k1 b1 ws lr nc l (RCSym drco)
+                    TyTLam{} -> case u1 of TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d ts k1 b1 ws lr wg nc l (RCSym drco)
                 CRVLam LVCoLam -> case dv of
-                    TyCoLam{} -> case u1 of TCoArr t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d ts t1' t2' b1 ws lr nc l (RCSym drco)
+                    TyCoLam{} -> case u1 of TCoArr _ _ t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d ts t1' t2' b1 ws lr wg nc l (RCSym drco)
                 CRVLam LVCoLamR -> case dv of
-                    TyCoLamR{} -> case u1 of TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d ts t1' t2' b1 ws lr nc l (RCSym drco)
-                CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSizeArr
-                CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSizeArr
-                CRVMatch -> case dv of TyMatch -> rOpenDataNotMatch sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
-                CRVMultOne -> case dv of TyMultOne -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
-                CRVMultMany -> case dv of TyMultMany -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
-                CRVMultMul -> case dv of TyMultMul{} -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
-                CRVSize0 -> case dv of TySize0 -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSize
-                CRVSizeUp -> case dv of TySizeUp{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSize
-                CRVSizeMax -> case dv of TySizeMax{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSize
-                CRVSizeFin -> case dv of TySizeFin{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHExtSize
-                CRVSizeInfty -> case dv of TySizeInfty -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHExtSize
-                CRVSolo -> case dv of TySolo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHSolo
-                CRVDelay -> case dv of TyDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHDelayed
-                CRVLit -> case dv of TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
+                    TyCoLamR{} -> case u1 of TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d ts t1' t2' b1 ws lr wg nc l (RCSym drco)
+                CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSizeArr
+                CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSizeArr
+                CRVMatch -> case dv of TyMatch -> rOpenDataNotMatch sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco)
+                CRVMultOne -> case dv of TyMultOne -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco)
+                CRVMultMany -> case dv of TyMultMany -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco)
+                CRVMultMul -> case dv of TyMultMul{} -> rOpenDataNotMult sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco)
+                CRVSize0 -> case dv of TySize0 -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSize
+                CRVSizeUp -> case dv of TySizeUp{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSize
+                CRVSizeMax -> case dv of TySizeMax{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSize
+                CRVSizeFin -> case dv of TySizeFin{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHExtSize
+                CRVSizeInfty -> case dv of TySizeInfty -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHExtSize
+                CRVSolo -> case dv of TySolo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHSolo
+                CRVDelay -> case dv of TyDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHDelayed
+                CRVLit -> case dv of TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco)
                 CRVPack _ -> case dv of
-                    TyPack{} -> case u1 of TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d ts k b ws lr nc l (RCSym drco)
+                    TyPack{} -> case u1 of TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d ts k b ws lr wg nc l (RCSym drco)
                 CRVSubMult eq _ -> case dv of
                     TySubMult _ dsc -> case dsc of
                         SMRefl -> case eq of {}
                         SMTrans _ _ -> case eq of {}
-                        SMOne{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
-                        SMArr{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
-                        SMAll{} -> case u1 of TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d ts k1 b1 ws lr nc l (RCSym drco)
-                        SMPi{} -> case u1 of TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d ts a1 b1 ws lr nc l (RCSym drco)
+                        SMOne{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
+                        SMArr{} -> case u1 of TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
+                        SMAll{} -> case u1 of TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d ts k1 b1 ws lr wg nc l (RCSym drco)
+                        SMPi{} -> case u1 of TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d ts a1 b1 ws lr wg nc l (RCSym drco)
                 CRVCoerceSize eq _ -> case dv of
                     TyCoerceSize _ dsc -> case dsc of
                         SSubVarEv l1 -> noSizeSubLookup g nc l1
                         SSubRefl _ -> case eq of {}
                         SSubTrans _ _ -> case eq of {}
                         SSubCast{} -> case eq of {}
-                        SSubFun{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHArr
-                        SSubDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHDelayed
+                        SSubFun{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHArr
+                        SSubDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHDelayed
                         SSubCov{} -> case eq of {}
                         SSubContra{} -> case eq of {}
                 CRVCloseCo iv _ -> case iv of
-                    ICCVArr -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHArr
-                    ICCVDelay -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco) RNHDelayed
+                    ICCVArr -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHArr
+                    ICCVDelay -> case dv of TyCloseCo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d ts ws lr wg nc l (RCSym drco) RNHDelayed
                 CRVNew _ neq drco' eq1 -> case dv of
                     TyCon l1@(LookupAlg l1' _) _ ka0 _ -> case conPartsKArgs l1' (Is u1) ka0 of
                         Is2 d0 ts0 -> case rcoUnique drco' drco of
                             Eq2 _ Refl -> case tConSpineConApp d ts of
                                 Refl -> case eq1 of
-                                    Refl -> case rOpenDataEq sig rt g rco d0 ts0 d ts ws lr nc l1 l drco of
+                                    Refl -> case rOpenDataEq sig rt g rco d0 ts0 d ts ws lr wg nc l1 l drco of
                                         Refl -> neqIrrefl neq
                 CRVCast _ drco' eq1 -> case rcoUnique drco' drco of
                     Eq2 _ Refl -> case tConSpineConApp d ts of
                         Refl -> case eq1 of {}
-canonConWith _ _ _ _ _ _ d ts _ _ (VPack _) TyPack{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VMatch TyMatch = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VMultOne TyMultOne = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VMultMany TyMultMany = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VMultMul TyMultMul{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSize0 TySize0 = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeUp TySizeUp{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeMax TySizeMax{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeFin TySizeFin{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeInfty TySizeInfty = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeOrdLam TySizeOrdLam{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSizeSubLam TySizeSubLam{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VSolo TySolo{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VDelay TyDelay{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VLit TyLit = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonConWith _ _ _ _ _ _ _ d ts _ _ (VPack _) TyPack{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VMatch TyMatch = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VMultOne TyMultOne = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VMultMany TyMultMany = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VMultMul TyMultMul{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSize0 TySize0 = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeUp TySizeUp{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeMax TySizeMax{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeFin TySizeFin{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeInfty TySizeInfty = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeOrdLam TySizeOrdLam{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSizeSubLam TySizeSubLam{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VSolo TySolo{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VDelay TyDelay{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VLit TyLit = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> absurdConSpine (tConSpineConApp d ts)
     SMArr{} -> absurdConSpine (tConSpineConApp d ts)
     SMAll{} -> absurdConSpine (tConSpineConApp d ts)
     SMPi{} -> absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ g _ _ nc d ts _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonConWith _ _ g _ _ _ nc d ts _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
@@ -970,206 +978,208 @@ canonConWith _ _ g _ _ nc d ts _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = cas
     SSubDelay{} -> absurdConSpine (tConSpineConApp d ts)
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonConWith _ _ _ _ _ _ d ts _ _ (VCloseCo iv _) dt = case iv of
+canonConWith _ _ _ _ _ _ _ d ts _ _ (VCloseCo iv _) dt = case iv of
     ICCVArr -> case dt of TyCloseCo{} -> absurdConSpine (tConSpineConApp d ts)
     ICCVDelay -> case dt of TyCloseCo{} -> absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRSolo{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRPrim{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VLam TyLam{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith sig _ g _ _ _ d ts (ELamR tm vis mp a body) _ VLamR dt = case retLamHead sig g tm vis mp a body dt of
+canonConWith _ _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRSolo{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ (VCastR _) TyCastRPrim{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VLam TyLam{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith sig _ g _ _ _ _ d ts (ELamR tm vis mp a body) _ VLamR dt = case retLamHead sig g tm vis mp a body dt of
     RLOrdinary -> absurdConSpine (tConSpineConApp d ts)
     RLRetained -> absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VTLam TyTLam{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VCoLam TyCoLam{} = absurdConSpine (tConSpineConApp d ts)
-canonConWith _ _ _ _ _ _ d ts _ _ VCoLamR TyCoLamR{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VTLam TyTLam{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VCoLam TyCoLam{} = absurdConSpine (tConSpineConApp d ts)
+canonConWith _ _ _ _ _ _ _ d ts _ _ VCoLamR TyCoLamR{} = absurdConSpine (tConSpineConApp d ts)
 
 -- | Canonical forms for @TMatchability@ in any coercion-free context.
 canonMatchWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v TMatchability ->
     CanonMatch sig v
-canonMatchWith _ _ _ _ _ _ (EMatch _) VMatch TyMatch = CanonMatch
-canonMatchWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonMatchWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonMatchWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonMatchWith _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonMatchWith _ _ _ _ _ _ _ (EMatch _) VMatch TyMatch = CanonMatch
+canonMatchWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonMatchWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonMatchWith _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-canonMatchWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonMatchWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonMatchWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonMatchWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonMatchWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonMatchWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
+canonMatchWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonMatchWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
     CRVMatch -> case v of EMatch _ -> CanonMatchCast
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc d NPMatchability
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuMatchability
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuMatchability
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuMatchability
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPMatchability
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMArr
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retLamHead sig g tm vis mp a body dv of
-            RLOrdinary -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
-            RLRetained -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMPi
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMAll
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArr
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArrR
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMatch Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMatch Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMatch Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMatch Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMatch Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMatch Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMatch Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHMatch Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
-    CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMExists
+            RLOrdinary -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMArr
+            RLRetained -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMCoArr
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMCoArrR
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMatch Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMatch Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMatch Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMatch Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMatch Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMatch Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMatch Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHMatch Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMatch Refl
+    CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMExists
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
-            SMArr{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
-            SMAll{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMAll
-            SMPi{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMPi
+            SMOne{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMArr
+            SMArr{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMArr
+            SMAll{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMAll
+            SMPi{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMPi
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMatch Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHMatch Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMatch Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMatch Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHMatch Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMatch Refl
     CRVNew _ _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr wg nc l d
     CRVCast _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr wg nc l d
 
 -- | Canonical forms for @TMultiplicity@ in any coercion-free context.
 canonMultWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v TMultiplicity ->
     CanonMult sig v
-canonMultWith _ _ _ _ _ _ EMultOne VMultOne TyMultOne = CanonMultOne
-canonMultWith _ _ _ _ _ _ EMultMany VMultMany TyMultMany = CanonMultMany
-canonMultWith _ _ _ _ _ _ (EMultMul _ _) VMultMul TyMultMul{} = CanonMultMul
-canonMultWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VLit d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonMultWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonMultWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonMultWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonMultWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonMultWith _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonMultWith _ _ _ _ _ _ _ EMultOne VMultOne TyMultOne = CanonMultOne
+canonMultWith _ _ _ _ _ _ _ EMultMany VMultMany TyMultMany = CanonMultMany
+canonMultWith _ _ _ _ _ _ _ (EMultMul _ _) VMultMul TyMultMul{} = CanonMultMul
+canonMultWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VLit d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonMultWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonMultWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonMultWith _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-canonMultWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonMultWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonMultWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonMultWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonMultWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonMultWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
+canonMultWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonMultWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = case crv of
     CRVMultOne -> case v of EMultOne -> CanonMultCastOne
     CRVMultMany -> case v of EMultMany -> CanonMultCastMany
     CRVMultMul -> case v of EMultMul _ _ -> CanonMultCastMul
-    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc d NMMult
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc d NPMult
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
+    CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMMult
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPMult
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuArr
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retLamHead sig g tm vis mp a body dv of
-            RLOrdinary -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
-            RLRetained -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuPi
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuAll
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuCoArr
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuCoArrR
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMult Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMult Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMult Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMult Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMult Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMult Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMult Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHMult Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
-    CRVPack _ -> case dv of TyPack{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuExists
+            RLOrdinary -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuArr
+            RLRetained -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuCoArr
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuCoArrR
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMult Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMult Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMult Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMult Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMult Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMult Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMult Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHMult Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMult Refl
+    CRVPack _ -> case dv of TyPack{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuExists
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
-            SMArr{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
-            SMAll{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuAll
-            SMPi{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuPi
+            SMOne{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuArr
+            SMArr{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuArr
+            SMAll{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuAll
+            SMPi{} -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuPi
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMult Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHMult Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMult Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHMult Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHMult Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMult Refl
     CRVNew _ _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMult sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMult sig rt g rco tc ts ws lr wg nc l d
     CRVCast _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMult sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMult sig rt g rco tc ts ws lr wg nc l d
 
 -- | Canonical forms for primitive types in any coercion-free context.
 canonPrimWith ::
@@ -1177,225 +1187,236 @@ canonPrimWith ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TPrim p) ->
     CanonPrim sig p v
-canonPrimWith _ _ _ _ _ _ (ELit _) VLit TyLit = CanonPrim Refl
-canonPrimWith _ _ _ _ _ _ _ VMatch d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VMultOne d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VMultMany d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VMultMul d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VLam d = case d of {}
-canonPrimWith sig _ g _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
-canonPrimWith _ _ _ _ _ _ _ VTLam d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VCoLam d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VCoLamR d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSize0 d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeUp d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeMax d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeFin d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VSolo d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ VDelay d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ (VPack _) d = case d of {}
-canonPrimWith _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+canonPrimWith _ _ _ _ _ _ _ (ELit _) VLit TyLit = CanonPrim Refl
+canonPrimWith _ _ _ _ _ _ _ _ VMatch d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VLam d = case d of {}
+canonPrimWith sig _ g _ _ _ _ (ELamR tm vis mp a body) VLamR d = case retLamHead sig g tm vis mp a body d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VTLam d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VSolo d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ VDelay d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+canonPrimWith _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-canonPrimWith _ _ g _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+canonPrimWith _ _ g _ _ _ nc _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-canonPrimWith _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
+canonPrimWith _ _ _ _ _ _ _ _ (VCloseCo iv _) d = case iv of
     ICCVArr -> case d of {}
     ICCVDelay -> case d of {}
-canonPrimWith _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-canonPrimWith _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
-canonPrimWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) = case crv of
+canonPrimWith _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+canonPrimWith _ _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
+canonPrimWith sig rt g ws lr wg nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) = case crv of
     CRVLit -> case v of
         ELit _ -> case dv of
-            TyLit -> CanonPrimCast (rOpenPrimEq sig rt g rco ws lr nc d)
-    CRVMatch -> case dv of TyMatch -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMatchability
-    CRVMultOne -> case dv of TyMultOne -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
-    CRVMultMany -> case dv of TyMultMany -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
+            TyLit -> CanonPrimCast (rOpenPrimEq sig rt g rco ws lr wg nc d)
+    CRVMatch -> case dv of TyMatch -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPMatchability
+    CRVMultOne -> case dv of TyMultOne -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPMult
+    CRVMultMany -> case dv of TyMultMany -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPMult
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPMult
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPArr
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retLamHead sig g tm vis mp a body dv of
-            RLOrdinary -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
-            RLRetained -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPAll
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArr
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArrR
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHPrim Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHPrim Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHPrim Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHPrim Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHPrim Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHPrim Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHPrim Refl
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHPrim Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
-    CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPExists
+            RLOrdinary -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPArr
+            RLRetained -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPCoArr
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPCoArrR
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHPrim Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHPrim Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHPrim Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHPrim Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHPrim Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHPrim Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHPrim Refl
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHPrim Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHPrim Refl
+    CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPExists
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
-            SMArr{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
-            SMAll{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPAll
-            SMPi{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
+            SMOne{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPArr
+            SMArr{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPArr
+            SMAll{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPAll
+            SMPi{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPPi
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
             SSubRefl _ -> case eq of {}
             SSubTrans _ _ -> case eq of {}
             SSubCast{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHPrim Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHPrim Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHPrim Refl
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
     CRVCloseCo iv _ -> case iv of
-        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHPrim Refl
-        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
+        ICCVArr -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHPrim Refl
+        ICCVDelay -> case dv of TyCloseCo{} -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHPrim Refl
     CRVNew _ _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr wg nc l d
     CRVCast _ _ _ -> case v of
-        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
+        ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr wg nc l d
 
 -- | Lemma C.75 (ordinary arrows): canonical form of a value at @TArr mf mp a b@.
 canonArr ::
     forall tm mf mp a b.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TArr tm mf mp a b) ->
     CanonArr sig v
-canonArr sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonArrWith sig rt g ws lr nc v val d
+canonArr sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonArrWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (dependent retained arrows): canonical form of a value at @TPi vis mp a b@.
 canonPi ::
     forall tm vis mp a b.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TPi tm vis mp a b) ->
     CanonPi sig v
-canonPi sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonPiWith sig rt g ws lr nc v val d
+canonPi sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonPiWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (universal types): canonical form of a value at @TAll mf k b@.
 canonAll ::
     forall tm mf k b.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TAll tm mf k b) ->
     CanonAll sig v
-canonAll sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonAllWith sig rt g ws lr nc v val d
+canonAll sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonAllWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (nominal coercion arrows): canonical form of a value at @TCoArr t1 t2 b@.
 canonCoArr ::
-    forall t1 t2 b.
+    forall k1 k2 t1 t2 b.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
-    HasType sig g v (TCoArr t1 t2 b) ->
+    HasType sig g v (TCoArr k1 k2 t1 t2 b) ->
     CanonCoArr sig v
-canonCoArr sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonCoArrWith sig rt g ws lr nc v val d
+canonCoArr sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonCoArrWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (representational coercion arrows): canonical form of a value at @TCoArrR t1 t2 b@.
 canonCoArrR ::
     forall t1 t2 b.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TCoArrR t1 t2 b) ->
     CanonCoArrR sig v
-canonCoArrR sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonCoArrRWith sig rt g ws lr nc v val d
+canonCoArrR sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonCoArrRWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (existential packages): canonical form of a value at @TExists flag k b@.
 canonExists ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (flag :: ExistsFlag) (k :: Kind) (b :: Ty) (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TExists flag k b) ->
     VisiblePackageOpen sig g v (TExists flag k b)
-canonExists sig g ws nc flag k b v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> observePackageOpen sig rt g ws lr nc flag k b v val d
+canonExists sig g ws wg nc flag k b v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> observePackageOpen sig rt g ws lr (relWfCtx g wg) nc flag k b v val d
 
 -- | Lemma C.75 (algebraic datatypes): canonical form of a value at @tConApp d ts@.
 canonCon ::
     forall ks cs.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (d :: Nat) (ts :: List Ty) (v :: Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Value sig g v ->
     HasType sig g v (tConApp d ts) ->
     CanonCon sig d ts v
-canonCon sig g ws nc d ts v l val dt = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonConWith sig rt g ws lr nc d ts v l val dt
+canonCon sig g ws wg nc d ts v l val dt = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonConWith sig rt g ws lr wg nc d ts v l val dt
 
 -- | Lemma C.75 (matchability): canonical form of a value at @TMatchability@.
 canonMatch ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v TMatchability ->
     CanonMatch sig v
-canonMatch sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonMatchWith sig rt g ws lr nc v val d
+canonMatch sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonMatchWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (multiplicity): canonical form of a value at @TMultiplicity@.
 canonMult ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v TMultiplicity ->
     CanonMult sig v
-canonMult sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonMultWith sig rt g ws lr nc v val d
+canonMult sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonMultWith sig rt g ws lr wg nc v val d
 
 -- | Lemma C.75 (primitives): canonical form of a value at @TPrim p@.
 canonPrim ::
     forall p.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v (TPrim p) ->
     CanonPrim sig p v
-canonPrim sig g ws nc v val d = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> canonPrimWith sig rt g ws lr nc v val d
+canonPrim sig g ws wg nc v val d = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> canonPrimWith sig rt g ws lr wg nc v val d
 
 {- | Lemma C.75 (unified standalone canonical forms): classifies any typed
 value in any coercion-free context across all ten runtime value type heads.
@@ -1403,22 +1424,23 @@ value in any coercion-free context across all ten runtime value type heads.
 canonicalForms ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     CanonHead sig t ->
     foreach (v :: Expr) ->
     Value sig g v ->
     HasType sig g v t ->
     CanonicalForm sig g t v
-canonicalForms sig g ws nc CHArr v val d = CFArr (canonArr sig g ws nc v val d)
-canonicalForms sig g ws nc CHPi v val d = CFPi (canonPi sig g ws nc v val d)
-canonicalForms sig g ws nc CHAll v val d = CFAll (canonAll sig g ws nc v val d)
-canonicalForms sig g ws nc CHCoArr v val d = CFCoArr (canonCoArr sig g ws nc v val d)
-canonicalForms sig g ws nc CHCoArrR v val d = CFCoArrR (canonCoArrR sig g ws nc v val d)
-canonicalForms sig g ws nc (CHExists (Is flag) (Is k) (Is b)) v val d = CFExists (canonExists sig g ws nc flag k b v val d)
-canonicalForms sig g ws nc (CHCon (Is d) (Is ts) l) v val dt = CFCon (canonCon sig g ws nc d ts v l val dt)
-canonicalForms sig g ws nc CHMatch v val d = CFMatch (canonMatch sig g ws nc v val d)
-canonicalForms sig g ws nc CHMult v val d = CFMult (canonMult sig g ws nc v val d)
-canonicalForms sig g ws nc CHPrim v val d = CFPrim (canonPrim sig g ws nc v val d)
+canonicalForms sig g ws wg nc CHArr v val d = CFArr (canonArr sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHPi v val d = CFPi (canonPi sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHAll v val d = CFAll (canonAll sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHCoArr v val d = CFCoArr (canonCoArr sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHCoArrR v val d = CFCoArrR (canonCoArrR sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc (CHExists (Is flag) (Is k) (Is b)) v val d = CFExists (canonExists sig g ws wg nc flag k b v val d)
+canonicalForms sig g ws wg nc (CHCon (Is d) (Is ts) l) v val dt = CFCon (canonCon sig g ws wg nc d ts v l val dt)
+canonicalForms sig g ws wg nc CHMatch v val d = CFMatch (canonMatch sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHMult v val d = CFMult (canonMult sig g ws wg nc v val d)
+canonicalForms sig g ws wg nc CHPrim v val d = CFPrim (canonPrim sig g ws wg nc v val d)
 
 -- | Outcome of Theorem C.86 in an open context @g@.
 type OpenReflectStep :: Sig -> List Entry -> Expr -> RTerm -> Type
@@ -1439,11 +1461,12 @@ openProgress ::
     forall a.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     IrrelOnly g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     OpenStepProgress sig g e
-openProgress sig g ws io e d = case progressOpen sig g ws (irrelNoCoer io) e d of
+openProgress sig g ws wg io e d = case progressOpen sig g ws (relWfCtx g wg) (irrelNoCoer io) e d of
     OpenDone v -> OSDone v
     OpenNext (Is e') st -> OSNext e' st
     OpenBlocked _ act -> case irrelNoActive io act of {}
@@ -1476,12 +1499,13 @@ openTypesDoNotBlock ::
     forall a r'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     IrrelOnly g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) r' ->
     OpenReflectStep sig g e r'
-openTypesDoNotBlock sig g ws io e d rs = case openProgress sig g ws io e d of
+openTypesDoNotBlock sig g ws wg io e d rs = case openProgress sig g ws wg io e d of
     OSDone v -> case rStepNotValue rs v of {}
     OSNext e' st -> case eraseStep sig e d st of
         OptZero -> OpenReflectZero e' st Refl
@@ -1495,12 +1519,13 @@ openReflectStep ::
     forall a r'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     IrrelOnly g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) r' ->
     OpenReflectSteps sig g e r'
-openReflectStep sig g ws io e d rs = case reflectOpenStep sig g ws (irrelNoCoer io) e d rs of
+openReflectStep sig g ws wg io e d rs = case reflectOpenStep sig g ws (relWfCtx g wg) (irrelNoCoer io) e d rs of
     ReflectOpen (Is e') ss _ eq -> OpenReflectSteps e' ss eq
 
 -- | Multi-step converse erasure simulation in any coercion-free context.
@@ -1508,16 +1533,17 @@ noCoerReflectSteps ::
     forall a r'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     NoCoer g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStepsTo (eraseTerm e) r' ->
     OpenReflectSteps sig g e r'
-noCoerReflectSteps _ _ _ _ e _ StarRefl = OpenReflectSteps e StarRefl Refl
-noCoerReflectSteps sig g ws nc e d (StarStep rs rest) =
-    case reflectOpenStep sig g ws nc e d rs of
+noCoerReflectSteps _ _ _ _ _ e _ StarRefl = OpenReflectSteps e StarRefl Refl
+noCoerReflectSteps sig g ws wg nc e d (StarStep rs rest) =
+    case reflectOpenStep sig g ws (relWfCtx g wg) nc e d rs of
         ReflectOpen (Is e1) ss1 d1 Refl ->
-            case noCoerReflectSteps sig g ws nc e1 d1 rest of
+            case noCoerReflectSteps sig g ws wg nc e1 d1 rest of
                 OpenReflectSteps e2 ss2 eq2 -> OpenReflectSteps e2 (starTrans ss1 ss2) eq2
 
 {- | Multi-step open converse erasure simulation in any irrelevant-only
@@ -1528,9 +1554,10 @@ openReflectSteps ::
     forall a r'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig g ->
     IrrelOnly g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStepsTo (eraseTerm e) r' ->
     OpenReflectSteps sig g e r'
-openReflectSteps sig g ws io = noCoerReflectSteps sig g ws (irrelNoCoer io)
+openReflectSteps sig g ws wg io = noCoerReflectSteps sig g ws wg (irrelNoCoer io)

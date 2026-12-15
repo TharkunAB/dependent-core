@@ -602,7 +602,7 @@ weakenErasedUse c g g' (ETApp f t) ins (ErasedBetaTApp ff) (TUOTApp uf) =
             Refl -> TUOTApp (weakenErasedUse c g g' f ins ff uf)
 weakenErasedUse c g g' (ECoApp f co) ins (ErasedBetaCoApp ff) (TUOCoApp uf) =
     case erasedUseType g f ff uf of
-        Is (TCoArr _ _ b) -> case shiftTyInstCo c b co of
+        Is (TCoArr _ _ _ _ b) -> case shiftTyInstCo c b co of
             Refl -> TUOCoApp (weakenErasedUse c g g' f ins ff uf)
 weakenErasedUse c g g' (ECoAppR f co) ins (ErasedBetaCoAppR ff) (TUOCoAppR uf) =
     case erasedUseType g f ff uf of
@@ -743,9 +743,11 @@ weakenMultAppTree sig c g g' e ins tree =
                     MultAppTLam
                         (weakenMultAppTree sig (Succ c) (EType k : g) (EType (shiftKind c k) : g') b (InsS ins) body)
                         (subUsageShift level headBound)
-            MultAppCoLam body headBound -> case e of
+            MultAppCoLam (Is k1) (Is k2) body headBound -> case e of
                 ECoLam l r b ->
                     MultAppCoLam
+                        (Is (shiftKind c k1))
+                        (Is (shiftKind c k2))
                         (weakenMultAppTree sig (Succ c) (ECoer l r : g) (ECoer (shiftTy c l) (shiftTy c r) : g') b (InsS ins) body)
                         (subUsageShift level headBound)
             MultAppRepLam body headBound -> case e of
@@ -968,7 +970,7 @@ weakenMultSlots sig c g g' slots xs kos es env ins tree =
                 SEx _ : more -> case xs of
                     x : moreXs -> MultSlotsEx (weakenMultSlots sig c g g' more moreXs kos es (ArgTy x : env) ins rest)
             MultSlotsEq rest -> case slots of
-                SEq _ : more -> case kos of
+                SEq _ _ _ : more -> case kos of
                     RANom co : moreKos -> MultSlotsEq (weakenMultSlots sig c g g' more xs moreKos es (ArgCo co : env) ins rest)
             MultSlotsEqR rest -> case slots of
                 SEqR _ : more -> case kos of
@@ -1639,10 +1641,10 @@ data NeedSlotFloatTree sig g dom mp rhs slots xs kos es fs env bound where
         NeedSlotFloatTree sig g dom mp rhs slots xs kos es fs (ArgTy x : env) dr ->
         NeedSlotFloatTree sig g dom mp rhs (SEx k : slots) (x : xs) kos es fs env dr
     FloatTreePastEq ::
-        forall {sig} {g} {dom} {mp} {rhs} {xs} {es} {fs} {env} {dr} {slots} {kos} {l} {r}.
+        forall {sig} {g} {dom} {mp} {rhs} {xs} {es} {fs} {env} {dr} {slots} {kos} {k1} {k2} {l} {r}.
         foreach (co :: Co) ->
         NeedSlotFloatTree sig g dom mp rhs slots xs kos es fs (ArgCo co : env) dr ->
-        NeedSlotFloatTree sig g dom mp rhs (SEq (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
+        NeedSlotFloatTree sig g dom mp rhs (SEq k1 k2 (MkEqn l r) : slots) xs (RANom co : kos) es fs env dr
     FloatTreePastEqR ::
         NeedSlotFloatTree sig g dom mp rhs slots xs kos es fs env dr ->
         NeedSlotFloatTree sig g dom mp rhs (SEqR (MkEqn l r) : slots) xs (RARep co : kos) es fs env dr
@@ -1732,7 +1734,7 @@ slotFloatTreeTarget sig g dom (SEx k : slots) env (_ : xs) kos (FloatTreePastEx 
             KFun _ _ _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf))
             KCoFun _ _ _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf))
         Nothing -> Nothing
-slotFloatTreeTarget sig g dom (SEq _ : slots) env xs (_ : kos) (FloatTreePastEq co step) (SlotsEq typing weakened) =
+slotFloatTreeTarget sig g dom (SEq _ _ _ : slots) env xs (_ : kos) (FloatTreePastEq co step) (SlotsEq typing weakened) =
     case slotFloatTreeTarget sig g dom slots (ArgCo co : env) xs kos step weakened of
         Just (SlotFloatTreeResult kind rhs rhsUse types uses bound lf) ->
             Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEq typing types) (TSUEq uses) bound (LFAfterErased EraseCo lf))

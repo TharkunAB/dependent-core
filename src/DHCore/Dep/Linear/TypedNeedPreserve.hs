@@ -1020,7 +1020,7 @@ data NeedEvalUse sig g e a d where
         NeedEvalUse sig g f (TAll tm mf k b) d ->
         NeedEvalUse sig g (ETApp f t) (instTy b t) d
     NEUCoApp ::
-        NeedEvalUse sig g f (TCoArr l r b) d ->
+        NeedEvalUse sig g f (TCoArr k1 k2 l r b) d ->
         NeedEvalUse sig g (ECoApp f co) (instCo b co) d
     NEUCoAppR ::
         NeedEvalUse sig g f (TCoArrR l r b) d ->
@@ -1711,7 +1711,7 @@ preserveNeedEvalTApp kt (NeedEvalStep fTy' fUse' fBound edge) =
 -- | Congruence 3a: nominal coercion application frame under 'NeedEvalUse'.
 preserveNeedEvalCoApp ::
     CoHas sig g co l r ->
-    NeedEvalStep sig g f f' (TCoArr l r b) df ->
+    NeedEvalStep sig g f f' (TCoArr k1 k2 l r b) df ->
     NeedEvalStep sig g (ECoApp f co) (ECoApp f' co) (instCo b co) df
 preserveNeedEvalCoApp co (NeedEvalStep fTy' fUse' fBound edge) =
     NeedEvalStep (TyCoApp fTy' co) (NEUCoApp fUse') fBound (NCoAppCong edge)
@@ -2049,7 +2049,7 @@ data TypedNeedStep sig g e e' a bound where
         TypedNeedStep sig g (ETApp f t) (ETApp f' t) (instTy b t) df
     TNSCoAppCong ::
         CoHas sig g co l r ->
-        TypedNeedStep sig g f f' (TCoArr l r b) df ->
+        TypedNeedStep sig g f f' (TCoArr k1 k2 l r b) df ->
         TypedNeedStep sig g (ECoApp f co) (ECoApp f' co) (instCo b co) df
     TNSCoAppRCong ::
         RCoHas sig g co l r ->

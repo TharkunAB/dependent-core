@@ -112,6 +112,8 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     RCoHas (..),
     SlotMultsOk (..),
+    WfKind (..),
+    WfResultKind (..),
  )
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -167,10 +169,10 @@ type LogicalTestSig =
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl
         [KType, KTy (TCon (Succ Zero))]
-        [ MkCon [SEq (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
+        [ MkCon [SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
         , MkCon
             [ SEx (KTy (TCon (Succ Zero)))
-            , SEq (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
+            , SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
             , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
             , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
             ]
@@ -201,8 +203,8 @@ sigPositiveExtra =
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n2)]]
     , MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0), SField TMultMany (tConApp n3 [TVar n1])]]
-    , MkDecl [KTy (TCon n2), KTy (TCon n2)] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
-    , MkDecl [KTy (TCon n2)] [MkCon [SField TMultMany (TCon n2), SEq (MkEqn (TVar n1) (TPro n2 n1 [] [TVar n0])), SField TMultMany (TCon n1)]]
+    , MkDecl [KTy (TCon n2), KTy (TCon n2)] [MkCon [SEq (KTy (TCon n2)) (KTy (TCon n2)) (MkEqn (TVar n1) (TVar n0))]]
+    , MkDecl [KTy (TCon n2)] [MkCon [SField TMultMany (TCon n2), SEq (KTy (TCon n2)) (KTy (TCon n2)) (MkEqn (TVar n1) (TPro n2 n1 [] [TVar n0])), SField TMultMany (TCon n1)]]
     ]
 
 -- | Negative control: direct cyclic newtype @newtype Loop = MkLoop Loop@.
@@ -228,7 +230,7 @@ sigExKTypeBad =
         []
         [ MkCon
             [ SEx KType
-            , SEq (MkEqn (TVar n0) (TCon n1))
+            , SEq KType KType (MkEqn (TVar n0) (TCon n1))
             , SField TMultMany (TArr ModeP unm TMultMany (TVar n1) (TCon n0))
             ]
         ]
@@ -242,7 +244,7 @@ sigFamilyDecl = [MkFamilyDecl [KType] ClosedEquations []]
 sigSelfEqData :: Sig
 sigSelfEqData =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SEq (MkEqn (TCon n1) (TCon n0))]]
+    , MkDecl [] [MkCon [SEq KType KType (MkEqn (TCon n1) (TCon n0))]]
     ]
 
 -- | Negative control: higher-kinded parameter @data HK (f :: Type -> Type) = MkHK@.
@@ -276,10 +278,10 @@ buildLogicalTestSig =
             , MkDecl [] [MkCon [], MkCon []]
             , MkDecl
                 [KType, KTy (TCon (Succ Zero))]
-                [ MkCon [SEq (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
+                [ MkCon [SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
                 , MkCon
                     [ SEx (KTy (TCon (Succ Zero)))
-                    , SEq (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
+                    , SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
                     , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
                     , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
                     ]
@@ -340,10 +342,10 @@ lVec ::
         (Succ (Succ (Succ Zero)))
         ( MkDecl
             [KType, KTy NatTy]
-            [ MkCon [SEq (MkEqn (TVar Zero) ProZ)]
+            [ MkCon [SEq (KTy NatTy) (KTy NatTy) (MkEqn (TVar Zero) ProZ)]
             , MkCon
                 [ SEx (KTy NatTy)
-                , SEq (MkEqn (TVar (Succ Zero)) (ProS (TVar Zero)))
+                , SEq (KTy NatTy) (KTy NatTy) (MkEqn (TVar (Succ Zero)) (ProS (TVar Zero)))
                 , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
                 , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
                 ]
@@ -481,15 +483,15 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                         ( LAltsRCons
                             FieldsOfNil
                             FieldMultsNil
-                            (LTyCoLam (KVarR EHere) (KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
+                            (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR EHere) (KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
                             ( LAltsRCons
                                 (FieldsOfCons FieldsOfNil)
                                 (FieldMultsCons MPManyL FieldMultsNil)
                                 ( LTyLamR
                                     KMultMany
                                     kNat
-                                    (LKCoArr (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool)
-                                    (LTyCoLam (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
+                                    (LKCoArr (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool)
+                                    (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
                                 )
                                 LAltsRNil
                             )
@@ -575,17 +577,21 @@ testGadtHeadVec = case buildLogicalTestSig of
                     (LLiftedResult kBool)
                     ( LAltsCons
                         (SlotMultsEq SlotMultsNil)
-                        (LTyCoLam kProS1 kProZ kBool (LTyAbsurd (CVar EHere) (ApartPro (NeqGt ltZeroSucc)) kBool))
+                        (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) kProS1 kProZ kBool (LTyAbsurd (CVar EHere) (ApartPro (NeqGt ltZeroSucc)) kBool))
                         ( LAltsCons
                             (SlotMultsEx (SlotMultsEq (SlotMultsField MPManyL (SlotMultsField MPManyL SlotMultsNil))))
                             ( LTyTLamIdx
                                 (LWIKTy (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil))
                                 ( LKCoArr
+                                    (WRKBind (WfKTy (KCon lNat)))
+                                    (WRKBind (WfKTy (KCon lNat)))
                                     kProS1
                                     (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
                                     (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
                                 )
                                 ( LTyCoLam
+                                    (WRKBind (WfKTy (KCon lNat)))
+                                    (WRKBind (WfKTy (KCon lNat)))
                                     kProS1
                                     (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
                                     (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
@@ -648,12 +654,12 @@ testVacuousCoLam = case buildLogicalTestSig of
             kVoid = LKConApp (Is Zero) (Is []) lVoid LKArgsNil
             kProZ = KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil
             kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
-            dVac :: LogicalHasType LogicalTestSig [] L0 (ECoLam ProZ (ProS ProZ) (EAbsurd VoidTy (CoVar Zero))) (TCoArr ProZ (ProS ProZ) VoidTy)
-            dVac = LTyCoLam kProZ kProS1 kVoid (LTyAbsurd (CVar EHere) (ApartPro (NeqLt ltZeroSucc)) kVoid)
+            dVac :: LogicalHasType LogicalTestSig [] L0 (ECoLam ProZ (ProS ProZ) (EAbsurd VoidTy (CoVar Zero))) (TCoArr (KTy NatTy) (KTy NatTy) ProZ (ProS ProZ) VoidTy)
+            dVac = LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) kProZ kProS1 kVoid (LTyAbsurd (CVar EHere) (ApartPro (NeqLt ltZeroSucc)) kVoid)
          in case logicalNormalize
                 sig
                 (ECoLam (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (EAbsurd (TCon Zero) (CoVar Zero)))
-                (TCoArr (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TCon Zero))
+                (TCoArr (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TCon Zero))
                 lws
                 dVac of
                 NormalizesTo v st _ ->

@@ -426,6 +426,8 @@ module DHCore.Dep.Hilbert.LFReflectSyntax (
     optTCoArr (..),
     optTCoArr_1 (..),
     optTCoArr_2 (..),
+    optTCoArr_3 (..),
+    optTCoArr_4 (..),
     optTCoArrR (..),
     optTCoArrR_1 (..),
     optTCoArrR_2 (..),
@@ -555,6 +557,8 @@ module DHCore.Dep.Hilbert.LFReflectSyntax (
     optSField (..),
     optmkSEq (..),
     optmkSEq_1 (..),
+    optmkSEq_2 (..),
+    optmkSEq_3 (..),
     optmkSEqR (..),
     optmkSEqR_1 (..),
     optConsSlot (..),
@@ -624,6 +628,9 @@ module DHCore.Dep.Hilbert.LFReflectSyntax (
     decodeTy3 (..),
     decodeTy4R (..),
     decodeTy4 (..),
+    decodeTy5R (..),
+    decodeTy5 (..),
+    decodeTyA5 (..),
     decodeTyA4 (..),
     decodeTyA3 (..),
     decodeTyA2 (..),
@@ -744,6 +751,10 @@ module DHCore.Dep.Hilbert.LFReflectSyntax (
     decodeSlot1 (..),
     decodeSlot2R (..),
     decodeSlot2 (..),
+    decodeSlot4R (..),
+    decodeSlot4 (..),
+    decodeSlotA4 (..),
+    decodeSlotA3 (..),
     decodeSlotA2 (..),
     decodeSlotA1 (..),
     decodeSlot (..),
@@ -1895,7 +1906,7 @@ synRuleFam STMatchability = famCon FTy
 synRuleFam STArr = mkSimpleFam [FTy, FTy, FTy] FTy
 synRuleFam STAll = mkSimpleFam [FTy, FKind, FTy] FTy
 synRuleFam STPi = mkSimpleFam [FRetVis, FTy, FTy] FTy
-synRuleFam STCoArr = mkSimpleFam [FTy, FTy, FTy] FTy
+synRuleFam STCoArr = mkSimpleFam [FKind, FKind, FTy, FTy, FTy] FTy
 synRuleFam STCoArrR = mkSimpleFam [FTy, FTy, FTy] FTy
 synRuleFam STCon = mkSimpleFam [FNat] FTy
 synRuleFam STApp = mkSimpleFam [FTy, FTy] FTy
@@ -1965,7 +1976,7 @@ synRuleFam SETypeR = mkSimpleFam [FTy] FEntry
 synRuleFam SCtxNil = famCon FCtx
 synRuleFam SCtxCons = mkSimpleFam [FEntry, FCtx] FCtx
 synRuleFam SSEx = mkSimpleFam [FKind] FSlot
-synRuleFam SSEq = mkSimpleFam [FTy, FTy] FSlot
+synRuleFam SSEq = mkSimpleFam [FKind, FKind, FTy, FTy] FSlot
 synRuleFam SSEqR = mkSimpleFam [FTy, FTy] FSlot
 synRuleFam SSField = mkSimpleFam [FBool, FTy] FSlot
 synRuleFam SSlotsNil = famCon FSlots
@@ -2729,7 +2740,7 @@ encodeFieldMult (TArr _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (
 encodeFieldMult (TAll _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TExists _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TPi _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-encodeFieldMult (TCoArr _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+encodeFieldMult (TCoArr _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TCoArrR _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TCon _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TFam _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
@@ -2751,7 +2762,7 @@ encodeFieldMult TSizeInfty _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (
 encodeFieldMult (TSizeLt _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TSizeLe _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TSizeSub _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-encodeFieldMult (TDelayed _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+encodeFieldMult (TDelayed _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeFieldMult (TSizeArr _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 -- | Accept only 'ModeP' in the non-logical LF fragment.
@@ -2771,7 +2782,7 @@ ifMultMany (TArr _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ 
 ifMultMany (TAll _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TExists _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TPi _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-ifMultMany (TCoArr _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+ifMultMany (TCoArr _ _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TCoArrR _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TCon _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TFam _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
@@ -2793,7 +2804,7 @@ ifMultMany TSizeInfty _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ 
 ifMultMany (TSizeLt _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TSizeLe _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TSizeSub _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-ifMultMany (TDelayed _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+ifMultMany (TDelayed _ _ _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 ifMultMany (TSizeArr _ _) _ = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 -- | Accept only @CoRefl TMultMany@ in the non-linear LF fragment.
@@ -2871,7 +2882,7 @@ encodeTy TMatchability = synCon STMatchability
 encodeTy (TArr tm mf mp a b) = ifModeP tm (ifMultMany mp (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b)))
 encodeTy (TAll tm mf k b) = ifModeP tm (loApp3 STAll (encodeTy mf) (encodeKind k) (encodeTy b))
 encodeTy (TPi tm vis mp a b) = ifModeP tm (ifMultMany mp (loApp3 STPi (encodeRetVis vis) (encodeTy a) (encodeTy b)))
-encodeTy (TCoArr t1 t2 b) = loApp3 STCoArr (encodeTy t1) (encodeTy t2) (encodeTy b)
+encodeTy (TCoArr k1 k2 t1 t2 b) = loApp5 STCoArr (encodeKind k1) (encodeKind k2) (encodeTy t1) (encodeTy t2) (encodeTy b)
 encodeTy (TCoArrR t1 t2 b) = loApp3 STCoArrR (encodeTy t1) (encodeTy t2) (encodeTy b)
 encodeTy (TCon d) = loApp1 STCon (encodeNat d)
 encodeTy (TApp f a) = loApp2 STApp (encodeTy f) (encodeTy a)
@@ -2898,7 +2909,7 @@ encodeTy TSizeInfty = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Suc
 encodeTy (TSizeLt _ _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeTy (TSizeLe _ _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeTy (TSizeSub _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-encodeTy (TDelayed _ _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+encodeTy (TDelayed _ _ _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 encodeTy (TSizeArr _ _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 encodeTys :: List Ty -> LFObj
@@ -3106,15 +3117,15 @@ encodeCtx :: List Entry -> LFObj
 encodeCtx [] = synCon SCtxNil
 encodeCtx (en : g) = loApp2 SCtxCons (encodeEntry en) (encodeCtx g)
 
-encodeEqnEq :: Eqn -> LFObj
-encodeEqnEq (MkEqn l r) = loApp2 SSEq (encodeTy l) (encodeTy r)
+encodeEqnEq :: Kind -> Kind -> Eqn -> LFObj
+encodeEqnEq k1 k2 (MkEqn l r) = loApp4 SSEq (encodeKind k1) (encodeKind k2) (encodeTy l) (encodeTy r)
 
 encodeEqnEqR :: Eqn -> LFObj
 encodeEqnEqR (MkEqn l r) = loApp2 SSEqR (encodeTy l) (encodeTy r)
 
 encodeSlot :: Slot -> LFObj
 encodeSlot (SEx k) = loApp1 SSEx (encodeKind k)
-encodeSlot (SEq eqn) = encodeEqnEq eqn
+encodeSlot (SEq k1 k2 eqn) = encodeEqnEq k1 k2 eqn
 encodeSlot (SEqR eqn) = encodeEqnEqR eqn
 encodeSlot (SField mp f) = encodeFieldMult mp (encodeTy f)
 encodeSlot (SPrimField _) = LOCon (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
@@ -3235,15 +3246,21 @@ optTPi_2 :: RetVis -> Ty -> Maybe Ty -> Maybe Ty
 optTPi_2 _ _ Nothing = Nothing
 optTPi_2 x0 x1 (Just x2) = Just (TPi ModeP x0 TMultMany x1 x2)
 
-optTCoArr :: Maybe Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
-optTCoArr Nothing _ _ = Nothing
-optTCoArr (Just x0) m1 m2 = optTCoArr_1 x0 m1 m2
-optTCoArr_1 :: Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
-optTCoArr_1 _ Nothing _ = Nothing
-optTCoArr_1 x0 (Just x1) m2 = optTCoArr_2 x0 x1 m2
-optTCoArr_2 :: Ty -> Ty -> Maybe Ty -> Maybe Ty
-optTCoArr_2 _ _ Nothing = Nothing
-optTCoArr_2 x0 x1 (Just x2) = Just (TCoArr x0 x1 x2)
+optTCoArr :: Maybe Kind -> Maybe Kind -> Maybe Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
+optTCoArr Nothing _ _ _ _ = Nothing
+optTCoArr (Just k1) m2 m3 m4 m5 = optTCoArr_1 k1 m2 m3 m4 m5
+optTCoArr_1 :: Kind -> Maybe Kind -> Maybe Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
+optTCoArr_1 _ Nothing _ _ _ = Nothing
+optTCoArr_1 k1 (Just k2) m3 m4 m5 = optTCoArr_2 k1 k2 m3 m4 m5
+optTCoArr_2 :: Kind -> Kind -> Maybe Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
+optTCoArr_2 _ _ Nothing _ _ = Nothing
+optTCoArr_2 k1 k2 (Just x0) m4 m5 = optTCoArr_3 k1 k2 x0 m4 m5
+optTCoArr_3 :: Kind -> Kind -> Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
+optTCoArr_3 _ _ _ Nothing _ = Nothing
+optTCoArr_3 k1 k2 x0 (Just x1) m5 = optTCoArr_4 k1 k2 x0 x1 m5
+optTCoArr_4 :: Kind -> Kind -> Ty -> Ty -> Maybe Ty -> Maybe Ty
+optTCoArr_4 _ _ _ _ Nothing = Nothing
+optTCoArr_4 k1 k2 x0 x1 (Just x2) = Just (TCoArr k1 k2 x0 x1 x2)
 
 optTCoArrR :: Maybe Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
 optTCoArrR Nothing _ _ = Nothing
@@ -3690,12 +3707,18 @@ optSField_1 :: Bool -> Maybe Ty -> Maybe Slot
 optSField_1 _ Nothing = Nothing
 optSField_1 x0 (Just x1) = Just (SField (fieldMultOfBool x0) x1)
 
-optmkSEq :: Maybe Ty -> Maybe Ty -> Maybe Slot
-optmkSEq Nothing _ = Nothing
-optmkSEq (Just x0) m1 = optmkSEq_1 x0 m1
-optmkSEq_1 :: Ty -> Maybe Ty -> Maybe Slot
-optmkSEq_1 _ Nothing = Nothing
-optmkSEq_1 x0 (Just x1) = Just (SEq (MkEqn x0 x1))
+optmkSEq :: Maybe Kind -> Maybe Kind -> Maybe Ty -> Maybe Ty -> Maybe Slot
+optmkSEq Nothing _ _ _ = Nothing
+optmkSEq (Just k1) m2 m3 m4 = optmkSEq_1 k1 m2 m3 m4
+optmkSEq_1 :: Kind -> Maybe Kind -> Maybe Ty -> Maybe Ty -> Maybe Slot
+optmkSEq_1 _ Nothing _ _ = Nothing
+optmkSEq_1 k1 (Just k2) m3 m4 = optmkSEq_2 k1 k2 m3 m4
+optmkSEq_2 :: Kind -> Kind -> Maybe Ty -> Maybe Ty -> Maybe Slot
+optmkSEq_2 _ _ Nothing _ = Nothing
+optmkSEq_2 k1 k2 (Just x0) m4 = optmkSEq_3 k1 k2 x0 m4
+optmkSEq_3 :: Kind -> Kind -> Ty -> Maybe Ty -> Maybe Slot
+optmkSEq_3 _ _ _ Nothing = Nothing
+optmkSEq_3 k1 k2 x0 (Just x1) = Just (SEq k1 k2 (MkEqn x0 x1))
 
 optmkSEqR :: Maybe Ty -> Maybe Ty -> Maybe Slot
 optmkSEqR Nothing _ = Nothing
@@ -3984,7 +4007,6 @@ decodeTy3R :: SynRule -> LFObj -> LFObj -> LFObj -> Maybe Ty
 decodeTy3R STArr a1 a2 a3 = optTArr (decodeTy a1) (decodeTy a2) (decodeTy a3)
 decodeTy3R STAll a1 a2 a3 = optTAll (decodeTy a1) (decodeKind a2) (decodeTy a3)
 decodeTy3R STPi a1 a2 a3 = optTPi (decodeRetVis a1) (decodeTy a2) (decodeTy a3)
-decodeTy3R STCoArr a1 a2 a3 = optTCoArr (decodeTy a1) (decodeTy a2) (decodeTy a3)
 decodeTy3R STCoArrR a1 a2 a3 = optTCoArrR (decodeTy a1) (decodeTy a2) (decodeTy a3)
 decodeTy3R _ _ _ _ = Nothing
 
@@ -4000,8 +4022,21 @@ decodeTy4 :: Maybe SynRule -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
 decodeTy4 Nothing _ _ _ _ = Nothing
 decodeTy4 (Just r) a1 a2 a3 a4 = decodeTy4R r a1 a2 a3 a4
 
+decodeTy5R :: SynRule -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
+decodeTy5R STCoArr a1 a2 a3 a4 a5 = optTCoArr (decodeKind a1) (decodeKind a2) (decodeTy a3) (decodeTy a4) (decodeTy a5)
+decodeTy5R _ _ _ _ _ _ = Nothing
+
+decodeTy5 :: Maybe SynRule -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
+decodeTy5 Nothing _ _ _ _ _ = Nothing
+decodeTy5 (Just r) a1 a2 a3 a4 a5 = decodeTy5R r a1 a2 a3 a4 a5
+
+decodeTyA5 :: LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
+decodeTyA5 (LOCon c) a1 a2 a3 a4 a5 = decodeTy5 (decodeSynRule c) a1 a2 a3 a4 a5
+decodeTyA5 _ _ _ _ _ _ = Nothing
+
 decodeTyA4 :: LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
 decodeTyA4 (LOCon c) a1 a2 a3 a4 = decodeTy4 (decodeSynRule c) a1 a2 a3 a4
+decodeTyA4 (LOApp f a1) a2 a3 a4 a5 = decodeTyA5 f a1 a2 a3 a4 a5
 decodeTyA4 _ _ _ _ _ = Nothing
 
 decodeTyA3 :: LFObj -> LFObj -> LFObj -> LFObj -> Maybe Ty
@@ -4526,8 +4561,8 @@ decodeCtx (LOApp f a) = decodeCtxA1 f a
 decodeCtx _ = Nothing
 
 -- Slot
-mkSEq :: Ty -> Ty -> Slot
-mkSEq l r = SEq (MkEqn l r)
+mkSEq :: Kind -> Kind -> Ty -> Ty -> Slot
+mkSEq k1 k2 l r = SEq k1 k2 (MkEqn l r)
 
 mkSEqR :: Ty -> Ty -> Slot
 mkSEqR l r = SEqR (MkEqn l r)
@@ -4541,7 +4576,6 @@ decodeSlot1 Nothing _ = Nothing
 decodeSlot1 (Just r) a1 = decodeSlot1R r a1
 
 decodeSlot2R :: SynRule -> LFObj -> LFObj -> Maybe Slot
-decodeSlot2R SSEq a1 a2 = optmkSEq (decodeTy a1) (decodeTy a2)
 decodeSlot2R SSEqR a1 a2 = optmkSEqR (decodeTy a1) (decodeTy a2)
 decodeSlot2R SSField a1 a2 = optSField (decodeBool a1) (decodeTy a2)
 decodeSlot2R _ _ _ = Nothing
@@ -4550,8 +4584,25 @@ decodeSlot2 :: Maybe SynRule -> LFObj -> LFObj -> Maybe Slot
 decodeSlot2 Nothing _ _ = Nothing
 decodeSlot2 (Just r) a1 a2 = decodeSlot2R r a1 a2
 
+decodeSlot4R :: SynRule -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Slot
+decodeSlot4R SSEq a1 a2 a3 a4 = optmkSEq (decodeKind a1) (decodeKind a2) (decodeTy a3) (decodeTy a4)
+decodeSlot4R _ _ _ _ _ = Nothing
+
+decodeSlot4 :: Maybe SynRule -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Slot
+decodeSlot4 Nothing _ _ _ _ = Nothing
+decodeSlot4 (Just r) a1 a2 a3 a4 = decodeSlot4R r a1 a2 a3 a4
+
+decodeSlotA4 :: LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Maybe Slot
+decodeSlotA4 (LOCon c) a1 a2 a3 a4 = decodeSlot4 (decodeSynRule c) a1 a2 a3 a4
+decodeSlotA4 _ _ _ _ _ = Nothing
+
+decodeSlotA3 :: LFObj -> LFObj -> LFObj -> LFObj -> Maybe Slot
+decodeSlotA3 (LOApp f a1) a2 a3 a4 = decodeSlotA4 f a1 a2 a3 a4
+decodeSlotA3 _ _ _ _ = Nothing
+
 decodeSlotA2 :: LFObj -> LFObj -> LFObj -> Maybe Slot
 decodeSlotA2 (LOCon c) a1 a2 = decodeSlot2 (decodeSynRule c) a1 a2
+decodeSlotA2 (LOApp f a1) a2 a3 = decodeSlotA3 f a1 a2 a3
 decodeSlotA2 _ _ _ = Nothing
 
 decodeSlotA1 :: LFObj -> LFObj -> Maybe Slot

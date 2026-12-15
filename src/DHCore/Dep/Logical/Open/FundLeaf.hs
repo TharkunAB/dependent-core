@@ -25,7 +25,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..))
 import DHCore.Dep.Logical.Open.FundBase (SemVarRes (..), logicalRuntimeSubstList, semSubVar)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
-import DHCore.Dep.Logical.Open.Relation (MatchValO (..), MultValO (..), PrimValO (..), Red0O, Red1O (..), RedAtO, World (..), worldNoCoer, worldNoTypeVar)
+import DHCore.Dep.Logical.Open.Relation (MatchValO (..), MultValO (..), PrimValO (..), Red0O, Red1O (..), RedAtO, World (..), worldNoCoer, worldNoTypeVar, worldWfCtx)
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubToSubOk)
 import DHCore.Dep.Logical.Skeleton (primFromTagTag (..), skel0 (..))
 import DHCore.Dep.Logical.SubAction (actCoAt (..), actEAt (..), actTyAt (..))
@@ -152,4 +152,4 @@ fundAbsurdO ::
 fundAbsurdO sig rt ws lr gt g sl r co wd ss der =
     case actEAtAbsurd (lenEntries gt) Zero sl r co of
         Refl -> case hasTypeSubstList sig gt g sl [] (EAbsurd r co) (semSubToSubOk ss) (logicalToHasType sig der) of
-            TyAbsurd hco' ap' _ -> absurdOpenWith sig rt gt ws lr (worldNoCoer wd) (actCoAt (lenEntries gt) Zero sl co) hco' ap'
+            TyAbsurd hco' ap' _ -> absurdOpenWith sig rt gt ws lr (worldWfCtx sig wd) (worldNoCoer wd) (actCoAt (lenEntries gt) Zero sl co) hco' ap'

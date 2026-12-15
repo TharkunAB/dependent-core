@@ -46,7 +46,7 @@ import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Step (stepUnique, valueNoStep)
 import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (..), MatchFlag (..), RArg (RANom), RetVis (Required), SlotTag (TagCo), TermMode (..), Ty (..), reflect (..), tConApp (..))
-import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..), Step (..), WfSig)
+import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..), Step (..), WfKind (..), WfResultKind (..), WfSig)
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
@@ -58,7 +58,7 @@ groundSig :: Sig
 groundSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] []
-    , MkDecl [KTy (TCon Zero), KTy (TCon Zero)] [MkCon [SEq (MkEqn (TVar (Succ Zero)) (TVar Zero))]]
+    , MkDecl [KTy (TCon Zero), KTy (TCon Zero)] [MkCon [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ Zero)) (TVar Zero))]]
     ]
 
 -- | The two nullary constructors at the Bool index.
@@ -274,7 +274,7 @@ checkClosedLogicalGround = case (wfSig groundSig, checkLogicalSig groundSig) of
                                 groundSig
                                 (Succ (Succ Zero))
                                 [KTy (TCon Zero), KTy (TCon Zero)]
-                                [SEq (MkEqn (TVar (Succ Zero)) (TVar Zero))]
+                                [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ Zero)) (TVar Zero))]
                                 [reflect boolInput, reflect boolInput]
                                 proof
                                 boolInput
@@ -312,7 +312,7 @@ logicalProjection ::
         (TCon Zero)
 logicalProjection typedProof =
     let idx = KTm (toIrrel (logicalToHasType groundSig logicalBoolInput)) Refl
-        arm = LTyCoLam idx idx logicalBoolKind (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
+        arm = LTyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idx idx logicalBoolKind (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
      in LTyCase
             KMultMany
             (LTyAppR typedProof logicalBoolInput)

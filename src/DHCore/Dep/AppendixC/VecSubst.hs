@@ -822,7 +822,7 @@ vecSubstStep0 sig g items delta e vs st =
 teleEntryToCtxEntry :: TeleEntry -> Entry
 teleEntryToCtxEntry (TeleAll _ _ k) = EType k
 teleEntryToCtxEntry (TelePi _ _ _ a) = EType (KTy a)
-teleEntryToCtxEntry (TeleCo l rt) = ECoer l rt
+teleEntryToCtxEntry (TeleCo _ _ l rt) = ECoer l rt
 
 -- | Convert a heterogeneous quantifier telescope to a source-order entry telescope.
 teleToCtxEntries :: List TeleEntry -> List Entry
@@ -837,7 +837,7 @@ teleToCtxSubstComm _ _ [] = Refl
 teleToCtxSubstComm c s (d : ds) = case d of
     TeleAll _ _ _ -> case teleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
     TelePi _ _ _ _ -> case teleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
-    TeleCo _ _ -> case teleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
+    TeleCo _ _ _ _ -> case teleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
 
 -- | Convert one 'TeleVal' to its coherent 'SubItem'.
 teleValToSubItem :: TeleVal -> SubItem
@@ -882,7 +882,7 @@ teleVecToSubst sig g vs ds ok = case ok of
                             (teleVecToSubst sig g vs' (substTele Zero (typeRepl t) ds') rest)
     TVCoer hc rest -> case vs of
         TVCo co : vs' -> case ds of
-            TeleCo l rt : ds' ->
+            TeleCo _ _ l rt : ds' ->
                 case teleToCtxSubstComm Zero (coerRepl co) ds' of
                     Refl ->
                         VSCons
@@ -897,7 +897,7 @@ exprTeleToCtxEntries (d : ds) = case d of
     ETeleAll _ _ k -> EType k : exprTeleToCtxEntries ds
     ETelePi _ _ _ a -> ERet a : exprTeleToCtxEntries ds
     ETeleArr _ _ _ _ -> exprTeleToCtxEntries ds
-    ETeleCo l rt -> ECoer l rt : exprTeleToCtxEntries ds
+    ETeleCo _ _ l rt -> ECoer l rt : exprTeleToCtxEntries ds
     ETeleRCo l rt -> ECoerR l rt : exprTeleToCtxEntries ds
 
 -- | Commute 'exprTeleToCtxEntries' with 'substExprTele'.
@@ -909,7 +909,7 @@ exprTeleToCtxSubstComm c s (d : ds) = case d of
     ETeleAll _ _ _ -> case exprTeleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
     ETelePi _ _ _ _ -> case exprTeleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
     ETeleArr _ _ _ _ -> exprTeleToCtxSubstComm c s ds
-    ETeleCo _ _ -> case exprTeleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
+    ETeleCo _ _ _ _ -> case exprTeleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
     ETeleRCo _ _ -> case exprTeleToCtxSubstComm (Succ c) (shiftRepl Zero s) ds of Refl -> Refl
 
 -- | Convert one expression argument paired with its binder to zero or one 'SubItem'.
@@ -931,13 +931,13 @@ exprArgToSubItemOpt (ETelePi _ _ _ _) (EACo co) rest =
     MkSubItem (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) : rest
 exprArgToSubItemOpt (ETelePi _ _ _ _) (EARCo rco) rest =
     MkSubItem (RARep rco) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) : rest
-exprArgToSubItemOpt (ETeleCo _ _) (EATy t) rest =
+exprArgToSubItemOpt (ETeleCo _ _ _ _) (EATy t) rest =
     MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t) : rest
-exprArgToSubItemOpt (ETeleCo _ _) (EATM e) rest =
+exprArgToSubItemOpt (ETeleCo _ _ _ _) (EATM e) rest =
     MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e : rest
-exprArgToSubItemOpt (ETeleCo _ _) (EACo co) rest =
+exprArgToSubItemOpt (ETeleCo _ _ _ _) (EACo co) rest =
     MkSubItem (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) : rest
-exprArgToSubItemOpt (ETeleCo _ _) (EARCo rco) rest =
+exprArgToSubItemOpt (ETeleCo _ _ _ _) (EARCo rco) rest =
     MkSubItem (RARep rco) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) : rest
 exprArgToSubItemOpt (ETeleRCo _ _) (EATy t) rest =
     MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t) : rest
@@ -974,7 +974,7 @@ exprTeleArgsSubItemsSubst c s (d : ds) (a : args) = case d of
             EACo _ -> Refl
             EARCo _ -> Refl
     ETeleArr _ _ _ _ -> exprTeleArgsSubItemsSubst c s ds args
-    ETeleCo _ _ -> case exprTeleArgsSubItemsSubst (Succ c) (shiftRepl Zero s) ds args of
+    ETeleCo _ _ _ _ -> case exprTeleArgsSubItemsSubst (Succ c) (shiftRepl Zero s) ds args of
         Refl -> case a of
             EATy _ -> Refl
             EATM _ -> Refl
@@ -1019,7 +1019,7 @@ exprTeleVecToSubst sig g args ds ok = case ok of
             ETeleArr _ _ _ _ : ds' -> exprTeleVecToSubst sig g args' ds' rest
     ETVCo hc rest -> case args of
         EACo co : args' -> case ds of
-            ETeleCo l rt : ds' ->
+            ETeleCo _ _ l rt : ds' ->
                 case exprTeleToCtxSubstComm Zero (coerRepl co) ds' of
                     Refl -> case exprTeleArgsSubItemsSubst Zero (coerRepl co) ds' args' of
                         Refl ->

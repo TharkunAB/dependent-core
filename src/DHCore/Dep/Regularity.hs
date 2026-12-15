@@ -135,8 +135,8 @@ appTypeResult sig g k b t kt (LiftedResult (KAll _ _ kb)) = schemaResult sig g k
 -- | Instantiate a nominal equality binder.
 appCoResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (z :: Ty) (b :: Ty) (c :: Co) ->
-    CoHas sig g c a z -> RuntimeType sig g (TCoArr a z b) -> HasKind sig g (instCo b c) KType
-appCoResult sig g a z b c dc (LiftedResult (KCoArr _ _ kb)) = kindSubst sig Zero (ECoer a z : g) g (RANom c) (ETy unitBody) b (SZ (Is (ECoer a z)) (HitCoer (Is c) dc)) kb
+    CoHas sig g c a z -> RuntimeType sig g (TCoArr k1 k2 a z b) -> HasKind sig g (instCo b c) KType
+appCoResult sig g a z b c dc (LiftedResult (KCoArr _ _ _ _ kb)) = kindSubst sig Zero (ECoer a z : g) g (RANom c) (ETy unitBody) b (SZ (Is (ECoer a z)) (HitCoer (Is c) dc)) kb
 
 -- | Instantiate a representational equality binder.
 appRCoResult ::

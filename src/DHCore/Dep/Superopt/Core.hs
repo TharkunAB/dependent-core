@@ -227,6 +227,7 @@ import DHCore.Dep.Typing (
     WfDecls (..),
     WfKind (..),
     WfKinds (..),
+    WfResultKind (..),
     WfSig,
     WfSlots (..),
  )
@@ -379,13 +380,13 @@ pruneDeadAlt ::
     SuperoptCoreResult sig g alt (galtTy slots pis env r)
 pruneDeadAlt sig g alt slots pis env r ap d = case ap of
     ApartEqHere apEq -> case slots of
-        SEq (MkEqn _ _) : restSlots -> case d of
-            TyCoLam kl krt kb _ -> case alt of
+        SEq _ _ (MkEqn _ _) : restSlots -> case d of
+            TyCoLam wrk1 wrk2 kl krt kb _ -> case alt of
                 ECoLam l' rt' _ ->
                     let bodyTy = galtTy restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)
                      in MkSuperoptCore
                             (ECoLam l' rt' (EAbsurd bodyTy (CoVar Zero)))
-                            (TyCoLam kl krt kb (TyAbsurd (CVar EHere) (apartShift @Zero apEq) kb))
+                            (TyCoLam wrk1 wrk2 kl krt kb (TyAbsurd (CVar EHere) (apartShift @Zero apEq) kb))
             _ -> MkSuperoptCore alt d
     ApartEqSkipEx rest -> case slots of
         SEx _ : restSlots -> case d of
@@ -395,11 +396,11 @@ pruneDeadAlt sig g alt slots pis env r ap d = case ap of
                         MkSuperoptCore body' db' -> MkSuperoptCore (ETLam tm k body') (TyTLam wk kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipEq rest -> case slots of
-        SEq (MkEqn _ _) : restSlots -> case d of
-            TyCoLam kl krt kb db -> case alt of
+        SEq _ _ (MkEqn _ _) : restSlots -> case d of
+            TyCoLam wrk1 wrk2 kl krt kb db -> case alt of
                 ECoLam l' rt' body ->
                     case pruneDeadAlt sig (ECoer l' rt' : g) body restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) rest db of
-                        MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l' rt' body') (TyCoLam kl krt kb db')
+                        MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l' rt' body') (TyCoLam wrk1 wrk2 kl krt kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipEqR rest -> case slots of
         SEqR (MkEqn _ _) : restSlots -> case d of
@@ -909,7 +910,7 @@ collectBranchTargets _ _ = Nothing
 peelSlots :: List Slot -> Expr -> Maybe Expr
 peelSlots [] e = Just e
 peelSlots (SEx _ : slots) (ETLam _ _ b) = peelSlots slots b
-peelSlots (SEq _ : slots) (ECoLam _ _ b) = peelSlots slots b
+peelSlots (SEq _ _ _ : slots) (ECoLam _ _ b) = peelSlots slots b
 peelSlots (SEqR _ : slots) (ECoLamR _ _ b) = peelSlots slots b
 peelSlots (SField _ _ : slots) (ELam _ _ _ b) = peelSlots slots b
 peelSlots (SField _ _ : slots) (ELamR _ _ _ _ b) = peelSlots slots b
@@ -1006,14 +1007,14 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                                                                 Nothing -> Nothing
                                 _ -> Nothing
                 [] -> Nothing
-    SEq (MkEqn _ _) : restSlots -> case alt of
+    SEq _ _ (MkEqn _ _) : restSlots -> case alt of
         ECoLam l' rt' b -> case dAlt of
-            TyCoLam kl krt _ db ->
+            TyCoLam wrk1 wrk2 kl krt _ db ->
                 let g' = ECoer l' rt' : g
                  in case shiftTConApp Zero dOut tsOut of
                         Refl -> case algConsVal sig ldOut of
                             Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ECoLam l' rt' b') (TyCoLam kl krt kb' db') (KCoArr kl krt kb'))
+                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ECoLam l' rt' b') (TyCoLam wrk1 wrk2 kl krt kb' db') (KCoArr wrk1 wrk2 kl krt kb'))
                                 Nothing -> Nothing
         _ -> Nothing
     SEqR (MkEqn _ _) : restSlots -> case alt of
@@ -1257,8 +1258,12 @@ wfEfixReflSig =
             ( WfConsCons
                 ( WfCon
                     ( WfSlotsEq
+                        (WRKBind (WfKTy (KCon LHere)))
+                        (WRKBind (WfKTy (KCon LHere)))
                         (KVarT EHere)
                         (KVarT (EThere EHere))
+                        (scopedKind (I.KTy (I.TCon Zero)))
+                        (scopedKind (I.KTy (I.TCon Zero)))
                         (scopedTy (I.TVar FZ))
                         (scopedTy (I.TVar (FS FZ)))
                         WfSlotsNil
@@ -1287,6 +1292,8 @@ efixReflCaseTyped =
         ka = KArgsCons trueK (KArgsCons trueK KArgsNil)
         altD =
             TyCoLam
+                (WRKBind (WfKTy (KCon LHere)))
+                (WRKBind (WfKTy (KCon LHere)))
                 trueK
                 trueK
                 (KCon LHere)
@@ -1336,8 +1343,9 @@ keepBotCaseTyped =
         loopK = KTm (toIrrel keepBotLoopTyped) Refl
         zProK = KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil
         sProK = KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)
-        alt0 = TyCoLam loopK zProK boolK trueD
-        alt1 = TyLamR KMultMany natK (KCoArr (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK) (TyCoLam (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK trueD)
+        natWrk = WRKBind (WfKTy natK)
+        alt0 = TyCoLam natWrk natWrk loopK zProK boolK trueD
+        alt1 = TyLamR KMultMany natK (KCoArr natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK) (TyCoLam natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK trueD)
      in TyCaseR
             KMultMany
             keepBotLoopTyped
@@ -1408,8 +1416,8 @@ superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
         TyTLam wk kb db -> case superoptCoreWithOpts usePhantom sig (EType k : g) rt ws rs body db of
             MkSuperoptCore body' db' -> MkSuperoptCore (ETLam tm k body') (TyTLam wk kb db')
     ECoLam l r body -> case d of
-        TyCoLam kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoer l r : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l r body') (TyCoLam kl krt kb db')
+        TyCoLam wrk1 wrk2 kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoer l r : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l r body') (TyCoLam wrk1 wrk2 kl krt kb db')
     ECoLamR l r body -> case d of
         TyCoLamR kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoerR l r : g) rt ws rs body db of
             MkSuperoptCore body' db' -> MkSuperoptCore (ECoLamR l r body') (TyCoLamR kl krt kb db')

@@ -37,10 +37,12 @@ module DHCore.Dep.Logical.Open.FixNat (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Is (..), NoCoer)
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Ends (conPushTy (..))
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.Fresh (neqIrrefl)
 import DHCore.Dep.Lemmas (substShiftE (..), substShiftTy (..))
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.FixNat (NatCodes, NatDecl, natCase (..), natCodes (..), natFix (..), natLam (..), natStepEq (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actReplAtTerm, actTyAtTCon)
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), closeEAt (..), lenEntries (..), skel0ConAppEq (..))
@@ -273,6 +275,7 @@ the original predecessor field. See Note [Open recursor-shaped fixed points].
 forceNatO ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
@@ -280,7 +283,7 @@ forceNatO ::
     HasType sig g (wrapCS cs e) (TCon d) ->
     ConValO sig d g e j ts ord xs kos es ->
     NatForcedO sig d g (wrapCS cs e) j es
-forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = case cs of
+forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = case cs of
     CSNone ->
         let st = ncsToSteps ncs
          in case preserveSteps sig g ws e (ECon d j ts ord xs kos es) de st of
@@ -296,7 +299,7 @@ forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = c
             dcast = preserveSteps sig g ws (ECast e co) (ECast (ECon d j ts ord xs kos es) co) de stepsToCast
          in case dcast of
                 TyCast (TyCon ld0 lcon0 _ ok0) hco _ -> case lookupAlgUnique (lookupAlgInd lNat) ld0 of
-                    AlgEq Refl Refl -> case progressOpen sig g ws nc (ECast (ECon d j ts ord xs kos es) co) dcast of
+                    AlgEq Refl Refl -> case progressOpen sig g ws wg nc (ECast (ECon d j ts ord xs kos es) co) dcast of
                         OpenDone v -> case v of {}
                         OpenBlocked _ act -> castConNoActive ready act
                         OpenNext _ stPush -> case stPush of
@@ -325,7 +328,7 @@ forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = c
             dcast = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
          in case dcast of
                 TyCastR (TyCon ld0 lcon0 _ ok0) hrco _ -> case lookupAlgUnique (lookupAlgInd lNat) ld0 of
-                    AlgEq Refl Refl -> case progressOpen sig g ws nc (ECastR (ECon d j ts ord xs kos es) rco) dcast of
+                    AlgEq Refl Refl -> case progressOpen sig g ws wg nc (ECastR (ECon d j ts ord xs kos es) rco) dcast of
                         OpenDone (VCastR crv) -> case crv of
                             CRVLam lv -> case lv of {}
                             CRVNew _ neq hrco' eqSp -> case rcoUnique hrco hrco' of
@@ -349,32 +352,32 @@ forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = c
                                                             SlotsField dp SlotsNil ->
                                                                 NFSuccO (Is (CSRep (RCoField j Zero xs kos es rco))) st dp
                                         LThere (LThere l) -> case l of {}
-forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
+forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECast e0 c0) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSNom c0) e0 j ts ord xs kos es de0 cv0)
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSNom c0) e0 j ts ord xs kos es de0 cv0)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastTrans)
             de0 = preserveSteps sig g ws (ECast e c1) (ECast e0 (CoTrans c0 c1)) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es de0 cv0)
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es de0 cv0)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRNom)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans (RCoSub c0) r1)) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es de0 cv0)
-forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de (CVRep e0 r0 cv0 ncs) = case cs of
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es de0 cv0)
+forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVRep e0 r0 cv0 ncs) = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECastR e0 r0) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSRep r0) e0 j ts ord xs kos es de0 cv0)
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSRep r0) e0 j ts ord xs kos es de0 cv0)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastNomR)
             de0 = preserveSteps sig g ws (ECast e c1) (ECastR e0 (RCoTrans r0 (RCoSub c1))) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es de0 cv0)
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es de0 cv0)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRTrans)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans r0 r1)) de steps0
-         in prependNatForcedO steps0 (forceNatO sig g ws nc d m lNat (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es de0 cv0)
+         in prependNatForcedO steps0 (forceNatO sig g ws wg nc d m lNat (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es de0 cv0)
 
 -- | Add a pending 'CastStack' to a 'ConValO' as one fused cast layer.
 wrapCVO ::
@@ -405,6 +408,7 @@ recursor-shaped fixed points].
 natIndO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
@@ -439,12 +443,12 @@ natIndO ::
     HasType sig g (wrapCS cs e) (TCon d) ->
     Red0O sig rt (SKCon d []) g e ->
     Red0O sig rt skR g (EApp f (wrapCS cs e))
-natIndO sig _ g ws nc d m lNat Refl _ _ cZ _ _ cs e de (MkMuData j ts ord xs kos es conCodes LHere cv IFNil) =
-    case forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de cv of
+natIndO sig _ g ws wg nc d m lNat Refl _ _ cZ _ _ cs e de (MkMuData j ts ord xs kos es conCodes LHere cv IFNil) =
+    case forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de cv of
         NFZeroO tr -> cZ (Is (wrapCS cs e)) tr de (MkMuData j ts ord xs kos es conCodes LHere (wrapCVO cs e cv) IFNil)
-natIndO sig rt g ws nc d m lNat Refl skR f cZ cS cN cs e de (MkMuData j ts ord xs kos es conCodes (LThere LHere) cv (IFCons (IPSelf md2) IFNil)) =
+natIndO sig rt g ws wg nc d m lNat Refl skR f cZ cS cN cs e de (MkMuData j ts ord xs kos es conCodes (LThere LHere) cv (IFCons (IPSelf md2) IFNil)) =
     case es of
-        p0 : _ -> case forceNatO sig g ws nc d m lNat cs e j ts ord xs kos es de cv of
+        p0 : _ -> case forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de cv of
             NFSuccO (Is cs2) tr dp ->
                 cS
                     (Is (wrapCS cs e))
@@ -454,9 +458,9 @@ natIndO sig rt g ws nc d m lNat Refl skR f cZ cS cN cs e de (MkMuData j ts ord x
                     dp
                     (MkMuData j ts ord xs kos es conCodes (LThere LHere) (wrapCVO cs e cv) (IFCons (IPSelf md2) IFNil))
                     (wrapMuO cs2 p0 md2)
-                    (natIndO sig rt g ws nc d m lNat Refl skR f cZ cS cN cs2 p0 dp md2)
-natIndO _ _ _ _ _ _ _ _ Refl _ _ _ _ _ _ _ _ (MkMuData _ _ _ _ _ _ _ (LThere (LThere l)) _ _) = case l of {}
-natIndO _ _ _ _ _ _ _ _ Refl _ _ _ _ cN cs e de (MuNe nv) = cN (Is (wrapCS cs e)) de (wrapMuO cs e (MuNe nv)) (forceNeVal cs nv)
+                    (natIndO sig rt g ws wg nc d m lNat Refl skR f cZ cS cN cs2 p0 dp md2)
+natIndO _ _ _ _ _ _ _ _ _ Refl _ _ _ _ _ _ _ _ (MkMuData _ _ _ _ _ _ _ (LThere (LThere l)) _ _) = case l of {}
+natIndO _ _ _ _ _ _ _ _ _ Refl _ _ _ _ cN cs e de (MuNe nv) = cN (Is (wrapCS cs e)) de (wrapMuO cs e (MuNe nv)) (forceNeVal cs nv)
 
 {- | A neutral argument: the application unfolds the fixed point and stops
 at the case on the argument. See Note [Open recursor-shaped fixed points].
@@ -569,6 +573,7 @@ open components. See Note [Open recursor-shaped fixed points].
 natRedAt ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
@@ -608,7 +613,7 @@ natRedAt ::
             )
             u
         )
-natRedAt sig rt g ws nc d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS u du mu =
+natRedAt sig rt g ws wg nc d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS u du mu =
     case substShiftE (Succ Zero) (shiftRepl Zero (termRepl (natFix d a tm mp q r z tm2 mp2 a2 s))) z of
         Refl ->
             natIndO
@@ -616,6 +621,7 @@ natRedAt sig rt g ws nc d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS u du mu
                 rt
                 g
                 ws
+                wg
                 nc
                 d
                 m
@@ -727,6 +733,7 @@ fixNatRedO sig rt ws rsig d m lNat gt g sl a tm mp q r z tm2 mp2 a2 s tmA mfA mp
                                                                                                                         rt
                                                                                                                         g1
                                                                                                                         ws
+                                                                                                                        (relWfCtx g1 (worldWfCtx sig wd))
                                                                                                                         (worldNoCoer wd)
                                                                                                                         d
                                                                                                                         m

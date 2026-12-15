@@ -958,13 +958,13 @@ type HasApartEqSlot :: List Slot -> List Arg -> Type
 data HasApartEqSlot slots env where
     ApartEqHere ::
         Apart (substParamsD Zero env l) (substParamsD Zero env rt) ->
-        HasApartEqSlot (SEq (MkEqn l rt) : slots) env
+        HasApartEqSlot (SEq k1 k2 (MkEqn l rt) : slots) env
     ApartEqSkipEx ::
         HasApartEqSlot slots (ArgTy (TVar Zero) : shiftArgs Zero env) ->
         HasApartEqSlot (SEx k : slots) env
     ApartEqSkipEq ::
         HasApartEqSlot slots (ArgCo (CoVar Zero) : shiftArgs Zero env) ->
-        HasApartEqSlot (SEq eqn : slots) env
+        HasApartEqSlot (SEq k1 k2 eqn : slots) env
     ApartEqSkipEqR ::
         HasApartEqSlot slots (shiftArgs Zero env) ->
         HasApartEqSlot (SEqR eqn : slots) env
@@ -981,7 +981,7 @@ data HasApartEqSlot slots env where
 -- | Decide whether any 'SEq' slot in @slots@ is provably 'Apart' under parameter environment @env@.
 findApartEqSlot :: foreach (slots :: List Slot) (env :: List Arg) -> Maybe (HasApartEqSlot slots env)
 findApartEqSlot [] _ = Nothing
-findApartEqSlot (SEq (MkEqn l rt) : slots) env = case apartDec (substParamsD Zero env l) (substParamsD Zero env rt) of
+findApartEqSlot (SEq _ _ (MkEqn l rt) : slots) env = case apartDec (substParamsD Zero env l) (substParamsD Zero env rt) of
     Just ap -> Just (ApartEqHere ap)
     Nothing -> case findApartEqSlot slots (ArgCo (CoVar Zero) : shiftArgs Zero env) of
         Just rest -> Just (ApartEqSkipEq rest)
@@ -1018,7 +1018,7 @@ apartSlotSubstCoherent ::
     unreflect (reflect e0) :~: e0 ->
     HasApartEqSlot slots env ->
     HasApartEqSlot slots (substArgs c (cohEvidence k0 e0) env)
-apartSlotSubstCoherent (SEq (MkEqn l rt) : _) env c k0 e0 ur (ApartEqHere ap) =
+apartSlotSubstCoherent (SEq _ _ (MkEqn l rt) : _) env c k0 e0 ur (ApartEqHere ap) =
     case substParamsDUTy Zero c k0 e0 ur env l of
         Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
             Refl -> ApartEqHere (apartSubst @c @(cohEvidence k0 e0) ap)
@@ -1026,7 +1026,7 @@ apartSlotSubstCoherent (SEx _ : slots) env c k0 e0 ur (ApartEqSkipEx rest) =
     case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
             Refl -> ApartEqSkipEx (apartSlotSubstCoherent slots (ArgTy (TVar Zero) : shiftArgs Zero env) (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUnreflectReflect Zero e0 ur) rest)
-apartSlotSubstCoherent (SEq _ : slots) env c k0 e0 ur (ApartEqSkipEq rest) =
+apartSlotSubstCoherent (SEq _ _ _ : slots) env c k0 e0 ur (ApartEqSkipEq rest) =
     case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
             Refl -> ApartEqSkipEq (apartSlotSubstCoherent slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUnreflectReflect Zero e0 ur) rest)
@@ -1057,7 +1057,7 @@ apartBranchUnreachable ::
     HasApartEqSlot slots env ->
     SlotsOk sig [] slots xs kos es env ->
     Void
-apartBranchUnreachable sig ws (SEq _ : _) _ (RANom ko : _) _ _ (ApartEqHere ap) (SlotsEq dco _) =
+apartBranchUnreachable sig ws (SEq _ _ _ : _) _ (RANom ko : _) _ _ (ApartEqHere ap) (SlotsEq dco _) =
     absurdClosed sig ws ko dco ap
 apartBranchUnreachable sig ws (SEx _ : slots) (x : xs) kos es env (ApartEqSkipEx rest) (SlotsEx kx ok) =
     case kindedCanon x kx of
@@ -1067,7 +1067,7 @@ apartBranchUnreachable sig ws (SEx _ : slots) (x : xs) kos es env (ApartEqSkipEx
              in case eqX of
                     Refl -> case substShiftArgs Zero (cohEvidence (RANom (CoRefl x)) (unreflect x)) env of
                         Refl -> apartBranchUnreachable sig ws slots xs kos es (ArgTy x : env) sub ok
-apartBranchUnreachable sig ws (SEq _ : slots) xs (RANom ko : kos) es env (ApartEqSkipEq rest) (SlotsEq _ ok) =
+apartBranchUnreachable sig ws (SEq _ _ _ : slots) xs (RANom ko : kos) es env (ApartEqSkipEq rest) (SlotsEq _ ok) =
     let sub = apartSlotSubstCoherent slots (ArgCo (CoVar Zero) : shiftArgs Zero env) Zero (RANom ko) (EMatch Matchable) Refl rest
      in case substShiftArgs Zero (cohEvidence (RANom ko) (EMatch Matchable)) env of
             Refl -> apartBranchUnreachable sig ws slots xs kos es (ArgCo ko : env) sub ok
@@ -1173,7 +1173,7 @@ superLowerVerified sig g depth e d = case e of
         TyTApp df _ -> case superLowerVerified sig g depth f df of
             MkLoweredTerm (Is fL) nf -> MkLoweredTerm (Is (LApp fL lId)) (NPLApp nf noProbeId)
     ECoLam t1 t2 b -> case d of
-        TyCoLam _ _ _ db -> case superLowerVerified sig (ECoer t1 t2 : g) (Succ depth) b db of
+        TyCoLam _ _ _ _ _ db -> case superLowerVerified sig (ECoer t1 t2 : g) (Succ depth) b db of
             MkLoweredTerm (Is bL) nb -> MkLoweredTerm (Is (LLam bL)) (NPLLam nb)
     ECoLamR t1 t2 b -> case d of
         TyCoLamR _ _ _ db -> case superLowerVerified sig (ECoerR t1 t2 : g) (Succ depth) b db of

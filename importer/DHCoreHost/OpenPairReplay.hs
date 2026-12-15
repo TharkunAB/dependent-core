@@ -64,7 +64,7 @@ checkInOpenWorld recognize sig b d payload body (MkLogicalWfSig rt ws ls lr@(MkL
         g = ETerm payload : [ERet (TCon b), ERet (TCon b)]
      in case (lookupAt sig b, lookupAt sig d, checkKind sig roles [ERet (TCon b), ERet (TCon b)] payload KType) of
             (Just (Found (MkDecl [] _) groundLookup), Just (Found eqDecl eqLookup), Just kind) ->
-                case sameDecl eqDecl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
+                case sameDecl eqDecl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
                     Just Refl ->
                         case (recognizeLogicalKind0 sig [ERet (TCon b), ERet (TCon b)] payload kind, eqTy (actTyAt (Succ (Succ Zero)) Zero (idSL [ERet (TCon b), ERet (TCon b)]) payload) payload) of
                             (Just lk, Just Refl) ->

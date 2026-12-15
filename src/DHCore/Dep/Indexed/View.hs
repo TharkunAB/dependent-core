@@ -127,14 +127,14 @@ toSDescTy TSizeInfty = SDCon STSizeInfty []
 toSDescTy (TSizeLt s x0 x1) = SDCon (STSizeLt s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : [])
 toSDescTy (TSizeLe s x0 x1) = SDCon (STSizeLe s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : [])
 toSDescTy (TSizeSub x0 x1) = SDCon STSizeSub (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : [])
-toSDescTy (TDelayed s x0 x1) = SDCon (STDelayed s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : [])
+toSDescTy (TDelayed s x0 x1 x2) = SDCon (STDelayed s) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAOne (toSDescTy x2) : [])
 toSDescTy (TSizeArr x0 x1) = SDCon STSizeArr (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : [])
 toSDescTy (THidden x0) = SDCon STHidden (SAOne (toSDescE x0) : [])
 toSDescTy (TArr tm x0 x1 x2 x3) = SDCon (STArr tm) (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAOne (toSDescTy x2) : SAOne (toSDescTy x3) : [])
 toSDescTy (TAll tm x0 x1 x2) = SDCon (STAll tm) (SAOne (toSDescTy x0) : SAOne (toSDescK x1) : SAUnder (SAOne (toSDescTy x2)) : [])
 toSDescTy (TExists x0 x1 x2) = SDCon (STExists x0) (SAOne (toSDescK x1) : SAUnder (SAOne (toSDescTy x2)) : [])
 toSDescTy (TPi tm x0 x1 x2 x3) = SDCon (STPi tm x0) (SAOne (toSDescTy x1) : SAOne (toSDescTy x2) : SAUnder (SAOne (toSDescTy x3)) : [])
-toSDescTy (TCoArr x0 x1 x2) = SDCon STCoArr (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAUnder (SAOne (toSDescTy x2)) : [])
+toSDescTy (TCoArr k0 k1 x0 x1 x2) = SDCon STCoArr (SAOne (toSDescK k0) : SAOne (toSDescK k1) : SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAUnder (SAOne (toSDescTy x2)) : [])
 toSDescTy (TCoArrR x0 x1 x2) = SDCon STCoArrR (SAOne (toSDescTy x0) : SAOne (toSDescTy x1) : SAUnder (SAOne (toSDescTy x2)) : [])
 toSDescTy (TCon x0) = SDCon (STCon x0) []
 toSDescTy (TFam x0 x1) = SDCon (STFam x0) (SAMany (toSDescTys x1) : [])
@@ -223,6 +223,7 @@ toSDescKCo (KCoTy x0) = SDCon SKCoTy (SAOne (toSDescCo x0) : [])
 toSDescKCo (KCoFunK x0 x1 x2) = SDCon SKCoFunK (SAOne (toSDescCo x0) : SAOne (toSDescKCo x1) : SAUnder (SAOne (toSDescKCo x2)) : [])
 toSDescKCo (KCoCoFun x0 x1 x2) = SDCon SKCoCoFun (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAUnder (SAOne (toSDescKCo x2)) : [])
 toSDescKCo (KCoAllDom x0) = SDCon SKCoAllDom (SAOne (toSDescRCo x0) : [])
+toSDescKCo (KCoKind x0) = SDCon SKCoKind (SAOne (toSDescCo x0) : [])
 
 -- | Embed scoped 'RCo' into 'STm4'.
 toSDescRCo :: forall {s :: Scope}. RCo s -> STm4 SynTag s
@@ -338,7 +339,7 @@ toSDescCloseCoPlans (p : ps) = SDCon SCCPlan (SAMany (toSDescCloseCoSlots p) : [
 -- | Embed scoped 'CloseCoTarget' into 'STm4'.
 toSDescCloseCoTarget :: forall {s :: Scope}. CloseCoTarget s -> STm4 SynTag s
 toSDescCloseCoTarget (CCTCon d pre post plans) = SDCon (SCCTCon d) (SAMany (toSDescTys pre) : SAMany (toSDescTys post) : SAMany (toSDescCloseCoPlans plans) : [])
-toSDescCloseCoTarget (CCTDelay fn) = SDCon SCCTDelay (SAOne (toSDescTy fn) : [])
+toSDescCloseCoTarget (CCTDelay mf fn) = SDCon SCCTDelay (SAOne (toSDescTy mf) : SAOne (toSDescTy fn) : [])
 toSDescCloseCoTarget (CCTArr tm mf mp a tgt) = SDCon (SCCTArr tm) (SAOne (toSDescTy mf) : SAOne (toSDescTy mp) : SAOne (toSDescTy a) : SAOne (toSDescCloseCoTarget tgt) : [])
 
 -- | Embed scoped 'Expr' into 'STm4'.
@@ -442,14 +443,14 @@ forgetToSDescTy TSizeInfty = Refl
 forgetToSDescTy (TSizeLt _ x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> Refl
 forgetToSDescTy (TSizeLe _ x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> Refl
 forgetToSDescTy (TSizeSub x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> Refl
-forgetToSDescTy (TDelayed _ x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> Refl
+forgetToSDescTy (TDelayed _ x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
 forgetToSDescTy (TSizeArr x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> Refl
 forgetToSDescTy (THidden x0) = case forgetToSDescE x0 of Refl -> Refl
 forgetToSDescTy (TArr _ x0 x1 x2 x3) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> case forgetToSDescTy x3 of Refl -> Refl
 forgetToSDescTy (TAll _ x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescK x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
 forgetToSDescTy (TExists _ x1 x2) = case forgetToSDescK x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
 forgetToSDescTy (TPi _ _ x1 x2 x3) = case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> case forgetToSDescTy x3 of Refl -> Refl
-forgetToSDescTy (TCoArr x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
+forgetToSDescTy (TCoArr k0 k1 x0 x1 x2) = case forgetToSDescK k0 of Refl -> case forgetToSDescK k1 of Refl -> case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
 forgetToSDescTy (TCoArrR x0 x1 x2) = case forgetToSDescTy x0 of Refl -> case forgetToSDescTy x1 of Refl -> case forgetToSDescTy x2 of Refl -> Refl
 forgetToSDescTy (TCon _) = Refl
 forgetToSDescTy (TFam _ x1) = case forgetToSDescTys x1 of Refl -> Refl
@@ -538,6 +539,7 @@ forgetToSDescKCo (KCoTy x0) = case forgetToSDescCo x0 of Refl -> Refl
 forgetToSDescKCo (KCoFunK x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescKCo x1 of Refl -> case forgetToSDescKCo x2 of Refl -> Refl
 forgetToSDescKCo (KCoCoFun x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescKCo x2 of Refl -> Refl
 forgetToSDescKCo (KCoAllDom x0) = case forgetToSDescRCo x0 of Refl -> Refl
+forgetToSDescKCo (KCoKind x0) = case forgetToSDescCo x0 of Refl -> Refl
 
 -- | Forgetting bounds commutes with 'toSDescRCo'.
 forgetToSDescRCo :: forall {s :: Scope}. foreach (x :: RCo s) -> forgetTm4 (toSDescRCo x) :~: toDescRCo (forgetRCo x)
@@ -649,7 +651,7 @@ forgetToSDescCloseCoPlans (p : ps) = case forgetToSDescCloseCoSlots p of Refl ->
 
 forgetToSDescCloseCoTarget :: forall {s :: Scope}. foreach (x :: CloseCoTarget s) -> forgetTm4 (toSDescCloseCoTarget x) :~: toDescCloseCoTarget (forgetCloseCoTarget x)
 forgetToSDescCloseCoTarget (CCTCon _ pre post plans) = case forgetToSDescTys pre of Refl -> case forgetToSDescTys post of Refl -> case forgetToSDescCloseCoPlans plans of Refl -> Refl
-forgetToSDescCloseCoTarget (CCTDelay fn) = case forgetToSDescTy fn of Refl -> Refl
+forgetToSDescCloseCoTarget (CCTDelay mf fn) = case forgetToSDescTy mf of Refl -> case forgetToSDescTy fn of Refl -> Refl
 forgetToSDescCloseCoTarget (CCTArr _ mf mp a tgt) = case forgetToSDescTy mf of Refl -> case forgetToSDescTy mp of Refl -> case forgetToSDescTy a of Refl -> case forgetToSDescCloseCoTarget tgt of Refl -> Refl
 
 -- | Forgetting bounds commutes with 'toSDescE'.
@@ -1329,33 +1331,33 @@ forgetProjCloseCoPlan (SNE _) = Refl
 
 projCloseCoTarget :: forall {d :: Nat} {n :: Nat}. SNode (Bounds d n) -> CloseCoTarget (Bounds d n)
 projCloseCoTarget (SNCloseCoTarget x) = x
-projCloseCoTarget (SNK _) = CCTDelay TMatchability
-projCloseCoTarget (SNTy _) = CCTDelay TMatchability
-projCloseCoTarget (SNCo _) = CCTDelay TMatchability
-projCloseCoTarget (SNKCo _) = CCTDelay TMatchability
-projCloseCoTarget (SNRCo _) = CCTDelay TMatchability
-projCloseCoTarget (SNRArg _) = CCTDelay TMatchability
-projCloseCoTarget (SNSubMultCo _) = CCTDelay TMatchability
-projCloseCoTarget (SNSizeOrd _) = CCTDelay TMatchability
-projCloseCoTarget (SNSizeSub _) = CCTDelay TMatchability
-projCloseCoTarget (SNCloseCoSlot _) = CCTDelay TMatchability
-projCloseCoTarget (SNCloseCoPlan _) = CCTDelay TMatchability
-projCloseCoTarget (SNE _) = CCTDelay TMatchability
+projCloseCoTarget (SNK _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNTy _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNCo _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNKCo _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNRCo _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNRArg _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNSubMultCo _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNSizeOrd _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNSizeSub _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNCloseCoSlot _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNCloseCoPlan _) = CCTDelay TMatchability TMatchability
+projCloseCoTarget (SNE _) = CCTDelay TMatchability TMatchability
 
 rawProjCloseCoTarget :: Node -> R.CloseCoTarget
 rawProjCloseCoTarget (NCloseCoTarget x) = x
-rawProjCloseCoTarget (NK _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NTy _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NCo _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NKCo _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NRCo _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NRArg _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NSubMultCo _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NSizeOrd _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NSizeSub _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NCloseCoSlot _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NCloseCoPlan _) = R.CCTDelay R.TMatchability
-rawProjCloseCoTarget (NE _) = R.CCTDelay R.TMatchability
+rawProjCloseCoTarget (NK _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NTy _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NCo _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NKCo _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NRCo _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NRArg _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NSubMultCo _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NSizeOrd _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NSizeSub _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NCloseCoSlot _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NCloseCoPlan _) = R.CCTDelay R.TMatchability R.TMatchability
+rawProjCloseCoTarget (NE _) = R.CCTDelay R.TMatchability R.TMatchability
 
 forgetProjCloseCoTarget :: forall {d :: Nat} {n :: Nat}. foreach (x :: SNode (Bounds d n)) -> forgetCloseCoTarget (projCloseCoTarget x) :~: rawProjCloseCoTarget (forgetNode x)
 forgetProjCloseCoTarget (SNK _) = Refl
@@ -1876,14 +1878,14 @@ fromSDescTag STSizeInfty _ = SNTy TSizeInfty
 fromSDescTag (STSizeLt s) as = SNTy (TSizeLt s (pTy (atArg0 as)) (pTy (atArg1 as)))
 fromSDescTag (STSizeLe s) as = SNTy (TSizeLe s (pTy (atArg0 as)) (pTy (atArg1 as)))
 fromSDescTag STSizeSub as = SNTy (TSizeSub (pTy (atArg0 as)) (pTy (atArg1 as)))
-fromSDescTag (STDelayed s) as = SNTy (TDelayed s (pTy (atArg0 as)) (pTy (atArg1 as)))
+fromSDescTag (STDelayed s) as = SNTy (TDelayed s (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy (atArg2 as)))
 fromSDescTag STSizeArr as = SNTy (TSizeArr (pTy (atArg0 as)) (pTy (atArg1 as)))
 fromSDescTag STHidden as = SNTy (THidden (pE (atArg0 as)))
 fromSDescTag (STArr tm) as = SNTy (TArr tm (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy (atArg2 as)) (pTy (atArg3 as)))
 fromSDescTag (STAll tm) as = SNTy (TAll tm (pTy (atArg0 as)) (pK (atArg1 as)) (pTy1 (atArg2 as)))
 fromSDescTag (STExists s0) as = SNTy (TExists s0 (pK (atArg0 as)) (pTy1 (atArg1 as)))
 fromSDescTag (STPi tm s0) as = SNTy (TPi tm s0 (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy1 (atArg2 as)))
-fromSDescTag STCoArr as = SNTy (TCoArr (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy1 (atArg2 as)))
+fromSDescTag STCoArr as = SNTy (TCoArr (pK (atArg0 as)) (pK (atArg1 as)) (pTy (atArg2 as)) (pTy (atArg3 as)) (pTy1 (atArg4 as)))
 fromSDescTag STCoArrR as = SNTy (TCoArrR (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy1 (atArg2 as)))
 fromSDescTag (STCon s0) _ = SNTy (TCon s0)
 fromSDescTag (STFam s0) as = SNTy (TFam s0 (pTys (atArg0 as)))
@@ -1965,6 +1967,7 @@ fromSDescTag SKCoTy as = SNKCo (KCoTy (pCo (atArg0 as)))
 fromSDescTag SKCoFunK as = SNKCo (KCoFunK (pCo (atArg0 as)) (pKCo (atArg1 as)) (pKCo1 (atArg2 as)))
 fromSDescTag SKCoCoFun as = SNKCo (KCoCoFun (pCo (atArg0 as)) (pCo (atArg1 as)) (pKCo1 (atArg2 as)))
 fromSDescTag SKCoAllDom as = SNKCo (KCoAllDom (pRCo (atArg0 as)))
+fromSDescTag SKCoKind as = SNKCo (KCoKind (pCo (atArg0 as)))
 fromSDescTag SRCoRefl as = SNRCo (RCoRefl (pTy (atArg0 as)))
 fromSDescTag SRCoReplay as = SNRCo (RCoReplay (pTy (atArg0 as)) (pTy (atArg1 as)) (pE (atArg2 as)) (pE (atArg3 as)))
 fromSDescTag SRCoPackPush as = SNRCo (RCoPackPush (pTy (atArg0 as)) (pTy (atArg1 as)) (pE (atArg2 as)) (pRCo (atArg3 as)))
@@ -2047,7 +2050,7 @@ fromSDescTag SCCSlotFresh _ = SNCloseCoSlot CCSlotFresh
 fromSDescTag SCCSlotClose as = SNCloseCoSlot (CCSlotClose (pCloseCoTarget (atArg0 as)))
 fromSDescTag SCCPlan as = SNCloseCoPlan (pCloseCoSlots (atArg0 as))
 fromSDescTag (SCCTCon d) as = SNCloseCoTarget (CCTCon d (pTys (atArg0 as)) (pTys (atArg1 as)) (pCloseCoPlans (atArg2 as)))
-fromSDescTag SCCTDelay as = SNCloseCoTarget (CCTDelay (pTy (atArg0 as)))
+fromSDescTag SCCTDelay as = SNCloseCoTarget (CCTDelay (pTy (atArg0 as)) (pTy (atArg1 as)))
 fromSDescTag (SCCTArr tm) as = SNCloseCoTarget (CCTArr tm (pTy (atArg0 as)) (pTy (atArg1 as)) (pTy (atArg2 as)) (pCloseCoTarget (atArg3 as)))
 fromSDescTag (SEMatch s0) _ = SNE (EMatch s0)
 fromSDescTag SEMultOne _ = SNE EMultOne
@@ -2123,14 +2126,14 @@ fromDescTag STSizeInfty _ = NTy R.TSizeInfty
 fromDescTag (STSizeLt s) as = NTy (R.TSizeLt s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
 fromDescTag (STSizeLe s) as = NTy (R.TSizeLe s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
 fromDescTag STSizeSub as = NTy (R.TSizeSub (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
-fromDescTag (STDelayed s) as = NTy (R.TDelayed s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
+fromDescTag (STDelayed s) as = NTy (R.TDelayed s (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy (rawAtArg2 as)))
 fromDescTag STSizeArr as = NTy (R.TSizeArr (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
 fromDescTag STHidden as = NTy (R.THidden (rawPE (rawAtArg0 as)))
 fromDescTag (STArr tm) as = NTy (R.TArr tm (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPTy (rawAtArg3 as)))
 fromDescTag (STAll tm) as = NTy (R.TAll tm (rawPTy (rawAtArg0 as)) (rawPK (rawAtArg1 as)) (rawPTy1 (rawAtArg2 as)))
 fromDescTag (STExists s0) as = NTy (R.TExists s0 (rawPK (rawAtArg0 as)) (rawPTy1 (rawAtArg1 as)))
 fromDescTag (STPi tm s0) as = NTy (R.TPi tm s0 (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy1 (rawAtArg2 as)))
-fromDescTag STCoArr as = NTy (R.TCoArr (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy1 (rawAtArg2 as)))
+fromDescTag STCoArr as = NTy (R.TCoArr (rawPK (rawAtArg0 as)) (rawPK (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPTy (rawAtArg3 as)) (rawPTy1 (rawAtArg4 as)))
 fromDescTag STCoArrR as = NTy (R.TCoArrR (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy1 (rawAtArg2 as)))
 fromDescTag (STCon s0) _ = NTy (R.TCon s0)
 fromDescTag (STFam s0) as = NTy (R.TFam s0 (rawPTys (rawAtArg0 as)))
@@ -2212,6 +2215,7 @@ fromDescTag SKCoTy as = NKCo (R.KCoTy (rawPCo (rawAtArg0 as)))
 fromDescTag SKCoFunK as = NKCo (R.KCoFunK (rawPCo (rawAtArg0 as)) (rawPKCo (rawAtArg1 as)) (rawPKCo1 (rawAtArg2 as)))
 fromDescTag SKCoCoFun as = NKCo (R.KCoCoFun (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPKCo1 (rawAtArg2 as)))
 fromDescTag SKCoAllDom as = NKCo (R.KCoAllDom (rawPRCo (rawAtArg0 as)))
+fromDescTag SKCoKind as = NKCo (R.KCoKind (rawPCo (rawAtArg0 as)))
 fromDescTag SRCoRefl as = NRCo (R.RCoRefl (rawPTy (rawAtArg0 as)))
 fromDescTag SRCoReplay as = NRCo (R.RCoReplay (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPE (rawAtArg2 as)) (rawPE (rawAtArg3 as)))
 fromDescTag SRCoPackPush as = NRCo (R.RCoPackPush (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPE (rawAtArg2 as)) (rawPRCo (rawAtArg3 as)))
@@ -2294,7 +2298,7 @@ fromDescTag SCCSlotFresh _ = NCloseCoSlot R.CCSlotFresh
 fromDescTag SCCSlotClose as = NCloseCoSlot (R.CCSlotClose (rawPCloseCoTarget (rawAtArg0 as)))
 fromDescTag SCCPlan as = NCloseCoPlan (rawPCloseCoSlots (rawAtArg0 as))
 fromDescTag (SCCTCon d) as = NCloseCoTarget (R.CCTCon d (rawPTys (rawAtArg0 as)) (rawPTys (rawAtArg1 as)) (rawPCloseCoPlans (rawAtArg2 as)))
-fromDescTag SCCTDelay as = NCloseCoTarget (R.CCTDelay (rawPTy (rawAtArg0 as)))
+fromDescTag SCCTDelay as = NCloseCoTarget (R.CCTDelay (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)))
 fromDescTag (SCCTArr tm) as = NCloseCoTarget (R.CCTArr tm (rawPTy (rawAtArg0 as)) (rawPTy (rawAtArg1 as)) (rawPTy (rawAtArg2 as)) (rawPCloseCoTarget (rawAtArg3 as)))
 fromDescTag (SEMatch s0) _ = NE (R.EMatch s0)
 fromDescTag SEMultOne _ = NE R.EMultOne
@@ -2370,14 +2374,14 @@ forgetFromSDescTag STSizeInfty _ = Refl
 forgetFromSDescTag (STSizeLt _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (STSizeLe _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
 forgetFromSDescTag STSizeSub as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
-forgetFromSDescTag (STDelayed _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
+forgetFromSDescTag (STDelayed _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> Refl
 forgetFromSDescTag STSizeArr as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
 forgetFromSDescTag STHidden as = case forgetAtArg0 as of Refl -> case forgetPE (atArg0 as) of Refl -> Refl
 forgetFromSDescTag (STArr _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPTy (atArg3 as) of Refl -> Refl
 forgetFromSDescTag (STAll _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPK (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy1 (atArg2 as) of Refl -> Refl
 forgetFromSDescTag (STExists _) as = case forgetAtArg0 as of Refl -> case forgetPK (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy1 (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (STPi _ _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy1 (atArg2 as) of Refl -> Refl
-forgetFromSDescTag STCoArr as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy1 (atArg2 as) of Refl -> Refl
+forgetFromSDescTag STCoArr as = case forgetAtArg0 as of Refl -> case forgetPK (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPK (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPTy (atArg3 as) of Refl -> case forgetAtArg4 as of Refl -> case forgetPTy1 (atArg4 as) of Refl -> Refl
 forgetFromSDescTag STCoArrR as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy1 (atArg2 as) of Refl -> Refl
 forgetFromSDescTag (STCon _) _ = Refl
 forgetFromSDescTag (STFam _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> Refl
@@ -2459,6 +2463,7 @@ forgetFromSDescTag SKCoTy as = case forgetAtArg0 as of Refl -> case forgetPCo (a
 forgetFromSDescTag SKCoFunK as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPKCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPKCo1 (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SKCoCoFun as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPKCo1 (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SKCoAllDom as = case forgetAtArg0 as of Refl -> case forgetPRCo (atArg0 as) of Refl -> Refl
+forgetFromSDescTag SKCoKind as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SRCoRefl as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SRCoReplay as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPE (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPE (atArg3 as) of Refl -> Refl
 forgetFromSDescTag SRCoPackPush as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPE (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPRCo (atArg3 as) of Refl -> Refl
@@ -2541,7 +2546,7 @@ forgetFromSDescTag SCCSlotFresh _ = Refl
 forgetFromSDescTag SCCSlotClose as = case forgetAtArg0 as of Refl -> case forgetPCloseCoTarget (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SCCPlan as = case forgetAtArg0 as of Refl -> case forgetPCloseCoSlots (atArg0 as) of Refl -> Refl
 forgetFromSDescTag (SCCTCon _) as = case forgetAtArg0 as of Refl -> case forgetPTys (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTys (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCloseCoPlans (atArg2 as) of Refl -> Refl
-forgetFromSDescTag SCCTDelay as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> Refl
+forgetFromSDescTag SCCTDelay as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> Refl
 forgetFromSDescTag (SCCTArr _) as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPTy (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPTy (atArg2 as) of Refl -> case forgetAtArg3 as of Refl -> case forgetPCloseCoTarget (atArg3 as) of Refl -> Refl
 forgetFromSDescTag (SEMatch _) _ = Refl
 forgetFromSDescTag SEMultOne _ = Refl
@@ -2806,14 +2811,14 @@ fromDescNodeToTy R.TSizeInfty = Refl
 fromDescNodeToTy (R.TSizeLt _ x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> Refl
 fromDescNodeToTy (R.TSizeLe _ x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> Refl
 fromDescNodeToTy (R.TSizeSub x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> Refl
-fromDescNodeToTy (R.TDelayed _ x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> Refl
+fromDescNodeToTy (R.TDelayed _ x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
 fromDescNodeToTy (R.TSizeArr x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> Refl
 fromDescNodeToTy (R.THidden x0) = case fromDescNodeToE x0 of Refl -> Refl
 fromDescNodeToTy (R.TArr _ x0 x1 x2 x3) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> case fromDescNodeToTy x3 of Refl -> Refl
 fromDescNodeToTy (R.TAll _ x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToK x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
 fromDescNodeToTy (R.TExists _ x1 x2) = case fromDescNodeToK x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
 fromDescNodeToTy (R.TPi _ _ x1 x2 x3) = case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> case fromDescNodeToTy x3 of Refl -> Refl
-fromDescNodeToTy (R.TCoArr x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
+fromDescNodeToTy (R.TCoArr k0 k1 x0 x1 x2) = case fromDescNodeToK k0 of Refl -> case fromDescNodeToK k1 of Refl -> case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
 fromDescNodeToTy (R.TCoArrR x0 x1 x2) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToTy x1 of Refl -> case fromDescNodeToTy x2 of Refl -> Refl
 fromDescNodeToTy (R.TCon _) = Refl
 fromDescNodeToTy (R.TFam _ x1) = case fromDescNodeToTys x1 of Refl -> Refl
@@ -2902,6 +2907,7 @@ fromDescNodeToKCo (R.KCoTy x0) = case fromDescNodeToCo x0 of Refl -> Refl
 fromDescNodeToKCo (R.KCoFunK x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToKCo x1 of Refl -> case fromDescNodeToKCo x2 of Refl -> Refl
 fromDescNodeToKCo (R.KCoCoFun x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToKCo x2 of Refl -> Refl
 fromDescNodeToKCo (R.KCoAllDom x0) = case fromDescNodeToRCo x0 of Refl -> Refl
+fromDescNodeToKCo (R.KCoKind x0) = case fromDescNodeToCo x0 of Refl -> Refl
 
 -- | 'fromDescNode' inverts 'toDescRCo'.
 fromDescNodeToRCo :: foreach (raw :: R.RCo) -> fromDescNode (toDescRCo raw) :~: NRCo raw
@@ -3013,7 +3019,7 @@ fromDescNodeToCloseCoPlans (p : ps) = case fromDescNodeToCloseCoSlots p of Refl 
 
 fromDescNodeToCloseCoTarget :: foreach (raw :: R.CloseCoTarget) -> fromDescNode (toDescCloseCoTarget raw) :~: NCloseCoTarget raw
 fromDescNodeToCloseCoTarget (R.CCTCon _ pre post plans) = case fromDescNodeToTys pre of Refl -> case fromDescNodeToTys post of Refl -> case fromDescNodeToCloseCoPlans plans of Refl -> Refl
-fromDescNodeToCloseCoTarget (R.CCTDelay fn) = case fromDescNodeToTy fn of Refl -> Refl
+fromDescNodeToCloseCoTarget (R.CCTDelay mf fn) = case fromDescNodeToTy mf of Refl -> case fromDescNodeToTy fn of Refl -> Refl
 fromDescNodeToCloseCoTarget (R.CCTArr _ mf mp a tgt) = case fromDescNodeToTy mf of Refl -> case fromDescNodeToTy mp of Refl -> case fromDescNodeToTy a of Refl -> case fromDescNodeToCloseCoTarget tgt of Refl -> Refl
 
 -- | 'fromDescNode' inverts 'toDescE'.

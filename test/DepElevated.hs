@@ -159,10 +159,10 @@ sizedPhase2Sig =
         [MkCon [SField TMultMany (TVar n0)]]
     , MkCoDecl
         [KTy TSize]
-        [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortSize (TVar n1) (TCon n5))]]
+        [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkCoDecl
         [KTy TExtSize]
-        [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortExtSize (TVar n1) (TCon n5))]]
+        [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkDecl
         [KTy TSize]
         [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TApp (TCon n0) (TVar n0)) TMatchability)]]
@@ -171,7 +171,7 @@ sizedPhase2Sig =
         [MkCon [SField TMultMany (TApp (TApp (TCon n2) (TVar n0)) TMatchability)]]
     , MkCoDecl
         [KTy TExtSize]
-        [MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortExtSize (TVar n0) (TVar n1), SField TMultMany (TDelayed SortExtSize (TVar n1) (TCon n5))]]
+        [MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortExtSize (TVar n0) (TVar n1), SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkDecl
         [KTy TSize]
         [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TApp (TCon n0) (TVar n0)) (TPrim PInt))]]
@@ -283,7 +283,7 @@ elevatedTests =
         )
     ,
         ( "elevated in-kernel declSizeVariances infers covariant SNat, contravariant Stream, and irrelevant CoBox"
-        , let streamDecl = MkCoDecl [KTy TSize] [MkCon [SField TMultMany (TDelayed SortSize (TVar n0) (TCon n0))]]
+        , let streamDecl = MkCoDecl [KTy TSize] [MkCon [SField TMultMany (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n0) (TCon n0))]]
            in case sizedCoreSig of
                 (snatDecl : coboxDecl : []) ->
                     declSizeVariances snatDecl == [Pos]
@@ -316,7 +316,7 @@ elevatedTests =
                             ( ELam
                                 ModeP
                                 TMultMany
-                                (TDelayed SortSize (TVar n2) (TCon n0))
+                                (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n2) (TCon n0))
                                 ( ECoerceSize
                                     (EVar n0)
                                     ( SubDelay
@@ -443,7 +443,7 @@ elevatedTests =
                         ( ELam
                             ModeP
                             TMultMany
-                            (TDelayed SortSize s1 (TCon n5))
+                            (TDelayed SortSize (TTm (EMatch Matchable)) s1 (TCon n5))
                             (EForce s0 (SOrdUpLt s0) (EVar n0))
                         )
                     ]
@@ -507,7 +507,7 @@ elevatedTests =
                             )
                         )
                     ]
-              extStreamTgt = CCTCon n6 [] [] [[CCSlotFresh, CCSlotClose (CCTDelay (TCon n5))]]
+              extStreamTgt = CCTCon n6 [] [] [[CCSlotFresh, CCSlotClose (CCTDelay (TTm (EMatch Matchable)) (TCon n5))]]
               closedInf = ECloseCo extStreamTgt extStreamBody
               -- Extract the Delayed Infty tail from closedInf and force it at s0 <# Infty!
               forceClosedTail =
@@ -522,7 +522,7 @@ elevatedTests =
                         ( ELam
                             ModeP
                             TMultMany
-                            (TDelayed SortExtSize TSizeInfty (TCon n5))
+                            (TDelayed SortExtSize (TTm (EMatch Matchable)) TSizeInfty (TCon n5))
                             (EForce s0 (SOrdFinInf s0) (EVar n0))
                         )
                     ]
@@ -550,8 +550,8 @@ elevatedTests =
               extTgtOnInd = CCTCon n2 [] [TMatchability] [[], [CCSlotFresh, CCSlotFresh, CCSlotFresh, CCSlotFresh]]
               extTgtBadPlan = CCTCon n6 [] [] [[CCSlotFresh, CCSlotFresh]]
               extTgtOnBadCoPos = CCTCon n8 [] [] [[CCSlotFresh]]
-              extTgtOnBadCoEx = CCTCon n9 [] [] [[CCSlotFresh, CCSlotFresh, CCSlotClose (CCTDelay (TCon n5))]]
-              extTgtOnSizeParam = CCTCon n5 [] [] [[CCSlotFresh, CCSlotClose (CCTDelay (TCon n5))]]
+              extTgtOnBadCoEx = CCTCon n9 [] [] [[CCSlotFresh, CCSlotFresh, CCSlotClose (CCTDelay (TTm (EMatch Matchable)) (TCon n5))]]
+              extTgtOnSizeParam = CCTCon n5 [] [] [[CCSlotFresh, CCSlotClose (CCTDelay (TTm (EMatch Matchable)) (TCon n5))]]
               esNilBody = ECon n2 n0 [TSizeFin (TVar n0), TMatchability] [] [] [] []
               badCoPosBody = ECon n8 n0 [TSizeFin (TVar n0)] [TagTm] [] [] [esNilBody]
               badCoExBody =

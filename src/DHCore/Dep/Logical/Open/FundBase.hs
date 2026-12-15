@@ -122,7 +122,7 @@ data SlotsIH sig rt gt sl g slots xs kos es env where
     SIHEq ::
         CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env r) ->
         SlotsIH sig rt gt sl g slots xs kos es (ArgCo ko : env) ->
-        SlotsIH sig rt gt sl g (SEq (MkEqn l r) : slots) xs (RANom ko : kos) es env
+        SlotsIH sig rt gt sl g (SEq k1 k2 (MkEqn l r) : slots) xs (RANom ko : kos) es env
     SIHEqR ::
         RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env r) ->
         SlotsIH sig rt gt sl g slots xs kos es env ->

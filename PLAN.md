@@ -1975,46 +1975,29 @@ Order:
     uses Lemma C.81, which needs one.
   - Correct item 3 of Slice 10: the kernel has no `Type :: Type` today.
   - Acceptance: each statement matches the code.
-* **11c: kinded coercions and regularity.**
-  - Add Pico's kinding premises:
-    - `Co_Refl` (`CRefl`, `RCRefl`; done: each carries `HasKind t k`, and
-      the checker, the LF reflection and the DAG export carry it);
-    - `KCRefl` (done: it carries `WfKind k`);
-    - `Co_Coherence` (the right endpoint of `CGRefl`; done in step 1);
-    - `Co_Con` (`CCon`, `CPro`, `RCCon`; done: both endpoints are kinded,
-      and the importer wraps calculations in `Proxy` so that the `CoAll`
-      body has kind `Type`);
-    - `RAPhant` (covered by the `RCCon` endpoint premises: each phantom
-      argument is kinded through the `tConApp` spine);
-    - `Co_AppRel` (`CCall`; done: it types the call at each side, at its own
-      type, and the checker does the same);
-    - `Co_Step` (`CStep`; done: it types its redex at the type of its reduct,
-      and the checker compares the two types with `eqTy`);
-  - Remainder of 11c (alignment with the thesis lemma C.44, regularity of
-    propositions). The kernel sortedness fold in 13b-4b uses the premises
-    listed above. The items below concern regularity of the endpoints.
-    The funext paper model (v2.4) also does not use C.44:
-    - `CFieldR` (`RolesSig`): the field-type kinding through `Project` and
-      the prefix; est. 8 or more builds. The sortedness fold uses
-      `SlotsOk` for the raw constructor arguments.
-    - `KCAllDom`: the kinding of both domain kinds. Kind coercions carry
-      `WfKind` at `KCRefl`, which covers the raw leaves.
-    - The `CAll` body-kind premise (Pico `Co_Forall`): the body is a
-      coercion, so its sortedness follows from the body derivation.
-    - `Co_NthRel`, `Co_NthIrrel`, `Co_Left`, `Co_RightRel` and
-      `Co_RightIrrel` (`CNthCon`, `CNthPro`, `CAppL`, `CAppR`): they have
-      no raw subterm without evidence. They matter only for C.44.
-    - Not audited: the `CoAllD` and `RCoAll` importer paths for the
-      `Proxy` wrap.
-  - Prove proposition regularity (C.44), kind regularity for every form
-    (C.43), and both parts of completeness (C.62), then add irreducible
-    `KCoKind` (Pico `Co_Kind`, deferred from Slice 9b item 3 under Option A)
-    to extract a kind coercion from an arbitrary heterogeneous `Co`.
-  - Acceptance:
-    - the three lemmas with the statements of Appendix C;
-    - the full gate passes;
-    - totality is 0/0/0;
-    - no checked count goes down.
+* **11c: kinded coercions, regularity, unconditional C.62 part 2, and `KCoKind` (done):**
+  - Added Pico's remaining endpoint-kinding premises across `CoHas`, `RCoHas`,
+    and `KCoHas` (`CRefl`, `RCRefl`, `KCRefl`, `CGRefl`, `CCon`, `CPro`,
+    `RCCon`, `CCall`, `CStep`, `CAll`/`RCAll`, `CArr`/`RCArr`, `CMultMul`,
+    `CSize*`/`CDelayed`/`RCSizeArr`, `CFieldR`/`RCField`, `CCod` with
+    `SameKindTag`, and `CAppL`/`CAppR` with `MatchHeads`), plus the `DepImport`
+    `Proxy` wrap on `CoAll` paths (`whnfCoAbstracting` and `abstractFixAxiom`).
+  - Added endpoint kinds to `TCoArr`/`SEq`, matchability flag to
+    `TDelayed`/`CCTDelay`, and irreducible `KCoKind Co` (`KCKind`, Pico
+    `Co_Kind`) across the kernel, `DepImport` (translating irreducible nominal
+    `R.KindCo` directly to `KCoKind`), Surface `.dhs` (`kkind c`, `~@k1 @k2`,
+    `Delayed @mf`), and `.ohs` format v24 (`ohsVersion = 24`).
+  - Strengthened `RSField` (`fieldSlotRole`) and `RoleExpr`/`RoleRCo` so
+    dependent fields and type-level expression annotations/casts demand `RNom`,
+    matching GHC's role system (`c62BoxRepUnsound`, `c62LamBox*`,
+    `c62CastRBox*`).
+  - Proved unconditional Lemma C.43 (`kindRegularity`, `WfResultKind`),
+    unconditional Lemma C.44 / C.89 (`kcoRegularity`, `coRegularity`,
+    `rcoRegularity`), Lemma C.12 full raw scoping (`AppendixC.Scoping.Raw`),
+    Lemma C.60 (`tConSpineKindShape`), and unconditional Lemma C.62 part 2
+    (`completeCoKindDevoid`, `completeCoKind`, mutually with
+    `completeNDevoid`, `completeRDevoid`, and `completeKCoDevoid` in
+    `DHCore.Dep.Complete`), all at `0/0/0` strict totality.
 * **11d: theorem statements.** Each theorem of Appendix C gets a kernel
   theorem with the same statement or a stronger one.
   - Step 1 (done 2026-12-06): read all 90 statements (C.1 to C.90) directly
@@ -2032,8 +2015,7 @@ Order:
       with strict length bounds), C.9 (`wfCtxTail`, `wfCtxSuffix`,
       `wfCtxLookupWf` over `WfCtx`; leaves omit `WfCtx`/`WfSig` by design),
       C.10 part 6 (`wfCtxWk`), C.11 parts 1 to 7 (`Strengthen`), C.12
-      erased scoping parts 1 to 6 and signature raw scoping part 7
-      (`Scoping`; full raw `I.Image*` scoping follows Slice 11c), and
+      full raw `I.Image*` scoping parts 1 to 7 (`Scoping`, `Scoping.Raw`), and
       C.35/C.36 part 6 (`wfCtxSubst`).
     - **Determinacy, telescopes, spines, and vector substitution
       (`Determinacy`, `Telescopes`, `Telescopes.Cev`, `AppSpine`,
@@ -2054,11 +2036,7 @@ Order:
       `ETLam`, `EAbsurd`, shifted-body `ELam`/`ELamR`/`ECoLam`/`ELet`, and
       cast-adjusted recursive `EFix` via `liftCoFix`).
   - Remaining Appendix C items tracked in downstream slices (zero open
-    11d-only items):
-    - **Slice 11c:** C.43 (kind regularity), C.44 / C.89 (proposition
-      regularity), C.60 (type constant kinds shape), C.62 part 2 (kind
-      joinability + irreducible `KCoKind`), and C.12 full raw `I.Image*`
-      scoping.
+    11c or 11d items):
     - **Slice 11e:** C.38 (`Type : Type`) and open-body domain-varying
       casts in C.90 needing Pico `Co_Coh`.
     - **Slice 11i:** C.58 (matchability premise on `TyApp` or

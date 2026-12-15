@@ -265,8 +265,8 @@ scopeB =
                 ( AltsRCons
                     FieldsOfNil
                     FieldMultsNil
-                    (TyCoLam (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch)
-                    (AltsRCons FieldsOfNil FieldMultsNil (TyCoLam (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
+                    (TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch)
+                    (AltsRCons FieldsOfNil FieldMultsNil (TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
                 )
             )
 

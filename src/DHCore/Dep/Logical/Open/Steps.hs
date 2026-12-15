@@ -288,7 +288,7 @@ readyKpushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = c
 readyKpushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
     ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
-readyKpushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
+readyKpushEs (SEq _ _ _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
     ReadyErased EraseCo r -> ReadyErased EraseCo (readyKpushEs slots (kpushNextEq c ko) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ ok) rdy = case rdy of

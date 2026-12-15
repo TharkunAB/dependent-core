@@ -994,14 +994,14 @@ shiftByTy _ _ TSizeInfty = TSizeInfty
 shiftByTy k c (TSizeLt s i j) = TSizeLt s (shiftByTy k c i) (shiftByTy k c j)
 shiftByTy k c (TSizeLe s i j) = TSizeLe s (shiftByTy k c i) (shiftByTy k c j)
 shiftByTy k c (TSizeSub a b) = TSizeSub (shiftByTy k c a) (shiftByTy k c b)
-shiftByTy k c (TDelayed s i fn) = TDelayed s (shiftByTy k c i) (shiftByTy k c fn)
+shiftByTy k c (TDelayed s mf i fn) = TDelayed s (shiftByTy k c mf) (shiftByTy k c i) (shiftByTy k c fn)
 shiftByTy k c (TSizeArr p b) = TSizeArr (shiftByTy k c p) (shiftByTy k c b)
 shiftByTy k c (TVar x) = TVar (shiftVarBy k c x)
 shiftByTy k c (TArr tm mf mp a b) = TArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k c b)
 shiftByTy k c (TAll tm mf ka b) = TAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftByTy k (c + 1) b)
 shiftByTy k c (TExists flag ka b) = TExists flag (shiftByKind k c ka) (shiftByTy k (c + 1) b)
 shiftByTy k c (TPi tm vis mp a b) = TPi tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k (c + 1) b)
-shiftByTy k c (TCoArr t1 t2 b) = TCoArr (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
+shiftByTy k c (TCoArr k1 k2 t1 t2 b) = TCoArr (shiftByKind k c k1) (shiftByKind k c k2) (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
 shiftByTy k c (TCoArrR t1 t2 b) = TCoArrR (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
 shiftByTy k c (THidden p) = THidden (shiftByE k c p)
 shiftByTy k c (TFam f args) = TFam f (map (shiftByTy k c) args)
@@ -1023,6 +1023,7 @@ shiftByKCo k c (KCoTy co) = KCoTy (shiftByCo k c co)
 shiftByKCo k c (KCoFunK cm k1 k2) = KCoFunK (shiftByCo k c cm) (shiftByKCo k c k1) (shiftByKCo k (c + 1) k2)
 shiftByKCo k c (KCoCoFun e1 e2 kb) = KCoCoFun (shiftByCo k c e1) (shiftByCo k c e2) (shiftByKCo k (c + 1) kb)
 shiftByKCo k c (KCoAllDom rco) = KCoAllDom (shiftByRCo k c rco)
+shiftByKCo k c (KCoKind co) = KCoKind (shiftByCo k c co)
 
 -- | Shift a nominal coercion by @k@ binders at cutoff @c@.
 shiftByCo :: Int -> Int -> Co -> Co
@@ -1192,7 +1193,7 @@ shiftByCloseCoSlot k c (CCSlotClose tgt) = CCSlotClose (shiftByCloseCoTarget k c
 shiftByCloseCoTarget :: Int -> Int -> CloseCoTarget -> CloseCoTarget
 shiftByCloseCoTarget k c (CCTCon d pre post plans) =
     CCTCon d (map (shiftByTy k c) pre) (map (shiftByTy k c) post) (map (map (shiftByCloseCoSlot k c)) plans)
-shiftByCloseCoTarget k c (CCTDelay fn) = CCTDelay (shiftByTy k c fn)
+shiftByCloseCoTarget k c (CCTDelay mf fn) = CCTDelay (shiftByTy k c mf) (shiftByTy k c fn)
 shiftByCloseCoTarget k c (CCTArr tm mf mp a tgt) =
     CCTArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByCloseCoTarget k c tgt)
 
@@ -3551,7 +3552,7 @@ checkedCodomainApplication
             -- The coercion-arrow payload adds one more binder.
             let functionType = TArr tm (shiftTy Zero flag) (shiftTy Zero mult) (shiftTy Zero domain) (TVar Zero)
                 applied = TTm (EApp (EVar Zero) (shiftEN 2 x))
-                marker = TCoArr applied applied (TVar (Succ (Succ Zero)))
+                marker = TCoArr (KTy (TVar (Succ Zero))) (KTy (TVar (Succ Zero))) applied applied (TVar (Succ (Succ Zero)))
                 witness = TAll ModeP unmatchableTy KType (TPi ModeP Specified TMultMany functionType marker)
                 result = CoInst (CoRefl witness) resultCo
                 fArg = CoGRefl (reflect f) arrowCo
@@ -4422,7 +4423,7 @@ inferSigRoles sig = go (map initDecl sig)
         TAll _ m k b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt (d + 1) b req (bumpKind rt d k rs)))
         TExists _ k b -> (Nothing, bumpTy rt (d + 1) b req (bumpKind rt d k rs))
         TPi _ _ mp a b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs)))
-        TCoArr t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs)))
+        TCoArr k1 k2 t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom (bumpKind rt d k2 (bumpKind rt d k1 rs)))))
         TCoArrR t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
         TMatchability -> (Nothing, rs)
         TMultiplicity -> (Nothing, rs)
@@ -4439,7 +4440,7 @@ inferSigRoles sig = go (map initDecl sig)
         TSizeLt _ i j -> (Nothing, bumpTy rt d j D.RNom (bumpTy rt d i D.RNom rs))
         TSizeLe _ i j -> (Nothing, bumpTy rt d j D.RNom (bumpTy rt d i D.RNom rs))
         TSizeSub a b -> (Nothing, bumpTy rt d b D.RNom (bumpTy rt d a D.RNom rs))
-        TDelayed _ i fn -> (Nothing, bumpTy rt d fn D.RNom (bumpTy rt d i D.RNom rs))
+        TDelayed _ mf i fn -> (Nothing, bumpTy rt d fn D.RNom (bumpTy rt d i D.RNom (bumpTy rt d mf D.RNom rs)))
         TSizeArr p b -> (Nothing, bumpTy rt d b req (bumpTy rt d p D.RNom rs))
         TCApp f _ -> (Nothing, bumpTy rt d f req rs)
         TPrim _ -> (Nothing, rs)
@@ -4480,7 +4481,7 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpCloseCo rt d tgt rs = case tgt of
         CCTCon _ pre post _ -> bumpTys rt d post D.RNom (bumpTys rt d pre D.RNom rs)
-        CCTDelay fn -> bumpTy rt d fn D.RNom rs
+        CCTDelay mf fn -> bumpTy rt d fn D.RNom (bumpTy rt d mf D.RNom rs)
         CCTArr _ mf mp a rest -> bumpCloseCo rt d rest (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))
 
     bumpRArgs _ _ [] rs = rs
@@ -4585,7 +4586,7 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpSlots _ _ [] rs = rs
     bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (d + 1) slots (bumpKind rt d k rs)
-    bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom rs))
+    bumpSlots rt d (SEq k1 k2 (MkEqn l r) : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom (bumpKind rt d k2 (bumpKind rt d k1 rs))))
     bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RRep (bumpTy rt d l D.RRep rs))
     bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
     bumpSlots rt d (SSizeOrd _ _ l r : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom rs))
@@ -5726,7 +5727,12 @@ trTy' env t = case t of
     R.TyConApp tc [rep, a, b] | tc == Size.sizeSubTyCon -> do
         unless (rep `eqType` liftedRepTy) $ failM ("non-lifted SizeSub# representation: " ++ pp t)
         TSizeSub <$> trLiftedTy env a <*> trLiftedTy env b
-    R.TyConApp tc [k, i, fn] | tc == Size.delayedTyCon -> TDelayed <$> trSizeSort k <*> trTy env i <*> trTy env fn
+    R.TyConApp tc [k, i, fn] | tc == Size.delayedTyCon -> do
+        fnK <- trKind env (typeKind fn)
+        mf <- case fnK of
+            KFun m _ _ -> pure m
+            _ -> failM ("Delayed family does not have arrow kind: " ++ pp t)
+        TDelayed <$> trSizeSort k <*> pure mf <*> trTy env i <*> trTy env fn
     R.TyVarTy v -> var v
     R.TermVarTy x -> termVar x
     R.FunTy af m mult a r
@@ -5740,9 +5746,9 @@ trTy' env t = case t of
         , Just (l, rt) <- eqSides a -> do
             flag <- trMatchFlag env m
             unless (flag == unmatchableTy) $ failM ("matchable constraint arrow: " ++ pp t)
-            _ <- trKind env (typeKind l)
-            _ <- trKind env (typeKind rt)
-            TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
+            k1 <- trKind env (typeKind l)
+            k2 <- trKind env (typeKind rt)
+            TCoArr k1 k2 <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
         | (af == R.FTF_C_T || af == R.FTF_C_C)
         , Just (R.Representational, l, rt) <- getEqPredTys_maybe a -> do
             flag <- trMatchFlag env m
@@ -5763,9 +5769,9 @@ trTy' env t = case t of
         , Just (l, r) <- eqSides (varType v) -> do
             flag <- trMatchFlag env m
             unless (flag == unmatchableTy) $ failM ("matchable coercion forall: " ++ pp t)
-            _ <- trKind env (typeKind l)
-            _ <- trKind env (typeKind r)
-            TCoArr <$> trTy env l <*> trTy env r <*> trTy (BVar v : env) body
+            k1 <- trKind env (typeKind l)
+            k2 <- trKind env (typeKind r)
+            TCoArr k1 k2 <$> trTy env l <*> trTy env r <*> trTy (BVar v : env) body
     R.ForAllTy m (Bndr v _) body
         | isCoVar v
         , Just (R.Representational, l, r) <- getEqPredTys_maybe (varType v) -> do
@@ -6507,7 +6513,7 @@ promotedGadt env promoted dc args app = do
 synthPromotedEqs :: DataCon -> [Arg] -> [Ty] -> [Expr] -> [Slot] -> M [RArg]
 synthPromotedEqs _ _ [] [] [] = pure []
 synthPromotedEqs dc env (x : xs) es (SEx _ : ss) = synthPromotedEqs dc (ArgTy x : env) xs es ss
-synthPromotedEqs dc env xs es (SEq (MkEqn l r) : ss) = do
+synthPromotedEqs dc env xs es (SEq _ _ (MkEqn l r) : ss) = do
     let expL = substParamsD Zero env l
         expR = substParamsD Zero env r
     ko <-
@@ -6583,7 +6589,7 @@ trExSlots dc kSubst = go
         | isCoVar x = do
             s <- trThetaSlot dc kSubst env (varType x)
             case s of
-                SEq _ -> do
+                SEq{} -> do
                     (ss, env') <- go (BVar x : env) xs
                     pure (s : ss, env')
                 _ -> failM ("coercion existential without nominal equality: " ++ pp dc)
@@ -6753,10 +6759,11 @@ trDeclMaskedWithMap mDeclIdx tc mask declSlots = go tc mask declSlots
             pure (decl', Just branchMap)
         | isBoxedEqTyCon tc = case mask of
             [Nothing, Nothing, Nothing] ->
-                pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]], Nothing)
+                pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (KTy (TVar 2)) (KTy (TVar 2)) (MkEqn (TVar 1) (TVar 0))]], Nothing)
             [Just kGhc, Nothing, Nothing] -> do
                 k <- trKind [] kGhc
-                pure (MkDecl [k, shiftKind 0 k] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]], Nothing)
+                let kSlot = shiftKind 0 (shiftKind 0 k)
+                pure (MkDecl [k, shiftKind 0 k] [MkCon [SEq kSlot kSlot (MkEqn (TVar 1) (TVar 0))]], Nothing)
             _ -> failM ("boxed equality with unexpected Type instantiation: " ++ pp tc)
         | otherwise = do
             supportedTyCon tc
@@ -6819,11 +6826,11 @@ trThetaSlot dc kSubst env p0 = do
             SSizeOrd (trSizeOrdRel rel) s <$> trTy env l <*> trTy env r
         Nothing -> case getEqPredTys_maybe p of
             Just (R.Nominal, l, r) -> do
-                _ <- trKind env (TySubst.substTy kSubst (typeKind l))
-                _ <- trKind env (TySubst.substTy kSubst (typeKind r))
+                k1 <- trKind env (TySubst.substTy kSubst (typeKind l))
+                k2 <- trKind env (TySubst.substTy kSubst (typeKind r))
                 l' <- trTy env l
                 r' <- trTy env r
-                pure (SEq (MkEqn l' r'))
+                pure (SEq k1 k2 (MkEqn l' r'))
             Just (R.Representational, l, r) -> do
                 let lifted t = isLiftedTypeKind (TySubst.substTy kSubst (typeKind t))
                 unless (lifted l && lifted r) $ failM ("representational constructor evidence requires lifted endpoints: " ++ pp p)
@@ -7011,9 +7018,7 @@ trSlotsFromFields declSlots mask dc args = do
             (exSlots, env0) <- trExSlots dc kSubst paramEnv workerExs
             (eqSlots, env1) <- case dataConGadtProof_maybe dc of
                 Just (_, proofFields) -> foldProofFields dc kSubst env0 proofFields
-                Nothing -> do
-                    (eqs, env') <- foldEqSpecs dc kSubst env0 eqSpec
-                    pure (map SEq eqs, env')
+                Nothing -> foldEqSpecs dc kSubst env0 eqSpec
             (thetaSlots, env2) <- foldTheta dc kSubst env1 theta
             fs <- foldFields kSubst env2 args
             pure (exSlots ++ eqSlots ++ thetaSlots ++ fs)
@@ -7027,7 +7032,7 @@ trSlotsFromFields declSlots mask dc args = do
     foldProofFields d ks env (p : rest) = do
         s <- trThetaSlot d ks env p
         case s of
-            SEq _ -> do
+            SEq{} -> do
                 (ss, env') <- foldProofFields d ks (BAnon : env) rest
                 pure (s : ss, env')
             _ -> failM ("transported GADT proof without nominal equality: " ++ pp d)
@@ -7035,7 +7040,7 @@ trSlotsFromFields declSlots mask dc args = do
     foldTheta d ks env (p : rest) = do
         s <- trThetaSlot d ks env p
         let env' = case s of
-                SEq _ -> BAnon : env
+                SEq{} -> BAnon : env
                 SField _ _ -> BAnon : env
                 _ -> env
         (ss, env'') <- foldTheta d ks env' rest
@@ -7053,15 +7058,15 @@ retainedTele :: DataCon -> Bool
 retainedTele dc = not (null (dataConTeleBndrs dc)) || any (/= Nothing) (dataConRepArgBinders dc)
 
 -- | One result equation of a constructor under kind substitution @kSubst@.
-trEqSpecMasked :: DataCon -> TySubst.Subst -> [Bnd] -> EqSpec -> M Eqn
+trEqSpecMasked :: DataCon -> TySubst.Subst -> [Bnd] -> EqSpec -> M Slot
 trEqSpecMasked dc kSubst env eq = do
     let lhsGhc = TySubst.substTy kSubst (R.TyVarTy (eqSpecTyVar eq))
         rhsGhc = TySubst.substTy kSubst (eqSpecType eq)
-    _ <- trKind env (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
-    _ <- trKind env (TySubst.substTy kSubst (typeKind rhsGhc))
+    k1 <- trKind env (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
+    k2 <- trKind env (TySubst.substTy kSubst (typeKind rhsGhc))
     l <- trTy env lhsGhc
     r <- trTy env rhsGhc
-    pure (MkEqn l r)
+    pure (SEq k1 k2 (MkEqn l r))
 
 {- | The slots of a retained constructor under kind substitution @kSubst@.
 The scope of a slot type is the reversed environment of the unmasked
@@ -7081,7 +7086,7 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     foldTheta env (p : rest) = do
         s <- trThetaSlot dc kSubst env p
         let env' = case s of
-                SEq _ -> BAnon : env
+                SEq{} -> BAnon : env
                 SField _ _ -> BAnon : env
                 _ -> env
         (ss, env'') <- foldTheta env' rest
@@ -7090,7 +7095,7 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     foldEqSpecs env (eq : rest) = do
         e <- trEqSpecMasked dc kSubst env eq
         es <- foldEqSpecs (BAnon : env) rest
-        pure (SEq e : es)
+        pure (e : es)
     go env i fields tele = do
         (eslots, env1, tele') <- teleAt env i tele
         case fields of
@@ -7127,7 +7132,7 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
         | otherwise = do
             s <- trThetaSlot dc kSubst env (varType (ctb_var b))
             let env' = case s of
-                    SEq _ -> BVar (ctb_var b) : env
+                    SEq{} -> BVar (ctb_var b) : env
                     SField _ _ -> BVar (ctb_var b) : env
                     _ -> env
             pure (s, env')
@@ -7331,7 +7336,7 @@ trKindCo' env co = do
                 (KTy{}, KTy{}) -> KCoTy <$> trCo env co
                 _ -> failM ("unsupported kind coercion: " ++ pp co)
 
--- | Translate reducible 'R.KindCo' forms; irreducible heterogeneous 'R.KindCo' is deferred to Slice 11c.
+-- | Translate 'R.KindCo' forms, emitting irreducible 'KCoKind' for nominal heterogeneous coercions.
 trReducibleKindCo :: [Bnd] -> R.Coercion -> R.Coercion -> M KCo
 trReducibleKindCo env whole inner = case inner of
     R.Refl t -> KCoRefl <$> trKind env (typeKind t)
@@ -7348,22 +7353,25 @@ trReducibleKindCo env whole inner = case inner of
     R.TransCo c1 c2 -> trTransKCo env (R.KindCo c1) (R.KindCo c2)
     R.SubCo c -> trReducibleKindCo env whole c
     _ -> do
-        case coercionRole inner of
-            R.Nominal -> do
-                _ <- trCo env inner
-                pure ()
-            R.Representational -> do
-                _ <- trRCo env inner
-                pure ()
-            R.Phantom -> failM ("phantom coercion in KindCo: " ++ pp whole)
         let Pair l r = coercionKind whole
         kl <- trKind env l
         kr <- trKind env r
-        if kl == kr
-            then pure (KCoRefl kl)
-            else case bridgeCastKind kl kr of
-                Just br -> pure br
-                Nothing -> failM ("irreducible KindCo (deferred to Slice 11c): " ++ pp whole)
+        case coercionRole inner of
+            R.Nominal -> do
+                c <- trCo env inner
+                if kl == kr
+                    then pure (KCoRefl kl)
+                    else case bridgeCastKind kl kr of
+                        Just br -> pure br
+                        Nothing -> pure (KCoKind c)
+            R.Representational -> do
+                _ <- trRCo env inner
+                if kl == kr
+                    then pure (KCoRefl kl)
+                    else case bridgeCastKind kl kr of
+                        Just br -> pure br
+                        Nothing -> failM ("irreducible representational KindCo: " ++ pp whole)
+            R.Phantom -> failM ("phantom coercion in KindCo: " ++ pp whole)
 
 -- | Translate a nominal 'R.TransCo' between kinds, bridging cast-proof differences at the shared endpoint.
 trTransKCo :: [Bnd] -> R.Coercion -> R.Coercion -> M KCo
@@ -7460,9 +7468,16 @@ trCo' env co = case co of
             unless (flag == unmatchableTy) $ failM ("matchable constraint arrow coercion: " ++ pp co)
             (e1, e2) <- splitNomEqPredCo env cArg
             b <- trCo (BAnon : env) cRes
-            pure $ case (e1, e2, b) of
-                (CoRefl l, CoRefl r, CoRefl body) -> CoRefl (TCoArr l r body)
-                _ -> CoCoArr e1 e2 b
+            case (e1, e2, b) of
+                (CoRefl l, CoRefl r, CoRefl body) -> do
+                    let Pair lPred _ = coercionKind cArg
+                    case eqSides lPred of
+                        Just (lGhc, rGhc) -> do
+                            k1 <- trKind env (typeKind lGhc)
+                            k2 <- trKind env (typeKind rGhc)
+                            pure (CoRefl (TCoArr k1 k2 l r body))
+                        Nothing -> pure (CoCoArr e1 e2 b)
+                _ -> pure (CoCoArr e1 e2 b)
     R.SelCo (R.SelTyCon k R.Nominal) c
         | Just (tc, _) <- splitTyConApp_maybe (coreFullView (let Pair l _ = coercionKind c in l))
         , tc == Size.delayedTyCon -> case k of
@@ -7610,9 +7625,9 @@ trCo' env co = case co of
                             Pair _ b2Ghc = coercionKind bodyCo
                         b2 <- trLiftedTy (BVar tv : env) b2Ghc
                         case u2 of
-                            TCoArr t2 s2 _ -> do
+                            TCoArr k1 k2 t2 s2 _ -> do
                                 let eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
-                                    rawR = TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) eta)
+                                    rawR = TCoArr k1 k2 t2 s2 (instCo (shiftTy (Succ Zero) b2) eta)
                                 if rawR == u2
                                     then pure raw
                                     else case bridgeCastTy rawR u2 of
@@ -10731,11 +10746,11 @@ tyDiffTouches ids = go
     go (TAll m1 mu1 k1 b1) (TAll m2 mu2 k2 b2)
         | m1 == m2 && mu1 == mu2 = goKind k1 k2 || go b1 b2
     go (TExists f1 k1 b1) (TExists f2 k2 b2) | f1 == f2 = goKind k1 k2 || go b1 b2
-    go (TCoArr a1 b1 c1) (TCoArr a2 b2 c2) = go a1 a2 || go b1 b2 || go c1 c2
+    go (TCoArr k1l k1r a1 b1 c1) (TCoArr k2l k2r a2 b2 c2) = goKind k1l k2l || goKind k1r k2r || go a1 a2 || go b1 b2 || go c1 c2
     go (TCoArrR a1 b1 c1) (TCoArrR a2 b2 c2) = go a1 a2 || go b1 b2 || go c1 c2
     go (TSizeArr a1 b1) (TSizeArr a2 b2) = go a1 a2 || go b1 b2
     go (TSolo a1) (TSolo a2) = go a1 a2
-    go (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) | s1 == s2 = go i1 i2 || go f1 f2
+    go (TDelayed s1 m1 i1 f1) (TDelayed s2 m2 i2 f2) | s1 == s2 = go m1 m2 || go i1 i2 || go f1 f2
     go s t = touches s || touches t
 
 -- | Split a curried coercion over a 'R.TermAppCo', a reflexive 'R.TermAppTy', or a reflexive term-level function variable.
@@ -11156,7 +11171,7 @@ trSizeSubPolar isCov env expr rep k a b i j ordEv = do
 freshSlotsAt :: Nat -> [Slot] -> Bool
 freshSlotsAt _ [] = True
 freshSlotsAt x (SEx k : rest) = freshFlagK x k && freshSlotsAt (Succ x) rest
-freshSlotsAt x (SEq (MkEqn l r) : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt (Succ x) rest
+freshSlotsAt x (SEq k1 k2 (MkEqn l r) : rest) = freshFlagK x k1 && freshFlagK x k2 && freshFlagTy x l && freshFlagTy x r && freshSlotsAt (Succ x) rest
 freshSlotsAt x (SEqR (MkEqn l r) : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt x rest
 freshSlotsAt x (SPrimField _ : rest) = freshSlotsAt x rest
 freshSlotsAt x (SSizeOrd _ _ l r : rest) = freshFlagTy x l && freshFlagTy x r && freshSlotsAt x rest
@@ -11221,10 +11236,10 @@ closed @ExtSize@ variable at index @Zero@.
 synthCloseCoTarget :: Int -> Map.Map Int Decl -> Ty -> Either String CloseCoTarget
 synthCloseCoTarget fuel decls ty
     | fuel <= 0 = Left "closeCo#: target recursion depth exceeded"
-    | TDelayed SortExtSize (TVar Zero) fn <- ty =
-        if freshFlagTy Zero fn
-            then Right (CCTDelay (unshiftZeroTy fn))
-            else Left "closeCo#: Delayed family mentions closed ExtSize variable"
+    | TDelayed SortExtSize mf (TVar Zero) fn <- ty =
+        if freshFlagTy Zero mf && freshFlagTy Zero fn
+            then Right (CCTDelay (unshiftZeroTy mf) (unshiftZeroTy fn))
+            else Left "closeCo#: Delayed family or flag mentions closed ExtSize variable"
     | TArr tm mf mp a b <- ty =
         if freshFlagTy Zero mf && freshFlagTy Zero mp && freshFlagTy Zero a
             then CCTArr tm (unshiftZeroTy mf) (unshiftZeroTy mp) (unshiftZeroTy a) <$> synthCloseCoTarget (fuel - 1) decls b
@@ -13203,7 +13218,7 @@ applyCoreArgs env funTy acc args = do
     go domain f (arg@(source, _) : rest) = do
         plain <- apply f arg
         (applied, result) <- case (domain, plain, source) of
-            (Just (TCoArr expectedL expectedR body), ECoApp _ evidence, Core.Coercion co) -> do
+            (Just (TCoArr _ _ expectedL expectedR body), ECoApp _ evidence, Core.Coercion co) -> do
                 let Pair left right = coercionKind co
                 l <- trTy env left
                 r <- trTy env right
@@ -13378,7 +13393,7 @@ classOpApp env cls sel tyArgs rest = do
 selAlt :: DataCon -> [Slot] -> Ty -> Int -> M Expr
 selAlt _ [] _ idx = pure (EVar (nat idx))
 selAlt dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) idx = ETLam ModeP kd <$> selAlt dc ss b idx
-selAlt dc (SEq _ : ss) (TCoArr t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
+selAlt dc (SEq{} : ss) (TCoArr _ _ t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SEqR _ : ss) (TCoArrR t1 t2 b) idx = ECoLamR t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) idx = ELam ModeP mp a <$> selAlt dc ss (shiftTy 0 b) idx
 selAlt dc (SField _ _ : ss) (TPi ModeP Required mp a b) idx = ELamR ModeP Required mp a <$> selAlt dc ss b idx
@@ -13392,7 +13407,7 @@ selBindAlt env dc (s : ss) ty target b rhs =
         next = selBindAlt env' dc ss
      in case (s, ty) of
             (SEx _, TAll ModeP (TTm (EMatch Unmatchable)) kd t) -> ETLam ModeP kd <$> next t (target - 1) b rhs
-            (SEq _, TCoArr t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
+            (SEq{}, TCoArr _ _ t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
             (SEqR _, TCoArrR t1 t2 t) -> ECoLamR t1 t2 <$> next t (target - 1) b rhs
             (SField _ _, TArr ModeP (TTm (EMatch Unmatchable)) mp a t) -> ELam ModeP mp a <$> next (shiftTy 0 t) (target - 1) b rhs
             (SField _ _, TPi ModeP Required mp a t) -> ELamR ModeP Required mp a <$> next t (target - 1) b rhs
@@ -13619,7 +13634,7 @@ applications of a casted witness.
 takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Arg] -> [Ty] -> Bool -> Int -> [Core.CoreExpr] -> M ([Ty], [RArg], [Expr])
 takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
   where
-    totalEq = length [() | SEq _ <- slots]
+    totalEq = length [() | SEq{} <- slots]
     synthFrom = totalEq - nSynth
     isSynth ie
         | synthAtEnd = ie >= synthFrom
@@ -13634,7 +13649,7 @@ takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
             pure (x : xs, kos, es)
         [] -> pure ([], [], [])
         _ -> failM ("expected a type argument in constructor telescope: " ++ pp dc)
-    go ts xs ie (SEq (MkEqn l r) : ss) as
+    go ts xs ie (SEq _ _ (MkEqn l r) : ss) as
         | isSynth ie = do
             let expL = substParamsD Zero ts l
                 expR = substParamsD Zero ts r
@@ -13765,7 +13780,7 @@ wrapperApp env dc tyArgs args
                     [] -> length eqSpec
                     rps -> length rps
         (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs (retainedTele dc) nWrapperEqs args
-        let totalEq = length [() | SEq _ <- slots]
+        let totalEq = length [() | SEq{} <- slots]
         tailKos <-
             if retainedTele dc
                 && isNothing (dataConGadtProof_maybe dc)
@@ -13868,7 +13883,7 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
         (pfx, remSlots0) = splitSlots slots (length xs) (length kos) (length es)
         nTail = length tailKos
         (remSlots, tailSlots) = splitAt (length remSlots0 - nTail) remSlots0
-        isEqSlot (SEq _) = True
+        isEqSlot SEq{} = True
         isEqSlot _ = False
     when (any isPrimSlot remSlots) $ failM ("unsaturated primitive constructor field: " ++ pp dc)
     unless (nTail <= length remSlots0 && all isEqSlot tailSlots) $
@@ -13883,7 +13898,7 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
         fillKos =
             concat
                 [ case s of
-                    SEq _ -> [RANom (CoVar (posOf i))]
+                    SEq{} -> [RANom (CoVar (posOf i))]
                     SEqR _ -> [RARep (RCoVar (posOf i))]
                     SSizeOrd{} -> [RASizeOrd (SOrdVar (posOf i))]
                     _ -> []
@@ -13914,7 +13929,7 @@ splitSlots [] _ _ _ = ([], [])
 splitSlots slots@(s@(SEx _) : ss) nx nk ne
     | nx > 0 = let (a, b) = splitSlots ss (nx - 1) nk ne in (s : a, b)
     | otherwise = ([], slots)
-splitSlots slots@(s@(SEq _) : ss) nx nk ne
+splitSlots slots@(s@SEq{} : ss) nx nk ne
     | nk > 0 = let (a, b) = splitSlots ss nx (nk - 1) ne in (s : a, b)
     | otherwise = ([], slots)
 splitSlots slots@(s@(SEqR _) : ss) nx nk ne
@@ -13935,7 +13950,7 @@ binder.
 teleLams :: DataCon -> [Slot] -> Ty -> Expr -> M Expr
 teleLams _ [] _ e = pure e
 teleLams dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) e = ETLam ModeP kd <$> teleLams dc ss b e
-teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
+teleLams dc (SEq{} : ss) (TCoArr _ _ t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
 teleLams dc (SEqR _ : ss) (TCoArrR t1 t2 b) e = ECoLamR t1 t2 <$> teleLams dc ss b e
 teleLams dc (SSizeOrd{} : ss) (TSizeArr p b) e = ESizeOrdLam p <$> teleLams dc ss (shiftTy 0 b) e
 teleLams dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) e = ELam ModeP mp a <$> teleLams dc ss (shiftTy 0 b) e
@@ -13947,7 +13962,7 @@ slotFieldPis :: Ty -> [Slot] -> [Arg] -> [Ty]
 slotFieldPis _ [] _ = []
 slotFieldPis q (SEx _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
-slotFieldPis q (SEq _ : slots) argEnv =
+slotFieldPis q (SEq{} : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero argEnv)
 slotFieldPis q (SEqR _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
@@ -14332,7 +14347,7 @@ shiftPathEqs slots eqs = foldr (const shift) eqs slots
 -- | Identify the anonymous nominal slots of one live default alternative.
 nominalDefaultEntries :: [Slot] -> Ty -> M [Bnd]
 nominalDefaultEntries [] _ = pure []
-nominalDefaultEntries (SEq{} : ss) (TCoArr l r@(TPro _ _ [] []) b) =
+nominalDefaultEntries (SEq{} : ss) (TCoArr _ _ l r@(TPro _ _ [] []) b) =
     (BRefinement l r :) <$> nominalDefaultEntries ss b
 nominalDefaultEntries _ _ = failM "failure-join default does not bind exact nominal enum slots"
 
@@ -14387,7 +14402,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
             unless (valIdx < length slots) $
                 failM ("equality class selector index out of range: " ++ pp sel)
             case slots !! valIdx of
-                SEq _ | Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType b) -> pure ()
+                SEq{} | Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType b) -> pure ()
                 SEqR _ | Just (R.Representational, _, _) <- getEqPredTys_maybe (varType b) -> pure ()
                 _ -> failM ("non-equality class selector binding a coercion variable: " ++ pp sel)
             dict' <- trExpr env dict
@@ -14575,7 +14590,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
 slotsMention :: Nat -> [Slot] -> Bool
 slotsMention _ [] = False
 slotsMention d (SEx k : ss) = not (freshFlagK d k) || slotsMention (Succ d) ss
-slotsMention d (SEq (MkEqn l r) : ss) = not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention (Succ d) ss
+slotsMention d (SEq k1 k2 (MkEqn l r) : ss) = not (freshFlagK d k1) || not (freshFlagK d k2) || not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention (Succ d) ss
 slotsMention d (SEqR (MkEqn l r) : ss) = not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention d ss
 slotsMention d (SPrimField _ : ss) = slotsMention d ss
 slotsMention d (SSizeOrd _ _ l r : ss) = not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention d ss
@@ -14621,7 +14636,7 @@ altLams env dc q argEnv (SEx _ : slots) (x : xs) trArm rhs liftedRes
         ETLam ModeP
             <$> trKind env (tyVarKind x)
             <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
-altLams env dc q argEnv (SEq _ : slots) (x : xs) trArm rhs liftedRes
+altLams env dc q argEnv (SEq{} : slots) (x : xs) trArm rhs liftedRes
     | isCoVar x
     , Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType x) =
         let Pair t1 t2 = coVarTypes x
@@ -14675,7 +14690,7 @@ defaultAlt = defaultAltWith (repeat BAnon)
 defaultAltWith :: [Bnd] -> [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
 defaultAltWith _ env _ [] _ k = k env
 defaultAltWith (x : xs) env dc (SEx _ : slots) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) k = ETLam ModeP kd <$> defaultAltWith xs (x : env) dc slots b k
-defaultAltWith (x : xs) env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
+defaultAltWith (x : xs) env dc (SEq{} : slots) (TCoArr _ _ t1 t2 b) k = ECoLam t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
 defaultAltWith (x : xs) env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
 defaultAltWith (x : xs) env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
 defaultAltWith (x : xs) env dc (SField _ _ : slots) (TPi ModeP Required mp a b) k = ELamR ModeP Required mp a <$> defaultAltWith xs (x : env) dc slots b k
@@ -14700,7 +14715,7 @@ absurdAlt (FailureJoinInner v positions) env dc slots ty = do
   where
     refuse :: M a
     refuse = failM ("no exact shared-index contradiction for the omitted constructor: " ++ pp dc)
-    go 0 lhs rhs co (SEq _ : _) (TCoArr t1 t2 b)
+    go 0 lhs rhs co (SEq{} : _) (TCoArr _ _ t1 t2 b)
         | lhs == t1
         , TPro d i _ _ <- rhs
         , TPro d' j _ _ <- t2
@@ -14708,7 +14723,7 @@ absurdAlt (FailureJoinInner v positions) env dc slots ty = do
             pure (ECoLam t1 t2 (EAbsurd b (CoTrans (CoSym (shiftCo Zero co)) (CoVar Zero))))
     go n lhs rhs co (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) k b)
         | n > 0 = ETLam ModeP k <$> go (n - 1) (shiftTy Zero lhs) (shiftTy Zero rhs) (shiftCo Zero co) ss b
-    go n lhs rhs co (SEq _ : ss) (TCoArr t1 t2 b)
+    go n lhs rhs co (SEq{} : ss) (TCoArr _ _ t1 t2 b)
         | n > 0 = ECoLam t1 t2 <$> go (n - 1) (shiftTy Zero lhs) (shiftTy Zero rhs) (shiftCo Zero co) ss b
     go _ _ _ _ _ _ = refuse
 absurdAlt FailureJoin{} _ dc _ _ = failM ("failure join omitted an outer constructor: " ++ pp dc)
@@ -14731,7 +14746,7 @@ absurdAlt apartness env0 dc slots ty = do
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
     go curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
     go curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) = do
+    go curEnv eqs (SEq{} : ss) (TCoArr _ _ t1 t2 b) = do
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
             env' = BAnon : curEnv
         found <- findApart env' eqs'
@@ -15138,7 +15153,7 @@ trCaseR env scrut b resTy alts = do
     let isFieldSlot (SField _ _) = True
         isFieldSlot _ = False
         isGadtRetSlot (SEx _) = True
-        isGadtRetSlot (SEq _) = True
+        isGadtRetSlot SEq{} = True
         isGadtRetSlot (SEqR _) = True
         isGadtRetSlot (SField _ _) = True
         isGadtRetSlot _ = False
@@ -15380,7 +15395,7 @@ retainedGadtLams env0 dc q0 argEnv0 lhs0 ts0 slots0 bs0 cont =
                     (shiftEs Zero accEs)
                     slots
                     xs
-    go env q argEnv lhs tsCur accXs accKos accEs (SEq _ : slots) (x : xs)
+    go env q argEnv lhs tsCur accXs accKos accEs (SEq{} : slots) (x : xs)
         | isCoVar x
         , Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType x) =
             let Pair t1 t2 = coVarTypes x
@@ -15466,7 +15481,7 @@ gadtRetMissingAlt env0 eqs0 dc slots0 ty0 defaultRhss resTy delayResult =
         ETLam ModeP kd <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
     go curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) =
         ECoLamR t1 t2 <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) = do
+    go curEnv eqs (SEq{} : ss) (TCoArr _ _ t1 t2 b) = do
         let env' = BRefinement t1 t2 : curEnv
             eqs' = (shiftTy Zero t1, shiftTy Zero t2, CoVar Zero) : shiftEqs eqs
         mApart <- findApartM env' eqs'
@@ -15475,7 +15490,7 @@ gadtRetMissingAlt env0 eqs0 dc slots0 ty0 defaultRhss resTy delayResult =
             Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
     go curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) =
         ELamR ModeP Required mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs [] (TCoArr lhs rhs r') = do
+    go curEnv eqs [] (TCoArr _ _ lhs rhs r') = do
         let env' = BRefinement lhs rhs : curEnv
             eqs' = (shiftTy Zero lhs, shiftTy Zero rhs, CoVar Zero) : shiftEqs eqs
         mApart <- findApartM env' eqs'
@@ -15636,7 +15651,8 @@ buildSlotTele ::
     Maybe Ty
 buildSlotTele _ d j ord [] _ tsT accXs accKos accEs [] [] =
     let eConTy = reflect (ECon (nat d) (nat j) tsT ord (reverse accXs) (reverse accKos) (reverse accEs))
-     in Just (TCoArr eConTy eConTy TMatchability)
+        conKind = KTy (tConApp (nat d) tsT)
+     in Just (TCoArr conKind conKind eConTy eConTy TMatchability)
 buildSlotTele depth d j ord (SEx k : ss) argEnv tsT accXs accKos accEs ks1 ks2 =
     TAll ModeP unmatchableTy (substParamsKindD Zero argEnv k)
         <$> buildSlotTele
@@ -15652,8 +15668,8 @@ buildSlotTele depth d j ord (SEx k : ss) argEnv tsT accXs accKos accEs ks1 ks2 =
             (shiftEs Zero accEs)
             ks1
             ks2
-buildSlotTele depth d j ord (SEq (MkEqn l rt) : ss) argEnv tsT accXs accKos accEs (RANom _ : ks1) (RANom _ : ks2) =
-    TCoArr (substParamsD Zero argEnv l) (substParamsD Zero argEnv rt)
+buildSlotTele depth d j ord (SEq k1 k2 (MkEqn l rt) : ss) argEnv tsT accXs accKos accEs (RANom _ : ks1) (RANom _ : ks2) =
+    TCoArr (substParamsKindD Zero argEnv k1) (substParamsKindD Zero argEnv k2) (substParamsD Zero argEnv l) (substParamsD Zero argEnv rt)
         <$> buildSlotTele
             (depth + 1)
             d
@@ -15703,7 +15719,7 @@ instSlotTele _ [] c [] [] [] [] [] [] = Just (CoCoArrL (RCoSub c))
 instSlotTele bridgeTy (SEx _ : ss) c (x1 : x1s) k1s e1s (x2 : x2s) k2s e2s = do
     argCo <- bridgeTy x1 x2
     instSlotTele bridgeTy ss (CoInst c argCo) x1s k1s e1s x2s k2s e2s
-instSlotTele bridgeTy (SEq _ : ss) c x1s (RANom k1 : k1s) e1s x2s (RANom k2 : k2s) e2s =
+instSlotTele bridgeTy (SEq{} : ss) c x1s (RANom k1 : k1s) e1s x2s (RANom k2 : k2s) e2s =
     instSlotTele bridgeTy ss (CoCoInst c k1 k2) x1s k1s e1s x2s k2s e2s
 instSlotTele bridgeTy (SEqR _ : ss) c x1s (RARep r1 : k1s) e1s x2s (RARep r2 : k2s) e2s
     | r1 == r2 = instSlotTele bridgeTy ss c x1s k1s e1s x2s k2s e2s

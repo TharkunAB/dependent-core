@@ -478,7 +478,7 @@ slotTagOfSlot (SEx (KUnboxed _)) = TagTy
 slotTagOfSlot (SEx (KTy _)) = TagTyK
 slotTagOfSlot (SEx (KFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEx (KCoFun _ _ _)) = TagTyArr
-slotTagOfSlot (SEq _) = TagCo
+slotTagOfSlot (SEq _ _ _) = TagCo
 slotTagOfSlot (SEqR _) = TagCo
 slotTagOfSlot (SSizeOrd _ _ _ _) = TagCo
 slotTagOfSlot (SField _ _) = TagTm
@@ -493,7 +493,7 @@ slotTagsOfSlots (s : ss) = slotTagOfSlot s : slotTagsOfSlots ss
 wrapRuntimeAltBody :: List Slot -> RTerm -> RTerm
 wrapRuntimeAltBody [] body = body
 wrapRuntimeAltBody (SEx _ : slots) body = RBox (wrapRuntimeAltBody slots body)
-wrapRuntimeAltBody (SEq _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
+wrapRuntimeAltBody (SEq _ _ _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SEqR _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SSizeOrd _ _ _ _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SPrimField _ : slots) body = RLam (wrapRuntimeAltBody slots body)
@@ -984,7 +984,7 @@ eraseWrapCaseAltBody _ [] _ _ _ = Refl
 eraseWrapCaseAltBody q (SEx _ : slots) env r body =
     case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
-eraseWrapCaseAltBody q (SEq (MkEqn _ _) : slots) env r body =
+eraseWrapCaseAltBody q (SEq _ _ (MkEqn _ _) : slots) env r body =
     case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
 eraseWrapCaseAltBody q (SEqR (MkEqn _ _) : slots) env r body =
@@ -2037,7 +2037,7 @@ wrapAltClosed ::
 wrapAltClosed [] _ [] _ _ eq cb = case eq of Refl -> cb
 wrapAltClosed (SEx _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRBox (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
-wrapAltClosed (SEq _ : slots) sc (b : bs) bodySc bodyR eq cb =
+wrapAltClosed (SEq _ _ _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed (SEqR _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
@@ -3238,7 +3238,7 @@ substWrapAltBody (SEx _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
             Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
-substWrapAltBody (SEq _ : slots) c argR bodyR closedArg =
+substWrapAltBody (SEq _ _ _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
             Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
@@ -4832,7 +4832,7 @@ vanillaNoPrim (SField _ _ : slots) _ eq = case extractVanillaFields slots of
     Nothing -> case eq of {}
     Just rest -> NPTTm (vanillaNoPrim slots rest Refl)
 vanillaNoPrim (SEx _ : _) _ eq = case eq of {}
-vanillaNoPrim (SEq _ : _) _ eq = case eq of {}
+vanillaNoPrim (SEq _ _ _ : _) _ eq = case eq of {}
 vanillaNoPrim (SEqR _ : _) _ eq = case eq of {}
 vanillaNoPrim (SSizeOrd _ _ _ _ : _) _ eq = case eq of {}
 vanillaNoPrim (SPrimField _ : _) _ eq = case eq of {}
@@ -5005,13 +5005,13 @@ applyAltSlotsSim sigEnv (SEx (KFun _ _ _) : slots) (b : bs) (SArgTy _ : args) es
     applyAltExSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEx (KCoFun _ _ _) : slots) (b : bs) (SArgTy _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltExSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
-applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+applyAltSlotsSim sigEnv (SEq _ _ _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
-applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+applyAltSlotsSim sigEnv (SEq _ _ _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
-applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgSizeOrd _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+applyAltSlotsSim sigEnv (SEq _ _ _ : slots) (b : bs) (SArgSizeOrd _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
-applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgSizeSub _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+applyAltSlotsSim sigEnv (SEq _ _ _ : slots) (b : bs) (SArgSizeSub _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
@@ -5065,9 +5065,9 @@ applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgSizeOrd _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgSizeSub _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
-applyAltSlotsSim _ (SEq _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SEq _ _ _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SEq _ _ _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SEq _ _ _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
@@ -5216,7 +5216,7 @@ applyAltRFieldsSim _ (SField _ _ : slots) [] _ _ _ _ _ _ eqVan _ _ _ = case extr
     Nothing -> case eqVan of {}
     Just _ -> case eqVan of {}
 applyAltRFieldsSim _ (SEx _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
-applyAltRFieldsSim _ (SEq _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
+applyAltRFieldsSim _ (SEq _ _ _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SEqR _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SSizeOrd _ _ _ _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SPrimField _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}

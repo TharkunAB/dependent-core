@@ -10,7 +10,7 @@ data Bool where {
 };
 
 data Cmp (n :: Nat) where {
-    MkLt :: foreach (z :: Nat) -> (n ~ 'S z) => Bool -> Cmp n;
+    MkLt :: foreach (z :: Nat) -> (n ~@Nat @Nat 'S z) => Bool -> Cmp n;
 };
 
 main =

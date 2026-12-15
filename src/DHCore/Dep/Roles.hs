@@ -308,8 +308,8 @@ bumpApp rt d (TArr _ m mp a b) req rs = MkBumpSpine Nothing (bumpTy rt d mp RNom
 bumpApp rt d (TAll _ m k b) req rs = MkBumpSpine Nothing (bumpTy rt d m RNom (bumpTy rt (Succ d) b req (bumpKind rt d k rs)))
 bumpApp rt d (TExists _ k b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpKind rt d k rs))
 bumpApp rt d (TPi _ _ mp a b) req rs = MkBumpSpine Nothing (bumpTy rt d mp RNom (bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs)))
-bumpApp rt d (TCoArr t1 t2 b) req rs =
-    MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
+bumpApp rt d (TCoArr k1 k2 t1 t2 b) req rs =
+    MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom (bumpKind rt d k2 (bumpKind rt d k1 rs)))))
 bumpApp rt d (TCoArrR t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
 bumpApp _ _ TMatchability _ rs = MkBumpSpine Nothing rs
@@ -327,7 +327,7 @@ bumpApp _ _ TSizeInfty _ rs = MkBumpSpine Nothing rs
 bumpApp rt d (TSizeLt _ i j) _ rs = MkBumpSpine Nothing (bumpTy rt d j RNom (bumpTy rt d i RNom rs))
 bumpApp rt d (TSizeLe _ i j) _ rs = MkBumpSpine Nothing (bumpTy rt d j RNom (bumpTy rt d i RNom rs))
 bumpApp rt d (TSizeSub a b) _ rs = MkBumpSpine Nothing (bumpTy rt d b RNom (bumpTy rt d a RNom rs))
-bumpApp rt d (TDelayed _ i f) _ rs = MkBumpSpine Nothing (bumpTy rt d f RNom (bumpTy rt d i RNom rs))
+bumpApp rt d (TDelayed _ mf i f) _ rs = MkBumpSpine Nothing (bumpTy rt d f RNom (bumpTy rt d i RNom (bumpTy rt d mf RNom rs)))
 bumpApp rt d (TSizeArr p b) req rs = MkBumpSpine Nothing (bumpTy rt d b req (bumpTy rt d p RNom rs))
 bumpApp rt d (TCApp f _) req rs = MkBumpSpine Nothing (bumpTy rt d f req rs)
 bumpApp rt d (TSolo a) req rs = MkBumpSpine Nothing (bumpTy rt d a req rs)
@@ -383,7 +383,7 @@ bumpSizeSub rt d (SubContra _ _ pre post i j _) rs =
 bumpCloseCo :: RoleTable -> Nat -> CloseCoTarget -> List Role -> List Role
 bumpCloseCo rt d (CCTCon _ pre post _) rs =
     bumpTys rt d post RNom (bumpTys rt d pre RNom rs)
-bumpCloseCo rt d (CCTDelay fn) rs = bumpTy rt d fn RNom rs
+bumpCloseCo rt d (CCTDelay mf fn) rs = bumpTy rt d fn RNom (bumpTy rt d mf RNom rs)
 bumpCloseCo rt d (CCTArr _ mf mp a tgt) rs =
     bumpCloseCo rt d tgt (bumpTy rt d a RNom (bumpTy rt d mp RNom (bumpTy rt d mf RNom rs)))
 
@@ -518,7 +518,8 @@ of bound existentials and retained fields.
 bumpSlots :: RoleTable -> Nat -> List Slot -> List Role -> List Role
 bumpSlots _ _ [] rs = rs
 bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (Succ d) slots (bumpKind rt d k rs)
-bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
+bumpSlots rt d (SEq k1 k2 (MkEqn l r) : slots) rs =
+    bumpSlots rt (Succ d) slots (bumpTy rt d r RNom (bumpTy rt d l RNom (bumpKind rt d k2 (bumpKind rt d k1 rs))))
 bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs))
 bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
 bumpSlots rt d (SSizeOrd _ _ l r : slots) rs = bumpSlots rt d slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
@@ -765,13 +766,20 @@ bumpTyActMono rt d (TPi _ _ mp a b) req rs =
     let rs1 = bumpTy rt d a RNom rs
         rs2 = bumpTy rt (Succ d) b req rs1
      in rolesLeTrans (bumpTyMono rt d a RNom rs) (rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) (bumpTyMono rt d mp RNom rs2))
-bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
-    rolesLeTrans
-        (bumpTyMono rt d t1 RNom rs)
-        ( rolesLeTrans
-            (bumpTyMono rt d t2 RNom (bumpTy rt d t1 RNom rs))
-            (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
-        )
+bumpTyActMono rt d (TCoArr k1 k2 t1 t2 b) req rs =
+    let rs1 = bumpKind rt d k1 rs
+        rs2 = bumpKind rt d k2 rs1
+        rs3 = bumpTy rt d t1 RNom rs2
+        rs4 = bumpTy rt d t2 RNom rs3
+     in rolesLeTrans
+            (bumpKindMono rt d k1 rs)
+            ( rolesLeTrans
+                (bumpKindMono rt d k2 rs1)
+                ( rolesLeTrans
+                    (bumpTyMono rt d t1 RNom rs2)
+                    (rolesLeTrans (bumpTyMono rt d t2 RNom rs3) (bumpTyMono rt (Succ d) b req rs4))
+                )
+            )
 bumpTyActMono rt d (TCoArrR t1 t2 b) req rs =
     rolesLeTrans
         (bumpTyMono rt d t1 req rs)
@@ -799,8 +807,10 @@ bumpTyActMono rt d (TSizeLe _ i j) _ rs =
     rolesLeTrans (bumpTyMono rt d i RNom rs) (bumpTyMono rt d j RNom (bumpTy rt d i RNom rs))
 bumpTyActMono rt d (TSizeSub a b) _ rs =
     rolesLeTrans (bumpTyMono rt d a RNom rs) (bumpTyMono rt d b RNom (bumpTy rt d a RNom rs))
-bumpTyActMono rt d (TDelayed _ i f) _ rs =
-    rolesLeTrans (bumpTyMono rt d i RNom rs) (bumpTyMono rt d f RNom (bumpTy rt d i RNom rs))
+bumpTyActMono rt d (TDelayed _ mf i f) _ rs =
+    let rs1 = bumpTy rt d mf RNom rs
+        rs2 = bumpTy rt d i RNom rs1
+     in rolesLeTrans (bumpTyMono rt d mf RNom rs) (rolesLeTrans (bumpTyMono rt d i RNom rs1) (bumpTyMono rt d f RNom rs2))
 bumpTyActMono rt d (TSizeArr p b) req rs =
     rolesLeTrans (bumpTyMono rt d p RNom rs) (bumpTyMono rt d b req (bumpTy rt d p RNom rs))
 bumpTyActMono rt d (TCApp f _) req rs = bumpTyMono rt d f req rs
@@ -907,7 +917,8 @@ bumpCloseCoMono ::
     RolesLe rs (bumpCloseCo rt d tgt rs)
 bumpCloseCoMono rt d (CCTCon _ pre post _) rs =
     rolesLeTrans (bumpTysMono rt d pre RNom rs) (bumpTysMono rt d post RNom (bumpTys rt d pre RNom rs))
-bumpCloseCoMono rt d (CCTDelay fn) rs = bumpTyMono rt d fn RNom rs
+bumpCloseCoMono rt d (CCTDelay mf fn) rs =
+    rolesLeTrans (bumpTyMono rt d mf RNom rs) (bumpTyMono rt d fn RNom (bumpTy rt d mf RNom rs))
 bumpCloseCoMono rt d (CCTArr _ mf mp a tgt) rs =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d mp RNom rs1
@@ -1194,12 +1205,20 @@ bumpSlotsMono :: foreach (rt :: RoleTable) (d :: Nat) (slots :: List Slot) (rs :
 bumpSlotsMono _ _ [] rs = rolesLeRefl rs
 bumpSlotsMono rt d (SEx k : slots) rs =
     rolesLeTrans (bumpKindMono rt d k rs) (bumpSlotsMono rt (Succ d) slots (bumpKind rt d k rs))
-bumpSlotsMono rt d (SEq (MkEqn l r) : slots) rs =
-    let rs1 = bumpTy rt d l RNom rs
-        rs2 = bumpTy rt d r RNom rs1
+bumpSlotsMono rt d (SEq k1 k2 (MkEqn l r) : slots) rs =
+    let rs1 = bumpKind rt d k1 rs
+        rs2 = bumpKind rt d k2 rs1
+        rs3 = bumpTy rt d l RNom rs2
+        rs4 = bumpTy rt d r RNom rs3
      in rolesLeTrans
-            (bumpTyMono rt d l RNom rs)
-            (rolesLeTrans (bumpTyMono rt d r RNom rs1) (bumpSlotsMono rt (Succ d) slots rs2))
+            (bumpKindMono rt d k1 rs)
+            ( rolesLeTrans
+                (bumpKindMono rt d k2 rs1)
+                ( rolesLeTrans
+                    (bumpTyMono rt d l RNom rs2)
+                    (rolesLeTrans (bumpTyMono rt d r RNom rs3) (bumpSlotsMono rt (Succ d) slots rs4))
+                )
+            )
 bumpSlotsMono rt d (SEqR (MkEqn l r) : slots) rs =
     let rs1 = bumpTy rt d l RRep rs
         rs2 = bumpTy rt d r RRep rs1
@@ -1429,11 +1448,13 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
             let rs1 = bumpTy rt d a RNom rs
                 le1 = bumpTyLe rt d a RNom rs rtle le RGNom ra
              in bumpTyLe rt d b RNom rs1 rtle le1 RGNom rb
-    RTDelayed ri rf -> case t of
-        TDelayed _ i f ->
-            let rs1 = bumpTy rt d i RNom rs
-                le1 = bumpTyLe rt d i RNom rs rtle le RGNom ri
-             in bumpTyLe rt d f RNom rs1 rtle le1 RGNom rf
+    RTDelayed rmf ri rf -> case t of
+        TDelayed _ mf i f ->
+            let rs1 = bumpTy rt d mf RNom rs
+                le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
+                rs2 = bumpTy rt d i RNom rs1
+                le2 = bumpTyLe rt d i RNom rs1 rtle le1 RGNom ri
+             in bumpTyLe rt d f RNom rs2 rtle le2 RGNom rf
     RTSizeArr rp rb -> case t of
         TSizeArr p b ->
             let rs1 = bumpTy rt d p RNom rs
@@ -1461,12 +1482,16 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
                 rs2 = bumpTy rt (Succ d) b req rs1
                 le2 = bumpTyLe rt (Succ d) b req rs1 rtle le1 greq rb
              in bumpTyLe rt d mp RNom rs2 rtle le2 RGNom rmp
-    RTCoArr r1 r2 rb -> case t of
-        TCoArr t1 t2 b ->
-            let le1 = bumpTyLe rt d t1 RNom rs rtle le RGNom r1
-                rs1 = bumpTy rt d t1 RNom rs
-                le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 RGNom r2
-             in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 greq rb
+    RTCoArr rk1 rk2 r1 r2 rb -> case t of
+        TCoArr k1 k2 t1 t2 b ->
+            let le1 = bumpKindLe rt d k1 rs rtle le rk1
+                rs1 = bumpKind rt d k1 rs
+                le2 = bumpKindLe rt d k2 rs1 rtle le1 rk2
+                rs2 = bumpKind rt d k2 rs1
+                le3 = bumpTyLe rt d t1 RNom rs2 rtle le2 RGNom r1
+                rs3 = bumpTy rt d t1 RNom rs2
+                le4 = bumpTyLe rt d t2 RNom rs3 rtle le3 RGNom r2
+             in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs3) rtle le4 greq rb
     RTCoArrR r1 r2 rb -> case t of
         TCoArrR t1 t2 b ->
             let le1 = bumpTyLe rt d t1 req rs rtle le greq r1
@@ -1631,8 +1656,10 @@ bumpCloseCoLe rt d (CCTCon _ pre post _) rs rtle le (RCCTCon rpre rpost) =
     let rs1 = bumpTys rt d pre RNom rs
         le1 = bumpTysLe rt d pre RNom rs rtle le RGNom rpre
      in bumpTysLe rt d post RNom rs1 rtle le1 RGNom rpost
-bumpCloseCoLe rt d (CCTDelay fn) rs rtle le (RCCTDelay rfn) =
-    bumpTyLe rt d fn RNom rs rtle le RGNom rfn
+bumpCloseCoLe rt d (CCTDelay mf fn) rs rtle le (RCCTDelay rmf rfn) =
+    let rs1 = bumpTy rt d mf RNom rs
+        le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
+     in bumpTyLe rt d fn RNom rs1 rtle le1 RGNom rfn
 bumpCloseCoLe rt d (CCTArr _ mf mp a tgt) rs rtle le (RCCTArr rmf rmp ra rtgt) =
     let rs1 = bumpTy rt d mf RNom rs
         le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
@@ -1964,11 +1991,15 @@ bumpSlotsLe ::
 bumpSlotsLe _ _ [] _ _ le RSNil = le
 bumpSlotsLe rt d (SEx k : slots) rs rtle le (RSEx rk rest) =
     bumpSlotsLe rt (Succ d) slots (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le rk) rest
-bumpSlotsLe rt d (SEq (MkEqn l r) : slots) rs rtle le (RSEq rl rr rest) =
-    let le1 = bumpTyLe rt d l RNom rs rtle le RGNom rl
-        rs1 = bumpTy rt d l RNom rs
-        le2 = bumpTyLe rt d r RNom rs1 rtle le1 RGNom rr
-     in bumpSlotsLe rt (Succ d) slots (bumpTy rt d r RNom rs1) rtle le2 rest
+bumpSlotsLe rt d (SEq k1 k2 (MkEqn l r) : slots) rs rtle le (RSEq rk1 rk2 rl rr rest) =
+    let le1 = bumpKindLe rt d k1 rs rtle le rk1
+        rs1 = bumpKind rt d k1 rs
+        le2 = bumpKindLe rt d k2 rs1 rtle le1 rk2
+        rs2 = bumpKind rt d k2 rs1
+        le3 = bumpTyLe rt d l RNom rs2 rtle le2 RGNom rl
+        rs3 = bumpTy rt d l RNom rs2
+        le4 = bumpTyLe rt d r RNom rs3 rtle le3 RGNom rr
+     in bumpSlotsLe rt (Succ d) slots (bumpTy rt d r RNom rs3) rtle le4 rest
 bumpSlotsLe rt d (SEqR (MkEqn l r) : slots) rs rtle le (RSEqR rl rr rest) =
     let le1 = bumpTyLe rt d l RRep rs rtle le RGRep rl
         rs1 = bumpTy rt d l RRep rs
@@ -2133,6 +2164,19 @@ bumpKindOk rt d (KCoFun t1 t2 k) rs sh cl (WfKCoFun h1 h2 wk _) le =
             (bumpTyOk rt d t2 RNom rs1 sh cl h2 le2)
             (bumpKindOk rt (Succ d) k rs2 sh (CLCons cl) wk le)
 
+-- | Soundness of 'bumpKind' for well-formed result kinds at a fixed point.
+bumpResultKindOk ::
+    foreach (rt :: RoleTable) (d :: Nat) (k :: Kind) (rs :: List Role) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d rsFin) ->
+    WfResultKind sig g k ->
+    RolesLe (bumpKind rt d k rs) rsFin ->
+    RoleKind rt (prependNom d rsFin) k
+bumpResultKindOk rt d k rs sh cl (WRKBind wk) le = bumpKindOk rt d k rs sh cl wk le
+bumpResultKindOk _ _ (KUnboxed _) _ _ _ WRKUnboxed _ = RKUnboxed
+bumpResultKindOk rt d (KTy (TSolo a)) rs sh cl (WRKSoloIndex ha) le =
+    RKTy (RTSolo (bumpTyOk rt d a RNom rs sh cl ha le))
+
 -- | A prefix of 'RoleArgs' tracking the remaining declared roles @drsRest@.
 type RoleArgsTo :: RoleTable -> List Role -> List Ty -> List Role -> List Role -> Role -> Type
 data RoleArgsTo rt rs us drs drsRest req where
@@ -2289,16 +2333,22 @@ bumpAppOk rt d (TPi _ _ mp a b) req rs sh cl (KPi _ kmp ha hb) le =
                 (bumpTyOk rt d a RNom rs sh cl ha le1)
                 (bumpTyOk rt (Succ d) b req rs1 sh (CLCons cl) hb le2)
             )
-bumpAppOk rt d (TCoArr t1 t2 b) req rs sh cl (KCoArr h1 h2 hb) le =
-    let rs1 = bumpTy rt d t1 RNom rs
-        rs2 = bumpTy rt d t2 RNom rs1
-        le2 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs2) le
-        le1 = rolesLeTrans (bumpTyMono rt d t2 RNom rs1) le2
+bumpAppOk rt d (TCoArr k1 k2 t1 t2 b) req rs sh cl (KCoArr wrk1 wrk2 h1 h2 hb) le =
+    let rs1 = bumpKind rt d k1 rs
+        rs2 = bumpKind rt d k2 rs1
+        rs3 = bumpTy rt d t1 RNom rs2
+        rs4 = bumpTy rt d t2 RNom rs3
+        le4 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs4) le
+        le3 = rolesLeTrans (bumpTyMono rt d t2 RNom rs3) le4
+        le2 = rolesLeTrans (bumpTyMono rt d t1 RNom rs2) le3
+        le1 = rolesLeTrans (bumpKindMono rt d k2 rs1) le2
      in BARPlain
             ( RTCoArr
-                (bumpTyOk rt d t1 RNom rs sh cl h1 le1)
-                (bumpTyOk rt d t2 RNom rs1 sh cl h2 le2)
-                (bumpTyOk rt (Succ d) b req rs2 sh (CLCons cl) hb le)
+                (bumpResultKindOk rt d k1 rs sh cl wrk1 le1)
+                (bumpResultKindOk rt d k2 rs1 sh cl wrk2 le2)
+                (bumpTyOk rt d t1 RNom rs2 sh cl h1 le3)
+                (bumpTyOk rt d t2 RNom rs3 sh cl h2 le4)
+                (bumpTyOk rt (Succ d) b req rs4 sh (CLCons cl) hb le)
             )
 bumpAppOk rt d (TCoArrR t1 t2 b) req rs sh cl (KCoArrR h1 h2 hb) le =
     let rs1 = bumpTy rt d t1 req rs
@@ -2343,10 +2393,17 @@ bumpAppOk rt d (TSizeSub a b) _ rs sh cl (KSizeSub ha hb) le =
     let rs1 = bumpTy rt d a RNom rs
         le1 = rolesLeTrans (bumpTyMono rt d b RNom rs1) le
      in BARPlain (RTSizeSub (bumpTyOk rt d a RNom rs sh cl ha le1) (bumpTyOk rt d b RNom rs1 sh cl hb le))
-bumpAppOk rt d (TDelayed _ i f) _ rs sh cl (KDelayed hi hf) le =
-    let rs1 = bumpTy rt d i RNom rs
-        le1 = rolesLeTrans (bumpTyMono rt d f RNom rs1) le
-     in BARPlain (RTDelayed (bumpTyOk rt d i RNom rs sh cl hi le1) (bumpTyOk rt d f RNom rs1 sh cl hf le))
+bumpAppOk rt d (TDelayed _ mf i f) _ rs sh cl (KDelayed hmf hi hf) le =
+    let rs1 = bumpTy rt d mf RNom rs
+        rs2 = bumpTy rt d i RNom rs1
+        le2 = rolesLeTrans (bumpTyMono rt d f RNom rs2) le
+        le1 = rolesLeTrans (bumpTyMono rt d i RNom rs1) le2
+     in BARPlain
+            ( RTDelayed
+                (bumpTyOk rt d mf RNom rs sh cl hmf le1)
+                (bumpTyOk rt d i RNom rs1 sh cl hi le2)
+                (bumpTyOk rt d f RNom rs2 sh cl hf le)
+            )
 bumpAppOk rt d (TSizeArr p b) req rs sh cl (KSizeArr hp hb) le =
     let rs1 = bumpTy rt d p RNom rs
         le1 = rolesLeTrans (bumpTyMono rt d b req rs1) le
@@ -2601,7 +2658,7 @@ bumpSizeSubOk rt d (SubFun _ mf mp s1 s2) rs sh cl (SSubFun hmf hmp _ _ _ _ d1 d
             (bumpTyOk rt d mp RNom rs1 sh cl hmp le2)
             (bumpSizeSubOk rt d s1 rs2 sh cl d1 le3)
             (bumpSizeSubOk rt d s2 rs3 sh cl d2 le)
-bumpSizeSubOk rt d (SubDelay _ i k f h _ pw) rs sh cl (SSubDelay hi hk hf hh _ dpw) le =
+bumpSizeSubOk rt d (SubDelay _ i k f h _ pw) rs sh cl (SSubDelay _ _ hi hk hf hh _ dpw) le =
     let rs1 = bumpTy rt d i RNom rs
         rs2 = bumpTy rt d k RNom rs1
         rs3 = bumpTy rt d f RNom rs2
@@ -2664,8 +2721,10 @@ bumpCloseCoOk rt d (CCTCon c pre post _) rs sh cl (CCTOkCon _ _ _ kInf _ _) le =
                  in RCCTCon
                         (bumpHKLTysOk rt d pre RNom rs sh cl hpre le1)
                         (bumpHKLTysOk rt d post RNom rs1 sh cl hpost le)
-bumpCloseCoOk rt d (CCTDelay fn) rs sh cl (CCTOkDelay hfn) le =
-    RCCTDelay (bumpTyOk rt d fn RNom rs sh cl hfn le)
+bumpCloseCoOk rt d (CCTDelay mf fn) rs sh cl (CCTOkDelay hmf hfn) le =
+    let rs1 = bumpTy rt d mf RNom rs
+        le1 = rolesLeTrans (bumpTyMono rt d fn RNom rs1) le
+     in RCCTDelay (bumpTyOk rt d mf RNom rs sh cl hmf le1) (bumpTyOk rt d fn RNom rs1 sh cl hfn le)
 bumpCloseCoOk rt d (CCTArr _ mf mp a tgt) rs sh cl (CCTOkArr hmf hmp ha dok) le =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d mp RNom rs1
@@ -2929,7 +2988,7 @@ bumpExprOk rt d (ETApp e t) rs sh cl (TyTApp he ht) le =
      in RETApp
             (bumpExprOk rt d e rs sh cl he le1)
             (bumpTyOk rt d t RNom rs1 sh cl ht le)
-bumpExprOk rt d (ECoLam t1 t2 b) rs sh cl (TyCoLam ht1 ht2 _ hb) le =
+bumpExprOk rt d (ECoLam t1 t2 b) rs sh cl (TyCoLam _ _ ht1 ht2 _ hb) le =
     let rs1 = bumpTy rt d t1 RNom rs
         rs2 = bumpTy rt d t2 RNom rs1
         le2 = rolesLeTrans (bumpExprMono rt (Succ d) b rs2) le
@@ -3160,7 +3219,7 @@ bumpExprOk rt d (ESizeOrdApp f _) rs sh cl (TySizeOrdApp hf _) le =
     RESizeOrdApp (bumpExprOk rt d f rs sh cl hf le)
 bumpExprOk rt d (ESizeSubApp f _) rs sh cl (TySizeSubApp hf _) le =
     RESizeSubApp (bumpExprOk rt d f rs sh cl hf le)
-bumpExprOk rt d (EDelay _ i f g) rs sh cl (TyDelay hi hf hg) le =
+bumpExprOk rt d (EDelay _ i f g) rs sh cl (TyDelay _ hi hf hg) le =
     let rs1 = bumpTy rt d i RNom rs
         rs2 = bumpTy rt d f RNom rs1
         le2 = rolesLeTrans (bumpExprMono rt d g rs2) le
@@ -3302,15 +3361,21 @@ bumpSlotsOk rt d (SEx k : slots) rs sh cl (WfSlotsEx wk _ rest) le =
      in RSEx
             (bumpKindOk rt d k rs sh cl wk le1)
             (bumpSlotsOk rt (Succ d) slots rs1 sh (CLCons cl) rest le)
-bumpSlotsOk rt d (SEq (MkEqn l r) : slots) rs sh cl (WfSlotsEq hl hr _ _ rest) le =
-    let rs1 = bumpTy rt d l RNom rs
-        rs2 = bumpTy rt d r RNom rs1
-        le2 = rolesLeTrans (bumpSlotsMono rt (Succ d) slots rs2) le
-        le1 = rolesLeTrans (bumpTyMono rt d r RNom rs1) le2
+bumpSlotsOk rt d (SEq k1 k2 (MkEqn l r) : slots) rs sh cl (WfSlotsEq wrk1 wrk2 hl hr _ _ _ _ rest) le =
+    let rs1 = bumpKind rt d k1 rs
+        rs2 = bumpKind rt d k2 rs1
+        rs3 = bumpTy rt d l RNom rs2
+        rs4 = bumpTy rt d r RNom rs3
+        le4 = rolesLeTrans (bumpSlotsMono rt (Succ d) slots rs4) le
+        le3 = rolesLeTrans (bumpTyMono rt d r RNom rs3) le4
+        le2 = rolesLeTrans (bumpTyMono rt d l RNom rs2) le3
+        le1 = rolesLeTrans (bumpKindMono rt d k2 rs1) le2
      in RSEq
-            (bumpTyOk rt d l RNom rs sh cl hl le1)
-            (bumpTyOk rt d r RNom rs1 sh cl hr le2)
-            (bumpSlotsOk rt (Succ d) slots rs2 sh (CLCons cl) rest le)
+            (bumpResultKindOk rt d k1 rs sh cl wrk1 le1)
+            (bumpResultKindOk rt d k2 rs1 sh cl wrk2 le2)
+            (bumpTyOk rt d l RNom rs2 sh cl hl le3)
+            (bumpTyOk rt d r RNom rs3 sh cl hr le4)
+            (bumpSlotsOk rt (Succ d) slots rs4 sh (CLCons cl) rest le)
 bumpSlotsOk rt d (SEqR (MkEqn l r) : slots) rs sh cl (WfSlotsEqR hl hr _ _ rest) le =
     let rs1 = bumpTy rt d l RRep rs
         rs2 = bumpTy rt d r RRep rs1

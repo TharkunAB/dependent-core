@@ -258,11 +258,11 @@ elimRelE1CoArr ::
     foreach (t1 :: Ty) (t2 :: Ty) (b :: Ty) (f :: Expr) (co :: Co) ->
     HasType sig [] (ECoApp f co) res ->
     CoHas sig [] co t1 t2 ->
-    RelE1 sig rt (TCoArr t1 t2 b) f rf ->
+    RelE1 sig rt (TCoArr k1 k2 t1 t2 b) f rf ->
     RelE1 sig rt (instCo b co) (ECoApp f co) (RCoApp rf)
 elimRelE1CoArr sig rt ws rsig t1 t2 b f co dCoApp hco (RE1Base lrt rel0) = case lrt of
     LLiftedResult kFun -> case kFun of
-        LKCoArr _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig b (NTVCoer NTVNil) kb') of
+        LKCoArr _ _ _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig b (NTVCoer NTVNil) kb') of
             Refl -> case skelSubstCo sig rt rsig co b (NTVCoer NTVNil) kb' of
                 Refl ->
                     RE1Base
@@ -621,13 +621,14 @@ fundTAppTypeE1 sig rt ws g sl f _ t tm mf b rs der kt relF =
 
 -- | 'LTyCoLam' at Level 1. The runtime argument of the coercion is 'RAbsurd'.
 fundCoLamE1 ::
+    forall (k1 :: Kind) (k2 :: Kind) g.
     foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (rl :: List RTerm) (t1 :: Ty) (t2 :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
     RelSub sig rt g sl rl ->
     FundE1 sig rt (ECoer t1 t2 : g) body b rb ->
-    RelRes1 sig rt sl rl (ECoLam t1 t2 body) (TCoArr t1 t2 b) (RCoLam rb)
-fundCoLamE1 sig rt sl rl t1 t2 body b rb rs (FundE1 fe) =
+    RelRes1 sig rt sl rl (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b) (RCoLam rb)
+fundCoLamE1 @k1 @k2 sig rt sl rl t1 t2 body b rb rs (FundE1 fe) =
     case actEAtCoLam Zero Zero sl t1 t2 body of
-        Refl -> case actTyAtCoArr Zero Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 Zero Zero sl t1 t2 b of
             Refl ->
                 RE1CoArr
                     (Is (actEAt Zero (Succ Zero) sl body))
@@ -669,6 +670,7 @@ fundCoLamRE1 sig rt sl rl t1 t2 body b rb rs (FundE1 fe) =
 
 -- | 'LTyCoApp' at Level 1: eliminate the function result on the coercion.
 fundCoAppE1 ::
+    forall (k1 :: Kind) (k2 :: Kind) rl.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
@@ -676,11 +678,11 @@ fundCoAppE1 ::
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L1 (ECoApp f co) (instCo b co) ->
     CoHas sig g co t1 t2 ->
-    RelRes1 sig rt sl rl f (TCoArr t1 t2 b) rf ->
+    RelRes1 sig rt sl rl f (TCoArr k1 k2 t1 t2 b) rf ->
     RelRes1 sig rt sl rl (ECoApp f co) (instCo b co) (RCoApp rf)
-fundCoAppE1 sig rt ws rsig g sl f _ co t1 t2 b rs der hco relF =
+fundCoAppE1 @k1 @k2 sig rt ws rsig g sl f _ co t1 t2 b rs der hco relF =
     case actEAtCoApp Zero Zero sl f co of
-        Refl -> case actTyAtCoArr Zero Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 Zero Zero sl t1 t2 b of
             Refl -> case actTyAtInstCo Zero Zero sl b co of
                 Refl ->
                     elimRelE1CoArr

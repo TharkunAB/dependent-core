@@ -12,7 +12,8 @@ import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy (..))
 import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
-import DHCore.Dep.Rel (relWkKind, relWkRCo, toIrrel)
+import DHCore.Dep.Preserve.Open (knownPackWitnessOpen, pushedPackageTypingOpen)
+import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Step (Value, pushedParts)
 import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
@@ -202,24 +203,6 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kb1 k
      in case transportScoped sig KType KType (tConApp f [shiftTy Zero s2, TVar Zero]) scoped w e ws scopedProof target kw payload of
             PackageView witness suspended kw2 de2 same -> (path, PackageView witness suspended kw2 de2 same)
 
--- | At a coercion-free package WHNF, convert the known witness with the marker.
-knownPackWitnessOpen ::
-    foreach (g :: List Entry) (k2 :: Kind) (w :: Ty) (co :: RCo) ->
-    WfKind sig g k2 ->
-    SameKindTag k1 k2 ->
-    HasKind sig g w k1 ->
-    RCoHas sig g co (PackMarker k1) (PackMarker k2) ->
-    HasKind sig g (adjustPackWitness k2 w co) k2
-knownPackWitnessOpen _ KType _ _ _ SKType kw _ = kw
-knownPackWitnessOpen _ (KUnboxed _) _ _ wk _ _ _ = case wk of {}
-knownPackWitnessOpen g (KTy _) w _ wk SKTy kw dc =
-    let wkRel = case wk of
-            WfKPrimIndex -> WfKPrimIndex
-            WfKTy ka -> WfKTy (relWkKind g ka)
-     in KTm (castIndex wkRel (unreflectTyping g w kw) (CKindDom (KCAllDom (relWkRCo g dc)))) Refl
-knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (KCAllDom dc)
-knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (KCAllDom dc)
-
 {- | Open a cast of a concrete package WHNF at the target of an arbitrary
 closed representational coercion. Each suspended payload erases to the
 original expression. Its witness is the source witness with a kind cast.
@@ -236,24 +219,6 @@ transportPackageValue sig f k1 b1 k2 b2 w e co ws v dp target dc =
     case pushedParts f k1 b1 k2 b2 w e co of
         Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc of
             (kw2, de2) -> PackageView (Is w2) (Is e2) kw2 de2 Refl
-
--- | Recover the precise witness and payload produced by a package cast step in any context @g@.
-pushedPackageTypingOpen ::
-    foreach (sig :: Sig) (g :: List Entry) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
-    Value sig g e ->
-    SameKindTag k1 k2 ->
-    HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
-    HasKind sig g (TExists h k2 b2) KType ->
-    RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
-    Tuple2 (HasKind sig g (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig g (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
-pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) target@(KExists wk kb) dc =
-    let pkg = EPack (TExists f k1 b1) w e
-        marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-        dm = RCPackKind v (toIrrel dp) target dc
-        w2 = adjustPackWitness k2 w marker
-        kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
-        kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
-     in (kw2, TyCastR de (RCPackField v tags (toIrrel dp) target dc) kr)
 
 -- | Recover the precise witness and payload produced by a closed package cast step.
 pushedPackageTyping ::

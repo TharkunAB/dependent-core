@@ -64,7 +64,7 @@ sourceRuntime sig g (EApp f e) wg ok (TyAppR df de) = case piParts (typeOfD sig 
 sourceRuntime _ _ (ETLam _ _ _) _ _ (TyTLam wk kb _) = LiftedResult (KAll (KTm TyMatch Refl) wk kb)
 sourceRuntime sig g (ETApp e t) wg ok (TyTApp de kt) = case allParts (typeOfD sig g e de) of
     AllParts _ k b -> LiftedResult (appTypeResult sig g k b t kt (sourceRuntime sig g e wg ok de))
-sourceRuntime _ _ (ECoLam _ _ _) _ _ (TyCoLam k1 k2 kb _) = LiftedResult (KCoArr k1 k2 kb)
+sourceRuntime _ _ (ECoLam _ _ _) _ _ (TyCoLam wrk1 wrk2 k1 k2 kb _) = LiftedResult (KCoArr wrk1 wrk2 k1 k2 kb)
 sourceRuntime _ _ (ECoLamR _ _ _) _ _ (TyCoLamR k1 k2 kb _) = LiftedResult (KCoArrR k1 k2 kb)
 sourceRuntime _ _ (EPack _ _ _) _ _ (TyPack ks _ _) = LiftedResult ks
 sourceRuntime sig g (EUnpack _ (TExists _ k b) p r body) wg ok (TyUnpack _ trk (KExists wk kb) dp db) =
@@ -115,9 +115,9 @@ sourceRuntime sig g (ESizeOrdApp f _) wg ok (TySizeOrdApp df _) = case sourceRun
     LiftedResult (KSizeArr _ kr) -> LiftedResult kr
 sourceRuntime sig g (ESizeSubApp f _) wg ok (TySizeSubApp df _) = case sourceRuntime sig g f wg ok df of
     LiftedResult (KSizeArr _ kr) -> LiftedResult kr
-sourceRuntime _ _ (EDelay _ _ _ _) _ _ (TyDelay ki kf _) = LiftedResult (KDelayed ki kf)
+sourceRuntime _ _ (EDelay _ _ _ _) _ _ (TyDelay kmf ki kf _) = LiftedResult (KDelayed kmf ki kf)
 sourceRuntime sig g (EForce _ _ d) wg ok (TyForce dd kj _) = case sourceRuntime sig g d wg ok dd of
-    LiftedResult (KDelayed _ kf) -> LiftedResult (KApp kf kj TRKType)
+    LiftedResult (KDelayed _ _ kf) -> LiftedResult (KApp kf kj TRKType)
 sourceRuntime sig g (ECoerceSize _ sc) wg _ (TyCoerceSize _ dsc) = LiftedResult (sizeSubTargetKind sig g wg sc dsc)
 sourceRuntime _ _ (ECloseCo _ _) _ _ (TyCloseCo dok _) = LiftedResult (closeCoTargetKind dok)
 sourceRuntime _ _ (ETy (TFam _ _)) _ _ (TyIdxFamily _ _ kr) = LiftedResult kr
@@ -125,7 +125,7 @@ sourceRuntime _ _ (ETy _) _ _ d = case d of {}
 
 closeCoTargetKind :: CloseCoTargetOk sig g tgt -> HasKind sig g (closeCoInftyTy tgt) KType
 closeCoTargetKind (CCTOkCon _ _ _ kInf _ _) = kInf
-closeCoTargetKind (CCTOkDelay kf) = KDelayed KSizeInfty kf
+closeCoTargetKind (CCTOkDelay kmf kf) = KDelayed kmf KSizeInfty kf
 closeCoTargetKind (CCTOkArr kmf kmp ka dok) = KArr kmf kmp ka (closeCoTargetKind dok)
 
 -- | Extract the target kind of a directed size subtyping witness in a checked context.
@@ -141,6 +141,6 @@ sizeSubTargetKind _ _ _ (SubCast _ _) (SSubCast _ _ _ _ kb2) = kb2
 sizeSubTargetKind _ _ _ (SubRefl _) (SSubRefl ka) = ka
 sizeSubTargetKind sig g wg (SubTrans _ s2) (SSubTrans _ d2) = sizeSubTargetKind sig g wg s2 d2
 sizeSubTargetKind _ _ _ (SubFun _ _ _ _ _) (SSubFun kmf kmp _ ka2 _ kb2 _ _) = KArr kmf kmp ka2 kb2
-sizeSubTargetKind _ _ _ (SubDelay _ _ _ _ _ _ _) (SSubDelay _ kk _ kh _ _) = KDelayed kk kh
+sizeSubTargetKind _ _ _ (SubDelay _ _ _ _ _ _ _) (SSubDelay _ kmf2 _ kk _ kh _ _) = KDelayed kmf2 kk kh
 sizeSubTargetKind _ _ _ (SubCov _ _ _ _ _ _ _) (SSubCov _ _ _ _ ka2 _ _ _ _) = ka2
 sizeSubTargetKind _ _ _ (SubContra _ _ _ _ _ _ _) (SSubContra _ _ _ _ ka2 _ _ _ _) = ka2

@@ -59,6 +59,7 @@ module DHCore.Dep.Logical.Open.Elim (
 ) where
 
 import DHCore.Dep.Context (NoCoer, coEnds, isConSpineVal, lookupVal, rcoEnds)
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Ends (
     conPushTy (..),
     kpushEs (..),
@@ -71,6 +72,7 @@ import DHCore.Dep.Ends (
     pushXsOrdR (..),
  )
 import DHCore.Dep.EraseThm.Step (CastOperand (..), nominalOperand, representationalOperand)
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), Whnf (..), forceNeVal (..), prependNeReach, prependWhnf)
 import DHCore.Dep.Logical.Open.Relation
 import DHCore.Dep.Logical.Open.Steps
@@ -275,7 +277,7 @@ castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KFun _ _ _) : slots) (SlotsE
 castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsNom sig g acc c xs (ko : kos) es (SEq _ : slots) (SlotsEq _ ok0) rdy (SlotsEq _ rest) ifields = case rdy of
+castPushFieldsNom sig g acc c xs (ko : kos) es (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy (SlotsEq _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig g acc (kpushNextEq c ko) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig g acc c xs (_ : kos) es (SEqR _ : slots) (SlotsEqR _ ok0) rdy (SlotsEqR _ rest) ifields = case rdy of
@@ -324,7 +326,7 @@ castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KFun _ _ _) : slot
 castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEq _ : slots) (SlotsEq _ ok0) rdy okNext ifields = case kos of
+castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy okNext ifields = case kos of
     _ : kos' -> case okNext of
         SlotsEq _ rest -> case rdy of
             ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 (Succ (Succ k)) kos' es kos0 es0 slots ok0 rdy' rest ifields
@@ -447,18 +449,19 @@ prependForcedMuData s (FMNe nr) = FMNe (prependNeReach s nr)
 forceConValWhnf ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (cs :: CastStack) (e :: Expr) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     HasType sig g (wrapCS cs e) t ->
     ConValO sig d g e j ts ord xs kos es ->
     Whnf sig g (wrapCS cs e)
-forceConValWhnf sig g d ws nc cs e j ts ord xs kos es de (CVBare ncs rdy) = case cs of
+forceConValWhnf sig g d ws wg nc cs e j ts ord xs kos es de (CVBare ncs rdy) = case cs of
     CSNone ->
         WhnfVal (ECon d j ts ord xs kos es) (ncsToSteps ncs) (VCon rdy)
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
             dcastV0 = preserveSteps sig g ws (ECast e co) (ECast (ECon d j ts ord xs kos es) co) de stepsToCast
-         in case progressOpen sig g ws nc (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
+         in case progressOpen sig g ws wg nc (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
                 OpenDone v -> case v of {}
                 OpenBlocked _ act -> castConNoActive rdy act
                 OpenNext (Is eNext) stPush -> case stPush of
@@ -482,7 +485,7 @@ forceConValWhnf sig g d ws nc cs e j ts ord xs kos es de (CVBare ncs rdy) = case
     CSRep rco ->
         let stepsToCast = liftCastRNonCast rco ncs
             dcastV0 = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
-         in case progressOpen sig g ws nc (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
+         in case progressOpen sig g ws wg nc (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
                 OpenDone v -> WhnfVal (ECastR (ECon d j ts ord xs kos es) rco) stepsToCast v
                 OpenBlocked _ act -> castRConNoActive rdy act
                 OpenNext (Is eNext) stPush -> case stPush of
@@ -492,32 +495,32 @@ forceConValWhnf sig g d ws nc cs e j ts ord xs kos es de (CVBare ncs rdy) = case
                             eNext
                             (stepsTrans stepsToCast (stepsSingle stPush))
                             (VCon (readyPushEsOrdR ord j rco xs Zero kos es kos es ready'))
-forceConValWhnf sig g d ws nc cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
+forceConValWhnf sig g d ws wg nc cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECast e0 c0) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSNom c0) e0 j ts ord xs kos es de0 cv0)
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSNom c0) e0 j ts ord xs kos es de0 cv0)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastTrans)
             de0 = preserveSteps sig g ws (ECast e c1) (ECast e0 (CoTrans c0 c1)) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es de0 cv0)
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es de0 cv0)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRNom)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans (RCoSub c0) r1)) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es de0 cv0)
-forceConValWhnf sig g d ws nc cs e j ts ord xs kos es de (CVRep e0 r0 cv0 ncs) = case cs of
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es de0 cv0)
+forceConValWhnf sig g d ws wg nc cs e j ts ord xs kos es de (CVRep e0 r0 cv0 ncs) = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECastR e0 r0) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSRep r0) e0 j ts ord xs kos es de0 cv0)
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSRep r0) e0 j ts ord xs kos es de0 cv0)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastNomR)
             de0 = preserveSteps sig g ws (ECast e c1) (ECastR e0 (RCoTrans r0 (RCoSub c1))) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es de0 cv0)
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es de0 cv0)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRTrans)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans r0 r1)) de steps0
-         in prependWhnf steps0 (forceConValWhnf sig g d ws nc (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es de0 cv0)
+         in prependWhnf steps0 (forceConValWhnf sig g d ws wg nc (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es de0 cv0)
 
 -- | Finish a nominal constructor-cast push after 'SPush'.
 castClosedMuNomPush ::
@@ -611,6 +614,7 @@ castClosedMuRepPush sig g d ws acc rco j ts ord xs kos es conCodes _ dcastR lcod
 forceMuDataCV ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     AllCastClosedO sig g env ->
     foreach (cs :: CastStack) (e :: Expr) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (conCodes :: List PosCode) ->
@@ -619,13 +623,13 @@ forceMuDataCV ::
     ConValO sig d g e j ts ord xs kos es ->
     InterpFieldsO sig env (MuDataO sig rt d env codes) conCodes g es ->
     ForcedMuDataO sig rt d env codes g (wrapCS cs e)
-forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode (CVBare ncs ready) ifields = case cs of
+forceMuDataCV sig g d ws wg nc acc cs e j ts ord xs kos es conCodes de lcode (CVBare ncs ready) ifields = case cs of
     CSNone ->
         MkForcedMuData j ts ord xs kos es conCodes lcode (FCVBare (ncsToSteps ncs) ready) ifields
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
             dcastV0 = preserveSteps sig g ws (ECast e co) (ECast (ECon d j ts ord xs kos es) co) de stepsToCast
-         in case progressOpen sig g ws nc (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
+         in case progressOpen sig g ws wg nc (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
                 OpenDone v -> case v of {}
                 OpenBlocked _ act -> castConNoActive ready act
                 OpenNext (Is eNext) stPush -> case stPush of
@@ -651,7 +655,7 @@ forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode (CVBar
     CSRep rco ->
         let stepsToCast = liftCastRNonCast rco ncs
             dcastV0 = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
-         in case progressOpen sig g ws nc (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
+         in case progressOpen sig g ws wg nc (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
                 OpenDone (VCastR crv) ->
                     MkForcedMuData j ts ord xs kos es conCodes lcode (FCVCast rco stepsToCast crv ready) ifields
                 OpenBlocked _ act -> castRConNoActive ready act
@@ -661,46 +665,47 @@ forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode (CVBar
                         prependForcedMuData
                             stepsToCast
                             (castClosedMuRepPush sig g d ws acc rco j ts ord xs kos es conCodes eNext dcastV0 lcode ready' ifields stPush hrco eqPush Refl)
-forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode (CVNom e0 c0 cv0 ncs) ifields = case cs of
+forceMuDataCV sig g d ws wg nc acc cs e j ts ord xs kos es conCodes de lcode (CVNom e0 c0 cv0 ncs) ifields = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECast e0 c0) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSNom c0) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSNom c0) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastTrans)
             de0 = preserveSteps sig g ws (ECast e c1) (ECast e0 (CoTrans c0 c1)) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSNom (CoTrans c0 c1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRNom)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans (RCoSub c0) r1)) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
-forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode (CVRep e0 r0 cv0 ncs) ifields = case cs of
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSRep (RCoTrans (RCoSub c0) r1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+forceMuDataCV sig g d ws wg nc acc cs e j ts ord xs kos es conCodes de lcode (CVRep e0 r0 cv0 ncs) ifields = case cs of
     CSNone ->
         let steps0 = ncsToSteps ncs
             de0 = preserveSteps sig g ws e (ECastR e0 r0) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSRep r0) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSRep r0) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
     CSNom c1 ->
         let steps0 = stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastNomR)
             de0 = preserveSteps sig g ws (ECast e c1) (ECastR e0 (RCoTrans r0 (RCoSub c1))) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSRep (RCoTrans r0 (RCoSub c1))) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
     CSRep r1 ->
         let steps0 = stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRTrans)
             de0 = preserveSteps sig g ws (ECastR e r1) (ECastR e0 (RCoTrans r0 r1)) de steps0
-         in prependForcedMuData steps0 (forceMuDataCV sig g d ws nc acc (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
+         in prependForcedMuData steps0 (forceMuDataCV sig g d ws wg nc acc (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
 
 -- | Force a 'MuDataO' under a pending 'CastStack'. A neutral witness gives 'FMNe'.
 forceMuData ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     AllCastClosedO sig g env ->
     foreach (cs :: CastStack) (e :: Expr) ->
     HasType sig g (wrapCS cs e) t ->
     MuDataO sig rt d env codes g e ->
     ForcedMuDataO sig rt d env codes g (wrapCS cs e)
-forceMuData sig g d ws nc acc cs e de (MkMuData j ts ord xs kos es conCodes lcode cv ifields) =
-    forceMuDataCV sig g d ws nc acc cs e j ts ord xs kos es conCodes de lcode cv ifields
-forceMuData _ _ _ _ _ _ cs _ _ (MuNe nv) = FMNe (forceNeVal cs nv)
+forceMuData sig g d ws wg nc acc cs e de (MkMuData j ts ord xs kos es conCodes lcode cv ifields) =
+    forceMuDataCV sig g d ws wg nc acc cs e j ts ord xs kos es conCodes de lcode cv ifields
+forceMuData _ _ _ _ _ _ _ cs _ _ (MuNe nv) = FMNe (forceNeVal cs nv)
 
 -- | Reflection at Level 0: the neutral constructor at each skeleton.
 reflect0 :: foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) -> NeVal sig g e -> Red0O sig rt s g e
@@ -728,61 +733,63 @@ arrValWhnf (AVCastLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) (Is r0) st) = Whnf
 reify0 ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (s :: SkelTy) (e :: Expr) ->
     HasType sig g e a ->
     Red0O sig rt s g e ->
     Whnf sig g e
-reify0 _ _ _ _ _ SKMatch _ _ (MVBare (Is m) st) = WhnfVal (EMatch m) st VMatch
-reify0 _ _ _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = WhnfVal (ECastR (EMatch m) r0) st (VCastR CRVMatch)
-reify0 _ _ _ _ _ SKMatch _ _ (MVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ SKMult _ _ (MLVOneBare st) = WhnfVal EMultOne st VMultOne
-reify0 _ _ _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = WhnfVal (ECastR EMultOne r0) st (VCastR CRVMultOne)
-reify0 _ _ _ _ _ SKMult _ _ (MLVManyBare st) = WhnfVal EMultMany st VMultMany
-reify0 _ _ _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = WhnfVal (ECastR EMultMany r0) st (VCastR CRVMultMany)
-reify0 _ _ _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = WhnfVal (EMultMul p q) st VMultMul
-reify0 _ _ _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = WhnfVal (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
-reify0 _ _ _ _ _ SKMult _ _ (MLVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = WhnfVal (ELit l) st VLit
-reify0 _ _ _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = WhnfVal (ECastR (ELit l) r0) st (VCastR CRVLit)
-reify0 _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKArr _ _ _) _ _ (RedArrO _ av _) = arrValWhnf av
-reify0 _ _ _ _ _ (SKArr _ _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
+reify0 _ _ _ _ _ _ SKMatch _ _ (MVBare (Is m) st) = WhnfVal (EMatch m) st VMatch
+reify0 _ _ _ _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = WhnfVal (ECastR (EMatch m) r0) st (VCastR CRVMatch)
+reify0 _ _ _ _ _ _ SKMatch _ _ (MVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVOneBare st) = WhnfVal EMultOne st VMultOne
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = WhnfVal (ECastR EMultOne r0) st (VCastR CRVMultOne)
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVManyBare st) = WhnfVal EMultMany st VMultMany
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = WhnfVal (ECastR EMultMany r0) st (VCastR CRVMultMany)
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = WhnfVal (EMultMul p q) st VMultMul
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = WhnfVal (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
+reify0 _ _ _ _ _ _ SKMult _ _ (MLVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = WhnfVal (ELit l) st VLit
+reify0 _ _ _ _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = WhnfVal (ECastR (ELit l) r0) st (VCastR CRVLit)
+reify0 _ _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKArr _ _ _) _ _ (RedArrO _ av _) = arrValWhnf av
+reify0 _ _ _ _ _ _ (SKArr _ _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
     BVBare (Is tm) (Is a) (Is b) st -> WhnfVal (ETLam tm (KTy a) b) st VTLam
     BVCast (Is tm) (Is a) (Is b) (Is r0) st -> WhnfVal (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
-reify0 _ _ _ _ _ (SKBox _) _ _ (RBNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKCoArr _) _ _ (RedCoArrO _ cv _) = case cv of
+reify0 _ _ _ _ _ _ (SKBox _) _ _ (RBNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKCoArr _) _ _ (RedCoArrO _ cv _) = case cv of
     CAVBare (Is t1) (Is t2) (Is b) st -> WhnfVal (ECoLam t1 t2 b) st VCoLam
     CAVCast (Is t1) (Is t2) (Is b) (Is r0) st -> WhnfVal (ECastR (ECoLam t1 t2 b) r0) st (VCastR (CRVLam LVCoLam))
-reify0 _ _ _ _ _ (SKCoArr _) _ _ (RCNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKCoArrR _) _ _ (RedCoArrRO _ cv _) = case cv of
+reify0 _ _ _ _ _ _ (SKCoArr _) _ _ (RCNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKCoArrR _) _ _ (RedCoArrRO _ cv _) = case cv of
     CARBare (Is t1) (Is t2) (Is b) st -> WhnfVal (ECoLamR t1 t2 b) st VCoLamR
     CARCast (Is t1) (Is t2) (Is b) (Is r0) st -> WhnfVal (ECastR (ECoLamR t1 t2 b) r0) st (VCastR (CRVLam LVCoLamR))
-reify0 _ _ _ _ _ (SKCoArrR _) _ _ (RCRNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 sig _ g ws nc (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
-    forceConValWhnf sig g d ws nc CSNone e j ts ord xs kos es de cv
-reify0 _ _ _ _ _ (SKCon _ _) _ _ (MuNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ _ (SKCoArrR _) _ _ (RCRNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 sig _ g ws wg nc (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
+    forceConValWhnf sig g d ws wg nc CSNone e j ts ord xs kos es de cv
+reify0 _ _ _ _ _ _ (SKCon _ _) _ _ (MuNe nv) = neReachWhnf (forceNeVal CSNone nv)
 
 -- | Reification at Level 1: each 'Red1O' witness reduces to a value or to a neutral term.
 reify1 ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (t :: Ty) (e :: Expr) ->
     HasType sig g e a ->
     Red1O sig rt t g e ->
     Whnf sig g e
-reify1 sig rt g ws nc t e de (R1Base _ r0) = reify0 sig rt g ws nc (skel0 sig rt t) e de r0
-reify1 _ _ _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = WhnfVal (ETLam tm KType body) st VTLam
-reify1 _ _ _ _ _ (TAll _ _ (KTy a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = WhnfVal (ETLam tm (KTy a) body) st VTLam
-reify1 _ _ _ _ _ _ _ _ (R1Arr _ bav _ _) = case bav of
+reify1 sig rt g ws wg nc t e de (R1Base _ r0) = reify0 sig rt g ws wg nc (skel0 sig rt t) e de r0
+reify1 _ _ _ _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = WhnfVal (ETLam tm KType body) st VTLam
+reify1 _ _ _ _ _ _ (TAll _ _ (KTy a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = WhnfVal (ETLam tm (KTy a) body) st VTLam
+reify1 _ _ _ _ _ _ _ _ _ (R1Arr _ bav _ _) = case bav of
     BAVLam (Is tm) (Is mp) (Is a) (Is b) st -> WhnfVal (ELam tm mp a b) st VLam
     BAVLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st -> WhnfVal (ELamR tm vis mp a b) st VLamR
-reify1 _ _ _ _ _ (TPi _ vis mp a _) _ _ (R1Pi (Is tm) (Is body) st _ _) = WhnfVal (ELamR tm vis mp a body) st VLamR
-reify1 _ _ _ _ _ (TCoArr t1 t2 _) _ _ (R1CoArr (Is body) st _) = WhnfVal (ECoLam t1 t2 body) st VCoLam
-reify1 _ _ _ _ _ (TCoArrR t1 t2 _) _ _ (R1CoArrR (Is body) st _) = WhnfVal (ECoLamR t1 t2 body) st VCoLamR
-reify1 _ _ _ _ _ _ _ _ (R1Ne nv) = neReachWhnf (forceNeVal CSNone nv)
+reify1 _ _ _ _ _ _ (TPi _ vis mp a _) _ _ (R1Pi (Is tm) (Is body) st _ _) = WhnfVal (ELamR tm vis mp a body) st VLamR
+reify1 _ _ _ _ _ _ (TCoArr _ _ t1 t2 _) _ _ (R1CoArr (Is body) st _) = WhnfVal (ECoLam t1 t2 body) st VCoLam
+reify1 _ _ _ _ _ _ (TCoArrR t1 t2 _) _ _ (R1CoArrR (Is body) st _) = WhnfVal (ECoLamR t1 t2 body) st VCoLamR
+reify1 _ _ _ _ _ _ _ _ _ (R1Ne nv) = neReachWhnf (forceNeVal CSNone nv)
 
 --------------------------------------------------------------------------------
 -- Eliminators
@@ -875,7 +882,7 @@ elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
         BVCast (Is tm) (Is a) (Is b) (Is r0) st ->
             let stepsL = stepsTAppL st
                 dCastApp = preserveNcs sig g ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp stepsL
-             in case progressOpen sig g ws (worldNoCoer wid) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dCastApp of
+             in case progressOpen sig g ws (relWfCtx g (worldWfCtx sig wid)) (worldNoCoer wid) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dCastApp of
                     OpenDone v -> case v of {}
                     OpenBlocked _ act -> tlamCastNoActive act
                     OpenNext _ stPush -> case stPush of

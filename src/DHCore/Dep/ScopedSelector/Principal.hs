@@ -107,7 +107,7 @@ reduce sig g (EApp (ELamR tm vis mp a body) e) (TyApp (TyLamR _ _ _ db) de) Appl
                 Refl -> tySubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
 reduce sig g (ETApp (ETLam _ k body) t) (TyTApp (TyTLam _ _ db) kt) Instantiate =
     tySubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect t) body (SZ (Is (EType k)) (HitType (Is t) kt)) db
-reduce sig g (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ db) dc) ApplyCo =
+reduce sig g (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ _ _ db) dc) ApplyCo =
     tySubst sig Zero (ECoer t1 t2 : g) g (RANom co) (ETy unitBody) body (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dc)) db
 reduce sig g (ECoAppR (ECoLamR t1 t2 body) co) (TyCoAppR (TyCoLamR _ _ _ db) dc) ApplyCoR =
     tySubst sig Zero (ECoerR t1 t2 : g) g (RARep co) (ETy unitBody) body (SZ (Is (ECoerR t1 t2)) (HitRep (Is co) dc)) db

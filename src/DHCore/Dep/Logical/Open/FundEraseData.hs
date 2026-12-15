@@ -118,7 +118,7 @@ data SlotsE sig rt g slots xs kos es env rs where
     SEEq ::
         CoHas sig g ko (substParamsD Zero env lhs) (substParamsD Zero env rhs) ->
         SlotsE sig rt g slots xs kos es (ArgCo ko : env) rs ->
-        SlotsE sig rt g (SEq (MkEqn lhs rhs) : slots) xs (RANom ko : kos) es env rs
+        SlotsE sig rt g (SEq k1 k2 (MkEqn lhs rhs) : slots) xs (RANom ko : kos) es env rs
     SEEqR ::
         RCoHas sig g ko (substParamsD Zero env lhs) (substParamsD Zero env rhs) ->
         SlotsE sig rt g slots xs kos es env rs ->
@@ -177,7 +177,7 @@ evalSlotsE sig rt ws g sl rl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es rs
                 Refl -> case evalSlotsE sig rt ws g sl rl d keptArgs slots xs kos es rs (ArgTy x : env) conCodes rsub rest screst of
                     EvalSlotsE esF rsF fs rdy rfs rrdy ifields ->
                         EvalSlotsE esF rsF (fieldStepsErased EraseTyK fs) (ReadyErased EraseTyK rdy) (rFieldStepsErased EraseTyK rfs) (ReadyErased EraseTyK rrdy) ifields
-evalSlotsE sig rt ws g sl rl d keptArgs (SEq _ : slots) xs (RANom co : kos) es rs env conCodes rsub (SEEq _ rest) scm =
+evalSlotsE sig rt ws g sl rl d keptArgs (SEq _ _ _ : slots) xs (RANom co : kos) es rs env conCodes rsub (SEEq _ rest) scm =
     case actRArgsAtConsNom Zero Zero sl co kos of
         Refl -> case scm of
             SCMEq screst -> case actArgsAtConsCo Zero Zero sl co env of

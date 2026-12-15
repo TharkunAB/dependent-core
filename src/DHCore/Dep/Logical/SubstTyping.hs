@@ -114,7 +114,7 @@ import DHCore.Dep.Sig (LookupAlg (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
 import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSizeSubDelay, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
-import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), thickOf (..), tySubst (..), under (..), wfKindSubst (..))
+import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), thickOf (..), tySubst (..), under (..), wfKindSubst (..), wfResultKindSubst (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -203,7 +203,7 @@ logicalKindTo1 (LKArr km kmp ka kb) = LKArr km kmp ka (logicalKindTo1 kb)
 logicalKindTo1 (LKPi eq kmp ka kb) = LKPi eq kmp ka (logicalKindTo1 kb)
 logicalKindTo1 (LKAllIdx km wk kb) = LKAllIdx km wk (logicalKindTo1 kb)
 logicalKindTo1 d@(LKAllType _ _) = d
-logicalKindTo1 (LKCoArr k1 k2 kb) = LKCoArr k1 k2 (logicalKindTo1 kb)
+logicalKindTo1 (LKCoArr wrk1 wrk2 k1 k2 kb) = LKCoArr wrk1 wrk2 k1 k2 (logicalKindTo1 kb)
 logicalKindTo1 (LKCoArrR k1 k2 kb) = LKCoArrR k1 k2 (logicalKindTo1 kb)
 logicalKindTo1 d@(LKConApp _ _ _ _) = LK0To1 d
 logicalKindTo1 d@(LK0To1 _) = d
@@ -227,7 +227,7 @@ logicalHasTypeTo1 (LTyTLamIdx wk kb db) = LTyTLamIdx wk (logicalKindTo1 kb) (log
 logicalHasTypeTo1 (LTyTAppIdx de kt) = LTyTAppIdx (logicalHasTypeTo1 de) kt
 logicalHasTypeTo1 d@(LTyTLamType _ _) = d
 logicalHasTypeTo1 d@(LTyTAppType _ _) = d
-logicalHasTypeTo1 (LTyCoLam k1 k2 kb db) = LTyCoLam k1 k2 (logicalKindTo1 kb) (logicalHasTypeTo1 db)
+logicalHasTypeTo1 (LTyCoLam wrk1 wrk2 k1 k2 kb db) = LTyCoLam wrk1 wrk2 k1 k2 (logicalKindTo1 kb) (logicalHasTypeTo1 db)
 logicalHasTypeTo1 (LTyCoLamR k1 k2 kb db) = LTyCoLamR k1 k2 (logicalKindTo1 kb) (logicalHasTypeTo1 db)
 logicalHasTypeTo1 (LTyCoApp df dco) = LTyCoApp (logicalHasTypeTo1 df) dco
 logicalHasTypeTo1 (LTyCoAppR df dco) = LTyCoAppR (logicalHasTypeTo1 df) dco
@@ -432,10 +432,12 @@ logicalHasTypeSubst sig _ c g g' k0 e0 (ETApp e t) sub lsh (LTyTAppType de kt) =
         Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect t) of
             Refl -> case substUnreflect c k0 e0 t (hitCanonL sig (hitOf sub)) of
                 Refl -> LTyTAppType (logicalHasTypeSubst sig L1 c g g' k0 e0 e sub lsh de) (logicalKindSubst sig c g g' k0 e0 t sub (lshTy lsh) kt)
-logicalHasTypeSubst sig lvl c g g' k0 e0 (ECoLam t1 t2 body) sub lsh (LTyCoLam k1 k2 kb db) = case tyOf sig (ECoer t1 t2 : g) body db of
-    Is b -> case shiftCohEvidence Zero k0 e0 of
+logicalHasTypeSubst sig lvl c g g' k0 e0 (ECoLam t1 t2 body) sub lsh (LTyCoLam wrk1 wrk2 k1 k2 kb db) = case (kindOfD sig g t1 k1, kindOfD sig g t2 k2, tyOf sig (ECoer t1 t2 : g) body db) of
+    (Is kk1, Is kk2, Is b) -> case shiftCohEvidence Zero k0 e0 of
         Refl ->
             LTyCoLam
+                (wfResultKindSubst sig c g g' k0 e0 kk1 sub wrk1)
+                (wfResultKindSubst sig c g g' k0 e0 kk2 sub wrk2)
                 (kindSubst sig c g g' k0 e0 t1 sub k1)
                 (kindSubst sig c g g' k0 e0 t2 sub k2)
                 ( logicalKindSubst
@@ -895,7 +897,7 @@ logicalSlotsOkSubstEnv _ _ _ _ _ _ [] [] [] [] _ _ _ LSlotsNil = LSlotsNil
 logicalSlotsOkSubstEnv sig c g g' k0 e0 (SEx k : slots) (x : xs) kos es env sub lsh (LSlotsExIdx kx rest) =
     case substParamsDUK Zero c k0 e0 (hitCanonL sig (hitOf sub)) env k of
         Refl -> LSlotsExIdx (kindSubst sig c g g' k0 e0 x sub kx) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy x : env) sub lsh rest)
-logicalSlotsOkSubstEnv sig c g g' k0 e0 (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env sub lsh (LSlotsEq dk rest) =
+logicalSlotsOkSubstEnv sig c g g' k0 e0 (SEq _ _ (MkEqn l rt) : slots) xs (RANom k : kos) es env sub lsh (LSlotsEq dk rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanonL sig (hitOf sub)) env l of
         Refl -> case substParamsDUTy Zero c k0 e0 (hitCanonL sig (hitOf sub)) env rt of
             Refl -> LSlotsEq (coSubst sig c g g' k0 e0 k sub dk) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgCo k : env) sub lsh rest)

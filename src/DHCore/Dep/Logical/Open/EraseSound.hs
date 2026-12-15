@@ -615,7 +615,7 @@ eraseProofCasesL sig (LTyTLamType _ de) = case eraseProofCasesL sig de of
     SomePE pb -> SomePE (PETLam pb)
 eraseProofCasesL sig (LTyTAppType de _) = case eraseProofCasesL sig de of
     SomePE pf -> SomePE (PETApp pf)
-eraseProofCasesL sig (LTyCoLam _ _ _ de) = case eraseProofCasesL sig de of
+eraseProofCasesL sig (LTyCoLam _ _ _ _ _ de) = case eraseProofCasesL sig de of
     SomePE pb -> SomePE (PECoLam pb)
 eraseProofCasesL sig (LTyCoLamR _ _ _ de) = case eraseProofCasesL sig de of
     SomePE pb -> SomePE (PECoLamR pb)

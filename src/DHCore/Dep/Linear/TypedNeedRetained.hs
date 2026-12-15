@@ -209,6 +209,12 @@ demoteWfKind r (WfKTy ka) = WfKTy (demoteKind r ka)
 demoteWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (demoteKind r km) (demoteWfKind r wk1) (demoteWfKind (DRSame r) wk2) trk
 demoteWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (demoteKind r k1) (demoteKind r k2) (demoteWfKind (DRSame r) wk2) trk
 
+-- | Transport result-kind well-formedness across 'DemoteRet'.
+demoteWfResultKind :: DemoteRet g g' -> WfResultKind sig g k -> WfResultKind sig g' k
+demoteWfResultKind r (WRKBind wk) = WRKBind (demoteWfKind r wk)
+demoteWfResultKind _ WRKUnboxed = WRKUnboxed
+demoteWfResultKind r (WRKSoloIndex ka) = WRKSoloIndex (demoteKind r ka)
+
 -- | Transport kinding across 'DemoteRet'.
 demoteKind :: DemoteRet g g' -> HasKind sig g t k -> HasKind sig g' t k
 demoteKind _ KMatchability = KMatchability
@@ -226,7 +232,7 @@ demoteKind _ KSizeInfty = KSizeInfty
 demoteKind r (KSizeLt ki kj) = KSizeLt (demoteKind r ki) (demoteKind r kj)
 demoteKind r (KSizeLe ki kj) = KSizeLe (demoteKind r ki) (demoteKind r kj)
 demoteKind r (KSizeSub ka kb) = KSizeSub (demoteKind r ka) (demoteKind r kb)
-demoteKind r (KDelayed ki kf) = KDelayed (demoteKind r ki) (demoteKind r kf)
+demoteKind r (KDelayed kmf ki kf) = KDelayed (demoteKind r kmf) (demoteKind r ki) (demoteKind r kf)
 demoteKind r (KSizeArr kp kb) = KSizeArr (demoteKind r kp) (demoteKind r kb)
 demoteKind r (KVarT l) = case lookupDemote r l of
     DLSame l' -> KVarT l'
@@ -245,7 +251,7 @@ demoteKind r (KArr km kpi ka kb) = KArr (demoteKind r km) (demoteKind r kpi) (de
 demoteKind r (KAll km wk kb) = KAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb)
 demoteKind r (KExists wk kb) = KExists (demoteWfKind r wk) (demoteKind (DRSame r) kb)
 demoteKind r (KPi canonical kpi ka kb) = KPi canonical (demoteKind r kpi) (demoteKind r ka) (demoteKind (DRSame r) kb)
-demoteKind r (KCoArr k1 k2 kb) = KCoArr (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb)
+demoteKind r (KCoArr wrk1 wrk2 k1 k2 kb) = KCoArr (demoteWfResultKind r wrk1) (demoteWfResultKind r wrk2) (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb)
 demoteKind r (KCoArrR k1 k2 kb) = KCoArrR (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb)
 demoteKind r (KHidden trk dp) = KHidden trk (demoteTy (demoteRel r) dp)
 demoteKind r (KFamily l ka) = KFamily l (demoteKArgs r ka)
@@ -268,9 +274,9 @@ demoteKFields _ KFieldsNil = KFieldsNil
 demoteKFields r (KFieldsCons k ks) = KFieldsCons (demoteKind r k) (demoteKFields r ks)
 
 -- | Transport nominal head matchability across 'DemoteRet'.
-demoteMatchHead :: DemoteRet g g' -> MatchHead sig g f -> MatchHead sig g' f
-demoteMatchHead _ (MHRigid h) = MHRigid h
-demoteMatchHead r (MHTyped hk) = MHTyped (demoteKind r hk)
+demoteMatchHeads :: DemoteRet g g' -> MatchHeads sig g f1 f2 -> MatchHeads sig g' f1 f2
+demoteMatchHeads _ (MHsRigid h1 h2) = MHsRigid h1 h2
+demoteMatchHeads r (MHsSameKind hk1 hk2) = MHsSameKind (demoteKind r hk1) (demoteKind r hk2)
 
 -- | Transport kind coercions across 'DemoteRet'.
 demoteKCo :: DemoteRet g g' -> KCoHas sig g kco k1 k2 -> KCoHas sig g' kco k1 k2
@@ -307,6 +313,7 @@ demoteKCo r (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t1 t2 de1 de2 dk ad) =
         (demoteKCo (DRSame r) dk)
         ad
 demoteKCo r (KCAllDom d) = KCAllDom (demoteRCo r d)
+demoteKCo r (KCKind kt1 kt2 wk1 wk2 co) = KCKind (demoteKind r kt1) (demoteKind r kt2) (demoteWfKind r wk1) (demoteWfKind r wk2) (demoteCo r co)
 
 -- | Transport nominal coercions across 'DemoteRet'.
 demoteCo :: DemoteRet g g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
@@ -323,8 +330,8 @@ demoteCo r (CCon cs k1 k2) = CCon (demoteCoArgs r cs) (demoteKind r k1) (demoteK
 demoteCo r (CApp d1 d2 k1 k2) = CApp (demoteCo r d1) (demoteCo r d2) (demoteKind r k1) (demoteKind r k2)
 demoteCo r (CAppE d1 d2 de1 de2) = CAppE (demoteCo r d1) (demoteCo r d2) (demoteTy (demoteRel r) de1) (demoteTy (demoteRel r) de2)
 demoteCo r (CCApp d0 k1 k2) = CCApp (demoteCo r d0) (demoteKind r k1) (demoteKind r k2)
-demoteCo r (CAppL h1 h2 d) = CAppL (demoteMatchHead r h1) (demoteMatchHead r h2) (demoteCo r d)
-demoteCo r (CAppR h1 h2 d) = CAppR (demoteMatchHead r h1) (demoteMatchHead r h2) (demoteCo r d)
+demoteCo r (CAppL mh d) = CAppL (demoteMatchHeads r mh) (demoteCo r d)
+demoteCo r (CAppR mh d) = CAppR (demoteMatchHeads r mh) (demoteCo r d)
 demoteCo r (CPro cs k1 k2) = CPro (demoteCoArgs r cs) (demoteKind r k1) (demoteKind r k2)
 demoteCo r (CStep st de dr) = CStep (demoteStep (demoteRel r) st) (demoteTy (demoteRel r) de) (demoteTy (demoteRel r) dr)
 demoteCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (demoteCo r c) eq1 eq2 l1 l2
@@ -369,7 +376,7 @@ demoteCo r (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
         ad
 demoteCo r (CPiDom d) = CPiDom (demoteCo r d)
 demoteCo r (CDom v1 v2 d) = CDom v1 v2 (demoteCo r d)
-demoteCo r (CCod d) = CCod (demoteCo r d)
+demoteCo r (CCod d kb1 kb2 skt) = CCod (demoteCo r d) (demoteKind r kb1) (demoteKind r kb2) skt
 demoteCo r (CInst d darg kt1 kt2) = CInst (demoteCo r d) (demoteCo r darg) (demoteKind r kt1) (demoteKind r kt2)
 demoteCo r (CInstR d darg kt1 kt2) = CInstR (demoteCo r d) (demoteCo r darg) (demoteKind r kt1) (demoteKind r kt2)
 demoteCo r (CCoInst d d1 d2) = CCoInst (demoteCo r d) (demoteCo r d1) (demoteCo r d2)
@@ -467,7 +474,7 @@ demoteCo r (CSizeOrdLeR d) = CSizeOrdLeR (demoteCo r d)
 demoteCo r (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = CSizeSub (demoteCo r d1) (demoteCo r d2) (demoteKind r ka1) (demoteKind r ka2) (demoteKind r kb1) (demoteKind r kb2)
 demoteCo r (CSizeSubL d) = CSizeSubL (demoteCo r d)
 demoteCo r (CSizeSubR d) = CSizeSubR (demoteCo r d)
-demoteCo r (CDelayed d1 d2 ki1 ki2 kf1 kf2) = CDelayed (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kf1) (demoteKind r kf2)
+demoteCo r (CDelayed d1 d2 kmf1 kmf2 ki1 ki2 kf1 kf2) = CDelayed (demoteCo r d1) (demoteCo r d2) (demoteKind r kmf1) (demoteKind r kmf2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kf1) (demoteKind r kf2)
 demoteCo r (CDelayedSize d) = CDelayedSize (demoteRCo r d)
 demoteCo r (CDelayedFn d) = CDelayedFn (demoteRCo r d)
 demoteCo r (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = CSizeArr (demoteCo r d1) (demoteCo r d2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kb1) (demoteKind r kb2)
@@ -602,8 +609,8 @@ demoteSizeSub r (SSubRefl ka) = SSubRefl (demoteKind r ka)
 demoteSizeSub r (SSubTrans d1 d2) = SSubTrans (demoteSizeSub r d1) (demoteSizeSub r d2)
 demoteSizeSub r (SSubFun km kpi ka1 ka2 kb1 kb2 d1 d2) =
     SSubFun (demoteKind r km) (demoteKind r kpi) (demoteKind r ka1) (demoteKind r ka2) (demoteKind r kb1) (demoteKind r kb2) (demoteSizeSub r d1) (demoteSizeSub r d2)
-demoteSizeSub r (SSubDelay ki kk kf kh dle dpw) =
-    SSubDelay (demoteKind r ki) (demoteKind r kk) (demoteKind r kf) (demoteKind r kh) (demoteSizeOrd r dle) (demoteSizeSub (DRSame (DRSame r)) dpw)
+demoteSizeSub r (SSubDelay kmf1 kmf2 ki kk kf kh dle dpw) =
+    SSubDelay (demoteKind r kmf1) (demoteKind r kmf2) (demoteKind r ki) (demoteKind r kk) (demoteKind r kf) (demoteKind r kh) (demoteSizeOrd r dle) (demoteSizeSub (DRSame (DRSame r)) dpw)
 demoteSizeSub r (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
     SSubCov ld lk sl (demoteKind r ka1) (demoteKind r ka2) (demoteKind r ki) (demoteKind r kj) pc (demoteSizeOrd r dev)
 demoteSizeSub r (SSubContra ld lk sl ka1 ka2 ki kj pc dev) =
@@ -624,7 +631,7 @@ demoteCloseCoConsOk r (CCCConsFields cs rest) = CCCConsFields (demoteCloseCoSlot
 demoteCloseCoTargetOk :: DemoteRet g g' -> CloseCoTargetOk sig g tgt -> CloseCoTargetOk sig g' tgt
 demoteCloseCoTargetOk r (CCTOkCon ld lk sl kInf kFin cc) =
     CCTOkCon ld lk sl (demoteKind r kInf) (demoteKind (DRSame r) kFin) (demoteCloseCoConsOk r cc)
-demoteCloseCoTargetOk r (CCTOkDelay kf) = CCTOkDelay (demoteKind r kf)
+demoteCloseCoTargetOk r (CCTOkDelay kmf kf) = CCTOkDelay (demoteKind r kmf) (demoteKind r kf)
 demoteCloseCoTargetOk r (CCTOkArr kmf kmp ka dok) =
     CCTOkArr (demoteKind r kmf) (demoteKind r kmp) (demoteKind r ka) (demoteCloseCoTargetOk r dok)
 
@@ -653,7 +660,7 @@ demoteTy r (TyApp df de) = TyApp (demoteTy r df) (demoteTy r de)
 demoteTy r (TyAppR df de) = TyAppR (demoteTy r df) (demoteTy r de)
 demoteTy r (TyTLam wk kb de) = TyTLam (demoteWfKind r wk) (demoteKind (DRSame r) kb) (demoteTy (DRSame r) de)
 demoteTy r (TyTApp de kt) = TyTApp (demoteTy r de) (demoteKind r kt)
-demoteTy r (TyCoLam k1 k2 kb de) = TyCoLam (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb) (demoteTy (DRSame r) de)
+demoteTy r (TyCoLam wrk1 wrk2 k1 k2 kb de) = TyCoLam (demoteWfResultKind r wrk1) (demoteWfResultKind r wrk2) (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb) (demoteTy (DRSame r) de)
 demoteTy r (TyCoLamR k1 k2 kb de) = TyCoLamR (demoteKind r k1) (demoteKind r k2) (demoteKind (DRSame r) kb) (demoteTy (DRSame r) de)
 demoteTy r (TyPack ks kw de) = TyPack (demoteKind r ks) (demoteKind r kw) (demoteTy r de)
 demoteTy r (TyUnpack kpi trk k p b) = TyUnpack (demoteKind r kpi) trk (demoteKind r k) (demoteTy r p) (demoteTy (DRSame (DRSame r)) b)
@@ -690,7 +697,7 @@ demoteTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (demoteKind r kp)
 demoteTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (demoteKind r ka) (demoteKind r kb) ir (demoteKind r kr) (demoteTy (DRSame r) de)
 demoteTy r (TySizeOrdApp df dev) = TySizeOrdApp (demoteTy r df) (demoteSizeOrd r dev)
 demoteTy r (TySizeSubApp df dsc) = TySizeSubApp (demoteTy r df) (demoteSizeSub r dsc)
-demoteTy r (TyDelay ki kf dg) = TyDelay (demoteKind r ki) (demoteKind r kf) (demoteTy r dg)
+demoteTy r (TyDelay kmf ki kf dg) = TyDelay (demoteKind r kmf) (demoteKind r ki) (demoteKind r kf) (demoteTy r dg)
 demoteTy r (TyForce dd kj dev) = TyForce (demoteTy r dd) (demoteKind r kj) (demoteSizeOrd r dev)
 demoteTy r (TyCoerceSize de dsc) = TyCoerceSize (demoteTy r de) (demoteSizeSub r dsc)
 demoteTy r (TyCloseCo dok dbody) = TyCloseCo (demoteCloseCoTargetOk r dok) (demoteTy (DRSame r) dbody)
@@ -979,7 +986,7 @@ demoteUsage r (TUOAppR pm grade f e) = case demoteLen r of
     Refl -> TUOAppR pm grade (demoteUsage r f) (demoteUsage r e)
 demoteUsage r (TUOTLam body su) = TUOTLam (demoteUsage (DRSame r) body) su
 demoteUsage r (TUOTApp f) = TUOTApp (demoteUsage r f)
-demoteUsage r (TUOCoLam body su) = TUOCoLam (demoteUsage (DRSame r) body) su
+demoteUsage r (TUOCoLam ik1 ik2 body su) = TUOCoLam ik1 ik2 (demoteUsage (DRSame r) body) su
 demoteUsage r (TUOCoLamR body su) = TUOCoLamR (demoteUsage (DRSame r) body) su
 demoteUsage r (TUOCoApp f) = TUOCoApp (demoteUsage r f)
 demoteUsage r (TUOCoAppR f) = TUOCoAppR (demoteUsage r f)
@@ -1069,7 +1076,7 @@ demoteMultAppTree r (MultAppLam p grade dom res kp mp body su) = case demoteLen 
 demoteMultAppTree r (MultAppLamR p grade dom res kp mp body su) = case demoteLen r of
     Refl -> MultAppLamR p grade dom res (demoteKind r kp) mp (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppTLam body su) = MultAppTLam (demoteMultAppTree (DRSame r) body) su
-demoteMultAppTree r (MultAppCoLam body su) = MultAppCoLam (demoteMultAppTree (DRSame r) body) su
+demoteMultAppTree r (MultAppCoLam ik1 ik2 body su) = MultAppCoLam ik1 ik2 (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppRepLam body su) = MultAppRepLam (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppOrderLam res body su) = MultAppOrderLam res (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppCon ld lc slots) = MultAppCon ld lc (demoteMultSlots r slots)

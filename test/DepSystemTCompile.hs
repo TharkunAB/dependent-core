@@ -43,7 +43,7 @@ import DHCore.Dep.Comb.Iota (IotaHeadStepsTo)
 import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (RStepsTo, eraseTerm (..))
 import DHCore.Dep.Hilbert.BetaSyntax (TTerm)
-import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
+import DHCore.Dep.Hilbert.BetaSyntax qualified as BS
 import DHCore.Dep.Hilbert.SystemT (
     HaltsNat (..),
     HasSysT (..),
@@ -314,7 +314,7 @@ sigRich =
     , MkNewDecl [] (TCon n4)
     , MkNewDecl [KTy (TCon n4)] (TApp (TCon n5) (TVar n0))
     , MkDecl [] [MkCon [SField TMultMany (TCon n6)]]
-    , MkDecl [KTy (TCon n4), KTy (TCon n4)] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
+    , MkDecl [KTy (TCon n4), KTy (TCon n4)] [MkCon [SEq (KTy (TCon n4)) (KTy (TCon n4)) (MkEqn (TVar n1) (TVar n0))]]
     ]
 
 voidTy, unitTy, boolTy, ordTy, natTy, ageTy, ageBoxTy :: Ty

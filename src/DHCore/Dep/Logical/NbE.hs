@@ -489,6 +489,7 @@ import DHCore.Dep.Subst (
     thickOf,
     tySubst,
     under,
+    wfResultKindSubst,
  )
 import DHCore.Dep.Syntax (
     Arg (..),
@@ -566,7 +567,7 @@ import DHCore.Dep.Typing (
     substEntry (..),
  )
 import DHCore.Dep.Untyped (U (..), UConSpine (..), substShiftU, uConApp (..), uConSpine (..))
-import DHCore.Dep.Weaken (kindWk, tyWk)
+import DHCore.Dep.Weaken (kindWk, tyWk, wfResultKindWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -893,7 +894,7 @@ readyKpushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = c
 readyKpushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
     ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
-readyKpushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
+readyKpushEs (SEq _ _ _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
     ReadyErased EraseCo r -> ReadyErased EraseCo (readyKpushEs slots (kpushNextEq c ko) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ ok) rdy = case rdy of
@@ -1699,7 +1700,7 @@ data Red1M ps sig rt t e where
           HasType sig [] (ECoApp (ECoLam t1 t2 body) co) res ->
           Red1M ps sig rt (instCo b co) (ECoApp (ECoLam t1 t2 body) co)
         ) ->
-        Red1M ps sig rt (TCoArr t1 t2 b) e
+        Red1M ps sig rt (TCoArr k1 k2 t1 t2 b) e
     R1CoArrR ::
         Is body ->
         ClosedSteps sig e (ECoLamR t1 t2 body) ->
@@ -1882,7 +1883,7 @@ red1Norm _ _ _ _ _ _ (R1Arr _ bav _ _) = normArrVal (bareToArrVal bav)
 red1Norm _ _ _ _ _ _ (R1ArrThunk _ bav _) = normArrVal (bareToArrVal bav)
 red1Norm _ _ _ (TPi _ vis mp a _) _ _ (R1Pi (Is tm) (Is body) st _ _) = NormalizesTo (ELamR tm vis mp a body) st VLamR
 red1Norm _ _ _ (TPi ModeP vis mp a _) _ _ (R1PiThunk (Is body) st _) = NormalizesTo (ELamR ModeP vis mp a body) st VLamR
-red1Norm _ _ _ (TCoArr t1 t2 _) _ _ (R1CoArr (Is body) st _) = NormalizesTo (ECoLam t1 t2 body) st VCoLam
+red1Norm _ _ _ (TCoArr _ _ t1 t2 _) _ _ (R1CoArr (Is body) st _) = NormalizesTo (ECoLam t1 t2 body) st VCoLam
 red1Norm _ _ _ (TCoArrR t1 t2 _) _ _ (R1CoArrR (Is body) st _) = NormalizesTo (ECoLamR t1 t2 body) st VCoLamR
 
 -- | Backward expansion of any 'Red1M' witness along a non-cast trace.
@@ -2135,7 +2136,7 @@ castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KFun _ _ _) : slots) (
 castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsNom sig rt d ws acc c xs (ko : kos) es (SEq _ : slots) (SlotsEq _ ok0) rdy (SlotsEq _ rest) ifields = case rdy of
+castPushFieldsNom sig rt d ws acc c xs (ko : kos) es (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy (SlotsEq _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (kpushNextEq c ko) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c xs (_ : kos) es (SEqR _ : slots) (SlotsEqR _ ok0) rdy (SlotsEqR _ rest) ifields = case rdy of
@@ -2185,7 +2186,7 @@ castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEx (KFun _ _ _) 
 castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsRep sig rt d ws acc j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEq _ : slots) (SlotsEq _ ok0) rdy okNext ifields = case kos of
+castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy okNext ifields = case kos of
     _ : kos' -> case okNext of
         SlotsEq _ rest -> case rdy of
             ReadyErased _ rdy' -> castPushFieldsRep sig rt d ws acc j rco xs0 (Succ (Succ k)) kos' es kos0 es0 slots ok0 rdy' rest ifields
@@ -3127,7 +3128,9 @@ skelUNode4Bounded ::
 skelUNode4Bounded _ _ _ _ [] _ = DBSKMatch
 skelUNode4Bounded _ _ _ _ [_] _ = DBSKMatch
 skelUNode4Bounded _ _ _ _ [_, _] _ = DBSKMatch
-skelUNode4Bounded sig rt fuel env [_, _, b] dEnv = case b of
+skelUNode4Bounded _ _ _ _ [_, _, _] _ = DBSKMatch
+skelUNode4Bounded _ _ _ _ [_, _, _, _] _ = DBSKMatch
+skelUNode4Bounded sig rt fuel env [_, _, _, _, b] dEnv = case b of
     UBind body -> DBSKCoArr (skelUWithBounded sig rt fuel (SKMatch : env) body (DBSKCons DBSKMatch dEnv))
     UVar _ -> DBSKMatch
     UVisibility _ -> DBSKMatch
@@ -3146,7 +3149,7 @@ skelUNode4Bounded sig rt fuel env [_, _, b] dEnv = case b of
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch
-skelUNode4Bounded _ _ _ _ (_ : _ : _ : _ : _) _ = DBSKMatch
+skelUNode4Bounded _ _ _ _ (_ : _ : _ : _ : _ : _ : _) _ = DBSKMatch
 
 -- | Helper for 'skelUWithBounded' on representational coercion-arrow nodes (tag 11).
 skelUNode11Bounded ::
@@ -3238,8 +3241,10 @@ logicalKindWk sig c g (TAll _ mf KType b) ins (LKAllType km kb) =
     LKAllType
         (kindWk sig c g mf ins km)
         (logicalKindWk sig (Succ c) (EType KType : g) b (InsS ins) kb)
-logicalKindWk sig c g (TCoArr t1 t2 b) ins (LKCoArr k1 k2 kb) =
+logicalKindWk sig c g (TCoArr kk1 kk2 t1 t2 b) ins (LKCoArr wrk1 wrk2 k1 k2 kb) =
     LKCoArr
+        (wfResultKindWk sig c g kk1 ins wrk1)
+        (wfResultKindWk sig c g kk2 ins wrk2)
         (kindWk sig c g t1 ins k1)
         (kindWk sig c g t2 ins k2)
         (logicalKindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
@@ -3422,10 +3427,12 @@ logicalKindSubst sig c g g' k0 e0 (TAll _ mf KType b) sub lth (LKAllType km kb) 
                     (lthWk sig g' e0 lth)
                     kb
                 )
-logicalKindSubst sig c g g' k0 e0 (TCoArr t1 t2 b) sub lth (LKCoArr k1 k2 kb) =
+logicalKindSubst sig c g g' k0 e0 (TCoArr kk1 kk2 t1 t2 b) sub lth (LKCoArr wrk1 wrk2 k1 k2 kb) =
     case shiftCohEvidence Zero k0 e0 of
         Refl ->
             LKCoArr
+                (wfResultKindSubst sig c g g' k0 e0 kk1 sub wrk1)
+                (wfResultKindSubst sig c g g' k0 e0 kk2 sub wrk2)
                 (kindSubst sig c g g' k0 e0 t1 sub k1)
                 (kindSubst sig c g g' k0 e0 t2 sub k2)
                 ( logicalKindSubst
@@ -3719,16 +3726,16 @@ red1ToRed0 _ _ _ (TPi ModeP vis mp a _) _ _ eq lrt (R1PiThunk (Is body) st _) =
             LKPi _ _ _ _ -> case eq of
                 Refl -> RedThunk (Is (ELamR ModeP vis mp a body)) (AVBareLamR (Is ModeP) (Is vis) (Is mp) (Is a) (Is body) st)
             LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-red1ToRed0 sig rt rsig (TCoArr t1 t2 b) s _ eq lrt (R1CoArr (Is body) st fn) =
+red1ToRed0 sig rt rsig (TCoArr _ _ t1 t2 b) s _ eq lrt (R1CoArr (Is body) st fn) =
     case lrt of
         LLiftedResult k -> case k of
-            LKCoArr _ _ kb -> case eq of
+            LKCoArr _ _ _ _ kb -> case eq of
                 Refl ->
                     RedCoArr
                         (Is (ECoLam t1 t2 body))
                         (CAVBare (Is t1) (Is t2) (Is body) st)
                         ( \(Is co) dCoApp -> case dCoApp of
-                            TyCoApp (TyCoLam _ _ _ _) hco ->
+                            TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                 let vb = logicalKindToValidU sig rt rsig b (NTVCoer NTVNil) kb
                                     kbInst =
                                         logicalKindSubst
@@ -4446,10 +4453,10 @@ closeTAtAll c (SLCons k0 e0 rest) tm mf k b =
     case closeTAtAll (Succ c) rest tm mf k b of
         Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
 
-closeTAtCoArr :: foreach (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> closeTAt c sl (TCoArr t1 t2 b) :~: TCoArr (closeTAt c sl t1) (closeTAt c sl t2) (closeTAt (Succ c) sl b)
+closeTAtCoArr :: forall (k1 :: Kind) (k2 :: Kind). foreach (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> closeTAt c sl (TCoArr k1 k2 t1 t2 b) :~: TCoArr (closeKAt c sl k1) (closeKAt c sl k2) (closeTAt c sl t1) (closeTAt c sl t2) (closeTAt (Succ c) sl b)
 closeTAtCoArr _ SLNil _ _ _ = Refl
-closeTAtCoArr c (SLCons k0 e0 rest) t1 t2 b =
-    case closeTAtCoArr (Succ c) rest t1 t2 b of
+closeTAtCoArr @k1 @k2 c (SLCons k0 e0 rest) t1 t2 b =
+    case closeTAtCoArr @k1 @k2 (Succ c) rest t1 t2 b of
         Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
 
 closeTAtCoArrR :: foreach (c :: Nat) (sl :: SubList) (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> closeTAt c sl (TCoArrR t1 t2 b) :~: TCoArrR (closeTAt c sl t1) (closeTAt c sl t2) (closeTAt (Succ c) sl b)
@@ -4823,7 +4830,7 @@ plusSuccR' (Succ m) n = case plusSuccR' m n of Refl -> Refl
 substSlotPisNil' :: foreach (c :: Nat) (s :: Repl) (slots :: List Slot) -> substSlotPis c s slots [] :~: []
 substSlotPisNil' _ _ [] = Refl
 substSlotPisNil' c s (SEx _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
-substSlotPisNil' c s (SEq _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
+substSlotPisNil' c s (SEq _ _ _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil' c s (SEqR _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil' c s (SPrimField _ : slots) = substSlotPisNil' c s slots
 substSlotPisNil' c s (SSizeOrd _ _ _ _ : slots) = substSlotPisNil' c s slots
@@ -4843,14 +4850,16 @@ substGAltTyEnv' c k0 e0 ur (SEx k : slots) pis env r = case shiftCohEvidence Zer
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUK Zero c k0 e0 ur env k of
                         Refl -> Refl
-substGAltTyEnv' c k0 e0 ur (SEq (MkEqn l rt') : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
+substGAltTyEnv' c k0 e0 ur (SEq k1 k2 (MkEqn l rt') : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substGAltTyEnv' (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
-                    Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
-                        Refl -> case substParamsDUTy Zero c k0 e0 ur env rt' of
-                            Refl -> Refl
+                    Refl -> case substParamsDUK Zero c k0 e0 ur env k1 of
+                        Refl -> case substParamsDUK Zero c k0 e0 ur env k2 of
+                            Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
+                                Refl -> case substParamsDUTy Zero c k0 e0 ur env rt' of
+                                    Refl -> Refl
 substGAltTyEnv' c k0 e0 ur (SEqR (MkEqn l rt') : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substGAltTyEnv' (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (shiftArgs Zero env) (shiftTy Zero r) of
@@ -4902,8 +4911,8 @@ applyOrdSlotOrder (SEx (KFun _ _ _) : slots) f (x : xs) kos es = applyOrdSlotOrd
 applyOrdSlotOrder (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 applyOrdSlotOrder (SEx (KCoFun _ _ _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
 applyOrdSlotOrder (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
-applyOrdSlotOrder (SEq _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
-applyOrdSlotOrder (SEq _ : _) _ _ [] _ = Refl
+applyOrdSlotOrder (SEq _ _ _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
+applyOrdSlotOrder (SEq _ _ _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SEqR _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
 applyOrdSlotOrder (SEqR _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SSizeOrd _ _ _ _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
@@ -5050,7 +5059,7 @@ applyRedGAltM sig rt ws ls cm d keptArgs (SEx _ : slots) pis acc (x : xs) kos es
                                                             restScm
                                                             ifields
                                                             rStep
-applyRedGAltM sig rt ws ls cm d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -5452,7 +5461,7 @@ slotMultsPis ::
 slotMultsPis _ [] _ SlotMultsNil = Is []
 slotMultsPis q (SEx _ : slots) env (SlotMultsEx rest) =
     slotMultsPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) rest
-slotMultsPis q (SEq _ : slots) env (SlotMultsEq rest) =
+slotMultsPis q (SEq _ _ _ : slots) env (SlotMultsEq rest) =
     slotMultsPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) rest
 slotMultsPis q (SEqR _ : slots) env (SlotMultsEqR rest) =
     slotMultsPis (shiftTy Zero q) slots (shiftArgs Zero env) rest
@@ -5682,7 +5691,7 @@ isLevel (LKArr _ _ _ kb) = isLevel kb
 isLevel (LKPi _ _ _ kb) = isLevel kb
 isLevel (LKAllIdx _ _ kb) = isLevel kb
 isLevel (LKAllType _ _) = Is L1
-isLevel (LKCoArr _ _ kb) = isLevel kb
+isLevel (LKCoArr _ _ _ _ kb) = isLevel kb
 isLevel (LKCoArrR _ _ kb) = isLevel kb
 isLevel (LKConApp _ _ _ _) = Is L0
 isLevel (LK0To1 _) = Is L1

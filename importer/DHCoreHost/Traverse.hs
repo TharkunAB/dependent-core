@@ -163,7 +163,7 @@ traverseDeclsCon f (MkCon slots) = MkCon <$> traverse (traverseDeclsSlot f) slot
 -- | Traverse all declaration indices inside a constructor slot.
 traverseDeclsSlot :: (Applicative f) => (Nat -> f Nat) -> Slot -> f Slot
 traverseDeclsSlot f (SEx k) = SEx <$> traverseDeclsKind f k
-traverseDeclsSlot f (SEq (MkEqn l r)) = SEq <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
+traverseDeclsSlot f (SEq k1 k2 (MkEqn l r)) = SEq <$> traverseDeclsKind f k1 <*> traverseDeclsKind f k2 <*> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
 traverseDeclsSlot f (SEqR (MkEqn l r)) = SEqR <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
 traverseDeclsSlot f (SField mp t) = SField <$> traverseDeclsTy f mp <*> traverseDeclsTy f t
 traverseDeclsSlot _ (SPrimField p) = pure (SPrimField p)
@@ -232,13 +232,13 @@ traverseDeclsTy _ TSizeInfty = pure TSizeInfty
 traverseDeclsTy f (TSizeLt s i j) = TSizeLt s <$> traverseDeclsTy f i <*> traverseDeclsTy f j
 traverseDeclsTy f (TSizeLe s i j) = TSizeLe s <$> traverseDeclsTy f i <*> traverseDeclsTy f j
 traverseDeclsTy f (TSizeSub a b) = TSizeSub <$> traverseDeclsTy f a <*> traverseDeclsTy f b
-traverseDeclsTy f (TDelayed s i fn) = TDelayed s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn
+traverseDeclsTy f (TDelayed s mf i fn) = TDelayed s <$> traverseDeclsTy f mf <*> traverseDeclsTy f i <*> traverseDeclsTy f fn
 traverseDeclsTy f (TSizeArr p b) = TSizeArr <$> traverseDeclsTy f p <*> traverseDeclsTy f b
 traverseDeclsTy f (TArr tm m mp a b) = TArr tm <$> traverseDeclsTy f m <*> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsTy f b
 traverseDeclsTy f (TAll tm m k b) = TAll tm <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsTy f b
 traverseDeclsTy f (TExists fl k b) = TExists fl <$> traverseDeclsKind f k <*> traverseDeclsTy f b
 traverseDeclsTy f (TPi tm vis mp a b) = TPi tm vis <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsTy f b
-traverseDeclsTy f (TCoArr t1 t2 b) = TCoArr <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsTy f b
+traverseDeclsTy f (TCoArr k1 k2 t1 t2 b) = TCoArr <$> traverseDeclsKind f k1 <*> traverseDeclsKind f k2 <*> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsTy f b
 traverseDeclsTy f (TCoArrR t1 t2 b) = TCoArrR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsTy f b
 traverseDeclsTy f (TCon d) = TCon <$> f d
 traverseDeclsTy f (TFam fam args) = TFam <$> f fam <*> traverse (traverseDeclsTy f) args
@@ -261,6 +261,7 @@ traverseDeclsKCo f (KCoTy c) = KCoTy <$> traverseDeclsCo f c
 traverseDeclsKCo f (KCoFunK cm k1 k2) = KCoFunK <$> traverseDeclsCo f cm <*> traverseDeclsKCo f k1 <*> traverseDeclsKCo f k2
 traverseDeclsKCo f (KCoCoFun e1 e2 kb) = KCoCoFun <$> traverseDeclsCo f e1 <*> traverseDeclsCo f e2 <*> traverseDeclsKCo f kb
 traverseDeclsKCo f (KCoAllDom rco) = KCoAllDom <$> traverseDeclsRCo f rco
+traverseDeclsKCo f (KCoKind co) = KCoKind <$> traverseDeclsCo f co
 
 -- | Traverse all declaration indices inside a nominal coercion.
 traverseDeclsCo :: (Applicative f) => (Nat -> f Nat) -> Co -> f Co
@@ -475,7 +476,7 @@ traverseDeclsCloseCoTarget f (CCTCon d pre post plans) =
         <*> traverse (traverseDeclsTy f) pre
         <*> traverse (traverseDeclsTy f) post
         <*> traverse (traverse (traverseDeclsCloseCoSlot f)) plans
-traverseDeclsCloseCoTarget f (CCTDelay fn) = CCTDelay <$> traverseDeclsTy f fn
+traverseDeclsCloseCoTarget f (CCTDelay mf fn) = CCTDelay <$> traverseDeclsTy f mf <*> traverseDeclsTy f fn
 traverseDeclsCloseCoTarget f (CCTArr tm mf mp a tgt) =
     CCTArr tm
         <$> traverseDeclsTy f mf
@@ -694,7 +695,7 @@ traverseVarsTy _ _ TSizeInfty = pure TSizeInfty
 traverseVarsTy f c (TSizeLt s i j) = TSizeLt s <$> traverseVarsTy f c i <*> traverseVarsTy f c j
 traverseVarsTy f c (TSizeLe s i j) = TSizeLe s <$> traverseVarsTy f c i <*> traverseVarsTy f c j
 traverseVarsTy f c (TSizeSub a b) = TSizeSub <$> traverseVarsTy f c a <*> traverseVarsTy f c b
-traverseVarsTy f c (TDelayed s i fn) = TDelayed s <$> traverseVarsTy f c i <*> traverseVarsTy f c fn
+traverseVarsTy f c (TDelayed s mf i fn) = TDelayed s <$> traverseVarsTy f c mf <*> traverseVarsTy f c i <*> traverseVarsTy f c fn
 traverseVarsTy f c (TSizeArr p b) = TSizeArr <$> traverseVarsTy f c p <*> traverseVarsTy f c b
 traverseVarsTy f c (TVar x) = TVar <$> f c x
 traverseVarsTy f c (TArr tm mf mp a b) = TArr tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c mp <*> traverseVarsTy f c a <*> traverseVarsTy f c b
@@ -703,8 +704,8 @@ traverseVarsTy f c (TAll tm mf ka b) =
 traverseVarsTy f c (TExists flag ka b) =
     TExists flag <$> traverseVarsKind f c ka <*> traverseVarsTy f (c + 1) b
 traverseVarsTy f c (TPi tm vis mp a b) = TPi tm vis <$> traverseVarsTy f c mp <*> traverseVarsTy f c a <*> traverseVarsTy f (c + 1) b
-traverseVarsTy f c (TCoArr t1 t2 b) =
-    TCoArr <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (TCoArr k1 k2 t1 t2 b) =
+    TCoArr <$> traverseVarsKind f c k1 <*> traverseVarsKind f c k2 <*> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsTy f (c + 1) b
 traverseVarsTy f c (TCoArrR t1 t2 b) =
     TCoArrR <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsTy f (c + 1) b
 traverseVarsTy f c (THidden p) = THidden <$> traverseVarsExpr f c p
@@ -730,6 +731,7 @@ traverseVarsKCo f c (KCoFunK cm k1 k2) =
 traverseVarsKCo f c (KCoCoFun e1 e2 kb) =
     KCoCoFun <$> traverseVarsCo f c e1 <*> traverseVarsCo f c e2 <*> traverseVarsKCo f (c + 1) kb
 traverseVarsKCo f c (KCoAllDom rco) = KCoAllDom <$> traverseVarsRCo f c rco
+traverseVarsKCo f c (KCoKind co) = KCoKind <$> traverseVarsCo f c co
 
 -- | Traverse de Bruijn variables inside a nominal coercion with the current binder depth.
 traverseVarsCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Co -> f Co
@@ -949,7 +951,7 @@ traverseVarsCloseCoTarget f c (CCTCon d pre post plans) =
         <$> traverse (traverseVarsTy f c) pre
         <*> traverse (traverseVarsTy f c) post
         <*> traverse (traverse (traverseVarsCloseCoSlot f c)) plans
-traverseVarsCloseCoTarget f c (CCTDelay fn) = CCTDelay <$> traverseVarsTy f c fn
+traverseVarsCloseCoTarget f c (CCTDelay mf fn) = CCTDelay <$> traverseVarsTy f c mf <*> traverseVarsTy f c fn
 traverseVarsCloseCoTarget f c (CCTArr tm mf mp a tgt) =
     CCTArr tm
         <$> traverseVarsTy f c mf

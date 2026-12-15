@@ -80,7 +80,7 @@ lookupNthMay (LThere l) = case lookupNthMay l of
 slotsPushTy :: List Slot -> Ty
 slotsPushTy [] = TMatchability
 slotsPushTy (SEx k : slots) = TAll ModeP (TTm (EMatch Unmatchable)) k (slotsPushTy slots)
-slotsPushTy (SEq (MkEqn l rt) : slots) = TCoArr l rt (slotsPushTy slots)
+slotsPushTy (SEq k1 k2 (MkEqn l rt) : slots) = TCoArr k1 k2 l rt (slotsPushTy slots)
 slotsPushTy (SEqR (MkEqn l rt) : slots) = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany l (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany rt (slotsPushTy slots))
 slotsPushTy (SPrimField _ : slots) = slotsPushTy slots
 slotsPushTy (SSizeOrd rel s l rt : slots) = TSizeArr (sizeOrdPred rel s l rt) (slotsPushTy slots)
@@ -147,8 +147,8 @@ kpushXs (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushXs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
     TCast x (KCoAllDom (RCoSub c)) : kpushXs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushXs (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
-kpushXs (SEq _ : slots) c xs (ko : kos) es = kpushXs slots (kpushNextEq c ko) xs kos es
-kpushXs (SEq _ : _) _ _ [] _ = []
+kpushXs (SEq _ _ _ : slots) c xs (ko : kos) es = kpushXs slots (kpushNextEq c ko) xs kos es
+kpushXs (SEq _ _ _ : _) _ _ [] _ = []
 kpushXs (SEqR _ : slots) c xs (_ : kos) es = kpushXs slots (CoCod (CoCod c)) xs kos es
 kpushXs (SEqR _ : _) _ _ [] _ = []
 kpushXs (SPrimField _ : slots) c xs kos (_ : es) = kpushXs slots c xs kos es
@@ -176,8 +176,8 @@ kpushKos (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushKos (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
     kpushKos slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushKos (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
-kpushKos (SEq _ : slots) c xs (ko : kos) es = kpushCoNom c ko : kpushKos slots (kpushNextEq c ko) xs kos es
-kpushKos (SEq _ : _) _ _ [] _ = []
+kpushKos (SEq _ _ _ : slots) c xs (ko : kos) es = kpushCoNom c ko : kpushKos slots (kpushNextEq c ko) xs kos es
+kpushKos (SEq _ _ _ : _) _ _ [] _ = []
 kpushKos (SEqR _ : slots) c xs (ko : kos) es = kpushCoRep c ko : kpushKos slots (CoCod (CoCod c)) xs kos es
 kpushKos (SEqR _ : _) _ _ [] _ = []
 kpushKos (SPrimField _ : slots) c xs kos (_ : es) = kpushKos slots c xs kos es
@@ -205,8 +205,8 @@ kpushEs (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
     kpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushEs (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
-kpushEs (SEq _ : slots) c xs (ko : kos) es = kpushEs slots (kpushNextEq c ko) xs kos es
-kpushEs (SEq _ : _) _ _ [] _ = []
+kpushEs (SEq _ _ _ : slots) c xs (ko : kos) es = kpushEs slots (kpushNextEq c ko) xs kos es
+kpushEs (SEq _ _ _ : _) _ _ [] _ = []
 kpushEs (SEqR _ : slots) c xs (_ : kos) es = kpushEs slots (CoCod (CoCod c)) xs kos es
 kpushEs (SEqR _ : _) _ _ [] _ = []
 kpushEs (SPrimField _ : slots) c xs kos (e : es) = e : kpushEs slots c xs kos es
@@ -241,7 +241,7 @@ pushXsR (SEx (KFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco
 pushXsR (SEx (KCoFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
     TCast x (KCoAllDom (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KCoFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
-pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
+pushXsR (SEq _ _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SSizeOrd _ _ _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SField _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
@@ -255,13 +255,13 @@ pushKosR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots 
 pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEx (KCoFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
+pushKosR (SEq _ _ _ : slots) j rco xs k (c : kos) es kos0 es0 =
     pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SEqR _ : slots) j rco xs k (c : kos) es kos0 es0 =
     pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SSizeOrd _ _ _ _ : slots) j rco xs k (c : kos) es kos0 es0 =
     pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushKosR (SEq _ _ _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosR (SSizeOrd _ _ _ _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosR (SField _ _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
@@ -277,10 +277,10 @@ pushEsR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j 
 pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEx (KCoFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+pushEsR (SEq _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SSizeOrd _ _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushEsR (SEq _ _ _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SSizeOrd _ _ _ _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SField _ _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
@@ -343,10 +343,10 @@ applySlots :: List Slot -> Expr -> List Ty -> List RArg -> List Expr -> Expr
 applySlots [] f _ _ _ = f
 applySlots (SEx _ : slots) f (x : xs) kos es = applySlots slots (ETApp f x) xs kos es
 applySlots (SEx _ : _) f [] _ _ = f
-applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
+applySlots (SEq _ _ _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
 applySlots (SEqR _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
 applySlots (SSizeOrd _ _ _ _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
-applySlots (SEq _ : _) f _ [] _ = f
+applySlots (SEq _ _ _ : _) f _ [] _ = f
 applySlots (SEqR _ : _) f _ [] _ = f
 applySlots (SSizeOrd _ _ _ _ : _) f _ [] _ = f
 applySlots (SField _ _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
@@ -570,13 +570,13 @@ liftSizeMonoEv _ sOut envLo _ _ TSizeInfty = SOrdReflLe sOut (substParamsD Zero 
 liftSizeMonoEv _ sOut envLo _ _ (TSizeLt s i j) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeLt s i j))
 liftSizeMonoEv _ sOut envLo _ _ (TSizeLe s i j) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeLe s i j))
 liftSizeMonoEv _ sOut envLo _ _ (TSizeSub a b) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeSub a b))
-liftSizeMonoEv _ sOut envLo _ _ (TDelayed s i f) = SOrdReflLe sOut (substParamsD Zero envLo (TDelayed s i f))
+liftSizeMonoEv _ sOut envLo _ _ (TDelayed s mf i f) = SOrdReflLe sOut (substParamsD Zero envLo (TDelayed s mf i f))
 liftSizeMonoEv _ sOut envLo _ _ (TSizeArr p b) = SOrdReflLe sOut (substParamsD Zero envLo (TSizeArr p b))
 liftSizeMonoEv _ sOut envLo _ _ (TArr tm mf mp a b) = SOrdReflLe sOut (substParamsD Zero envLo (TArr tm mf mp a b))
 liftSizeMonoEv _ sOut envLo _ _ (TAll tm mf k b) = SOrdReflLe sOut (substParamsD Zero envLo (TAll tm mf k b))
 liftSizeMonoEv _ sOut envLo _ _ (TExists fl k b) = SOrdReflLe sOut (substParamsD Zero envLo (TExists fl k b))
 liftSizeMonoEv _ sOut envLo _ _ (TPi tm vis mp a b) = SOrdReflLe sOut (substParamsD Zero envLo (TPi tm vis mp a b))
-liftSizeMonoEv _ sOut envLo _ _ (TCoArr a b c) = SOrdReflLe sOut (substParamsD Zero envLo (TCoArr a b c))
+liftSizeMonoEv _ sOut envLo _ _ (TCoArr k1 k2 a b c) = SOrdReflLe sOut (substParamsD Zero envLo (TCoArr k1 k2 a b c))
 liftSizeMonoEv _ sOut envLo _ _ (TCoArrR a b c) = SOrdReflLe sOut (substParamsD Zero envLo (TCoArrR a b c))
 liftSizeMonoEv _ sOut envLo _ _ (TCon d) = SOrdReflLe sOut (substParamsD Zero envLo (TCon d))
 liftSizeMonoEv _ sOut envLo _ _ (TFam f as) = SOrdReflLe sOut (substParamsD Zero envLo (TFam f as))
@@ -654,10 +654,10 @@ pushSizeSubTy sig x dir envA envB ev (TArr tm mf mp a b) =
             (pushSizeSubTy sig x dir envA envB ev b)
         )
         (freshFlagTy x (TArr tm mf mp a b))
-pushSizeSubTy _ x _ envA envB ev (TDelayed s bound fn) =
+pushSizeSubTy _ x _ envA envB ev (TDelayed s mf bound fn) =
     pushSizeSubOrRefl
         envA
-        (TDelayed s bound fn)
+        (TDelayed s mf bound fn)
         ( SubDelay
             s
             (substParamsD Zero envA bound)
@@ -667,7 +667,7 @@ pushSizeSubTy _ x _ envA envB ev (TDelayed s bound fn) =
             (liftSizeMonoEv x s envB envA ev bound)
             (SubRefl (TApp (shiftTy Zero (shiftTy Zero (substParamsD Zero envA fn))) (TVar (Succ Zero))))
         )
-        (freshFlagTy x (TDelayed s bound fn))
+        (freshFlagTy x (TDelayed s mf bound fn))
 pushSizeSubTy sig x dir envA envB ev (TApp f1 f2) =
     pushSizeSubOrRefl
         envA
@@ -694,7 +694,7 @@ pushSizeSubTy _ _ _ envA _ _ (TSizeArr p b) = SubRefl (substParamsD Zero envA (T
 pushSizeSubTy _ _ _ envA _ _ (TAll tm mf k b) = SubRefl (substParamsD Zero envA (TAll tm mf k b))
 pushSizeSubTy _ _ _ envA _ _ (TExists fl k b) = SubRefl (substParamsD Zero envA (TExists fl k b))
 pushSizeSubTy _ _ _ envA _ _ (TPi tm vis mp a b) = SubRefl (substParamsD Zero envA (TPi tm vis mp a b))
-pushSizeSubTy _ _ _ envA _ _ (TCoArr a b c) = SubRefl (substParamsD Zero envA (TCoArr a b c))
+pushSizeSubTy _ _ _ envA _ _ (TCoArr k1 k2 a b c) = SubRefl (substParamsD Zero envA (TCoArr k1 k2 a b c))
 pushSizeSubTy _ _ _ envA _ _ (TCoArrR a b c) = SubRefl (substParamsD Zero envA (TCoArrR a b c))
 pushSizeSubTy _ _ _ envA _ _ (TCon d) = SubRefl (substParamsD Zero envA (TCon d))
 pushSizeSubTy _ _ _ envA _ _ (TFam f as) = SubRefl (substParamsD Zero envA (TFam f as))
@@ -713,11 +713,11 @@ pushSizeSubKos dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
     pushSizeSubKos dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
 pushSizeSubKos dir x envA envB ev (SEx _ : slots) [] kos es =
     pushSizeSubKos dir (Succ x) envA envB ev slots [] kos es
-pushSizeSubKos dir x envA envB ev (SEq _ : slots) xs (ko@(RANom c) : kos) es =
+pushSizeSubKos dir x envA envB ev (SEq _ _ _ : slots) xs (ko@(RANom c) : kos) es =
     ko : pushSizeSubKos dir (Succ x) (ArgCo c : envA) (ArgCo c : envB) ev slots xs kos es
-pushSizeSubKos dir x envA envB ev (SEq _ : slots) xs (ko : kos) es =
+pushSizeSubKos dir x envA envB ev (SEq _ _ _ : slots) xs (ko : kos) es =
     ko : pushSizeSubKos dir (Succ x) envA envB ev slots xs kos es
-pushSizeSubKos _ _ _ _ _ (SEq _ : _) _ [] _ = []
+pushSizeSubKos _ _ _ _ _ (SEq _ _ _ : _) _ [] _ = []
 pushSizeSubKos dir x envA envB ev (SEqR _ : slots) xs (ko : kos) es =
     ko : pushSizeSubKos dir x envA envB ev slots xs kos es
 pushSizeSubKos _ _ _ _ _ (SEqR _ : _) _ [] _ = []
@@ -747,11 +747,11 @@ pushSizeSubEs sig dir x envA envB ev (SEx _ : slots) (ty : xs) kos es =
     pushSizeSubEs sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es
 pushSizeSubEs sig dir x envA envB ev (SEx _ : slots) [] kos es =
     pushSizeSubEs sig dir (Succ x) envA envB ev slots [] kos es
-pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs (RANom c : kos) es =
+pushSizeSubEs sig dir x envA envB ev (SEq _ _ _ : slots) xs (RANom c : kos) es =
     pushSizeSubEs sig dir (Succ x) (ArgCo c : envA) (ArgCo c : envB) ev slots xs kos es
-pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs (_ : kos) es =
+pushSizeSubEs sig dir x envA envB ev (SEq _ _ _ : slots) xs (_ : kos) es =
     pushSizeSubEs sig dir (Succ x) envA envB ev slots xs kos es
-pushSizeSubEs sig dir x envA envB ev (SEq _ : slots) xs [] es =
+pushSizeSubEs sig dir x envA envB ev (SEq _ _ _ : slots) xs [] es =
     pushSizeSubEs sig dir (Succ x) envA envB ev slots xs [] es
 pushSizeSubEs sig dir x envA envB ev (SEqR _ : slots) xs (_ : kos) es =
     pushSizeSubEs sig dir x envA envB ev slots xs kos es

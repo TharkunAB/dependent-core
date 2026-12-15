@@ -13,6 +13,7 @@ module DHCore.Dep.Rel (
     toIrrelAltsR (..),
     toIrrelLitBranches (..),
     relWkWfKind (..),
+    relWkWfResultKind (..),
     relWkKind (..),
     relWkKArgs (..),
     relWkKCo (..),
@@ -29,6 +30,7 @@ module DHCore.Dep.Rel (
     relWkTrace (..),
     rxTy (..),
     rxKind (..),
+    rxWfResultKind (..),
     rxKArgs (..),
     rxCo (..),
     rxRCo (..),
@@ -77,7 +79,7 @@ toIrrel (TyApp df de) = TyApp (toIrrel df) (toIrrel de)
 toIrrel (TyAppR df de) = TyAppR (toIrrel df) (toIrrel de)
 toIrrel (TyTLam wk kb de) = TyTLam wk kb (toIrrel de)
 toIrrel (TyTApp de kt) = TyTApp (toIrrel de) kt
-toIrrel (TyCoLam k1 k2 kb de) = TyCoLam k1 k2 kb (toIrrel de)
+toIrrel (TyCoLam wrk1 wrk2 k1 k2 kb de) = TyCoLam wrk1 wrk2 k1 k2 kb (toIrrel de)
 toIrrel (TyCoLamR k1 k2 kb de) = TyCoLamR k1 k2 kb (toIrrel de)
 toIrrel (TyPack ks kw de) = TyPack ks kw (toIrrel de)
 toIrrel (TyUnpack kpi trk k p b) = TyUnpack kpi trk k (toIrrel p) (toIrrel b)
@@ -111,7 +113,7 @@ toIrrel (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop kp ir kr (toIrrel de
 toIrrel (TySizeSubLam ka kb ir kr de) = TySizeSubLam ka kb ir kr (toIrrel de)
 toIrrel (TySizeOrdApp df dev) = TySizeOrdApp (toIrrel df) dev
 toIrrel (TySizeSubApp df dsc) = TySizeSubApp (toIrrel df) dsc
-toIrrel (TyDelay ki kf dg) = TyDelay ki kf (toIrrel dg)
+toIrrel (TyDelay kmf ki kf dg) = TyDelay kmf ki kf (toIrrel dg)
 toIrrel (TyForce dd kj dev) = TyForce (toIrrel dd) kj dev
 toIrrel (TyCoerceSize de dsc) = TyCoerceSize (toIrrel de) dsc
 toIrrel (TyCloseCo ok dbody) = TyCloseCo ok (toIrrel dbody)
@@ -145,6 +147,10 @@ toIrrelLitBranches (LBCons de ds) = LBCons (toIrrel de) (toIrrelLitBranches ds)
 -- | A kind well-formedness derivation holds in @Rel(Γ)@.
 relWkWfKind :: foreach (g :: List Entry) -> WfKind sig g k -> WfKind sig (relCtx g) k
 relWkWfKind g d = rxWfKind (relaxAll g) d
+
+-- | A result-kind well-formedness derivation holds in @Rel(Γ)@.
+relWkWfResultKind :: foreach (g :: List Entry) -> WfResultKind sig g k -> WfResultKind sig (relCtx g) k
+relWkWfResultKind g d = rxWfResultKind (relaxAll g) d
 
 -- | A kinding derivation holds in @Rel(Γ)@.
 relWkKind :: foreach (g :: List Entry) -> HasKind sig g t k -> HasKind sig (relCtx g) t k
@@ -210,6 +216,12 @@ rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
 rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
 rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWfKind (RSame r) wk2) trk
 
+-- | Result-kind well-formedness in a relaxed context.
+rxWfResultKind :: Relax g g' -> WfResultKind sig g k -> WfResultKind sig g' k
+rxWfResultKind r (WRKBind wk) = WRKBind (rxWfKind r wk)
+rxWfResultKind _ WRKUnboxed = WRKUnboxed
+rxWfResultKind r (WRKSoloIndex hf) = WRKSoloIndex (rxKind r hf)
+
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
 rxKind _ KMatchability = KMatchability
@@ -227,7 +239,7 @@ rxKind _ KSizeInfty = KSizeInfty
 rxKind r (KSizeLt ki kj) = KSizeLt (rxKind r ki) (rxKind r kj)
 rxKind r (KSizeLe ki kj) = KSizeLe (rxKind r ki) (rxKind r kj)
 rxKind r (KSizeSub ka kb) = KSizeSub (rxKind r ka) (rxKind r kb)
-rxKind r (KDelayed ki kf) = KDelayed (rxKind r ki) (rxKind r kf)
+rxKind r (KDelayed kmf ki kf) = KDelayed (rxKind r kmf) (rxKind r ki) (rxKind r kf)
 rxKind r (KSizeArr kp kb) = KSizeArr (rxKind r kp) (rxKind r kb)
 rxKind r (KVarT l) = case lookupRelax r l of
     RLSame l' -> KVarT l'
@@ -246,7 +258,7 @@ rxKind r (KArr km kpi ka kb) = KArr (rxKind r km) (rxKind r kpi) (rxKind r ka) (
 rxKind r (KAll km wk kb) = KAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KExists wk kb) = KExists (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi canonical kpi ka kb) = KPi canonical (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) kb)
-rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
+rxKind r (KCoArr wrk1 wrk2 k1 k2 kb) = KCoArr (rxWfResultKind r wrk1) (rxWfResultKind r wrk2) (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCoArrR k1 k2 kb) = KCoArrR (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KHidden trk dp) = case relaxRel r of Refl -> KHidden trk dp
 rxKind r (KFamily l ka) = KFamily l (rxKArgs r ka)
@@ -270,9 +282,9 @@ rxKFields _ KFieldsNil = KFieldsNil
 rxKFields r (KFieldsCons k ks) = KFieldsCons (rxKind r k) (rxKFields r ks)
 
 -- | Context relaxation preserves nominal head matchability.
-rxMatchHead :: Relax g g' -> MatchHead sig g f -> MatchHead sig g' f
-rxMatchHead _ (MHRigid h) = MHRigid h
-rxMatchHead r (MHTyped hk) = MHTyped (rxKind r hk)
+rxMatchHeads :: Relax g g' -> MatchHeads sig g f1 f2 -> MatchHeads sig g' f1 f2
+rxMatchHeads _ (MHsRigid h1 h2) = MHsRigid h1 h2
+rxMatchHeads r (MHsSameKind hk1 hk2) = MHsSameKind (rxKind r hk1) (rxKind r hk2)
 
 -- | Kind coercions in a relaxed context.
 rxKCo :: Relax g g' -> KCoHas sig g kco k1 k2 -> KCoHas sig g' kco k1 k2
@@ -309,6 +321,7 @@ rxKCo r (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t1 t2 de1 de2 dk ad) =
         (rxKCo (RSame r) dk)
         ad
 rxKCo r (KCAllDom d) = KCAllDom (rxRCo r d)
+rxKCo r (KCKind hk1 hk2 wk1 wk2 d) = KCKind (rxKind r hk1) (rxKind r hk2) (rxWfKind r wk1) (rxWfKind r wk2) (rxCo r d)
 
 -- | Coercions in a relaxed context.
 rxCo :: Relax g g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
@@ -326,8 +339,8 @@ rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r
 rxCo r (CAppE d1 d2 de1 de2) = case relaxRel r of
     Refl -> CAppE (rxCo r d1) (rxCo r d2) de1 de2
 rxCo r (CCApp d0 k1 k2) = CCApp (rxCo r d0) (rxKind r k1) (rxKind r k2)
-rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
-rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
+rxCo r (CAppL hs d) = CAppL (rxMatchHeads r hs) (rxCo r d)
+rxCo r (CAppR hs d) = CAppR (rxMatchHeads r hs) (rxCo r d)
 rxCo r (CPro cs k1 k2) = CPro (rxCoArgs r cs) (rxKind r k1) (rxKind r k2)
 rxCo r (CStep st de dr) = case relaxRel r of
     Refl -> CStep st de dr
@@ -374,7 +387,7 @@ rxCo r (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
         ad
 rxCo r (CPiDom d) = CPiDom (rxCo r d)
 rxCo r (CDom v1 v2 d) = CDom v1 v2 (rxCo r d)
-rxCo r (CCod d) = CCod (rxCo r d)
+rxCo r (CCod d hb1 hb2 skt) = CCod (rxCo r d) (rxKind r hb1) (rxKind r hb2) skt
 rxCo r (CInst d darg kt1 kt2) = CInst (rxCo r d) (rxCo r darg) (rxKind r kt1) (rxKind r kt2)
 rxCo r (CInstR d darg kt1 kt2) = CInstR (rxCo r d) (rxCo r darg) (rxKind r kt1) (rxKind r kt2)
 rxCo r (CCoInst d d1 d2) = CCoInst (rxCo r d) (rxCo r d1) (rxCo r d2)
@@ -412,7 +425,7 @@ rxCo r (CSizeOrdLeR d) = CSizeOrdLeR (rxCo r d)
 rxCo r (CSizeSub d1 d2 ka1 ka2 kb1 kb2) = CSizeSub (rxCo r d1) (rxCo r d2) (rxKind r ka1) (rxKind r ka2) (rxKind r kb1) (rxKind r kb2)
 rxCo r (CSizeSubL d) = CSizeSubL (rxCo r d)
 rxCo r (CSizeSubR d) = CSizeSubR (rxCo r d)
-rxCo r (CDelayed d1 d2 ki1 ki2 kf1 kf2) = CDelayed (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kf1) (rxKind r kf2)
+rxCo r (CDelayed d1 d2 kmf1 kmf2 ki1 ki2 kf1 kf2) = CDelayed (rxCo r d1) (rxCo r d2) (rxKind r kmf1) (rxKind r kmf2) (rxKind r ki1) (rxKind r ki2) (rxKind r kf1) (rxKind r kf2)
 rxCo r (CDelayedSize d) = CDelayedSize (rxRCo r d)
 rxCo r (CDelayedFn d) = CDelayedFn (rxRCo r d)
 rxCo r (CSizeArr d1 d2 kp1 kp2 kb1 kb2) = CSizeArr (rxCo r d1) (rxCo r d2) (rxKind r kp1) (rxKind r kp2) (rxKind r kb1) (rxKind r kb2)
@@ -546,8 +559,8 @@ rxSizeSub r (SSubRefl ka) = SSubRefl (rxKind r ka)
 rxSizeSub r (SSubTrans d1 d2) = SSubTrans (rxSizeSub r d1) (rxSizeSub r d2)
 rxSizeSub r (SSubFun km kpi ka1 ka2 kb1 kb2 d1 d2) =
     SSubFun (rxKind r km) (rxKind r kpi) (rxKind r ka1) (rxKind r ka2) (rxKind r kb1) (rxKind r kb2) (rxSizeSub r d1) (rxSizeSub r d2)
-rxSizeSub r (SSubDelay ki kk kf kh dle dpw) =
-    SSubDelay (rxKind r ki) (rxKind r kk) (rxKind r kf) (rxKind r kh) (rxSizeOrd r dle) (rxSizeSub (RSame (RSame r)) dpw)
+rxSizeSub r (SSubDelay kmf1 kmf2 ki kk kf kh dle dpw) =
+    SSubDelay (rxKind r kmf1) (rxKind r kmf2) (rxKind r ki) (rxKind r kk) (rxKind r kf) (rxKind r kh) (rxSizeOrd r dle) (rxSizeSub (RSame (RSame r)) dpw)
 rxSizeSub r (SSubCov ld lk sl ka1 ka2 ki kj pc dev) =
     SSubCov ld lk sl (rxKind r ka1) (rxKind r ka2) (rxKind r ki) (rxKind r kj) pc (rxSizeOrd r dev)
 rxSizeSub r (SSubContra ld lk sl ka1 ka2 ki kj pc dev) =
@@ -567,7 +580,7 @@ rxCloseCoConsOk r (CCCConsFields ok rest) = CCCConsFields (rxCloseCoSlotsOk r ok
 rxCloseCoTargetOk :: Relax g g' -> CloseCoTargetOk sig g tgt -> CloseCoTargetOk sig g' tgt
 rxCloseCoTargetOk r (CCTOkCon ld lk sl kInf kFin csOk) =
     CCTOkCon ld lk sl (rxKind r kInf) (rxKind (RSame r) kFin) (rxCloseCoConsOk r csOk)
-rxCloseCoTargetOk r (CCTOkDelay kfn) = CCTOkDelay (rxKind r kfn)
+rxCloseCoTargetOk r (CCTOkDelay kmf kfn) = CCTOkDelay (rxKind r kmf) (rxKind r kfn)
 rxCloseCoTargetOk r (CCTOkArr kmf kmp ka okTgt) =
     CCTOkArr (rxKind r kmf) (rxKind r kmp) (rxKind r ka) (rxCloseCoTargetOk r okTgt)
 
@@ -596,7 +609,7 @@ rxTy r (TyApp df de) = TyApp (rxTy r df) (rxTy r de)
 rxTy r (TyAppR df de) = TyAppR (rxTy r df) (rxTy r de)
 rxTy r (TyTLam wk kb de) = TyTLam (rxWfKind r wk) (rxKind (RSame r) kb) (rxTy (RSame r) de)
 rxTy r (TyTApp de kt) = TyTApp (rxTy r de) (rxKind r kt)
-rxTy r (TyCoLam k1 k2 kb de) = TyCoLam (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb) (rxTy (RSame r) de)
+rxTy r (TyCoLam wrk1 wrk2 k1 k2 kb de) = TyCoLam (rxWfResultKind r wrk1) (rxWfResultKind r wrk2) (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb) (rxTy (RSame r) de)
 rxTy r (TyCoLamR k1 k2 kb de) = TyCoLamR (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb) (rxTy (RSame r) de)
 rxTy r (TyPack ks kw de) = TyPack (rxKind r ks) (rxKind r kw) (rxTy r de)
 rxTy rel (TyUnpack kpi trk k p b) = TyUnpack (rxKind rel kpi) trk (rxKind rel k) (rxTy rel p) (rxTy (RSame (RSame rel)) b)
@@ -630,7 +643,7 @@ rxTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (rxKind r kp) ir (rxK
 rxTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (rxKind r ka) (rxKind r kb) ir (rxKind r kr) (rxTy (RSame r) de)
 rxTy r (TySizeOrdApp df dev) = TySizeOrdApp (rxTy r df) (rxSizeOrd r dev)
 rxTy r (TySizeSubApp df dsc) = TySizeSubApp (rxTy r df) (rxSizeSub r dsc)
-rxTy r (TyDelay ki kf dg) = TyDelay (rxKind r ki) (rxKind r kf) (rxTy r dg)
+rxTy r (TyDelay kmf ki kf dg) = TyDelay (rxKind r kmf) (rxKind r ki) (rxKind r kf) (rxTy r dg)
 rxTy r (TyForce dd kj dev) = TyForce (rxTy r dd) (rxKind r kj) (rxSizeOrd r dev)
 rxTy r (TyCoerceSize de dsc) = TyCoerceSize (rxTy r de) (rxSizeSub r dsc)
 rxTy r (TyCloseCo ok dbody) = TyCloseCo (rxCloseCoTargetOk r ok) (rxTy (RSame r) dbody)

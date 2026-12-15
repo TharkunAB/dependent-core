@@ -17,10 +17,10 @@ import DHCore.Dep.Logical.Neutral (Ne (..))
 import DHCore.Dep.Logical.Open.Fundamental (fundamentalO)
 import DHCore.Dep.Logical.Open.Relation (World, worldId)
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubId)
-import DHCore.Dep.Logical.SubActionWk (shiftSL (..))
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actEntryAt (..), actTyAt (..))
+import DHCore.Dep.Logical.SubActionWk (shiftSL (..))
 import DHCore.Dep.Logical.SubstIdList
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Wk (Wk (WkId))
@@ -39,13 +39,14 @@ import GHC.Tuple (Unit)
 fixtureSig :: Sig
 fixtureSig =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
-    , MkDecl [KTy (TCon Zero), KTy (TCon Zero)]
+    , MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+    , MkDecl
+        [KTy (TCon Zero), KTy (TCon Zero)]
         [ MkCon
             [ SField TMultMany (TCon Zero)
             , SField TMultMany (TCon Zero)
-            , SEq (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
-            , SEq (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
+            , SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
+            , SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
             ]
         ]
     ]
@@ -120,22 +121,55 @@ testWorld f x y (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) expect =
                                                         subX = SSCons SSNil (SemHitO (HitRet (Is ox) (logicalToHasType fixtureSig lx)) LTHRet (SPRet boolKind redX))
                                                         subY = SSCons SSNil (SemHitO (HitRet (Is oy) (logicalToHasType fixtureSig ly)) LTHRet (SPRet boolKind redY))
                                                         one =
-                                                            pointwiseWitnessAt fixtureSig rt g [ERet (TCon Zero)]
+                                                            pointwiseWitnessAt
+                                                                fixtureSig
+                                                                rt
+                                                                g
+                                                                [ERet (TCon Zero)]
                                                                 (SLCons (RANom (CoRefl unitBody)) ox SLNil)
-                                                                (Succ Zero) pr (TCon Zero)
+                                                                (Succ Zero)
+                                                                pr
+                                                                (TCon Zero)
                                                                 (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) (EVar Zero)))
-                                                                (TVar Zero) ws ls lr wd subX logical
+                                                                (TVar Zero)
+                                                                ws
+                                                                ls
+                                                                lr
+                                                                wd
+                                                                subX
+                                                                logical
                                                         two =
-                                                            pointwiseWitnessAt fixtureSig rt g [ERet (TCon Zero)]
+                                                            pointwiseWitnessAt
+                                                                fixtureSig
+                                                                rt
+                                                                g
+                                                                [ERet (TCon Zero)]
                                                                 (SLCons (RANom (CoRefl unitBody)) oy SLNil)
-                                                                (Succ Zero) pr (TCon Zero)
+                                                                (Succ Zero)
+                                                                pr
+                                                                (TCon Zero)
                                                                 (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) (EVar Zero)))
-                                                                (TVar Zero) ws ls lr wd subY logical
-                                                     in checkInstances rt g
+                                                                (TVar Zero)
+                                                                ws
+                                                                ls
+                                                                lr
+                                                                wd
+                                                                subY
+                                                                logical
+                                                     in checkInstances
+                                                            rt
+                                                            g
                                                             (actEAt (Succ (Succ (Succ Zero))) Zero (SLCons (RANom (CoRefl unitBody)) ox SLNil) (EApp f (EVar Zero)))
-                                                            (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) ox)) (reflect ox)
+                                                            (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) ox))
+                                                            (reflect ox)
                                                             (actEAt (Succ (Succ (Succ Zero))) Zero (SLCons (RANom (CoRefl unitBody)) oy SLNil) (EApp f (EVar Zero)))
-                                                            (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) oy)) (reflect oy) ws wd one two expect
+                                                            (TTm (EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) oy))
+                                                            (reflect oy)
+                                                            ws
+                                                            wd
+                                                            one
+                                                            two
+                                                            expect
                                                 _ -> fail "identity changed a retained argument"
                                         _ -> fail "retained index lacks logical typing"
 

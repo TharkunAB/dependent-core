@@ -28,8 +28,8 @@ import DHCoreHost.Link
 import DHCoreHost.OHS
 import DHCoreHost.Traverse (declRefs, exprRefs, remapDecl, remapExpr, toNat)
 import Data.Graph (SCC (..), stronglyConnComp)
-import qualified Data.IntMap.Strict as Map
-import qualified Data.IntSet as Set
+import Data.IntMap.Strict qualified as Map
+import Data.IntSet qualified as Set
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -82,7 +82,7 @@ checkPointwiseInput sig b proof body arg wf domainDecl tag tagDecl typed input =
         TApp (TApp (TApp (TCon d) a) lhs) rhs -> case eqTy a (TCon b) of
             Just Refl -> case lookupAt sig d of
                 Just (Found decl declLookup) ->
-                    case sameDecl decl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
+                    case sameDecl decl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
                         Just Refl -> case eqTy (instTm body arg) (tConApp d [TCon b, lhs, rhs]) of
                             Just result -> applyMatch sig b d proof arg lhs rhs wf domainDecl tag tagDecl declLookup typed input result
                             Nothing -> fail "pointwise result changed"
@@ -107,7 +107,7 @@ applyMatch sig b d proof arg lhs rhs wf domainDecl tag tagDecl eqDecl typed inpu
     let roles = checkedRolesOf sig (logicalToWfSig wf)
      in case (checkKind sig roles [] lhs (KTy (TCon b)), checkKind sig roles [] rhs (KTy (TCon b))) of
             (Just leftKind, Just rightKind) ->
-                let arms = AltsCons (SlotMultsEq SlotMultsNil) (TyCoLam rightKind leftKind (KCon domainDecl) (TyCon (lookupAlgInd domainDecl) tagDecl KArgsNil SlotsNil)) AltsNil
+                let arms = AltsCons (SlotMultsEq SlotMultsNil) (TyCoLam (WRKBind (WfKTy (KCon domainDecl))) (WRKBind (WfKTy (KCon domainDecl))) rightKind leftKind (KCon domainDecl) (TyCon (lookupAlgInd domainDecl) tagDecl KArgsNil SlotsNil)) AltsNil
                     typing = TyCase KMultMany (logicalToHasType sig (LTyAppR typed input)) (lookupAlgInd eqDecl) (KArgsCons (KCon domainDecl) (KArgsCons leftKind (KArgsCons rightKind KArgsNil))) (LiftedResult (KCon domainDecl)) arms
                  in case logicalPointwiseMatch sig d TMultMany proof arg (TCon b) (TCon b) lhs rhs (ECon b tag [] [] [] [] []) wf eqDecl typed input Refl typing of
                         PointwiseMatch _ _ trace typeAfter -> do
@@ -141,14 +141,18 @@ sameCon a b = case a of
 
 sameSlot :: foreach (a :: Slot) (b :: Slot) -> Maybe (a :~: b)
 sameSlot a b = case a of
-    SEq u -> case b of
-        SEq v -> case u of
-            MkEqn ul ur -> case v of
-                MkEqn vl vr -> case eqTy ul vl of
-                    Just Refl -> case eqTy ur vr of
-                        Just Refl -> Just Refl
-                        Nothing -> Nothing
-                    Nothing -> Nothing
+    SEq k1 k2 u -> case b of
+        SEq k1' k2' v -> case eqKind k1 k1' of
+            Just Refl -> case eqKind k2 k2' of
+                Just Refl -> case u of
+                    MkEqn ul ur -> case v of
+                        MkEqn vl vr -> case eqTy ul vl of
+                            Just Refl -> case eqTy ur vr of
+                                Just Refl -> Just Refl
+                                Nothing -> Nothing
+                            Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
         _ -> Nothing
     SField am at -> case b of
         SField bm bt -> case eqTy am bm of

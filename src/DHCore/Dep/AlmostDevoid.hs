@@ -103,12 +103,10 @@ import DHCore.Dep.Desc.Mask (
  )
 import DHCore.Dep.Syntax (
     Co (..),
-    Expr,
     KCo (..),
     RArg (..),
     RCo (..),
     Repl (..),
-    Ty,
     replCo (..),
     replRCo (..),
     shiftCo (..),
@@ -129,7 +127,7 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Syntax.Desc (toDescE (..), toDescRepl (..), toDescTy (..))
 import DHCore.Dep.Syntax.DescLaws (toShiftE, toShiftRepl, toShiftTy, toSubstE, toSubstTy)
-import DHCore.Type (shiftVar (..), thick (..))
+import DHCore.Type (thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -256,6 +254,7 @@ data DevoidKCo m kco where
     DKCFun :: DevoidCo m cm -> DevoidKCo m kc1 -> DevoidKCo (False : m) kc2 -> DevoidKCo m (KCoFunK cm kc1 kc2)
     DKCCoFun :: DevoidCo m e1 -> DevoidCo m e2 -> DevoidKCo (False : m) kc -> DevoidKCo m (KCoCoFun e1 e2 kc)
     DKCAllDom :: DevoidRCo m rco -> DevoidKCo m (KCoAllDom rco)
+    DKCKind :: DevoidCo m co -> DevoidKCo m (KCoKind co)
 
 -- | Witness that a representational coercion uses no coercion variable marked @True@ in @m@.
 type DevoidRCo :: List Bool -> RCo -> Type
@@ -409,6 +408,7 @@ devoidKAllFalse m (KCoFunK cm kc1 kc2) af =
 devoidKAllFalse m (KCoCoFun e1 e2 kc) af =
     DKCCoFun (devoidAllFalse m e1 af) (devoidAllFalse m e2 af) (devoidKAllFalse (False : m) kc (AFCons af))
 devoidKAllFalse m (KCoAllDom rco) af = DKCAllDom (devoidRAllFalse m rco af)
+devoidKAllFalse m (KCoKind co) af = DKCKind (devoidAllFalse m co af)
 
 -- | Every representational coercion is devoid of an all-false mask.
 devoidRAllFalse :: foreach (m :: List Bool) (rco :: RCo) -> AllFalseMask m -> DevoidRCo m rco
@@ -608,6 +608,7 @@ devoidKUnion m1 m2 (KCoFunK cm kc1 kc2) (DKCFun m1d a1 b1) (DKCFun m2d a2 b2) =
 devoidKUnion m1 m2 (KCoCoFun e1 e2 kc) (DKCCoFun a1 b1 c1) (DKCCoFun a2 b2 c2) =
     DKCCoFun (devoidUnion m1 m2 e1 a1 a2) (devoidUnion m1 m2 e2 b1 b2) (devoidKUnion (False : m1) (False : m2) kc c1 c2)
 devoidKUnion m1 m2 (KCoAllDom rco) (DKCAllDom d1) (DKCAllDom d2) = DKCAllDom (devoidRUnion m1 m2 rco d1 d2)
+devoidKUnion m1 m2 (KCoKind co) (DKCKind d1) (DKCKind d2) = DKCKind (devoidUnion m1 m2 co d1 d2)
 
 -- | Combine two almost-devoid proofs on a representational coercion.
 devoidRUnion ::
@@ -788,6 +789,7 @@ devoidKShift c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
 devoidKShift c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
     DKCCoFun (devoidShift c m e1 d1) (devoidShift c m e2 d2) (devoidKShift (Succ c) (False : m) kc dk)
 devoidKShift c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRShift c m rco d)
+devoidKShift c m (KCoKind co) (DKCKind d) = DKCKind (devoidShift c m co d)
 
 -- | Shifting preserves 'DevoidRCo' with 'insertMask'.
 devoidRShift ::
@@ -962,6 +964,7 @@ devoidKShiftWith b c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
 devoidKShiftWith b c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
     DKCCoFun (devoidShiftWith b c m e1 d1) (devoidShiftWith b c m e2 d2) (devoidKShiftWith b (Succ c) (False : m) kc dk)
 devoidKShiftWith b c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRShiftWith b c m rco d)
+devoidKShiftWith b c m (KCoKind co) (DKCKind d) = DKCKind (devoidShiftWith b c m co d)
 
 -- | Shifting preserves 'DevoidRCo' with 'insertMaskWith'.
 devoidRShiftWith ::
@@ -1138,6 +1141,7 @@ devoidKUnshift c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
 devoidKUnshift c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
     DKCCoFun (devoidUnshift c m e1 d1) (devoidUnshift c m e2 d2) (devoidKUnshift (Succ c) (False : m) kc dk)
 devoidKUnshift c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRUnshift c m rco d)
+devoidKUnshift c m (KCoKind co) (DKCKind d) = DKCKind (devoidUnshift c m co d)
 
 -- | Strengthening reverses 'devoidRShift'.
 devoidRUnshift ::
@@ -1536,6 +1540,7 @@ devoidKSubst c m s (KCoCoFun e1 e2 kc) replacement (DKCCoFun d1 d2 dk) =
             dk
         )
 devoidKSubst c m s (KCoAllDom rco) replacement (DKCAllDom d) = DKCAllDom (devoidRSubst c m s rco replacement d)
+devoidKSubst c m s (KCoKind co) replacement (DKCKind d) = DKCKind (devoidSubst c m s co replacement d)
 
 -- | Substitution preserves 'DevoidRCo'.
 devoidRSubst ::
@@ -1747,6 +1752,7 @@ devoidKDec m (KCoFunK cm kc1 kc2) =
 devoidKDec m (KCoCoFun e1 e2 kc) =
     devoidDec m e1 >>=? \d1 -> devoidDec m e2 >>=? \d2 -> devoidKDec (False : m) kc >>=? \dk -> Just (DKCCoFun d1 d2 dk)
 devoidKDec m (KCoAllDom rco) = devoidRDec m rco >>=? \d -> Just (DKCAllDom d)
+devoidKDec m (KCoKind co) = devoidDec m co >>=? \d -> Just (DKCKind d)
 
 -- | Decide whether a representational coercion satisfies 'DevoidRCo' for mask @m@.
 devoidRDec :: foreach (m :: List Bool) (rco :: RCo) -> Maybe (DevoidRCo m rco)

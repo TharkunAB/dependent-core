@@ -24,6 +24,7 @@ module DHCore.Dep.Logical.Open.Relation (
     worldWk,
     worldNoTypeVar,
     worldNoCoer,
+    worldWfCtx,
     worldTarget,
     extTarget,
 
@@ -86,6 +87,7 @@ module DHCore.Dep.Logical.Open.Relation (
 ) where
 
 import DHCore.Dep.Context (NoCoer)
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.Neutral (NeVal (..), expandNeVal)
 import DHCore.Dep.Logical.Open.Steps
 import DHCore.Dep.Logical.Skeleton (
@@ -102,7 +104,7 @@ import DHCore.Dep.Logical.Skeleton (
     nthSkelInstOpen,
     skel0 (..),
  )
-import DHCore.Dep.Logical.Typing (Level (..), LogicalKind, LogicalRuntimeType, LogicalWfCtx)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalKind, LogicalRuntimeType, LogicalWfCtx, logicalWfCtxToWfCtx)
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), WkOk, compWk (..), compWkExt, wkEAt (..), wkExtOk, wkOkWk (..), wkTyAt (..))
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Sig
@@ -175,6 +177,10 @@ worldNoTypeVar (World _ _ ntv _) = ntv
 -- | The target of a world has no coercion variable.
 worldNoCoer :: World sig w g' g -> NoCoer g'
 worldNoCoer (World _ _ _ nc) = nc
+
+-- | The target context of a world is well-formed in the kernel.
+worldWfCtx :: foreach (sig :: Sig) -> World sig w g' g -> WfCtx sig g'
+worldWfCtx sig (World _ wf _ _) = logicalWfCtxToWfCtx sig wf
 
 -- | The target context of a world, as a value.
 worldTarget :: foreach (g :: List Entry) -> World sig w g' g -> Is g'
@@ -918,7 +924,7 @@ data Red1O sig rt t g e where
           HasType sig g' (ECoApp (wkEAt w Zero (ECoLam t1 t2 body)) co) res ->
           Red1O sig rt (instCo (wkTyAt w (Succ Zero) b) co) g' (ECoApp (wkEAt w Zero (ECoLam t1 t2 body)) co)
         ) ->
-        Red1O sig rt (TCoArr t1 t2 b) g e
+        Red1O sig rt (TCoArr k1 k2 t1 t2 b) g e
     R1CoArrR ::
         Is body ->
         StepsTo sig g e (ECoLamR t1 t2 body) ->

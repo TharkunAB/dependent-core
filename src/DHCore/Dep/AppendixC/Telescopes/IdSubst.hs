@@ -139,9 +139,10 @@ substParamsIdTy d p (I.TSizeLe _ x0 x1) = case substParamsIdTy d p x0 of
 substParamsIdTy d p (I.TSizeSub x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
-substParamsIdTy d p (I.TDelayed _ x0 x1) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdTy d p x1 of
-        Refl -> Refl
+substParamsIdTy d p (I.TDelayed _ mf x0 x1) = case substParamsIdTy d p mf of
+    Refl -> case substParamsIdTy d p x0 of
+        Refl -> case substParamsIdTy d p x1 of
+            Refl -> Refl
 substParamsIdTy d p (I.TSizeArr x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
@@ -165,10 +166,12 @@ substParamsIdTy d p (I.TPi _ _ x1 x2 x3) = case substParamsIdTy d p x1 of
     Refl -> case substParamsIdTy d p x2 of
         Refl -> case substParamsIdTy (Succ d) p x3 of
             Refl -> Refl
-substParamsIdTy d p (I.TCoArr x0 x1 x2) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdTy d p x1 of
-        Refl -> case substParamsIdTy (Succ d) p x2 of
-            Refl -> Refl
+substParamsIdTy d p (I.TCoArr k1 k2 x0 x1 x2) = case substParamsIdK d p k1 of
+    Refl -> case substParamsIdK d p k2 of
+        Refl -> case substParamsIdTy d p x0 of
+            Refl -> case substParamsIdTy d p x1 of
+                Refl -> case substParamsIdTy (Succ d) p x2 of
+                    Refl -> Refl
 substParamsIdTy d p (I.TCoArrR x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> case substParamsIdTy (Succ d) p x2 of
@@ -422,6 +425,8 @@ substParamsIdKCo d p (I.KCoCoFun x0 x1 x2) = case substParamsIdCo d p x0 of
         Refl -> case substParamsIdKCo (Succ d) p x2 of
             Refl -> Refl
 substParamsIdKCo d p (I.KCoAllDom x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
+substParamsIdKCo d p (I.KCoKind x0) = case substParamsIdCo d p x0 of
     Refl -> Refl
 
 -- | Identity parameter substitution on a list of scoped nominal coercions.
@@ -693,8 +698,9 @@ substParamsIdCloseCoTarget d p (I.CCTCon _ pre post plans) = case substParamsIdT
     Refl -> case substParamsIdTys d p post of
         Refl -> case substParamsIdCloseCoPlans d p plans of
             Refl -> Refl
-substParamsIdCloseCoTarget d p (I.CCTDelay fn) = case substParamsIdTy d p fn of
-    Refl -> Refl
+substParamsIdCloseCoTarget d p (I.CCTDelay mf fn) = case substParamsIdTy d p mf of
+    Refl -> case substParamsIdTy d p fn of
+        Refl -> Refl
 substParamsIdCloseCoTarget d p (I.CCTArr _ mf mp a tgt) = case substParamsIdTy d p mf of
     Refl -> case substParamsIdTy d p mp of
         Refl -> case substParamsIdTy d p a of

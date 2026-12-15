@@ -51,7 +51,8 @@ module DHCore.Dep.Linear.TypedNeedRecover (
 import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), coUnique, rcoUnique, subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom), ScopedUs (SUsCons), tyTypeScopedU)
-import DHCore.Dep.Context (Insert (InsS, InsZ), lookupEntryUnique, tConSpineConApp, typeOfD)
+import DHCore.Dep.Context (Insert (InsS, InsZ), kindOfD, lookupEntryUnique, tConSpineConApp, typeOfD)
+import DHCore.Dep.Eq (eqKind)
 import DHCore.Dep.EraseThm.CallByNeed (NeedStep (NLiftApp, NLiftCase, NLiftCaseLit, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftUnbox))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseShiftEs, eraseTerm (..))
 import DHCore.Dep.Fresh (
@@ -257,7 +258,7 @@ recoverMultSlotsFull sig g (SEx _ : slots) (x : xs) kos es env wf (SlotsEx _ res
     case recoverMultSlotsFull sig g slots xs kos es (ArgTy x : env) wf restTy restUse of
         Just rest -> Just (MultSlotsEx rest)
         Nothing -> Nothing
-recoverMultSlotsFull sig g (SEq _ : slots) xs (RANom co : kos) es env wf (SlotsEq _ restTy) (TSUEq restUse) =
+recoverMultSlotsFull sig g (SEq _ _ _ : slots) xs (RANom co : kos) es env wf (SlotsEq _ restTy) (TSUEq restUse) =
     case recoverMultSlotsFull sig g slots xs kos es (ArgCo co : env) wf restTy restUse of
         Just rest -> Just (MultSlotsEq rest)
         Nothing -> Nothing
@@ -284,7 +285,7 @@ recoverMultSlotsFull _ _ [] (_ : _) _ _ _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ [] [] (_ : _) _ _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ [] [] [] (_ : _) _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ (SEx _ : _) [] _ _ _ _ ok _ = case ok of {}
-recoverMultSlotsFull _ _ (SEq _ : _) _ [] _ _ _ ok _ = case ok of {}
+recoverMultSlotsFull _ _ (SEq _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ (SEqR _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ (SSizeOrd _ _ _ _ : _) _ [] _ _ _ ok _ = case ok of {}
 recoverMultSlotsFull _ _ (SPrimField _ : _) _ _ [] _ _ ok _ = case ok of {}
@@ -415,7 +416,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
     ECoApp f _ -> case (typing, use) of
         (TyCoApp fnTy _, TUOCoApp fnUse) -> case recoverFullMultAppTreeAligned sig g f wf fnTy fnUse of
             Just (Refl, fn) -> case typeOfD sig g f fnTy of
-                Is (TCoArr _ _ b) -> Just (Refl, MultAppCo b fn)
+                Is (TCoArr _ _ _ _ b) -> Just (Refl, MultAppCo b fn)
             Nothing -> Nothing
     ECoAppR f _ -> case (typing, use) of
         (TyCoAppR fnTy _, TUOCoAppR fnUse) -> case recoverFullMultAppTreeAligned sig g f wf fnTy fnUse of
@@ -462,10 +463,14 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
                 Just (Refl, tree) -> Just (Refl, MultAppTLam tree headBound)
                 Nothing -> Nothing
     ECoLam l r body -> case (typing, use) of
-        (TyCoLam kl kr _ bodyTy, TUOCoLam bodyUse headBound) ->
-            case recoverFullMultAppTreeAligned sig (ECoer l r : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
-                Just (Refl, tree) -> Just (Refl, MultAppCoLam tree headBound)
-                Nothing -> Nothing
+        (TyCoLam _ _ kl kr _ bodyTy, TUOCoLam (Is k1') (Is k2') bodyUse headBound) ->
+            case (kindOfD sig g l kl, kindOfD sig g r kr) of
+                (Is k1, Is k2) -> case (eqKind k1 k1', eqKind k2 k2') of
+                    (Just Refl, Just Refl) ->
+                        case recoverFullMultAppTreeAligned sig (ECoer l r : g) body (ExtendCtx (NomEntry kl kr) wf) bodyTy bodyUse of
+                            Just (Refl, tree) -> Just (Refl, MultAppCoLam (Is k1) (Is k2) tree headBound)
+                            Nothing -> Nothing
+                    _ -> Nothing
     ECoLamR l r body -> case (typing, use) of
         (TyCoLamR kl kr _ bodyTy, TUOCoLamR bodyUse headBound) ->
             case recoverFullMultAppTreeAligned sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
@@ -865,7 +870,7 @@ preserveNeedLiftSpentTApp sig g dom f b t kt kdom valTy rv fTy fresh (LetIndexFr
 
 -- | Float a spent One let past nominal coercion application.
 preserveNeedLiftSpentCoApp ::
-    forall l r df val rTy.
+    forall k1 k2 l r df val rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (f :: Expr) (b :: Ty) (co :: Co) ->
     CoHas sig g co l r ->
     HasKind sig g dom KType ->
@@ -874,7 +879,7 @@ preserveNeedLiftSpentCoApp ::
     HasType sig (ETerm dom : g) f rTy ->
     FreshTy Zero rTy ->
     LetIndexOk TMultOne f ->
-    lowerTy rTy :~: TCoArr l r b ->
+    lowerTy rTy :~: TCoArr k1 k2 l r b ->
     NeedEvalUse sig (ETerm dom : g) f rTy (UZero : df) ->
     NeedEvalStep sig g (ECoApp (ELet TMultOne dom val f) co) (ELet TMultOne dom val (ECoApp f (shiftCo Zero co))) (instCo b co) df
 preserveNeedLiftSpentCoApp sig g dom f b co ev kdom valTy rv fTy fresh (LetIndexFresh fIdx) eqLower fUse =

@@ -609,7 +609,7 @@ data RelE1 sig rt t e r where
           HasType sig [] (ECoApp (ECoLam t1 t2 body) co) res ->
           RelE1 sig rt (instCo b co) (ECoApp (ECoLam t1 t2 body) co) (substRTerm Zero RAbsurd rb)
         ) ->
-        RelE1 sig rt (TCoArr t1 t2 b) e r
+        RelE1 sig rt (TCoArr k1 k2 t1 t2 b) e r
     RE1CoArrR ::
         Is body ->
         StepsTo sig [] e (ECoLamR t1 t2 body) ->
@@ -763,16 +763,16 @@ relE1ToRelE0 sig rt rsig (TPi _ vis mp a b) _ _ eq lrt (RE1Pi (Is tm) (Is body) 
                                     (fn (Is u) iru dApp rel)
                         )
             LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-relE1ToRelE0 sig rt rsig (TCoArr t1 t2 b) _ _ eq lrt (RE1CoArr (Is body) st rst fn) =
+relE1ToRelE0 sig rt rsig (TCoArr _ _ t1 t2 b) _ _ eq lrt (RE1CoArr (Is body) st rst fn) =
     case lrt of
         LLiftedResult k -> case k of
-            LKCoArr _ _ kb -> case eq of
+            LKCoArr _ _ _ _ kb -> case eq of
                 Refl ->
                     RelCoArr
                         (CAVBare (Is t1) (Is t2) (Is body) st)
                         rst
                         ( \(Is co) dCoApp -> case dCoApp of
-                            TyCoApp (TyCoLam _ _ _ _) hco ->
+                            TyCoApp (TyCoLam _ _ _ _ _ _) hco ->
                                 let vb = logicalKindToValidU sig rt rsig b (NTVCoer NTVNil) kb
                                     kbInst =
                                         logicalKindSubst
@@ -954,7 +954,7 @@ peErase (LTyTLamIdx _ _ de) = PETLam (peErase de)
 peErase (LTyTAppIdx de _) = PETApp (peErase de)
 peErase (LTyTLamType _ de) = PETLam (peErase de)
 peErase (LTyTAppType de _) = PETApp (peErase de)
-peErase (LTyCoLam _ _ _ de) = PECoLam (peErase de)
+peErase (LTyCoLam _ _ _ _ _ de) = PECoLam (peErase de)
 peErase (LTyCoLamR _ _ _ de) = PECoLamR (peErase de)
 peErase (LTyCoApp de _) = PECoApp (peErase de)
 peErase (LTyCoAppR de _) = PECoAppR (peErase de)

@@ -7,11 +7,12 @@
 -- | Induct on the original fields before taking a constructor view at a future world.
 module DHCore.Dep.Logical.FixDataFuture (FutureCastIH (..), OpenDataView (..), OpenNeutralView (..), BuildTrailCall, inductTrailDataO) where
 
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Logical.FixDataForce (CastIH (..), ForcedFields, forceDataCon, wrapOpenCon)
 import DHCore.Dep.Logical.FixDataInduction (DirectIH (..), inductDataO)
 import DHCore.Dep.Logical.Neutral (NeReach, NeVal, forceNeVal)
 import DHCore.Dep.Logical.Open.Mono (monoConVal, monoInterpFields, monoNeVal)
-import DHCore.Dep.Logical.Open.Relation (AtO, ConValO, InterpFieldsO, MuDataO (..), World, worldComp, worldNoCoer, worldOk, worldTarget, worldWk)
+import DHCore.Dep.Logical.Open.Relation (AtO, ConValO, InterpFieldsO, MuDataO (..), World, worldComp, worldNoCoer, worldOk, worldTarget, worldWfCtx, worldWk)
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), wrapCS (..))
 import DHCore.Dep.Logical.Skeleton (PosCode)
 import DHCore.Dep.Logical.Wk (Wk, compWk (..), wkCoAt (..), wkCompE, wkCompTy, wkEAt (..), wkEsAt (..), wkRArgsAt (..), wkRCoAt (..), wkTyAt (..), wkTysAt (..))
@@ -129,7 +130,7 @@ atFutureConstructor sig g d args ws mono eval j ts ord xs kos es cs at cv fields
                             fields' = monoInterpFields sig d w g wd (mono wd) es fields
                             ih' = futureFields w es wd ih
                             v = wrapCS cast e'
-                            forced = forceDataCon sig gt d args' ws (worldNoCoer wd) cast e' j ts' ord xs' kos' es' dt cv'
+                            forced = forceDataCon sig gt d args' ws (relWfCtx gt (worldWfCtx sig wd)) (worldNoCoer wd) cast e' j ts' ord xs' kos' es' dt cv'
                             related = MkMuData j ts' ord xs' kos' es' cs at (wrapOpenCon cast e' cv') fields'
                          in eval w gt j ts' ord xs' kos' es' cs wd at fields' ih' (Is v) dt forced related
         )

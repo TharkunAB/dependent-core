@@ -33,6 +33,7 @@ import DHCore.Dep.EraseThm.RuntimePSubst (lookupTailR (..), psubstR (..))
 import DHCore.Dep.EraseThm.Step (CastOperand (..), representationalOperand)
 import DHCore.Dep.Hilbert.SystemTCompileCore (rStepsAppL, rStepsCoApp, rStepsUnbox)
 import DHCore.Dep.Lemmas (substShiftE (..))
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit, SubList (..))
 import DHCore.Dep.Logical.Open.Elim (tlamCastNoActive)
 import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, RelE1, relCast, relExpandR, relExpandS)
@@ -297,6 +298,7 @@ elimRelBox sig rt ws sB f t dtapp (RelBox bv rst fn) =
                     sig
                     []
                     ws
+                    EmptyCtx
                     NCNil
                     (ETApp (ECastR (ETLam tm (KTy a) b) r0) t)
                     (preserveNcs sig [] ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp (stepsTAppL st)) of

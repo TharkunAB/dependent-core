@@ -34,9 +34,11 @@ module DHCore.Dep.Logical.Open.FundData (
 ) where
 
 import DHCore.Dep.Context
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Erase (eraseInstCo, eraseInstRCo, eraseInstTm, eraseInstTy, eraseShiftTy, eraseTy (..), eraseTys (..))
 import DHCore.Dep.Fresh (fTyTPrim, neqIrrefl)
 import DHCore.Dep.Lemmas (substShiftTy (..), substShiftTys (..))
+import DHCore.Dep.LocalContext (WfCtx)
 import DHCore.Dep.Logical.NbE (
     FieldsOfEmpty (..),
     SameLenTy (..),
@@ -201,7 +203,7 @@ evalSlotsO sig rt ws gt g sl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es en
                 Refl -> case evalSlotsO sig rt ws gt g sl d keptArgs slots xs kos es (ArgTy x : env) conCodes so rest screst of
                     SlotsReadyO esFinal fs rdy ifields -> SlotsReadyO esFinal (fieldStepsErased EraseTyK fs) (ReadyErased EraseTyK rdy) ifields
                     SlotsStuckO esStuck fs stk -> SlotsStuckO esStuck (fieldStepsErased EraseTyK fs) (StuckPastErased EraseTyK stk)
-evalSlotsO sig rt ws gt g sl d keptArgs (SEq _ : slots) xs (RANom co : kos) es env conCodes so (SIHEq _ rest) scm =
+evalSlotsO sig rt ws gt g sl d keptArgs (SEq _ _ _ : slots) xs (RANom co : kos) es env conCodes so (SIHEq _ rest) scm =
     case actRArgsAtConsNom (lenEntries gt) Zero sl co kos of
         Refl -> case scm of
             SCMEq screst -> case actArgsAtConsCo (lenEntries gt) Zero sl co env of
@@ -409,13 +411,14 @@ data BareMuDataO sig rt d env codes g e where
 muDataBareAtConAppO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (d :: Nat) (ts :: List Ty) (e :: Expr) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     AllCastClosedO sig g env ->
     HasType sig g e (tConApp d ts) ->
     MuDataO sig rt d env codes g e ->
     BareMuDataO sig rt d env codes g e
-muDataBareAtConAppO sig _ g d ts e ws nc acc de md =
-    case forceMuData sig g d ws nc acc CSNone e de md of
+muDataBareAtConAppO sig _ g d ts e ws wg nc acc de md =
+    case forceMuData sig g d ws wg nc acc CSNone e de md of
         FMNe nr -> BareMuNe nr
         MkForcedMuData j ts2 ord xs kos es conCodes lcode fcv ifields -> case fcv of
             FCVBare st ready -> BareMuDataO j ts2 ord xs kos es conCodes lcode st ready ifields
@@ -610,7 +613,7 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEx _ : slots) pis acc (x : xs) kos es 
                                                             restScm
                                                             ifields
                                                             rStep
-applyRedGAltO sig rt ws g wd d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+applyRedGAltO sig rt ws g wd d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -1038,6 +1041,7 @@ fundCaseO sig rt ws ls rsig gt g sl q e r alts wd ss de ld lka re aih =
                                     (actTysAt (lenEntries gt) Zero sl ts)
                                     (actEAt (lenEntries gt) Zero sl e)
                                     ws
+                                    (relWfCtx gt (worldWfCtx sig wd))
                                     (worldNoCoer wd)
                                     (allCastClosedRed0 sig rt (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys (actTysAt (lenEntries gt) Zero sl ts)))) (declBases sig rt d)) gt)
                                     (hasTypeSubstList sig gt g sl [] e (semSubToSubOk ss) (logicalToHasType sig de))
@@ -1124,6 +1128,7 @@ fundCaseRO sig rt ws ls rsig gt g sl q i e co r alts wd ss der de hco ld lka re 
                                         (actTysAt (lenEntries gt) Zero sl ts)
                                         (actEAt (lenEntries gt) Zero sl e)
                                         ws
+                                        (relWfCtx gt (worldWfCtx sig wd))
                                         (worldNoCoer wd)
                                         (allCastClosedRed0 sig rt (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys (actTysAt (lenEntries gt) Zero sl ts)))) (declBases sig rt d)) gt)
                                         (hasTypeSubstList sig gt g sl [] e (semSubToSubOk ss) (logicalToHasType sig de))

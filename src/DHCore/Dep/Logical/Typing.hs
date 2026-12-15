@@ -60,9 +60,11 @@ module DHCore.Dep.Logical.Typing (
     logicalToAltsOk (..),
     logicalToAltsROk (..),
     logicalToHasType (..),
+    logicalWfCtxToWfCtx (..),
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk)
+import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt, DataPremises, FixAltsShape, dataFix (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), NatDecl, RetSuccCtx, RetZeroCtx, arrsTy (..), lamsLen (..), natFixN (..), natFixR (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.Universe (
@@ -139,6 +141,7 @@ import DHCore.Dep.Typing (
     SlotsOk,
     SlotsOkM (..),
     WfKind (..),
+    WfResultKind (..),
  )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -222,7 +225,7 @@ data LogicalSlotsOk sig g slots xs kos es env where
     LSlotsEq ::
         CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         LogicalSlotsOk sig g slots xs kos es (ArgCo ko : env) ->
-        LogicalSlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
+        LogicalSlotsOk sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env
     LSlotsEqR ::
         RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         LogicalSlotsOk sig g slots xs kos es env ->
@@ -332,11 +335,13 @@ data LogicalHasType sig g lvl e a where
         LogicalKind sig g L0 t KType ->
         LogicalHasType sig g L1 (ETApp e t) (instTy b t)
     LTyCoLam ::
-        HasKind sig g t1 k ->
-        HasKind sig g t2 k ->
+        WfResultKind sig g k1 ->
+        WfResultKind sig g k2 ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
         LogicalKind sig (ECoer t1 t2 : g) lvl b KType ->
         LogicalHasType sig (ECoer t1 t2 : g) lvl e b ->
-        LogicalHasType sig g lvl (ECoLam t1 t2 e) (TCoArr t1 t2 b)
+        LogicalHasType sig g lvl (ECoLam t1 t2 e) (TCoArr k1 k2 t1 t2 b)
     LTyCoLamR ::
         HasKind sig g t1 KType ->
         HasKind sig g t2 KType ->
@@ -344,7 +349,7 @@ data LogicalHasType sig g lvl e a where
         LogicalHasType sig (ECoerR t1 t2 : g) lvl e b ->
         LogicalHasType sig g lvl (ECoLamR t1 t2 e) (TCoArrR t1 t2 b)
     LTyCoApp ::
-        LogicalHasType sig g lvl f (TCoArr t1 t2 b) ->
+        LogicalHasType sig g lvl f (TCoArr k1 k2 t1 t2 b) ->
         CoHas sig g co t1 t2 ->
         LogicalHasType sig g lvl (ECoApp f co) (instCo b co)
     LTyCoAppR ::
@@ -570,7 +575,7 @@ logicalToHasType sig (LTyTLamIdx wk kb de) =
 logicalToHasType sig (LTyTAppIdx de kt) = TyTApp (logicalToHasType sig de) kt
 logicalToHasType sig (LTyTLamType kb de) = TyTLam WfKType (logicalToHasKind sig kb) (logicalToHasType sig de)
 logicalToHasType sig (LTyTAppType de kt) = TyTApp (logicalToHasType sig de) (logicalToHasKind sig kt)
-logicalToHasType sig (LTyCoLam k1 k2 kb de) = TyCoLam k1 k2 (logicalToHasKind sig kb) (logicalToHasType sig de)
+logicalToHasType sig (LTyCoLam wrk1 wrk2 k1 k2 kb de) = TyCoLam wrk1 wrk2 k1 k2 (logicalToHasKind sig kb) (logicalToHasType sig de)
 logicalToHasType sig (LTyCoLamR k1 k2 kb de) = TyCoLamR k1 k2 (logicalToHasKind sig kb) (logicalToHasType sig de)
 logicalToHasType sig (LTyCoApp df dco) = TyCoApp (logicalToHasType sig df) dco
 logicalToHasType sig (LTyCoAppR df drco) = TyCoAppR (logicalToHasType sig df) drco
@@ -595,3 +600,18 @@ logicalToHasType _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
 logicalToHasType _ (LTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
 logicalToHasType _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _ _) = dF
 logicalToHasType sig (LTy0To1 d) = logicalToHasType sig d
+
+-- | Embed a well-formed logical context into kernel 'WfCtx'.
+logicalWfCtxToWfCtx ::
+    foreach (sig :: Sig) ->
+    LogicalWfCtx sig g ->
+    WfCtx sig g
+logicalWfCtxToWfCtx _ LWCNil = EmptyCtx
+logicalWfCtxToWfCtx sig (LWCType w) = ExtendCtx (TypeEntry WfKType) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCTypeIdx wk w) = ExtendCtx (TypeEntry (logicalIdxToWfKind sig wk)) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCTerm ka w) = ExtendCtx (TermEntry (LiftedResult (logicalToHasKind sig ka))) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCTermPrim w) = ExtendCtx (TermEntry PrimitiveResult) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCRet ka w) = ExtendCtx (RetEntry (LiftedResult (logicalToHasKind sig ka))) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCTypeR ka w) = ExtendCtx (RelevantEntry (LiftedResult (logicalToHasKind sig ka))) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCCoer k1 k2 w) = ExtendCtx (NomEntry k1 k2) (logicalWfCtxToWfCtx sig w)
+logicalWfCtxToWfCtx sig (LWCCoerR k1 k2 w) = ExtendCtx (RepEntry k1 k2) (logicalWfCtxToWfCtx sig w)

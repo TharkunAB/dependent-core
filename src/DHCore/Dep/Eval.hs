@@ -71,12 +71,14 @@ import DHCore.Dep.Complete (
     tConSpineAccCast,
  )
 import DHCore.Dep.Context
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Ends (allFreshPlan (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), planMatchesArgs (..), pushCloseCoEs (..), pushCloseCoKos (..), pushCloseCoXs (..), pushEsOrdR (..), pushKosOrdR (..), pushSizeSubEs (..), pushSizeSubKos (..), pushXsOrdR (..))
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
+import DHCore.Dep.LocalContext (WfCtx, sizeOnlyWfCtx)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Rel (toIrrel)
+import DHCore.Dep.Rel (relWkRCo, toIrrel)
 import DHCore.Dep.Retained (retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), FieldsOf (..), LookupAlg (..), RoleTable, lookupAlgUnique, lookupUnique, slotOrder (..))
@@ -117,7 +119,7 @@ sizeOnlyNoSizeSub sc l = case sizeOnlyEntry sc l of {}
 -- | Type shape of a 'VCloseCo' value (always 'TDelayed' or 'TArr').
 type CloseCoValTy :: Ty -> Type
 data CloseCoValTy t where
-    CCVTDelay :: CloseCoValTy (TDelayed SortExtSize TSizeInfty fn)
+    CCVTDelay :: CloseCoValTy (TDelayed SortExtSize mf TSizeInfty fn)
     CCVTArr :: CloseCoValTy (TArr tm mf mp a b)
 
 closeCoValHasTy :: IsCloseCoVal tgt -> HasType sig g (ECloseCo tgt v) ty -> CloseCoValTy ty
@@ -291,7 +293,7 @@ progressIn sig ws rt lr g scCtx (ESubMult e sc) (TySubMult de _) = case sc of
 progressIn sig ws rt lr g scCtx (ECaseSolo producer arm) (TyCaseSolo _ d _ _) =
     case progressIn sig ws rt lr g scCtx producer d of
         NextIn producer' st -> NextIn (ECaseSolo producer' arm) (SCaseSoloScrut st)
-        DoneIn v -> case selectSoloValue sig rt g ws lr (sizeOnlyNoCoer scCtx) producer arm v d of
+        DoneIn v -> case selectSoloValue sig rt g ws lr (relWfCtx g (sizeOnlyWfCtx scCtx)) (sizeOnlyNoCoer scCtx) producer arm v d of
             SoloSelection selected step -> NextIn selected step
 progressIn sig ws rt lr g scCtx (EIntAdd w a b) (TyIntAdd da db) =
     case progressIn sig ws rt lr g scCtx a da of
@@ -323,7 +325,7 @@ progressIn sig ws rt lr g scCtx (ECaseR q i e co r alts) (TyCaseR _ de _ _ l@(Lo
         Is2 d ts -> caseRStep sig rt g ws lr scCtx q d ts i e co r alts v de l ok
 progressIn _ _ _ _ _ _ (ELet _ _ e b) _ = NextIn (substE Zero (termRepl e) b) SLet
 progressIn _ _ _ _ _ _ (EFix a e) _ = NextIn (substE Zero (termRepl (EFix a e)) e) SFix
-progressIn sig ws rt lr g scCtx (EAbsurd _ co) (TyAbsurd dco ap _) = absurdOpenWith sig rt g ws lr (sizeOnlyNoCoer scCtx) co dco ap
+progressIn sig ws rt lr g scCtx (EAbsurd _ co) (TyAbsurd dco ap _) = absurdOpenWith sig rt g ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) co dco ap
 progressIn sig ws rt lr g scCtx (ESizeOrdApp f ev) (TySizeOrdApp df dev) = case progressIn sig ws rt lr g scCtx f df of
     NextIn f' s -> NextIn (ESizeOrdApp f' ev) (SSizeOrdAppL s)
     DoneIn v -> sizeOrdAppStep sig rt g ws lr scCtx f ev v df dev
@@ -357,7 +359,7 @@ progressIn sig ws rt lr g scCtx (ECloseCo tgt body) (TyCloseCo tok db) =
     case progressIn sig ws rt lr (EType (KTy TSize) : g) (SCCons scCtx) body db of
         NextIn body' st -> NextIn (ECloseCo tgt body') (SCloseCoCong st)
         DoneIn vv -> case tok of
-            CCTOkDelay _ -> DoneIn (VCloseCo ICCVDelay vv)
+            CCTOkDelay _ _ -> DoneIn (VCloseCo ICCVDelay vv)
             CCTOkArr _ _ _ _ -> DoneIn (VCloseCo ICCVArr vv)
             CCTOkCon ld _ _ _ _ consOk -> case tgt of
                 CCTCon d pre post plans -> closeCoConStep sig rt g ws lr scCtx d pre post plans body vv db ld consOk
@@ -406,20 +408,20 @@ matchStep _ _ _ _ _ scCtx _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMTrans _ _ -> case eq of {}
 matchStep _ _ _ _ _ scCtx (ECon d _ ts _ _ _ _) _ _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 matchStep sig rt g ws lr scCtx (ECastR v rco) m u (VCastR crv) (TyCastR dv d _) = case crv of
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d RNHSolo RNHMatch Refl
-    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NPMatchability
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d RNHSolo RNHMatch Refl
+    CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NPMatchability
     CRVMatch -> case v of
         EMatch Matchable -> NextIn m SCaseMatchCastM
         EMatch Unmatchable -> NextIn u SCaseMatchCastU
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuMatchability
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuMatchability
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuMatchability
-    CRVSize0 -> case dv of TySize0 -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMExtSize
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMExtSize
-    CRVDelay -> case dv of TyDelay{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuMatchability
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuMatchability
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuMatchability
+    CRVSize0 -> case dv of TySize0 -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMSize
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMExtSize
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMExtSize
+    CRVDelay -> case dv of TyDelay{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
@@ -428,37 +430,37 @@ matchStep sig rt g ws lr scCtx (ECastR v rco) m u (VCastR crv) (TyCastR dv d _) 
             SSubCast{} -> case eq of {}
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
-            SSubFun{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
-            SSubDelay{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
+            SSubFun{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            SSubDelay{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
     CRVCloseCo iccv _ -> case dv of
         TyCloseCo _ _ -> case iccv of
-            ICCVDelay -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
-            ICCVArr -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            ICCVDelay -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMDelayed
+            ICCVArr -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
-            SMArr{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
-            SMAll{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMAll
-            SMPi{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMPi
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            SMOne{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            SMArr{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            SMAll{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMAll
+            SMPi{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMPi
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retainedLambdaHeadIn sig g tm vis mp a body dv of
-            OrdinaryArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
-            RetainedArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMPi
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMAll
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMCoArr
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMCoArrR
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMSizeArr
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMSizeArr
-    CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NMExists
+            OrdinaryArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMArr
+            RetainedArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMCoArr
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMCoArrR
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMSizeArr
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMSizeArr
+    CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NMExists
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr (sizeOnlyNoCoer scCtx) l d
+            TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l d
     CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr (sizeOnlyNoCoer scCtx) l d
+            TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l d
 
 -- | A closed primitive value exposes its literal, including through a cast.
 literalStep ::
@@ -515,16 +517,16 @@ primitiveObservation _ _ _ _ _ scCtx _ (VSubMult eq _) (TySubMult _ dsc) = case 
 primitiveObservation _ _ _ _ _ scCtx (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 primitiveObservation _ _ _ _ _ scCtx _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
 primitiveObservation sig rt g ws lr scCtx (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) = case crv of
-    CRVMatch -> case dv of TyMatch -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPMatchability
-    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuPrim
-    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuPrim
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d NMuPrim
-    CRVSize0 -> case dv of TySize0 -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPExtSize
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPExtSize
-    CRVDelay -> case dv of TyDelay{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
+    CRVMatch -> case dv of TyMatch -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPMatchability
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuPrim
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuPrim
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d NMuPrim
+    CRVSize0 -> case dv of TySize0 -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPSize
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPExtSize
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPExtSize
+    CRVDelay -> case dv of TyDelay{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
@@ -533,42 +535,42 @@ primitiveObservation sig rt g ws lr scCtx (ECastR v rco) (VCastR crv) (TyCastRPr
             SSubCast{} -> case eq of {}
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
-            SSubFun{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
-            SSubDelay{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
+            SSubFun{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+            SSubDelay{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
     CRVCloseCo iccv _ -> case dv of
         TyCloseCo _ _ -> case iccv of
-            ICCVDelay -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
-            ICCVArr -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+            ICCVDelay -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPDelayed
+            ICCVArr -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
-            SMArr{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
-            SMAll{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPAll
-            SMPi{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPPi
-    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d RNHSolo RNHPrim Refl
+            SMOne{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+            SMArr{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+            SMAll{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPAll
+            SMPi{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPPi
+    CRVSolo -> case dv of TySolo{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d RNHSolo RNHPrim Refl
     CRVLit -> case v of
         ELit l -> case dv of
-            TyLit -> case rOpenPrimEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) d of
+            TyLit -> case rOpenPrimEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) d of
                 Refl -> Reduces (Is (ELit l)) (FieldDropsCast d)
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retainedLambdaHeadIn sig g tm vis mp a body dv of
-            OrdinaryArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
-            RetainedArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPPi
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPAll
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPCoArr
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPCoArrR
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPSizeArr
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPSizeArr
-    CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym d) NPExists
+            OrdinaryArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPArr
+            RetainedArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPCoArr
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPCoArrR
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPSizeArr
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPSizeArr
+    CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym d) NPExists
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr (sizeOnlyNoCoer scCtx) l d
+            TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l d
     CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr (sizeOnlyNoCoer scCtx) l d
+            TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l d
 
 -- | The step after observing a singleton producer.
 data SoloSelection (sig :: Sig) (g :: List Entry) (producer :: Expr) (arm :: Expr) where
@@ -579,55 +581,56 @@ selectSoloValue ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     foreach (producer :: Expr) (arm :: Expr) ->
     Value sig g producer ->
     HasType sig g producer (TSolo a) ->
     SoloSelection sig g producer arm
-selectSoloValue _ _ _ _ _ _ (ESolo field) arm VSolo TySolo{} = SoloSelection (EApp arm field) SCaseSolo
-selectSoloValue _ _ _ _ _ _ _ _ VLit d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VMatch d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VMultOne d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VMultMany d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VMultMul d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSize0 d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VDelay d = case d of {}
-selectSoloValue _ _ g _ _ nc _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+selectSoloValue _ _ _ _ _ _ _ (ESolo field) arm VSolo TySolo{} = SoloSelection (EApp arm field) SCaseSolo
+selectSoloValue _ _ _ _ _ _ _ _ _ VLit d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VMatch d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VDelay d = case d of {}
+selectSoloValue _ _ g _ _ _ nc _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
     SSubRefl _ -> case eq of {}
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-selectSoloValue _ _ _ _ _ _ _ _ (VCloseCo iccv _) d@TyCloseCo{} = case closeCoValHasTy iccv d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VLam d = case d of {}
-selectSoloValue sig _ g _ _ _ (ELamR tm vis mp a body) _ VLamR d = case retainedLambdaHeadIn sig g tm vis mp a body d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VTLam d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VCoLam d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
-selectSoloValue _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+selectSoloValue _ _ _ _ _ _ _ _ _ (VCloseCo iccv _) d@TyCloseCo{} = case closeCoValHasTy iccv d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VLam d = case d of {}
+selectSoloValue sig _ g _ _ _ _ (ELamR tm vis mp a body) _ VLamR d = case retainedLambdaHeadIn sig g tm vis mp a body d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VTLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-selectSoloValue _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-selectSoloValue _ _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
-selectSoloValue sig rt g ws lr nc (ECastR v rco) arm (VCastR crv) (TyCastRSolo dv d _) = case crv of
-    CRVMatch -> case dv of TyMatch -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHSolo Refl
-    CRVMultOne -> case dv of TyMultOne -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
-    CRVMultMany -> case dv of TyMultMany -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
-    CRVMultMul -> case dv of TyMultMul{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
-    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
-    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
-    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
-    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSolo Refl
-    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSolo Refl
-    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
+selectSoloValue _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+selectSoloValue _ _ _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
+selectSoloValue sig rt g ws lr wg nc (ECastR v rco) arm (VCastR crv) (TyCastRSolo dv d _) = case crv of
+    CRVMatch -> case dv of TyMatch -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHMatch RNHSolo Refl
+    CRVMultOne -> case dv of TyMultOne -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHMult RNHSolo Refl
+    CRVMultMany -> case dv of TyMultMany -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHMult RNHSolo Refl
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHMult RNHSolo Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHSize RNHSolo Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHSize RNHSolo Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHSize RNHSolo Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHExtSize RNHSolo Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHExtSize RNHSolo Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHDelayed RNHSolo Refl
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l -> noSizeSubLookup g nc l
@@ -636,41 +639,41 @@ selectSoloValue sig rt g ws lr nc (ECastR v rco) arm (VCastR crv) (TyCastRSolo d
             SSubCast{} -> case eq of {}
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
-            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
-            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
+            SSubFun{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHDelayed RNHSolo Refl
     CRVCloseCo iccv _ -> case dv of
         TyCloseCo _ _ -> case iccv of
-            ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
-            ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+            ICCVDelay -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHDelayed RNHSolo Refl
+            ICCVArr -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
-            SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
-            SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
-            SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSolo Refl
-            SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSolo Refl
+            SMOne{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
+            SMArr{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
+            SMAll{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHAll RNHSolo Refl
+            SMPi{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHPi RNHSolo Refl
     CRVSolo -> case v of
         ESolo field -> case dv of
             TySolo{} -> SoloSelection (EApp arm (ECastR field (RCoSoloField rco))) (SCaseSoloCast d)
-    CRVLit -> case dv of TyLit -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHSolo Refl
-    CRVLam LVLam -> case dv of TyLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+    CRVLit -> case dv of TyLit -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHPrim RNHSolo Refl
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retainedLambdaHeadIn sig g tm vis mp a body dv of
-            OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
-            RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSolo Refl
-    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSolo Refl
-    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHSolo Refl
-    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHSolo Refl
-    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSolo Refl
-    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSolo Refl
-    CRVPack _ -> case dv of TyPack{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHSolo Refl
+            OrdinaryArrow -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHArr RNHSolo Refl
+            RetainedArrow -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHPi RNHSolo Refl
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHAll RNHSolo Refl
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHCoArr RNHSolo Refl
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHCoArrR RNHSolo Refl
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHSizeArr RNHSolo Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHSizeArr RNHSolo Refl
+    CRVPack _ -> case dv of TyPack{} -> rOpenRigidDisjoint sig rt (relCtx g) rco ws lr wg (relNoCoer g nc) (relWkRCo g d) RNHExists RNHSolo Refl
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotRigid sig rt g rco tc ts ws lr nc l d RNHSolo
+            TyCon l _ _ _ -> rOpenDataNotRigid sig rt (relCtx g) rco tc ts ws lr wg (relNoCoer g nc) l (relWkRCo g d) RNHSolo
     CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
-            TyCon l _ _ _ -> rOpenDataNotRigid sig rt g rco tc ts ws lr nc l d RNHSolo
+            TyCon l _ _ _ -> rOpenDataNotRigid sig rt (relCtx g) rco tc ts ws lr wg (relNoCoer g nc) l (relWkRCo g d) RNHSolo
 
 -- | Evaluate the first strict primitive field before the constructor is observed.
 strictFieldProgress ::
@@ -690,7 +693,7 @@ strictFieldProgress sig ws rt lr g scCtx (SEx k : slots) es (SlotsEx _ rest) = c
     KTy _ -> skipErased EraseTyK (strictFieldProgress sig ws rt lr g scCtx slots es rest)
     KFun _ _ _ -> skipErased EraseTyArr (strictFieldProgress sig ws rt lr g scCtx slots es rest)
     KCoFun _ _ _ -> skipErased EraseTyArr (strictFieldProgress sig ws rt lr g scCtx slots es rest)
-strictFieldProgress sig ws rt lr g scCtx (SEq _ : slots) es (SlotsEq _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr g scCtx slots es rest)
+strictFieldProgress sig ws rt lr g scCtx (SEq _ _ _ : slots) es (SlotsEq _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr g scCtx slots es rest)
 strictFieldProgress sig ws rt lr g scCtx (SEqR _ : slots) es (SlotsEqR _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr g scCtx slots es rest)
 strictFieldProgress sig ws rt lr g scCtx (SSizeOrd _ _ _ _ : slots) es (SlotsSizeOrd _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr g scCtx slots es rest)
 strictFieldProgress sig ws rt lr g scCtx (SField _ _ : slots) (e : es) (SlotsField _ rest) = skipLazy e LazyTm (strictFieldProgress sig ws rt lr g scCtx slots es rest)
@@ -813,44 +816,44 @@ appCastRStep sig rt g ws lr scCtx v rco e target (CRVSubMult eq vv) (TySubMult _
     SMPi{} -> NextIn (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppSM FSMPi vv)
     SMAll{} -> case rcoEnds sig g rco drco of
         Is2 (TAll _ _ k b1) t2 -> case target of
-            OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-            RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr (sizeOnlyNoCoer scCtx) drco
+            OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+            RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig g rco drco of
     Is2 (TAll _ _ k b1) t2 -> case target of
-        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr (sizeOnlyNoCoer scCtx) drco
+        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig g rco drco of
-    Is2 (TCoArr x y b1) t2 -> case target of
-        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenPiNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
+    Is2 (TCoArr _ _ x y b1) t2 -> case target of
+        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenPiNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVLam LVCoLamR) TyCoLamR{} drco = case rcoEnds sig g rco drco of
     Is2 (TCoArrR x y b1) t2 -> case target of
-        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
+        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVLam LVSizeSubLam) TySizeSubLam{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSize0 TySize0 drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSizeUp TySizeUp{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSizeMax TySizeMax{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSizeFin TySizeFin{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSizeInfty TySizeInfty drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVDelay TyDelay{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
 appCastRStep sig rt g ws lr scCtx v rco e target (CRVCoerceSize eq vv) (TyCoerceSize _ dsc) drco = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -860,38 +863,38 @@ appCastRStep sig rt g ws lr scCtx v rco e target (CRVCoerceSize eq vv) (TyCoerce
     SSubContra{} -> case eq of {}
     SSubFun{} -> NextIn (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppCS vv)
     SSubDelay{} -> case target of
-        OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
-        RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
+        OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
+        RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
 appCastRStep sig rt g ws lr scCtx v rco e target (CRVCloseCo iccv vv) (TyCloseCo _ _) drco = case iccv of
     ICCVDelay -> case target of
-        OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
-        RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
+        OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHArr Refl
+        RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHPi Refl
     ICCVArr -> NextIn (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppCloseCo vv)
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVMatch TyMatch drco = case target of
-    OrdinaryArrow -> rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMArr
-    RetainedArrow -> rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMPi
+    OrdinaryArrow -> rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMArr
+    RetainedArrow -> rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMPi
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVMultOne TyMultOne drco = case target of
-    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuArr
-    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuPi
+    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuArr
+    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuPi
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVMultMany TyMultMany drco = case target of
-    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuArr
-    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuPi
+    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuArr
+    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuPi
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVMultMul TyMultMul{} drco = case target of
-    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuArr
-    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuPi
+    OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuArr
+    RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuPi
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVSolo TySolo{} drco = case target of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHPi Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHPi Refl
 appCastRStep sig rt g ws lr scCtx _ rco _ target CRVLit TyLit drco = case target of
-    OrdinaryArrow -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NPArr
-    RetainedArrow -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NPPi
+    OrdinaryArrow -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NPArr
+    RetainedArrow -> rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NPPi
 appCastRStep sig rt g ws lr scCtx _ rco _ target (CRVPack _) TyPack{} drco = case target of
-    OrdinaryArrow -> rOpenExistsNotArr sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
-    RetainedArrow -> rOpenExistsNotPi sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
+    OrdinaryArrow -> rOpenExistsNotArr sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+    RetainedArrow -> rOpenExistsNotPi sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 appCastRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco _ target _ (TyCon l _ _ _) drco = case rcoEnds sig g rco drco of
     Is2 _ t2 -> case target of
-        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
-        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
+        OrdinaryArrow -> case t2 of TArr _ _ _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
+        RetainedArrow -> case t2 of TPi _ _ _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 
 -- | Canonical forms at a universal type.
 tappStep ::
@@ -956,59 +959,59 @@ tappCastRStep ::
     ProgressIn sig g (ETApp (ECastR v rco) t)
 tappCastRStep sig rt g ws lr scCtx v rco t (CRVLam LVTLam) (TyTLam wk _ _) drco = case v of
     ETLam _ (KUnboxed _) _ -> case wk of {}
-    ETLam _ KType _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    ETLam _ KType _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         SKType -> NextIn (ECastR (ETApp v t) (RCoInst rco t)) (SPushRTApp drco)
-    ETLam _ (KTy _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    ETLam _ (KTy _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         SKTy -> NextIn (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppK drco)
-    ETLam _ (KFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    ETLam _ (KFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         SKFun -> NextIn (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
-    ETLam _ (KCoFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    ETLam _ (KCoFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         SKCoFun -> NextIn (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
 tappCastRStep sig rt g ws lr scCtx v rco t (CRVSubMult eq vv) (TySubMult _ dsc) drco = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMArr{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMPi{} -> case rcoEnds sig g rco drco of
-        Is2 (TPi _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
+        Is2 (TPi _ _ _ a1 b1) (TAll _ _ k2 b2) -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
     SMAll _ wk _ _ _ -> case v of
         ESubMult _ (SMCoAll _ _ (KUnboxed _) _) -> case wk of {}
-        ESubMult _ (SMCoAll _ _ KType _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ESubMult _ (SMCoAll _ _ KType _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             SKType -> NextIn (ECastR (ETApp v t) (RCoInst rco t)) (SPushRTAppSM vv drco)
-        ESubMult _ (SMCoAll _ _ (KTy _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ESubMult _ (SMCoAll _ _ (KTy _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             SKTy -> NextIn (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppKSM vv drco)
-        ESubMult _ (SMCoAll _ _ (KFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ESubMult _ (SMCoAll _ _ (KFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             SKFun -> NextIn (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArrSM vv SHKFun drco)
-        ESubMult _ (SMCoAll _ _ (KCoFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ESubMult _ (SMCoAll _ _ (KCoFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             SKCoFun -> NextIn (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArrSM vv SHKCoFun drco)
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts _ _ a1 b1 -> case allParts (Is u2) of
-            AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 tappCastRStep sig rt g ws lr scCtx (ELamR tm vis mp a body) rco _ (CRVLam LVLamR) dt drco = case rcoEnds sig g rco drco of
     Is2 u1 (TAll _ _ k2 b2) -> case retainedLambdaHeadIn sig g tm vis mp a body dt of
         OrdinaryArrow -> case u1 of
-            TArr _ _ _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            TArr _ _ _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
         RetainedArrow -> case u1 of
-            TPi _ _ _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
+            TPi _ _ _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case allParts (Is u2) of
-            AllParts _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
+            AllParts _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case rcoArrParts (Is u1) of
         RCoArrParts t1' t2' b1 -> case allParts (Is u2) of
-            AllParts _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
+            AllParts _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ dsc) drco = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -1016,34 +1019,34 @@ tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ 
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHAll Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHAll Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCloseCo iccv _) (TyCloseCo _ _) drco = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMAll
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuAll
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuAll
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuAll
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHAll Refl
-tappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NPAll
+    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHAll Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMAll
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuAll
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuAll
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuAll
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHAll Refl
+tappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NPAll
 tappCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco =
-    rOpenExistsNotAll sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
+    rOpenExistsNotAll sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 tappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVNew _ _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHAll
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHAll
 tappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVCast _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHAll
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHAll
 
 -- | Canonical forms at a coercion function type.
 coappStep ::
-    forall t1 t2 b.
+    forall k1 k2 t1 t2 b.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
     SizeOnlyCtx g ->
     foreach (f :: Expr) (co :: Co) ->
     Value sig g f ->
-    HasType sig g f (TCoArr t1 t2 b) ->
+    HasType sig g f (TCoArr k1 k2 t1 t2 b) ->
     ProgressIn sig g (ECoApp f co)
 coappStep _ _ _ _ _ scCtx f co VCoLam _ = case f of
     ECoLam _ _ body -> NextIn (substE Zero (coerRepl co) body) SCoBeta
@@ -1131,7 +1134,7 @@ rcoappStep _ _ _ _ _ scCtx _ _ VCoLam d = case d of {}
 
 -- | Coercion application of a representational-cast value at a coercion function type.
 coappCastRStep ::
-    forall u1 t1 t2 b.
+    forall u1 k1 k2 t1 t2 b.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
@@ -1139,7 +1142,7 @@ coappCastRStep ::
     foreach (v :: Expr) (rco :: RCo) (co :: Co) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
-    RCoHas sig g rco u1 (TCoArr t1 t2 b) ->
+    RCoHas sig g rco u1 (TCoArr k1 k2 t1 t2 b) ->
     ProgressIn sig g (ECoApp (ECastR v rco) co)
 coappCastRStep _ _ _ _ _ scCtx v rco co (CRVLam LVCoLam) _ _ =
     NextIn
@@ -1148,49 +1151,49 @@ coappCastRStep _ _ _ _ _ scCtx v rco co (CRVLam LVCoLam) _ _ =
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
-            CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 coappCastRStep sig rt g ws lr scCtx (ELamR tm vis mp a body) rco _ (CRVLam LVLamR) dt drco = case rcoEnds sig g rco drco of
-    Is2 u1 (TCoArr v1 v2 b2) -> case retainedLambdaHeadIn sig g tm vis mp a body dt of
+    Is2 u1 (TCoArr _ _ v1 v2 b2) -> case retainedLambdaHeadIn sig g tm vis mp a body dt of
         OrdinaryArrow -> case u1 of
-            TArr _ _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            TArr _ _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
         RetainedArrow -> case u1 of
-            TPi _ _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            TPi _ _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts _ k1 b1 -> case coArrParts (Is u2) of
-            CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMArr{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMAll{} -> case rcoEnds sig g rco drco of
-        Is2 (TAll _ _ k1 b1) (TCoArr v1 v2 b2) -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TAll _ _ k1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMPi{} -> case rcoEnds sig g rco drco of
-        Is2 (TPi _ _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMCoArr
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArr
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArr
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArr
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NPCoArr
+        Is2 (TPi _ _ _ a1 b1) (TCoArr _ _ v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMCoArr
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArr
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArr
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArr
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NPCoArr
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco =
-    rOpenExistsNotCoArr sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
+    rOpenExistsNotCoArr sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 coappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVNew _ _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHCoArr
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHCoArr
 coappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVCast _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHCoArr
-coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenCoArrRoles sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArr Refl
-coappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHCoArr
+coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenCoArrRoles sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArr Refl
+coappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ dsc) drco = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -1198,11 +1201,11 @@ coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArr Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArr Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
 coappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCloseCo iccv _) (TyCloseCo _ _) drco = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArr Refl
+    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArr Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArr Refl
 
 rcoappCastRStep ::
     forall u1 t1 t2 b.
@@ -1222,49 +1225,49 @@ rcoappCastRStep _ _ _ _ _ scCtx v rco co (CRVLam LVCoLamR) _ _ =
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
-            RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 rcoappCastRStep sig rt g ws lr scCtx (ELamR tm vis mp a body) rco _ (CRVLam LVLamR) dt drco = case rcoEnds sig g rco drco of
     Is2 u1 (TCoArrR v1 v2 b2) -> case retainedLambdaHeadIn sig g tm vis mp a body dt of
         OrdinaryArrow -> case u1 of
-            TArr _ _ _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            TArr _ _ _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
         RetainedArrow -> case u1 of
-            TPi _ _ _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            TPi _ _ _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig g rco drco of
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts _ k1 b1 -> case rcoArrParts (Is u2) of
-            RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+            RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMArr{} -> case rcoEnds sig g rco drco of
-        Is2 (TArr _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TArr _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMAll{} -> case rcoEnds sig g rco drco of
-        Is2 (TAll _ _ k1 b1) (TCoArrR v1 v2 b2) -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
+        Is2 (TAll _ _ k1 b1) (TCoArrR v1 v2 b2) -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     SMPi{} -> case rcoEnds sig g rco drco of
-        Is2 (TPi _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyNoCoer scCtx) drco
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMCoArrR
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArrR
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArrR
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NMuCoArrR
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco NPCoArrR
+        Is2 (TPi _ _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenMatchNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMCoArrR
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArrR
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArrR
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenMultNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NMuCoArrR
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenPrimNotHead sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco NPCoArrR
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco =
-    rOpenExistsNotCoArrR sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
+    rOpenExistsNotCoArrR sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
 rcoappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVNew _ _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHCoArrR
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHCoArrR
 rcoappCastRStep sig rt g ws lr scCtx (ECon d0 _ ts0 _ _ _ _) rco _ (CRVCast _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyNoCoer scCtx) l drco RNHCoArrR
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = rOpenCoArrRoles sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArrR Refl
-rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
+    rOpenDataNotRigid sig rt g rco d0 ts0 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHCoArrR
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = rOpenCoArrRoles sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHCoArrR Refl
+rcoappCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ dsc) drco = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -1272,11 +1275,11 @@ rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize 
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArrR Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArrR Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
 rcoappCastRStep sig rt g ws lr scCtx _ rco _ (CRVCloseCo iccv _) (TyCloseCo _ _) drco = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArrR Refl
+    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHCoArrR Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHCoArrR Refl
 
 {- | A nominal cast of a value: a lambda or package downgrades to a representational
 cast via 'RCoSub', a representational cast collapses, and a constructor
@@ -1321,11 +1324,11 @@ castStep _ _ _ _ _ scCtx v co (VPack vp) _ _ _ = NextIn (ECastR v (RCoSub co)) (
 castStep _ _ _ _ _ scCtx v co (VCastR _) _ _ _ = case v of
     ECastR v0 rco -> NextIn (ECastR v0 (RCoTrans rco (RCoSub co))) SCastNomR
 castStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
-    rOpenDataNotPrim sig rt g (RCoSub co) d ts ws lr (sizeOnlyNoCoer scCtx) l (RCSub dco)
+    rOpenDataNotPrim sig rt g (RCoSub co) d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSub dco)
 castStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco (SoloResult _) =
-    rOpenDataNotRigid sig rt g (RCoSub co) d ts ws lr (sizeOnlyNoCoer scCtx) l (RCSub dco) RNHSolo
+    rOpenDataNotRigid sig rt g (RCoSub co) d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSub dco) RNHSolo
 castStep sig rt g ws lr scCtx v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
-    ECon d j ts ord xs kos es -> case openConWith sig rt g ws lr (sizeOnlyNoCoer scCtx) co d ts dco kt of
+    ECon d j ts ord xs kos es -> case openConWith sig rt g ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) co d ts dco kt of
         JoinCon ts2 eqSp -> case ld of
             LookupAlg ld0 alg -> case lookupVal sig ld0 of
                 Is decl -> case alg of
@@ -1385,9 +1388,9 @@ castRStep _ _ _ _ _ scCtx _ _ (VPack vp) _ _ _ = DoneIn (VCastR (CRVPack vp))
 castRStep _ _ _ _ _ scCtx v r2 (VCastR _) _ _ _ = case v of
     ECastR v0 r1 -> NextIn (ECastR v0 (RCoTrans r1 r2)) SCastRTrans
 castRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco PrimitiveResult =
-    rOpenDataNotPrim sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotPrim sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco (SoloResult _) =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSolo
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSolo
 castRStep sig rt g ws lr scCtx v rco (VCon ready) (TyCon l _ _ _) drco (LiftedResult kt) = case v of
     ECon d j ts ord xs kos es -> case rcoEnds sig g rco drco of
         Is2 _ u2 -> castRConStep sig rt g ws lr scCtx d j ts ord xs kos es rco u2 l drco kt ready
@@ -1407,12 +1410,12 @@ castRConTarget ::
     FieldsReady ELit ord es ->
     ProgressIn sig g (ECastR (ECon d j ts ord xs kos es) rco)
 castRConTarget sig rt g ws lr scCtx d j ts ord xs kos es rco d2 ts2 l l2 drco ready = case lookupVal sig l2 of
-    Is (MkDecl _ _) -> case rOpenDataEq sig rt g rco d ts d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (LookupAlg l2 AlgInd) drco of
+    Is (MkDecl _ _) -> case rOpenDataEq sig rt g rco d ts d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (LookupAlg l2 AlgInd) drco of
         Refl ->
             NextIn
                 (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
                 (SPushRCon ready drco (tConSpineConApp d ts2))
-    Is (MkCoDecl _ _) -> case rOpenDataEq sig rt g rco d ts d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (LookupAlg l2 AlgCo) drco of
+    Is (MkCoDecl _ _) -> case rOpenDataEq sig rt g rco d ts d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (LookupAlg l2 AlgCo) drco of
         Refl ->
             NextIn
                 (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
@@ -1438,17 +1441,17 @@ castRConStep ::
     FieldsReady ELit ord es ->
     ProgressIn sig g (ECastR (ECon d j ts ord xs kos es) rco)
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco TMatchability l drco KMatchability ready =
-    rOpenDataNotMatch sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotMatch sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco TMultiplicity l drco KMultiplicity ready =
-    rOpenDataNotMult sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotMult sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco TSize l drco KSize _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSize
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSize
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco TExtSize l drco KExtSize _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHExtSize
-castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TDelayed _ _ _) l drco (KDelayed _ _) _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHDelayed
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHExtSize
+castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TDelayed _ _ _ _) l drco (KDelayed _ _ _) _ =
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHDelayed
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TSizeArr _ _) l drco (KSizeArr _ _) _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
 castRConStep _ _ _ _ _ scCtx _ _ _ _ _ _ _ _ (THidden _) _ drco (KHidden _ _) ready = DoneIn (VCastR (CRVCast ready drco Refl))
 castRConStep _ _ _ _ _ scCtx _ _ _ _ _ _ _ _ (TFam _ _) _ drco (KFamily _ _) ready = DoneIn (VCastR (CRVCast ready drco Refl))
 castRConStep sig rt g ws lr scCtx d j ts ord xs kos es rco (TCon d2) l drco (KCon l2) ready =
@@ -1461,23 +1464,23 @@ castRConStep sig rt g ws lr scCtx d j ts ord xs kos es rco (TApp f a) l drco kt@
                     castRConTarget sig rt g ws lr scCtx d j ts ord xs kos es rco d2 (appendTys ts2' [a]) l l2 drco ready
         OFSCast eqCast -> DoneIn (VCastR (CRVCast ready drco (tConSpineAccCast f [] [a] eqCast)))
         OFSVar x ts2' Refl -> case applyTyArgsAppend (TVar x) ts2' [a] of
-            Refl -> rOpenDataNotVarApp sig rt g rco d ts x (appendTys ts2' [a]) ws lr (sizeOnlyNoCoer scCtx) l drco
+            Refl -> rOpenDataNotVarApp sig rt g rco d ts x (appendTys ts2' [a]) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArrPrim _ _ _) ready =
-    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArrSolo _ _ _ _) ready =
-    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArr _ _ _ _) ready =
-    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotArr sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TAll _ _ k b) l drco (KAll _ _ _) ready =
-    rOpenDataNotAll sig rt g rco d ts k b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotAll sig rt g rco d ts k b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TExists _ k b) l drco (KExists _ _) ready =
-    rOpenDataNotExists sig rt g rco d ts k b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotExists sig rt g rco d ts k b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TPi _ _ _ a b) l drco (KPi _ _ _ _) ready =
-    rOpenDataNotPi sig rt g rco d ts a b ws lr (sizeOnlyNoCoer scCtx) l drco
-castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TCoArr t1 t2 b) l drco (KCoArr _ _ _) ready =
-    rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotPi sig rt g rco d ts a b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
+castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TCoArr _ _ t1 t2 b) l drco (KCoArr _ _ _ _ _) ready =
+    rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep sig rt g ws lr scCtx d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) l drco (KCoArrR _ _ _) ready =
-    rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr (sizeOnlyNoCoer scCtx) l drco
+    rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco
 castRConStep _ _ _ _ _ scCtx _ _ _ _ _ _ _ _ (TVar _) _ _ (KVarT l) _ = case sizeOnlyEntry scCtx l of {}
 castRConStep _ _ _ _ _ scCtx _ _ _ _ _ _ _ _ (TCast _ _) _ _ (KCast shk _ _) _ = case shk of {}
 castRConStep _ _ _ _ _ scCtx _ _ _ _ _ _ _ _ (TCApp _ _) _ drco (KCApp _ _ _) ready = DoneIn (VCastR (CRVCast ready drco Refl))
@@ -1500,38 +1503,38 @@ castRNotData ::
 castRNotData sig rt g ws lr scCtx v rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVLam -> case dv of
         TyLam{} -> case u1 of
-            TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+            TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVLam LVLamR -> case v of
         ELamR tm vis mp a body -> case retainedLambdaHeadIn sig g tm vis mp a body dv of
             OrdinaryArrow -> case u1 of
-                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
             RetainedArrow -> case u1 of
-                TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case u1 of
-            TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+            TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case u1 of
-            TCoArr t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+            TCoArr _ _ t1' t2' b1 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case u1 of
-            TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+            TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVLam LVSizeOrdLam -> case dv of
-        TySizeOrdLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSizeArr
+        TySizeOrdLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSizeArr
     CRVLam LVSizeSubLam -> case dv of
-        TySizeSubLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSizeArr
+        TySizeSubLam{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSizeArr
     CRVSize0 -> case dv of
-        TySize0 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
+        TySize0 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
     CRVSizeUp -> case dv of
-        TySizeUp{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
+        TySizeUp{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
     CRVSizeMax -> case dv of
-        TySizeMax{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
+        TySizeMax{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSize
     CRVSizeFin -> case dv of
-        TySizeFin{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHExtSize
+        TySizeFin{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHExtSize
     CRVSizeInfty -> case dv of
-        TySizeInfty -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHExtSize
+        TySizeInfty -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHExtSize
     CRVDelay -> case dv of
-        TyDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
+        TyDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
     CRVCoerceSize eq _ -> case dv of
         TyCoerceSize _ dsc -> case dsc of
             SSubVarEv l0 -> sizeOnlyNoSizeSub scCtx l0
@@ -1540,45 +1543,45 @@ castRNotData sig rt g ws lr scCtx v rco u1 d2 ts2 crv dv drco l = case crv of
             SSubCast{} -> case eq of {}
             SSubCov{} -> case eq of {}
             SSubContra{} -> case eq of {}
-            SSubFun{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHArr
-            SSubDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
+            SSubFun{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHArr
+            SSubDelay{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
     CRVCloseCo iccv _ -> case dv of
         TyCloseCo _ _ -> case iccv of
-            ICCVDelay -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
-            ICCVArr -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHArr
+            ICCVDelay -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHDelayed
+            ICCVArr -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHArr
     CRVMatch -> case dv of
-        TyMatch -> rOpenDataNotMatch sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+        TyMatch -> rOpenDataNotMatch sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVMultOne -> case dv of
-        TyMultOne -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+        TyMultOne -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVMultMany -> case dv of
-        TyMultMany -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+        TyMultMany -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVMultMul -> case dv of
-        TyMultMul{} -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+        TyMultMul{} -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVSubMult eq _ -> case dv of
         TySubMult _ dsc -> case dsc of
             SMRefl -> case eq of {}
             SMTrans _ _ -> case eq of {}
             SMOne{} -> case u1 of
-                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
             SMArr{} -> case u1 of
-                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TArr _ _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
             SMAll{} -> case u1 of
-                TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TAll _ _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
             SMPi{} -> case u1 of
-                TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+                TPi _ _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVSolo -> case dv of
-        TySolo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSolo
+        TySolo{} -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco) RNHSolo
     CRVLit -> case dv of
-        TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+        TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVPack _ -> case dv of
         TyPack{} -> case u1 of
-            TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d2 ts2 k b ws lr (sizeOnlyNoCoer scCtx) l (RCSym drco)
+            TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d2 ts2 k b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l (RCSym drco)
     CRVNew _ neq drco1 eq1 -> case rcoUnique drco1 drco of
         Eq2 Refl Refl -> case dv of
             TyCon l0@(LookupAlg l0' _) _ ka0 _ -> case conPartsKArgs l0' (Is u1) ka0 of
                 Is2 d0 ts0 -> case tConSpineConApp d2 ts2 of
                     Refl -> case eq1 of
-                        Refl -> case rOpenDataEq sig rt g rco d0 ts0 d2 ts2 ws lr (sizeOnlyNoCoer scCtx) l0 l drco of
+                        Refl -> case rOpenDataEq sig rt g rco d0 ts0 d2 ts2 ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l0 l drco of
                             Refl -> neqIrrefl neq
     CRVCast _ drco1 eq1 -> case rcoUnique drco1 drco of
         Eq2 Refl Refl -> case tConSpineConApp d2 ts2 of
@@ -1816,7 +1819,7 @@ observePackageIn _ _ _ _ _ scCtx _ _ _ _ (VPack v) TyPack{} = VisiblePackageIn (
 observePackageIn sig rt g ws lr scCtx _ k2 _ (ECastR pkg co) (VCastR (CRVPack v)) (TyCastR dp@TyPack{} dc kt) = case pkg of
     EPack (TExists _ k1 _) _ _ ->
         let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-            tags = rOpenAllSameKind sig rt g marker ws lr (sizeOnlyNoCoer scCtx) (RCPackKind v (toIrrel dp) kt dc)
+            tags = rOpenAllSameKind sig rt g marker ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCPackKind v (toIrrel dp) kt dc)
          in VisiblePackageIn (CastWitness v tags)
 observePackageIn _ _ _ _ _ scCtx _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 observePackageIn sig _ g _ _ _ _ _ _ (ELamR tm vis mp a body) VLamR dt = case retainedLambdaHeadIn sig g tm vis mp a body dt of {}
@@ -1831,17 +1834,17 @@ observePackageIn _ _ _ _ _ scCtx _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc)
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
 observePackageIn _ _ _ _ _ _ _ _ _ _ (VCloseCo iccv _) d@TyCloseCo{} = case closeCoValHasTy iccv d of {}
-observePackageIn sig rt g ws lr scCtx _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) = rOpenDataNotExists sig rt g co d ts k b ws lr (sizeOnlyNoCoer scCtx) l dc
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMatch) (TyCastR TyMatch dc _) = rOpenMatchNotHead sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc NMExists
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultOne) (TyCastR TyMultOne dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc NMuExists
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultMany) (TyCastR TyMultMany dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc NMuExists
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultMul) (TyCastR TyMultMul{} dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc NMuExists
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSize0) (TyCastR TySize0 dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeUp) (TyCastR TySizeUp{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeMax) (TyCastR TySizeMax{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeFin) (TyCastR TySizeFin{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHExtSize RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeInfty) (TyCastR TySizeInfty dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHExtSize RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVDelay) (TyCastR TyDelay{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) = rOpenDataNotExists sig rt g co d ts k b ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l dc
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMatch) (TyCastR TyMatch dc _) = rOpenMatchNotHead sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc NMExists
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultOne) (TyCastR TyMultOne dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc NMuExists
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultMany) (TyCastR TyMultMany dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc NMuExists
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVMultMul) (TyCastR TyMultMul{} dc _) = rOpenMultNotHead sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc NMuExists
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSize0) (TyCastR TySize0 dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeUp) (TyCastR TySizeUp{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeMax) (TyCastR TySizeMax{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSize RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeFin) (TyCastR TySizeFin{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHExtSize RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSizeInfty) (TyCastR TySizeInfty dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHExtSize RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVDelay) (TyCastR TyDelay{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
 observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize eq _)) (TyCastR (TyCoerceSize _ dsc) dc _) = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -1849,31 +1852,31 @@ observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHArr RNHExists Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHArr RNHExists Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
 observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVCloseCo iccv _)) (TyCastR (TyCloseCo _ _) dc _) = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHArr RNHExists Refl
+    ICCVDelay -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHDelayed RNHExists Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHArr RNHExists Refl
 observePackageIn _ _ _ _ _ scCtx _ _ _ _ VSolo d = case d of {}
 observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVSolo) (TyCastR TySolo{} dc _) =
-    rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSolo RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) = rOpenPrimNotHead sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc NPExists
+    rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSolo RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) = rOpenPrimNotHead sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc NPExists
 observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVSubMult eq _)) (TyCastR (TySubMult _ dsc) dc _) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-    SMOne{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-    SMArr{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-    SMAll{} -> rOpenExistsNotAll sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-    SMPi{} -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) = rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
+    SMOne{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+    SMArr{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+    SMAll{} -> rOpenExistsNotAll sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+    SMPi{} -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) = rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
 observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR (ELamR tm vis mp a e) co) (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) = case retainedLambdaHeadIn sig g tm vis mp a e dt of
-    OrdinaryArrow -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-    RetainedArrow -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) = rOpenExistsNotAll sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLam)) (TyCastR TyCoLam{} dc _) = rOpenExistsNotCoArr sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) = rOpenExistsNotCoArrR sig rt g (RCoSym co) ws lr (sizeOnlyNoCoer scCtx) (RCSym dc)
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeOrdLam)) (TyCastR TySizeOrdLam{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSizeArr RNHExists Refl
-observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeSubLam)) (TyCastR TySizeSubLam{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyNoCoer scCtx) dc RNHSizeArr RNHExists Refl
+    OrdinaryArrow -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+    RetainedArrow -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) = rOpenExistsNotAll sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLam)) (TyCastR TyCoLam{} dc _) = rOpenExistsNotCoArr sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) = rOpenExistsNotCoArrR sig rt g (RCoSym co) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym dc)
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeOrdLam)) (TyCastR TySizeOrdLam{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSizeArr RNHExists Refl
+observePackageIn sig rt g ws lr scCtx _ _ _ (ECastR _ co) (VCastR (CRVLam LVSizeSubLam)) (TyCastR TySizeSubLam{} dc _) = rOpenRigidDisjoint sig rt g co ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) dc RNHSizeArr RNHExists Refl
 
 -- | Every size-order evidence derivation in a size-only context witnesses a strict or weak size predicate.
 sizeOrdHasPredOpen :: SizeOnlyCtx g -> SizeOrdHas sig g ev p -> IsSizeOrdPred p
@@ -1970,49 +1973,49 @@ sizeOrdAppCastRStep ::
     ProgressIn sig g (ESizeOrdApp (ECastR v rco) ev)
 sizeOrdAppCastRStep sig rt g ws lr scCtx v rco ev (CRVLam LVSizeOrdLam) (TySizeOrdLam sp _ _ _ _) drco tp = case sp of
     ISOPLt -> case tp of
-        ISOPLt -> case rOpenSizeArrLtSortEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ISOPLt -> case rOpenSizeArrLtSortEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             Refl ->
                 NextIn
                     (ECastR (ESizeOrdApp v (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
                     (SPushRSizeOrdAppLt drco)
-        ISOPLe -> rOpenSizeArrLtNotLe sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
+        ISOPLe -> rOpenSizeArrLtNotLe sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
     ISOPLe -> case tp of
-        ISOPLt -> rOpenSizeArrLtNotLe sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-        ISOPLe -> case rOpenSizeArrLeSortEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+        ISOPLt -> rOpenSizeArrLtNotLe sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+        ISOPLe -> case rOpenSizeArrLeSortEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
             Refl ->
                 NextIn
                     (ECastR (ESizeOrdApp v (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
                     (SPushRSizeOrdAppLe drco)
 sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeSubLam) TySizeSubLam{} drco tp = case tp of
-    ISOPLt -> rOpenSizeArrLtNotSub sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-    ISOPLe -> rOpenSizeArrLeNotSub sig rt g (RCoSym rco) ws lr (sizeOnlyNoCoer scCtx) (RCSym drco)
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    ISOPLt -> rOpenSizeArrLtNotSub sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+    ISOPLe -> rOpenSizeArrLeNotSub sig rt g (RCoSym rco) ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) (RCSym drco)
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt g ws lr scCtx (ELamR tm vis mp a body) rco _ (CRVLam LVLamR) dt drco _ = case retainedLambdaHeadIn sig g tm vis mp a body dt of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMatch RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPrim RNHSizeArr Refl
-sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExists RNHSizeArr Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMatch RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPrim RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco _ = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExists RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco _ = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
-    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
+    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
+    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ dsc) drco _ = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -2020,15 +2023,15 @@ sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceS
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCloseCo iccv _) (TyCloseCo _ _) drco _ = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco _ (CRVNew _ _ _ _) (TyCon l _ _ _) drco _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
 sizeOrdAppCastRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco _ (CRVCast _ _ _) (TyCon l _ _ _) drco _ =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
 
 -- | Canonical forms at a size-subtyping qualified function type.
 sizeSubAppStep ::
@@ -2093,35 +2096,35 @@ sizeSubAppCastRStep _ _ _ _ _ scCtx v rco sc (CRVLam LVSizeSubLam) TySizeSubLam{
         (ECastR (ESizeSubApp v (SubCast sc (CoSym (CoSizeArrDom rco)))) (RCoSizeArrCod rco))
         (SPushRSizeSubApp drco)
 sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVSizeOrdLam) (TySizeOrdLam sp _ _ _ _) drco = case sp of
-    ISOPLt -> rOpenSizeArrLtNotSub sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
-    ISOPLe -> rOpenSizeArrLeNotSub sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    ISOPLt -> rOpenSizeArrLtNotSub sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+    ISOPLe -> rOpenSizeArrLeNotSub sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVLam) TyLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
 sizeSubAppCastRStep sig rt g ws lr scCtx (ELamR tm vis mp a body) rco _ (CRVLam LVLamR) dt drco = case retainedLambdaHeadIn sig g tm vis mp a body dt of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMatch RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPrim RNHSizeArr Refl
-sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExists RNHSizeArr Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVTLam) TyTLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMatch TyMatch drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMatch RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultOne TyMultOne drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMany TyMultMany drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVMultMul TyMultMul{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVDelay TyDelay{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ CRVLit TyLit drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPrim RNHSizeArr Refl
+sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVPack _) TyPack{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExists RNHSizeArr Refl
 sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
-    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
+    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHSizeArr Refl
+    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHSizeArr Refl
 sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceSize _ dsc) drco = case dsc of
     SSubVarEv l -> sizeOnlyNoSizeSub scCtx l
     SSubRefl _ -> case eq of {}
@@ -2129,26 +2132,26 @@ sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCoerceSize eq _) (TyCoerceS
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
-    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
 sizeSubAppCastRStep sig rt g ws lr scCtx _ rco _ (CRVCloseCo iccv _) (TyCloseCo _ _) drco = case iccv of
-    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
+    ICCVDelay -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHDelayed RNHSizeArr Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHSizeArr Refl
 sizeSubAppCastRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco _ (CRVNew _ _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
 sizeSubAppCastRStep sig rt g ws lr scCtx (ECon d _ ts _ _ _ _) rco _ (CRVCast _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHSizeArr
 
 -- | Canonical forms at a delayed computation type.
 forceStep ::
-    forall s i f.
+    forall s mf i f.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
     SizeOnlyCtx g ->
     foreach (j :: Ty) (ev :: SizeOrdEv) (d0 :: Expr) ->
     Value sig g d0 ->
-    HasType sig g d0 (TDelayed s i f) ->
+    HasType sig g d0 (TDelayed s mf i f) ->
     ProgressIn sig g (EForce j ev d0)
 forceStep _ _ _ _ _ scCtx j ev (EDelay _ _ _ body) VDelay _ = NextIn (ESizeOrdApp (ETApp body j) ev) SForceBeta
 forceStep _ _ _ _ _ scCtx j ev (ECoerceSize v sc) (VCoerceSize eq vv) (TyCoerceSize _ dsc) = case dsc of
@@ -2191,7 +2194,7 @@ forceStep sig rt g ws lr scCtx j ev (ECastR v rco) (VCastR crv) (TyCastR dv drco
 
 -- | Forcing a representational-cast value at a delayed type.
 forceCastRStep ::
-    forall u1 s i f.
+    forall u1 s mf i f.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     LeastRoles sig rt ->
@@ -2199,10 +2202,10 @@ forceCastRStep ::
     foreach (j :: Ty) (ev :: SizeOrdEv) (v :: Expr) (rco :: RCo) ->
     CastRValue sig g v rco ->
     HasType sig g v u1 ->
-    RCoHas sig g rco u1 (TDelayed s i f) ->
+    RCoHas sig g rco u1 (TDelayed s mf i f) ->
     ProgressIn sig g (EForce j ev (ECastR v rco))
 forceCastRStep sig rt g ws lr scCtx j ev v rco CRVDelay TyDelay{} drco =
-    case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         Refl ->
             NextIn
                 (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
@@ -2214,51 +2217,51 @@ forceCastRStep sig rt g ws lr scCtx j ev v rco (CRVCoerceSize eq vv) (TyCoerceSi
     SSubCast{} -> case eq of {}
     SSubCov{} -> case eq of {}
     SSubContra{} -> case eq of {}
-    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
-    SSubDelay{} -> case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+    SSubDelay{} -> case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         Refl ->
             NextIn
                 (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
                 (SPushRForce (DVCoerceDelay vv) drco)
 forceCastRStep sig rt g ws lr scCtx j ev v rco (CRVCloseCo iccv vv) (TyCloseCo _ _) drco = case iccv of
-    ICCVDelay -> case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco of
+    ICCVDelay -> case rOpenDelayedSortEq sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco of
         Refl ->
             NextIn
                 (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
                 (SPushRForce (DVCloseCoDelay vv) drco)
-    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVLam) TyLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+    ICCVArr -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVLam) TyLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
 forceCastRStep sig rt g ws lr scCtx _ _ (ELamR tm vis mp a body) rco (CRVLam LVLamR) dt drco = case retainedLambdaHeadIn sig g tm vis mp a body dt of
-    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
-    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVTLam) TyTLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVCoLam) TyCoLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMatch TyMatch drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMatch RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultOne TyMultOne drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultMany TyMultMany drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultMul TyMultMul{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHSolo RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVLit TyLit drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPrim RNHDelayed Refl
-forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVPack _) TyPack{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHExists RNHDelayed Refl
+    OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+    RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVTLam) TyTLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVCoLam) TyCoLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArr RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVCoLamR) TyCoLamR{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHCoArrR RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVSizeOrdLam) TySizeOrdLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVLam LVSizeSubLam) TySizeSubLam{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSizeArr RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMatch TyMatch drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMatch RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultOne TyMultOne drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultMany TyMultMany drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVMultMul TyMultMul{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHMult RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSize0 TySize0 drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeUp TySizeUp{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeMax TySizeMax{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSize RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeFin TySizeFin{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSizeInfty TySizeInfty drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExtSize RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVSolo TySolo{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHSolo RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco CRVLit TyLit drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPrim RNHDelayed Refl
+forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVPack _) TyPack{} drco = rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHExists RNHDelayed Refl
 forceCastRStep sig rt g ws lr scCtx _ _ _ rco (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
-    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
-    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
-    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHAll RNHDelayed Refl
-    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyNoCoer scCtx) drco RNHPi RNHDelayed Refl
+    SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+    SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHArr RNHDelayed Refl
+    SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHAll RNHDelayed Refl
+    SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) drco RNHPi RNHDelayed Refl
 forceCastRStep sig rt g ws lr scCtx _ _ (ECon d _ ts _ _ _ _) rco (CRVNew _ _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHDelayed
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHDelayed
 forceCastRStep sig rt g ws lr scCtx _ _ (ECon d _ ts _ _ _ _) rco (CRVCast _ _ _) (TyCon l _ _ _) drco =
-    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyNoCoer scCtx) l drco RNHDelayed
+    rOpenDataNotRigid sig rt g rco d ts ws lr (sizeOnlyWfCtx scCtx) (sizeOnlyNoCoer scCtx) l drco RNHDelayed
 
 -- | Push a covariant polarized size cast into a datatype constructor value.
 coerceSizeConStepCov ::
@@ -2454,7 +2457,7 @@ allFreshPlanMatches (SEx (KUnboxed _) : slots) (_ : xs) kos es (SlotsEx _ rest) 
 allFreshPlanMatches (SEx (KTy _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatches slots xs kos es rest
 allFreshPlanMatches (SEx (KFun _ _ _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatches slots xs kos es rest
 allFreshPlanMatches (SEx (KCoFun _ _ _) : slots) (_ : xs) kos es (SlotsEx _ rest) = allFreshPlanMatches slots xs kos es rest
-allFreshPlanMatches (SEq _ : slots) xs (_ : kos) es (SlotsEq _ rest) = allFreshPlanMatches slots xs kos es rest
+allFreshPlanMatches (SEq _ _ _ : slots) xs (_ : kos) es (SlotsEq _ rest) = allFreshPlanMatches slots xs kos es rest
 allFreshPlanMatches (SEqR _ : slots) xs (_ : kos) es (SlotsEqR _ rest) = allFreshPlanMatches slots xs kos es rest
 allFreshPlanMatches (SPrimField _ : slots) xs kos (_ : es) (SlotsPrim _ rest) = allFreshPlanMatches slots xs kos es rest
 allFreshPlanMatches (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ rest) = allFreshPlanMatches slots xs kos es rest

@@ -12,8 +12,6 @@ import DHCore.Dep.Check.EndpointKinds (End (..), SynthKind (..), arrCodomain, fu
 import DHCore.Dep.Context (coEnds, rcoEnds)
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs)
-import DHCore.Dep.Retained (FunView (..))
-import DHCore.Dep.Sig (lookupVal)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -22,7 +20,12 @@ import GHC.List (List)
 
 -- | The generic result kind and the well-formed telescope used to instantiate it.
 data KnownScheme sig where
-    KnownScheme :: foreach (binds :: List Kind) (rhs :: Ty) (k :: Kind) -> WfKinds sig [] binds -> HasKind sig (paramCtx binds) rhs k -> KnownScheme sig
+    KnownScheme ::
+        foreach (binds :: List Kind) (rhs :: Ty) (k :: Kind) ->
+        WfKinds sig [] binds ->
+        WfResultKind sig (paramCtx binds) k ->
+        HasKind sig (paramCtx binds) rhs k ->
+        KnownScheme sig
 
 -- | A source equation result or representation, its telescope, and its expected kind.
 data Candidate = Candidate (List Kind) Ty Kind
@@ -99,15 +102,15 @@ nominalUses sig g projection@(CoNth i co) d@(CNthCon h _ _ _ _) =
     selectedUses sig g i co h (coEnds sig g projection d)
 nominalUses sig g projection@(CoNth i co) d@(CNthPro h _ _) =
     selectedUses sig g i co h (coEnds sig g projection d)
-nominalUses sig g projection@(CoAppR co@(CoCon _ (_ : cs))) d@(CAppR _ _ h@(CCon _ _ _)) =
+nominalUses sig g projection@(CoAppR co@(CoCon _ (_ : cs))) d@(CAppR _ h@(CCon _ _ _)) =
     selectedUses sig g (argumentCount cs) co h (coEnds sig g projection d)
-nominalUses sig g (CoAppR (CoApp _ child)) (CAppR _ _ (CApp _ h _ _)) = nominalUses sig g child h
-nominalUses sig g (CoAppL (CoApp child _)) (CAppL _ _ (CApp h _ _ _)) = nominalUses sig g child h
+nominalUses sig g (CoAppR (CoApp _ child)) (CAppR _ (CApp _ h _ _)) = nominalUses sig g child h
+nominalUses sig g (CoAppL (CoApp child _)) (CAppL _ (CApp h _ _ _)) = nominalUses sig g child h
 nominalUses sig g (CoSelMult c) (CSelMult v1 v2 h) = mapUses (funMultKind v1) (funMultKind v2) (nominalUses sig g c h)
 nominalUses sig g (CoSelMultR c) (CSelMultR v1 v2 h) = mapUses (funMultKind v1) (funMultKind v2) (reprUses sig g c h)
 nominalUses sig g (CoDom c) (CDom v1 v2 h) = mapUses (funDomain v1) (funDomain v2) (nominalUses sig g c h)
 nominalUses sig g (CoPiDom c) (CPiDom h) = mapUses (funDomain RetainedFun) (funDomain RetainedFun) (nominalUses sig g c h)
-nominalUses sig g (CoCod c) (CCod h) = case coEnds sig g c h of
+nominalUses sig g (CoCod c) (CCod h _ _ _) = case coEnds sig g c h of
     Is2 (TArr _ _ _ _ a) (TArr _ _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (nominalUses sig g c h)
 nominalUses sig g (CoKindDom (KCoAllDom c)) (CKindDom (KCAllDom h)) = case rcoEnds sig g c h of
     Is2 (TAll _ _ (KTy a) _) (TAll _ _ (KTy b) _) -> mapUses (indexDomain a) (indexDomain b) (reprUses sig g c h)
@@ -172,14 +175,14 @@ sameKinds (a : as) (b : bs) = eqKind a b >>=? \Refl -> sameKinds as bs >>=? \Ref
 sameKinds _ _ = Nothing
 
 -- | Formation evidence for this exact telescope, generic result, and kind.
-data Generic sig ks rhs k = Generic (WfKinds sig [] ks) (HasKind sig (paramCtx ks) rhs k)
+data Generic sig ks rhs k = Generic (WfKinds sig [] ks) (WfResultKind sig (paramCtx ks) k) (HasKind sig (paramCtx ks) rhs k)
 
 lookupScheme :: List (KnownScheme sig) -> foreach (binds :: List Kind) (rhs :: Ty) (k :: Kind) -> Maybe (Generic sig binds rhs k)
 lookupScheme [] _ _ _ = Nothing
-lookupScheme (KnownScheme ks body j wk hk : rest) binds rhs k = case sameKinds ks binds of
+lookupScheme (KnownScheme ks body j wk wrk hk : rest) binds rhs k = case sameKinds ks binds of
     Just Refl -> case eqTy body rhs of
         Just Refl -> case eqKind j k of
-            Just Refl -> Just (Generic wk hk)
+            Just Refl -> Just (Generic wk wrk hk)
             Nothing -> lookupScheme rest binds rhs k
         Nothing -> lookupScheme rest binds rhs k
     Nothing -> lookupScheme rest binds rhs k
@@ -193,9 +196,9 @@ resolveUse ::
     Maybe (SynthKind sig g u)
 resolveUse sig g facts ask (Use p (Is binds) (Is ts) (Is rhs) (Is k) (Is kInst) ka) =
     case lookupScheme facts binds rhs k of
-        Just (Generic wk hk) -> case eqKind k KType of
+        Just (Generic wk wrk hk) -> case eqKind k KType of
             Just Refl -> instantiateKind sig g binds ts rhs wk hk ka >>=? \h -> Just (SynthKind KType h)
-            Nothing -> instantiateAnyKind sig g binds ts rhs wk hk ka >>=? \(InstKind j h) -> Just (SynthKind j h)
+            Nothing -> instantiateAnyKind sig g binds ts rhs k wk wrk hk ka >>=? \(InstKind j h) -> Just (SynthKind j h)
         Nothing -> ask p (substParams (revTys ts) rhs) kInst >>=? \h -> Just (SynthKind kInst h)
 resolveUse sig g facts ask (ProjectUse u project) = project <$> resolveUse sig g facts ask u
 

@@ -965,7 +965,7 @@ typedStepToAritySafe sig e d pe st = case st of
             Refl -> OptOne (ASCoAppCong (ASUnboxCong ASUnbox))
     SForceSubDelay _ -> OptZero
     SForceCloseCo _ -> case e of
-        EForce j _ (ECloseCo (CCTDelay _) v) -> case d of
+        EForce j _ (ECloseCo (CCTDelay _ _) v) -> case d of
             TyForce (TyCloseCo _ dv) _ _ -> case eraseSubst Zero (typeRepl (TSizeUp j)) v of
                 Refl -> case irrelSubst Zero (eraseTerm (unreflect (TSizeUp j))) v (AtIrrelType EHere) dv of
                     Refl -> OptZero

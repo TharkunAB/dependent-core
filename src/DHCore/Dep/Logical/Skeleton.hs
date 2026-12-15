@@ -208,6 +208,7 @@ import DHCore.Dep.Erase (
     revAppendUs (..),
     revUs (..),
  )
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.Positivity (
     DeclBoundKind (..),
     DeclBoundTy (..),
@@ -630,7 +631,7 @@ skelUCoArrBind _ _ _ _ _ = SKMatch
 
 -- | Helper matching the 3-argument list spine of a nominal coercion arrow node in 'skelUWith'.
 skelUNode4 :: Sig -> RoleTable -> Nat -> List SkelTy -> List U -> SkelTy
-skelUNode4 sig rt fuel env (_ : _ : b : []) = skelUCoArrBind sig rt fuel env b
+skelUNode4 sig rt fuel env (_ : _ : _ : _ : b : []) = skelUCoArrBind sig rt fuel env b
 skelUNode4 _ _ _ _ _ = SKMatch
 
 -- | Helper matching the body binder of a representational coercion arrow node in 'skelUWith'.
@@ -790,7 +791,7 @@ openSkelUCoArrBind _ _ _ _ _ = OSMatch
 
 -- | Helper matching the 3-argument list spine of a nominal coercion arrow node in 'openSkelUWith'.
 openSkelUNode4 :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List U -> OpenSkel
-openSkelUNode4 sig rt fuel env (_ : _ : b : []) = openSkelUCoArrBind sig rt fuel env b
+openSkelUNode4 sig rt fuel env (_ : _ : _ : _ : b : []) = openSkelUCoArrBind sig rt fuel env b
 openSkelUNode4 _ _ _ _ _ = OSMatch
 
 -- | Helper matching the body binder of a representational coercion arrow node in 'openSkelUWith'.
@@ -844,14 +845,14 @@ mentionsDeclTy _ TSizeInfty = False
 mentionsDeclTy _ (TSizeLt _ _ _) = False
 mentionsDeclTy _ (TSizeLe _ _ _) = False
 mentionsDeclTy _ (TSizeSub _ _) = False
-mentionsDeclTy _ (TDelayed _ _ _) = False
+mentionsDeclTy _ (TDelayed _ _ _ _) = False
 mentionsDeclTy _ (TSizeArr _ _) = False
 mentionsDeclTy _ (TPrim _) = False
 mentionsDeclTy d (TSolo a) = mentionsDeclTy d a
 mentionsDeclTy d (TArr _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TPi _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TAll _ _ _ b) = mentionsDeclTy d b
-mentionsDeclTy d (TCoArr _ _ b) = mentionsDeclTy d b
+mentionsDeclTy d (TCoArr _ _ _ _ b) = mentionsDeclTy d b
 mentionsDeclTy d (TCoArrR _ _ b) = mentionsDeclTy d b
 mentionsDeclTy d (TCon d') = eqNat d' d
 mentionsDeclTy d (TApp f a) = orBool (mentionsDeclTy d f) (mentionsDeclTy d a)
@@ -937,7 +938,7 @@ compilePosTySpine sig rt d env bases (TPi tm _ _ a b) NoConSpine =
     wrapPosArr tm (lenOpenSkels bases) (compilePosTy sig rt d (OSMatch : env) (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
 compilePosTySpine sig rt d env bases (TAll _ _ (KTy _) b) NoConSpine =
     wrapPosBox (compilePosTy sig rt d (OSMatch : env) bases b)
-compilePosTySpine sig rt d env bases (TCoArr _ _ b) NoConSpine =
+compilePosTySpine sig rt d env bases (TCoArr _ _ _ _ b) NoConSpine =
     wrapPosCoArr (compilePosTy sig rt d (OSMatch : env) bases b)
 compilePosTySpine sig rt d env bases (TCoArrR _ _ b) NoConSpine =
     wrapPosCoArrR (compilePosTy sig rt d (OSMatch : env) bases b)
@@ -964,7 +965,7 @@ compilePosTy sig rt d env bases t =
 compileSlots :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List OpenSkel -> List Slot -> SlotsCompileRes
 compileSlots _ _ _ _ bases [] = MkSlotsCompileRes bases []
 compileSlots sig rt d env bases (SEx _ : slots) = compileSlots sig rt d (OSMatch : env) bases slots
-compileSlots sig rt d env bases (SEq _ : slots) = compileSlots sig rt d (OSMatch : env) bases slots
+compileSlots sig rt d env bases (SEq _ _ _ : slots) = compileSlots sig rt d (OSMatch : env) bases slots
 compileSlots sig rt d env bases (SEqR _ : slots) = compileSlots sig rt d env bases slots
 compileSlots sig rt d env bases (SSizeOrd _ _ _ _ : slots) = compileSlots sig rt d env bases slots
 compileSlots sig rt d env bases (SPrimField p : slots) =
@@ -1218,7 +1219,7 @@ uHeightCoArrBind _ _ _ _ _ = Zero
 
 -- | Helper matching the 3-argument list spine of a nominal coercion arrow node in 'uHeightWith'.
 uHeightNode4 :: Sig -> RoleTable -> Nat -> List Nat -> List U -> Nat
-uHeightNode4 sig rt fuel env (_ : _ : b : []) = uHeightCoArrBind sig rt fuel env b
+uHeightNode4 sig rt fuel env (_ : _ : _ : _ : b : []) = uHeightCoArrBind sig rt fuel env b
 uHeightNode4 _ _ _ _ _ = Zero
 
 -- | Helper matching the body binder of a representational coercion arrow node in 'uHeightWith'.
@@ -1403,7 +1404,7 @@ termEraseHead (ESubMult e _) eq = termEraseHead e eq
 termEraseHead (ECoerceSize e _) eq = termEraseHead e eq
 termEraseHead (ECloseCo tgt _) _ = case tgt of
     CCTCon _ _ _ _ -> TEHCase
-    CCTDelay _ -> TEHLam
+    CCTDelay _ _ -> TEHLam
     CCTArr _ _ _ _ _ -> TEHLam
 termEraseHead (EDelay _ _ _ g) eq = termEraseHead g eq
 termEraseHead (EVar x) _ = TEHVar (Is x)
@@ -1523,7 +1524,7 @@ skelUFuelIndep sig rt ls bound f1 f2 env (TPi _ _ _ a b) le1 le2 (DBPi _ da db) 
 skelUFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy _) b) le1 le2 (DBAllIdx _ _ db) =
     case skelUFuelIndep sig rt ls bound f1 f2 (SKMatch : env) b le1 le2 db of
         Refl -> Refl
-skelUFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ b) le1 le2 (DBCoArr _ _ db) =
+skelUFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ _ _ b) le1 le2 (DBCoArr _ _ db) =
     case skelUFuelIndep sig rt ls bound f1 f2 (SKMatch : env) b le1 le2 db of
         Refl -> Refl
 skelUFuelIndep sig rt ls bound f1 f2 env (TCoArrR _ _ b) le1 le2 (DBCoArrR _ _ db) =
@@ -1574,7 +1575,7 @@ declBoundShiftTy c (TPi _ _ mp a b) (DBPi dmp da db) =
     DBPi (declBoundShiftTy c mp dmp) (declBoundShiftTy c a da) (declBoundShiftTy (Succ c) b db)
 declBoundShiftTy c (TAll _ mf (KTy a) b) (DBAllIdx dmf da db) =
     DBAllIdx (declBoundShiftTy c mf dmf) (declBoundShiftTy c a da) (declBoundShiftTy (Succ c) b db)
-declBoundShiftTy c (TCoArr t1 t2 b) (DBCoArr d1 d2 db) =
+declBoundShiftTy c (TCoArr _ _ t1 t2 b) (DBCoArr d1 d2 db) =
     DBCoArr (declBoundShiftTy c t1 d1) (declBoundShiftTy c t2 d2) (declBoundShiftTy (Succ c) b db)
 declBoundShiftTy c (TCoArrR t1 t2 b) (DBCoArrR d1 d2 db) =
     DBCoArrR (declBoundShiftTy c t1 d1) (declBoundShiftTy c t2 d2) (declBoundShiftTy (Succ c) b db)
@@ -1613,7 +1614,7 @@ skelUSpineFuelIndep _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ (DBPi _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ (DBAllIdx _ _ _) = Refl
-skelUSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
+skelUSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ (DBCoArrR _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ (DBPro _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead e nt of
@@ -1701,7 +1702,7 @@ uHeightFuelIndep sig rt ls bound f1 f2 env (TPi _ _ _ a b) le1 le2 (DBPi _ da db
             Refl -> Refl
 uHeightFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy _) b) le1 le2 (DBAllIdx _ _ db) =
     uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db
-uHeightFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ b) le1 le2 (DBCoArr _ _ db) =
+uHeightFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ _ _ b) le1 le2 (DBCoArr _ _ db) =
     uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db
 uHeightFuelIndep sig rt ls bound f1 f2 env (TCoArrR _ _ b) le1 le2 (DBCoArrR _ _ db) =
     uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db
@@ -1758,7 +1759,7 @@ uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ (DBPi _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ (DBAllIdx _ _ _) = Refl
-uHeightSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
+uHeightSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ (DBCoArrR _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ (DBPro _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead e nt of
@@ -1898,7 +1899,7 @@ data ValidU sig rt u where
     VUCoArr ::
         Is b ->
         ValidU sig rt b ->
-        ValidU sig rt (UNode (Succ (Succ (Succ (Succ Zero)))) Zero [t1, t2, UBind b])
+        ValidU sig rt (UNode (Succ (Succ (Succ (Succ Zero)))) Zero [k1, k2, t1, t2, UBind b])
     VUCoArrR ::
         Is b ->
         ValidU sig rt b ->
@@ -2340,7 +2341,7 @@ logicalKindToValidU sig rt rsig (TAll _ _ k b) ntv (LKAllIdx _ lwik kb) = case k
     KUnboxed _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-logicalKindToValidU sig rt rsig (TCoArr _ _ b) ntv (LKCoArr _ _ kb) =
+logicalKindToValidU sig rt rsig (TCoArr _ _ _ _ b) ntv (LKCoArr _ _ _ _ kb) =
     VUCoArr (Is (eraseTy b)) (logicalKindToValidU sig rt rsig b (NTVCoer ntv) kb)
 logicalKindToValidU sig rt rsig (TCoArrR _ _ b) ntv (LKCoArrR _ _ kb) =
     VUCoArrR (Is (eraseTy b)) (logicalKindToValidU sig rt rsig b (NTVCoerR ntv) kb)
@@ -2769,7 +2770,7 @@ skelUWithDropShift sig rt f pre s post (UNode t d as) = case t of
     Succ (Succ (Succ Zero)) -> Refl
     Succ (Succ (Succ (Succ Zero))) -> case d of
         Zero -> case as of
-            _ : _ : UBind b : [] ->
+            _ : _ : _ : _ : UBind b : [] ->
                 case skelUWithDropShift sig rt f (SKMatch : pre) s post b of
                     Refl -> Refl
             _ -> skelNodeNonCoDropShift sig rt f pre s post as
@@ -2900,7 +2901,9 @@ skelNodeNonCoDropShift ::
 skelNodeNonCoDropShift _ _ _ _ _ _ [] = Refl
 skelNodeNonCoDropShift _ _ _ _ _ _ [_] = Refl
 skelNodeNonCoDropShift _ _ _ _ _ _ [_, _] = Refl
-skelNodeNonCoDropShift sig rt f pre s post [_, _, b] = case b of
+skelNodeNonCoDropShift _ _ _ _ _ _ [_, _, _] = Refl
+skelNodeNonCoDropShift _ _ _ _ _ _ [_, _, _, _] = Refl
+skelNodeNonCoDropShift sig rt f pre s post [_, _, _, _, b] = case b of
     UBind body -> case skelUWithDropShift sig rt f (SKMatch : pre) s post body of
         Refl -> Refl
     UVar _ -> Refl
@@ -2920,7 +2923,7 @@ skelNodeNonCoDropShift sig rt f pre s post [_, _, b] = case b of
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-skelNodeNonCoDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _) = Refl
+skelNodeNonCoDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'skelUWithDropShift' on non-'SKCoArrR' shapes under tag 11.
 skelNodeNonCoRDropShift ::
@@ -3043,7 +3046,7 @@ uHeightWithDropShift sig rt f pre n post (UNode t d as) = case t of
     Succ (Succ (Succ Zero)) -> Refl
     Succ (Succ (Succ (Succ Zero))) -> case d of
         Zero -> case as of
-            _ : _ : UBind b : [] -> uHeightWithDropShift sig rt f (Zero : pre) n post b
+            _ : _ : _ : _ : UBind b : [] -> uHeightWithDropShift sig rt f (Zero : pre) n post b
             _ -> uHeightNodeNonCoDropShift sig rt f pre n post as
         Succ _ -> Refl
     Succ (Succ (Succ (Succ (Succ Zero)))) -> Refl
@@ -3158,7 +3161,9 @@ uHeightNodeNonCoDropShift ::
 uHeightNodeNonCoDropShift _ _ _ _ _ _ [] = Refl
 uHeightNodeNonCoDropShift _ _ _ _ _ _ [_] = Refl
 uHeightNodeNonCoDropShift _ _ _ _ _ _ [_, _] = Refl
-uHeightNodeNonCoDropShift sig rt f pre n post [_, _, b] = case b of
+uHeightNodeNonCoDropShift _ _ _ _ _ _ [_, _, _] = Refl
+uHeightNodeNonCoDropShift _ _ _ _ _ _ [_, _, _, _] = Refl
+uHeightNodeNonCoDropShift sig rt f pre n post [_, _, _, _, b] = case b of
     UBind body -> uHeightWithDropShift sig rt f (Zero : pre) n post body
     UVar _ -> Refl
     UVisibility _ -> Refl
@@ -3177,7 +3182,7 @@ uHeightNodeNonCoDropShift sig rt f pre n post [_, _, b] = case b of
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-uHeightNodeNonCoDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _) = Refl
+uHeightNodeNonCoDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'uHeightWithDropShift' on non-rep-coercion-arrow shapes under tag 11.
 uHeightNodeNonCoRDropShift ::
@@ -3293,7 +3298,7 @@ tySize (TPrim _) = Succ Zero
 tySize (TArr _ _ _ a b) = Succ (addNat (tySize a) (tySize b))
 tySize (TPi _ _ _ a b) = Succ (addNat (tySize a) (tySize b))
 tySize (TAll _ _ _ b) = Succ (tySize b)
-tySize (TCoArr _ _ b) = Succ (tySize b)
+tySize (TCoArr _ _ _ _ b) = Succ (tySize b)
 tySize (TCoArrR _ _ b) = Succ (tySize b)
 tySize (TCon _) = Succ Zero
 tySize (TApp f a) = Succ (addNat (tySize f) (tySize a))
@@ -3544,13 +3549,13 @@ extractRoleSpineAcc u acc eqSp rge rty nom ld rk ka = case rty of
     RTSizeLt _ _ -> case eqSp of {}
     RTSizeLe _ _ -> case eqSp of {}
     RTSizeSub _ _ -> case eqSp of {}
-    RTDelayed _ _ -> case eqSp of {}
+    RTDelayed _ _ _ -> case eqSp of {}
     RTSizeArr _ _ -> case eqSp of {}
     RTArr _ _ _ _ -> case eqSp of {}
     RTAll _ _ _ -> case eqSp of {}
     RTExists _ _ -> case eqSp of {}
     RTPi _ _ _ -> case eqSp of {}
-    RTCoArr _ _ _ -> case eqSp of {}
+    RTCoArr _ _ _ _ _ -> case eqSp of {}
     RTCoArrR _ _ _ -> case eqSp of {}
     RTSolo _ -> case eqSp of {}
     RTPrim -> case eqSp of {}
@@ -3607,14 +3612,14 @@ unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TSizeLt _ _ _ -> case le of {}
     TSizeLe _ _ _ -> case le of {}
     TSizeSub _ _ -> case le of {}
-    TDelayed _ _ _ -> case le of {}
+    TDelayed _ _ _ _ -> case le of {}
     TSizeArr _ _ -> case le of {}
     TSolo _ -> case le of {}
     TPrim _ -> case le of {}
     TArr _ _ _ _ _ -> case le of {}
     TPi _ _ _ _ _ -> case le of {}
     TAll _ _ _ _ -> case le of {}
-    TCoArr _ _ _ -> case le of {}
+    TCoArr _ _ _ _ _ -> case le of {}
     TCoArrR _ _ _ -> case le of {}
     TCon _ -> case le of {}
     TApp _ _ -> case le of {}
@@ -3743,11 +3748,11 @@ unfoldRepU sig rt ls rsig (Succ fuel') bound (TAll _ _ (KTy _) b) us skels heigh
                                     (VUBox (Is (substParamsU (UVar Zero : shiftUs Zero us) (eraseTy b))) vb)
                                     (case eqSkB of Refl -> Refl)
                                     eqHB
-unfoldRepU sig rt ls rsig (Succ fuel') bound (TCoArr _ _ b) us skels heights (LESucc le) leB (KCoArr _ _ kb) (DBCoArr _ _ db) rge rty env =
+unfoldRepU sig rt ls rsig (Succ fuel') bound (TCoArr _ _ _ _ b) us skels heights (LESucc le) leB (KCoArr _ _ _ _ kb) (DBCoArr _ _ db) rge rty env =
     case rty of
         RTPhant -> case rge of {}
         RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-        RTCoArr _ _ rb ->
+        RTCoArr _ _ _ _ rb ->
             case unfoldRepU
                 sig
                 rt
@@ -4251,7 +4256,7 @@ joinRepValidU sig rt ws ls rsig b1 b2 u1 u2 (VUCoArr (Is body1) vb1) (VUCoArr (I
         Is as1 -> case unNodeArgs u2 Refl of
             Is as2 ->
                 case nodeJoinRepSucc sig rt as1 as2 jr of
-                    NodeJoinRepSucc (ACons2 _ (ACons2 _ (ACons2 jrb ANil2))) ->
+                    NodeJoinRepSucc (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 jrb ANil2))))) ->
                         case uHeightEnvIndep sig rt (lenSig sig) [Zero] [] vb1 of
                             Refl -> case uHeightEnvIndep sig rt (lenSig sig) [Zero] [] vb2 of
                                 Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb1 of
@@ -4421,7 +4426,7 @@ coPreservesSkel ::
     LogicalKind sig [] L0 t2 k2 ->
     CoHas sig [] co t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-coPreservesSkel sig rt co t1 t2 ws ls lr = coPreservesSkelOpen sig rt [] co t1 t2 ws ls lr NCNil NTVNil
+coPreservesSkel sig rt co t1 t2 ws ls lr = coPreservesSkelOpen sig rt [] co t1 t2 ws ls lr EmptyCtx NCNil NTVNil
 
 {- | Nominal coercions preserve 'skel0' between Level-0 logical types, in a
 context without coercion variables and without type variables of kind
@@ -4432,13 +4437,14 @@ coPreservesSkelOpen ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     NoTypeVarCtx g ->
     LogicalKind sig g L0 t1 k1 ->
     LogicalKind sig g L0 t2 k2 ->
     CoHas sig g co t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-coPreservesSkelOpen sig rt g co t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt1 kt2 hco =
+coPreservesSkelOpen sig rt g co t1 t2 ws ls lr@(MkLeastRoles rsig _) wg nc ntv kt1 kt2 hco =
     joinRepValidU
         sig
         rt
@@ -4453,7 +4459,7 @@ coPreservesSkelOpen sig rt g co t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt1 
         (logicalKindToValidU sig rt rsig t2 ntv kt2)
         (leRefl (uHeight0 sig rt (eraseTy t1)))
         (leRefl (uHeight0 sig rt (eraseTy t2)))
-        (joinNomToRep sig rt (eraseTy t1) (eraseTy t2) (completeN sig rt g co ws lr nc hco))
+        (joinNomToRep sig rt (eraseTy t1) (eraseTy t2) (completeN sig rt g co ws lr wg nc hco))
 
 -- | Closed representational coercions preserve 'skel0' between Level-0 logical types.
 rcoPreservesSkel ::
@@ -4465,7 +4471,7 @@ rcoPreservesSkel ::
     LogicalKind sig [] L0 t2 k2 ->
     RCoHas sig [] rco t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-rcoPreservesSkel sig rt rco t1 t2 ws ls lr = rcoPreservesSkelOpen sig rt [] rco t1 t2 ws ls lr NCNil NTVNil
+rcoPreservesSkel sig rt rco t1 t2 ws ls lr = rcoPreservesSkelOpen sig rt [] rco t1 t2 ws ls lr EmptyCtx NCNil NTVNil
 
 {- | Representational coercions preserve 'skel0' between Level-0 logical
 types, in a context without coercion variables and without type variables
@@ -4476,13 +4482,14 @@ rcoPreservesSkelOpen ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     NoTypeVarCtx g ->
     LogicalKind sig g L0 t1 k1 ->
     LogicalKind sig g L0 t2 k2 ->
     RCoHas sig g rco t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-rcoPreservesSkelOpen sig rt g rco t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt1 kt2 hrco =
+rcoPreservesSkelOpen sig rt g rco t1 t2 ws ls lr@(MkLeastRoles rsig _) wg nc ntv kt1 kt2 hrco =
     joinRepValidU
         sig
         rt
@@ -4497,7 +4504,7 @@ rcoPreservesSkelOpen sig rt g rco t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt
         (logicalKindToValidU sig rt rsig t2 ntv kt2)
         (leRefl (uHeight0 sig rt (eraseTy t1)))
         (leRefl (uHeight0 sig rt (eraseTy t2)))
-        (completeR sig rt g rco ws lr nc hrco)
+        (completeR sig rt g rco ws lr wg nc hrco)
 
 --------------------------------------------------------------------------------
 -- Declaration-boundedness of SkelTy, OpenSkel, and compiled PosCodes
@@ -4575,7 +4582,7 @@ skelUWithBounded sig rt ls fuel bTy bOut env (TPi _ _ _ a b) leF leO denv (DBPi 
         (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
 skelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy _) b) leF leO denv (DBAllIdx _ _ db) =
     DBSKBox (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
-skelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ b) leF leO denv (DBCoArr _ _ db) =
+skelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ _ _ b) leF leO denv (DBCoArr _ _ db) =
     DBSKCoArr (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
 skelUWithBounded sig rt ls fuel bTy bOut env (TCoArrR _ _ b) leF leO denv (DBCoArrR _ _ db) =
     DBSKCoArrR (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
@@ -4660,7 +4667,7 @@ skelUSpineBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ _ DBPrim _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ _ (DBPi _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBSKMatch
-skelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBSKMatch
+skelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ _ (DBCoArrR _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ _ (DBPro _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termEraseHead e nt of
@@ -5064,7 +5071,9 @@ openSkelNode4DropShift ::
 openSkelNode4DropShift _ _ _ _ _ _ [] = Refl
 openSkelNode4DropShift _ _ _ _ _ _ [_] = Refl
 openSkelNode4DropShift _ _ _ _ _ _ [_, _] = Refl
-openSkelNode4DropShift sig rt f pre s post [_, _, b] = case b of
+openSkelNode4DropShift _ _ _ _ _ _ [_, _, _] = Refl
+openSkelNode4DropShift _ _ _ _ _ _ [_, _, _, _] = Refl
+openSkelNode4DropShift sig rt f pre s post [_, _, _, _, b] = case b of
     UBind body -> case openSkelUWithDropShift sig rt f (OSMatch : pre) s post body of
         Refl -> Refl
     UVar _ -> Refl
@@ -5084,7 +5093,7 @@ openSkelNode4DropShift sig rt f pre s post [_, _, b] = case b of
     UFix _ -> Refl
     UTyApp _ _ -> Refl
     UNode _ _ _ -> Refl
-openSkelNode4DropShift _ _ _ _ _ _ (_ : _ : _ : _ : _) = Refl
+openSkelNode4DropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'openSkelUWithDropShift' on tag 11 ('openSkelUNode11').
 openSkelNode11DropShift ::
@@ -5184,7 +5193,7 @@ openSkelUWithBounded sig rt ls fuel bTy bOut env (TPi _ _ _ a b) leF leO denv (D
         (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
 openSkelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy _) b) leF leO denv (DBAllIdx _ _ db) =
     DBOSBox (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
-openSkelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ b) leF leO denv (DBCoArr _ _ db) =
+openSkelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ _ _ b) leF leO denv (DBCoArr _ _ db) =
     DBOSCoArr (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
 openSkelUWithBounded sig rt ls fuel bTy bOut env (TCoArrR _ _ b) leF leO denv (DBCoArrR _ _ db) =
     DBOSCoArrR (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
@@ -5269,7 +5278,7 @@ openSkelUSpineBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ _ DBPrim _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ _ (DBPi _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBOSMatch
-openSkelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBOSMatch
+openSkelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ _ (DBCoArrR _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ _ (DBPro _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termEraseHead e nt of
@@ -5410,7 +5419,7 @@ declBoundNotMentions d (TPi _ _ _ a b) (DBPi _ da db) =
     case declBoundNotMentions d a da of
         Refl -> declBoundNotMentions d b db
 declBoundNotMentions d (TAll _ _ (KTy _) b) (DBAllIdx _ _ db) = declBoundNotMentions d b db
-declBoundNotMentions d (TCoArr _ _ b) (DBCoArr _ _ db) = declBoundNotMentions d b db
+declBoundNotMentions d (TCoArr _ _ _ _ b) (DBCoArr _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCoArrR _ _ b) (DBCoArrR _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCon d') (DBCon lt) = eqNatLTFalse d' d lt
 declBoundNotMentions d (TApp f a) (DBApp df da) =
@@ -5448,7 +5457,7 @@ strictPosNoMentionsBound d (TPi _ _ _ a b) (SPPi dmp da spb) eqF =
         Refl -> DBPi dmp da (strictPosNoMentionsBound d b spb eqF)
 strictPosNoMentionsBound d (TAll _ _ (KTy _) b) (SPAllIdx dmf da spb) eqF =
     DBAllIdx dmf da (strictPosNoMentionsBound d b spb eqF)
-strictPosNoMentionsBound d (TCoArr _ _ b) (SPCoArr d1 d2 spb) eqF =
+strictPosNoMentionsBound d (TCoArr _ _ _ _ b) (SPCoArr d1 d2 spb) eqF =
     DBCoArr d1 d2 (strictPosNoMentionsBound d b spb eqF)
 strictPosNoMentionsBound d (TCoArrR _ _ b) (SPCoArrR d1 d2 spb) eqF =
     DBCoArrR d1 d2 (strictPosNoMentionsBound d b spb eqF)
@@ -5555,7 +5564,7 @@ compilePosTyBoundedBool sig rt ls d env bases t denv dbases spt True Refl =
                 case compilePosTyBounded sig rt ls d (OSMatch : env) bases b (DBOSCons DBOSMatch denv) dbases spb of
                     CompilePosBounded (Is bases1) ext dbases1 dcod -> CompilePosBounded (Is bases1) ext dbases1 (DBPCBox dcod)
         SPCoArr _ _ spb -> case t of
-            TCoArr _ _ b ->
+            TCoArr _ _ _ _ b ->
                 case compilePosTyBounded sig rt ls d (OSMatch : env) bases b (DBOSCons DBOSMatch denv) dbases spb of
                     CompilePosBounded (Is bases1) ext dbases1 dcod -> CompilePosBounded (Is bases1) ext dbases1 (DBPCCoArr dcod)
         SPCoArrR _ _ spb -> case t of
@@ -5585,7 +5594,7 @@ compileSlotsBounded _ _ _ _ _ bases [] _ dbases SPSNil =
     CompileSlotsBounded (Is bases) (extendsOpenRefl bases) dbases DBPCsNil
 compileSlotsBounded sig rt ls d env bases (SEx (KTy _) : slots) denv dbases (SPSExIdx _ rest) =
     compileSlotsBounded sig rt ls d (OSMatch : env) bases slots (DBOSCons DBOSMatch denv) dbases rest
-compileSlotsBounded sig rt ls d env bases (SEq (MkEqn _ _) : slots) denv dbases (SPSEq _ _ rest) =
+compileSlotsBounded sig rt ls d env bases (SEq _ _ (MkEqn _ _) : slots) denv dbases (SPSEq _ _ rest) =
     compileSlotsBounded sig rt ls d (OSMatch : env) bases slots (DBOSCons DBOSMatch denv) dbases rest
 compileSlotsBounded sig rt ls d env bases (SEqR (MkEqn _ _) : slots) denv dbases (SPSEqR _ _ rest) =
     compileSlotsBounded sig rt ls d env bases slots denv dbases rest
@@ -5867,7 +5876,9 @@ instOpenNode4Commute ::
 instOpenNode4Commute _ _ _ _ _ [] = Refl
 instOpenNode4Commute _ _ _ _ _ [_] = Refl
 instOpenNode4Commute _ _ _ _ _ [_, _] = Refl
-instOpenNode4Commute sig rt f args env [_, _, b] = case b of
+instOpenNode4Commute _ _ _ _ _ [_, _, _] = Refl
+instOpenNode4Commute _ _ _ _ _ [_, _, _, _] = Refl
+instOpenNode4Commute sig rt f args env [_, _, _, _, b] = case b of
     UBind body -> case instOpenSkelCommute sig rt f args (OSMatch : env) body of
         Refl -> Refl
     UVar _ -> Refl
@@ -5887,7 +5898,7 @@ instOpenNode4Commute sig rt f args env [_, _, b] = case b of
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-instOpenNode4Commute _ _ _ _ _ (_ : _ : _ : _ : _) = Refl
+instOpenNode4Commute _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'instOpenSkelCommute' on representational coercion-arrow nodes (tag 11).
 instOpenNode11Commute ::
@@ -6428,11 +6439,11 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                     dbases of
                                     Refl -> Refl
         SPCoArr _ _ spb -> case t of
-            TCoArr _ _ b -> case hk of
-                KCoArr _ _ kb -> case rty of
+            TCoArr _ _ _ _ b -> case hk of
+                KCoArr _ _ _ _ kb -> case rty of
                     RTPhant -> case rge of {}
                     RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-                    RTCoArr _ _ rb ->
+                    RTCoArr _ _ _ _ rb ->
                         case compilePosTyBounded sig rt ls d (OSMatch : kenv) bases b (DBOSCons DBOSMatch dkenv) dbases spb of
                             CompilePosBounded _ _ _ _ ->
                                 case evalPosCodeSound
@@ -6503,7 +6514,7 @@ data SlotsCodeMatch sig rt d keptArgs slots xs kos es env codes where
         SlotsCodeMatch sig rt d keptArgs (SEx (KTy a) : slots) (x : xs) kos es env codes
     SCMEq ::
         SlotsCodeMatch sig rt d keptArgs slots xs kos es (ArgCo ko : env) codes ->
-        SlotsCodeMatch sig rt d keptArgs (SEq (MkEqn l r) : slots) xs (RANom ko : kos) es env codes
+        SlotsCodeMatch sig rt d keptArgs (SEq k1 k2 (MkEqn l r) : slots) xs (RANom ko : kos) es env codes
     SCMEqR ::
         SlotsCodeMatch sig rt d keptArgs slots xs kos es env codes ->
         SlotsCodeMatch sig rt d keptArgs (SEqR (MkEqn l r) : slots) xs (RARep ko : kos) es env codes
@@ -6598,7 +6609,7 @@ evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SEx (KTy _) : slots) (
             (DBOSCons DBOSMatch dkenv)
             dbases
         )
-evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SEq (MkEqn _ _) : slots) xs (RANom ko : kos) es slotEnv heights ld vargs0 extEnd (WfSlotsEq _ _ _ _ wrest) (RSEq _ _ rrest) (SPSEq _ _ srest) (SlotsEq _ okrest) senv pse dkenv dbases =
+evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SEq _ _ (MkEqn _ _) : slots) xs (RANom ko : kos) es slotEnv heights ld vargs0 extEnd (WfSlotsEq _ _ _ _ _ _ _ _ wrest) (RSEq _ _ _ _ rrest) (SPSEq _ _ srest) (SlotsEq _ okrest) senv pse dkenv dbases =
     SCMEq
         ( evalCompiledSlotsWalk
             sig

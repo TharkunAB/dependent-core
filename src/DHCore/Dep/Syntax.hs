@@ -535,8 +535,8 @@ data Ty
       TSizeLe SizeSort Ty Ty
     | -- | Directed size subtyping constraint @SizeSub# a b :: CONSTRAINT ZeroBitRep@.
       TSizeSub Ty Ty
-    | -- | Coinductive delayed computation @Delayed i f :: Type@.
-      TDelayed SizeSort Ty Ty
+    | -- | Coinductive delayed computation @Delayed mf i f :: Type@.
+      TDelayed SizeSort Ty Ty Ty
     | -- | Zero-bit size constraint arrow @p => b@ (non-dependent).
       TSizeArr Ty Ty
     | -- | An ordinary function type: termination mode, matchability, multiplicity, domain, codomain.
@@ -549,8 +549,8 @@ data Ty
       multiplicity, domain, codomain. The body binds index 0, a retained term variable.
       -}
       TPi TermMode RetVis Ty Ty Ty
-    | -- | A function of a coercion for @t1 ~ t2@. The body binds index 0.
-      TCoArr Ty Ty Ty
+    | -- | A function of a nominal coercion for @(t1 :: k1) ~ (t2 :: k2)@. The body binds index 0.
+      TCoArr Kind Kind Ty Ty Ty
     | TCoArrR Ty Ty Ty
     | -- | A 0-ary type constructor (applied to arguments via 'TApp').
       TCon Nat
@@ -627,14 +627,14 @@ tConSpineAcc TSizeInfty _ = NoConSpine
 tConSpineAcc (TSizeLt _ _ _) _ = NoConSpine
 tConSpineAcc (TSizeLe _ _ _) _ = NoConSpine
 tConSpineAcc (TSizeSub _ _) _ = NoConSpine
-tConSpineAcc (TDelayed _ _ _) _ = NoConSpine
+tConSpineAcc (TDelayed _ _ _ _) _ = NoConSpine
 tConSpineAcc (TSizeArr _ _) _ = NoConSpine
 tConSpineAcc (TVar _) _ = NoConSpine
 tConSpineAcc (TArr _ _ _ _ _) _ = NoConSpine
 tConSpineAcc (TAll _ _ _ _) _ = NoConSpine
 tConSpineAcc (TExists _ _ _) _ = NoConSpine
 tConSpineAcc (TPi _ _ _ _ _) _ = NoConSpine
-tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
+tConSpineAcc (TCoArr _ _ _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArrR _ _ _) _ = NoConSpine
 tConSpineAcc (TCast _ _) _ = IsCastSpine
 tConSpineAcc (TCApp _ _) _ = IsCastSpine
@@ -820,6 +820,8 @@ data KCo
       KCoCoFun Co Co KCo
     | -- | Project the binder-kind coercion from a representational universal coercion.
       KCoAllDom RCo
+    | -- | Extract a kind coercion from a heterogeneous nominal coercion (Pico @Co_Kind@).
+      KCoKind Co
     deriving (Eq, Show)
 
 {- | Representational coercions: relate types with the same runtime
@@ -976,8 +978,8 @@ data CloseCoTarget
       and one per-slot plan list per constructor in @d@.
       -}
       CCTCon Nat (List Ty) (List Ty) (List (List CloseCoSlot))
-    | -- | Delayed computation @Delayed ExtSize s fn@ with @s@ fresh in @fn@.
-      CCTDelay Ty
+    | -- | Delayed computation @Delayed ExtSize mf s fn@ with @s@ fresh in @mf@ and @fn@.
+      CCTDelay Ty Ty
     | -- | Function arrow @a -> b@ with @s@ fresh in @a@ and continuous codomain @tgt@.
       CCTArr TermMode Ty Ty Ty CloseCoTarget
     deriving (Eq, Show)
@@ -996,8 +998,8 @@ dummyArgs (Succ n) env = ArgTy TSize0 : dummyArgs n env
 closeCoBodyTy :: CloseCoTarget -> Ty
 closeCoBodyTy (CCTCon d pre post _) =
     tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))
-closeCoBodyTy (CCTDelay fn) =
-    TDelayed SortExtSize (TSizeFin (TVar Zero)) (shiftTy Zero fn)
+closeCoBodyTy (CCTDelay mf fn) =
+    TDelayed SortExtSize (shiftTy Zero mf) (TSizeFin (TVar Zero)) (shiftTy Zero fn)
 closeCoBodyTy (CCTArr tm mf mp a tgt) =
     TArr tm (shiftTy Zero mf) (shiftTy Zero mp) (shiftTy Zero a) (closeCoBodyTy tgt)
 
@@ -1005,8 +1007,8 @@ closeCoBodyTy (CCTArr tm mf mp a tgt) =
 closeCoInftyTy :: CloseCoTarget -> Ty
 closeCoInftyTy (CCTCon d pre post _) =
     tConApp d (appendTys pre (TSizeInfty : post))
-closeCoInftyTy (CCTDelay fn) =
-    TDelayed SortExtSize TSizeInfty fn
+closeCoInftyTy (CCTDelay mf fn) =
+    TDelayed SortExtSize mf TSizeInfty fn
 closeCoInftyTy (CCTArr tm mf mp a tgt) =
     TArr tm mf mp a (closeCoInftyTy tgt)
 
@@ -1353,14 +1355,14 @@ shiftTy _ TSizeInfty = TSizeInfty
 shiftTy c (TSizeLt s i j) = TSizeLt s (shiftTy c i) (shiftTy c j)
 shiftTy c (TSizeLe s i j) = TSizeLe s (shiftTy c i) (shiftTy c j)
 shiftTy c (TSizeSub a b) = TSizeSub (shiftTy c a) (shiftTy c b)
-shiftTy c (TDelayed s i f) = TDelayed s (shiftTy c i) (shiftTy c f)
+shiftTy c (TDelayed s mf i f) = TDelayed s (shiftTy c mf) (shiftTy c i) (shiftTy c f)
 shiftTy c (TSizeArr p b) = TSizeArr (shiftTy c p) (shiftTy c b)
 shiftTy c (TVar x) = TVar (shiftVar c x)
 shiftTy c (TArr tm mf pi a b) = TArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c a) (shiftTy c b)
 shiftTy c (TAll tm mf k b) = TAll tm (shiftTy c mf) (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi tm vis pi a b) = TPi tm vis (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)
-shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
+shiftTy c (TCoArr k1 k2 t1 t2 b) = TCoArr (shiftKind c k1) (shiftKind c k2) (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCoArrR t1 t2 b) = TCoArrR (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (THidden p) = THidden (shiftE c p)
 shiftTy c (TFam f args) = TFam f (shiftTys c args)
@@ -1403,7 +1405,7 @@ substTy _ _ TSizeInfty = TSizeInfty
 substTy c s (TSizeLt sz i j) = TSizeLt sz (substTy c s i) (substTy c s j)
 substTy c s (TSizeLe sz i j) = TSizeLe sz (substTy c s i) (substTy c s j)
 substTy c s (TSizeSub a b) = TSizeSub (substTy c s a) (substTy c s b)
-substTy c s (TDelayed sz i f) = TDelayed sz (substTy c s i) (substTy c s f)
+substTy c s (TDelayed sz mf i f) = TDelayed sz (substTy c s mf) (substTy c s i) (substTy c s f)
 substTy c s (TSizeArr p b) = TSizeArr (substTy c s p) (substTy c s b)
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr tm mf pi a b) = TArr tm (substTy c s mf) (substTy c s pi) (substTy c s a) (substTy c s b)
@@ -1411,8 +1413,10 @@ substTy c s (TAll tm mf k b) = TAll tm (substTy c s mf) (substKind c s k) (subst
 substTy c s (TExists flag k b) = TExists flag (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TPi tm vis pi a b) =
     TPi tm vis (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
-substTy c s (TCoArr t1 t2 b) =
+substTy c s (TCoArr k1 k2 t1 t2 b) =
     TCoArr
+        (substKind c s k1)
+        (substKind c s k2)
         (substTy c s t1)
         (substTy c s t2)
         (substTy (Succ c) (shiftRepl Zero s) b)
@@ -1730,6 +1734,7 @@ shiftKCo c (KCoTy co) = KCoTy (shiftCo c co)
 shiftKCo c (KCoFunK cm kc1 kc2) = KCoFunK (shiftCo c cm) (shiftKCo c kc1) (shiftKCo (Succ c) kc2)
 shiftKCo c (KCoCoFun e1 e2 kc) = KCoCoFun (shiftCo c e1) (shiftCo c e2) (shiftKCo (Succ c) kc)
 shiftKCo c (KCoAllDom rco) = KCoAllDom (shiftRCo c rco)
+shiftKCo c (KCoKind co) = KCoKind (shiftCo c co)
 
 -- | 'substTy' for a kind coercion.
 substKCo :: Nat -> Repl -> KCo -> KCo
@@ -1740,6 +1745,7 @@ substKCo c s (KCoTy co) = KCoTy (substCo c s co)
 substKCo c s (KCoFunK cm kc1 kc2) = KCoFunK (substCo c s cm) (substKCo c s kc1) (substKCo (Succ c) (shiftRepl Zero s) kc2)
 substKCo c s (KCoCoFun e1 e2 kc) = KCoCoFun (substCo c s e1) (substCo c s e2) (substKCo (Succ c) (shiftRepl Zero s) kc)
 substKCo c s (KCoAllDom rco) = KCoAllDom (substRCo c s rco)
+substKCo c s (KCoKind co) = KCoKind (substCo c s co)
 
 -- | Make a gap for a new variable at position @c@ in a representational coercion.
 shiftRCo :: Nat -> RCo -> RCo
@@ -1990,7 +1996,7 @@ shiftCloseCoPlans c (p : ps) = shiftCloseCoSlots c p : shiftCloseCoPlans c ps
 shiftCloseCoTarget :: Nat -> CloseCoTarget -> CloseCoTarget
 shiftCloseCoTarget c (CCTCon d pre post plans) =
     CCTCon d (shiftTys c pre) (shiftTys c post) (shiftCloseCoPlans c plans)
-shiftCloseCoTarget c (CCTDelay fn) = CCTDelay (shiftTy c fn)
+shiftCloseCoTarget c (CCTDelay mf fn) = CCTDelay (shiftTy c mf) (shiftTy c fn)
 shiftCloseCoTarget c (CCTArr tm mf mp a tgt) =
     CCTArr tm (shiftTy c mf) (shiftTy c mp) (shiftTy c a) (shiftCloseCoTarget c tgt)
 
@@ -2013,7 +2019,7 @@ substCloseCoPlans c s (p : ps) = substCloseCoSlots c s p : substCloseCoPlans c s
 substCloseCoTarget :: Nat -> Repl -> CloseCoTarget -> CloseCoTarget
 substCloseCoTarget c s (CCTCon d pre post plans) =
     CCTCon d (substTys c s pre) (substTys c s post) (substCloseCoPlans c s plans)
-substCloseCoTarget c s (CCTDelay fn) = CCTDelay (substTy c s fn)
+substCloseCoTarget c s (CCTDelay mf fn) = CCTDelay (substTy c s mf) (substTy c s fn)
 substCloseCoTarget c s (CCTArr tm mf mp a tgt) =
     CCTArr tm (substTy c s mf) (substTy c s mp) (substTy c s a) (substCloseCoTarget c s tgt)
 
@@ -2275,7 +2281,7 @@ unreflect TSizeInfty = ESizeInfty
 unreflect (TSizeLt s i j) = ETy (TSizeLt s i j)
 unreflect (TSizeLe s i j) = ETy (TSizeLe s i j)
 unreflect (TSizeSub a b) = ETy (TSizeSub a b)
-unreflect (TDelayed s i f) = ETy (TDelayed s i f)
+unreflect (TDelayed s mf i f) = ETy (TDelayed s mf i f)
 unreflect (TSizeArr p b) = ETy (TSizeArr p b)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
@@ -2284,7 +2290,7 @@ unreflect (TArr tm mf pi a b) = ETy (TArr tm mf pi a b)
 unreflect (TAll tm mf k b) = ETy (TAll tm mf k b)
 unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi tm vis pi a b) = ETy (TPi tm vis pi a b)
-unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
+unreflect (TCoArr k1 k2 t1 t2 b) = ETy (TCoArr k1 k2 t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
 unreflect (THidden p) = ETy (THidden p)
 unreflect (TFam f args) = ETy (TFam f args)
@@ -2491,15 +2497,15 @@ substParamsD _ _ TSizeInfty = TSizeInfty
 substParamsD d ts (TSizeLt s i j) = TSizeLt s (substParamsD d ts i) (substParamsD d ts j)
 substParamsD d ts (TSizeLe s i j) = TSizeLe s (substParamsD d ts i) (substParamsD d ts j)
 substParamsD d ts (TSizeSub a b) = TSizeSub (substParamsD d ts a) (substParamsD d ts b)
-substParamsD d ts (TDelayed s i f) = TDelayed s (substParamsD d ts i) (substParamsD d ts f)
+substParamsD d ts (TDelayed s mf i f) = TDelayed s (substParamsD d ts mf) (substParamsD d ts i) (substParamsD d ts f)
 substParamsD d ts (TSizeArr p b) = TSizeArr (substParamsD d ts p) (substParamsD d ts b)
 substParamsD _ ts (TVar x) = argTy (argAt ts x)
 substParamsD d ts (TArr tm mf pi a b) = TArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts a) (substParamsD d ts b)
 substParamsD d ts (TAll tm mf k b) = TAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TExists flag k b) = TExists flag (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TPi tm vis pi a b) = TPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
-substParamsD d ts (TCoArr t1 t2 b) =
-    TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
+substParamsD d ts (TCoArr k1 k2 t1 t2 b) =
+    TCoArr (substParamsKindD d ts k1) (substParamsKindD d ts k2) (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TCoArrR t1 t2 b) =
     TCoArrR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (THidden p) = THidden (substParamsED d ts p)
@@ -2604,6 +2610,7 @@ substParamsKCoD d ts (KCoFunK cm kc1 kc2) =
 substParamsKCoD d ts (KCoCoFun e1 e2 kc) =
     KCoCoFun (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsKCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) kc)
 substParamsKCoD d ts (KCoAllDom rco) = KCoAllDom (substParamsRCoD d ts rco)
+substParamsKCoD d ts (KCoKind co) = KCoKind (substParamsCoD d ts co)
 
 -- | 'substParamsD' on a representational coercion.
 substParamsRCoD :: Nat -> List Arg -> RCo -> RCo
@@ -2737,7 +2744,7 @@ substParamsCloseCoPlansD d ts (p : ps) = substParamsCloseCoSlotsD d ts p : subst
 substParamsCloseCoTargetD :: Nat -> List Arg -> CloseCoTarget -> CloseCoTarget
 substParamsCloseCoTargetD d ts (CCTCon d0 pre post plans) =
     CCTCon d0 (substParamsListD d ts pre) (substParamsListD d ts post) (substParamsCloseCoPlansD d ts plans)
-substParamsCloseCoTargetD d ts (CCTDelay fn) = CCTDelay (substParamsD d ts fn)
+substParamsCloseCoTargetD d ts (CCTDelay mf fn) = CCTDelay (substParamsD d ts mf) (substParamsD d ts fn)
 substParamsCloseCoTargetD d ts (CCTArr tm mf mp a tgt) =
     CCTArr tm (substParamsD d ts mf) (substParamsD d ts mp) (substParamsD d ts a) (substParamsCloseCoTargetD d ts tgt)
 
@@ -2955,7 +2962,7 @@ of the fields that the alternative has bound so far; at the top it is empty.
 See Note [Retained matches] in "DHCore.Dep.Typing".
 -}
 altTy :: List Ty -> List Ty -> List Arg -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
-altTy [] [] _ i d j ts r acc = TCoArr i (TPro d j ts (revTys acc)) (shiftTy Zero r)
+altTy [] [] _ i d j ts r acc = TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (TPro d j ts (revTys acc)) (shiftTy Zero r)
 altTy (altPi : pis) (f : fs) env i d j ts r acc =
     TPi
         ModeP

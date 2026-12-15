@@ -86,6 +86,7 @@ import DHCore.Dep.Complete (
 import DHCore.Dep.Context (Is (..), Is2 (..), NoCoer (..), rcoEnds, typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.Fresh (fTyTMatchability)
+import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Par (JoinRep, joinRepRefl)
 import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Roles (LeastRoles)
@@ -166,7 +167,7 @@ data ValueTy sig t where
     VTArr :: ValueTy sig (TArr tm mf mp a b)
     VTPi :: ValueTy sig (TPi tm vis mp a b)
     VTAll :: ValueTy sig (TAll tm mf k b)
-    VTCoArr :: ValueTy sig (TCoArr t1 t2 b)
+    VTCoArr :: ValueTy sig (TCoArr k1 k2 t1 t2 b)
     VTCoArrR :: ValueTy sig (TCoArrR t1 t2 b)
     VTExists :: ValueTy sig (TExists flag k b)
     VTData :: Is d -> Is ts -> LookupAlg sig d ks cs -> ValueTy sig (tConApp d ts)
@@ -176,7 +177,7 @@ data ValueTy sig t where
     VTPrim :: ValueTy sig (TPrim p)
     VTSize :: ValueTy sig TSize
     VTExtSize :: ValueTy sig TExtSize
-    VTDelayed :: ValueTy sig (TDelayed s i f)
+    VTDelayed :: ValueTy sig (TDelayed s mf i f)
     VTSizeArr :: ValueTy sig (TSizeArr p b)
 
 -- | Bare (uncast) values: 'Value' excluding 'VCastR', matching Pico's @v@.
@@ -275,11 +276,11 @@ bareValueType sig g (ELamR tm vis mp a e) BVLamR (TyLamR _ _ _ de) =
             RequiredUnused _ -> VTArr
             KeptRetained -> VTPi
 bareValueType _ _ (ETLam _ _ _) BVTLam (TyTLam _ _ _) = VTAll
-bareValueType _ _ (ECoLam _ _ _) BVCoLam (TyCoLam _ _ _ _) = VTCoArr
+bareValueType _ _ (ECoLam _ _ _) BVCoLam (TyCoLam _ _ _ _ _ _) = VTCoArr
 bareValueType _ _ (ECoLamR _ _ _) BVCoLamR (TyCoLamR _ _ _ _) = VTCoArrR
 bareValueType _ _ (ESizeOrdLam _ _) BVSizeOrdLam (TySizeOrdLam _ _ _ _ _) = VTSizeArr
 bareValueType _ _ (ESizeSubLam _ _ _) BVSizeSubLam (TySizeSubLam _ _ _ _ _) = VTSizeArr
-bareValueType _ _ (EDelay _ _ _ _) BVDelay (TyDelay _ _ _) = VTDelayed
+bareValueType _ _ (EDelay _ _ _ _) BVDelay (TyDelay _ _ _ _) = VTDelayed
 bareValueType _ _ (ECoerceSize _ _) (BVCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubFun{} -> VTArr
     SSubDelay{} -> VTDelayed
@@ -369,20 +370,21 @@ data ValueTypeJoinRep sig rt a where
         JoinRep sig rt (eraseTy t1) (eraseTy a) ->
         ValueTypeJoinRep sig rt a
 
--- | In any coercion-free context, every 'Value' has a type joinable to a 'ValueTy'.
+-- | In any well-formed coercion-free context, every 'Value' has a type joinable to a 'ValueTy'.
 valueTypeJoinRep ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (v :: Expr) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     Value sig g v ->
     HasType sig g v a ->
     ValueTypeJoinRep sig rt a
-valueTypeJoinRep sig rt g v ws lr nc val d = case valueType sig g v val d of
+valueTypeJoinRep sig rt g v ws lr wg nc val d = case valueType sig g v val d of
     IsValueTy vt -> case typeOfD sig g v d of
         Is a -> ValueTypeJoinRep (Is a) vt joinRepRefl
     CoercedFromValueTy (Is t1) (Is rco) vt1 dr ->
-        ValueTypeJoinRep (Is t1) vt1 (completeR sig rt g rco ws lr nc dr)
+        ValueTypeJoinRep (Is t1) vt1 (completeR sig rt g rco ws lr wg nc dr)
 
 --------------------------------------------------------------------------------
 -- Newtype cast counterexample for general Value
@@ -440,7 +442,7 @@ data ValueTySameHead t1 t2 where
     SHPiArr :: ValueTySameHead (TPi tm1 vis mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
     SHPiPi :: ValueTySameHead (TPi tm1 v1 mp1 a1 b1) (TPi tm2 v2 mp2 a2 b2)
     SHAll :: SameKindTag k1 k2 -> ValueTySameHead (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2)
-    SHCoArr :: ValueTySameHead (TCoArr a1 b1 c1) (TCoArr a2 b2 c2)
+    SHCoArr :: ValueTySameHead (TCoArr k11 k12 a1 b1 c1) (TCoArr k21 k22 a2 b2 c2)
     SHCoArrR :: ValueTySameHead (TCoArrR a1 b1 c1) (TCoArrR a2 b2 c2)
     SHExists :: ValueTySameHead (TExists f1 k1 b1) (TExists f2 k2 b2)
     SHData :: Is ts1 -> Is ts2 -> d1 :~: d2 -> ValueTySameHead (tConApp d1 ts1) (tConApp d2 ts2)
@@ -450,7 +452,7 @@ data ValueTySameHead t1 t2 where
     SHPrim :: p :~: q -> ValueTySameHead (TPrim p) (TPrim q)
     SHSize :: ValueTySameHead TSize TSize
     SHExtSize :: ValueTySameHead TExtSize TExtSize
-    SHDelayed :: s1 :~: s2 -> ValueTySameHead (TDelayed s1 i1 f1) (TDelayed s2 i2 f2)
+    SHDelayed :: s1 :~: s2 -> ValueTySameHead (TDelayed s1 mf1 i1 f1) (TDelayed s2 mf2 i2 f2)
     SHSizeArr :: ValueTySameHead (TSizeArr p1 b1) (TSizeArr p2 b2)
 
 -- | Coercion-free representational equality between two 'ValueTy' types forces compatible heads.
@@ -458,280 +460,281 @@ valueTyRepConsistent ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    WfCtx sig g ->
     NoCoer g ->
     ValueTy sig t1 ->
     ValueTy sig t2 ->
     RCoHas sig g rco t1 t2 ->
     ValueTySameHead t1 t2
-valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d of
+valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco d of
     Is2 u1 u2 -> case vt1 of
         VTArr -> case u1 of
             TArr _ _ _ a1 b1 -> case vt2 of
                 VTArr -> SHArrArr
                 VTPi -> SHArrPi
                 VTAll -> case u2 of
-                    TAll _ _ k2 c2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 c2 ws lr nc d
+                    TAll _ _ k2 c2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 c2 ws lr wg nc d
                 VTCoArr -> case u2 of
-                    TCoArr x1 x2 c2 -> rOpenArrNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
+                    TCoArr _ _ x1 x2 c2 -> rOpenArrNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr wg nc d
                 VTCoArrR -> case u2 of
-                    TCoArrR x1 x2 c2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
-                VTExists -> rOpenExistsNotArr sig rt g (RCoSym rco) ws lr nc (RCSym d)
-                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc ld2 (RCSym d)
-                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
-                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
-                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
-                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSize Refl
-                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHExtSize Refl
-                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHDelayed Refl
-                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
-                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSizeArr Refl
+                    TCoArrR x1 x2 c2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 x1 x2 c2 ws lr wg nc d
+                VTExists -> rOpenExistsNotArr sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
+                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr wg nc ld2 (RCSym d)
+                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMArr
+                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuArr
+                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPArr
+                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHSize Refl
+                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHExtSize Refl
+                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHDelayed Refl
+                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHSolo Refl
+                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHSizeArr Refl
         VTPi -> case u1 of
             TPi _ _ _ a1 b1 -> case vt2 of
                 VTArr -> SHPiArr
                 VTPi -> SHPiPi
                 VTAll -> case u2 of
-                    TAll _ _ k2 c2 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 c2 a1 b1 ws lr nc (RCSym d)
+                    TAll _ _ k2 c2 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 c2 a1 b1 ws lr wg nc (RCSym d)
                 VTCoArr -> case u2 of
-                    TCoArr x1 x2 c2 -> rOpenPiNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
+                    TCoArr _ _ x1 x2 c2 -> rOpenPiNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr wg nc d
                 VTCoArrR -> case u2 of
-                    TCoArrR x1 x2 c2 -> rOpenPiNotCoArrR sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
-                VTExists -> rOpenExistsNotPi sig rt g (RCoSym rco) ws lr nc (RCSym d)
-                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc ld2 (RCSym d)
-                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMPi
-                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuPi
-                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
-                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSize Refl
-                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHExtSize Refl
-                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHDelayed Refl
-                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSolo Refl
-                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSizeArr Refl
+                    TCoArrR x1 x2 c2 -> rOpenPiNotCoArrR sig rt g rco a1 b1 x1 x2 c2 ws lr wg nc d
+                VTExists -> rOpenExistsNotPi sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
+                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr wg nc ld2 (RCSym d)
+                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMPi
+                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuPi
+                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPPi
+                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHSize Refl
+                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHExtSize Refl
+                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHDelayed Refl
+                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHSolo Refl
+                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHSizeArr Refl
         VTAll -> case u1 of
             TAll _ _ k1 b1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ _ a2 b2 -> rOpenAllNotPi sig rt g rco k1 b1 a2 b2 ws lr nc d
-                VTAll -> SHAll (rOpenAllSameKind sig rt g rco ws lr nc d)
+                    TPi _ _ _ a2 b2 -> rOpenAllNotPi sig rt g rco k1 b1 a2 b2 ws lr wg nc d
+                VTAll -> SHAll (rOpenAllSameKind sig rt g rco ws lr wg nc d)
                 VTCoArr -> case u2 of
-                    TCoArr x1 x2 c2 -> rOpenAllNotCoArr sig rt g rco k1 b1 x1 x2 c2 ws lr nc d
+                    TCoArr _ _ x1 x2 c2 -> rOpenAllNotCoArr sig rt g rco k1 b1 x1 x2 c2 ws lr wg nc d
                 VTCoArrR -> case u2 of
-                    TCoArrR x1 x2 c2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 x1 x2 c2 ws lr nc d
-                VTExists -> rOpenExistsNotAll sig rt g (RCoSym rco) ws lr nc (RCSym d)
-                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr nc ld2 (RCSym d)
-                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMAll
-                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuAll
-                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPAll
-                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSize Refl
-                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHExtSize Refl
-                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHDelayed Refl
-                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSolo Refl
-                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSizeArr Refl
+                    TCoArrR x1 x2 c2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 x1 x2 c2 ws lr wg nc d
+                VTExists -> rOpenExistsNotAll sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
+                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr wg nc ld2 (RCSym d)
+                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMAll
+                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuAll
+                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPAll
+                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHSize Refl
+                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHExtSize Refl
+                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHDelayed Refl
+                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHSolo Refl
+                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHSizeArr Refl
         VTCoArr -> case u1 of
-            TCoArr x1 x2 c1 -> case vt2 of
+            TCoArr _ _ x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTAll -> case u2 of
-                    TAll _ _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TAll _ _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTCoArr -> SHCoArr
-                VTCoArrR -> rOpenCoArrRoles sig rt g rco ws lr nc d
-                VTExists -> rOpenExistsNotCoArr sig rt g (RCoSym rco) ws lr nc (RCSym d)
-                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 x1 x2 c1 ws lr nc ld2 (RCSym d)
-                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArr
-                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuCoArr
-                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArr
-                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHSize Refl
-                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHExtSize Refl
-                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHDelayed Refl
-                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHSolo Refl
-                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHSizeArr Refl
+                VTCoArrR -> rOpenCoArrRoles sig rt g rco ws lr wg nc d
+                VTExists -> rOpenExistsNotCoArr sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
+                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotCoArr sig rt g (RCoSym rco) d2 ts2 x1 x2 c1 ws lr wg nc ld2 (RCSym d)
+                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMCoArr
+                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuCoArr
+                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPCoArr
+                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHSize Refl
+                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHExtSize Refl
+                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHDelayed Refl
+                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHSolo Refl
+                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHSizeArr Refl
         VTCoArrR -> case u1 of
             TCoArrR x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTAll -> case u2 of
-                    TAll _ _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
-                VTCoArr -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr nc (RCSym d)
+                    TAll _ _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
+                VTCoArr -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
                 VTCoArrR -> SHCoArrR
-                VTExists -> rOpenExistsNotCoArrR sig rt g (RCoSym rco) ws lr nc (RCSym d)
-                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 x1 x2 c1 ws lr nc ld2 (RCSym d)
-                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArrR
-                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuCoArrR
-                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArrR
-                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHSize Refl
-                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHExtSize Refl
-                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHDelayed Refl
-                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHSolo Refl
-                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHSizeArr Refl
+                VTExists -> rOpenExistsNotCoArrR sig rt g (RCoSym rco) ws lr wg nc (RCSym d)
+                VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 x1 x2 c1 ws lr wg nc ld2 (RCSym d)
+                VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMCoArrR
+                VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuCoArrR
+                VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPCoArrR
+                VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHSize Refl
+                VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHExtSize Refl
+                VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHDelayed Refl
+                VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHSolo Refl
+                VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHSizeArr Refl
         VTExists -> case vt2 of
-            VTArr -> rOpenExistsNotArr sig rt g rco ws lr nc d
-            VTPi -> rOpenExistsNotPi sig rt g rco ws lr nc d
-            VTAll -> rOpenExistsNotAll sig rt g rco ws lr nc d
-            VTCoArr -> rOpenExistsNotCoArr sig rt g rco ws lr nc d
-            VTCoArrR -> rOpenExistsNotCoArrR sig rt g rco ws lr nc d
+            VTArr -> rOpenExistsNotArr sig rt g rco ws lr wg nc d
+            VTPi -> rOpenExistsNotPi sig rt g rco ws lr wg nc d
+            VTAll -> rOpenExistsNotAll sig rt g rco ws lr wg nc d
+            VTCoArr -> rOpenExistsNotCoArr sig rt g rco ws lr wg nc d
+            VTCoArrR -> rOpenExistsNotCoArrR sig rt g rco ws lr wg nc d
             VTExists -> SHExists
             VTData (Is d2) (Is ts2) ld2 -> case u1 of
-                TExists _ k1 b1 -> rOpenDataNotExists sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr nc ld2 (RCSym d)
-            VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMExists
-            VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuExists
-            VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPExists
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHSizeArr Refl
+                TExists _ k1 b1 -> rOpenDataNotExists sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr wg nc ld2 (RCSym d)
+            VTMatchability -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMExists
+            VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NMuExists
+            VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPExists
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHSizeArr Refl
         VTData (Is d1) (Is ts1) ld1 -> case vt2 of
             VTArr -> case u2 of
-                TArr _ _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
+                TArr _ _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr wg nc ld1 d
             VTPi -> case u2 of
-                TPi _ _ _ a2 b2 -> rOpenDataNotPi sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
+                TPi _ _ _ a2 b2 -> rOpenDataNotPi sig rt g rco d1 ts1 a2 b2 ws lr wg nc ld1 d
             VTAll -> case u2 of
-                TAll _ _ k2 b2 -> rOpenDataNotAll sig rt g rco d1 ts1 k2 b2 ws lr nc ld1 d
+                TAll _ _ k2 b2 -> rOpenDataNotAll sig rt g rco d1 ts1 k2 b2 ws lr wg nc ld1 d
             VTCoArr -> case u2 of
-                TCoArr x1 x2 c2 -> rOpenDataNotCoArr sig rt g rco d1 ts1 x1 x2 c2 ws lr nc ld1 d
+                TCoArr _ _ x1 x2 c2 -> rOpenDataNotCoArr sig rt g rco d1 ts1 x1 x2 c2 ws lr wg nc ld1 d
             VTCoArrR -> case u2 of
-                TCoArrR x1 x2 c2 -> rOpenDataNotCoArrR sig rt g rco d1 ts1 x1 x2 c2 ws lr nc ld1 d
+                TCoArrR x1 x2 c2 -> rOpenDataNotCoArrR sig rt g rco d1 ts1 x1 x2 c2 ws lr wg nc ld1 d
             VTExists -> case u2 of
-                TExists _ k2 b2 -> rOpenDataNotExists sig rt g rco d1 ts1 k2 b2 ws lr nc ld1 d
-            VTData (Is d2) (Is ts2) ld2 -> SHData (Is ts1) (Is ts2) (rOpenDataEq sig rt g rco d1 ts1 d2 ts2 ws lr nc ld1 ld2 d)
-            VTMatchability -> rOpenDataNotMatch sig rt g rco d1 ts1 ws lr nc ld1 d
-            VTMultiplicity -> rOpenDataNotMult sig rt g rco d1 ts1 ws lr nc ld1 d
-            VTPrim -> rOpenDataNotPrim sig rt g rco d1 ts1 ws lr nc ld1 d
-            VTSize -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr nc ld1 d RNHSize
-            VTExtSize -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr nc ld1 d RNHExtSize
-            VTDelayed -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr nc ld1 d RNHDelayed
-            VTSolo -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr nc ld1 d RNHSolo
-            VTSizeArr -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr nc ld1 d RNHSizeArr
+                TExists _ k2 b2 -> rOpenDataNotExists sig rt g rco d1 ts1 k2 b2 ws lr wg nc ld1 d
+            VTData (Is d2) (Is ts2) ld2 -> SHData (Is ts1) (Is ts2) (rOpenDataEq sig rt g rco d1 ts1 d2 ts2 ws lr wg nc ld1 ld2 d)
+            VTMatchability -> rOpenDataNotMatch sig rt g rco d1 ts1 ws lr wg nc ld1 d
+            VTMultiplicity -> rOpenDataNotMult sig rt g rco d1 ts1 ws lr wg nc ld1 d
+            VTPrim -> rOpenDataNotPrim sig rt g rco d1 ts1 ws lr wg nc ld1 d
+            VTSize -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHSize
+            VTExtSize -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHExtSize
+            VTDelayed -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHDelayed
+            VTSolo -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHSolo
+            VTSizeArr -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHSizeArr
         VTMatchability -> case vt2 of
-            VTArr -> rOpenMatchNotHead sig rt g rco ws lr nc d NMArr
-            VTPi -> rOpenMatchNotHead sig rt g rco ws lr nc d NMPi
-            VTAll -> rOpenMatchNotHead sig rt g rco ws lr nc d NMAll
-            VTCoArr -> rOpenMatchNotHead sig rt g rco ws lr nc d NMCoArr
-            VTCoArrR -> rOpenMatchNotHead sig rt g rco ws lr nc d NMCoArrR
-            VTExists -> rOpenMatchNotHead sig rt g rco ws lr nc d NMExists
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotMatch sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d)
+            VTArr -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMArr
+            VTPi -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMPi
+            VTAll -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMAll
+            VTCoArr -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMCoArr
+            VTCoArrR -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMCoArrR
+            VTExists -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMExists
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotMatch sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d)
             VTMatchability -> SHMatchability
-            VTMultiplicity -> rOpenMatchNotHead sig rt g rco ws lr nc d NMMult
-            VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMatchability
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHSizeArr Refl
+            VTMultiplicity -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMMult
+            VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr wg nc (RCSym d) NPMatchability
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHSizeArr Refl
         VTMultiplicity -> case vt2 of
-            VTArr -> rOpenMultNotHead sig rt g rco ws lr nc d NMuArr
-            VTPi -> rOpenMultNotHead sig rt g rco ws lr nc d NMuPi
-            VTAll -> rOpenMultNotHead sig rt g rco ws lr nc d NMuAll
-            VTCoArr -> rOpenMultNotHead sig rt g rco ws lr nc d NMuCoArr
-            VTCoArrR -> rOpenMultNotHead sig rt g rco ws lr nc d NMuCoArrR
-            VTExists -> rOpenMultNotHead sig rt g rco ws lr nc d NMuExists
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d)
-            VTMatchability -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
+            VTArr -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuArr
+            VTPi -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuPi
+            VTAll -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuAll
+            VTCoArr -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuCoArr
+            VTCoArrR -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuCoArrR
+            VTExists -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuExists
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d)
+            VTMatchability -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuMatchability
             VTMultiplicity -> SHMultiplicity
-            VTPrim -> rOpenMultNotHead sig rt g rco ws lr nc d NMuPrim
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSizeArr Refl
+            VTPrim -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuPrim
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHSizeArr Refl
         VTPrim -> case vt2 of
-            VTArr -> rOpenPrimNotHead sig rt g rco ws lr nc d NPArr
-            VTPi -> rOpenPrimNotHead sig rt g rco ws lr nc d NPPi
-            VTAll -> rOpenPrimNotHead sig rt g rco ws lr nc d NPAll
-            VTCoArr -> rOpenPrimNotHead sig rt g rco ws lr nc d NPCoArr
-            VTCoArrR -> rOpenPrimNotHead sig rt g rco ws lr nc d NPCoArrR
-            VTExists -> rOpenPrimNotHead sig rt g rco ws lr nc d NPExists
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotPrim sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d)
-            VTMatchability -> rOpenPrimNotHead sig rt g rco ws lr nc d NPMatchability
-            VTMultiplicity -> rOpenPrimNotHead sig rt g rco ws lr nc d NPMult
-            VTPrim -> SHPrim (rOpenPrimEq sig rt g rco ws lr nc d)
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHSizeArr Refl
+            VTArr -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPArr
+            VTPi -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPPi
+            VTAll -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPAll
+            VTCoArr -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPCoArr
+            VTCoArrR -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPCoArrR
+            VTExists -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPExists
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotPrim sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d)
+            VTMatchability -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPMatchability
+            VTMultiplicity -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPMult
+            VTPrim -> SHPrim (rOpenPrimEq sig rt g rco ws lr wg nc d)
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHSizeArr Refl
         VTSize -> case vt2 of
-            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHArr Refl
-            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHPi Refl
-            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHAll Refl
-            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHCoArr Refl
-            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHCoArrR Refl
-            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHExists Refl
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d) RNHSize
-            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMatch Refl
-            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHMult Refl
-            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHPrim Refl
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHExists Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHSize
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHPrim Refl
             VTSize -> SHSize
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSizeArr Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHSizeArr Refl
         VTExtSize -> case vt2 of
-            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHArr Refl
-            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHPi Refl
-            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHAll Refl
-            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHCoArr Refl
-            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHCoArrR Refl
-            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHExists Refl
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d) RNHExtSize
-            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMatch Refl
-            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHMult Refl
-            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHPrim Refl
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSize Refl
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHExists Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHExtSize
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHSize Refl
             VTExtSize -> SHExtSize
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSizeArr Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHSizeArr Refl
         VTDelayed -> case vt2 of
-            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHArr Refl
-            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPi Refl
-            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHAll Refl
-            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHCoArr Refl
-            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHCoArrR Refl
-            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHExists Refl
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d) RNHDelayed
-            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMatch Refl
-            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHMult Refl
-            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHPrim Refl
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHExtSize Refl
-            VTDelayed -> SHDelayed (rOpenDelayedSortEq sig rt g rco ws lr nc d)
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSizeArr Refl
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHExists Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHDelayed
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHExtSize Refl
+            VTDelayed -> SHDelayed (rOpenDelayedSortEq sig rt g rco ws lr wg nc d)
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHSolo Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHSizeArr Refl
         VTSizeArr -> case vt2 of
-            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHArr Refl
-            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHPi Refl
-            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHAll Refl
-            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHCoArr Refl
-            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHCoArrR Refl
-            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHExists Refl
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d) RNHSizeArr
-            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMatch Refl
-            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHMult Refl
-            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHPrim Refl
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHDelayed Refl
-            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSolo Refl
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHExists Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHSizeArr
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHDelayed Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHSolo Refl
             VTSizeArr -> SHSizeArr
         VTSolo -> case vt2 of
-            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHArr Refl
-            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHPi Refl
-            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHAll Refl
-            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHCoArr Refl
-            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHCoArrR Refl
-            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHExists Refl
-            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHMatch Refl
-            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHMult Refl
-            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHPrim Refl
-            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHSize Refl
-            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHExtSize Refl
-            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHDelayed Refl
-            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSolo RNHSizeArr Refl
-            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr nc ld2 (RCSym d) RNHSolo
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHExists Refl
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHDelayed Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHSizeArr Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHSolo
             VTSolo -> SHSolo
 
 -- | Closed specialization of 'valueTyRepConsistent'.
@@ -743,7 +746,7 @@ closedValueTyRepConsistent ::
     ValueTy sig t2 ->
     RCoHas sig [] rco t1 t2 ->
     ValueTySameHead t1 t2
-closedValueTyRepConsistent sig rt rco ws lr = valueTyRepConsistent sig rt [] rco ws lr NCNil
+closedValueTyRepConsistent sig rt rco ws lr = valueTyRepConsistent sig rt [] rco ws lr EmptyCtx NCNil
 
 -- | Closed function-kind spine classification packaged from "DHCore.Dep.Complete".
 closedFunTypeHead ::

@@ -106,13 +106,14 @@ data InstKind sig g t where
 
 -- | Instantiate a generic kind derivation at an arbitrary result kind.
 instantiateAnyKind ::
-    foreach (sig :: Sig) (g :: List Entry) (binds :: List Kind) (ts :: List Ty) (rhs :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (binds :: List Kind) (ts :: List Ty) (rhs :: Ty) (k :: Kind) ->
     WfKinds sig [] binds ->
+    WfResultKind sig (paramCtx binds) k ->
     HasKind sig (paramCtx binds) rhs k ->
     KArgs sig g ts binds [] ->
     Maybe (InstKind sig g (substParams (revTys ts) rhs))
-instantiateAnyKind sig g binds ts rhs wb hk ka =
-    case generalKind [] binds (TCoArr rhs rhs TMatchability) wb (KCoArr hk hk KMatchability) of
+instantiateAnyKind sig g binds ts rhs k wb wrk hk ka =
+    case generalKind [] binds (TCoArr k k rhs rhs TMatchability) wb (KCoArr wrk wrk hk hk KMatchability) of
         Scheme schema hs ->
             I.elaborateTy Zero Zero schema >>=? \(I.ImageTy (Is tree) Refl) ->
                 applyTypes
@@ -122,10 +123,10 @@ instantiateAnyKind sig g binds ts rhs wb hk ka =
                     binds
                     []
                     schema
-                    (TCoArr (substParams (revTys ts) rhs) (substParams (revTys ts) rhs) TMatchability)
+                    (TCoArr (substParamsKind (revTys ts) k) (substParamsKind (revTys ts) k) (substParams (revTys ts) rhs) (substParams (revTys ts) rhs) TMatchability)
                     ka
                     (raiseClosed sig g schema (fixedTy Zero tree) hs)
-                    >>=? \(KCoArr h _ _) -> case kindOfD sig g (substParams (revTys ts) rhs) h of
+                    >>=? \(KCoArr _ _ h _ _) -> case kindOfD sig g (substParams (revTys ts) rhs) h of
                         Is k' -> Just (InstKind k' h)
 
 familyRulesAt ::
@@ -213,8 +214,8 @@ idxFamilyKinds sig g f ts ws l li ka = case lookupVal sig l of
             IdxFamilyWf wks kres wr -> case idxRuleKindAt wr li of
                 IdxRuleKind wb lhs hk ->
                     instantiateKind sig (paramCtx binds) ks (patternArgs Zero ps) res wks kres lhs >>=? \kresPat ->
-                        instantiateAnyKind sig g binds ts (TFam f (patternArgs Zero ps)) wb (KIdxFamily l lhs kresPat) ka >>=? \kl ->
-                            instantiateAnyKind sig g binds ts rhs wb hk ka >>=? \kr ->
+                        instantiateAnyKind sig g binds ts (TFam f (patternArgs Zero ps)) (KTy (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (WfKTy kresPat)) (KIdxFamily l lhs kresPat) ka >>=? \kl ->
+                            instantiateAnyKind sig g binds ts rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (WfKTy kresPat)) hk ka >>=? \kr ->
                                 Just (AnyEndKinds kl kr)
 
 data RuleKind sig ks binds ps rhs where

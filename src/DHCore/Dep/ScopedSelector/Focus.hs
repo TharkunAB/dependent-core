@@ -73,6 +73,7 @@ import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Lemmas (shiftSubstE)
+import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Par (ParNom (..), stepParNom)
 import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Preserve.Open (openVisible)
@@ -81,7 +82,7 @@ import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.Reflect (shiftCohRepl)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
-import DHCore.Dep.ScopedSelector.OpenReflect (OpenStrippedLit (..), stripLitCastsOpen)
+import DHCore.Dep.ScopedSelector.OpenReflect (OpenCtx (..), OpenStrippedLit (..), extendSizeCtx, openNoCoer, stripLitCastsOpenCtx)
 import DHCore.Dep.ScopedSelector.Release (OpenAt (..), OpenExprAt, OpenedExpr (..), applyOpen, openUnder)
 import DHCore.Dep.Sig (Is (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step
@@ -736,7 +737,7 @@ openFieldReadyAt sig c src dst rW rO rObs (slot : slots) fp e0 op fr ok = case s
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
-    SEq _ -> case fp of
+    SEq _ _ _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
                 SlotsEq _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
@@ -879,7 +880,7 @@ fieldTyping sig (slot : slots) fp e0 fr ok = case slot of
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
-    SEq _ -> case fp of
+    SEq _ _ _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased _ restFr -> case ok of SlotsEq _ srest -> fieldTyping sig slots restFp e0 restFr srest
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
@@ -1390,7 +1391,7 @@ liftConPastErased tag (StarStep (SConField fs) more) = StarStep (SConField (Fiel
 stripFieldPrefixOpen ::
     foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (j :: Nat) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (fp :: FieldPath) (e0 :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     FieldReady (slotOrder slots) fp ->
     SlotsOk sig g slots xs kos (fillField fp e0) env ->
     BarePrefix sig g d j ts (slotOrder slots) xs kos fp e0
@@ -1402,7 +1403,7 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
         FAfterPrim x restFp -> case fr of
             FRAfterPrim eq restFr -> case ok of
                 SlotsPrim dx srest -> case litVal x eq of
-                    Is l -> case stripLitCastsOpen sig g x ws nc dx eq of
+                    Is l -> case stripLitCastsOpenCtx sig g x ws nc dx eq of
                         OpenStrippedLit reds ->
                             let headSteps = liftHeadPrim sig g d j ts (slotOrder slots) xs kos x (ELit l) (fillField restFp e0) reds
                              in case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
@@ -1481,7 +1482,7 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
-    SEq _ -> case fp of
+    SEq _ _ _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
                 SlotsEq _ srest -> case kos of
@@ -1860,7 +1861,7 @@ liftIntAddPrefix (StarStep s rest) = NCSStep Refl (SIntAddLeft s) (liftIntAddPre
 liftNonCastSingle ::
     foreach (sig :: Sig) (g :: List Entry) (fuel :: Nat) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     LE (ctxFuel q) fuel ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
@@ -1876,7 +1877,7 @@ liftNonCastSingle sig g fuel (CtxIntAddLeft w q b) e e' ws nc bound (CRIntAddLef
             LiftedNonCast (Is (CtxIntAddLeft w q' b)) (CRIntAddLeft rq') (liftWrapNonCast (WIntAddLeft w b) ss) (\h -> case eq h of Refl -> Refl)
 liftNonCastSingle sig g fuel (CtxIntAddRight w a q) e e' ws nc bound (CRIntAddRight (Is n) eqA rq) (TyIntAdd da db) _ eqNotCast st = case fuel of
     Zero -> case bound of {}
-    Succ fuel' -> case stripLitCastsOpen sig g a ws nc da eqA of
+    Succ fuel' -> case stripLitCastsOpenCtx sig g a ws nc da eqA of
         OpenStrippedLit pre -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq db eqNotCast st of
             LiftedStep (Is q') rq' ss eq ->
                 LiftedNonCast
@@ -1922,7 +1923,7 @@ liftNonCastSingle _ _ _ (CoerceSize _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of
 liftNonCastSingle sig g fuel (CloseCo tgt q) e e' ws nc b (CRCloseCo rq) (TyCloseCo _ dBody) _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case isCastShift Zero e of
-        Refl -> case liftSingleStepBound sig (EType (KTy TSize) : g) fuel' q (shiftE Zero e) (shiftE Zero e') ws (NCType nc) (invLESucc b) rq dBody eqNotCast (stepWk sig Zero g e InsZ st) of
+        Refl -> case liftSingleStepBound sig (EType (KTy TSize) : g) fuel' q (shiftE Zero e) (shiftE Zero e') ws (extendSizeCtx nc) (invLESucc b) rq dBody eqNotCast (stepWk sig Zero g e InsZ st) of
             LiftedStep (Is q') rq' ss eq ->
                 LiftedNonCast
                     (Is (CloseCo tgt q'))
@@ -1993,7 +1994,7 @@ liftNonCastSingle sig g fuel (ConField d j ts _ xs kos fp q) e e' ws nc b (CRCon
 fuseCastBound ::
     foreach (sig :: Sig) (g :: List Entry) (fuel :: Nat) (q :: Context) (co :: Co) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     LE (ctxFuel q) fuel ->
     CtxReady q ->
     HasType sig g (ECast (fill q e) co) r ->
@@ -2048,7 +2049,7 @@ fuseCastBound sig g fuel q c2 e e' ws nc b rq d eqNotCast st = case ctxCastView 
                         source = ECast (ECoerceSize x sc) c2
                      in case sc of
                             SSubVar _ -> case dsc of
-                                SSubVarEv l -> noSizeSubLookup g nc l
+                                SSubVarEv l -> noSizeSubLookup g (openNoCoer nc) l
                             SubRefl _ ->
                                 let step = SCastCong Refl SCoerceSizeRefl
                                     d0 = preserveOpen sig g ws source d step
@@ -2092,7 +2093,7 @@ fuseCastBound sig g fuel q c2 e e' ws nc b rq d eqNotCast st = case ctxCastView 
 fuseCastRBound ::
     foreach (sig :: Sig) (g :: List Entry) (fuel :: Nat) (q :: Context) (rco :: RCo) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     LE (ctxFuel q) fuel ->
     CtxReady q ->
     HasType sig g (ECastR (fill q e) rco) r ->
@@ -2147,7 +2148,7 @@ fuseCastRBound sig g fuel q r2 e e' ws nc b rq d eqNotCast st = case ctxCastView
                         source = ECastR (ECoerceSize x sc) r2
                      in case sc of
                             SSubVar _ -> case dsc of
-                                SSubVarEv l -> noSizeSubLookup g nc l
+                                SSubVarEv l -> noSizeSubLookup g (openNoCoer nc) l
                             SubRefl _ ->
                                 let step = SCastRCong Refl SCoerceSizeRefl
                                     d0 = preserveOpen sig g ws source d step
@@ -2191,7 +2192,7 @@ fuseCastRBound sig g fuel q r2 e e' ws nc b rq d eqNotCast st = case ctxCastView
 liftSingleStepBound ::
     foreach (sig :: Sig) (g :: List Entry) (fuel :: Nat) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     LE (ctxFuel q) fuel ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
@@ -2222,7 +2223,7 @@ liftSingleStepBound sig g fuel q e e' ws nc b rq d eqNotCast st = case ctxCastVi
                 let b0 = invLESucc b
                  in case sc of
                         SSubVar _ -> case d of
-                            TyCoerceSize _ (SSubVarEv l) -> noSizeSubLookup g nc l
+                            TyCoerceSize _ (SSubVarEv l) -> noSizeSubLookup g (openNoCoer nc) l
                         SubRefl _ -> case d of
                             TyCoerceSize dq0 (SSubRefl _) ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
@@ -2283,7 +2284,7 @@ liftSingleStepBound sig g fuel q e e' ws nc b rq d eqNotCast st = case ctxCastVi
 liftSingleStepOpen ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
+    OpenCtx sig g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
     isCast e :~: False ->
@@ -2321,17 +2322,28 @@ liftBareSteps d j ts ord xs kos fp fb (StarStep st rest) =
 liftStepsOpen ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
+    WfCtx sig (relCtx g) ->
     NoCoer g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
     NonCastSteps sig g e e' ->
     LiftedStep sig g q e e'
-liftStepsOpen _ _ q _ _ _ _ rq _ NCSRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
-liftStepsOpen sig g q e e' ws nc rq d (NCSStep eqNotCast st rest) = case stepTarget sig g e st of
+liftStepsOpen sig g q e e' ws wg nc = liftStepsOpenCtx sig g q e e' ws (OpenCtx wg nc)
+
+liftStepsOpenCtx ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
+    WfSig sig ->
+    OpenCtx sig g ->
+    CtxReady q ->
+    HasType sig g (fill q e) r ->
+    NonCastSteps sig g e e' ->
+    LiftedStep sig g q e e'
+liftStepsOpenCtx _ _ q _ _ _ _ rq _ NCSRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
+liftStepsOpenCtx sig g q e e' ws nc rq d (NCSStep eqNotCast st rest) = case stepTarget sig g e st of
     Is mid -> case liftSingleStepOpen sig g q e mid ws nc rq d eqNotCast st of
         LiftedStep (Is q1) rq1 ss1 eq1 ->
             let d1 = preserveStepsOpen sig g (fill q e) (fill q1 mid) ws d ss1
-             in case liftStepsOpen sig g q1 mid e' ws nc rq1 d1 rest of
+             in case liftStepsOpenCtx sig g q1 mid e' ws nc rq1 d1 rest of
                     LiftedStep (Is q2) rq2 ss2 eq2 ->
                         LiftedStep (Is q2) rq2 (starTrans ss1 ss2) (\h -> case eq1 h of Refl -> eq2 h)
 
@@ -2343,7 +2355,7 @@ liftSteps ::
     HasType sig [] (fill q e) r ->
     NonCastSteps sig [] e e' ->
     LiftedStep sig [] q e e'
-liftSteps sig q e e' ws = liftStepsOpen sig [] q e e' ws NCNil
+liftSteps sig q e e' ws = liftStepsOpen sig [] q e e' ws EmptyCtx NCNil
 
 -- | Convert an 'Occurrence.Field' into a first-order 'FieldPath' and 'FieldReady'.
 data FromField ord es e where

@@ -66,7 +66,6 @@ import DHCore.Dep.Syntax.Desc (
     toDescSubMultCo (..),
     toDescSubMultCoInj,
  )
-import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -189,10 +188,12 @@ eqTy (TSizeSub a1 b1) (TSizeSub a2 b2) = case eqTy a1 a2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) = case eqSizeSort s1 s2 of
-    Just Refl -> case eqTy i1 i2 of
-        Just Refl -> case eqTy f1 f2 of
-            Just Refl -> Just Refl
+eqTy (TDelayed s1 mf1 i1 f1) (TDelayed s2 mf2 i2 f2) = case eqSizeSort s1 s2 of
+    Just Refl -> case eqTy mf1 mf2 of
+        Just Refl -> case eqTy i1 i2 of
+            Just Refl -> case eqTy f1 f2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -228,10 +229,14 @@ eqTy (TPi tm1 v1 p1 a1 b1) (TPi tm2 v2 p2 a2 b2) = case eqTermMode tm1 tm2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TCoArr a1 b1 c1) (TCoArr a2 b2 c2) = case eqTy a1 a2 of
-    Just Refl -> case eqTy b1 b2 of
-        Just Refl -> case eqTy c1 c2 of
-            Just Refl -> Just Refl
+eqTy (TCoArr k1a k1b a1 b1 c1) (TCoArr k2a k2b a2 b2 c2) = case eqKind k1a k2a of
+    Just Refl -> case eqKind k1b k2b of
+        Just Refl -> case eqTy a1 a2 of
+            Just Refl -> case eqTy b1 b2 of
+                Just Refl -> case eqTy c1 c2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

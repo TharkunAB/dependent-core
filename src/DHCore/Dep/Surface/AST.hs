@@ -219,8 +219,8 @@ data SParam = SParam Name SKind
 data SSlot
     = -- | An existential type binder.
       SSEx Name SKind
-    | -- | A nominal equality constraint, optionally naming its coercion variable.
-      SSEq (Maybe Name) STy STy
+    | -- | A nominal equality constraint with explicit left and right endpoint kinds, optionally naming its coercion variable.
+      SSEq (Maybe Name) SKind SKind STy STy
     | -- | A representational equality constraint.
       SSEqR STy STy
     | -- | An ordinary field with its multiplicity and type.
@@ -304,8 +304,8 @@ data STy
       STPiMult RetVis STy Name STy STy
     | -- | Retained dependent function type with explicit termination mode and multiplicity.
       STPiMode TermMode RetVis STy Name STy STy
-    | -- | Nominal coercion arrow @(c :: l ~ r) => b@.
-      STCoArr (Maybe Name) STy STy STy
+    | -- | Nominal coercion arrow @(c :: l ~\@k1 \@k2 r) => b@.
+      STCoArr (Maybe Name) SKind SKind STy STy STy
     | -- | Representational coercion arrow @(c :: l ~R r) => b@.
       STCoArrR (Maybe Name) STy STy STy
     | -- | Erased existential type @exists (x :: k). b@.
@@ -345,8 +345,8 @@ data STy
       STSizeLe SizeSort STy STy
     | -- | Zero-bit size subtyping predicate @SizeSub# a b@.
       STSizeSub STy STy
-    | -- | Coinductive delayed computation @Delayed i fn@ or @ExtDelayed i fn@.
-      STDelayed SizeSort STy STy
+    | -- | Coinductive delayed computation @Delayed \@mf i fn@ or @ExtDelayed \@mf i fn@.
+      STDelayed SizeSort STy STy STy
     | -- | Non-dependent zero-bit size constraint arrow @(p) => b@.
       STSizeArr STy STy
     deriving (Eq, Show)
@@ -360,6 +360,7 @@ data SKCo
     | SKCoFunK SCo Name SKCo SKCo
     | SKCoCoFun (Maybe Name) SCo SCo SKCo
     | SKCoAllDom SRCo
+    | SKCoKind SCo
     deriving (Eq, Show)
 
 -- | Apply a named type constructor to a list of argument types.
@@ -596,7 +597,7 @@ data SCloseCoSlot
 -- | Surface target description for coinductive limit introduction ('SECloseCo').
 data SCloseCoTarget
     = SCCTCon Name (List STy) (List STy) (List (List SCloseCoSlot))
-    | SCCTDelay STy
+    | SCCTDelay STy STy
     | SCCTArr TermMode STy STy STy SCloseCoTarget
     deriving (Eq, Show)
 

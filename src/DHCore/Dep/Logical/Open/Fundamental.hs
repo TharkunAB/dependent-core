@@ -20,6 +20,7 @@ module DHCore.Dep.Logical.Open.Fundamental (
 ) where
 
 import DHCore.Dep.Context
+import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Logical.FixDataFundOpen (BranchOpenIH (..), fixDataFundOpen)
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), ihContext (..), positionCount (..))
 import DHCore.Dep.Logical.FixNat (arrDomKind, arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
@@ -63,6 +64,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalWfCtx (..),
     LogicalWfSig (..),
     logicalToHasType,
+    logicalWfCtxToWfCtx,
  )
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Roles (LeastRoles (..))
@@ -171,15 +173,15 @@ fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L1 (ETLam tm _ body) 
 fundamentalO sig rt ws ls lr gt g sl L1 (ETApp e0 t) _ wd ss der@(LTyTAppType de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is (TAll tm mf KType b) -> fundTAppTypeO sig rt ws gt g sl e0 t tm mf b wd ss der kt (fundamentalO sig rt ws ls lr gt g sl L1 e0 (TAll tm mf KType b) wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoLam t1 t2 body) _ wd ss (LTyCoLam _ _ kb de) =
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) wd ss (LTyCoLam _ _ _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
+        Is b -> fundCoLamO @k1 @k2 sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
 fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoLamR t1 t2 body) _ wd ss (LTyCoLamR _ _ kb de) =
     case typeOfD sig (ECoerR t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> fundCoLamRO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ECoerR t1 t2 : g) sl1 lvl body b wd1 ss1 de)
 fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoApp f co) _ wd ss der@(LTyCoApp df hco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) -> fundCoAppO sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco (fundamentalO sig rt ws ls lr gt g sl lvl f (TCoArr t1 t2 b) wd ss df)
+        Is (TCoArr k1 k2 t1 t2 b) -> fundCoAppO @k1 @k2 sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco (fundamentalO sig rt ws ls lr gt g sl lvl f (TCoArr k1 k2 t1 t2 b) wd ss df)
 fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoAppR f rco) _ wd ss der@(LTyCoAppR df hrco) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TCoArrR t1 t2 b) -> fundCoAppRO sig rt ws rsig gt g sl lvl f rco t1 t2 b wd ss der df hrco (fundamentalO sig rt ws ls lr gt g sl lvl f (TCoArrR t1 t2 b) wd ss df)
@@ -482,6 +484,7 @@ logicalWhnf sig g lvl e a (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) ntv
                         rt
                         g
                         ws
+                        (relWfCtx g (logicalWfCtxToWfCtx sig wf))
                         nc
                         (skel0 sig rt a)
                         e
@@ -493,6 +496,7 @@ logicalWhnf sig g lvl e a (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) ntv
                         rt
                         g
                         ws
+                        (relWfCtx g (logicalWfCtxToWfCtx sig wf))
                         nc
                         a
                         e

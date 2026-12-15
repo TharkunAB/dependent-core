@@ -222,6 +222,7 @@ import DHCore.Dep.Typing (
     SlotsOk,
     SlotsOkM (..),
     WfKind (..),
+    WfResultKind (..),
     WfSig,
     relCtx,
     relEntry,
@@ -470,11 +471,13 @@ emitTy (TPi ModeP vis TMultMany a b) = do
     bId <- emitTy b
     emitSyn STPi [visId, aId, bId]
 emitTy (TPi _ _ _ _ _) = failDag "unsupported non-Many TPi multiplicity in LF fragment"
-emitTy (TCoArr t1 t2 b) = do
+emitTy (TCoArr k1 k2 t1 t2 b) = do
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
-    emitSyn STCoArr [t1Id, t2Id, bId]
+    emitSyn STCoArr [k1Id, k2Id, t1Id, t2Id, bId]
 emitTy (TCoArrR t1 t2 b) = do
     t1Id <- emitTy t1
     t2Id <- emitTy t2
@@ -517,7 +520,7 @@ emitTy TSizeInfty = failDag "unsupported Ty TSizeInfty in LF fragment"
 emitTy (TSizeLt _ _ _) = failDag "unsupported Ty TSizeLt in LF fragment"
 emitTy (TSizeLe _ _ _) = failDag "unsupported Ty TSizeLe in LF fragment"
 emitTy (TSizeSub _ _) = failDag "unsupported Ty TSizeSub in LF fragment"
-emitTy (TDelayed _ _ _) = failDag "unsupported Ty TDelayed in LF fragment"
+emitTy (TDelayed _ _ _ _) = failDag "unsupported Ty TDelayed in LF fragment"
 emitTy (TSizeArr _ _) = failDag "unsupported Ty TSizeArr in LF fragment"
 
 emitTys :: [Ty] -> DagM NodeId
@@ -801,10 +804,12 @@ emitSlot :: Slot -> DagM NodeId
 emitSlot (SEx k) = do
     kId <- emitKind k
     emitSyn SSEx [kId]
-emitSlot (SEq (MkEqn l rt)) = do
+emitSlot (SEq k1 k2 (MkEqn l rt)) = do
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     lId <- emitTy l
     rtId <- emitTy rt
-    emitSyn SSEq [lId, rtId]
+    emitSyn SSEq [k1Id, k2Id, lId, rtId]
 emitSlot (SEqR (MkEqn l rt)) = do
     lId <- emitTy l
     rtId <- emitTy rt
@@ -972,19 +977,25 @@ emitShiftTy c (TPi ModeP vis TMultMany a b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MShiftTyPi [cId, visId, aId, bId, a'Id, b'Id, pa, pb]
     pure (nid, TPi ModeP vis TMultMany a' b')
-emitShiftTy c (TCoArr t1 t2 b) = do
+emitShiftTy c (TCoArr k1 k2 t1 t2 b) = do
+    (pk1, k1') <- emitShiftKind c k1
+    (pk2, k2') <- emitShiftKind c k2
     (p1, t1') <- emitShiftTy c t1
     (p2, t2') <- emitShiftTy c t2
     (pb, b') <- emitShiftTy (Succ c) b
     cId <- emitNat c
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
+    k1'Id <- emitKind k1'
+    k2'Id <- emitKind k2'
     t1'Id <- emitTy t1'
     t2'Id <- emitTy t2'
     b'Id <- emitTy b'
-    nid <- emitMeta MShiftTyCoArr [cId, t1Id, t2Id, bId, t1'Id, t2'Id, b'Id, p1, p2, pb]
-    pure (nid, TCoArr t1' t2' b')
+    nid <- emitMeta MShiftTyCoArr [cId, k1Id, k2Id, t1Id, t2Id, bId, k1'Id, k2'Id, t1'Id, t2'Id, b'Id, pk1, pk2, p1, p2, pb]
+    pure (nid, TCoArr k1' k2' t1' t2' b')
 emitShiftTy c (TCoArrR t1 t2 b) = do
     (p1, t1') <- emitShiftTy c t1
     (p2, t2') <- emitShiftTy c t2
@@ -1564,22 +1575,28 @@ emitSubstTy c s (TPi ModeP vis TMultMany a b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MSubstTyPi [cId, sId, s'Id, visId, aId, bId, a'Id, b'Id, psr, pa, pb]
     pure (nid, TPi ModeP vis TMultMany a' b')
-emitSubstTy c s (TCoArr t1 t2 b) = do
+emitSubstTy c s (TCoArr k1 k2 t1 t2 b) = do
     (psr, s') <- emitShiftRepl Zero s
+    (pk1, k1') <- emitSubstKind c s k1
+    (pk2, k2') <- emitSubstKind c s k2
     (p1, t1') <- emitSubstTy c s t1
     (p2, t2') <- emitSubstTy c s t2
     (pb, b') <- emitSubstTy (Succ c) s' b
     cId <- emitNat c
     sId <- emitRepl s
     s'Id <- emitRepl s'
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
+    k1'Id <- emitKind k1'
+    k2'Id <- emitKind k2'
     t1'Id <- emitTy t1'
     t2'Id <- emitTy t2'
     b'Id <- emitTy b'
-    nid <- emitMeta MSubstTyCoArr [cId, sId, s'Id, t1Id, t2Id, bId, t1'Id, t2'Id, b'Id, psr, p1, p2, pb]
-    pure (nid, TCoArr t1' t2' b')
+    nid <- emitMeta MSubstTyCoArr [cId, sId, s'Id, k1Id, k2Id, t1Id, t2Id, bId, k1'Id, k2'Id, t1'Id, t2'Id, b'Id, psr, pk1, pk2, p1, p2, pb]
+    pure (nid, TCoArr k1' k2' t1' t2' b')
 emitSubstTy c s (TCoArrR t1 t2 b) = do
     (psr, s') <- emitShiftRepl Zero s
     (p1, t1') <- emitSubstTy c s t1
@@ -2197,22 +2214,28 @@ emitSubstParamsD d env (TPi ModeP vis TMultMany a b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MSubstParamsPi [dId, envId, env'Id, visId, aId, bId, a'Id, b'Id, pse, pa, pb]
     pure (nid, TPi ModeP vis TMultMany a' b')
-emitSubstParamsD d env (TCoArr t1 t2 b) = do
+emitSubstParamsD d env (TCoArr k1 k2 t1 t2 b) = do
     (pse, env') <- emitShiftArgs Zero env
+    (pk1, k1') <- emitSubstParamsKindD d env k1
+    (pk2, k2') <- emitSubstParamsKindD d env k2
     (p1, t1') <- emitSubstParamsD d env t1
     (p2, t2') <- emitSubstParamsD d env t2
     (pb, b') <- emitSubstParamsD (Succ d) (ArgTy (TVar Zero) : env') b
     dId <- emitNat d
     envId <- emitArgs env
     env'Id <- emitArgs env'
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
+    k1'Id <- emitKind k1'
+    k2'Id <- emitKind k2'
     t1'Id <- emitTy t1'
     t2'Id <- emitTy t2'
     b'Id <- emitTy b'
-    nid <- emitMeta MSubstParamsCoArr [dId, envId, env'Id, t1Id, t2Id, bId, t1'Id, t2'Id, b'Id, pse, p1, p2, pb]
-    pure (nid, TCoArr t1' t2' b')
+    nid <- emitMeta MSubstParamsCoArr [dId, envId, env'Id, k1Id, k2Id, t1Id, t2Id, bId, k1'Id, k2'Id, t1'Id, t2'Id, b'Id, pse, pk1, pk2, p1, p2, pb]
+    pure (nid, TCoArr k1' k2' t1' t2' b')
 emitSubstParamsD d env (TCoArrR t1 t2 b) = do
     (pse, env') <- emitShiftArgs Zero env
     (p1, t1') <- emitSubstParamsD d env t1
@@ -2493,22 +2516,32 @@ emitFreshFlagTy c (TPi ModeP vis TMultMany a b) = do
     babId <- emitBool bab
     nid <- emitMeta MFreshFlagTyPi [cId, visId, aId, bId, baId, bbId, babId, pa, pb, pab]
     pure (nid, bab)
-emitFreshFlagTy c (TCoArr t1 t2 b) = do
+emitFreshFlagTy c (TCoArr k0 k1 t1 t2 b) = do
+    (pk0, fk0) <- emitFreshFlagK c k0
+    (pk1, fk1) <- emitFreshFlagK c k1
     (p1, b1) <- emitFreshFlagTy c t1
     (p2, b2) <- emitFreshFlagTy c t2
     (pb, bb) <- emitFreshFlagTy (Succ c) b
     (p2b, b2b) <- emitFreshBoth b2 bb
-    (pall, ball) <- emitFreshBoth b1 b2b
+    (p012, b012) <- emitFreshBoth b1 b2b
+    (pbk1, bk1) <- emitFreshBoth fk1 b012
+    (pall, ball) <- emitFreshBoth fk0 bk1
     cId <- emitNat c
+    k0Id <- emitKind k0
+    k1Id <- emitKind k1
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
+    fk0Id <- emitBool fk0
+    fk1Id <- emitBool fk1
     b1Id <- emitBool b1
     b2Id <- emitBool b2
     bbId <- emitBool bb
     b2bId <- emitBool b2b
+    b012Id <- emitBool b012
+    bk1Id <- emitBool bk1
     ballId <- emitBool ball
-    nid <- emitMeta MFreshFlagTyCoArr [cId, t1Id, t2Id, bId, b1Id, b2Id, bbId, b2bId, ballId, p1, p2, pb, p2b, pall]
+    nid <- emitMeta MFreshFlagTyCoArr [cId, k0Id, k1Id, t1Id, t2Id, bId, fk0Id, fk1Id, b1Id, b2Id, bbId, b2bId, b012Id, bk1Id, ballId, pk0, pk1, p1, p2, pb, p2b, p012, pbk1, pall]
     pure (nid, ball)
 emitFreshFlagTy c (TCoArrR t1 t2 b) = do
     (p1, b1) <- emitFreshFlagTy c t1
@@ -2902,12 +2935,14 @@ emitUnreflect (TPi ModeP vis TMultMany a b) = do
     bId <- emitTy b
     nid <- emitMeta MUnreflectPi [visId, aId, bId]
     pure (nid, ETy (TPi ModeP vis TMultMany a b))
-emitUnreflect (TCoArr t1 t2 b) = do
+emitUnreflect (TCoArr k1 k2 t1 t2 b) = do
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     bId <- emitTy b
-    nid <- emitMeta MUnreflectCoArr [t1Id, t2Id, bId]
-    pure (nid, ETy (TCoArr t1 t2 b))
+    nid <- emitMeta MUnreflectCoArr [k1Id, k2Id, t1Id, t2Id, bId]
+    pure (nid, ETy (TCoArr k1 k2 t1 t2 b))
 emitUnreflect (TCoArrR t1 t2 b) = do
     t1Id <- emitTy t1
     t2Id <- emitTy t2
@@ -3005,13 +3040,15 @@ emitSlotOrder (SEx (KFun m k1 k2) : ss) = do
     ordId <- emitSlotTags ord
     nid <- emitMeta MSlotOrderExFun [mId, k1Id, k2Id, ssId, ordId, pId]
     pure (nid, TagTyArr : ord)
-emitSlotOrder (SEq (MkEqn l r) : ss) = do
+emitSlotOrder (SEq k1 k2 (MkEqn l r) : ss) = do
     (pId, ord) <- emitSlotOrder ss
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     lId <- emitTy l
     rId <- emitTy r
     ssId <- emitSlots ss
     ordId <- emitSlotTags ord
-    nid <- emitMeta MSlotOrderEq [lId, rId, ssId, ordId, pId]
+    nid <- emitMeta MSlotOrderEq [k1Id, k2Id, lId, rId, ssId, ordId, pId]
     pure (nid, TagCo : ord)
 emitSlotOrder (SEqR (MkEqn l r) : ss) = do
     (pId, ord) <- emitSlotOrder ss
@@ -3151,24 +3188,30 @@ emitGaltTy (SEx k : slots) env r = do
     bodyId <- emitTy body
     nid <- emitMeta MGaltTyEx [kId, slotsId, envId, rId, k'Id, senvId, srId, bodyId, pk, pse, psr, pg]
     pure (nid, TAll ModeP unmatchableTy k' body)
-emitGaltTy (SEq (MkEqn l rt) : slots) env r = do
+emitGaltTy (SEq k1 k2 (MkEqn l rt) : slots) env r = do
+    (pk1, k1') <- emitSubstParamsKindD Zero env k1
+    (pk2, k2') <- emitSubstParamsKindD Zero env k2
     (pl, l') <- emitSubstParamsD Zero env l
     (prt, rt') <- emitSubstParamsD Zero env rt
     (pse, senv) <- emitShiftArgs Zero env
     (psr, sr) <- emitShiftTy Zero r
     (pg, body) <- emitGaltTy slots (ArgCo (CoVar Zero) : senv) sr
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     lId <- emitTy l
     rtId <- emitTy rt
     slotsId <- emitSlots slots
     envId <- emitArgs env
     rId <- emitTy r
+    k1'Id <- emitKind k1'
+    k2'Id <- emitKind k2'
     l'Id <- emitTy l'
     rt'Id <- emitTy rt'
     senvId <- emitArgs senv
     srId <- emitTy sr
     bodyId <- emitTy body
-    nid <- emitMeta MGaltTyEq [lId, rtId, slotsId, envId, rId, l'Id, rt'Id, senvId, srId, bodyId, pl, prt, pse, psr, pg]
-    pure (nid, TCoArr l' rt' body)
+    nid <- emitMeta MGaltTyEq [k1Id, k2Id, lId, rtId, slotsId, envId, rId, k1'Id, k2'Id, l'Id, rt'Id, senvId, srId, bodyId, pk1, pk2, pl, prt, pse, psr, pg]
+    pure (nid, TCoArr k1' k2' l' rt' body)
 emitGaltTy (SEqR (MkEqn l rt) : slots) env r = do
     (pl, l') <- emitSubstParamsD Zero env l
     (prt, rt') <- emitSubstParamsD Zero env rt
@@ -3214,6 +3257,7 @@ emitAltTy :: [Ty] -> [Arg] -> Ty -> Nat -> Nat -> [Ty] -> Ty -> [Ty] -> DagM (No
 emitAltTy [] env i d j ts r acc = do
     (pracc, racc) <- emitRevAppendTys acc []
     (psr, sr) <- emitShiftTy Zero r
+    (pcon, conApp) <- emitApplyTyArgs (TCon d) ts
     envId <- emitArgs env
     iId <- emitTy i
     dId <- emitNat d
@@ -3223,8 +3267,9 @@ emitAltTy [] env i d j ts r acc = do
     accId <- emitTys acc
     raccId <- emitTys racc
     srId <- emitTy sr
-    nid <- emitMeta MAltTyNil [envId, iId, dId, jId, tsId, rId, accId, raccId, srId, pracc, psr]
-    pure (nid, TCoArr i (TPro d j ts racc) sr)
+    conAppId <- emitTy conApp
+    nid <- emitMeta MAltTyNil [envId, iId, dId, jId, tsId, rId, accId, raccId, srId, conAppId, pracc, psr, pcon]
+    pure (nid, TCoArr (KTy conApp) (KTy conApp) i (TPro d j ts racc) sr)
 emitAltTy (f : fs) env i d j ts r acc = do
     (pf, f') <- emitSubstParamsD Zero env f
     (pse, senv) <- emitShiftArgs Zero env
@@ -3511,9 +3556,16 @@ emitHasKind sig g (TPi ModeP vis TMultMany a b) (KPi _ _ da db) = do
     bId <- emitTy b
     nid <- emitJudge JKPi [gId, visId, aId, bId, pMk, pA, pB]
     pure (nid, KType)
-emitHasKind sig g (TCoArr t1 t2 b) (KCoArr d1 d2 db) = do
-    (p1, k1) <- emitHasKind sig g t1 d1
-    (p2, k2) <- emitHasKind sig g t2 d2
+emitWfResultKind :: Sig -> [Entry] -> Kind -> WfResultKind sig g k -> DagM NodeId
+emitWfResultKind sig g k (WRKBind wk) = emitWfKind sig g k wk
+emitWfResultKind _ _ _ (WRKUnboxed _) = failDag "unsupported WfResultKind WRKUnboxed in LF fragment"
+emitWfResultKind _ _ _ (WRKSoloIndex _) = failDag "unsupported WfResultKind WRKSoloIndex in LF fragment"
+
+emitHasKind sig g (TCoArr k1 k2 t1 t2 b) (KCoArr wrk1 wrk2 d1 d2 db) = do
+    pWk1 <- emitWfResultKind sig g k1 wrk1
+    pWk2 <- emitWfResultKind sig g k2 wrk2
+    (p1, _) <- emitHasKind sig g t1 d1
+    (p2, _) <- emitHasKind sig g t2 d2
     (pB, _) <- emitHasKind sig (ECoer t1 t2 : g) b db
     gId <- emitCtx g
     t1Id <- emitTy t1
@@ -3521,7 +3573,7 @@ emitHasKind sig g (TCoArr t1 t2 b) (KCoArr d1 d2 db) = do
     bId <- emitTy b
     k1Id <- emitKind k1
     k2Id <- emitKind k2
-    nid <- emitJudge JKCoArr [gId, t1Id, t2Id, bId, k1Id, k2Id, p1, p2, pB]
+    nid <- emitJudge JKCoArr [gId, t1Id, t2Id, bId, k1Id, k2Id, pWk1, pWk2, p1, p2, pB]
     pure (nid, KType)
 emitHasKind sig g (TCoArrR t1 t2 b) (KCoArrR d1 d2 db) = do
     (p1, _) <- emitHasKind sig g t1 d1
@@ -3952,12 +4004,14 @@ emitSlotsOk sig g (SEx k : slots) (x : xs) kos es env (SlotsEx dx rest) = do
     envId <- emitArgs env
     k'Id <- emitKind k'
     emitJudge JSlotsEx [gId, kId, slotsId, xId, xsId, kosId, esId, envId, k'Id, pSub, pDx, pRest]
-emitSlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env (SlotsEq dko rest) = do
+emitSlotsOk sig g (SEq k1 k2 (MkEqn l rt) : slots) xs (RANom ko : kos) es env (SlotsEq dko rest) = do
     (pl, l') <- emitSubstParamsD Zero env l
     (prt, rt') <- emitSubstParamsD Zero env rt
     (pDko, _, _) <- emitCoHas sig g ko dko
     pRest <- emitSlotsOk sig g slots xs kos es (ArgCo ko : env) rest
     gId <- emitCtx g
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
     lId <- emitTy l
     rtId <- emitTy rt
     slotsId <- emitSlots slots
@@ -3968,7 +4022,7 @@ emitSlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env (SlotsEq
     envId <- emitArgs env
     l'Id <- emitTy l'
     rt'Id <- emitTy rt'
-    emitJudge JSlotsEq [gId, lId, rtId, slotsId, xsId, koId, kosId, esId, envId, l'Id, rt'Id, pl, prt, pDko, pRest]
+    emitJudge JSlotsEq [gId, k1Id, k2Id, lId, rtId, slotsId, xsId, koId, kosId, esId, envId, l'Id, rt'Id, pl, prt, pDko, pRest]
 emitSlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env (SlotsEqR dko rest) = do
     (pl, l') <- emitSubstParamsD Zero env l
     (prt, rt') <- emitSubstParamsD Zero env rt
@@ -4219,9 +4273,11 @@ emitHasType sig g (ETApp e t) (TyTApp de dt) = do
             nid <- emitJudge JTyTApp [gId, eId, tId, mfId, kId, bId, utId, rtId, resId, pDe, pDt, pUn, pRef, pSub]
             pure (nid, res)
         _ -> failDag "internal error: TyTApp head did not yield TAll"
-emitHasType sig g (ECoLam t1 t2 e) (TyCoLam d1 d2 db de) = do
+emitHasType sig g (ECoLam t1 t2 e) (TyCoLam wrk1 wrk2 d1 d2 db de) = do
     (p1, k1) <- emitHasKind sig g t1 d1
     (p2, k2) <- emitHasKind sig g t2 d2
+    pWk1 <- emitWfResultKind sig g k1 wrk1
+    pWk2 <- emitWfResultKind sig g k2 wrk2
     (pDe, b) <- emitHasType sig (ECoer t1 t2 : g) e de
     (pDb, _) <- emitHasKind sig (ECoer t1 t2 : g) b db
     gId <- emitCtx g
@@ -4231,8 +4287,8 @@ emitHasType sig g (ECoLam t1 t2 e) (TyCoLam d1 d2 db de) = do
     bId <- emitTy b
     k1Id <- emitKind k1
     k2Id <- emitKind k2
-    nid <- emitJudge JTyCoLam [gId, t1Id, t2Id, eId, bId, k1Id, k2Id, p1, p2, pDb, pDe]
-    pure (nid, TCoArr t1 t2 b)
+    nid <- emitJudge JTyCoLam [gId, t1Id, t2Id, eId, bId, k1Id, k2Id, pWk1, pWk2, p1, p2, pDb, pDe]
+    pure (nid, TCoArr k1 k2 t1 t2 b)
 emitHasType sig g (ECoLamR t1 t2 e) (TyCoLamR d1 d2 db de) = do
     (p1, _) <- emitHasKind sig g t1 d1
     (p2, _) <- emitHasKind sig g t2 d2
@@ -4248,18 +4304,20 @@ emitHasType sig g (ECoLamR t1 t2 e) (TyCoLamR d1 d2 db de) = do
 emitHasType sig g (ECoApp f co) (TyCoApp df dc) = do
     (pDf, tf) <- emitHasType sig g f df
     case tf of
-        TCoArr t1 t2 b -> do
+        TCoArr k1 k2 t1 t2 b -> do
             (pDc, _, _) <- emitCoHas sig g co dc
             let repl = Repl unitBody (RANom co) (ETy unitBody)
             (pSub, res) <- emitSubstTy Zero repl b
             gId <- emitCtx g
             fId <- emitExpr f
             coId <- emitCo co
+            k1Id <- emitKind k1
+            k2Id <- emitKind k2
             t1Id <- emitTy t1
             t2Id <- emitTy t2
             bId <- emitTy b
             resId <- emitTy res
-            nid <- emitJudge JTyCoApp [gId, fId, coId, t1Id, t2Id, bId, resId, pDf, pDc, pSub]
+            nid <- emitJudge JTyCoApp [gId, fId, coId, k1Id, k2Id, t1Id, t2Id, bId, resId, pDf, pDc, pSub]
             pure (nid, res)
         _ -> failDag "internal error: TyCoApp head did not yield TCoArr"
 emitHasType sig g (ECoAppR f rco) (TyCoAppR df dc) = do

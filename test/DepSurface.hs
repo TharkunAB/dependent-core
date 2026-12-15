@@ -134,7 +134,7 @@ dhsVecHead =
     unlines
         [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
         , "data Bool where { False :: Bool; True :: Bool; };"
-        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~ 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n; };"
+        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~@Nat @Nat 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~@Nat @Nat 'S m) => a -> Vec a m -> Vec a n; };"
         , "def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning a of { VNil c -> absurd a c; VCons m c x t -> x; };"
         , "main = headVec @Bool @'Z (VCons @Bool @('S 'Z) {@'Z} {~ refl ('S 'Z)} True (VNil @Bool @'Z {~ refl 'Z}));"
         ]
@@ -144,7 +144,7 @@ dhsVecTail =
     unlines
         [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
         , "data Bool where { False :: Bool; True :: Bool; };"
-        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~ 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n; };"
+        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~@Nat @Nat 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~@Nat @Nat 'S m) => a -> Vec a m -> Vec a n; };"
         , "def tailVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> Vec a n = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning Vec a n of { VNil c -> absurd (Vec a n) c; VCons m c x t -> t |> con Vec (refl a) (sym (nth 0 c)); };"
         , "def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning a of { VNil c -> absurd a c; VCons m c x t -> x; };"
         , "main = headVec @Bool @'Z (tailVec @Bool @('S 'Z) (VCons @Bool @('S ('S 'Z)) {@('S 'Z)} {~ refl ('S ('S 'Z))} False (VCons @Bool @('S 'Z) {@'Z} {~ refl ('S 'Z)} True (VNil @Bool @'Z {~ refl 'Z}))));"
@@ -163,7 +163,7 @@ dhsRetainedCmp =
     unlines
         [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
         , "data Bool where { False :: Bool; True :: Bool; };"
-        , "data Cmp (n :: Nat) where { MkLt :: foreach (z :: Nat) -> (n ~ 'S z) => Bool -> Cmp n; };"
+        , "data Cmp (n :: Nat) where { MkLt :: foreach (z :: Nat) -> (n ~@Nat @Nat 'S z) => Bool -> Cmp n; };"
         , "main = case (MkLt @('S 'Z) Z {~ refl ('S 'Z)} True :: Cmp ('S 'Z)) returning Bool of { MkLt z c b -> b; };"
         ]
 
@@ -298,6 +298,8 @@ dhsKCoModule =
         , "def useAllD :: (forall (f :: foreach (k :: KTy Nat) -> Type). Nat) -> (forall (f :: foreach (k :: KTy Nat) -> Type). Nat) = \\(x :: forall (f :: foreach (k :: KTy Nat) -> Type). Nat) -> cast x (allD (refl [Unmatchable]) (f :: ktrans (kfun (refl [Matchable]) (k :: kty (refl Nat)) (krefl Type)) (ksym (krefl (foreach (k :: KTy Nat) -> Type)))) (refl Nat));"
         , "def useRAllD :: (forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) -> (forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) = \\(x :: forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) -> castR x (allD (refl [Unmatchable]) (f :: kcoFun (_ :: refl Nat ~ refl 'Z) (krefl Type)) (refl Nat));"
         , "def useKindDom :: Nat -> Nat = \\(n :: Nat) -> cast n (kindDom (kallDom (refl (forall (a :: KTy Nat). Nat))));"
+        , "def useKCoKind :: forall (a :: Type) (b :: Type) (x :: a) (y :: b). (c :: x ~@KTy a @KTy b y) => (forall (p :: KTy a). Nat) -> (forall (p :: KTy b). Nat) = /\\(a :: Type) -> /\\(b :: Type) -> /\\(x :: a) -> /\\(y :: b) -> \\~(c :: x ~ y) -> \\(f :: forall (p :: KTy a). Nat) -> cast f (allD (refl [Unmatchable]) (p :: kkind c) (refl Nat));"
+        , "def useKCoKindDom :: forall (a :: Type) (b :: Type) (x :: a) (y :: b). (c :: x ~@KTy a @KTy b y) => a -> b = /\\(a :: Type) -> /\\(b :: Type) -> /\\(x :: a) -> /\\(y :: b) -> \\~(c :: x ~ y) -> \\(v :: a) -> cast v (kindDom (kkind c));"
         , "def useGReflFun :: forall (f :: foreach (k :: KTy Nat) -> Type). f 'Z -> (f |>K (krefl (foreach (k :: KTy Nat) -> Type))) 'Z = /\\(f :: foreach (k :: KTy Nat) -> Type) -> \\(x :: f 'Z) -> cast x (app (greflFun f (krefl (foreach (k :: KTy Nat) -> Type))) (refl 'Z));"
         ]
 
@@ -307,13 +309,13 @@ dhsExprCongModule =
     unlines
         [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
         , "data Bool where { False :: Bool; True :: Bool; };"
-        , "def useLamCo :: (([\\(x :: Nat) -> x] ~ Nat) => Nat) -> (([\\(x :: Nat) -> cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([\\(x :: Nat) -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: lamCo (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
-        , "def useLamRCo :: (([\\foreach {x :: Nat} -> x] ~ Nat) => Nat) -> (([\\foreach [inf] (x :: Nat) -> cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([\\foreach {x :: Nat} -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: lamRCo spec inf (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
-        , "def useTLamCo :: (([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) -> (([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) = \\(g :: ([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: tlamCo (a :: krefl Type) (refl [\\(x :: a) -> x]) ~ refl Nat) (refl Nat));"
-        , "def useCoLamCo :: (([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) -> (([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) = \\(g :: ([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) -> cast g (coArr (_ :: coLamCo (c :: refl Nat ~ refl 'Z) (refl 'Z) ~ refl Nat) (refl Nat));"
-        , "def useFixCo :: (([fix (f :: Nat) -> f] ~ Nat) => Nat) -> (([fix (f :: Nat) -> cast (cast f (sym (refl Nat))) (refl Nat)] ~ Nat) => Nat) = \\(g :: ([fix (f :: Nat) -> f] ~ Nat) => Nat) -> cast g (coArr (_ :: fixCo (f :: refl Nat) (refl f) ~ refl Nat) (refl Nat));"
-        , "def useLetCo :: (([let (x :: Nat) = Z in x] ~ Nat) => Nat) -> (([let (x :: Nat) = Z in cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([let (x :: Nat) = Z in x] ~ Nat) => Nat) -> cast g (coArr (_ :: letCo (x :: refl Nat) (refl 'Z) (refl x) ~ refl Nat) (refl Nat));"
-        , "def useAbsurdCo :: (c :: Nat ~ Bool) => (([absurd Nat c] ~ Nat) => Nat) -> (([absurd Nat c] ~ Nat) => Nat) = \\~(c :: Nat ~ Bool) -> \\(g :: ([absurd Nat c] ~ Nat) => Nat) -> cast g (coArr (_ :: absurdCo (refl Nat) c c ~ refl Nat) (refl Nat));"
+        , "def useLamCo :: (([\\(x :: Nat) -> x] ~@KTy (Nat -> Nat) @Type Nat) => Nat) -> (([\\(x :: Nat) -> cast x (sym (refl Nat))] ~@KTy (Nat -> Nat) @Type Nat) => Nat) = \\(g :: ([\\(x :: Nat) -> x] ~@KTy (Nat -> Nat) @Type Nat) => Nat) -> cast g (coArr (_ :: lamCo (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useLamRCo :: (([\\foreach {x :: Nat} -> x] ~@KTy (foreach {x :: Nat} -> Nat) @Type Nat) => Nat) -> (([\\foreach [inf] (x :: Nat) -> cast x (sym (refl Nat))] ~@KTy (foreach [inf] (x :: Nat) -> Nat) @Type Nat) => Nat) = \\(g :: ([\\foreach {x :: Nat} -> x] ~@KTy (foreach {x :: Nat} -> Nat) @Type Nat) => Nat) -> cast g (coArr (_ :: lamRCo spec inf (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useTLamCo :: (([/\\(a :: Type) -> \\(x :: a) -> x] ~@KTy (forall (a :: Type). a -> a) @Type Nat) => Nat) -> (([/\\(a :: Type) -> \\(x :: a) -> x] ~@KTy (forall (a :: Type). a -> a) @Type Nat) => Nat) = \\(g :: ([/\\(a :: Type) -> \\(x :: a) -> x] ~@KTy (forall (a :: Type). a -> a) @Type Nat) => Nat) -> cast g (coArr (_ :: tlamCo (a :: krefl Type) (refl [\\(x :: a) -> x]) ~ refl Nat) (refl Nat));"
+        , "def useCoLamCo :: (([\\~(c :: Nat ~ 'Z) -> Z] ~@KTy ((Nat ~@Type @Nat 'Z) => Nat) @Type Nat) => Nat) -> (([\\~(c :: Nat ~ 'Z) -> Z] ~@KTy ((Nat ~@Type @Nat 'Z) => Nat) @Type Nat) => Nat) = \\(g :: ([\\~(c :: Nat ~ 'Z) -> Z] ~@KTy ((Nat ~@Type @Nat 'Z) => Nat) @Type Nat) => Nat) -> cast g (coArr (_ :: coLamCo (c :: refl Nat ~ refl 'Z) (refl 'Z) ~ refl Nat) (refl Nat));"
+        , "def useFixCo :: (([fix (f :: Nat) -> f] ~@Nat @Type Nat) => Nat) -> (([fix (f :: Nat) -> cast (cast f (sym (refl Nat))) (refl Nat)] ~@Nat @Type Nat) => Nat) = \\(g :: ([fix (f :: Nat) -> f] ~@Nat @Type Nat) => Nat) -> cast g (coArr (_ :: fixCo (f :: refl Nat) (refl f) ~ refl Nat) (refl Nat));"
+        , "def useLetCo :: (([let (x :: Nat) = Z in x] ~@Nat @Type Nat) => Nat) -> (([let (x :: Nat) = Z in cast x (sym (refl Nat))] ~@Nat @Type Nat) => Nat) = \\(g :: ([let (x :: Nat) = Z in x] ~@Nat @Type Nat) => Nat) -> cast g (coArr (_ :: letCo (x :: refl Nat) (refl 'Z) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useAbsurdCo :: (c :: Nat ~ Bool) => (([absurd Nat c] ~@Nat @Type Nat) => Nat) -> (([absurd Nat c] ~@Nat @Type Nat) => Nat) = \\~(c :: Nat ~ Bool) -> \\(g :: ([absurd Nat c] ~@Nat @Type Nat) => Nat) -> cast g (coArr (_ :: absurdCo (refl Nat) c c ~ refl Nat) (refl Nat));"
         ]
 
 -- | Lossless Slice 9f Phase 1 linear forms in @.dhs@: @Multiplicity@, @One@/@Many@/@MultMul@, @%1@/@%m@, @submult@/@sm*@, and @multMul@/@selMult@/@selMultR@.
@@ -325,9 +327,9 @@ dhsLinearModule =
         , "def idLin :: forall (a :: Type). a %1 -> a = /\\(a :: Type) -> \\(x %1 :: a) -> x;"
         , "def weaken :: forall (a :: Type) (m :: Multiplicity). (a %1 -> a) -> (a %m -> a) = /\\(a :: Type) -> /\\(m :: Multiplicity) -> \\(f :: a %1 -> a) -> submult f (smOne [Unmatchable] m a a);"
         , "def multVal :: Multiplicity = MultMul One Many;"
-        , "def useSelMult :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) => ((m1 ~ m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~(c :: (Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) -> \\(k :: (m1 ~ m2) => Nat) -> k {~ selMult c};"
-        , "def useSelMultR :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) => ((m1 ~ m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~R(c :: (Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) -> \\(k :: (m1 ~ m2) => Nat) -> k {~ selMultR c};"
-        , "def useMultMulCo :: forall (m :: Multiplicity). ((MultMul One m ~ MultMul One m) => Nat) -> Nat = /\\(m :: Multiplicity) -> \\(k :: (MultMul One m ~ MultMul One m) => Nat) -> k {~ multMul (refl One) (refl m)};"
+        , "def useSelMult :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) => ((m1 ~@Multiplicity @Multiplicity m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~(c :: (Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) -> \\(k :: (m1 ~@Multiplicity @Multiplicity m2) => Nat) -> k {~ selMult c};"
+        , "def useSelMultR :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) => ((m1 ~@Multiplicity @Multiplicity m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~R(c :: (Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) -> \\(k :: (m1 ~@Multiplicity @Multiplicity m2) => Nat) -> k {~ selMultR c};"
+        , "def useMultMulCo :: forall (m :: Multiplicity). ((MultMul One m ~@Multiplicity @Multiplicity MultMul One m) => Nat) -> Nat = /\\(m :: Multiplicity) -> \\(k :: (MultMul One m ~@Multiplicity @Multiplicity MultMul One m) => Nat) -> k {~ multMul (refl One) (refl m)};"
         , "def useSmAllArrTrans :: forall (a :: Type). (forall (b :: Type). (a %1 -> a) -> (b %1 -> b)) -> (forall (b :: Type). (a %1 -> a) -> (b %Many -> b)) = /\\(a :: Type) -> \\(f :: forall (b :: Type). (a %1 -> a) -> (b %1 -> b)) -> submult f (smAll [Unmatchable] (b :: Type) (smArr [Unmatchable] Many (smRefl (a %1 -> a)) (smTrans (smRefl (b %1 -> b)) (smOne [Unmatchable] Many b b))));"
         , "def useSmPi :: (foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> (foreach (n %1 :: Nat) -> Tag n %Many -> Tag n) = \\(f :: foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> submult f (smPi req One (n :: Nat) (smOne [Unmatchable] Many (Tag n) (Tag n)));"
         ]
@@ -351,6 +353,8 @@ dhsLogicalAndSizedModule =
         , "def closeCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). CoDelay f (Fin i) a) -> CoDelay f Infty a = /\\(f :: Size -> Type) -> /\\(a :: Type) -> \\(d :: forall (i :: Size). CoDelay f (Fin i) a) -> closeCo# (i) (cctCon CoDelay { f } { a } { { fresh; (close cctDelay f) } }) (d @i);"
         , "def closeArrCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). a -> CoDelay f (Fin i) a) -> (a -> CoDelay f Infty a) = /\\(f :: Size -> Type) -> /\\(a :: Type) -> \\(d :: forall (i :: Size). a -> CoDelay f (Fin i) a) -> closeCo# (i) (cctArr [Unmatchable] Many a (cctCon CoDelay { f } { a } { { fresh; (close cctDelay f) } })) (d @i);"
         , "def forceClosed :: forall (f :: Size -> Type). (forall (i :: Size). ExtDelayed (Fin i) f) -> f Size0 = /\\(f :: Size -> Type) -> \\(d :: forall (i :: Size). ExtDelayed (Fin i) f) -> force# Size0 (finInf Size0) (closeDelay @f d);"
+        , "def delayUnmatchable :: forall (f :: foreach [[Unmatchable]] (i :: Size) -> Type) (s :: ExtSize). (forall (m :: Size). (m <#E s) => f m) -> ExtDelayed @[Unmatchable] s f = /\\(f :: foreach [[Unmatchable]] (i :: Size) -> Type) -> /\\(s :: ExtSize) -> \\(g :: forall (m :: Size). (m <#E s) => f m) -> delayExt# s f g;"
+        , "def closeDelayUnmatchable :: forall (f :: foreach [[Unmatchable]] (i :: Size) -> Type). (forall (i :: Size). ExtDelayed @[Unmatchable] (Fin i) f) -> ExtDelayed @[Unmatchable] Infty f = /\\(f :: foreach [[Unmatchable]] (i :: Size) -> Type) -> \\(d :: forall (i :: Size). ExtDelayed @[Unmatchable] (Fin i) f) -> closeCo# (i) (cctDelay @[Unmatchable] f) (d @i);"
         , "def useSubLam :: forall (a :: Type). (SizeSub# a a) => a -> a = /\\(a :: Type) -> \\~S(s :: a, a) -> \\(x :: a) -> coerceSize# x s;"
         , "def applySubLam :: forall (a :: Type). a -> a = /\\(a :: Type) -> \\(x :: a) -> useSubLam @a {~S subRefl a} x;"
         ]

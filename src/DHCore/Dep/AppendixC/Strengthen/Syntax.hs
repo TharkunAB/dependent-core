@@ -583,7 +583,7 @@ tyHeadUnshift :: foreach (c :: Nat) (t :: Ty) -> TyHead (shiftTy c t) h -> TyHea
 tyHeadUnshift _ (TArr _ _ _ _ _) THArr = THArr
 tyHeadUnshift _ (TAll _ _ _ _) THAll = THAll
 tyHeadUnshift _ (TPi _ _ _ _ _) THPi = THPi
-tyHeadUnshift _ (TCoArr _ _ _) THCoArr = THCoArr
+tyHeadUnshift _ (TCoArr _ _ _ _ _) THCoArr = THCoArr
 tyHeadUnshift _ (TCoArrR _ _ _) THCoArrR = THCoArrR
 tyHeadUnshift _ (TCon _) THCon = THCon
 tyHeadUnshift _ (TPro _ _ _ _) THPro = THPro
@@ -606,8 +606,8 @@ tyHeadUnshift _ (TSizeLt SortExtSize _ _) THSizeLtExt = THSizeLtExt
 tyHeadUnshift _ (TSizeLe SortSize _ _) THSizeLeFin = THSizeLeFin
 tyHeadUnshift _ (TSizeLe SortExtSize _ _) THSizeLeExt = THSizeLeExt
 tyHeadUnshift _ (TSizeSub _ _) THSizeSub = THSizeSub
-tyHeadUnshift _ (TDelayed SortSize _ _) THDelayedFin = THDelayedFin
-tyHeadUnshift _ (TDelayed SortExtSize _ _) THDelayedExt = THDelayedExt
+tyHeadUnshift _ (TDelayed SortSize _ _ _) THDelayedFin = THDelayedFin
+tyHeadUnshift _ (TDelayed SortExtSize _ _ _) THDelayedExt = THDelayedExt
 tyHeadUnshift _ (TSizeArr _ _) THSizeArr = THSizeArr
 
 -- | 'Apart' strengthens past a shift.

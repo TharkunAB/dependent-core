@@ -104,7 +104,7 @@ freeInTy target = \case
     STPi _ nm a b -> freeInTy target a || (emitName nm /= target && freeInTy target b)
     STPiMult _ mp nm a b -> freeInTy target mp || freeInTy target a || (emitName nm /= target && freeInTy target b)
     STPiMode _ _ mp nm a b -> freeInTy target mp || freeInTy target a || (emitName nm /= target && freeInTy target b)
-    STCoArr _ l r b -> freeInTy target l || freeInTy target r || freeInTy target b
+    STCoArr _ k1 k2 l r b -> freeInKind target k1 || freeInKind target k2 || freeInTy target l || freeInTy target r || freeInTy target b
     STCoArrR _ l r b -> freeInTy target l || freeInTy target r || freeInTy target b
     STExists _ nm k b -> freeInKind target k || (emitName nm /= target && freeInTy target b)
     STFam _ args -> any (freeInTy target) args
@@ -123,14 +123,14 @@ freeInTy target = \case
     STSizeLt _ l r -> freeInTy target l || freeInTy target r
     STSizeLe _ l r -> freeInTy target l || freeInTy target r
     STSizeSub a b -> freeInTy target a || freeInTy target b
-    STDelayed _ i fn -> freeInTy target i || freeInTy target fn
+    STDelayed _ mf i fn -> freeInTy target mf || freeInTy target i || freeInTy target fn
     STSizeArr p b -> freeInTy target p || freeInTy target b
 
 freeInSlots :: String -> [SSlot] -> Bool
 freeInSlots _ [] = False
 freeInSlots target (slot : rest) = case slot of
     SSEx nm k -> freeInKind target k || (emitName nm /= target && freeInSlots target rest)
-    SSEq _ l r -> freeInTy target l || freeInTy target r || freeInSlots target rest
+    SSEq _ k1 k2 l r -> freeInKind target k1 || freeInKind target k2 || freeInTy target l || freeInTy target r || freeInSlots target rest
     SSEqR l r -> freeInTy target l || freeInTy target r || freeInSlots target rest
     SSField mp f -> freeInTy target mp || freeInTy target f || freeInSlots target rest
     SSRField mp nm f -> freeInTy target mp || freeInTy target f || (emitName nm /= target && freeInSlots target rest)
@@ -156,14 +156,14 @@ gadtParamEqs params slots =
                 && not (freeInSlots pn restSlots)
         go _ _ [] = ([], [])
         go seen prior (s : rest) = case s of
-            SSEq _ (STVar p) rhs
+            SSEq _ _ _ (STVar p) rhs
                 | let pn = emitName p
                 , i : _ <- findParam pn
                 , i `notElem` seen
                 , canDrop i pn rhs prior rest ->
                     let (eqs, kept) = go (i : seen) prior rest
                      in ((i, pn, rhs) : eqs, kept)
-            SSEq _ lhs (STVar p)
+            SSEq _ _ _ lhs (STVar p)
                 | let pn = emitName p
                 , i : _ <- findParam pn
                 , i `notElem` seen
@@ -246,7 +246,7 @@ scanKind = \case
 scanSlot :: SSlot -> UsageFlags
 scanSlot = \case
     SSEx _ k -> scanKind k
-    SSEq _ l r -> scanTy l <> scanTy r
+    SSEq _ k1 k2 l r -> scanKind k1 <> scanKind k2 <> scanTy l <> scanTy r
     SSEqR l r -> scanTy l <> scanTy r
     SSField mp f -> scanMult mp <> scanTy f
     SSRField mp _ f -> scanMult mp <> scanTy f
@@ -293,7 +293,7 @@ scanTy = \case
     STPi _ _ a b -> scanTy a <> scanTy b
     STPiMult _ mp _ a b -> scanMult mp <> scanTy a <> scanTy b
     STPiMode _ _ mp _ a b -> scanMult mp <> scanTy a <> scanTy b
-    STCoArr _ l r b -> scanTy l <> scanTy r <> scanTy b
+    STCoArr _ k1 k2 l r b -> scanKind k1 <> scanKind k2 <> scanTy l <> scanTy r <> scanTy b
     STCoArrR _ l r b -> scanTy l <> scanTy r <> scanTy b
     STExists _ _ k b -> scanKind k <> scanTy b
     STFam _ args -> useFamily <> foldMap scanTy args
@@ -312,7 +312,7 @@ scanTy = \case
     STSizeLt _ l r -> scanTy l <> scanTy r
     STSizeLe _ l r -> scanTy l <> scanTy r
     STSizeSub a b -> scanTy a <> scanTy b
-    STDelayed _ i fn -> scanTy i <> scanTy fn
+    STDelayed _ mf i fn -> scanTy mf <> scanTy i <> scanTy fn
     STSizeArr p b -> scanTy p <> scanTy b
 
 scanConArg :: SConArg -> UsageFlags
@@ -500,7 +500,7 @@ emitTy env = \case
     STPiMode _ Specified _ nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
     STPiMode _ Inferred _ nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
     STPiMode _ Dictionary _ nm a b -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitTy env b
-    STCoArr _ l r b -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitTy env b
+    STCoArr _ _ _ l r b -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitTy env b
     STCoArrR _ l r b -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitTy env b
     STExists _ nm k b -> "forall (" ++ emitName nm ++ " :: " ++ emitKind env k ++ "). " ++ emitTy env b
     STFam fname [] -> emitName fname
@@ -521,7 +521,7 @@ emitTy env = \case
     STSizeLt _ l r -> "(" ++ emitTy env l ++ " <# " ++ emitTy env r ++ ")"
     STSizeLe _ l r -> "(" ++ emitTy env l ++ " <=# " ++ emitTy env r ++ ")"
     STSizeSub a b -> "SizeSub# " ++ emitTyAtom env a ++ " " ++ emitTyAtom env b
-    STDelayed _ i fn -> "Delayed " ++ emitTyAtom env i ++ " " ++ emitTyAtom env fn
+    STDelayed _ _ i fn -> "Delayed " ++ emitTyAtom env i ++ " " ++ emitTyAtom env fn
     STSizeArr p b -> "(" ++ emitTy env p ++ ") => " ++ emitTy env b
   where
     emitForall e t =
@@ -571,7 +571,7 @@ emitConSlots :: HsPrintEnv -> String -> [SSlot] -> String
 emitConSlots _ retTy [] = retTy
 emitConSlots env retTy (slot : rest) = case slot of
     SSEx nm k -> "forall (" ++ emitName nm ++ " :: " ++ emitKind env k ++ "). " ++ emitConSlots env retTy rest
-    SSEq _ l r -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitConSlots env retTy rest
+    SSEq _ _ _ l r -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitConSlots env retTy rest
     SSEqR l r -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitConSlots env retTy rest
     SSField mp f -> emitTyApp env f ++ emitMultSuffix env mp ++ " -> " ++ emitConSlots env retTy rest
     SSRField _ nm f -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env f ++ ") -> " ++ emitConSlots env retTy rest
@@ -715,9 +715,11 @@ renameFreeSTy old new = \case
         STPiMult vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSTy old new b)
     STPiMode tm vis mp nm a b ->
         STPiMode tm vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSTy old new b)
-    STCoArr mnm l r b ->
+    STCoArr mnm k1 k2 l r b ->
         STCoArr
             mnm
+            (renameFreeSKind old new k1)
+            (renameFreeSKind old new k2)
             (renameFreeSTy old new l)
             (renameFreeSTy old new r)
             (if fmap emitName mnm == Just old then b else renameFreeSTy old new b)
@@ -745,7 +747,7 @@ renameFreeSTy old new = \case
     STSizeLt s l r -> STSizeLt s (renameFreeSTy old new l) (renameFreeSTy old new r)
     STSizeLe s l r -> STSizeLe s (renameFreeSTy old new l) (renameFreeSTy old new r)
     STSizeSub a b -> STSizeSub (renameFreeSTy old new a) (renameFreeSTy old new b)
-    STDelayed s i fn -> STDelayed s (renameFreeSTy old new i) (renameFreeSTy old new fn)
+    STDelayed s mf i fn -> STDelayed s (renameFreeSTy old new mf) (renameFreeSTy old new i) (renameFreeSTy old new fn)
     STSizeArr p b -> STSizeArr (renameFreeSTy old new p) (renameFreeSTy old new b)
 
 -- | Substitute one free surface variable name in a 'SExpr', stopping at shadowing binders.

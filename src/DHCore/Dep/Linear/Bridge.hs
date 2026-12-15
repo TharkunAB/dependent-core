@@ -106,7 +106,7 @@ tyToMult (TArr _ _ _ _ _) = Nothing
 tyToMult (TAll _ _ _ _) = Nothing
 tyToMult (TExists _ _ _) = Nothing
 tyToMult (TPi _ _ _ _ _) = Nothing
-tyToMult (TCoArr _ _ _) = Nothing
+tyToMult (TCoArr _ _ _ _ _) = Nothing
 tyToMult (TCoArrR _ _ _) = Nothing
 tyToMult (TCon _) = Nothing
 tyToMult (TFam _ _) = Nothing
@@ -128,7 +128,7 @@ tyToMult TSizeInfty = Nothing
 tyToMult (TSizeLt _ _ _) = Nothing
 tyToMult (TSizeLe _ _ _) = Nothing
 tyToMult (TSizeSub _ _) = Nothing
-tyToMult (TDelayed _ _ _) = Nothing
+tyToMult (TDelayed _ _ _ _) = Nothing
 tyToMult (TSizeArr _ _) = Nothing
 
 -- | Embed a syntactic 'Mult' back into a kernel 'Ty'.
@@ -232,7 +232,7 @@ eraseMultTy fuel sig depth t = case t of
     TSizeLt _ _ _ -> Just LBase
     TSizeLe _ _ _ -> Just LBase
     TSizeSub _ _ -> Just LBase
-    TDelayed _ _ _ -> Just LBase
+    TDelayed _ _ _ _ -> Just LBase
     TSizeArr _ _ -> Just LBase
     TArr _ _ mp a b -> case tyToMultAt depth mp of
         Just m -> case eraseMultTy fuel sig depth a of
@@ -254,7 +254,7 @@ eraseMultTy fuel sig depth t = case t of
     TExists _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
         Just lb -> Just (LExists lb)
         Nothing -> Nothing
-    TCoArr _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
+    TCoArr _ _ _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
         Just lb -> Just (LCoArr lb)
         Nothing -> Nothing
     TCoArrR _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
@@ -283,7 +283,7 @@ eraseLinearSlots :: Nat -> Sig -> Nat -> List Slot -> Maybe (List LinField)
 eraseLinearSlots _ _ _ [] = Just []
 eraseLinearSlots fuel sig depth (sl : slots) = case sl of
     SEx _ -> eraseLinearSlots fuel sig (Succ depth) slots
-    SEq _ -> eraseLinearSlots fuel sig (Succ depth) slots
+    SEq _ _ _ -> eraseLinearSlots fuel sig (Succ depth) slots
     SEqR _ -> eraseLinearSlots fuel sig depth slots
     SSizeOrd _ _ _ _ -> eraseLinearSlots fuel sig depth slots
     SPrimField _ -> case eraseLinearSlots fuel sig depth slots of

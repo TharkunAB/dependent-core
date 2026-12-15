@@ -120,7 +120,7 @@ reduce d n sig (EForce j ev e) = case e of
             Nothing -> forceLeft d n sig j ev e
         _ -> forceLeft d n sig j ev e
     ECloseCo tgt0 v -> case tgt0 of
-        CCTDelay _ -> case value sig v of
+        CCTDelay _ _ -> case value sig v of
             Just vv -> case typeAt (TSizeUp j) of
                 At r Refl -> case O.forgetSubstE FZ FZ Refl r v of
                     Refl -> Just (Reduced (EForce j (SOrdFinLt (SOrdUpLt j)) (O.substE FZ FZ r v)) (SForceCloseCo vv))
@@ -221,7 +221,7 @@ reduce d n sig (ECast v co) = case v of
             Nothing -> castCong d n sig v co
         _ -> castCong d n sig v co
     ECloseCo tgt inner -> case tgt of
-        CCTDelay _ -> case value sig inner of
+        CCTDelay _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCloseCo ICCVDelay val))
             Nothing -> castCong d n sig v co
         CCTArr _ _ _ _ _ -> case value sig inner of

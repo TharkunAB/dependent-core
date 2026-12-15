@@ -110,7 +110,7 @@ module DHCore.Dep.Syntax.Desc (
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Repl4 (..), Tm4 (..), VarSort (..), shiftRepl4 (..), substArg4 (..), substArgs4 (..), substTm4 (..), substTms4 (..))
-import DHCore.Dep.Prim (PrimLit, PrimTy, UnliftedRep, eqPrimLit, eqPrimTy, eqUnliftedRep)
+import DHCore.Dep.Prim (eqPrimLit, eqPrimTy, eqUnliftedRep)
 import DHCore.Dep.Prim.IntAdd (eqIntWidth)
 import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Syntax
@@ -289,6 +289,7 @@ data SynTag
     | SKCoFunK
     | SKCoCoFun
     | SKCoAllDom
+    | SKCoKind
     | SRCoRefl
     | SRCoReplay
     | SRCoPackPush
@@ -654,6 +655,7 @@ eqSynTag SKCoTy SKCoTy = Just Refl
 eqSynTag SKCoFunK SKCoFunK = Just Refl
 eqSynTag SKCoCoFun SKCoCoFun = Just Refl
 eqSynTag SKCoAllDom SKCoAllDom = Just Refl
+eqSynTag SKCoKind SKCoKind = Just Refl
 eqSynTag SRCoRefl SRCoRefl = Just Refl
 eqSynTag SRCoReplay SRCoReplay = Just Refl
 eqSynTag SRCoPackPush SRCoPackPush = Just Refl
@@ -944,14 +946,14 @@ toDescTy TSizeInfty = DCon STSizeInfty []
 toDescTy (TSizeLt s a0 a1) = DCon (STSizeLt s) [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (TSizeLe s a0 a1) = DCon (STSizeLe s) [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (TSizeSub a0 a1) = DCon STSizeSub [AOne (toDescTy a0), AOne (toDescTy a1)]
-toDescTy (TDelayed s a0 a1) = DCon (STDelayed s) [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TDelayed s a0 a1 a2) = DCon (STDelayed s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2)]
 toDescTy (TSizeArr a0 a1) = DCon STSizeArr [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (THidden a0) = DCon STHidden [AOne (toDescE a0)]
 toDescTy (TArr tm a0 a1 a2 a3) = DCon (STArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3)]
 toDescTy (TAll tm a0 a1 a2) = DCon (STAll tm) [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TExists a0 a1 a2) = DCon (STExists a0) [AOne (toDescK a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TPi tm a0 a1 a2 a3) = DCon (STPi tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescTy a3))]
-toDescTy (TCoArr a0 a1 a2) = DCon STCoArr [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescTy a2))]
+toDescTy (TCoArr k0 k1 a0 a1 a2) = DCon STCoArr [AOne (toDescK k0), AOne (toDescK k1), AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TCoArrR a0 a1 a2) = DCon STCoArrR [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TCon a0) = DCon (STCon a0) []
 toDescTy (TFam a0 a1) = DCon (STFam a0) [AMany (toDescTys a1)]
@@ -1040,6 +1042,7 @@ toDescKCo (KCoTy a0) = DCon SKCoTy [AOne (toDescCo a0)]
 toDescKCo (KCoFunK a0 a1 a2) = DCon SKCoFunK [AOne (toDescCo a0), AOne (toDescKCo a1), AUnder (AOne (toDescKCo a2))]
 toDescKCo (KCoCoFun a0 a1 a2) = DCon SKCoCoFun [AOne (toDescCo a0), AOne (toDescCo a1), AUnder (AOne (toDescKCo a2))]
 toDescKCo (KCoAllDom a0) = DCon SKCoAllDom [AOne (toDescRCo a0)]
+toDescKCo (KCoKind a0) = DCon SKCoKind [AOne (toDescCo a0)]
 
 -- | Embed 'RCo' into 'Tm4'.
 toDescRCo :: RCo -> Tm4 SynTag
@@ -1159,7 +1162,7 @@ toDescCloseCoPlans (p : ps) = DCon SCCPlan [AMany (toDescCloseCoSlots p)] : toDe
 toDescCloseCoTarget :: CloseCoTarget -> Tm4 SynTag
 toDescCloseCoTarget (CCTCon d pre post plans) =
     DCon (SCCTCon d) [AMany (toDescTys pre), AMany (toDescTys post), AMany (toDescCloseCoPlans plans)]
-toDescCloseCoTarget (CCTDelay fn) = DCon SCCTDelay [AOne (toDescTy fn)]
+toDescCloseCoTarget (CCTDelay mf fn) = DCon SCCTDelay [AOne (toDescTy mf), AOne (toDescTy fn)]
 toDescCloseCoTarget (CCTArr tm mf mp a tgt) =
     DCon (SCCTArr tm) [AOne (toDescTy mf), AOne (toDescTy mp), AOne (toDescTy a), AOne (toDescCloseCoTarget tgt)]
 
@@ -1302,14 +1305,14 @@ fromDescTy (DCon STSizeInfty []) = TSizeInfty
 fromDescTy (DCon (STSizeLt s) [AOne a0, AOne a1]) = TSizeLt s (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon (STSizeLe s) [AOne a0, AOne a1]) = TSizeLe s (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon STSizeSub [AOne a0, AOne a1]) = TSizeSub (fromDescTy a0) (fromDescTy a1)
-fromDescTy (DCon (STDelayed s) [AOne a0, AOne a1]) = TDelayed s (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon (STDelayed s) [AOne a0, AOne a1, AOne a2]) = TDelayed s (fromDescTy a0) (fromDescTy a1) (fromDescTy a2)
 fromDescTy (DCon STSizeArr [AOne a0, AOne a1]) = TSizeArr (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon STHidden [AOne a0]) = THidden (fromDescE a0)
 fromDescTy (DCon (STArr tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = TArr tm (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
 fromDescTy (DCon (STAll tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = TAll tm (fromDescTy a0) (fromDescK a1) (fromDescTy a2)
 fromDescTy (DCon (STExists a0) [AOne a1, AUnder (AOne a2)]) = TExists a0 (fromDescK a1) (fromDescTy a2)
 fromDescTy (DCon (STPi tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = TPi tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
-fromDescTy (DCon STCoArr [AOne a0, AOne a1, AUnder (AOne a2)]) = TCoArr (fromDescTy a0) (fromDescTy a1) (fromDescTy a2)
+fromDescTy (DCon STCoArr [AOne k0, AOne k1, AOne a0, AOne a1, AUnder (AOne a2)]) = TCoArr (fromDescK k0) (fromDescK k1) (fromDescTy a0) (fromDescTy a1) (fromDescTy a2)
 fromDescTy (DCon STCoArrR [AOne a0, AOne a1, AUnder (AOne a2)]) = TCoArrR (fromDescTy a0) (fromDescTy a1) (fromDescTy a2)
 fromDescTy (DCon (STCon a0) []) = TCon a0
 fromDescTy (DCon (STFam a0) [AMany a1]) = TFam a0 (fromDescTys a1)
@@ -1400,6 +1403,7 @@ fromDescKCo (DCon SKCoTy [AOne a0]) = KCoTy (fromDescCo a0)
 fromDescKCo (DCon SKCoFunK [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoFunK (fromDescCo a0) (fromDescKCo a1) (fromDescKCo a2)
 fromDescKCo (DCon SKCoCoFun [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoCoFun (fromDescCo a0) (fromDescCo a1) (fromDescKCo a2)
 fromDescKCo (DCon SKCoAllDom [AOne a0]) = KCoAllDom (fromDescRCo a0)
+fromDescKCo (DCon SKCoKind [AOne a0]) = KCoKind (fromDescCo a0)
 fromDescKCo _ = KCoRefl KType
 
 -- | Left inverse of 'toDescRCo'.
@@ -1527,10 +1531,10 @@ fromDescCloseCoPlans (_ : ps) = [] : fromDescCloseCoPlans ps
 fromDescCloseCoTarget :: Tm4 SynTag -> CloseCoTarget
 fromDescCloseCoTarget (DCon (SCCTCon d) [AMany pre, AMany post, AMany plans]) =
     CCTCon d (fromDescTys pre) (fromDescTys post) (fromDescCloseCoPlans plans)
-fromDescCloseCoTarget (DCon SCCTDelay [AOne fn]) = CCTDelay (fromDescTy fn)
+fromDescCloseCoTarget (DCon SCCTDelay [AOne mf, AOne fn]) = CCTDelay (fromDescTy mf) (fromDescTy fn)
 fromDescCloseCoTarget (DCon (SCCTArr tm) [AOne mf, AOne mp, AOne a, AOne tgt]) =
     CCTArr tm (fromDescTy mf) (fromDescTy mp) (fromDescTy a) (fromDescCloseCoTarget tgt)
-fromDescCloseCoTarget _ = CCTDelay TSize
+fromDescCloseCoTarget _ = CCTDelay TMatchability TSize
 
 -- | Left inverse of 'toDescE'.
 fromDescE :: Tm4 SynTag -> Expr
@@ -1640,14 +1644,14 @@ fromToTy TSizeInfty = Refl
 fromToTy (TSizeLt _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (TSizeLe _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (TSizeSub a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
-fromToTy (TDelayed _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TDelayed _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TSizeArr a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (THidden a0) = case fromToE a0 of Refl -> Refl
 fromToTy (TArr _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
 fromToTy (TAll _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TExists _ a1 a2) = case fromToK a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TPi _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
-fromToTy (TCoArr a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> Refl
+fromToTy (TCoArr k0 k1 a0 a1 a2) = case fromToK k0 of Refl -> case fromToK k1 of Refl -> case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TCoArrR a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TCon _) = Refl
 fromToTy (TFam _ a1) = case fromToTys a1 of Refl -> Refl
@@ -1748,6 +1752,7 @@ fromToKCo (KCoTy a0) = case fromToCo a0 of Refl -> Refl
 fromToKCo (KCoFunK a0 a1 a2) = case fromToCo a0 of Refl -> case fromToKCo a1 of Refl -> case fromToKCo a2 of Refl -> Refl
 fromToKCo (KCoCoFun a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToKCo a2 of Refl -> Refl
 fromToKCo (KCoAllDom a0) = case fromToRCo a0 of Refl -> Refl
+fromToKCo (KCoKind a0) = case fromToCo a0 of Refl -> Refl
 
 -- | Injectivity of 'toDescKCo'.
 toDescKCoInj :: foreach (a :: KCo) (b :: KCo) -> toDescKCo a :~: toDescKCo b -> a :~: b
@@ -1920,7 +1925,7 @@ fromToCloseCoTarget (CCTCon _ pre post plans) =
     case fromToTys pre of
         Refl -> case fromToTys post of
             Refl -> case fromToCloseCoPlans plans of Refl -> Refl
-fromToCloseCoTarget (CCTDelay fn) = case fromToTy fn of Refl -> Refl
+fromToCloseCoTarget (CCTDelay mf fn) = case fromToTy mf of Refl -> case fromToTy fn of Refl -> Refl
 fromToCloseCoTarget (CCTArr _ mf mp a tgt) =
     case fromToTy mf of
         Refl -> case fromToTy mp of

@@ -62,8 +62,8 @@ run sig = case wfSig sig of
             rvar = RCoVar Zero
             nomBody = TArr ModeP (TTm (ECast (EMatch Matchable) dc)) TMultMany good good
             repBody = TArr ModeP (TTm (ECastR (EMatch Matchable) rvar)) TMultMany good good
-            nomBinder = checkedType (TCoArr good good nomBody)
-            nomBinderN = CoAppR (CoApp (CoRefl (TCon Zero)) (CoRefl (TCoArr good good nomBody)))
+            nomBinder = checkedType (TCoArr KType KType good good nomBody)
+            nomBinderN = CoAppR (CoApp (CoRefl (TCon Zero)) (CoRefl (TCoArr KType KType good good nomBody)))
             repBinder = checkedType (TCoArrR good good repBody)
             outerR = RCoVar (Succ Zero)
             primCtx make b = ECoerR (make (TPrim PInt) b) (make (TPrim PChar) b)
@@ -80,7 +80,7 @@ run sig = case wfSig sig of
             , ("nominal forall instantiation separates coercion-variable endpoints", nom sig roles ws dg (CoInst (CoRefl (TAll ModeP unmatchableTy KType (TVar Zero))) dc) == Just (known KType good, known KType a2))
             , ("nominal retained instantiation recovers the dependent kind from a relevant term variable", nom sig roles ws termCtx (CoInstR (CoRefl (TPi ModeP Specified TMultMany good body)) (CoRefl index)) == both (known KType (instTy body index)))
             , ("nominal coercion instantiation preserves different evidence coercions", nom sig roles ws [ECoer good good] (CoCoInst nomBinderN dc (CoRefl good)) == Just (known KType (instCo nomBody dc), known KType (instCo nomBody (CoRefl good))))
-            , ("nominal independent coercion instantiation rejects malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == Nothing)
+            , ("nominal independent coercion instantiation rejects malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr KType KType bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == Nothing)
             , ("representational forall instantiation preserves the open argument", rep sig roles ws open (RCoInst allR index) == both (Just (index, k)))
             , ("nominal application endpoints contain the open datatype argument", nom sig roles ws open app == both (Just (target, k)))
             , ("nominal application argument projection recovers its kind", nom sig roles ws open (CoAppR app) == both (Just (index, k)))
@@ -102,7 +102,7 @@ run sig = case wfSig sig of
             , ("common representational domains retain different endpoint types", rep sig roles ws dg (RCoFunDom piR) == Just (known KType good, known KType a2))
             , ("nominal primitive arrow codomain has its unboxed kind", nom sig roles ws [] (CoCod (CoRefl primFun)) == both pInt)
             , ("representational primitive arrow codomain has its unboxed kind", rep sig roles ws [] (RCoCod (RCoRefl primFun)) == both pInt)
-            , ("nominal coercion arrow projection retains the unboxed index kind", nom sig roles ws [] (CoCoArrL (RCoRefl (TCoArr (TPrim PInt) (TPrim PInt) good))) == both pInt)
+            , ("nominal coercion arrow projection retains the unboxed index kind", nom sig roles ws [] (CoCoArrL (RCoRefl (TCoArr (KUnboxed IntRep) (KUnboxed IntRep) (TPrim PInt) (TPrim PInt) good))) == both pInt)
             , ("representational coercion arrow projection retains a lifted domain", rep sig roles ws [] (RCoRCoArrR (RCoRefl (TCoArrR good good good))) == both (known KType good))
             , ("a rigid projection of a declared constructor application is accepted", acceptsCoEmpty (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) good))))
             , ("a nonrigid matchable head uses its stored application domain", nom sig roles ws matchable (CoAppR flexible) == both (known KType good))
@@ -116,7 +116,7 @@ run sig = case wfSig sig of
             , ("arrow-kind instantiation uses the original scoped forall to transport its head", rep sig roles ws matchable (RCoInstArr funSource index) == Just (known KType (instTy appBody (TCast index (KCoSym (KCoAllDom funSource)))), known KType (instTy appBody index)))
             , ("nominal evidence instantiation preserves an outer coercion under substitution", rep sig roles ws [ECoer good good] (RCoCoInst nomBinder dc) == Just (known KType (instCo nomBody (CoTrans (CoCoArrL nomBinder) (CoTrans dc (CoSym (CoCoArrR nomBinder))))), known KType (instCo nomBody dc)))
             , ("representational evidence instantiation transports all three equality steps", rep sig roles ws [ECoerR good good] (RCoRCoInst repBinder rvar) == Just (known KType (instRCo repBody (RCoTrans (RCoRCoArrL repBinder) (RCoTrans rvar (RCoSym (RCoRCoArrR repBinder))))), known KType (instRCo repBody rvar)))
-            , ("independent equality body rejects both malformed endpoint annotations", rep sig roles ws open (RCoCoInst (RCoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad)) == Nothing)
+            , ("independent equality body rejects both malformed endpoint annotations", rep sig roles ws open (RCoCoInst (RCoRefl (TCoArr KType KType bad bad (TVar (Succ Zero)))) (CoRefl bad)) == Nothing)
             , ("an unused index transport does not demand the malformed left index type", badUnused sig ws)
             , ("a demanded left index transport retains its missing kind while the right succeeds", badUsed sig ws)
             , ("index instantiation agrees with raw rejection of a demanded Char# to Int# cast", badIndex sig ws)

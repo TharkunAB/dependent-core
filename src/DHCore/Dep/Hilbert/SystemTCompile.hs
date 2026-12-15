@@ -598,7 +598,7 @@ type AllErasedSlots :: List Slot -> Type
 data AllErasedSlots slots where
     AESNil :: AllErasedSlots []
     AESExIdx :: AllErasedSlots slots -> AllErasedSlots (SEx (KTy a) : slots)
-    AESEq :: AllErasedSlots slots -> AllErasedSlots (SEq eq : slots)
+    AESEq :: AllErasedSlots slots -> AllErasedSlots (SEq k1 k2 eq : slots)
     AESEqR :: AllErasedSlots slots -> AllErasedSlots (SEqR eq : slots)
 
 checkAllErasedSlots :: foreach (slots :: List Slot) -> Maybe (AllErasedSlots slots)
@@ -606,7 +606,7 @@ checkAllErasedSlots [] = Just AESNil
 checkAllErasedSlots (SEx (KTy _) : rest) = case checkAllErasedSlots rest of
     Just r -> Just (AESExIdx r)
     Nothing -> Nothing
-checkAllErasedSlots (SEq _ : rest) = case checkAllErasedSlots rest of
+checkAllErasedSlots (SEq _ _ _ : rest) = case checkAllErasedSlots rest of
     Just r -> Just (AESEq r)
     Nothing -> Nothing
 checkAllErasedSlots (SEqR _ : rest) = case checkAllErasedSlots rest of
@@ -679,7 +679,7 @@ data WrapSlotsOk sig rt tbl d slots inner where
         WrapSlotsOk sig rt tbl d (SEx (KTy a) : rest) inner
     WSOEq ::
         WrapSlotsOk sig rt tbl d rest inner ->
-        WrapSlotsOk sig rt tbl d (SEq eq : rest) inner
+        WrapSlotsOk sig rt tbl d (SEq k1 k2 eq : rest) inner
     WSOEqR ::
         WrapSlotsOk sig rt tbl d rest inner ->
         WrapSlotsOk sig rt tbl d (SEqR eq : rest) inner
@@ -700,7 +700,7 @@ weakenWrapSlotsOk sig rt pref suf d (SField _ f : post) inner le (WSOField dbt d
         Refl -> WSOField dbt dbs vu eq aet
 weakenWrapSlotsOk sig rt pref suf d (SEx _ : rest) inner le (WSOExIdx w) =
     WSOExIdx (weakenWrapSlotsOk sig rt pref suf d rest inner le w)
-weakenWrapSlotsOk sig rt pref suf d (SEq _ : rest) inner le (WSOEq w) =
+weakenWrapSlotsOk sig rt pref suf d (SEq _ _ _ : rest) inner le (WSOEq w) =
     WSOEq (weakenWrapSlotsOk sig rt pref suf d rest inner le w)
 weakenWrapSlotsOk sig rt pref suf d (SEqR _ : rest) inner le (WSOEqR w) =
     WSOEqR (weakenWrapSlotsOk sig rt pref suf d rest inner le w)
@@ -3315,7 +3315,7 @@ recognizeLogicalSlotsWithCtx sig g (SEx (KTy _) : slots) (x : xs) kos es env cko
         Nothing -> Nothing
         Just lrest -> Just (LSlotsExIdx kx lrest)
 recognizeLogicalSlotsWithCtx _ _ (SEx _ : _) _ _ _ _ _ (SlotsEx _ _) = Nothing
-recognizeLogicalSlotsWithCtx sig g (SEq _ : slots) xs (RANom ko : kos) es env cko (SlotsEq kco rest) =
+recognizeLogicalSlotsWithCtx sig g (SEq _ _ _ : slots) xs (RANom ko : kos) es env cko (SlotsEq kco rest) =
     case recognizeLogicalSlotsWithCtx sig g slots xs kos es (ArgCo ko : env) cko rest of
         Nothing -> Nothing
         Just lrest -> Just (LSlotsEq kco lrest)
@@ -3442,17 +3442,13 @@ recognizeLogicalHasTypeWithCtx sig g (ETApp f _) _ cko (TyTApp df kt) =
                 Nothing -> Nothing
                 Just ldf -> Just (LTyTAppIdx ldf kt)
             _ -> Nothing
-recognizeLogicalHasTypeWithCtx sig g (ECoLam t1 t2 body) _ cko (TyCoLam k1 k2 kb dBody) =
-    case kindOfD sig g t1 k1 of
-        Is ki1 -> case kindOfD sig g t2 k2 of
-            Is ki2 -> case eqKind ki1 ki2 of
+recognizeLogicalHasTypeWithCtx sig g (ECoLam t1 t2 body) _ cko (TyCoLam wrk1 wrk2 k1 k2 kb dBody) =
+    case typeOfD sig (ECoer t1 t2 : g) body dBody of
+        Is b -> case recognizeLogicalKind0 sig (ECoer t1 t2 : g) b kb of
+            Nothing -> Nothing
+            Just lkb -> case recognizeLogicalHasTypeWithCtx sig (ECoer t1 t2 : g) body b (CKOCoer cko) dBody of
                 Nothing -> Nothing
-                Just Refl -> case typeOfD sig (ECoer t1 t2 : g) body dBody of
-                    Is b -> case recognizeLogicalKind0 sig (ECoer t1 t2 : g) b kb of
-                        Nothing -> Nothing
-                        Just lkb -> case recognizeLogicalHasTypeWithCtx sig (ECoer t1 t2 : g) body b (CKOCoer cko) dBody of
-                            Nothing -> Nothing
-                            Just ldBody -> Just (LTyCoLam k1 k2 lkb ldBody)
+                Just ldBody -> Just (LTyCoLam wrk1 wrk2 k1 k2 lkb ldBody)
 recognizeLogicalHasTypeWithCtx sig g (ECoLamR t1 t2 body) _ cko (TyCoLamR k1 k2 kb dBody) =
     case typeOfD sig (ECoerR t1 t2 : g) body dBody of
         Is b -> case recognizeLogicalKind0 sig (ECoerR t1 t2 : g) b kb of
@@ -3644,17 +3640,13 @@ recognizeNatClosureBody sig cr g (EApp f arg) _ cko (TyAppR df dArg) =
                 Just ldf -> case recognizeNatClosureBody sig cr g arg aTy cko dArg of
                     Nothing -> Nothing
                     Just ldArg -> Just (LTyAppR ldf ldArg)
-recognizeNatClosureBody sig cr g (ECoLam t1 t2 body) _ cko (TyCoLam k1 k2 kb dBody) =
-    case kindOfD sig g t1 k1 of
-        Is ki1 -> case kindOfD sig g t2 k2 of
-            Is ki2 -> case eqKind ki1 ki2 of
+recognizeNatClosureBody sig cr g (ECoLam t1 t2 body) _ cko (TyCoLam wrk1 wrk2 k1 k2 kb dBody) =
+    case typeOfD sig (ECoer t1 t2 : g) body dBody of
+        Is b -> case recognizeLogicalKind0 sig (ECoer t1 t2 : g) b kb of
+            Nothing -> Nothing
+            Just lkb -> case recognizeNatClosureBody sig cr (ECoer t1 t2 : g) body b (CKOCoer cko) dBody of
                 Nothing -> Nothing
-                Just Refl -> case typeOfD sig (ECoer t1 t2 : g) body dBody of
-                    Is b -> case recognizeLogicalKind0 sig (ECoer t1 t2 : g) b kb of
-                        Nothing -> Nothing
-                        Just lkb -> case recognizeNatClosureBody sig cr (ECoer t1 t2 : g) body b (CKOCoer cko) dBody of
-                            Nothing -> Nothing
-                            Just ldBody -> Just (LTyCoLam k1 k2 lkb ldBody)
+                Just ldBody -> Just (LTyCoLam wrk1 wrk2 k1 k2 lkb ldBody)
 recognizeNatClosureBody sig cr g (ECoApp f _) _ cko (TyCoApp df dco) =
     case typeOfD sig g f df of
         Is fTy -> case recognizeNatClosureBody sig cr g f fTy cko df of
@@ -3924,7 +3916,7 @@ checkWrapSlots sig rt tbl d ctx (SEx (KTy a) : rest) rsig ntv (WfSlotsEx _ _ res
     case checkWrapSlots sig rt tbl d (EType (KTy a) : ctx) rest rsig (NTVTypeIdx ntv) restWf of
         Nothing -> Nothing
         Just (MkCheckedWrapSlots inner wso) -> Just (MkCheckedWrapSlots inner (WSOExIdx wso))
-checkWrapSlots sig rt tbl d ctx (SEq (MkEqn l r) : rest) rsig ntv (WfSlotsEq _ _ _ _ restWf) =
+checkWrapSlots sig rt tbl d ctx (SEq _ _ (MkEqn l r) : rest) rsig ntv (WfSlotsEq _ _ _ _ _ _ _ _ restWf) =
     case checkWrapSlots sig rt tbl d (ECoer l r : ctx) rest rsig (NTVCoer ntv) restWf of
         Nothing -> Nothing
         Just (MkCheckedWrapSlots inner wso) -> Just (MkCheckedWrapSlots inner (WSOEq wso))
@@ -3959,7 +3951,7 @@ checkNatDecl d ks cs = case ks of
                                             Just Refl -> Just (MkIsNatDecl (Is mp))
                                             Nothing -> Nothing
                                         SEx _ -> Nothing
-                                        SEq _ -> Nothing
+                                        SEq _ _ _ -> Nothing
                                         SEqR _ -> Nothing
                                         SPrimField _ -> Nothing
                                         SSizeOrd _ _ _ _ -> Nothing
@@ -4531,7 +4523,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     Just _ -> Nothing
                 _ -> Nothing
     ECoLam t1 t2 body -> case dh of
-        TyCoLam _ _ _ dBody -> case typeOfD sig (ECoer t1 t2 : g) body dBody of
+        TyCoLam _ _ _ _ _ dBody -> case typeOfD sig (ECoer t1 t2 : g) body dBody of
             Is b -> case recognizeCore af sig rt tbl ok (VMIrrel : modes) (ECoer t1 t2 : g) body b dBody of
                 Nothing -> Nothing
                 Just (MkRecognizedCore descB _ coreB) ->

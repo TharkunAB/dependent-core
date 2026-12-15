@@ -104,7 +104,7 @@ import DHCore.Dep.Sig (
     lookupUnique,
     slotOrder (..),
  )
-import DHCore.Dep.Step (Eq2 (..), PackedWitness (..))
+import DHCore.Dep.Step (Eq2 (..), PackedWitness (..), kindUnique)
 import DHCore.Dep.Step qualified as Step
 import DHCore.Dep.Syntax (
     Expr (..),
@@ -313,7 +313,7 @@ data TyModeOk sig g ms m t where
     TMSizeLt :: TyModeOk sig g ms m i -> TyModeOk sig g ms m j -> TyModeOk sig g ms m (TSizeLt s i j)
     TMSizeLe :: TyModeOk sig g ms m i -> TyModeOk sig g ms m j -> TyModeOk sig g ms m (TSizeLe s i j)
     TMSizeSub :: TyModeOk sig g ms m a -> TyModeOk sig g ms m b -> TyModeOk sig g ms m (TSizeSub a b)
-    TMDelayed :: TyModeOk sig g ms m i -> TyModeOk sig g ms m f -> TyModeOk sig g ms m (TDelayed s i f)
+    TMDelayed :: TyModeOk sig g ms m mf -> TyModeOk sig g ms m i -> TyModeOk sig g ms m f -> TyModeOk sig g ms m (TDelayed s mf i f)
     TMSizeArr :: TyModeOk sig g ms m p -> TyModeOk sig g ms m b -> TyModeOk sig g ms m (TSizeArr p b)
     TMArr ::
         TyModeOk sig g ms m mf ->
@@ -340,7 +340,7 @@ data TyModeOk sig g ms m t where
         TyModeOk sig g ms m t1 ->
         TyModeOk sig g ms m t2 ->
         TyModeOk sig (ECoer t1 t2 : g) (m : ms) m b ->
-        TyModeOk sig g ms m (TCoArr t1 t2 b)
+        TyModeOk sig g ms m (TCoArr k1 k2 t1 t2 b)
     TMCoArrR ::
         TyModeOk sig g ms m t1 ->
         TyModeOk sig g ms m t2 ->
@@ -366,7 +366,7 @@ type SlotsModeOk :: Sig -> List Entry -> ModeCtx -> TermMode -> List Slot -> Lis
 data SlotsModeOk sig g ms m slots es where
     SMNil :: SlotsModeOk sig g ms m [] []
     SMEx :: ExistsModeOk k m -> SlotsModeOk sig g ms m slots es -> SlotsModeOk sig g ms m (SEx k : slots) es
-    SMEq :: SlotsModeOk sig g ms m slots es -> SlotsModeOk sig g ms m (SEq eq : slots) es
+    SMEq :: SlotsModeOk sig g ms m slots es -> SlotsModeOk sig g ms m (SEq k1 k2 eq : slots) es
     SMEqR :: SlotsModeOk sig g ms m slots es -> SlotsModeOk sig g ms m (SEqR eq : slots) es
     SMSizeOrd ::
         TermModeGe ModeP m ->
@@ -395,7 +395,7 @@ data AltArmModeOk sig g ms m slots alt where
         AltArmModeOk sig g ms m (SEx k : slots) (ETLam tm k' body)
     AltArmEq ::
         AltArmModeOk sig (ECoer l' rt' : g) (m : ms) m slots body ->
-        AltArmModeOk sig g ms m (SEq (MkEqn l rt) : slots) (ECoLam l' rt' body)
+        AltArmModeOk sig g ms m (SEq k1 k2 (MkEqn l rt) : slots) (ECoLam l' rt' body)
     AltArmEqR ::
         AltArmModeOk sig (ECoerR l' rt' : g) (m : ms) m slots body ->
         AltArmModeOk sig g ms m (SEqR (MkEqn l rt) : slots) (ECoLamR l' rt' body)
@@ -527,13 +527,15 @@ data ModeSideOk sig g ms m e a where
         TyModeOk sig g ms tm t ->
         ModeSideOk sig g ms m (ETApp f t) (instTy b t)
     MSCoLam ::
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
         ModeSideOk sig (ECoer t1 t2 : g) (m : ms) m body b ->
-        ModeSideOk sig g ms m (ECoLam t1 t2 body) (TCoArr t1 t2 b)
+        ModeSideOk sig g ms m (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b)
     MSCoLamR ::
         ModeSideOk sig (ECoerR t1 t2 : g) (m : ms) m body b ->
         ModeSideOk sig g ms m (ECoLamR t1 t2 body) (TCoArrR t1 t2 b)
     MSCoApp ::
-        ModeSideOk sig g ms m f (TCoArr t1 t2 b) ->
+        ModeSideOk sig g ms m f (TCoArr k1 k2 t1 t2 b) ->
         ModeSideOk sig g ms m (ECoApp f co) (instCo b co)
     MSCoAppR ::
         ModeSideOk sig g ms m f (TCoArrR t1 t2 b) ->
@@ -650,6 +652,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r
     MSDelay ::
         TermModeGe ModeP m ->
+        HasKind sig g f (KFun mf (KTy TSize) KType) ->
         ModeSideOk
             sig
             g
@@ -657,10 +660,10 @@ data ModeSideOk sig g ms m e a where
             ModeP
             body
             (TAll tm mfa (KTy TSize) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero)))) ->
-        ModeSideOk sig g ms m (EDelay s i f body) (TDelayed s i f)
+        ModeSideOk sig g ms m (EDelay s i f body) (TDelayed s mf i f)
     MSForce ::
         TermModeGe ModeP m ->
-        ModeSideOk sig g ms ModeP d (TDelayed s i f) ->
+        ModeSideOk sig g ms ModeP d (TDelayed s mf i f) ->
         ModeSideOk sig g ms m (EForce j ev d) (TApp f j)
     MSCoerceSize ::
         TermModeGe ModeP m ->
@@ -855,11 +858,13 @@ checkTyModeOk sig g ms m (TSizeSub a b) (KSizeSub ka kb) = case checkTyModeOk si
     Just ma -> case checkTyModeOk sig g ms m b kb of
         Nothing -> Nothing
         Just mb -> Just (TMSizeSub ma mb)
-checkTyModeOk sig g ms m (TDelayed _ i f) (KDelayed ki kf) = case checkTyModeOk sig g ms m i ki of
+checkTyModeOk sig g ms m (TDelayed _ mf i f) (KDelayed kmf ki kf) = case checkTyModeOk sig g ms m mf kmf of
     Nothing -> Nothing
-    Just mi -> case checkTyModeOk sig g ms m f kf of
+    Just mmf -> case checkTyModeOk sig g ms m i ki of
         Nothing -> Nothing
-        Just mf -> Just (TMDelayed mi mf)
+        Just mi -> case checkTyModeOk sig g ms m f kf of
+            Nothing -> Nothing
+            Just mfOk -> Just (TMDelayed mmf mi mfOk)
 checkTyModeOk sig g ms m (TSizeArr p b) (KSizeArr kp kb) = case checkTyModeOk sig g ms m p kp of
     Nothing -> Nothing
     Just mp -> case checkTyModeOk sig g ms m b kb of
@@ -913,7 +918,7 @@ checkTyModeOk sig g ms m (TPi _ _ mp a b) (KPi _ kmp ka kb) = case checkTyModeOk
         Just ma -> case checkTyModeOk sig (ERet a : g) (m : ms) m b kb of
             Nothing -> Nothing
             Just mb -> Just (TMPi mmp ma mb)
-checkTyModeOk sig g ms m (TCoArr t1 t2 b) (KCoArr kt1 kt2 kb) = case checkTyModeOk sig g ms m t1 kt1 of
+checkTyModeOk sig g ms m (TCoArr _ _ t1 t2 b) (KCoArr _ _ kt1 kt2 kb) = case checkTyModeOk sig g ms m t1 kt1 of
     Nothing -> Nothing
     Just mt1 -> case checkTyModeOk sig g ms m t2 kt2 of
         Nothing -> Nothing
@@ -959,7 +964,7 @@ checkSlotsModeOk sig g ms m (SEx k : slots) es (SlotsEx _ rest) = case decExists
     Just emOk -> case checkSlotsModeOk sig g ms m slots es rest of
         Nothing -> Nothing
         Just r -> Just (SMEx emOk r)
-checkSlotsModeOk sig g ms m (SEq _ : slots) es (SlotsEq _ rest) = case checkSlotsModeOk sig g ms m slots es rest of
+checkSlotsModeOk sig g ms m (SEq _ _ _ : slots) es (SlotsEq _ rest) = case checkSlotsModeOk sig g ms m slots es rest of
     Nothing -> Nothing
     Just r -> Just (SMEq r)
 checkSlotsModeOk sig g ms m (SEqR _ : slots) es (SlotsEqR _ rest) = case checkSlotsModeOk sig g ms m slots es rest of
@@ -997,9 +1002,9 @@ checkAltArmModeOk sig g ms m (SEx k : slots) alt dAlt = case alt of
                 Nothing -> Nothing
                 Just r -> Just (AltArmEx emOk r)
     _ -> checkAltArmProg sig g ms m alt dAlt
-checkAltArmModeOk sig g ms m (SEq (MkEqn _ _) : slots) alt dAlt = case alt of
+checkAltArmModeOk sig g ms m (SEq _ _ (MkEqn _ _) : slots) alt dAlt = case alt of
     ECoLam l' rt' body -> case dAlt of
-        TyCoLam _ _ _ db ->
+        TyCoLam _ _ _ _ _ db ->
             case checkAltArmModeOk sig (ECoer l' rt' : g) (m : ms) m slots body db of
                 Nothing -> Nothing
                 Just r -> Just (AltArmEq r)
@@ -1070,7 +1075,7 @@ checkAltRArmModeOk ::
     Maybe (AltRArmModeOk sig g ms m fs alt)
 checkAltRArmModeOk sig g ms m [] alt dAlt = case alt of
     ECoLam l rt body -> case dAlt of
-        TyCoLam _ _ _ db ->
+        TyCoLam _ _ _ _ _ db ->
             case checkModeSideOkM sig (ECoer l rt : g) (m : ms) m body db of
                 Nothing -> Nothing
                 Just mb -> Just (AltRArmCo mb)
@@ -1244,9 +1249,9 @@ checkModeSideOkM sig g ms m e d = case e of
                         Nothing -> Nothing
                         Just mt -> Just (MSTApp gtm mf mt)
     ECoLam t1 t2 body -> case d of
-        TyCoLam _ _ _ db -> case checkModeSideOkM sig (ECoer t1 t2 : g) (m : ms) m body db of
+        TyCoLam _ _ kt1 kt2 _ db -> case checkModeSideOkM sig (ECoer t1 t2 : g) (m : ms) m body db of
             Nothing -> Nothing
-            Just mb -> Just (MSCoLam mb)
+            Just mb -> Just (MSCoLam kt1 kt2 mb)
     ECoLamR t1 t2 body -> case d of
         TyCoLamR _ _ _ db -> case checkModeSideOkM sig (ECoerR t1 t2 : g) (m : ms) m body db of
             Nothing -> Nothing
@@ -1436,11 +1441,11 @@ checkModeSideOkM sig g ms m e d = case e of
                             Just ma -> Just (MSObservedCase @_ @_ @_ @_ @_ @_ @d' @ts' emOk mo mc ld ma)
     EObservedCase _ _ _ _ _ -> case d of {}
     EDelay _ _ _ body -> case d of
-        TyDelay _ _ db -> case decTermModeGe ModeP m of
+        TyDelay _ _ kf db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
             Just gP -> case checkModeSideOkM sig g ms ModeP body db of
                 Nothing -> Nothing
-                Just mb -> Just (MSDelay gP mb)
+                Just mb -> Just (MSDelay gP kf mb)
     EForce _ _ dd -> case d of
         TyForce ddd _ _ -> case decTermModeGe ModeP m of
             Nothing -> Nothing
@@ -1561,7 +1566,10 @@ modeSideTyEq (TyApp df1 _) (MSAppR _ mf2 _) = case modeSideTyEq df1 mf2 of {}
 modeSideTyEq (TyAppR df1 _) (MSApp _ mf2 _) = case modeSideTyEq df1 mf2 of {}
 modeSideTyEq (TyAppR df1 _) (MSAppR _ mf2 _) = case modeSideTyEq df1 mf2 of Refl -> Refl
 modeSideTyEq (TyTApp df1 _) (MSTApp _ mf2 _) = case modeSideTyEq df1 mf2 of Refl -> Refl
-modeSideTyEq (TyCoLam _ _ _ db1) (MSCoLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyCoLam _ _ kt1a kt2a _ db1) (MSCoLam kt1b kt2b mb2) =
+    case kindUnique kt1a kt1b of
+        Refl -> case kindUnique kt2a kt2b of
+            Refl -> case modeSideTyEq db1 mb2 of Refl -> Refl
 modeSideTyEq (TyCoLamR _ _ _ db1) (MSCoLamR mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
 modeSideTyEq (TyCoApp df1 _) (MSCoApp mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
 modeSideTyEq (TyCoAppR df1 _) (MSCoAppR mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
@@ -1594,7 +1602,7 @@ modeSideTyEq (TyUnpackNested _ _ _ _ _ _ _ _) (MSUnpackNested _ _ _ _ _) = Refl
 modeSideTyEq (TyPrivateField _ _ _ _ _) (MSPrivateField _ _ _) = Refl
 modeSideTyEq (TyObservedField obs1 _ _ _) (MSObservedField _ obs2 _ _) = case packedWitnessUnique obs1 obs2 of Refl -> Refl
 modeSideTyEq (TyObservedCase _ _ _ _ _ _ _ _ _ _) (MSObservedCase _ _ _ _ _) = Refl
-modeSideTyEq (TyDelay _ _ _) (MSDelay _ _) = Refl
+modeSideTyEq (TyDelay _ _ kf1 _) (MSDelay _ kf2 _) = case kindUnique kf1 kf2 of Refl -> Refl
 modeSideTyEq (TyForce dd1 _ _) (MSForce _ md2) = case modeSideTyEq dd1 md2 of Refl -> Refl
 modeSideTyEq (TyCoerceSize _ sc1) (MSCoerceSize _ sc2 _) = case Step.sizeSubUnique sc1 sc2 of Eq2 _ eq -> eq
 modeSideTyEq (TyCloseCo _ _) (MSCloseCo _ _) = Refl

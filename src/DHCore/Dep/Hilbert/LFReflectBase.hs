@@ -938,7 +938,7 @@ data RVApp9 f x1 x2 x3 x4 x5 x6 x7 x8 x9 where
 slotManyMults :: List Slot -> List Ty
 slotManyMults [] = []
 slotManyMults (SEx _ : ss) = slotManyMults ss
-slotManyMults (SEq _ : ss) = slotManyMults ss
+slotManyMults (SEq _ _ _ : ss) = slotManyMults ss
 slotManyMults (SEqR _ : ss) = slotManyMults ss
 slotManyMults (SSizeOrd _ _ _ _ : ss) = slotManyMults ss
 slotManyMults (SPrimField _ : ss) = slotManyMults ss
@@ -948,7 +948,7 @@ slotManyMults (SField _ _ : ss) = TMultMany : slotManyMults ss
 slotFieldMults :: List Slot -> List Ty
 slotFieldMults [] = []
 slotFieldMults (SEx _ : ss) = slotFieldMults ss
-slotFieldMults (SEq _ : ss) = slotFieldMults ss
+slotFieldMults (SEq _ _ _ : ss) = slotFieldMults ss
 slotFieldMults (SEqR _ : ss) = slotFieldMults ss
 slotFieldMults (SSizeOrd _ _ _ _ : ss) = slotFieldMults ss
 slotFieldMults (SPrimField _ : ss) = slotFieldMults ss

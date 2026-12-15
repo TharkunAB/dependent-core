@@ -50,6 +50,7 @@ isReflKernelKCo rvs kco = case kco of
     KCoFunK cm k1 k2 -> isReflKernelCo rvs cm && isReflKernelKCo rvs k1 && isReflKernelKCo (map Succ rvs) k2
     KCoCoFun e1 e2 kb -> isReflKernelCo rvs e1 && isReflKernelCo rvs e2 && isReflKernelKCo (map Succ rvs) kb
     KCoAllDom r -> isReflKernelRCo rvs r
+    KCoKind c -> isReflKernelCo rvs c
 
 {- | Whether a nominal coercion is structurally reflexive in the given set of
 reflexive coercion variable indices (so flipping it with 'CoSym' preserves
@@ -391,7 +392,7 @@ prettyTy t = case t of
     TSizeLt _ i j -> "(" ++ prettyTy i ++ " <# " ++ prettyTy j ++ ")"
     TSizeLe _ i j -> "(" ++ prettyTy i ++ " <=# " ++ prettyTy j ++ ")"
     TSizeSub a b -> "(SizeSub# " ++ prettyTy a ++ " " ++ prettyTy b ++ ")"
-    TDelayed _ i fn -> "(Delayed " ++ prettyTy i ++ " " ++ prettyTy fn ++ ")"
+    TDelayed _ _ i fn -> "(Delayed " ++ prettyTy i ++ " " ++ prettyTy fn ++ ")"
     TSizeArr p b -> "(" ++ prettyTy p ++ " => " ++ prettyTy b ++ ")"
     TTm (EMatch Matchable) -> "M"
     TTm (EMatch Unmatchable) -> "U"
@@ -407,7 +408,7 @@ prettyTy t = case t of
     TAll tm m k b -> "(forall " ++ modePrefix tm ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
     TPi tm vis mp a b -> "(foreach " ++ modePrefix tm ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
-    TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
+    TCoArr _ _ t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
     TFam f args -> "(F" ++ show (natToInt f) ++ concatMap ((' ' :) . prettyTy) args ++ ")"

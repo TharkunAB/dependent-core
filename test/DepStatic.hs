@@ -774,8 +774,8 @@ coVarBelowBound _ = Refl
 -- | Entering a binder shifts a coercion entry so a coercion variable at depth 1 reads the shifted coercion.
 coVarReadsShifted ::
     foreach (co :: Co) ->
-    substParamsD Zero [ArgCo co] (TCoArr TMatchability TMatchability (TTm (ECast (EVar Zero) (CoVar (Succ Zero)))))
-        :~: TCoArr TMatchability TMatchability (TTm (ECast (EVar Zero) (shiftCo Zero co)))
+    substParamsD Zero [ArgCo co] (TCoArr KType KType TMatchability TMatchability (TTm (ECast (EVar Zero) (CoVar (Succ Zero)))))
+        :~: TCoArr KType KType TMatchability TMatchability (TTm (ECast (EVar Zero) (shiftCo Zero co)))
 coVarReadsShifted _ = Refl
 
 -- | A representational coercion variable below the local depth stays bound.
@@ -840,6 +840,7 @@ depOpenProgressIrrel =
         ageSig
         [EType KType]
         wfAgeSig
+        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
         (IOType IONil)
         (ETApp (ETLam ModeP KType (EMatch Matchable)) (TVar Zero))
         (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
@@ -856,6 +857,7 @@ depOpenReflectIrrel =
         ageSig
         [EType KType]
         wfAgeSig
+        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
         (IOType IONil)
         (ETApp (ETLam ModeP KType (EMatch Matchable)) (TVar Zero))
         (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
@@ -944,7 +946,7 @@ depTeleInstCo ::
         ageSig
         [ECoer (TCon Zero) TMatchability]
         ( CoCoInst
-            (CoInstR (CoInst (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TPi ModeP Specified TMultMany (TVar Zero) (TCoArr (TVar (Succ Zero)) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))))) (CoVar Zero)) (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)))
+            (CoInstR (CoInst (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TPi ModeP Specified TMultMany (TVar Zero) (TCoArr KType KType (TVar (Succ Zero)) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))))) (CoVar Zero)) (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)))
             (CoRefl (TCon Zero))
             (CoRefl TMatchability)
         )
@@ -954,15 +956,15 @@ depTeleInstCo =
     teleInstCo
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+        (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
         [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
         [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
         [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
-        (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
+        (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (WRKBind WfKType) (WRKBind WfKType) (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
         ( TCVAll
             (CVar EHere)
             (KCon LHere)
@@ -1046,13 +1048,13 @@ depTeleVecCev ::
         []
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
 depTeleVecCev =
     teleVecToCev
         []
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer (CRefl KMatchability) TVNil)))
 
 -- | Compile-time check of C.31 unified telescope application on a mixed two-binder spine.
@@ -1432,8 +1434,10 @@ depDerivCoCoArr ::
         AgeSig
         [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
         (CoCoArr (CoRefl (TCon Zero)) (CoRefl (TCon Zero)) (CoRefl (TCApp (TVar (Succ Zero)) (CoVar Zero))))
-        (TCoArr (TCon Zero) (TCon Zero) (TCApp (TVar (Succ Zero)) (CoVar Zero)))
+        (TCoArr KType KType (TCon Zero) (TCon Zero) (TCApp (TVar (Succ Zero)) (CoVar Zero)))
         ( TCoArr
+            KType
+            KType
             (TCon Zero)
             (TCon Zero)
             ( instCo
@@ -1667,8 +1671,8 @@ depLinearSingleUseNeed :: SingleUseTrace
 depLinearSingleUseNeed = singleUseLinearThunk
 
 -- | Heterogeneous nominal coercion arrow @Nat ~ 'Z => Nat@ (Pico @Prop_Equality@).
-depDerivHetCoArr :: HasKind AgeSig [] (TCoArr (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
-depDerivHetCoArr = KCoArr (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
+depDerivHetCoArr :: HasKind AgeSig [] (TCoArr KType (KTy (TCon Zero)) (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
+depDerivHetCoArr = KCoArr (WRKBind WfKType) (WRKBind (WfKTy (KCon LHere))) (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
 
 -- | Heterogeneous coercion abstraction kind @KCoFun (Nat ~ 'Z) => Type@.
 depDerivHetKCoFun :: WfKind AgeSig [] (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)

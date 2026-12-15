@@ -267,7 +267,7 @@ slotTagOf (SSEx _ (SKTy _)) = TagTyK
 slotTagOf (SSEx _ (SKFun _ _ _ _)) = TagTyArr
 slotTagOf (SSEx _ (SKFunTy _ _ _ _)) = TagTyArr
 slotTagOf (SSEx _ (SKCoFun _ _ _ _)) = TagTyArr
-slotTagOf (SSEq _ _ _) = TagCo
+slotTagOf (SSEq _ _ _ _ _) = TagCo
 slotTagOf (SSEqR _ _) = TagCo
 slotTagOf (SSField _ _) = TagTm
 slotTagOf (SSRField _ _ _) = TagTm
@@ -456,7 +456,7 @@ slotFieldPis :: Ty -> List Slot -> List Arg -> List Ty
 slotFieldPis _ [] _ = []
 slotFieldPis q (SEx _ : slots) env =
     slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env)
-slotFieldPis q (SEq _ : slots) env =
+slotFieldPis q (SEq _ _ _ : slots) env =
     slotFieldPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env)
 slotFieldPis q (SEqR _ : slots) env =
     slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero env)
@@ -481,7 +481,7 @@ wrapCaseAltBody q (SEx k : slots) env r body =
     let k' = substParamsKindD Zero env k
         env' = ArgTy (TVar Zero) : shiftArgs Zero env
      in ETLam ModeP k' (wrapCaseAltBody (shiftTy Zero q) slots env' (shiftTy Zero r) body)
-wrapCaseAltBody q (SEq (MkEqn l rt) : slots) env r body =
+wrapCaseAltBody q (SEq _ _ (MkEqn l rt) : slots) env r body =
     let l' = substParamsD Zero env l
         rt' = substParamsD Zero env rt
         env' = ArgCo (CoVar Zero) : shiftArgs Zero env
@@ -857,13 +857,17 @@ resTy env (STPiMode tm vis smp nm sa sb) = case resTy env smp of
         ElabOk a -> case resTy (envPush nm env) sb of
             ElabErr err -> ElabErr err
             ElabOk b -> ElabOk (mkRetFun tm vis mp a b)
-resTy env (STCoArr mnm sl sr sb) = case resTy env sl of
+resTy env (STCoArr mnm sk1 sk2 sl sr sb) = case resKind env sk1 of
     ElabErr err -> ElabErr err
-    ElabOk l -> case resTy env sr of
+    ElabOk k1 -> case resKind env sk2 of
         ElabErr err -> ElabErr err
-        ElabOk r -> case resTy (envPushMaybe mnm env) sb of
+        ElabOk k2 -> case resTy env sl of
             ElabErr err -> ElabErr err
-            ElabOk b -> ElabOk (TCoArr l r b)
+            ElabOk l -> case resTy env sr of
+                ElabErr err -> ElabErr err
+                ElabOk r -> case resTy (envPushMaybe mnm env) sb of
+                    ElabErr err -> ElabErr err
+                    ElabOk b -> ElabOk (TCoArr k1 k2 l r b)
 resTy env (STCoArrR mnm sl sr sb) = case resTy env sl of
     ElabErr err -> ElabErr err
     ElabOk l -> case resTy env sr of
@@ -942,11 +946,13 @@ resTy env (STSizeSub sa sb) = case resTy env sa of
     ElabOk a -> case resTy env sb of
         ElabErr err -> ElabErr err
         ElabOk b -> ElabOk (TSizeSub a b)
-resTy env (STDelayed s si sfn) = case resTy env si of
+resTy env (STDelayed s smf si sfn) = case resTy env smf of
     ElabErr err -> ElabErr err
-    ElabOk i -> case resTy env sfn of
+    ElabOk mf -> case resTy env si of
         ElabErr err -> ElabErr err
-        ElabOk fn -> ElabOk (TDelayed s i fn)
+        ElabOk i -> case resTy env sfn of
+            ElabErr err -> ElabErr err
+            ElabOk fn -> ElabOk (TDelayed s mf i fn)
 resTy env (STSizeArr sp sb) = case resTy env sp of
     ElabErr err -> ElabErr err
     ElabOk p -> case resTy env sb of
@@ -993,6 +999,9 @@ resKCo env (SKCoCoFun mnm se1 se2 skb) = case resCo env se1 of
 resKCo env (SKCoAllDom srco) = case resRCo env srco of
     ElabErr err -> ElabErr err
     ElabOk rco -> ElabOk (KCoAllDom rco)
+resKCo env (SKCoKind sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (KCoKind c)
 
 resCo :: ResEnv -> SCo -> ElabResult Co
 resCo (MkResEnv _ scope) (SCoVar nm) = case lookupVar nm scope of
@@ -2041,9 +2050,11 @@ resCloseCoTarget env@(MkResEnv (MkSigEnv (MkRawSigTable tms _) _) _) (SCCTCon dn
                 ElabOk post -> case resCloseCoPlans env splans of
                     ElabErr err -> ElabErr err
                     ElabOk plans -> ElabOk (CCTCon d pre post plans)
-resCloseCoTarget env (SCCTDelay sfn) = case resTy env sfn of
+resCloseCoTarget env (SCCTDelay smf sfn) = case resTy env smf of
     ElabErr err -> ElabErr err
-    ElabOk fn -> ElabOk (CCTDelay fn)
+    ElabOk mf -> case resTy env sfn of
+        ElabErr err -> ElabErr err
+        ElabOk fn -> ElabOk (CCTDelay mf fn)
 resCloseCoTarget env (SCCTArr tm smf smp sa stgt) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env smp of
@@ -2582,13 +2593,17 @@ resolveSlots sigEnv scope (SSEx nm sk : rest) = case resolveKind sigEnv scope sk
     ElabOk k -> case resolveSlots sigEnv (pushName nm scope) rest of
         ElabErr err -> ElabErr err
         ElabOk slots -> ElabOk (SEx k : slots)
-resolveSlots sigEnv scope (SSEq mnm sl sr : rest) = case resolveTy sigEnv scope sl of
+resolveSlots sigEnv scope (SSEq mnm sk1 sk2 sl sr : rest) = case resolveKind sigEnv scope sk1 of
     ElabErr err -> ElabErr err
-    ElabOk l -> case resolveTy sigEnv scope sr of
+    ElabOk k1 -> case resolveKind sigEnv scope sk2 of
         ElabErr err -> ElabErr err
-        ElabOk r -> case resolveSlots sigEnv (pushMaybeName mnm scope) rest of
+        ElabOk k2 -> case resolveTy sigEnv scope sl of
             ElabErr err -> ElabErr err
-            ElabOk slots -> ElabOk (SEq (MkEqn l r) : slots)
+            ElabOk l -> case resolveTy sigEnv scope sr of
+                ElabErr err -> ElabErr err
+                ElabOk r -> case resolveSlots sigEnv (pushMaybeName mnm scope) rest of
+                    ElabErr err -> ElabErr err
+                    ElabOk slots -> ElabOk (SEq k1 k2 (MkEqn l r) : slots)
 resolveSlots sigEnv scope (SSEqR sl sr : rest) = case resolveTy sigEnv scope sl of
     ElabErr err -> ElabErr err
     ElabOk l -> case resolveTy sigEnv scope sr of

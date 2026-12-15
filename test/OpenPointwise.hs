@@ -39,7 +39,7 @@ import GHC.Tuple (Unit)
 
 -- | Exact Bool and nominal equality declarations.
 sig :: Sig
-sig = [MkDecl [] [MkCon [], MkCon []], MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]]
+sig = [MkDecl [] [MkCon [], MkCon []], MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]]
 
 -- | The signature lookup for the pointwise nominal equation.
 eqDecl :: Lookup sig (Succ Zero) NominalEqualityDecl

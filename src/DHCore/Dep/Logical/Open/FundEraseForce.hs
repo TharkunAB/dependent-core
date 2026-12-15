@@ -35,6 +35,7 @@ import DHCore.Dep.Ends (
 import DHCore.Dep.EraseThm (RStepsTo, RTerm (..))
 import DHCore.Dep.EraseThm.Step (CastOperand (..), representationalOperand)
 import DHCore.Dep.Fresh (neqIrrefl)
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Logical.NbE (tConAppAbsurd (..))
 import DHCore.Dep.Logical.Open.Elim (ConSlotsOkO (..), ForcedConValO (..), algDeclVal, castConNoActive, castConSlotsOk, castRConNoActive)
 import DHCore.Dep.Logical.Open.EraseRel (
@@ -134,7 +135,7 @@ castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KFun _ _ _) : slots) (Slots
 castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsNomE sig rt ss c xs (ko : kos) es (SEq _ : slots) (SlotsEq _ ok0) rdy ifields = case rdy of
+castPushFieldsNomE sig rt ss c xs (ko : kos) es (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (kpushNextEq c ko) xs kos es slots ok0 rdy' ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNomE sig rt ss c xs (_ : kos) es (SEqR _ : slots) (SlotsEqR _ ok0) rdy ifields = case rdy of
@@ -179,7 +180,7 @@ castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KFun _ _ _) : slo
 castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' ifields
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEq _ : slots) (SlotsEq _ ok0) rdy ifields = case kos of
+castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEq _ _ _ : slots) (SlotsEq _ ok0) rdy ifields = case kos of
     _ : kos' -> case rdy of
         ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 (Succ (Succ k)) kos' es kos0 es0 slots ok0 rdy' ifields
         ReadyLazy lz _ -> case lz of {}
@@ -303,7 +304,7 @@ forceConValE sig rt d ss ws cs e j ts ord xs kos es de (CVBare ncs ready) ifield
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
             dcastV0 = preserveSteps sig [] ws (ECast e co) (ECast (ECon d j ts ord xs kos es) co) de stepsToCast
-         in case progressOpen sig [] ws NCNil (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
+         in case progressOpen sig [] ws EmptyCtx NCNil (ECast (ECon d j ts ord xs kos es) co) dcastV0 of
                 OpenDone v -> case v of {}
                 OpenBlocked _ act -> castConNoActive ready act
                 OpenNext (Is eNext) stPush -> case stPush of
@@ -319,7 +320,7 @@ forceConValE sig rt d ss ws cs e j ts ord xs kos es de (CVBare ncs ready) ifield
     CSRep rco ->
         let stepsToCast = liftCastRNonCast rco ncs
             dcastV0 = preserveSteps sig [] ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
-         in case progressOpen sig [] ws NCNil (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
+         in case progressOpen sig [] ws EmptyCtx NCNil (ECastR (ECon d j ts ord xs kos es) rco) dcastV0 of
                 OpenDone (VCastR crv) -> ForcedE ts xs kos es (FCVCast rco stepsToCast crv ready) ifields
                 OpenBlocked _ act -> castRConNoActive ready act
                 OpenNext (Is eNext) stPush -> case stPush of

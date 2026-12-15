@@ -124,6 +124,7 @@ coLamRKripkeO sig rt rsig gt g sl lvl t1 t2 body b rco ss ih wd hrco = case wd o
 
 -- | 'LTyCoLam'.
 fundCoLamO ::
+    forall (k1 :: Kind) (k2 :: Kind).
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (t1 :: Ty) (t2 :: Ty) (body :: Expr) (b :: Ty) ->
@@ -131,10 +132,10 @@ fundCoLamO ::
     SemSub sig rt gt sl g ->
     LogicalKind sig (ECoer t1 t2 : g) lvl b KType ->
     FundIH sig rt (ECoer t1 t2 : g) lvl body b ->
-    FundRes sig rt gt sl lvl (ECoLam t1 t2 body) (TCoArr t1 t2 b)
-fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb ih =
+    FundRes sig rt gt sl lvl (ECoLam t1 t2 body) (TCoArr k1 k2 t1 t2 b)
+fundCoLamO @k1 @k2 sig rt rsig gt g sl lvl t1 t2 body b wd ss kb ih =
     case actEAtCoLam (lenEntries gt) Zero sl t1 t2 body of
-        Refl -> case actTyAtCoArr (lenEntries gt) Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 (lenEntries gt) Zero sl t1 t2 b of
             Refl -> case lvl of
                 L0 -> case actKindType (lenEntries gt) (Succ Zero) sl of
                     Refl -> case skelUEnvIndep
@@ -159,7 +160,7 @@ fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb ih =
                                     Is w -> case wkEAtCoLam @Zero @(actTyAt (lenEntries gt) Zero sl t1) @(actTyAt (lenEntries gt) Zero sl t2) @(actEAt (lenEntries gt) (Succ Zero) sl body) w of
                                         Refl -> case wkEntryAtCoer @Zero @(actTyAt (lenEntries gt) Zero sl t1) @(actTyAt (lenEntries gt) Zero sl t2) w of
                                             Refl -> case dCoApp of
-                                                TyCoApp (TyCoLam _ _ _ _) hco -> case skelWkOk
+                                                TyCoApp (TyCoLam _ _ _ _ _ _) hco -> case skelWkOk
                                                     sig
                                                     rt
                                                     rsig
@@ -264,6 +265,7 @@ fundCoLamRO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb ih =
 
 -- | 'LTyCoApp'.
 fundCoAppO ::
+    forall (k1 :: Kind) (k2 :: Kind).
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
@@ -271,36 +273,37 @@ fundCoAppO ::
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalHasType sig g lvl (ECoApp f co) (instCo b co) ->
-    LogicalHasType sig g lvl f (TCoArr t1 t2 b) ->
+    LogicalHasType sig g lvl f (TCoArr k1 k2 t1 t2 b) ->
     CoHas sig g co t1 t2 ->
-    FundRes sig rt gt sl lvl f (TCoArr t1 t2 b) ->
+    FundRes sig rt gt sl lvl f (TCoArr k1 k2 t1 t2 b) ->
     FundRes sig rt gt sl lvl (ECoApp f co) (instCo b co)
-fundCoAppO sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco rf =
+fundCoAppO @k1 @k2 sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco rf =
     case actEAtCoApp (lenEntries gt) Zero sl f co of
-        Refl -> case actTyAtCoArr (lenEntries gt) Zero sl t1 t2 b of
+        Refl -> case actTyAtCoArr @k1 @k2 (lenEntries gt) Zero sl t1 t2 b of
             Refl -> case actTyAtInstCo (lenEntries gt) Zero sl b co of
                 Refl -> case lvl of
-                    L0 -> case logicalRuntimeSubstList sig gt g sl [] (TCoArr t1 t2 b) (semSubToSubOk ss) (logicalRegularity0 sig g f (TCoArr t1 t2 b) df) of
-                        LLiftedResult kFun -> case kFun of
-                            LKCoArr _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb') of
-                                Refl -> case skelSubstCo sig rt rsig (actCoAt (lenEntries gt) Zero sl co) (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb' of
-                                    Refl ->
-                                        elimRedCoArr
-                                            sig
-                                            rt
-                                            gt
-                                            ws
-                                            wd
-                                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (actTyAt (lenEntries gt) (Succ Zero) sl b)))
-                                            (actEAt (lenEntries gt) Zero sl f)
-                                            (actCoAt (lenEntries gt) Zero sl co)
-                                            (hasTypeSubstList sig gt g sl [] (ECoApp f co) (semSubToSubOk ss) (logicalToHasType sig der))
-                                            rf
-                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+                    L0 -> case typeOfD sig g f (logicalToHasType sig df) of
+                        Is (TCoArr k1 k2 _ _ _) -> case logicalRuntimeSubstList sig gt g sl [] (TCoArr k1 k2 t1 t2 b) (semSubToSubOk ss) (logicalRegularity0 sig g f (TCoArr k1 k2 t1 t2 b) df) of
+                            LLiftedResult kFun -> case kFun of
+                                LKCoArr _ _ _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb') of
+                                    Refl -> case skelSubstCo sig rt rsig (actCoAt (lenEntries gt) Zero sl co) (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb' of
+                                        Refl ->
+                                            elimRedCoArr
+                                                sig
+                                                rt
+                                                gt
+                                                ws
+                                                wd
+                                                (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (actTyAt (lenEntries gt) (Succ Zero) sl b)))
+                                                (actEAt (lenEntries gt) Zero sl f)
+                                                (actCoAt (lenEntries gt) Zero sl co)
+                                                (hasTypeSubstList sig gt g sl [] (ECoApp f co) (semSubToSubOk ss) (logicalToHasType sig der))
+                                                rf
+                                LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
                     L1 -> case rf of
                         R1Base lrtFun r0Fun -> case lrtFun of
                             LLiftedResult kFun -> case kFun of
-                                LKCoArr _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb') of
+                                LKCoArr _ _ _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb') of
                                     Refl -> case skelSubstCo sig rt rsig (actCoAt (lenEntries gt) Zero sl co) (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVCoer (worldNoTypeVar wd)) kb' of
                                         Refl ->
                                             R1Base
@@ -465,9 +468,9 @@ coSkelO ::
     CoHas sig gt co t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
 coSkelO sig rt ws ls lr gt co t1 t2 wd (LLiftedResult kt1) kt2 hco =
-    coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hco
+    coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hco
 coSkelO sig rt ws ls lr gt co t1 t2 wd LPrimitiveResult kt2 hco =
-    coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hco
+    coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hco
 
 -- | A representational coercion from a runtime type keeps the skeleton, at the target of a world.
 rcoSkelO ::
@@ -482,9 +485,9 @@ rcoSkelO ::
     RCoHas sig gt rco t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
 rcoSkelO sig rt ws ls lr gt rco t1 t2 wd (LLiftedResult kt1) kt2 hrco =
-    rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hrco
+    rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hrco
 rcoSkelO sig rt ws ls lr gt rco t1 t2 wd LPrimitiveResult kt2 hrco =
-    rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hrco
+    rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hrco
 
 {- | 'LTyCast' and 'LTyCastPrim'. The two rules differ only in the kinding
 of the target type, which is an argument here.

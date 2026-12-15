@@ -476,14 +476,14 @@ localAssumptions ty mBody past
             TSizeLt _ i j -> goTy d j (goTy d i st)
             TSizeLe _ i j -> goTy d j (goTy d i st)
             TSizeSub a b -> goTy d b (goTy d a st)
-            TDelayed _ i fn -> goTy d fn (goTy d i st)
+            TDelayed _ mf i fn -> goTy d fn (goTy d i (goTy d mf st))
             TSizeArr p b -> goTy d b (goTy d p st)
             THidden e -> goExpr d e st
             TArr _ m mp a b -> goTy d b (goTy d a (goTy d mp (goTy d m st)))
             TAll _ m k b -> goTy (d + 1) b (goKind d k (goTy d m st))
             TExists _ k b -> goTy (d + 1) b (goKind d k st)
             TPi _ _ mp a b -> goTy (d + 1) b (goTy d a (goTy d mp st))
-            TCoArr t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
+            TCoArr k1 k2 t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 (goKind d k2 (goKind d k1 st))))
             TCoArrR t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
             TCon _ -> st
             TFam _ args -> goList goTy d args st
@@ -505,6 +505,7 @@ localAssumptions ty mBody past
             KCoFunK cm k1 k2 -> goKCo (d + 1) k2 (goKCo d k1 (goCo d cm st))
             KCoCoFun e1 e2 kb -> goKCo (d + 1) kb (goCo d e2 (goCo d e1 st))
             KCoAllDom rco -> goRCo d rco st
+            KCoKind co -> goCo d co st
 
     goCo !d c st
         | IntMap.null (fst st) = st
@@ -681,7 +682,7 @@ localAssumptions ty mBody past
         | otherwise = case tgt of
             CCTCon _ pre post plans ->
                 goList (goList goCloseCoSlot) d plans (goList goTy d post (goList goTy d pre st))
-            CCTDelay fn -> goTy d fn st
+            CCTDelay mf fn -> goTy d fn (goTy d mf st)
             CCTArr _ mf mp a cod ->
                 goCloseCoTarget d cod (goTy d a (goTy d mp (goTy d mf st)))
 
