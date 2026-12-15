@@ -221,7 +221,7 @@ import DHCore.Dep.Logical.Positivity (
     paramEnvAcc (..),
     strictPosDeclAt,
  )
-import DHCore.Dep.Logical.Typing (
+import DHCore.Dep.Logical.Universe (
     Level (..),
     LogicalKArgs (..),
     LogicalKind (..),

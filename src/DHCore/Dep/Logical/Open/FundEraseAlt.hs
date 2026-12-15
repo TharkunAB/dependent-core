@@ -44,7 +44,6 @@ import DHCore.Dep.Logical.NbE (
     applyOrdSlotOrder,
     fieldsOfVal,
     fieldsOfZeroExCo,
-    logicalRegularity0 (..),
     logicalRuntimeToValidU,
     plusSuccR',
     plusZeroR',
@@ -92,6 +91,7 @@ import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtCaseR, actEsAtCons, ac
 import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp)
 import DHCore.Dep.Logical.SubstCompose (actTyReflect, coHasSubstList, hasTypeSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKArgs (..), logicalKArgsToKArgs, logicalToHasType)
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, typedCanon)
 import DHCore.Dep.Params (substShiftArgs)
 import DHCore.Dep.Prim (PrimLit, litType (..))

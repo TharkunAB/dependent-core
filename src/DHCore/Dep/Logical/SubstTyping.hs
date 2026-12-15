@@ -96,12 +96,13 @@ import DHCore.Dep.Logical.FixNat (
 import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
 import DHCore.Dep.Logical.FixNatRTransport (substNatFixR, substRetIhTy)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), RetIhTy, lamsLen (..), natFixR (..), retSuccCtx (..), retZeroCtx (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), isLevelHT, logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..), shiftRArgN (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..), shiftRArgN (..))
 import DHCore.Dep.Logical.NbE qualified as Closed
 import DHCore.Dep.Logical.SubAction (actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
+import DHCore.Dep.Logical.TypingRegularity (isLevelHT)
 import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))

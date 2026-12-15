@@ -24,7 +24,7 @@ module DHCore.Dep.Logical.Open.FundCoer (
 
 import DHCore.Dep.Context
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), logicalKindSubst (..), logicalRegularity0 (..), tConAppAbsurd (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), logicalKindSubst (..), tConAppAbsurd (..))
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), forceNeVal (..))
 import DHCore.Dep.Logical.Open.Elim (applyCastNom, applyCastRep, castClosedRed0, elimRedCoArr, elimRedCoArrR)
 import DHCore.Dep.Logical.Open.FundBase (FundIH, FundRes, logicalRuntimeSubstList, semSubExt, worldHere)
@@ -39,6 +39,7 @@ import DHCore.Dep.Logical.SubActionCon (actEAtCast, actEAtCastR, actEAtCoApp, ac
 import DHCore.Dep.Logical.SubActionHelp (actTyAtInstCo, actTyAtInstRCo)
 import DHCore.Dep.Logical.SubstCompose (actKindType, coHasSubstList, hasTypeSubstList, logicalKindSubstList, rcoHasSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKind (..), LogicalRuntimeType (..), logicalToHasType)
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..), WkOk (..), wkEAt (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkCommute (wkEAtCoLam, wkEAtCoLamR, wkEntryAtCoer, wkEntryAtCoerR)
 import DHCore.Dep.Logical.WkInst (skelWkOk)

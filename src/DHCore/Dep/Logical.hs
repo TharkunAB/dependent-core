@@ -79,7 +79,9 @@ in "DHCore.Dep.Logical.Consistency".
 -}
 module DHCore.Dep.Logical (
     module DHCore.Dep.Logical.Positivity,
+    module DHCore.Dep.Logical.Universe,
     module DHCore.Dep.Logical.Typing,
+    module DHCore.Dep.Logical.TypingRegularity,
     module DHCore.Dep.Logical.Skeleton,
     module DHCore.Dep.Logical.NbE,
     module DHCore.Dep.Logical.Fundamental,
@@ -92,3 +94,5 @@ import DHCore.Dep.Logical.NbE hiding (skelUWithBounded)
 import DHCore.Dep.Logical.Positivity
 import DHCore.Dep.Logical.Skeleton
 import DHCore.Dep.Logical.Typing
+import DHCore.Dep.Logical.TypingRegularity
+import DHCore.Dep.Logical.Universe

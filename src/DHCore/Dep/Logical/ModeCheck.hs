@@ -72,7 +72,7 @@ import DHCore.Dep.Hilbert.SystemTCompile (
     recognizeLogicalSystemT,
     recognizeSystemTExt,
  )
-import DHCore.Dep.Logical.Typing (LogicalWfSig (..))
+import DHCore.Dep.Logical.Universe (LogicalWfSig (..))
 import DHCore.Dep.Prim (PrimTy (PInt), litType (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (

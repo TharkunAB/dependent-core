@@ -40,7 +40,7 @@ import DHCore.Dep.KindSubstTrial (
     subOkToKernel,
     vecSingleToKernelSub,
  )
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries, logicalRegularity0)
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries)
 import DHCore.Dep.Logical.Open.ErasePassC1 (
     FixFree,
     OpenPassC1ObsOk (..),
@@ -126,6 +126,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalWfCtx (..),
     logicalToHasType,
  )
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0)
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), WkOk (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), RoleTable, Sig, Slot (..))

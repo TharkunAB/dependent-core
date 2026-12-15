@@ -65,7 +65,7 @@ import DHCore.Dep.Logical.ModeCheck (
     noCoDeclInLogicalMode,
     noFixInLogicalMode,
  )
-import DHCore.Dep.Logical.Typing (LogicalWfSig)
+import DHCore.Dep.Logical.Universe (LogicalWfSig)
 import DHCore.Dep.Sig (Decl (MkCoDecl), Lookup, Sig)
 import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty)
 import DHCore.Dep.Typing (Entry, HasType)

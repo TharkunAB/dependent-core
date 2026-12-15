@@ -22,7 +22,7 @@ module DHCore.Dep.Logical.Open.FundLeaf (
 
 import DHCore.Dep.Complete (absurdOpenWith)
 import DHCore.Dep.Context
-import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..), logicalRegularity0 (..))
+import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..))
 import DHCore.Dep.Logical.Open.FundBase (SemVarRes (..), logicalRuntimeSubstList, semSubVar)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (MatchValO (..), MultValO (..), PrimValO (..), Red0O, Red1O (..), RedAtO, World (..), worldNoCoer, worldNoTypeVar)
@@ -32,6 +32,7 @@ import DHCore.Dep.Logical.SubAction (actCoAt (..), actEAt (..), actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actEAtAbsurd, actEAtLit, actEAtMatch, actEAtMultMany, actEAtMultMul, actEAtMultOne, actTyAtMatch, actTyAtMultiplicity, actTyAtPrim)
 import DHCore.Dep.Logical.SubstCompose (hasTypeSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType (..), logicalToHasType)
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig

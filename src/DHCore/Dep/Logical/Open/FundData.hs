@@ -46,7 +46,6 @@ import DHCore.Dep.Logical.NbE (
     fieldsOfVal,
     fieldsOfZeroExCo,
     lenEntries (..),
-    logicalRegularity0 (..),
     logicalRuntimeToValidU,
     plusSuccR',
     plusZeroR',
@@ -96,6 +95,7 @@ import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp)
 import DHCore.Dep.Logical.Subst (SubOk (..))
 import DHCore.Dep.Logical.SubstCompose (actTyReflect, coHasSubstList, hasKindSubstList, hasTypeSubstList, logicalKindSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKArgs (..), logicalKArgsToKArgs, logicalToHasType)
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Logical.WkCommute (wkEAtLam, wkEAtLit)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, typedCanon)

@@ -98,6 +98,7 @@ import DHCore.Dep.Logical.Typing (
     logicalToHasKind,
     logicalToHasType,
  )
+import DHCore.Dep.Logical.TypingRegularity (isLevelHT (..), logicalRegularity0 (..))
 import DHCore.Dep.Meta (
     kindedCanon,
     lookupUnique,

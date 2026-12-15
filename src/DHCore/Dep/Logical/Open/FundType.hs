@@ -20,7 +20,7 @@ module DHCore.Dep.Logical.Open.FundType (
 
 import DHCore.Dep.Context
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), logicalKindSubst (..), logicalRegularity0 (..), tConAppAbsurd (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), logicalKindSubst (..), tConAppAbsurd (..))
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), forceNeVal (..))
 import DHCore.Dep.Logical.Open.Elim (elimRedBox)
 import DHCore.Dep.Logical.Open.FundBase (FundIH, FundRes, logicalRuntimeSubstList, semSubExt, worldHere)
@@ -34,6 +34,7 @@ import DHCore.Dep.Logical.SubActionCon (actEAtTApp, actEAtTLam, actKindAtTy, act
 import DHCore.Dep.Logical.SubActionHelp (actTyAtInstTy)
 import DHCore.Dep.Logical.SubstCompose (actKindType, hasKindSubstList, hasTypeSubstList, logicalKindSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKind (..), LogicalRuntimeType (..), logicalToHasKind, logicalToHasType)
+import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..), WkOk (..), wkEAt (..), wkEntryAt (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkCommute (wkEAtTLam, wkEntryAtType, wkKindAtTy, wkKindAtType)
 import DHCore.Dep.Logical.WkInst (skelWkOk)

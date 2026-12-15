@@ -189,6 +189,11 @@ import DHCore.Dep.Logical.Typing (
     logicalToHasType,
     mkLogicalWfSig,
  )
+import DHCore.Dep.Logical.Universe (
+    checkLogicalKArgs,
+    checkLogicalKind0,
+    checkLogicalRuntimeType,
+ )
 import DHCore.Dep.Meta (kindToKArgs)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Roles (LeastRoles (..))
@@ -3165,137 +3170,26 @@ compileSystemTExtToIota sig e ty dh frag =
 -- Section 5: Total fail-closed kernel recognizers
 --------------------------------------------------------------------------------
 
-tySize :: Ty -> Nat
-tySize (S.TApp f a) = Succ (plus (tySize f) (tySize a))
-tySize (S.TArr _ _ _ a b) = Succ (plus (tySize a) (tySize b))
-tySize (TPi _ _ _ a b) = Succ (plus (tySize a) (tySize b))
-tySize (TAll _ _ (KTy a) b) = Succ (plus (tySize a) (tySize b))
-tySize (TAll _ _ _ b) = Succ (tySize b)
-tySize (TCoArr _ _ b) = Succ (tySize b)
-tySize (TCoArrR _ _ b) = Succ (tySize b)
-tySize _ = Succ Zero
-
--- | Recognize Level-0 'LogicalKArgs' from kernel 'KArgs' within a structural type-size budget.
-recognizeLogicalKArgs0At ::
-    Nat ->
-    foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
-    KArgs sig g ts ks env ->
-    Maybe (LogicalKArgs sig g ts ks env)
-recognizeLogicalKArgs0At _ _ _ [] [] _ KArgsNil = Just LKArgsNil
-recognizeLogicalKArgs0At fuel sig g (t : ts) (KType : ks) env (KArgsCons kt rest) =
-    case recognizeLogicalKind0At fuel sig g t kt of
-        Nothing -> Nothing
-        Just lkt -> case recognizeLogicalKArgs0At fuel sig g ts ks (t : env) rest of
-            Nothing -> Nothing
-            Just lrest -> Just (LKArgsType lkt lrest)
-recognizeLogicalKArgs0At fuel sig g (t : ts) (KTy _ : ks) env (KArgsCons ki rest) =
-    case recognizeLogicalKArgs0At fuel sig g ts ks (t : env) rest of
-        Nothing -> Nothing
-        Just lrest -> Just (LKArgsIdx ki lrest)
-recognizeLogicalKArgs0At _ _ _ _ (_ : _) _ _ = Nothing
-
--- | Recognize Level-0 'LogicalKArgs' from kernel 'KArgs'.
+-- | Recognize Level-0 'LogicalKArgs' from kernel 'KArgs' via "DHCore.Dep.Logical.Universe".
 recognizeLogicalKArgs0 ::
     foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
     KArgs sig g ts ks env ->
     Maybe (LogicalKArgs sig g ts ks env)
-recognizeLogicalKArgs0 sig g ts ks env kar = recognizeLogicalKArgs0At (tysSize ts) sig g ts ks env kar
-  where
-    tysSize :: List Ty -> Nat
-    tysSize [] = Zero
-    tysSize (u : us) = plus (tySize u) (tysSize us)
-
--- | Structural-budget worker for 'recognizeLogicalKind0'.
-recognizeLogicalKind0At ::
-    Nat ->
-    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
-    HasKind sig g t KType ->
-    Maybe (LogicalKind sig g L0 t KType)
-recognizeLogicalKind0At Zero _ _ _ _ = Nothing
-recognizeLogicalKind0At _ _ _ (TVar _) (KVarT l) = Just (LKVarT l)
-recognizeLogicalKind0At _ _ _ TMatchability KMatchability = Just LKMatchability
-recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ _ _ a (TPrim _)) (KArrPrim km kmp ka) =
-    case recognizeLogicalKind0At fuel sig g a ka of
-        Nothing -> Nothing
-        Just lka -> Just (LKArrPrim km kmp lka)
-recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ _ _ a b) (KArr km kmp ka kb) =
-    case recognizeLogicalKind0At fuel sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case recognizeLogicalKind0At fuel sig g b kb of
-            Nothing -> Nothing
-            Just lkb -> Just (LKArr km kmp lka lkb)
-recognizeLogicalKind0At (Succ fuel) sig g (TPi _ _ _ a b) (KPi eq kmp ka kb) =
-    case recognizeLogicalKind0At fuel sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case recognizeLogicalKind0At fuel sig (ERet a : g) b kb of
-            Nothing -> Nothing
-            Just lkb -> Just (LKPi eq kmp lka lkb)
-recognizeLogicalKind0At (Succ fuel) sig g (TAll _ _ (KTy (TPrim p)) b) (KAll km WfKPrimIndex kb) =
-    case recognizeLogicalKind0At fuel sig (EType (KTy (TPrim p)) : g) b kb of
-        Nothing -> Nothing
-        Just lkb -> Just (LKAllIdx km LWIKPrim lkb)
-recognizeLogicalKind0At (Succ fuel) sig g (TAll _ _ (KTy a) b) (KAll km (WfKTy ka) kb) =
-    case recognizeLogicalKind0At fuel sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case recognizeLogicalKind0At fuel sig (EType (KTy a) : g) b kb of
-            Nothing -> Nothing
-            Just lkb -> Just (LKAllIdx km (LWIKTy lka) lkb)
-recognizeLogicalKind0At (Succ _) _ _ (TAll _ _ _ _) (KAll _ _ _) = Nothing
-recognizeLogicalKind0At (Succ fuel) sig g (TCoArr t1 t2 b) (KCoArr k1 k2 kb) =
-    case kindOfD sig g t1 k1 of
-        Is ki1 -> case kindOfD sig g t2 k2 of
-            Is ki2 -> case eqKind ki1 ki2 of
-                Nothing -> Nothing
-                Just Refl -> case recognizeLogicalKind0At fuel sig (ECoer t1 t2 : g) b kb of
-                    Nothing -> Nothing
-                    Just lkb -> Just (LKCoArr k1 k2 lkb)
-recognizeLogicalKind0At (Succ fuel) sig g (TCoArrR t1 t2 b) (KCoArrR k1 k2 kb) =
-    case recognizeLogicalKind0At fuel sig (ECoerR t1 t2 : g) b kb of
-        Nothing -> Nothing
-        Just lkb -> Just (LKCoArrR k1 k2 lkb)
-recognizeLogicalKind0At (Succ fuel) sig g t hk =
-    case reveal (tConSpine t) of
-        Reveal (IsConSpine d ts) eqSp ->
-            case lookupAt sig d of
-                Nothing -> Nothing
-                Just (Found decl ld) ->
-                    case decl of
-                        MkDecl ks _ ->
-                            case tConSpineSound t eqSp of
-                                Refl ->
-                                    let kar = kindToKArgs t Refl (Is ks) ld hk eqSp
-                                     in case recognizeLogicalKArgs0At fuel sig g ts ks [] kar of
-                                            Nothing -> Nothing
-                                            Just lkar -> Just (LKConApp (Is d) (Is ts) ld lkar)
-                        MkNewDecl ks _ ->
-                            case tConSpineSound t eqSp of
-                                Refl ->
-                                    let kar = kindToKArgs t Refl (Is ks) ld hk eqSp
-                                     in case recognizeLogicalKArgs0At fuel sig g ts ks [] kar of
-                                            Nothing -> Nothing
-                                            Just lkar -> Just (LKConApp (Is d) (Is ts) ld lkar)
-                        MkCoDecl _ _ -> Nothing
-                        MkFamilyDecl _ _ _ -> Nothing
-                        MkIdxFamilyDecl _ _ _ _ -> Nothing
-        Reveal IsCastSpine _ -> Nothing
-        Reveal NoConSpine _ -> Nothing
+recognizeLogicalKArgs0 = checkLogicalKArgs
 
 -- | Recognize a Level-0 'LogicalKind sig g L0 t KType' derivation from kernel 'HasKind'.
 recognizeLogicalKind0 ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
     HasKind sig g t KType ->
     Maybe (LogicalKind sig g L0 t KType)
-recognizeLogicalKind0 sig g t hk = recognizeLogicalKind0At (tySize t) sig g t hk
+recognizeLogicalKind0 = checkLogicalKind0
 
+-- | Recognize a Level-0 'LogicalRuntimeType' derivation from kernel 'RuntimeType'.
 recognizeLogicalRuntime0 ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
     RuntimeType sig g t ->
     Maybe (LogicalRuntimeType sig g L0 t)
-recognizeLogicalRuntime0 sig g t (LiftedResult hk) = case recognizeLogicalKind0 sig g t hk of
-    Nothing -> Nothing
-    Just lk -> Just (LLiftedResult lk)
-recognizeLogicalRuntime0 _ _ (TPrim _) PrimitiveResult = Just LPrimitiveResult
-recognizeLogicalRuntime0 _ _ _ (SoloResult _) = Nothing
+recognizeLogicalRuntime0 sig g t = checkLogicalRuntimeType sig g L0 t
 
 -- | Context witness storing kernel kinding for every term/retained binder (used to lift 'HasType' to 'LogicalHasType').
 type CtxKindOk :: Sig -> List Entry -> Type
