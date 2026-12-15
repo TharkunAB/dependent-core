@@ -5,15 +5,60 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Standalone verification suite for Lafont Interaction Combinators and lock-free parallel confluence.
+-- | Standalone verification suite for Lafont Interaction Combinators, lock-free parallel confluence, and the exponential (@!@) GoI token machine.
 module Main (main) where
 
+import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
 import Data.Algebra.Combinatory.GoI.Dependent (
     Addr (..),
     AtomKind (..),
     GoI (..),
     Wire (..),
     compileBCI (..),
+ )
+import Data.Algebra.Combinatory.GoI.Exp.Dependent (
+    CompiledSKI (..),
+    CopyTag (..),
+    EAddr (..),
+    EExec (..),
+    EWire (..),
+    ExistsESteps (..),
+    ExistsExpNetEval (..),
+    ExpAtom (..),
+    GoIExp (..),
+    GoIExpEqv (..),
+    IsEAddr (..),
+    IsENat (..),
+    SKIReduces (..),
+    compileGoIExp (..),
+    compileGoIExpWellWired,
+    compileSKINet (..),
+    compileSKIToGoIExp (..),
+    eExecInj,
+    eExecToRunToken,
+    evalExpNet (..),
+    expB (..),
+    expC (..),
+    expD (..),
+    expDelta (..),
+    expF (..),
+    expI (..),
+    expK (..),
+    expKLaw,
+    expKleisliApp (..),
+    expTable (..),
+    expW (..),
+    goiExpEqvSameNetResult,
+    goiExpIsExpLinearCA,
+    goiExpKleisliCA,
+    goiSK_I (..),
+    goiSK_K (..),
+    goiSK_S (..),
+    isValidGoIExp (..),
+    runExpTokenToEExec,
+    skiReducesSameNetResult,
+    skiReducesSound,
+    validGoIExpFromBool,
  )
 import Data.Algebra.Combinatory.GoI.INet.Dependent (
     ActivePair (..),
@@ -57,6 +102,7 @@ import Data.Algebra.Combinatory.GoI.INet.Dependent (
     stepParallelLockFreeEqSeq,
     stepParallelSwap,
  )
+import Data.Algebra.Combinatory.Linear.Dependent (AllowK (..), AllowW (..), HStep (..), IsExpLinearCA (..))
 import Data.Logic.Hilbert.Dependent (HTerm (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
@@ -66,7 +112,7 @@ import System.Exit (exitFailure)
 -- Helpers and concrete test nets
 -- ---------------------------------------------------------------------------
 
-n0, n1, n2, n3, n4, n5, n20 :: Nat
+n0, n1, n2, n3, n4, n5, n20, n200, n4000, n20000 :: Nat
 n0 = Zero
 n1 = Succ n0
 n2 = Succ n1
@@ -74,6 +120,17 @@ n3 = Succ n2
 n4 = Succ n3
 n5 = Succ n4
 n20 = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+n200 = mulNat (addNat n5 n5) n20
+n4000 = mulNat n20 n200
+n20000 = mulNat n5 n4000
+
+addNat :: Nat -> Nat -> Nat
+addNat Zero m = m
+addNat (Succ k) m = Succ (addNat k m)
+
+mulNat :: Nat -> Nat -> Nat
+mulNat Zero _ = Zero
+mulNat (Succ k) m = addNat m (mulNat k m)
 
 -- | Build an 'INet' from explicit cell declarations and undirected wire pairs.
 mkNet :: [CellEntry] -> [(Endpoint, Endpoint)] -> INet
@@ -277,6 +334,96 @@ proofINetTheorems =
     proofCompiledII (compileBCIToINet (HApp HI HI)) Refl
         && proofTwoDisjoint (compileBCIToINet (HApp (HApp HI HI) (HApp HI HI))) Refl
 
+-- | Exercise universal exponential GoI proofs: 'IsExpLinearCA', Girard Kleisli 'IsCombinatoryAlgebra', 'eExecInj', static token soundness/completeness, and 'skiReducesSameNetResult'.
+proofExpTheorems :: Bool
+proofExpTheorems =
+    case (goiExpIsExpLinearCA, goiExpKleisliCA) of
+        (MkIsExpLinearCA{}, MkIsCombinatoryAlgebra{}) ->
+            let exI :: EExec (GEAtom EAI) (ETagR (EBase Zero)) (ETagL (EBase Zero))
+                exI = EExecAtom (MkIsEAddr (ETagR (EBase Zero))) (MkIsEAddr (ETagL (EBase Zero))) Refl
+                exValid = validGoIExpFromBool (GEAtom EAI) Refl
+             in case eExecInj exValid exI exI of
+                    Refl ->
+                        case compileGoIExpWellWired (GEBang (GEAtom EAI)) of
+                            _ ->
+                                case eExecToRunToken (GEAtom EAI) exI of
+                                    MkExistsESteps (MkIsENat fuel) eqRun ->
+                                        case runExpTokenToEExec fuel (GEAtom EAI) (ETagR (EBase Zero)) (ETagL (EBase Zero)) eqRun of
+                                            _ ->
+                                                let redWKI :: SKIReduces (HApp (HApp HW HK) HI) HI
+                                                    redWKI = SKIStep (HSW AllowWSK) (SKIStep (HSK AllowKSK) SKIRefl)
+                                                 in case skiReducesSound redWKI (CSKIApp (CSKIApp CSKIW CSKIK) CSKII) CSKII of
+                                                        MkGoIExpEqv _ _ ->
+                                                            case goiExpEqvSameNetResult
+                                                                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))
+                                                                (GEApp (GEApp (GEAtom EAK) (GEAtom EAI)) (GEBang (GEAtom EAI)))
+                                                                (GEAtom EAI)
+                                                                (ETagR (EBase Zero))
+                                                                (ETagL (EBase Zero))
+                                                                (expKLaw (GEAtom EAI))
+                                                                Refl of
+                                                                MkExistsExpNetEval _ _ ->
+                                                                    let _ = skiReducesSameNetResult
+                                                                     in True
+
+-- ---------------------------------------------------------------------------
+-- Exponential GoI concrete circuits and Kleisli SKI examples
+-- ---------------------------------------------------------------------------
+
+-- | Evaluate a 'GoIExp' circuit on a single 'EAddr' via its compiled read-only 'GoIExpNet'.
+runExp :: Nat -> GoIExp -> EAddr -> Maybe EAddr
+runExp fuel g = evalExpNet fuel (compileGoIExp g)
+
+-- | Concrete valid swap wire table: @0 <-> 1, 2 <-> 3@.
+swapTableExp :: GoIExp
+swapTableExp =
+    expTable
+        [ MkEWire (EBase n0) (EBase n1)
+        , MkEWire (EBase n1) (EBase n0)
+        , MkEWire (EBase n2) (EBase n3)
+        , MkEWire (EBase n3) (EBase n2)
+        ]
+
+-- | Concrete valid value circuit answering @0 -> 0@.
+val0Exp :: GoIExp
+val0Exp = expTable [MkEWire (EBase n0) (EBase n0)]
+
+-- | Concrete valid Kleisli successor mod 3: queries its @!@-boxed argument with 'CTUnit' at @0@, then cycles @0 -> 1 -> 2 -> 0@.
+shift3Exp :: GoIExp
+shift3Exp =
+    expTable
+        [ MkEWire (ETagR (EBase n0)) (ETagL (EPair CTUnit (EBase n0)))
+        , MkEWire (ETagL (EPair CTUnit (EBase n0))) (ETagR (EBase n1))
+        , MkEWire (ETagL (EPair CTUnit (EBase n1))) (ETagR (EBase n2))
+        , MkEWire (ETagL (EPair CTUnit (EBase n2))) (ETagR (EBase n0))
+        ]
+
+{- | Concrete 2-argument linear function querying its first @!@-boxed argument at
+@CTUnit@ on port 0, then feeding that answer to its second @!@-boxed argument at
+@CTUnit@ on port 0 (used to exercise copy-free contraction @W dualQuery (!y)@).
+-}
+dualQueryExp :: GoIExp
+dualQueryExp =
+    expTable
+        [ MkEWire (ETagR (ETagR (EBase n0))) (ETagL (EPair CTUnit (EBase n0)))
+        , MkEWire (ETagL (EPair CTUnit (EBase n1))) (ETagR (ETagL (EPair CTUnit (EBase n1))))
+        , MkEWire (ETagR (ETagL (EPair CTUnit (EBase n0)))) (ETagR (ETagR (EBase n2)))
+        ]
+
+-- | Concrete Kleisli @SKI@ Church numeral @2 = S (S (K S) K) I@.
+church2Exp :: GoIExp
+church2Exp =
+    expKleisliApp
+        (expKleisliApp goiSK_S (expKleisliApp (expKleisliApp goiSK_S (expKleisliApp goiSK_K goiSK_S)) goiSK_K))
+        goiSK_I
+
+-- | Concrete Kleisli @SKI@ reverse-application combinator @T = S (K (S I)) K@ (@T x y = y x@).
+thrushExp :: GoIExp
+thrushExp =
+    expKleisliApp
+        (expKleisliApp goiSK_S (expKleisliApp goiSK_K (expKleisliApp goiSK_S goiSK_I)))
+        goiSK_K
+
 -- ---------------------------------------------------------------------------
 -- Test runner
 -- ---------------------------------------------------------------------------
@@ -357,9 +504,19 @@ main = do
                  in isActivePairBool net (MkActivePair (SplitL (SplitL (SplitR (SplitL (SplitR (SplitL (SplitR (SplitL (RootCell n0))))))))) (SplitL (SplitL (SplitR (SplitL (SplitR (SplitL (RootCell n0))))))))
                         && null (findDisjointBatch nf)
                         && readoutNet n20 nf == hiNorm
+        -- Exponential GoI & Kleisli SKI runtime checks
+        skkiTerm = HApp (HApp (HApp HS HK) HK) HI
+        skkiNetOk = case (compileSKINet skkiTerm, compileSKINet HI) of
+            (Just netSKKI, Just netI) ->
+                case evalExpNet n4000 netI (ETagR (EBase n0)) of
+                    Just out -> evalExpNet n4000 netSKKI (ETagR (EBase n0)) == Just out
+                    Nothing -> False
+            _ -> False
+        badDupKey = expTable [MkEWire (EBase n0) (EBase n1), MkEWire (EBase n0) (EBase n2)]
+        badDupVal = expTable [MkEWire (EBase n0) (EBase n1), MkEWire (EBase n2) (EBase n1)]
     results <-
         sequence
-            [ check "1. Universal proofs (stepPairCommutes, stepParallelLockFreeEqSeq, stepParallelSwap, compileBCIValidNet, compileBCIIsConOnly, compileBCIGoIAgree, bciRedexISound)" proofINetTheorems
+            [ check "1. Universal Lafont proofs (stepPairCommutes, stepParallelLockFreeEqSeq, stepParallelSwap, compileBCIValidNet, compileBCIIsConOnly, compileBCIGoIAgree, bciRedexISound)" proofINetTheorems
             , check
                 "2. CON-CON aux-to-aux chain: stepPair commutes and matches lock-free parallel in both orders (EFree 0 <-> EFree 1)"
                 ( netsAgreeOn chain12 chain21 chainCells chainEnds
@@ -430,9 +587,48 @@ main = do
                     && compileBCIToINet (HApp HB HK) == Nothing
                     && compileGoIToINet (GAtom (AKTable [MkWire (Base n0) (Base n1)])) == Nothing
                 )
+            , check
+                "9. Universal exponential GoI proofs (goiExpIsExpLinearCA, goiExpKleisliCA via expLinearToCA, eExecInj, eExecToRunToken, runExpTokenToEExec, skiReducesSameNetResult)"
+                proofExpTheorems
+            , check
+                "10. Exponential LCA laws on static GoIExpNet: I, B, C, K, D (!x) = x, delta (!x) = !(!x), F (!x) (!y) = !(x y), copy-free contraction W f (!y) = f (!y) (!y)"
+                ( isValidGoIExp swapTableExp
+                    && isValidGoIExp dualQueryExp
+                    && runExp n200 (GEApp (GEApp (GEApp expB expI) expI) swapTableExp) (EBase n0) == Just (EBase n1)
+                    && runExp n200 (GEApp (GEApp (GEApp expC expK) (GEBang expI)) swapTableExp) (EBase n0) == Just (EBase n1)
+                    && runExp n200 (GEApp expD (GEBang swapTableExp)) (EBase n0) == Just (EBase n1)
+                    && runExp n200 (GEApp expDelta (GEBang swapTableExp)) (EPair (CTL CTUnit) (EPair (CTR CTUnit) (EBase n0))) == Just (EPair (CTL CTUnit) (EPair (CTR CTUnit) (EBase n1)))
+                    && runExp n200 (GEApp (GEApp expF (GEBang expI)) (GEBang swapTableExp)) (EPair CTUnit (EBase n2)) == Just (EPair CTUnit (EBase n3))
+                    && runExp n200 (GEApp (GEApp expK swapTableExp) (GEBang expI)) (EBase n0) == Just (EBase n1)
+                    && runExp n200 (GEApp (GEApp expW dualQueryExp) (GEBang swapTableExp)) (EBase n0) == Just (EBase n2)
+                    && runExp n200 (GEApp (GEApp dualQueryExp (GEBang swapTableExp)) (GEBang swapTableExp)) (EBase n0) == Just (EBase n2)
+                )
+            , check
+                "11. Full Kleisli SKI on fixed copy-free GoIExpNet: K x y = x, S K K x = x, Thrush T x y = y x, and compiled HTerm S K K I"
+                ( runExp n4000 (expKleisliApp (expKleisliApp goiSK_K swapTableExp) val0Exp) (EBase n0) == Just (EBase n1)
+                    && runExp n4000 (expKleisliApp (expKleisliApp (expKleisliApp goiSK_S goiSK_K) goiSK_K) swapTableExp) (EBase n0) == Just (EBase n1)
+                    && runExp n4000 (expKleisliApp (expKleisliApp (expKleisliApp goiSK_S goiSK_K) goiSK_K) swapTableExp) (EBase n1) == Just (EBase n0)
+                    && runExp n4000 (expKleisliApp (expKleisliApp thrushExp val0Exp) shift3Exp) (EBase n0) == Just (EBase n1)
+                    && skkiNetOk
+                )
+            , check
+                "12. Higher-order copy-free Church numeral 2 = S (S (K S) K) I: 2 shift3 0 = 2 and 2 (2 shift3) 0 = 1 (nested CTL/CTR copy-tag stacks)"
+                ( isValidGoIExp shift3Exp
+                    && runExp n4000 (expKleisliApp shift3Exp val0Exp) (EBase n0) == Just (EBase n1)
+                    && runExp n20000 (expKleisliApp (expKleisliApp church2Exp shift3Exp) val0Exp) (EBase n0) == Just (EBase n2)
+                    && runExp n20000 (expKleisliApp (expKleisliApp church2Exp (expKleisliApp church2Exp shift3Exp)) val0Exp) (EBase n0) == Just (EBase n1)
+                )
+            , check
+                "13. Exponential GoI fail-closed negative controls: open HTerm rejected, non-injective wire tables rejected, untagged box input stalls"
+                ( compileSKIToGoIExp (HVar n0) == Nothing
+                    && compileSKINet (HVar n0) == Nothing
+                    && not (isValidGoIExp badDupKey)
+                    && not (isValidGoIExp badDupVal)
+                    && runExp n20 (GEBang expI) (EBase n0) == Nothing
+                )
             ]
     if and results
-        then putStrLn "DepGoIINet: 8/8 PASS"
+        then putStrLn "DepGoIINet: 13/13 PASS"
         else do
             putStrLn "DepGoIINet: FAILED"
             exitFailure

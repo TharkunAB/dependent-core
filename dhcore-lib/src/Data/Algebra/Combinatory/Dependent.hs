@@ -172,6 +172,14 @@ We expect these to move upstream:
     compilation ('compileBCIIsConOnly', 'compileBCIValidNet',
     'compileBCIGoIAgree'), and universal @CON-CON@ contraction theorems for
     @I@, @B@, and @C@ ('inetIContract', 'inetBContract', 'inetCContract').
+  * @Data.Algebra.Combinatory.GoI.Exp.Machine.Dependent@ and
+    @Data.Algebra.Combinatory.GoI.Exp.Dependent@: exponential (@!@) Geometry
+    of Interaction partial-injection model with Mackie copy-tag stacks,
+    Abramsky-Haghverdi-Scott 'IsExpLinearCA' instance ('goiExpIsExpLinearCA'),
+    Girard Kleisli 'IsCombinatoryAlgebra' for full @SKI@ ('goiExpKleisliCA'),
+    static copy-free 'GoIExpNet' single-token soundness and completeness
+    ('eExecToRunToken', 'runExpTokenToEExec'), and @SKI@ reduction soundness
+    ('skiReducesSound', 'skiReducesSameNetResult').
 
 Already upstreamed to @dependent-math >= 0.4.1.0@ (34 modules plus
 @leMinGlb@ in @Data.Category.Limits.Dependent@ and @DichR@/@dichR@ in
