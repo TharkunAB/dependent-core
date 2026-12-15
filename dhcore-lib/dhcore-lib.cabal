@@ -56,6 +56,7 @@ library
     Data.Category.Tripos.Topos.Limits.Dependent
     Data.Lambda.Scott.Dependent
     Data.Logic.Adjoint.Mode.Dependent
+    Data.Logic.Adjoint.Sequent.Dependent
     Data.Matrix.Semiring.Dependent
     Data.Matrix.Semiring.Ops.Dependent
     Data.Realizability.Assembly.CwF.Dependent
