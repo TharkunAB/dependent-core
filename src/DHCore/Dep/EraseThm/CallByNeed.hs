@@ -97,6 +97,7 @@ module DHCore.Dep.EraseThm.CallByNeed (
     needProgress,
     needProgressValue,
     needStepTarget,
+    justLitVal,
 ) where
 
 import DHCore.Arith (LE (..), LTNat, leTrans, ltLeTrans, thickEq)
@@ -114,6 +115,7 @@ import DHCore.Dep.EraseThm.RuntimeLemmas (
 import DHCore.Dep.EraseThm.Step (Absurd, RStep (..), RValue (..), rApplyOrd (..))
 import DHCore.Dep.Prim (PrimLit (..), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2, evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.StrictFields
@@ -201,6 +203,8 @@ flatten :: RTerm -> RTerm
 flatten (RVar x) = RVar x
 flatten (RLam b) = RLam (flatten b)
 flatten (RIntAdd w f a) = RIntAdd w (flatten f) (flatten a)
+flatten (RPrimOp1 w op a) = RPrimOp1 w op (flatten a)
+flatten (RPrimOp2 w op f a) = RPrimOp2 w op (flatten f) (flatten a)
 flatten (RApp f a) = RApp (flatten f) (flatten a)
 flatten (RBox b) = RBox (flatten b)
 flatten (RUnbox e) = RUnbox (flatten e)
@@ -225,6 +229,9 @@ flattenShift :: foreach (c :: Nat) (e :: RTerm) -> flatten (shiftRTerm c e) :~: 
 flattenShift _ (RVar _) = Refl
 flattenShift c (RLam b) = case flattenShift (Succ c) b of Refl -> Refl
 flattenShift c (RIntAdd w f a) = case flattenShift c f of
+    Refl -> case flattenShift c a of Refl -> Refl
+flattenShift c (RPrimOp1 _ _ a) = case flattenShift c a of Refl -> Refl
+flattenShift c (RPrimOp2 _ _ f a) = case flattenShift c f of
     Refl -> case flattenShift c a of Refl -> Refl
 flattenShift c (RApp f a) = case flattenShift c f of
     Refl -> case flattenShift c a of Refl -> Refl
@@ -267,6 +274,9 @@ flattenSubst c s (RVar x) = flattenSubstVar s (thick c x)
 flattenSubst c s (RLam b) = case flattenShift Zero s of
     Refl -> case flattenSubst (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
 flattenSubst c s (RIntAdd w f a) = case flattenSubst c s f of
+    Refl -> case flattenSubst c s a of Refl -> Refl
+flattenSubst c s (RPrimOp1 _ _ a) = case flattenSubst c s a of Refl -> Refl
+flattenSubst c s (RPrimOp2 _ _ f a) = case flattenSubst c s f of
     Refl -> case flattenSubst c s a of Refl -> Refl
 flattenSubst c s (RApp f a) = case flattenSubst c s f of
     Refl -> case flattenSubst c s a of Refl -> Refl
@@ -495,6 +505,9 @@ data NeedCtx
     | NCCaseR NeedCtx (List RTerm)
     | NCIntAddLeft IntWidth NeedCtx RTerm
     | NCIntAddRight IntWidth Signed NeedCtx
+    | NCPrimOp1 IntWidth PrimOp1 NeedCtx
+    | NCPrimOp2Left IntWidth PrimOp2 NeedCtx RTerm
+    | NCPrimOp2Right IntWidth PrimOp2 PrimLit NeedCtx
     | NCCaseLit NeedCtx (List PrimLit) (List RTerm) RTerm
     | NCCon Nat Nat (List SlotTag) NeedField NeedCtx
     | NCLet RTerm NeedCtx
@@ -510,6 +523,9 @@ ctxDepth (NCCase q _) = ctxDepth q
 ctxDepth (NCCaseR q _) = ctxDepth q
 ctxDepth (NCIntAddLeft _ q _) = ctxDepth q
 ctxDepth (NCIntAddRight _ _ q) = ctxDepth q
+ctxDepth (NCPrimOp1 _ _ q) = ctxDepth q
+ctxDepth (NCPrimOp2Left _ _ q _) = ctxDepth q
+ctxDepth (NCPrimOp2Right _ _ _ q) = ctxDepth q
 ctxDepth (NCCaseLit q _ _ _) = ctxDepth q
 ctxDepth (NCCon _ _ _ _ q) = ctxDepth q
 ctxDepth (NCLet _ q) = Succ (ctxDepth q)
@@ -525,6 +541,9 @@ fillNeedCtx (NCCase q alts) h = RCase (fillNeedCtx q h) alts
 fillNeedCtx (NCCaseR q alts) h = RCaseR (fillNeedCtx q h) alts
 fillNeedCtx (NCIntAddLeft w q b) h = RIntAdd w (fillNeedCtx q h) b
 fillNeedCtx (NCIntAddRight w a q) h = RIntAdd w (RLit (LInt a)) (fillNeedCtx q h)
+fillNeedCtx (NCPrimOp1 w op q) h = RPrimOp1 w op (fillNeedCtx q h)
+fillNeedCtx (NCPrimOp2Left w op q b) h = RPrimOp2 w op (fillNeedCtx q h) b
+fillNeedCtx (NCPrimOp2Right w op l q) h = RPrimOp2 w op (RLit l) (fillNeedCtx q h)
 fillNeedCtx (NCCaseLit q keys arms def) h = RCaseLit (fillNeedCtx q h) keys arms def
 fillNeedCtx (NCCon d i ord nf q) h = RCon d i ord (fillNeedField nf (fillNeedCtx q h))
 fillNeedCtx (NCLet rhs q) h = RLet rhs (fillNeedCtx q h)
@@ -540,6 +559,9 @@ data NeedCtxReady (q :: NeedCtx) where
     NCRCaseR :: NeedCtxReady q -> NeedCtxReady (NCCaseR q alts)
     NCRIntAddLeft :: NeedCtxReady q -> NeedCtxReady (NCIntAddLeft w q b)
     NCRIntAddRight :: NeedCtxReady q -> NeedCtxReady (NCIntAddRight w a q)
+    NCRPrimOp1 :: NeedCtxReady q -> NeedCtxReady (NCPrimOp1 w op q)
+    NCRPrimOp2Left :: NeedCtxReady q -> NeedCtxReady (NCPrimOp2Left w op q b)
+    NCRPrimOp2Right :: NeedCtxReady q -> NeedCtxReady (NCPrimOp2Right w op l q)
     NCRCaseLit :: NeedCtxReady q -> NeedCtxReady (NCCaseLit q keys arms def)
     NCRCon :: NeedFieldReady ord nf -> NeedCtxReady q -> NeedCtxReady (NCCon d i ord nf q)
     NCRLet :: NeedCtxReady q -> NeedCtxReady (NCLet rhs q)
@@ -573,6 +595,8 @@ data NeedStep a b where
     NCase :: FieldsReady RLit ord es -> Lookup alts i alt -> NeedStep (RCase (RCon d i ord es) alts) (rApplyOrd ord alt es)
     NCaseR :: FieldsReady RLit ord es -> Lookup alts i alt -> NeedStep (RCaseR (RCon d i ord es) alts) (RCoApp (rApplyOrd ord alt es))
     NIntAddValues :: NeedStep (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) (RLit (LInt (addMachineInt w a b)))
+    NPrimOp1Val :: evalPrimOp1Lit w op l :~: Just res -> NeedStep (RPrimOp1 w op (RLit l)) (RLit res)
+    NPrimOp2Val :: evalPrimOp2Lit w op l1 l2 :~: Just res -> NeedStep (RPrimOp2 w op (RLit l1) (RLit l2)) (RLit res)
     NCaseLit :: NeedStep (RCaseLit (RLit l) keys arms def) (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
     NConField :: FieldStep RLit NeedStep ord es fs -> NeedStep (RCon d i ord es) (RCon d i ord fs)
     -- | Evaluation-context congruences.
@@ -583,6 +607,9 @@ data NeedStep a b where
     NCaseRScrut :: NeedStep e e' -> NeedStep (RCaseR e alts) (RCaseR e' alts)
     NIntAddLeft :: NeedStep a a' -> NeedStep (RIntAdd w a b) (RIntAdd w a' b)
     NIntAddRight :: NeedStep b b' -> NeedStep (RIntAdd w (RLit (LInt a)) b) (RIntAdd w (RLit (LInt a)) b')
+    NPrimOp1Arg :: NeedStep a a' -> NeedStep (RPrimOp1 w op a) (RPrimOp1 w op a')
+    NPrimOp2Left :: NeedStep a a' -> NeedStep (RPrimOp2 w op a b) (RPrimOp2 w op a' b)
+    NPrimOp2Right :: NeedStep b b' -> NeedStep (RPrimOp2 w op (RLit l) b) (RPrimOp2 w op (RLit l) b')
     NCaseLitScrut :: NeedStep e e' -> NeedStep (RCaseLit e keys arms def) (RCaseLit e' keys arms def)
     NLetBody :: NeedStep b b' -> NeedStep (RLet e b) (RLet e b')
     -- | Dereference a shared 'RValue' at the demanded focus.
@@ -610,11 +637,18 @@ data NeedStep a b where
     NLiftCaseR :: NeedStep (RCaseR (RLet e f) alts) (RLet e (RCaseR f (shiftRTerms Zero alts)))
     NLiftIntAddLeft :: NeedStep (RIntAdd w (RLet e a) b) (RLet e (RIntAdd w a (shiftRTerm Zero b)))
     NLiftIntAddRight :: NeedStep (RIntAdd w (RLit (LInt a)) (RLet e b)) (RLet e (RIntAdd w (RLit (LInt a)) b))
+    NLiftPrimOp1 :: NeedStep (RPrimOp1 w op (RLet e a)) (RLet e (RPrimOp1 w op a))
+    NLiftPrimOp2Left :: NeedStep (RPrimOp2 w op (RLet e a) b) (RLet e (RPrimOp2 w op a (shiftRTerm Zero b)))
+    NLiftPrimOp2Right :: NeedStep (RPrimOp2 w op (RLit l) (RLet e b)) (RLet e (RPrimOp2 w op (RLit l) b))
     NLiftCaseLit :: NeedStep (RCaseLit (RLet e f) keys arms def) (RLet e (RCaseLit f keys (shiftRTerms (Succ Zero) arms) (shiftRTerm (Succ Zero) def)))
     NLiftConField :: LiftField ord es rhs fs -> NeedStep (RCon d i ord es) (RLet rhs (RCon d i ord fs))
 
 -- | Reflexive-transitive closure of 'NeedStep'.
 type NeedStepsTo = Star NeedStep
+
+-- | Extract a retained primitive literal from a 'Just' equality witness.
+justLitVal :: foreach (m :: Maybe PrimLit) -> m :~: Just res -> Is res
+justLitVal (Just x) Refl = Is x
 
 lookupAlt :: foreach (xs :: List RTerm) -> Lookup xs i x -> Is x
 lookupAlt (x : _) LHere = Is x
@@ -656,6 +690,21 @@ needStepTarget (RIntAdd w a b) (NIntAddRight st) =
 needStepTarget (RIntAdd w (RLet e a) b) NLiftIntAddLeft =
     Is (RLet e (RIntAdd w a (shiftRTerm Zero b)))
 needStepTarget (RIntAdd w a (RLet e b)) NLiftIntAddRight = Is (RLet e (RIntAdd w a b))
+needStepTarget (RPrimOp1 w op (RLit l)) (NPrimOp1Val eq) = case justLitVal (evalPrimOp1Lit w op l) eq of
+    Is res -> Is (RLit res)
+needStepTarget (RPrimOp1 w op a) (NPrimOp1Arg st) = case needStepTarget a st of
+    Is a' -> Is (RPrimOp1 w op a')
+needStepTarget (RPrimOp1 w op (RLet e a)) NLiftPrimOp1 = Is (RLet e (RPrimOp1 w op a))
+needStepTarget (RPrimOp2 w op (RLit l1) (RLit l2)) (NPrimOp2Val eq) = case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+    Is res -> Is (RLit res)
+needStepTarget (RPrimOp2 w op a b) (NPrimOp2Left st) = case needStepTarget a st of
+    Is a' -> Is (RPrimOp2 w op a' b)
+needStepTarget (RPrimOp2 w op a b) (NPrimOp2Right st) = case needStepTarget b st of
+    Is b' -> Is (RPrimOp2 w op a b')
+needStepTarget (RPrimOp2 w op (RLet e a) b) NLiftPrimOp2Left =
+    Is (RLet e (RPrimOp2 w op a (shiftRTerm Zero b)))
+needStepTarget (RPrimOp2 w op a (RLet e b)) NLiftPrimOp2Right =
+    Is (RLet e (RPrimOp2 w op a b))
 needStepTarget (RCaseLit (RLit l) keys arms def) NCaseLit = Is (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
 needStepTarget (RCon d i ord es) (NConField fs) = case fieldStepTarget es fs of
     Is es' -> Is (RCon d i ord es')
@@ -697,6 +746,10 @@ data ParR a b where
     PRFix :: ParR e e' -> ParR (RFix e) (RFix e')
     PRIntAdd :: ParR a a' -> ParR b b' -> ParR (RIntAdd w a b) (RIntAdd w a' b')
     PRIntAddValues :: ParR (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) (RLit (LInt (addMachineInt w a b)))
+    PRPrimOp1 :: ParR a a' -> ParR (RPrimOp1 w op a) (RPrimOp1 w op a')
+    PRPrimOp1Val :: evalPrimOp1Lit w op l :~: Just res -> ParR (RPrimOp1 w op (RLit l)) (RLit res)
+    PRPrimOp2 :: ParR a a' -> ParR b b' -> ParR (RPrimOp2 w op a b) (RPrimOp2 w op a' b')
+    PRPrimOp2Val :: evalPrimOp2Lit w op l1 l2 :~: Just res -> ParR (RPrimOp2 w op (RLit l1) (RLit l2)) (RLit res)
     PRCaseLit :: ParR e e' -> ParRs arms arms' -> ParR def def' -> ParR (RCaseLit e keys arms def) (RCaseLit e' keys arms' def')
     PRLit :: ParR (RLit l) (RLit l)
     PRAbsurd :: ParR RAbsurd RAbsurd
@@ -732,6 +785,8 @@ parRRefl :: foreach (e :: RTerm) -> ParR e e
 parRRefl (RVar _) = PRVar
 parRRefl (RLam b) = PRLam (parRRefl b)
 parRRefl (RIntAdd w f a) = PRIntAdd (parRRefl f) (parRRefl a)
+parRRefl (RPrimOp1 _ _ a) = PRPrimOp1 (parRRefl a)
+parRRefl (RPrimOp2 _ _ f a) = PRPrimOp2 (parRRefl f) (parRRefl a)
 parRRefl (RApp f a) = PRApp (parRRefl f) (parRRefl a)
 parRRefl (RBox b) = PRBox (parRRefl b)
 parRRefl (RUnbox e) = PRUnbox (parRRefl e)
@@ -768,6 +823,8 @@ parRShift :: foreach (c :: Nat) (a :: RTerm) (b :: RTerm) -> ParR a b -> ParR (s
 parRShift _ (RVar _) _ PRVar = PRVar
 parRShift c (RLam b1) (RLam b2) (PRLam p) = PRLam (parRShift (Succ c) b1 b2 p)
 parRShift c (RIntAdd w f1 a1) (RIntAdd _ f2 a2) (PRIntAdd pf pa) = PRIntAdd (parRShift c f1 f2 pf) (parRShift c a1 a2 pa)
+parRShift c (RPrimOp1 _ _ a1) (RPrimOp1 _ _ a2) (PRPrimOp1 pa) = PRPrimOp1 (parRShift c a1 a2 pa)
+parRShift c (RPrimOp2 _ _ f1 a1) (RPrimOp2 _ _ f2 a2) (PRPrimOp2 pf pa) = PRPrimOp2 (parRShift c f1 f2 pf) (parRShift c a1 a2 pa)
 parRShift c (RApp f1 a1) (RApp f2 a2) (PRApp pf pa) = PRApp (parRShift c f1 f2 pf) (parRShift c a1 a2 pa)
 parRShift c (RBox b1) (RBox b2) (PRBox p) = PRBox (parRShift (Succ c) b1 b2 p)
 parRShift c (RUnbox e1) (RUnbox e2) (PRUnbox p) = PRUnbox (parRShift c e1 e2 p)
@@ -783,6 +840,8 @@ parRShift c (RCaseLit e1 _ as1 d1) (RCaseLit e2 _ as2 d2) (PRCaseLit pe pas pd) 
 parRShift _ (RLit _) _ PRLit = PRLit
 parRShift _ RAbsurd _ PRAbsurd = PRAbsurd
 parRShift _ (RIntAdd _ (RLit (LInt _)) (RLit (LInt _))) _ PRIntAddValues = PRIntAddValues
+parRShift _ (RPrimOp1 _ _ (RLit _)) _ (PRPrimOp1Val eq) = PRPrimOp1Val eq
+parRShift _ (RPrimOp2 _ _ (RLit _) (RLit _)) _ (PRPrimOp2Val eq) = PRPrimOp2Val eq
 parRShift c (RApp (RLam b1) e1) _ (PRBeta pb pe) =
     case parRTarget b1 pb of
         Is b2 -> case parRTarget e1 pe of
@@ -832,6 +891,10 @@ parRTarget (RVar x) PRVar = Is (RVar x)
 parRTarget (RLam b) (PRLam p) = case parRTarget b p of Is b' -> Is (RLam b')
 parRTarget (RIntAdd w f a) (PRIntAdd pf pa) = case parRTarget f pf of
     Is f' -> case parRTarget a pa of Is a' -> Is (RIntAdd w f' a')
+parRTarget (RPrimOp1 w op a) (PRPrimOp1 pa) = case parRTarget a pa of
+    Is a' -> Is (RPrimOp1 w op a')
+parRTarget (RPrimOp2 w op f a) (PRPrimOp2 pf pa) = case parRTarget f pf of
+    Is f' -> case parRTarget a pa of Is a' -> Is (RPrimOp2 w op f' a')
 parRTarget (RApp f a) (PRApp pf pa) = case parRTarget f pf of
     Is f' -> case parRTarget a pa of Is a' -> Is (RApp f' a')
 parRTarget (RBox b) (PRBox p) = case parRTarget b p of Is b' -> Is (RBox b')
@@ -852,6 +915,10 @@ parRTarget (RCaseLit e ks as d) (PRCaseLit pe pas pd) = case parRTarget e pe of
 parRTarget (RLit l) PRLit = Is (RLit l)
 parRTarget RAbsurd PRAbsurd = Is RAbsurd
 parRTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) PRIntAddValues = Is (RLit (LInt (addMachineInt w a b)))
+parRTarget (RPrimOp1 w op (RLit l)) (PRPrimOp1Val eq) = case justLitVal (evalPrimOp1Lit w op l) eq of
+    Is res -> Is (RLit res)
+parRTarget (RPrimOp2 w op (RLit l1) (RLit l2)) (PRPrimOp2Val eq) = case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+    Is res -> Is (RLit res)
 parRTarget (RApp (RLam b) e) (PRBeta pb pe) = case parRTarget b pb of
     Is b' -> case parRTarget e pe of Is e' -> Is (substRTerm Zero e' b')
 parRTarget (RUnbox (RBox b)) (PRUnboxRed pb) = case parRTarget b pb of Is b' -> Is (substRTerm Zero RAbsurd b')
@@ -886,6 +953,10 @@ parRSubst c s1 s2 (RLam b1) (RLam b2) ps (PRLam pb) =
     PRLam (parRSubst (Succ c) (shiftRTerm Zero s1) (shiftRTerm Zero s2) b1 b2 (parRShift Zero s1 s2 ps) pb)
 parRSubst c s1 s2 (RIntAdd w f1 a1) (RIntAdd _ f2 a2) ps (PRIntAdd pf pa) =
     PRIntAdd (parRSubst c s1 s2 f1 f2 ps pf) (parRSubst c s1 s2 a1 a2 ps pa)
+parRSubst c s1 s2 (RPrimOp1 _ _ a1) (RPrimOp1 _ _ a2) ps (PRPrimOp1 pa) =
+    PRPrimOp1 (parRSubst c s1 s2 a1 a2 ps pa)
+parRSubst c s1 s2 (RPrimOp2 _ _ f1 a1) (RPrimOp2 _ _ f2 a2) ps (PRPrimOp2 pf pa) =
+    PRPrimOp2 (parRSubst c s1 s2 f1 f2 ps pf) (parRSubst c s1 s2 a1 a2 ps pa)
 parRSubst c s1 s2 (RApp f1 a1) (RApp f2 a2) ps (PRApp pf pa) =
     PRApp (parRSubst c s1 s2 f1 f2 ps pf) (parRSubst c s1 s2 a1 a2 ps pa)
 parRSubst c s1 s2 (RBox b1) (RBox b2) ps (PRBox pb) =
@@ -915,6 +986,8 @@ parRSubst c s1 s2 (RCaseLit e1 _ as1 d1) (RCaseLit e2 _ as2 d2) ps (PRCaseLit pe
 parRSubst _ _ _ (RLit _) _ _ PRLit = PRLit
 parRSubst _ _ _ RAbsurd _ _ PRAbsurd = PRAbsurd
 parRSubst _ _ _ (RIntAdd _ (RLit (LInt _)) (RLit (LInt _))) _ _ PRIntAddValues = PRIntAddValues
+parRSubst _ _ _ (RPrimOp1 _ _ (RLit _)) _ _ (PRPrimOp1Val eq) = PRPrimOp1Val eq
+parRSubst _ _ _ (RPrimOp2 _ _ (RLit _) (RLit _)) _ _ (PRPrimOp2Val eq) = PRPrimOp2Val eq
 parRSubst c s1 s2 (RApp (RLam b1) e1) _ ps (PRBeta pb pe) =
     case parRTarget b1 pb of
         Is b2 -> case parRTarget e1 pe of
@@ -1008,6 +1081,11 @@ rStepParR (RCoApp (RCoLam b)) _ RSCoBeta = PRCoBeta (parRRefl b)
 rStepParR (RIntAdd _ a b) (RIntAdd _ a' _) (RSIntAddLeft st) = PRIntAdd (rStepParR a a' st) (parRRefl b)
 rStepParR (RIntAdd _ _ b) (RIntAdd _ _ b') (RSIntAddRight st) = PRIntAdd PRLit (rStepParR b b' st)
 rStepParR (RIntAdd _ _ _) _ RSIntAddValues = PRIntAddValues
+rStepParR (RPrimOp1 _ _ a) (RPrimOp1 _ _ a') (RSPrimOp1Arg st) = PRPrimOp1 (rStepParR a a' st)
+rStepParR (RPrimOp1 _ _ _) _ (RSPrimOp1Val eq) = PRPrimOp1Val eq
+rStepParR (RPrimOp2 _ _ a b) (RPrimOp2 _ _ a' _) (RSPrimOp2Left st) = PRPrimOp2 (rStepParR a a' st) (parRRefl b)
+rStepParR (RPrimOp2 _ _ _ b) (RPrimOp2 _ _ _ b') (RSPrimOp2Right st) = PRPrimOp2 PRLit (rStepParR b b' st)
+rStepParR (RPrimOp2 _ _ _ _) _ (RSPrimOp2Val eq) = PRPrimOp2Val eq
 rStepParR (RApp f a) (RApp f' _) (RSAppL st) = PRApp (rStepParR f f' st) (parRRefl a)
 rStepParR (RUnbox e) (RUnbox e') (RSUnboxCong st) = PRUnbox (rStepParR e e' st)
 rStepParR (RCoApp f) (RCoApp f') (RSCoAppCong st) = PRCoApp (rStepParR f f' st)
@@ -1029,6 +1107,8 @@ toFlatten :: foreach (e :: RTerm) -> ParR e (flatten e)
 toFlatten (RVar _) = PRVar
 toFlatten (RLam b) = PRLam (toFlatten b)
 toFlatten (RIntAdd w f a) = PRIntAdd (toFlatten f) (toFlatten a)
+toFlatten (RPrimOp1 _ _ a) = PRPrimOp1 (toFlatten a)
+toFlatten (RPrimOp2 _ _ f a) = PRPrimOp2 (toFlatten f) (toFlatten a)
 toFlatten (RApp f a) = PRApp (toFlatten f) (toFlatten a)
 toFlatten (RBox b) = PRBox (toFlatten b)
 toFlatten (RUnbox e) = PRUnbox (toFlatten e)
@@ -1086,6 +1166,9 @@ derefCtxAt c v (NCCase q _) = case derefCtxAt c v q of Refl -> Refl
 derefCtxAt c v (NCCaseR q _) = case derefCtxAt c v q of Refl -> Refl
 derefCtxAt c v (NCIntAddLeft _ q _) = case derefCtxAt c v q of Refl -> Refl
 derefCtxAt c v (NCIntAddRight _ _ q) = case derefCtxAt c v q of Refl -> Refl
+derefCtxAt c v (NCPrimOp1 _ _ q) = case derefCtxAt c v q of Refl -> Refl
+derefCtxAt c v (NCPrimOp2Left _ _ q _) = case derefCtxAt c v q of Refl -> Refl
+derefCtxAt c v (NCPrimOp2Right _ _ _ q) = case derefCtxAt c v q of Refl -> Refl
 derefCtxAt c v (NCCaseLit q _ _ _) = case derefCtxAt c v q of Refl -> Refl
 derefCtxAt c v (NCCon _ _ _ nf q) =
     case derefFieldAt
@@ -1156,6 +1239,21 @@ needSoundPar (RIntAdd w (RLet e a) b) _ NLiftIntAddLeft =
             Refl -> parRRefl (RIntAdd w (substRTerm Zero (flatten e) (flatten a)) (flatten b))
 needSoundPar (RIntAdd w (RLit (LInt a)) (RLet e b)) _ NLiftIntAddRight =
     parRRefl (RIntAdd w (RLit (LInt a)) (substRTerm Zero (flatten e) (flatten b)))
+needSoundPar (RPrimOp1 _ _ _) _ (NPrimOp1Val eq) = PRPrimOp1Val eq
+needSoundPar (RPrimOp1 _ _ a) (RPrimOp1 _ _ a') (NPrimOp1Arg st) = PRPrimOp1 (needSoundPar a a' st)
+needSoundPar (RPrimOp1 w op (RLet e a)) _ NLiftPrimOp1 =
+    parRRefl (RPrimOp1 w op (substRTerm Zero (flatten e) (flatten a)))
+needSoundPar (RPrimOp2 _ _ _ _) _ (NPrimOp2Val eq) = PRPrimOp2Val eq
+needSoundPar (RPrimOp2 _ _ a b) (RPrimOp2 _ _ a' _) (NPrimOp2Left st) =
+    PRPrimOp2 (needSoundPar a a' st) (parRRefl (flatten b))
+needSoundPar (RPrimOp2 _ _ _ b) (RPrimOp2 _ _ _ b') (NPrimOp2Right st) =
+    PRPrimOp2 PRLit (needSoundPar b b' st)
+needSoundPar (RPrimOp2 w op (RLet e a) b) _ NLiftPrimOp2Left =
+    case flattenShift Zero b of
+        Refl -> case substShiftRTerm Zero (flatten e) (flatten b) of
+            Refl -> parRRefl (RPrimOp2 w op (substRTerm Zero (flatten e) (flatten a)) (flatten b))
+needSoundPar (RPrimOp2 w op (RLit l) (RLet e b)) _ NLiftPrimOp2Right =
+    parRRefl (RPrimOp2 w op (RLit l) (substRTerm Zero (flatten e) (flatten b)))
 needSoundPar (RCaseLit (RLit l) keys arms def) _ NCaseLit =
     case flattenSubst Zero (RLit l) (branchAt (findLit l keys) arms def) of
         Refl -> case flattenBranchAt (findLit l keys) arms def of
@@ -1327,6 +1425,9 @@ plugOuter k (t : ts) rhs qRhs qBody rqRhs rqBody eq = case qRhs of
     NCCaseR _ _ -> case eq of {}
     NCIntAddLeft _ _ _ -> case eq of {}
     NCIntAddRight _ _ _ -> case eq of {}
+    NCPrimOp1 _ _ _ -> case eq of {}
+    NCPrimOp2Left _ _ _ _ -> case eq of {}
+    NCPrimOp2Right _ _ _ _ -> case eq of {}
     NCCaseLit _ _ _ _ -> case eq of {}
     NCCon _ _ _ _ _ -> case eq of {}
 
@@ -1390,6 +1491,8 @@ data HeapShape (hs :: List RTerm) (e :: RTerm) (z :: RTerm) where
     HSLet :: HeapShape hs (RLet r b) (closeHeap hs (substRTerm Zero (flatten r) (flatten b)))
     HSFix :: HeapShape hs (RFix b) (RFix b')
     HSIntAdd :: HeapShape hs (RIntAdd w a b) (RIntAdd w (closeHeap hs (flatten a)) (closeHeap hs (flatten b)))
+    HSPrimOp1 :: HeapShape hs (RPrimOp1 w op a) (RPrimOp1 w op (closeHeap hs (flatten a)))
+    HSPrimOp2 :: HeapShape hs (RPrimOp2 w op a b) (RPrimOp2 w op (closeHeap hs (flatten a)) (closeHeap hs (flatten b)))
     HSCaseLit :: HeapShape hs (RCaseLit f ks as d) (RCaseLit (closeHeap hs (flatten f)) ks as' d')
     HSLit :: HeapShape hs (RLit l) (RLit l)
     HSAbsurd :: HeapShape hs RAbsurd RAbsurd
@@ -1419,6 +1522,20 @@ closeHeapIntAdd ::
     closeHeap hs (RIntAdd w a b) :~: RIntAdd w (closeHeap hs a) (closeHeap hs b)
 closeHeapIntAdd [] _ _ _ = Refl
 closeHeapIntAdd (r : hs) w a b = closeHeapIntAdd hs w (substRTerm Zero (flatten r) a) (substRTerm Zero (flatten r) b)
+
+-- | Close the operand of a unary primitive operation under the heap.
+closeHeapPrimOp1 ::
+    foreach (hs :: List RTerm) (w :: IntWidth) (op :: PrimOp1) (a :: RTerm) ->
+    closeHeap hs (RPrimOp1 w op a) :~: RPrimOp1 w op (closeHeap hs a)
+closeHeapPrimOp1 [] _ _ _ = Refl
+closeHeapPrimOp1 (r : hs) w op a = closeHeapPrimOp1 hs w op (substRTerm Zero (flatten r) a)
+
+-- | Close both operands of a binary primitive operation under the same heap.
+closeHeapPrimOp2 ::
+    foreach (hs :: List RTerm) (w :: IntWidth) (op :: PrimOp2) (a :: RTerm) (b :: RTerm) ->
+    closeHeap hs (RPrimOp2 w op a b) :~: RPrimOp2 w op (closeHeap hs a) (closeHeap hs b)
+closeHeapPrimOp2 [] _ _ _ _ = Refl
+closeHeapPrimOp2 (r : hs) w op a b = closeHeapPrimOp2 hs w op (substRTerm Zero (flatten r) a) (substRTerm Zero (flatten r) b)
 
 closeHeapApp :: foreach (hs :: List RTerm) (f :: RTerm) (a :: RTerm) -> closeHeap hs (RApp f a) :~: RApp (closeHeap hs f) (closeHeap hs a)
 closeHeapApp [] _ _ = Refl
@@ -1494,6 +1611,8 @@ heapShape :: foreach (hs :: List RTerm) (e :: RTerm) -> HeapShape hs e (closeHea
 heapShape hs (RVar i) = shapeVar hs i
 heapShape hs (RLam b) = case closeHeapLam hs (flatten b) of Refl -> HSLam
 heapShape hs (RIntAdd w a b) = case closeHeapIntAdd hs w (flatten a) (flatten b) of Refl -> HSIntAdd
+heapShape hs (RPrimOp1 w op a) = case closeHeapPrimOp1 hs w op (flatten a) of Refl -> HSPrimOp1
+heapShape hs (RPrimOp2 w op a b) = case closeHeapPrimOp2 hs w op (flatten a) (flatten b) of Refl -> HSPrimOp2
 heapShape hs (RApp f a) = case closeHeapApp hs (flatten f) (flatten a) of Refl -> HSApp
 heapShape hs (RBox b) = case closeHeapBox hs (flatten b) of Refl -> HSBox
 heapShape hs (RUnbox f) = case closeHeapUnbox hs (flatten f) of Refl -> HSUnbox
@@ -1736,6 +1855,43 @@ inspectCore hs (RIntAdd w a b) HSIntAdd st = case st of
                 LABound i at -> CADemand i (Is (NCIntAddRight w x NCHole)) (NCRIntAddRight NCRHole) Refl Refl at (DHVal RVLit)
                 LALit -> case b of
                     RLit (LInt y) -> CALocal (NeedCanStep (Is (RLit (LInt (addMachineInt w x y)))) NIntAddValues)
+inspectCore hs (RPrimOp1 w op a) HSPrimOp1 st = case st of
+    RSPrimOp1Arg sa -> case a of
+        RLet e q -> CALocal (NeedCanStep (Is (RLet e (RPrimOp1 w op q))) NLiftPrimOp1)
+        _ -> case inspectCore hs a (heapShape hs a) sa of
+            CALocal (NeedCanStep (Is a') s) -> CALocal (NeedCanStep (Is (RPrimOp1 w op a')) (NPrimOp1Arg s))
+            CADemand i (Is q) rq d0 Refl at dem -> CADemand i (Is (NCPrimOp1 w op q)) (NCRPrimOp1 rq) d0 Refl at dem
+    RSPrimOp1Val eq -> case inspectLit hs a (heapShape hs a) of
+        LALet (Is e) (Is q) -> CALocal (NeedCanStep (Is (RLet e (RPrimOp1 w op q))) NLiftPrimOp1)
+        LABound i at -> CADemand i (Is (NCPrimOp1 w op NCHole)) (NCRPrimOp1 NCRHole) Refl Refl at (DHVal RVLit)
+        LALit -> case a of
+            RLit l -> case justLitVal (evalPrimOp1Lit w op l) eq of
+                Is res -> CALocal (NeedCanStep (Is (RLit res)) (NPrimOp1Val eq))
+inspectCore hs (RPrimOp2 w op a b) HSPrimOp2 st = case st of
+    RSPrimOp2Left sa -> case a of
+        RLet e q -> CALocal (NeedCanStep (Is (RLet e (RPrimOp2 w op q (shiftRTerm Zero b)))) NLiftPrimOp2Left)
+        _ -> case inspectCore hs a (heapShape hs a) sa of
+            CALocal (NeedCanStep (Is a') s) -> CALocal (NeedCanStep (Is (RPrimOp2 w op a' b)) (NPrimOp2Left s))
+            CADemand i (Is q) rq d0 Refl at dem -> CADemand i (Is (NCPrimOp2Left w op q b)) (NCRPrimOp2Left rq) d0 Refl at dem
+    RSPrimOp2Right sb -> case inspectLit hs a (heapShape hs a) of
+        LALet (Is e) (Is q) -> CALocal (NeedCanStep (Is (RLet e (RPrimOp2 w op q (shiftRTerm Zero b)))) NLiftPrimOp2Left)
+        LABound i at -> CADemand i (Is (NCPrimOp2Left w op NCHole b)) (NCRPrimOp2Left NCRHole) Refl Refl at (DHVal RVLit)
+        LALit -> case a of
+            RLit l -> case b of
+                RLet e q -> CALocal (NeedCanStep (Is (RLet e (RPrimOp2 w op a q))) NLiftPrimOp2Right)
+                _ -> case inspectCore hs b (heapShape hs b) sb of
+                    CALocal (NeedCanStep (Is b') s) -> CALocal (NeedCanStep (Is (RPrimOp2 w op a b')) (NPrimOp2Right s))
+                    CADemand i (Is q) rq d0 Refl at dem -> CADemand i (Is (NCPrimOp2Right w op l q)) (NCRPrimOp2Right rq) d0 Refl at dem
+    RSPrimOp2Val eq -> case inspectLit hs a (heapShape hs a) of
+        LALet (Is e) (Is q) -> CALocal (NeedCanStep (Is (RLet e (RPrimOp2 w op q (shiftRTerm Zero b)))) NLiftPrimOp2Left)
+        LABound i at -> CADemand i (Is (NCPrimOp2Left w op NCHole b)) (NCRPrimOp2Left NCRHole) Refl Refl at (DHVal RVLit)
+        LALit -> case a of
+            RLit l1 -> case inspectLit hs b (heapShape hs b) of
+                LALet (Is e) (Is q) -> CALocal (NeedCanStep (Is (RLet e (RPrimOp2 w op a q))) NLiftPrimOp2Right)
+                LABound i at -> CADemand i (Is (NCPrimOp2Right w op l1 NCHole)) (NCRPrimOp2Right NCRHole) Refl Refl at (DHVal RVLit)
+                LALit -> case b of
+                    RLit l2 -> case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+                        Is res -> CALocal (NeedCanStep (Is (RLit res)) (NPrimOp2Val eq))
 inspectCore hs (RCaseLit f keys arms def) HSCaseLit st = case f of
     RLit l -> CALocal (NeedCanStep (Is (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))) NCaseLit)
     RLet r g -> CALocal (NeedCanStep (Is (RLet r (RCaseLit g keys (shiftRTerms (Succ Zero) arms) (shiftRTerm (Succ Zero) def)))) NLiftCaseLit)
@@ -1791,6 +1947,8 @@ inspectHeapValue _ (RLet e1 e2) HSLet _ = HVLet (Is e1) (Is e2)
 inspectHeapValue _ (RVar i) (HSBound at) rv = HVDemand (Is i) (Is NCHole) NCRHole Refl Refl at rv
 inspectHeapValue _ (RVar _) HSFree rv = case rv of {}
 inspectHeapValue _ (RIntAdd _ _ _) HSIntAdd rv = case rv of {}
+inspectHeapValue _ (RPrimOp1 _ _ _) HSPrimOp1 rv = case rv of {}
+inspectHeapValue _ (RPrimOp2 _ _ _ _) HSPrimOp2 rv = case rv of {}
 inspectHeapValue _ (RApp _ _) HSApp rv = case rv of {}
 inspectHeapValue _ (RUnbox _) HSUnbox rv = case rv of {}
 inspectHeapValue _ (RCoApp _) HSCoApp rv = case rv of {}
@@ -1846,6 +2004,8 @@ letSizePos (RLet _ _) = LESucc LEZero
 letSizePos (RVar _) = LESucc LEZero
 letSizePos (RLam _) = LESucc LEZero
 letSizePos (RIntAdd _ _ _) = LESucc LEZero
+letSizePos (RPrimOp1 _ _ _) = LESucc LEZero
+letSizePos (RPrimOp2 _ _ _ _) = LESucc LEZero
 letSizePos (RApp _ _) = LESucc LEZero
 letSizePos (RBox _) = LESucc LEZero
 letSizePos (RUnbox _) = LESucc LEZero

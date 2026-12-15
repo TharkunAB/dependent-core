@@ -92,7 +92,7 @@ import DHCore.Dep.Hilbert.BetaSyntax (
     lenBits,
     natToTTerm,
  )
-import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
+import DHCore.Dep.Hilbert.BetaSyntax qualified as BS
 import DHCore.Dep.Hilbert.Bracket (
     AffineVar (..),
     AllEmpty (..),
@@ -310,7 +310,7 @@ import DHCore.Dep.Hilbert.SystemT (
  )
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), tArrLifted)
 import Data.Nat.Dependent (Nat (..), plus)
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -649,7 +649,7 @@ notE = ELam ModeP TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, f
 plusE :: Expr
 plusE =
     EFix
-        (TArr ModeP unmatchTy TMultMany natTy (TArr ModeP unmatchTy TMultMany natTy natTy))
+        (tArrLifted ModeP unmatchTy TMultMany natTy (tArrLifted ModeP unmatchTy TMultMany natTy natTy))
         ( ELam
             ModeP
             TMultMany

@@ -35,10 +35,10 @@ candidates :: Sig -> List Candidate
 candidates [] = []
 candidates (MkDecl _ _ : sig) = candidates sig
 candidates (MkCoDecl _ _ : sig) = candidates sig
-candidates (MkNewDecl ks t : sig) = Candidate ks t KType : candidates sig
-candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn KType (executableRules mode rules) (candidates sig)
+candidates (MkNewDecl ks t : sig) = Candidate ks t kType : candidates sig
+candidates (MkFamilyDecl _ mode rules : sig) = candidatesIn kType (executableRules mode rules) (candidates sig)
 candidates (MkIdxFamilyDecl ks res mode rules : sig) =
-    Candidate ks res KType : candidatesIdxIn res (executableRules mode rules) (candidates sig)
+    Candidate ks res kType : candidatesIdxIn res (executableRules mode rules) (candidates sig)
 
 candidatesIn :: Kind -> List FamilyRule -> List Candidate -> List Candidate
 candidatesIn _ [] rest = rest
@@ -47,7 +47,7 @@ candidatesIn k (MkFamilyRule binds _ rhs : rs) rest = Candidate binds rhs k : ca
 candidatesIdxIn :: Ty -> List FamilyRule -> List Candidate -> List Candidate
 candidatesIdxIn _ [] rest = rest
 candidatesIdxIn res (MkFamilyRule binds ps rhs : rs) rest =
-    Candidate binds rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) : candidatesIdxIn res rs rest
+    Candidate binds rhs (kVal (substParams (revTys (patternArgs Zero ps)) res)) : candidatesIdxIn res rs rest
 
 -- | A direct unfolding at authenticated arguments.
 data Use sig g t where
@@ -79,7 +79,7 @@ data Uses sig g a b = Uses (Maybe (Use sig g a)) (Maybe (Use sig g b))
 nominalUses :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co a b -> Uses sig g a b
 nominalUses sig g (CoFamily f i ts actual) (CFamily lf li ka _) = case lookupVal sig lf of
     Is (MkFamilyDecl _ mode rules) -> case lookupVal (executableRules mode rules) li of
-        Is (MkFamilyRule binds _ rhs) -> Uses Nothing (Just (Use (familyPermit f i actual) (Is binds) (Is ts) (Is rhs) (Is KType) (Is KType) ka))
+        Is (MkFamilyRule binds _ rhs) -> Uses Nothing (Just (Use (familyPermit f i actual) (Is binds) (Is ts) (Is rhs) (Is kType) (Is kType) ka))
 nominalUses sig g (CoFamily f i ts actual) (CFamilyIdx lf li ka _) = case lookupVal sig lf of
     Is (MkIdxFamilyDecl _ res mode rules) -> case lookupVal (executableRules mode rules) li of
         Is (MkFamilyRule binds ps rhs) ->
@@ -91,8 +91,8 @@ nominalUses sig g (CoFamily f i ts actual) (CFamilyIdx lf li ka _) = case lookup
                         (Is binds)
                         (Is ts)
                         (Is rhs)
-                        (Is (KTy (substParams (revTys (patternArgs Zero ps)) res)))
-                        (Is (KTy (substParams (revTys actual) res)))
+                        (Is (kVal (substParams (revTys (patternArgs Zero ps)) res)))
+                        (Is (kVal (substParams (revTys actual) res)))
                         ka
                     )
                 )
@@ -108,27 +108,33 @@ nominalUses sig g (CoAppR (CoApp _ child)) (CAppR _ (CApp _ h _ _)) = nominalUse
 nominalUses sig g (CoAppL (CoApp child _)) (CAppL _ (CApp h _ _ _)) = nominalUses sig g child h
 nominalUses sig g (CoSelMult c) (CSelMult v1 v2 h) = mapUses (funMultKind v1) (funMultKind v2) (nominalUses sig g c h)
 nominalUses sig g (CoSelMultR c) (CSelMultR v1 v2 h) = mapUses (funMultKind v1) (funMultKind v2) (reprUses sig g c h)
-nominalUses sig g (CoDom c) (CDom v1 v2 h) = mapUses (funDomain v1) (funDomain v2) (nominalUses sig g c h)
-nominalUses sig g (CoPiDom c) (CPiDom h) = mapUses (funDomain RetainedFun) (funDomain RetainedFun) (nominalUses sig g c h)
-nominalUses sig g (CoCod c) (CCod h _ _ _) = case coEnds sig g c h of
-    Is2 (TArr _ _ _ _ a) (TArr _ _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (nominalUses sig g c h)
+nominalUses sig g (CoDom c) (CDom v1 v2 h) = case coEnds sig g c h of
+    Is2 t1 t2 -> mapUses (funDomain t1 v1) (funDomain t2 v2) (nominalUses sig g c h)
+nominalUses sig g (CoPiDom c) (CPiDom h) = case coEnds sig g c h of
+    Is2 t1 t2 -> mapUses (funDomain t1 RetainedFun) (funDomain t2 RetainedFun) (nominalUses sig g c h)
+nominalUses sig g (CoCod c) (CCod h) = case coEnds sig g c h of
+    Is2 (TArr _ _ _ _ h2a _ a) (TArr _ _ _ _ h2b _ b) -> mapUses (arrCodomain h2a a) (arrCodomain h2b b) (nominalUses sig g c h)
 nominalUses sig g (CoKindDom (KCoAllDom c)) (CKindDom (KCAllDom h)) = case rcoEnds sig g c h of
-    Is2 (TAll _ _ (KTy a) _) (TAll _ _ (KTy b) _) -> mapUses (indexDomain a) (indexDomain b) (reprUses sig g c h)
+    Is2 (TAll _ _ (KTy (KClassVal h1) a) _) (TAll _ _ (KTy (KClassVal h2) b) _) -> mapUses (indexDomain h1 a) (indexDomain h2 b) (reprUses sig g c h)
 nominalUses sig g (CoKindDom (KCoTy c)) (CKindDom (KCTy _ _ h)) = nominalUses sig g c h
+nominalUses sig g (CoKindDom (KCoTy c)) (CKindDomSort (KCTySort _ _ h)) = nominalUses sig g c h
 nominalUses _ _ _ _ = Uses Nothing Nothing
 
 -- | Follow a representation or an embedded nominal equation.
 reprUses :: foreach (sig :: Sig) (g :: List Entry) (co :: RCo) -> RCoHas sig g co a b -> Uses sig g a b
 reprUses sig g (RCoNew n ts) (RCNew l ka) = case lookupVal sig l of
-    Is (MkNewDecl binds rhs) -> Uses Nothing (Just (Use (representationPermit n ts) (Is binds) (Is ts) (Is rhs) (Is KType) (Is KType) ka))
+    Is (MkNewDecl binds rhs) -> Uses Nothing (Just (Use (representationPermit n ts) (Is binds) (Is ts) (Is rhs) (Is kType) (Is kType) ka))
 reprUses sig g (RCoSub co) (RCSub d) = nominalUses sig g co d
 reprUses sig g (RCoSym co) (RCSym d) = case reprUses sig g co d of Uses a b -> Uses b a
 reprUses sig g (RCoTrans c d) (RCTrans dc dd) = case reprUses sig g c dc of Uses a _ -> case reprUses sig g d dd of Uses _ b -> Uses a b
-reprUses sig g (RCoDom c) (RCDom h) = mapUses (funDomain OrdinaryFun) (funDomain OrdinaryFun) (reprUses sig g c h)
-reprUses sig g (RCoPiDom c) (RCPiDom h) = mapUses (funDomain RetainedFun) (funDomain RetainedFun) (reprUses sig g c h)
-reprUses sig g (RCoFunDom c) (RCFunDom v1 v2 h) = mapUses (funDomain v1) (funDomain v2) (reprUses sig g c h)
+reprUses sig g (RCoDom c) (RCDom h) = case rcoEnds sig g c h of
+    Is2 t1 t2 -> mapUses (funDomain t1 OrdinaryFun) (funDomain t2 OrdinaryFun) (reprUses sig g c h)
+reprUses sig g (RCoPiDom c) (RCPiDom h) = case rcoEnds sig g c h of
+    Is2 t1 t2 -> mapUses (funDomain t1 RetainedFun) (funDomain t2 RetainedFun) (reprUses sig g c h)
+reprUses sig g (RCoFunDom c) (RCFunDom v1 v2 h) = case rcoEnds sig g c h of
+    Is2 t1 t2 -> mapUses (funDomain t1 v1) (funDomain t2 v2) (reprUses sig g c h)
 reprUses sig g (RCoCod c) (RCCod h) = case rcoEnds sig g c h of
-    Is2 (TArr _ _ _ _ a) (TArr _ _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (reprUses sig g c h)
+    Is2 (TArr _ _ _ _ h2a _ a) (TArr _ _ _ _ h2b _ b) -> mapUses (arrCodomain h2a a) (arrCodomain h2b b) (reprUses sig g c h)
 reprUses _ _ _ _ = Uses Nothing Nothing
 
 -- | Transport each recovered whole-type proof through the actual typed selector.
@@ -196,8 +202,8 @@ resolveUse ::
     Maybe (SynthKind sig g u)
 resolveUse sig g facts ask (Use p (Is binds) (Is ts) (Is rhs) (Is k) (Is kInst) ka) =
     case lookupScheme facts binds rhs k of
-        Just (Generic wk wrk hk) -> case eqKind k KType of
-            Just Refl -> instantiateKind sig g binds ts rhs wk hk ka >>=? \h -> Just (SynthKind KType h)
+        Just (Generic wk wrk hk) -> case eqKind k kType of
+            Just Refl -> instantiateKind sig g binds ts rhs wk hk ka >>=? \h -> Just (SynthKind kType h)
             Nothing -> instantiateAnyKind sig g binds ts rhs k wk wrk hk ka >>=? \(InstKind j h) -> Just (SynthKind j h)
         Nothing -> ask p (substParams (revTys ts) rhs) kInst >>=? \h -> Just (SynthKind kInst h)
 resolveUse sig g facts ask (ProjectUse u project) = project <$> resolveUse sig g facts ask u
@@ -205,4 +211,4 @@ resolveUse sig g facts ask (ProjectUse u project) = project <$> resolveUse sig g
 findScheme :: foreach (sig :: Sig) (g :: List Entry) -> List (KnownScheme sig) -> Use sig g t -> Maybe (HasKind sig g t KType)
 findScheme sig g facts use =
     resolveUse sig g facts (\_ _ _ -> Nothing) use >>=? \(SynthKind k h) ->
-        eqKind k KType >>=? \Refl -> Just h
+        eqKind k kType >>=? \Refl -> Just h

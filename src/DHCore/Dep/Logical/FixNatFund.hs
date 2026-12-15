@@ -68,7 +68,7 @@ import DHCore.Dep.Logical.Skeleton (SkelTy (..), skel0 (..))
 import DHCore.Dep.Logical.SubAction (lenSL (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..))
 import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), shiftTyN (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KTyClass (..), KType, Kind (..), LevityVal (..), MatchFlag (..), RArg (..), SortTyCon (..), TermMode (..), Ty (..), TypeHeadLifted, shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), HasType, WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -160,7 +160,7 @@ telC sig rt sl skB leaf k (MkLamB _ _ a : cbs) rB g1 acc len karr cs lf =
                                 cbs
                                 rB
                                 (ETerm (shiftTyN k a) : g1)
-                                (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u acc)
+                                (SLCons (RANom (CoRefl TMatchability)) u acc)
                                 Refl
                                 (arrCodRuntime karr)
                                 (CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult (arrDomKind karr)) ru)))
@@ -191,7 +191,7 @@ natZeroC sig rt d _ lNat g sl cbs rB z cs karr ihZ (Is u) du ru =
                         cbs
                         rB
                         (ETerm (TCon d) : g)
-                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u SLNil)
+                        (SLCons (RANom (CoRefl TMatchability)) u SLNil)
                         Refl
                         karr
                         (CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult (LKConApp (Is d) (Is []) lNat LKArgsNil)) ru)))
@@ -226,7 +226,7 @@ natSuccC sig rt d _ lNat g sl cbs rB s cs karr ihS (Is u) du ru =
                         cbs
                         rB
                         (ETerm (TCon d) : g)
-                        (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u SLNil)
+                        (SLCons (RANom (CoRefl TMatchability)) u SLNil)
                         Refl
                         karr
                         (CSCons cs (SHTerm (Is u) du (R1Base (LLiftedResult (LKConApp (Is d) (Is []) lNat LKArgsNil)) ru)))
@@ -238,15 +238,15 @@ natSuccC sig rt d _ lNat g sl cbs rB s cs karr ihS (Is u) du ru =
                                             Refl -> case lamsLenSucc (Succ (Succ Zero)) cbs of
                                                 Refl -> case closeEntryAtTerm Zero (appSL acc sl) (TCon d) of
                                                     Refl -> case closeTAtTCon Zero (appSL acc sl) d of
-                                                        Refl -> case closeEntryAtTerm Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL acc sl)) (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) of
-                                                            Refl -> case closeTAtAppendShift (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p acc) sl (arrsTy cbs rB) of
+                                                        Refl -> case closeEntryAtTerm Zero (SLCons (RANom (CoRefl TMatchability)) p (appSL acc sl)) (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) of
+                                                            Refl -> case closeTAtAppendShift (SLCons (RANom (CoRefl TMatchability)) p acc) sl (arrsTy cbs rB) of
                                                                 Refl -> case arrsTyClose Zero sl cbs rB of
                                                                     Refl -> case skelArrsTy sig rt (closeCbs Zero sl cbs) (closeTAt Zero sl rB) of
-                                                                        Refl -> case closeEAtAppend Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) i (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p acc)) sl s of
-                                                                            Refl -> case closeTAtAppendShift (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) i (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p acc)) sl rB of
+                                                                        Refl -> case closeEAtAppend Zero (SLCons (RANom (CoRefl TMatchability)) i (SLCons (RANom (CoRefl TMatchability)) p acc)) sl s of
+                                                                            Refl -> case closeTAtAppendShift (SLCons (RANom (CoRefl TMatchability)) i (SLCons (RANom (CoRefl TMatchability)) p acc)) sl rB of
                                                                                 Refl ->
                                                                                     ihS
-                                                                                        (Is (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) i (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL acc sl))))
+                                                                                        (Is (SLCons (RANom (CoRefl TMatchability)) i (SLCons (RANom (CoRefl TMatchability)) p (appSL acc sl))))
                                                                                         ( CSCons
                                                                                             (CSCons csf (SHTerm (Is p) dp (R1Base (LLiftedResult (LKConApp (Is d) (Is []) lNat LKArgsNil)) rp)))
                                                                                             (SHTerm (Is i) di (R1Base karr ri))
@@ -264,22 +264,22 @@ fixNatFund ::
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     foreach (g :: List Entry) (sl :: SubList) ->
-    foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (cbs :: List LamB) (rB :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
+    foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (cbs :: List LamB) (rB :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) ->
     CloseSub sig rt g sl ->
-    HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ->
-    LogicalKind sig g L0 (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType ->
+    HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB)) ->
+    LogicalKind sig g L0 (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB)) KType ->
     ClosedIH sig rt (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
     ClosedIH sig rt (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
-    Red0 sig rt (skel0 sig rt (closeT sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)))) (closeE sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s))
-fixNatFund sig rt ws d m lNat g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA cs dF kF ihZ ihS =
+    Red0 sig rt (skel0 sig rt (closeT sl (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB)))) (closeE sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s))
+fixNatFund sig rt ws d m lNat g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA h2A cs dF kF ihZ ihS =
     case closeNatFixN Zero sl d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s of
         Refl -> case telLiftClose (Succ Zero) Zero sl cbs of
             Refl -> case lamsLenTelLift (Succ Zero) (Succ Zero) cbs of
                 Refl -> case lamsLenTelLift (Succ (Succ (Succ Zero))) (Succ Zero) cbs of
-                    Refl -> case closeTAtArr Zero sl tmA mfA mpA (TCon d) (arrsTy cbs rB) of
+                    Refl -> case closeTAtArr Zero sl tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB) of
                         Refl -> case closeTAtTCon Zero sl d of
                             Refl -> case arrsTyClose Zero sl cbs rB of
-                                Refl -> case skel0Arr sig rt tmA (closeTAt Zero sl mfA) (closeTAt Zero sl mpA) (TCon d) (arrsTy (closeCbs Zero sl cbs) (closeTAt Zero sl rB)) of
+                                Refl -> case skel0Arr sig rt tmA (closeTAt Zero sl mfA) (closeTAt Zero sl mpA) (closeTAt Zero sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (closeTAt Zero sl h2A) (TCon d) (arrsTy (closeCbs Zero sl cbs) (closeTAt Zero sl rB)) of
                                     Refl -> case skel0ConAppEq sig rt d [] lNat of
                                         Refl -> case skelArrsTy sig rt (closeCbs Zero sl cbs) (closeTAt Zero sl rB) of
                                             Refl -> case closeKAtType Zero sl of
@@ -304,6 +304,6 @@ fixNatFund sig rt ws d m lNat g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA
                                                         (closeEAt (lamsLen (Succ (Succ (Succ Zero))) cbs) sl s)
                                                         (skels sig rt (closeCbs Zero sl cbs))
                                                         (skel0 sig rt (closeTAt Zero sl rB))
-                                                        (closeHasType sig rt g sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) cs dF)
-                                                        (natZeroC sig rt d m lNat g sl cbs rB z cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType cs kF))) ihZ)
-                                                        (natSuccC sig rt d m lNat g sl cbs rB s cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType cs kF))) ihS)
+                                                        (closeHasType sig rt g sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB)) cs dF)
+                                                        (natZeroC sig rt d m lNat g sl cbs rB z cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) cs kF))) ihZ)
+                                                        (natSuccC sig rt d m lNat g sl cbs rB s cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) cs kF))) ihS)

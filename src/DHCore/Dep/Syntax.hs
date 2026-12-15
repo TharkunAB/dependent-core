@@ -1,4 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The syntax of the second kernel: kinds, types, coercions and
@@ -9,7 +10,38 @@ See Note [One namespace], Note [Substitution with three replacements],
 Note [Expressions in types] and Note [Coherent replacements].
 -}
 module DHCore.Dep.Syntax (
+    KTyClass (..),
     Kind (..),
+    LiftedRepTy,
+    TypeHeadLifted,
+    KType,
+    KVal,
+    KPrimTy,
+    KTypeRep,
+    KConstraintRep,
+    KZeroBitConstraint,
+    KSoloRep,
+    liftedRepTy (..),
+    typeHeadLifted (..),
+    isLiftedTypeHead (..),
+    kType (..),
+    kVal (..),
+    kPrim (..),
+    kTypeRep (..),
+    kConstraintRep (..),
+    tArrLifted (..),
+    primRepTy (..),
+    SortTyCon (..),
+    LevityVal (..),
+    ScalarRep (..),
+    PrimOp1 (..),
+    PrimOp2 (..),
+    sortTag (..),
+    levityTag (..),
+    scalarRepTag (..),
+    utupleAltHead (..),
+    utupleAltTy (..),
+    castUTupleElems (..),
     IntWidth (..),
     PrimTy (..),
     UnliftedRep (..),
@@ -126,9 +158,11 @@ module DHCore.Dep.Syntax (
     shiftKCo (..),
     substKCo (..),
     shiftRCo (..),
+    shiftRCos (..),
     shiftRArg (..),
     shiftRArgs (..),
     substRCo (..),
+    substRCos (..),
     substRArg (..),
     substRArgs (..),
     shiftSubMultCo (..),
@@ -194,6 +228,7 @@ module DHCore.Dep.Syntax (
     substParamsCosD (..),
     substParamsKCoD (..),
     substParamsRCoD (..),
+    substParamsRCosD (..),
     substParamsRArgD (..),
     substParamsRArgsD (..),
     substParamsSubMultCoD (..),
@@ -217,6 +252,7 @@ module DHCore.Dep.Syntax (
     iterSubstCos (..),
     iterSubstKCo (..),
     iterSubstRCo (..),
+    iterSubstRCos (..),
     iterSubstRArg (..),
     iterSubstRArgs (..),
     iterSubstSubMultCo (..),
@@ -236,6 +272,8 @@ module DHCore.Dep.Syntax (
 
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), UnliftedRep (..), litType (..), primRep (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
+import DHCore.Dep.Prim.Ops (PrimOp1 (..), PrimOp2 (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Type (shiftVar, thick)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
@@ -385,18 +423,153 @@ For a type in canonical form ('reflect' gives each 'TTm' back),
 for 'TTm' needs @reflect e = TTm e@.
 -}
 
-{- | Kinds: the kind of types ('KType'), unboxed runtime representations
-('KUnboxed'), the kind of terms of any well-kinded type ('KTy'), dependent
+{- | Stratification tag for 'KTy': either a type-level classifier kind
+('KClassSort', for @TYPE r@, @CONSTRAINT r@, and @TSort@) or a value-level
+term-index kind (@KClassVal h@, for a value type @a :: h@ where @h = TTypeHead s r@).
+Carrying the classifier head @h@ in 'KClassVal' keeps 'eraseKind' injective in
+the sort head of value-index kinds, so Lemma C.62 Part 2 ('completeCoKindDevoid')
+holds unconditionally for 'CKindDom' across levity-polymorphic kinds without
+syntactic head-exclusion workarounds.
+-}
+data KTyClass
+    = KClassSort
+    | KClassVal Ty
+    deriving (Eq, Show)
+
+{- | Kinds under Option A2: stratified type-or-value kinds ('KTy'), dependent
 kind arrows ('KFun', whose codomain binds index 0), and coercion-abstraction
 kinds ('KCoFun', @Πc:t1~t2.κ@, whose codomain binds nominal coercion index 0).
+
+@KTy kc a@ carries the stratification class @kc@ of @a@:
+  * @KTy KClassSort (TTypeHead s r)@ is @TYPE r@ or @CONSTRAINT r@ (with @KType = KTy KClassSort (TTypeHead SortType LiftedRep)@);
+  * @KTy (KClassVal h) a@ is the term-index kind of a value type @a :: KTy KClassSort h@;
+  * @KTy KClassSort TSort@ classifies @TTypeHead s r@ in 'WfResultKind' only (not bindable).
 -}
 data Kind
-    = KType
-    | KUnboxed UnliftedRep
-    | KTy Ty
+    = KTy KTyClass Ty
     | KFun Ty Kind Kind
     | KCoFun Ty Ty Kind
     deriving (Eq, Show)
+
+-- | Standard lifted runtime representation @BoxedRep Lifted@.
+type LiftedRepTy = TRepBoxed (TLevVal LevLifted)
+
+-- | Standard lifted type classifier @TYPE (BoxedRep Lifted)@.
+type TypeHeadLifted = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+
+-- | Standard kind of lifted types @Type = TYPE LiftedRep@.
+type KType = KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+
+-- | Term-index kind of a lifted value type @a :: Type@.
+type KVal a = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a
+
+-- | Term-index kind of a primitive value type @TPrim p@.
+type KPrimTy p = KTy (KClassVal (TTypeHead SortType (primRepTy p))) (TPrim p)
+
+-- | Representation-polymorphic value-type kind @TYPE r@.
+type KTypeRep r = KTy KClassSort (TTypeHead SortType r)
+
+-- | Representation-polymorphic constraint kind @CONSTRAINT r@.
+type KConstraintRep r = KTy KClassSort (TTypeHead SortConstraint r)
+
+-- | Zero-bit constraint kind @CONSTRAINT (TupleRep [])@.
+type KZeroBitConstraint = KTy KClassSort (TTypeHead SortConstraint (TRepTuple []))
+
+-- | Lifted solo kind @TYPE (TupleRep [LiftedRep])@.
+type KSoloRep = KTy KClassSort (TTypeHead SortType (TRepTuple [TRepBoxed (TLevVal LevLifted)]))
+
+-- | Term value of 'LiftedRepTy'.
+liftedRepTy :: Ty
+liftedRepTy = TRepBoxed (TLevVal LevLifted)
+
+-- | Term value of 'TypeHeadLifted'.
+typeHeadLifted :: Ty
+typeHeadLifted = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+
+-- | True when a type-level classifier is the closed lifted sort @TYPE LiftedRep@.
+isLiftedTypeHead :: Ty -> Bool
+isLiftedTypeHead (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) = True
+isLiftedTypeHead _ = False
+
+-- | Term value of 'KType'.
+kType :: Kind
+kType = KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+
+-- | Term value of 'KVal'.
+kVal :: Ty -> Kind
+kVal a = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a
+
+-- | Term value of 'KPrimTy'.
+kPrim :: PrimTy -> Kind
+kPrim p = KTy (KClassVal (TTypeHead SortType (primRepTy p))) (TPrim p)
+
+-- | Term value of 'KTypeRep'.
+kTypeRep :: Ty -> Kind
+kTypeRep r = KTy KClassSort (TTypeHead SortType r)
+
+-- | Term value of 'KConstraintRep'.
+kConstraintRep :: Ty -> Kind
+kConstraintRep r = KTy KClassSort (TTypeHead SortConstraint r)
+
+-- | Build a lifted-to-lifted function arrow @a -> b@.
+tArrLifted :: TermMode -> Ty -> Ty -> Ty -> Ty -> Ty
+tArrLifted tm mf mp a b =
+    TArr
+        tm
+        mf
+        mp
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        a
+        b
+
+-- | Runtime representation type @r :: RuntimeRep@ for each primitive type.
+primRepTy :: PrimTy -> Ty
+primRepTy PInt = TRepScalar SIntRep
+primRepTy PChar = TRepScalar SWordRep
+primRepTy PWord = TRepScalar SWordRep
+primRepTy PFloat = TRepScalar SFloatRep
+primRepTy PDouble = TRepScalar SDoubleRep
+primRepTy PByteArray = TRepBoxed (TLevVal LevUnlifted)
+primRepTy PUnit = TRepTuple []
+primRepTy PAddr = TRepScalar SAddrRep
+primRepTy PInt8 = TRepScalar SInt8Rep
+primRepTy PInt16 = TRepScalar SInt16Rep
+primRepTy PInt32 = TRepScalar SInt32Rep
+primRepTy PInt64 = TRepScalar SInt64Rep
+primRepTy PWord8 = TRepScalar SWord8Rep
+primRepTy PWord16 = TRepScalar SWord16Rep
+primRepTy PWord32 = TRepScalar SWord32Rep
+primRepTy PWord64 = TRepScalar SWord64Rep
+
+-- | Distinguish 'SortType' and 'SortConstraint' in consistency erasure.
+{-# NOINLINE sortTag #-}
+sortTag :: SortTyCon -> Nat
+sortTag SortType = Zero
+sortTag SortConstraint = Succ Zero
+
+-- | Distinguish 'LevLifted' and 'LevUnlifted' in consistency erasure.
+{-# NOINLINE levityTag #-}
+levityTag :: LevityVal -> Nat
+levityTag LevLifted = Zero
+levityTag LevUnlifted = Succ Zero
+
+-- | Distinguish scalar runtime representations in consistency erasure.
+{-# NOINLINE scalarRepTag #-}
+scalarRepTag :: ScalarRep -> Nat
+scalarRepTag SIntRep = Zero
+scalarRepTag SWordRep = Succ Zero
+scalarRepTag SInt8Rep = Succ (Succ Zero)
+scalarRepTag SInt16Rep = Succ (Succ (Succ Zero))
+scalarRepTag SInt32Rep = Succ (Succ (Succ (Succ Zero)))
+scalarRepTag SInt64Rep = Succ (Succ (Succ (Succ (Succ Zero))))
+scalarRepTag SWord8Rep = Succ (Succ (Succ (Succ (Succ (Succ Zero)))))
+scalarRepTag SWord16Rep = Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+scalarRepTag SWord32Rep = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
+scalarRepTag SWord64Rep = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+scalarRepTag SAddrRep = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+scalarRepTag SFloatRep = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
+scalarRepTag SDoubleRep = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
 
 -- | Non-dependent kind arrow @k1 -> k2@.
 kArr :: Kind -> Kind -> Kind
@@ -442,8 +615,8 @@ sizeSortTag SortExtSize = Succ Zero
 
 -- | The kind corresponding to a 'SizeSort'.
 sizeSortKind :: SizeSort -> Kind
-sizeSortKind SortSize = KTy TSize
-sizeSortKind SortExtSize = KTy TExtSize
+sizeSortKind SortSize = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize
+sizeSortKind SortExtSize = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TExtSize
 
 -- | Strict (@<#@) or non-strict (@<=#@) size ordering relation.
 data SizeOrdRel = SizeLt | SizeLe
@@ -539,8 +712,32 @@ data Ty
       TDelayed SizeSort Ty Ty Ty
     | -- | Zero-bit size constraint arrow @p => b@ (non-dependent).
       TSizeArr Ty Ty
-    | -- | An ordinary function type: termination mode, matchability, multiplicity, domain, codomain.
-      TArr TermMode Ty Ty Ty Ty
+    | -- | Stratified super-sort classifying @TYPE r@ and @CONSTRAINT r@ (not bindable).
+      TSort
+    | -- | Representation-indexed type/constraint classifier (@TYPE r@ or @CONSTRAINT r@).
+      TTypeHead SortTyCon Ty
+    | -- | Lifted levity sort @Levity :: Type@.
+      TLevity
+    | -- | Concrete levity constructor @Lifted@ or @Unlifted :: Levity@.
+      TLevVal LevityVal
+    | -- | Lifted runtime representation sort @RuntimeRep :: Type@.
+      TRuntimeRep
+    | -- | Boxed representation @BoxedRep l :: RuntimeRep@.
+      TRepBoxed Ty
+    | -- | Scalar unboxed representation (@IntRep@, @WordRep@, @Int8Rep@..@Word64Rep@, @AddrRep@, @FloatRep@, @DoubleRep@).
+      TRepScalar ScalarRep
+    | -- | Unboxed tuple representation @TupleRep rs :: RuntimeRep@ (@TupleRep []@ is @ZeroBitRep@).
+      TRepTuple (List Ty)
+    | -- | Unboxed sum representation @SumRep rs :: RuntimeRep@.
+      TRepSum (List Ty)
+    | -- | Zero-bit state token type @State# s :: TYPE (TupleRep [])@.
+      TStatePrim Ty
+    | -- | Unboxed tuple type @(# a_0, ..., a_{n-1} #) :: TYPE (TupleRep rs)@.
+      TUnboxedTuple (List Ty) (List Ty)
+    | -- | Unboxed sum type @(# a_0 | ... | a_{n-1} #) :: TYPE (SumRep rs)@.
+      TUnboxedSum (List Ty) (List Ty)
+    | -- | An ordinary function type: termination mode, matchability, multiplicity, domain classifier, codomain classifier, domain, codomain.
+      TArr TermMode Ty Ty Ty Ty Ty Ty
     | -- | An erased universal type (@forall@): termination mode, matchability, kind, body. The body binds index 0.
       TAll TermMode Ty Kind Ty
     | -- | An erased existential. The witness binds index 0 in the payload type.
@@ -585,7 +782,8 @@ Used both as the dummy body of 'SEx' ('KAll') slot types and as the closed junk
 type for coercion/lower replacements and out-of-range 'argAt'.
 -}
 unitBody :: Ty
-unitBody = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+unitBody =
+    TMatchability
 
 -- | Apply a type to a list of argument types, from left to right.
 applyTyArgs :: Ty -> List Ty -> Ty
@@ -629,8 +827,20 @@ tConSpineAcc (TSizeLe _ _ _) _ = NoConSpine
 tConSpineAcc (TSizeSub _ _) _ = NoConSpine
 tConSpineAcc (TDelayed _ _ _ _) _ = NoConSpine
 tConSpineAcc (TSizeArr _ _) _ = NoConSpine
+tConSpineAcc TSort _ = NoConSpine
+tConSpineAcc (TTypeHead _ _) _ = NoConSpine
+tConSpineAcc TLevity _ = NoConSpine
+tConSpineAcc (TLevVal _) _ = NoConSpine
+tConSpineAcc TRuntimeRep _ = NoConSpine
+tConSpineAcc (TRepBoxed _) _ = NoConSpine
+tConSpineAcc (TRepScalar _) _ = NoConSpine
+tConSpineAcc (TRepTuple _) _ = NoConSpine
+tConSpineAcc (TRepSum _) _ = NoConSpine
+tConSpineAcc (TStatePrim _) _ = NoConSpine
+tConSpineAcc (TUnboxedTuple _ _) _ = NoConSpine
+tConSpineAcc (TUnboxedSum _ _) _ = NoConSpine
 tConSpineAcc (TVar _) _ = NoConSpine
-tConSpineAcc (TArr _ _ _ _ _) _ = NoConSpine
+tConSpineAcc (TArr _ _ _ _ _ _ _) _ = NoConSpine
 tConSpineAcc (TAll _ _ _ _) _ = NoConSpine
 tConSpineAcc (TExists _ _ _) _ = NoConSpine
 tConSpineAcc (TPi _ _ _ _ _) _ = NoConSpine
@@ -795,7 +1005,39 @@ data Co
       CoFix Co Co
     | -- | Nominal congruence of a local let-binding (Pico @Co_Let@ for 'ELet').
       CoLet Ty Co Co Co
-    | -- | Nominal congruence of an absurd term (Pico @Co_Absurd@ for 'EAbsurd').
+    | -- | Nominal congruence of 'TTypeHead'.
+      CoTypeHead SortTyCon Co
+    | -- | Injective representation decomposition of 'TTypeHead'.
+      CoTypeHeadRep Co
+    | -- | Nominal congruence of 'TRepBoxed'.
+      CoRepBoxed Co
+    | -- | Injective levity decomposition of 'TRepBoxed'.
+      CoRepBoxedLev Co
+    | -- | Nominal congruence of 'TRepTuple'.
+      CoRepTuple (List Co)
+    | -- | Injective element decomposition of 'TRepTuple'.
+      CoRepTupleNth Nat Co
+    | -- | Nominal congruence of 'TRepSum'.
+      CoRepSum (List Co)
+    | -- | Injective element decomposition of 'TRepSum'.
+      CoRepSumNth Nat Co
+    | -- | Nominal congruence of 'TStatePrim'.
+      CoStatePrim Co
+    | -- | Injective domain decomposition of 'TStatePrim'.
+      CoStatePrimDom Co
+    | -- | Nominal congruence of 'TUnboxedTuple' (representation coercions and element coercions).
+      CoUTuple (List Co) (List Co)
+    | -- | Nominal representation decomposition of 'TUnboxedTuple'.
+      CoUTupleRepNth Nat Co
+    | -- | Nominal element decomposition of 'TUnboxedTuple'.
+      CoUTupleElemNth Nat Co
+    | -- | Nominal congruence of 'TUnboxedSum' (representation coercions and arm coercions).
+      CoUSum (List Co) (List Co)
+    | -- | Nominal representation decomposition of 'TUnboxedSum'.
+      CoUSumRepNth Nat Co
+    | -- | Nominal arm decomposition of 'TUnboxedSum'.
+      CoUSumElemNth Nat Co
+    | -- | Nominal congruence of an omitted alternative (Pico @Co_Absurd@ for 'EAbsurd').
       CoAbsurd Co Co Co
     deriving (Eq, Show)
 
@@ -886,6 +1128,14 @@ data RCo
       RCoSizeArr Co RCo
     | -- | Representational codomain decomposition of 'TSizeArr'.
       RCoSizeArrCod RCo
+    | -- | Representational congruence of 'TUnboxedTuple' (shared representations, representational element coercions).
+      RCoUTuple (List Ty) (List RCo)
+    | -- | Project the representational coercion for element @i@ of 'TUnboxedTuple'.
+      RCoUTupleElem Nat RCo
+    | -- | Representational congruence of 'TUnboxedSum' (shared representations, representational arm coercions).
+      RCoUSum (List Ty) (List RCo)
+    | -- | Project the representational coercion for arm @i@ of 'TUnboxedSum'.
+      RCoUSumElem Nat RCo
     deriving (Eq, Show)
 
 {- | Directed, non-symmetric sub-multiplicity witness for GHC's
@@ -1001,7 +1251,14 @@ closeCoBodyTy (CCTCon d pre post _) =
 closeCoBodyTy (CCTDelay mf fn) =
     TDelayed SortExtSize (shiftTy Zero mf) (TSizeFin (TVar Zero)) (shiftTy Zero fn)
 closeCoBodyTy (CCTArr tm mf mp a tgt) =
-    TArr tm (shiftTy Zero mf) (shiftTy Zero mp) (shiftTy Zero a) (closeCoBodyTy tgt)
+    TArr
+        tm
+        (shiftTy Zero mf)
+        (shiftTy Zero mp)
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (shiftTy Zero a)
+        (closeCoBodyTy tgt)
 
 -- | Result type at @Infty@ produced by a 'CloseCoTarget'.
 closeCoInftyTy :: CloseCoTarget -> Ty
@@ -1010,7 +1267,14 @@ closeCoInftyTy (CCTCon d pre post _) =
 closeCoInftyTy (CCTDelay mf fn) =
     TDelayed SortExtSize mf TSizeInfty fn
 closeCoInftyTy (CCTArr tm mf mp a tgt) =
-    TArr tm mf mp a (closeCoInftyTy tgt)
+    TArr
+        tm
+        mf
+        mp
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        a
+        (closeCoInftyTy tgt)
 
 {- | Zero-bit directed size subtyping evidence (@SizeSub# a b@).
 Has no symmetry rule.
@@ -1117,6 +1381,18 @@ data Expr
       ELamR TermMode RetVis Ty Ty Expr
     | -- | Strict signed machine addition at an explicit target width.
       EIntAdd IntWidth Expr Expr
+    | -- | Strict unary total primitive operation at an explicit target width.
+      EPrimOp1 IntWidth PrimOp1 Expr
+    | -- | Strict binary total primitive operation at an explicit target width.
+      EPrimOp2 IntWidth PrimOp2 Expr Expr
+    | -- | Unboxed tuple value @(# e_0, ..., e_{n-1} #)@ with element representations and types.
+      EUTuple (List Ty) (List Ty) (List Expr)
+    | -- | Strict unboxed tuple elimination: scrutinee, result type, and curried arm.
+      ECaseUTuple Expr Ty Expr
+    | -- | Unboxed sum value at alternative index @i@ with arm representations and types.
+      EUSum (List Ty) (List Ty) Nat Expr
+    | -- | Strict unboxed sum elimination: scrutinee, result type, and per-arm functions.
+      ECaseUSum Expr Ty (List Expr)
     | ESolo Expr
     | ECaseSolo Expr Expr
     | EApp Expr Expr
@@ -1221,18 +1497,18 @@ replTy (Repl t _ _) = t
 -- | Read nominal evidence. A well-typed nominal occurrence must select 'RANom'.
 replCo :: Repl -> Co
 replCo (Repl _ (RANom k) _) = k
-replCo (Repl _ (RARep _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-replCo (Repl _ (RAPhant _ _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-replCo (Repl _ (RASizeOrd _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-replCo (Repl _ (RASizeSub _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+replCo (Repl _ (RARep _) _) = CoRefl (TMatchability)
+replCo (Repl _ (RAPhant _ _) _) = CoRefl (TMatchability)
+replCo (Repl _ (RASizeOrd _) _) = CoRefl (TMatchability)
+replCo (Repl _ (RASizeSub _) _) = CoRefl (TMatchability)
 
 -- | Only the representational projection can recover a representational witness.
 replRCo :: Repl -> RCo
 replRCo (Repl _ (RANom k) _) = RCoSub k
 replRCo (Repl _ (RARep r) _) = r
-replRCo (Repl _ (RAPhant _ _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-replRCo (Repl _ (RASizeOrd _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-replRCo (Repl _ (RASizeSub _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+replRCo (Repl _ (RAPhant _ _) _) = RCoSub (CoRefl (TMatchability))
+replRCo (Repl _ (RASizeOrd _) _) = RCoSub (CoRefl (TMatchability))
+replRCo (Repl _ (RASizeSub _) _) = RCoSub (CoRefl (TMatchability))
 
 -- | Read size ordering evidence from a replacement.
 replSizeOrd :: Repl -> SizeOrdEv
@@ -1267,7 +1543,7 @@ type, its 'reflect' at type positions, and a dummy coercion. See Note [Type
 variables in expressions].
 -}
 typeRepl :: Ty -> Repl
-typeRepl t = Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)
+typeRepl t = Repl (reflect (unreflect t)) (RANom (CoRefl (TMatchability))) (unreflect t)
 
 {- | Coherent replacements: the 'reflect' of an expression at type
 positions. 'termRepl', 'typeRepl' and 'coerRepl' have this form, by
@@ -1282,15 +1558,15 @@ cohEvidence k e = Repl (reflect e) k e
 
 -- | The three replacements for one representational coercion binder.
 repRepl :: RCo -> Repl
-repRepl r = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep r) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+repRepl r = Repl (TMatchability) (RARep r) (ETy (TMatchability))
 
 -- | The replacements for one size ordering evidence binder.
 sizeOrdRepl :: SizeOrdEv -> Repl
-sizeOrdRepl ev = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RASizeOrd ev) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+sizeOrdRepl ev = Repl (TMatchability) (RASizeOrd ev) (ETy (TMatchability))
 
 -- | The replacements for one size subtyping evidence binder.
 sizeSubRepl :: SizeSubEv -> Repl
-sizeSubRepl ev = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RASizeSub ev) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+sizeSubRepl ev = Repl (TMatchability) (RASizeSub ev) (ETy (TMatchability))
 
 -- | Instantiate the pointwise body of 'SubDelay' at size @j@ and ordering evidence @ev@.
 instSizeSubDelay :: SizeSubEv -> Ty -> SizeOrdEv -> SizeSubEv
@@ -1303,7 +1579,7 @@ shiftEvidenceN (Succ n) k = shiftRArg Zero (shiftEvidenceN n k)
 
 -- | The replacements for a term variable: its 'reflect' and the expression.
 termRepl :: Expr -> Repl
-termRepl e = Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
+termRepl e = Repl (reflect e) (RANom (CoRefl (TMatchability))) e
 
 -- | Open the witness under the payload binder, then substitute the payload.
 openPackBody :: Ty -> Expr -> Expr -> Expr
@@ -1318,28 +1594,38 @@ openPackArms w later arms = substEs Zero (termRepl later) (substEs (Succ Zero) (
 coerRepl :: Co -> Repl
 coerRepl k =
     Repl
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+        (TMatchability)
         (RANom k)
-        (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        (ETy (TMatchability))
 
 -- | Make a gap for a new variable at position @c@ in a kind.
 shiftKind :: Nat -> Kind -> Kind
-shiftKind _ KType = KType
-shiftKind _ (KUnboxed rep) = KUnboxed rep
-shiftKind c (KTy a) = KTy (shiftTy c a)
+shiftKind c (KTy KClassSort a) = KTy KClassSort (shiftTy c a)
+shiftKind c (KTy (KClassVal h) a) = KTy (KClassVal (shiftTy c h)) (shiftTy c a)
 shiftKind c (KFun m k1 k2) = KFun (shiftTy c m) (shiftKind c k1) (shiftKind (Succ c) k2)
 shiftKind c (KCoFun t1 t2 k) = KCoFun (shiftTy c t1) (shiftTy c t2) (shiftKind (Succ c) k)
 
 -- | Substitute at position @c@ in a kind.
 substKind :: Nat -> Repl -> Kind -> Kind
-substKind _ _ KType = KType
-substKind _ _ (KUnboxed rep) = KUnboxed rep
-substKind c s (KTy a) = KTy (substTy c s a)
+substKind c s (KTy KClassSort a) = KTy KClassSort (substTy c s a)
+substKind c s (KTy (KClassVal h) a) = KTy (KClassVal (substTy c s h)) (substTy c s a)
 substKind c s (KFun m k1 k2) = KFun (substTy c s m) (substKind c s k1) (substKind (Succ c) (shiftRepl Zero s) k2)
 substKind c s (KCoFun t1 t2 k) = KCoFun (substTy c s t1) (substTy c s t2) (substKind (Succ c) (shiftRepl Zero s) k)
 
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
+shiftTy _ TSort = TSort
+shiftTy c (TTypeHead s r) = TTypeHead s (shiftTy c r)
+shiftTy _ TLevity = TLevity
+shiftTy _ (TLevVal l) = TLevVal l
+shiftTy _ TRuntimeRep = TRuntimeRep
+shiftTy c (TRepBoxed l) = TRepBoxed (shiftTy c l)
+shiftTy _ (TRepScalar s) = TRepScalar s
+shiftTy c (TRepTuple rs) = TRepTuple (shiftTys c rs)
+shiftTy c (TRepSum rs) = TRepSum (shiftTys c rs)
+shiftTy c (TStatePrim s) = TStatePrim (shiftTy c s)
+shiftTy c (TUnboxedTuple rs ts) = TUnboxedTuple (shiftTys c rs) (shiftTys c ts)
+shiftTy c (TUnboxedSum rs ts) = TUnboxedSum (shiftTys c rs) (shiftTys c ts)
 shiftTy _ TMatchability = TMatchability
 shiftTy _ TMultiplicity = TMultiplicity
 shiftTy _ TMultOne = TMultOne
@@ -1358,7 +1644,7 @@ shiftTy c (TSizeSub a b) = TSizeSub (shiftTy c a) (shiftTy c b)
 shiftTy c (TDelayed s mf i f) = TDelayed s (shiftTy c mf) (shiftTy c i) (shiftTy c f)
 shiftTy c (TSizeArr p b) = TSizeArr (shiftTy c p) (shiftTy c b)
 shiftTy c (TVar x) = TVar (shiftVar c x)
-shiftTy c (TArr tm mf pi a b) = TArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c a) (shiftTy c b)
+shiftTy c (TArr tm mf pi h1 h2 a b) = TArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c h1) (shiftTy c h2) (shiftTy c a) (shiftTy c b)
 shiftTy c (TAll tm mf k b) = TAll tm (shiftTy c mf) (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi tm vis pi a b) = TPi tm vis (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)
@@ -1390,6 +1676,18 @@ type, and remove @c@ from the scope. See Note [Substitution with three
 replacements].
 -}
 substTy :: Nat -> Repl -> Ty -> Ty
+substTy _ _ TSort = TSort
+substTy c s (TTypeHead st r) = TTypeHead st (substTy c s r)
+substTy _ _ TLevity = TLevity
+substTy _ _ (TLevVal l) = TLevVal l
+substTy _ _ TRuntimeRep = TRuntimeRep
+substTy c s (TRepBoxed l) = TRepBoxed (substTy c s l)
+substTy _ _ (TRepScalar sr) = TRepScalar sr
+substTy c s (TRepTuple rs) = TRepTuple (substTys c s rs)
+substTy c s (TRepSum rs) = TRepSum (substTys c s rs)
+substTy c s (TStatePrim st) = TStatePrim (substTy c s st)
+substTy c s (TUnboxedTuple rs ts) = TUnboxedTuple (substTys c s rs) (substTys c s ts)
+substTy c s (TUnboxedSum rs ts) = TUnboxedSum (substTys c s rs) (substTys c s ts)
 substTy _ _ TMatchability = TMatchability
 substTy _ _ TMultiplicity = TMultiplicity
 substTy _ _ TMultOne = TMultOne
@@ -1408,7 +1706,7 @@ substTy c s (TSizeSub a b) = TSizeSub (substTy c s a) (substTy c s b)
 substTy c s (TDelayed sz mf i f) = TDelayed sz (substTy c s mf) (substTy c s i) (substTy c s f)
 substTy c s (TSizeArr p b) = TSizeArr (substTy c s p) (substTy c s b)
 substTy c s (TVar x) = substVar s (thick c x)
-substTy c s (TArr tm mf pi a b) = TArr tm (substTy c s mf) (substTy c s pi) (substTy c s a) (substTy c s b)
+substTy c s (TArr tm mf pi h1 h2 a b) = TArr tm (substTy c s mf) (substTy c s pi) (substTy c s h1) (substTy c s h2) (substTy c s a) (substTy c s b)
 substTy c s (TAll tm mf k b) = TAll tm (substTy c s mf) (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TExists flag k b) = TExists flag (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TPi tm vis pi a b) =
@@ -1445,11 +1743,11 @@ substTys c s (t : ts) = substTy c s t : substTys c s ts
 with the type @s@ for index 0, with the replacements of 'typeRepl'.
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b t = substTy Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) b
+instTy b t = substTy Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TMatchability))) (unreflect t)) b
 
 -- | Instantiate the bound type variable of a kind with a type.
 instKind :: Kind -> Ty -> Kind
-instKind k t = substKind Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) k
+instKind k t = substKind Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TMatchability))) (unreflect t)) k
 
 -- | Instantiate the bound coercion variable of a kind with a nominal coercion.
 instKindCo :: Kind -> Co -> Kind
@@ -1457,9 +1755,9 @@ instKindCo k co =
     substKind
         Zero
         ( Repl
-            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+            (TMatchability)
             (RANom co)
-            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (ETy (TMatchability))
         )
         k
 
@@ -1468,9 +1766,8 @@ instKindCo k co =
 'RCoAllD', and 'KCoFun'. Every branch erases to @UVar Zero@.
 -}
 castKindVar :: Kind -> KCo -> Ty
-castKindVar KType _ = TVar Zero
-castKindVar (KUnboxed _) _ = TVar Zero
-castKindVar (KTy _) kco = TTm (ECast (EVar Zero) (CoSym (CoKindDom (shiftKCo Zero kco))))
+castKindVar (KTy KClassSort _) kco = TCast (TVar Zero) (KCoSym (shiftKCo Zero kco))
+castKindVar (KTy (KClassVal _) _) kco = TTm (ECast (EVar Zero) (CoSym (CoKindDom (shiftKCo Zero kco))))
 castKindVar (KFun _ _ _) kco = TCast (TVar Zero) (KCoSym (shiftKCo Zero kco))
 castKindVar (KCoFun _ _ _) kco = TCast (TVar Zero) (KCoSym (shiftKCo Zero kco))
 
@@ -1536,9 +1833,9 @@ lowerTy b =
     substTy
         Zero
         ( Repl
-            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (TMatchability)
+            (RANom (CoRefl (TMatchability)))
+            (ETy (TMatchability))
         )
         b
 
@@ -1548,9 +1845,9 @@ instCo b k =
     substTy
         Zero
         ( Repl
-            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+            (TMatchability)
             (RANom k)
-            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (ETy (TMatchability))
         )
         b
 
@@ -1570,7 +1867,7 @@ instTmSubMultCo sc e = substSubMultCo Zero (termRepl e) sc
 'reflect' at type positions, and the expression in expressions.
 -}
 instTm :: Ty -> Expr -> Ty
-instTm b e = substTy Zero (Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e) b
+instTm b e = substTy Zero (Repl (reflect e) (RANom (CoRefl (TMatchability))) e) b
 
 -- | Make a gap for a new variable at position @c@ in a coercion.
 shiftCo :: Nat -> Co -> Co
@@ -1639,6 +1936,22 @@ shiftCo c (CoTLam tm kco cb) = CoTLam tm (shiftKCo c kco) (shiftCo (Succ c) cb)
 shiftCo c (CoCoLam e1 e2 cb) = CoCoLam (shiftCo c e1) (shiftCo c e2) (shiftCo (Succ c) cb)
 shiftCo c (CoFix ca cb) = CoFix (shiftCo c ca) (shiftCo (Succ c) cb)
 shiftCo c (CoLet pi ca ce cb) = CoLet (shiftTy c pi) (shiftCo c ca) (shiftCo c ce) (shiftCo (Succ c) cb)
+shiftCo c (CoTypeHead st co) = CoTypeHead st (shiftCo c co)
+shiftCo c (CoTypeHeadRep co) = CoTypeHeadRep (shiftCo c co)
+shiftCo c (CoRepBoxed co) = CoRepBoxed (shiftCo c co)
+shiftCo c (CoRepBoxedLev co) = CoRepBoxedLev (shiftCo c co)
+shiftCo c (CoRepTuple cs) = CoRepTuple (shiftCos c cs)
+shiftCo c (CoRepTupleNth i co) = CoRepTupleNth i (shiftCo c co)
+shiftCo c (CoRepSum cs) = CoRepSum (shiftCos c cs)
+shiftCo c (CoRepSumNth i co) = CoRepSumNth i (shiftCo c co)
+shiftCo c (CoStatePrim co) = CoStatePrim (shiftCo c co)
+shiftCo c (CoStatePrimDom co) = CoStatePrimDom (shiftCo c co)
+shiftCo c (CoUTuple crs cts) = CoUTuple (shiftCos c crs) (shiftCos c cts)
+shiftCo c (CoUTupleRepNth i co) = CoUTupleRepNth i (shiftCo c co)
+shiftCo c (CoUTupleElemNth i co) = CoUTupleElemNth i (shiftCo c co)
+shiftCo c (CoUSum crs cts) = CoUSum (shiftCos c crs) (shiftCos c cts)
+shiftCo c (CoUSumRepNth i co) = CoUSumRepNth i (shiftCo c co)
+shiftCo c (CoUSumElemNth i co) = CoUSumElemNth i (shiftCo c co)
 shiftCo c (CoAbsurd r c1 c2) = CoAbsurd (shiftCo c r) (shiftCo c c1) (shiftCo c c2)
 
 -- | 'shiftCo' on each coercion of a list.
@@ -1718,6 +2031,22 @@ substCo c s (CoTLam tm kco cb) = CoTLam tm (substKCo c s kco) (substCo (Succ c) 
 substCo c s (CoCoLam e1 e2 cb) = CoCoLam (substCo c s e1) (substCo c s e2) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoFix ca cb) = CoFix (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoLet pi ca ce cb) = CoLet (substTy c s pi) (substCo c s ca) (substCo c s ce) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoTypeHead st co) = CoTypeHead st (substCo c s co)
+substCo c s (CoTypeHeadRep co) = CoTypeHeadRep (substCo c s co)
+substCo c s (CoRepBoxed co) = CoRepBoxed (substCo c s co)
+substCo c s (CoRepBoxedLev co) = CoRepBoxedLev (substCo c s co)
+substCo c s (CoRepTuple cs) = CoRepTuple (substCos c s cs)
+substCo c s (CoRepTupleNth i co) = CoRepTupleNth i (substCo c s co)
+substCo c s (CoRepSum cs) = CoRepSum (substCos c s cs)
+substCo c s (CoRepSumNth i co) = CoRepSumNth i (substCo c s co)
+substCo c s (CoStatePrim co) = CoStatePrim (substCo c s co)
+substCo c s (CoStatePrimDom co) = CoStatePrimDom (substCo c s co)
+substCo c s (CoUTuple crs cts) = CoUTuple (substCos c s crs) (substCos c s cts)
+substCo c s (CoUTupleRepNth i co) = CoUTupleRepNth i (substCo c s co)
+substCo c s (CoUTupleElemNth i co) = CoUTupleElemNth i (substCo c s co)
+substCo c s (CoUSum crs cts) = CoUSum (substCos c s crs) (substCos c s cts)
+substCo c s (CoUSumRepNth i co) = CoUSumRepNth i (substCo c s co)
+substCo c s (CoUSumElemNth i co) = CoUSumElemNth i (substCo c s co)
 substCo c s (CoAbsurd r c1 c2) = CoAbsurd (substCo c s r) (substCo c s c1) (substCo c s c2)
 
 -- | 'substCo' on each coercion of a list.
@@ -1782,6 +2111,15 @@ shiftRCo c (RCoRCoInst r co) = RCoRCoInst (shiftRCo c r) (shiftRCo c co)
 shiftRCo c (RCoField j k xs kos es r) = RCoField j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftRCo c r)
 shiftRCo c (RCoSizeArr co r) = RCoSizeArr (shiftCo c co) (shiftRCo c r)
 shiftRCo c (RCoSizeArrCod r) = RCoSizeArrCod (shiftRCo c r)
+shiftRCo c (RCoUTuple rs rcs) = RCoUTuple (shiftTys c rs) (shiftRCos c rcs)
+shiftRCo c (RCoUTupleElem i r) = RCoUTupleElem i (shiftRCo c r)
+shiftRCo c (RCoUSum rs rcs) = RCoUSum (shiftTys c rs) (shiftRCos c rcs)
+shiftRCo c (RCoUSumElem i r) = RCoUSumElem i (shiftRCo c r)
+
+-- | 'shiftRCo' on each representational coercion of a list.
+shiftRCos :: Nat -> List RCo -> List RCo
+shiftRCos _ [] = []
+shiftRCos c (r : rs) = shiftRCo c r : shiftRCos c rs
 
 -- | 'shiftRCo' for one argument of 'RCoCon'.
 shiftRArg :: Nat -> RArg -> RArg
@@ -1836,6 +2174,15 @@ substRCo c s (RCoRCoInst r co) = RCoRCoInst (substRCo c s r) (substRCo c s co)
 substRCo c s (RCoField j k xs kos es r) = RCoField j k (substTys c s xs) (substRArgs c s kos) (substEs c s es) (substRCo c s r)
 substRCo c s (RCoSizeArr co r) = RCoSizeArr (substCo c s co) (substRCo c s r)
 substRCo c s (RCoSizeArrCod r) = RCoSizeArrCod (substRCo c s r)
+substRCo c s (RCoUTuple rs rcs) = RCoUTuple (substTys c s rs) (substRCos c s rcs)
+substRCo c s (RCoUTupleElem i r) = RCoUTupleElem i (substRCo c s r)
+substRCo c s (RCoUSum rs rcs) = RCoUSum (substTys c s rs) (substRCos c s rcs)
+substRCo c s (RCoUSumElem i r) = RCoUSumElem i (substRCo c s r)
+
+-- | 'substRCo' on each representational coercion of a list.
+substRCos :: Nat -> Repl -> List RCo -> List RCo
+substRCos _ _ [] = []
+substRCos c s (r : rs) = substRCo c s r : substRCos c s rs
 
 -- | 'substRCo' for one argument of 'RCoCon'.
 substRArg :: Nat -> Repl -> RArg -> RArg
@@ -2038,6 +2385,12 @@ shiftE c (EVar x) = EVar (shiftVar c x)
 shiftE c (ELam tm pi a b) = ELam tm (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (ELamR tm vis pi a b) = ELamR tm vis (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (EIntAdd w a b) = EIntAdd w (shiftE c a) (shiftE c b)
+shiftE c (EPrimOp1 w op a) = EPrimOp1 w op (shiftE c a)
+shiftE c (EPrimOp2 w op a b) = EPrimOp2 w op (shiftE c a) (shiftE c b)
+shiftE c (EUTuple rs ts es) = EUTuple (shiftTys c rs) (shiftTys c ts) (shiftEs c es)
+shiftE c (ECaseUTuple e r arm) = ECaseUTuple (shiftE c e) (shiftTy c r) (shiftE c arm)
+shiftE c (EUSum rs ts i e) = EUSum (shiftTys c rs) (shiftTys c ts) i (shiftE c e)
+shiftE c (ECaseUSum e r arms) = ECaseUSum (shiftE c e) (shiftTy c r) (shiftEs c arms)
 shiftE c (EApp f e) = EApp (shiftE c f) (shiftE c e)
 shiftE c (ETLam tm k b) = ETLam tm (shiftKind c k) (shiftE (Succ c) b)
 shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
@@ -2105,6 +2458,12 @@ substE c s (ELam tm pi a b) =
 substE c s (ELamR tm vis pi a b) =
     ELamR tm vis (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EIntAdd w a b) = EIntAdd w (substE c s a) (substE c s b)
+substE c s (EPrimOp1 w op a) = EPrimOp1 w op (substE c s a)
+substE c s (EPrimOp2 w op a b) = EPrimOp2 w op (substE c s a) (substE c s b)
+substE c s (EUTuple rs ts es) = EUTuple (substTys c s rs) (substTys c s ts) (substEs c s es)
+substE c s (ECaseUTuple e r arm) = ECaseUTuple (substE c s e) (substTy c s r) (substE c s arm)
+substE c s (EUSum rs ts i e) = EUSum (substTys c s rs) (substTys c s ts) i (substE c s e)
+substE c s (ECaseUSum e r arms) = ECaseUSum (substE c s e) (substTy c s r) (substEs c s arms)
 substE c s (EApp f e) = EApp (substE c s f) (substE c s e)
 substE c s (ETLam tm k b) =
     ETLam tm (substKind c s k) (substE (Succ c) (shiftRepl Zero s) b)
@@ -2194,6 +2553,12 @@ reflect (ECon d i ts ord xs kos es) = reflectCon d i ts ord xs kos es
 reflect (ELam tm pi a b) = TTm (ELam tm pi a b)
 reflect (ELamR tm vis pi a b) = TTm (ELamR tm vis pi a b)
 reflect (EIntAdd w a b) = TTm (EIntAdd w a b)
+reflect (EPrimOp1 w op a) = TTm (EPrimOp1 w op a)
+reflect (EPrimOp2 w op a b) = TTm (EPrimOp2 w op a b)
+reflect (EUTuple rs ts es) = TTm (EUTuple rs ts es)
+reflect (ECaseUTuple e r arm) = TTm (ECaseUTuple e r arm)
+reflect (EUSum rs ts i e) = TTm (EUSum rs ts i e)
+reflect (ECaseUSum e r arms) = TTm (ECaseUSum e r arms)
 reflect (EApp f e) = TTm (EApp f e)
 reflect (ETLam tm k b) = TTm (ETLam tm k b)
 reflect (ETApp e t) = TTm (ETApp e t)
@@ -2266,6 +2631,18 @@ type without an expression gives 'ETy'. See Note [Type variables in
 expressions].
 -}
 unreflect :: Ty -> Expr
+unreflect TSort = ETy TSort
+unreflect (TTypeHead st r) = ETy (TTypeHead st r)
+unreflect TLevity = ETy TLevity
+unreflect (TLevVal l) = ETy (TLevVal l)
+unreflect TRuntimeRep = ETy TRuntimeRep
+unreflect (TRepBoxed l) = ETy (TRepBoxed l)
+unreflect (TRepScalar sr) = ETy (TRepScalar sr)
+unreflect (TRepTuple rs) = ETy (TRepTuple rs)
+unreflect (TRepSum rs) = ETy (TRepSum rs)
+unreflect (TStatePrim s) = ETy (TStatePrim s)
+unreflect (TUnboxedTuple rs ts) = ETy (TUnboxedTuple rs ts)
+unreflect (TUnboxedSum rs ts) = ETy (TUnboxedSum rs ts)
 unreflect TMatchability = ETy TMatchability
 unreflect TMultiplicity = ETy TMultiplicity
 unreflect TMultOne = EMultOne
@@ -2286,7 +2663,7 @@ unreflect (TSizeArr p b) = ETy (TSizeArr p b)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
 unreflect (TTm e) = e
-unreflect (TArr tm mf pi a b) = ETy (TArr tm mf pi a b)
+unreflect (TArr tm mf pi h1 h2 a b) = ETy (TArr tm mf pi h1 h2 a b)
 unreflect (TAll tm mf k b) = ETy (TAll tm mf k b)
 unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi tm vis pi a b) = ETy (TPi tm vis pi a b)
@@ -2310,7 +2687,7 @@ unreflects (t : ts) = unreflect t : unreflects ts
 'unitBody'; the typing rules use 'nthTy' only on lists of the right length.
 -}
 nthTy :: List Ty -> Nat -> Ty
-nthTy [] _ = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+nthTy [] _ = TMatchability
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
@@ -2327,11 +2704,11 @@ data Arg
 -- | The type of an entry. A coercion entry gives 'unitBody' as junk.
 argTy :: Arg -> Ty
 argTy (ArgTy t) = t
-argTy (ArgCo _) = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+argTy (ArgCo _) = TMatchability
 
 -- | The coercion of an entry. A type entry gives closed reflexive junk.
 argCo :: Arg -> Co
-argCo (ArgTy _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+argCo (ArgTy _) = CoRefl (TMatchability)
 argCo (ArgCo co) = co
 
 {- | The entry at position @x@ of an environment. A position out of range
@@ -2339,7 +2716,7 @@ gives a type entry with 'unitBody' junk, so both projections give the same
 junk as for a wrong entry.
 -}
 argAt :: List Arg -> Nat -> Arg
-argAt [] _ = ArgTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+argAt [] _ = ArgTy (TMatchability)
 argAt (a : _) Zero = a
 argAt (_ : as) (Succ x) = argAt as x
 
@@ -2468,9 +2845,8 @@ idVarsPrefix (Succ d) ts = ArgTy (TVar Zero) : shiftArgs Zero (idVarsPrefix d ts
 
 -- | 'substParamsD' on a kind at local binder depth @d@.
 substParamsKindD :: Nat -> List Arg -> Kind -> Kind
-substParamsKindD _ _ KType = KType
-substParamsKindD _ _ (KUnboxed rep) = KUnboxed rep
-substParamsKindD d ts (KTy a) = KTy (substParamsD d ts a)
+substParamsKindD d ts (KTy KClassSort a) = KTy KClassSort (substParamsD d ts a)
+substParamsKindD d ts (KTy (KClassVal h) a) = KTy (KClassVal (substParamsD d ts h)) (substParamsD d ts a)
 substParamsKindD d ts (KFun m k1 k2) =
     KFun (substParamsD d ts m) (substParamsKindD d ts k1) (substParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k2)
 substParamsKindD d ts (KCoFun t1 t2 k) =
@@ -2482,6 +2858,18 @@ binder, index 0 is the bound variable, depth increments by one, and the
 arguments move up by one. Coercion variables below @d@ stay bound.
 -}
 substParamsD :: Nat -> List Arg -> Ty -> Ty
+substParamsD _ _ TSort = TSort
+substParamsD d ts (TTypeHead st r) = TTypeHead st (substParamsD d ts r)
+substParamsD _ _ TLevity = TLevity
+substParamsD _ _ (TLevVal l) = TLevVal l
+substParamsD _ _ TRuntimeRep = TRuntimeRep
+substParamsD d ts (TRepBoxed l) = TRepBoxed (substParamsD d ts l)
+substParamsD _ _ (TRepScalar sr) = TRepScalar sr
+substParamsD d ts (TRepTuple rs) = TRepTuple (substParamsListD d ts rs)
+substParamsD d ts (TRepSum rs) = TRepSum (substParamsListD d ts rs)
+substParamsD d ts (TStatePrim s) = TStatePrim (substParamsD d ts s)
+substParamsD d ts (TUnboxedTuple rs us) = TUnboxedTuple (substParamsListD d ts rs) (substParamsListD d ts us)
+substParamsD d ts (TUnboxedSum rs us) = TUnboxedSum (substParamsListD d ts rs) (substParamsListD d ts us)
 substParamsD _ _ TMatchability = TMatchability
 substParamsD _ _ TMultiplicity = TMultiplicity
 substParamsD _ _ TMultOne = TMultOne
@@ -2500,7 +2888,7 @@ substParamsD d ts (TSizeSub a b) = TSizeSub (substParamsD d ts a) (substParamsD 
 substParamsD d ts (TDelayed s mf i f) = TDelayed s (substParamsD d ts mf) (substParamsD d ts i) (substParamsD d ts f)
 substParamsD d ts (TSizeArr p b) = TSizeArr (substParamsD d ts p) (substParamsD d ts b)
 substParamsD _ ts (TVar x) = argTy (argAt ts x)
-substParamsD d ts (TArr tm mf pi a b) = TArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts a) (substParamsD d ts b)
+substParamsD d ts (TArr tm mf pi h1 h2 a b) = TArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts h1) (substParamsD d ts h2) (substParamsD d ts a) (substParamsD d ts b)
 substParamsD d ts (TAll tm mf k b) = TAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TExists flag k b) = TExists flag (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TPi tm vis pi a b) = TPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
@@ -2592,6 +2980,22 @@ substParamsCoD d ts (CoTLam tm kco cb) = CoTLam tm (substParamsKCoD d ts kco) (s
 substParamsCoD d ts (CoCoLam e1 e2 cb) = CoCoLam (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoFix ca cb) = CoFix (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoLet pi ca ce cb) = CoLet (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD d ts ce) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoTypeHead st co) = CoTypeHead st (substParamsCoD d ts co)
+substParamsCoD d ts (CoTypeHeadRep co) = CoTypeHeadRep (substParamsCoD d ts co)
+substParamsCoD d ts (CoRepBoxed co) = CoRepBoxed (substParamsCoD d ts co)
+substParamsCoD d ts (CoRepBoxedLev co) = CoRepBoxedLev (substParamsCoD d ts co)
+substParamsCoD d ts (CoRepTuple cs) = CoRepTuple (substParamsCosD d ts cs)
+substParamsCoD d ts (CoRepTupleNth i co) = CoRepTupleNth i (substParamsCoD d ts co)
+substParamsCoD d ts (CoRepSum cs) = CoRepSum (substParamsCosD d ts cs)
+substParamsCoD d ts (CoRepSumNth i co) = CoRepSumNth i (substParamsCoD d ts co)
+substParamsCoD d ts (CoStatePrim co) = CoStatePrim (substParamsCoD d ts co)
+substParamsCoD d ts (CoStatePrimDom co) = CoStatePrimDom (substParamsCoD d ts co)
+substParamsCoD d ts (CoUTuple crs cts) = CoUTuple (substParamsCosD d ts crs) (substParamsCosD d ts cts)
+substParamsCoD d ts (CoUTupleRepNth i co) = CoUTupleRepNth i (substParamsCoD d ts co)
+substParamsCoD d ts (CoUTupleElemNth i co) = CoUTupleElemNth i (substParamsCoD d ts co)
+substParamsCoD d ts (CoUSum crs cts) = CoUSum (substParamsCosD d ts crs) (substParamsCosD d ts cts)
+substParamsCoD d ts (CoUSumRepNth i co) = CoUSumRepNth i (substParamsCoD d ts co)
+substParamsCoD d ts (CoUSumElemNth i co) = CoUSumElemNth i (substParamsCoD d ts co)
 substParamsCoD d ts (CoAbsurd r c1 c2) = CoAbsurd (substParamsCoD d ts r) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 
 -- | 'substParamsCoD' on each coercion of a list.
@@ -2648,6 +3052,15 @@ substParamsRCoD d ts (RCoField j k xs kos es r) =
     RCoField j k (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoSizeArr co r) = RCoSizeArr (substParamsCoD d ts co) (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoSizeArrCod r) = RCoSizeArrCod (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoUTuple rs rcs) = RCoUTuple (substParamsListD d ts rs) (substParamsRCosD d ts rcs)
+substParamsRCoD d ts (RCoUTupleElem i r) = RCoUTupleElem i (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoUSum rs rcs) = RCoUSum (substParamsListD d ts rs) (substParamsRCosD d ts rcs)
+substParamsRCoD d ts (RCoUSumElem i r) = RCoUSumElem i (substParamsRCoD d ts r)
+
+-- | 'substParamsRCoD' on each representational coercion of a list.
+substParamsRCosD :: Nat -> List Arg -> List RCo -> List RCo
+substParamsRCosD _ _ [] = []
+substParamsRCosD d ts (r : rs) = substParamsRCoD d ts r : substParamsRCosD d ts rs
 
 -- | 'substParamsD' on one argument of 'RCoCon'.
 substParamsRArgD :: Nat -> List Arg -> RArg -> RArg
@@ -2763,6 +3176,12 @@ substParamsED _ ts (EVar x) = unreflect (argTy (argAt ts x))
 substParamsED d ts (ELam tm pi a e) = ELam tm (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ELamR tm vis pi a e) = ELamR tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (EIntAdd w a b) = EIntAdd w (substParamsED d ts a) (substParamsED d ts b)
+substParamsED d ts (EPrimOp1 w op a) = EPrimOp1 w op (substParamsED d ts a)
+substParamsED d ts (EPrimOp2 w op a b) = EPrimOp2 w op (substParamsED d ts a) (substParamsED d ts b)
+substParamsED d ts (EUTuple rs us es) = EUTuple (substParamsListD d ts rs) (substParamsListD d ts us) (substParamsEsD d ts es)
+substParamsED d ts (ECaseUTuple e r arm) = ECaseUTuple (substParamsED d ts e) (substParamsD d ts r) (substParamsED d ts arm)
+substParamsED d ts (EUSum rs us i e) = EUSum (substParamsListD d ts rs) (substParamsListD d ts us) i (substParamsED d ts e)
+substParamsED d ts (ECaseUSum e r arms) = ECaseUSum (substParamsED d ts e) (substParamsD d ts r) (substParamsEsD d ts arms)
 substParamsED d ts (EApp f a) = EApp (substParamsED d ts f) (substParamsED d ts a)
 substParamsED d ts (ETLam tm k e) = ETLam tm (substParamsKindD d ts k) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ETApp e t) = ETApp (substParamsED d ts e) (substParamsD d ts t)
@@ -2889,6 +3308,11 @@ iterSubstRCo :: Nat -> List Arg -> RCo -> RCo
 iterSubstRCo _ [] r = r
 iterSubstRCo c (u : us) r = substRCo c (shiftReplN c (argRepl u)) (iterSubstRCo (Succ c) us r)
 
+-- | 'iterSubstRCo' on a list of representational coercions.
+iterSubstRCos :: Nat -> List Arg -> List RCo -> List RCo
+iterSubstRCos _ [] rs = rs
+iterSubstRCos c (u : us) rs = substRCos c (shiftReplN c (argRepl u)) (iterSubstRCos (Succ c) us rs)
+
 -- | 'iterSubstRCo' on one argument of 'RCoCon'.
 iterSubstRArg :: Nat -> List Arg -> RArg -> RArg
 iterSubstRArg _ [] a = a
@@ -2962,7 +3386,13 @@ of the fields that the alternative has bound so far; at the top it is empty.
 See Note [Retained matches] in "DHCore.Dep.Typing".
 -}
 altTy :: List Ty -> List Ty -> List Arg -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
-altTy [] [] _ i d j ts r acc = TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (TPro d j ts (revTys acc)) (shiftTy Zero r)
+altTy [] [] _ i d j ts r acc =
+    TCoArr
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (tConApp d ts))
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (tConApp d ts))
+        i
+        (TPro d j ts (revTys acc))
+        (shiftTy Zero r)
 altTy (altPi : pis) (f : fs) env i d j ts r acc =
     TPi
         ModeP
@@ -2994,9 +3424,8 @@ type PackKindCo k1 k2 package co = RCoPackPush (PackMarker k1) (PackMarker k2) p
 
 -- | Adapt a known witness at the target binder kind. Both cast forms erase.
 adjustPackWitness :: Kind -> Ty -> RCo -> Ty
-adjustPackWitness KType w _ = w
-adjustPackWitness (KUnboxed _) w _ = w
-adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker)))
+adjustPackWitness (KTy KClassSort _) w marker = TCast w (KCoAllDom marker)
+adjustPackWitness (KTy (KClassVal _) _) w marker = TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker)))
 adjustPackWitness (KFun _ _ _) w marker = TCast w (KCoAllDom marker)
 adjustPackWitness (KCoFun _ _ _) w marker = TCast w (KCoAllDom marker)
 
@@ -3005,3 +3434,27 @@ type PushedWitness f k1 b1 k2 w e co = adjustPackWitness k2 w (PackKindCo k1 k2 
 
 -- | The known payload suspended at its target type.
 type PushedPayload f k1 b1 k2 b2 w e co = ECastR e (RCoPackPush (instTy b1 w) (instTy b2 (PushedWitness f k1 b1 k2 w e co)) (EPack (TExists f k1 b1) w e) co)
+
+-- | Codomain classifier of an unboxed tuple elimination arrow: lifted when more fields follow, or the result classifier @hr@ at the last field.
+utupleAltHead :: List Ty -> Ty -> Ty
+utupleAltHead [] hr = hr
+utupleAltHead (_ : _) _ = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+
+-- | Build the curried function type @t_0 -> ... -> t_{n-1} -> r@ for an unboxed tuple elimination arm.
+utupleAltTy :: List Ty -> List Ty -> Ty -> Ty -> Ty
+utupleAltTy [] [] _ r = r
+utupleAltTy (rep : reps) (t : ts) hr r =
+    TArr
+        ModeP
+        (TTm (EMatch Unmatchable))
+        TMultMany
+        (TTypeHead SortType rep)
+        (utupleAltHead reps hr)
+        t
+        (utupleAltTy reps ts hr r)
+utupleAltTy _ _ _ r = r
+
+-- | Wrap each element of an unboxed tuple in its projected representational coercion.
+castUTupleElems :: Nat -> RCo -> List Expr -> List Expr
+castUTupleElems _ _ [] = []
+castUTupleElems i rco (e : es) = ECastR e (RCoUTupleElem i rco) : castUTupleElems (Succ i) rco es

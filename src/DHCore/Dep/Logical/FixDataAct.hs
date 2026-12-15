@@ -151,4 +151,4 @@ data BoundFields sl ps es where
 recursiveArgs :: List Expr -> Expr -> SubList -> SubList
 recursiveArgs [] _ sl = sl
 recursiveArgs (e : es) f sl =
-    SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (EApp f e) (recursiveArgs es f sl)
+    SLCons (RANom (CoRefl TMatchability)) (EApp f e) (recursiveArgs es f sl)

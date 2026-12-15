@@ -22,7 +22,7 @@ import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), SkelTy, skelSubstIndex)
 import DHCore.Dep.Logical.SubAction (actTyAt (..), closeTAtEq, lenSL (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalRuntimeType (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), shiftTyN (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KTyClass (..), Kind (..), LevityVal (..), MatchFlag (..), RArg (..), SortTyCon (..), TermMode (..), Ty (..), shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), RolesSig)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -45,13 +45,13 @@ retInvBaseC ::
         (actTyAt Zero Zero (SLCons DummyK u sl) t)
         (actTyAt Zero (Succ Zero) sl t)
 retInvBaseC sig rt rsig g sl d u cs cs1 (Is t) kt =
-    case Is (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl) of
+    case Is (SLCons (RANom (CoRefl TMatchability)) u sl) of
         Is lst -> case closeTAtEq Zero lst t of
             Refl -> case closeTAtEq (Succ Zero) sl t of
                 Refl ->
                     let k1 = closeLogicalRuntime sig rt (ERet (TCon d) : g) lst t cs1 kt
                      in case kt of
-                            LPrimitiveResult -> case t of
+                            LPrimitiveResult _ -> case t of
                                 TPrim p -> case closeTAtPrim (Succ Zero) sl p of
                                     Refl -> InvRes k1 Refl
                             LLiftedResult kt0 -> case closeEntryAtRet Zero sl (TCon d) of
@@ -64,7 +64,7 @@ retInvBaseC sig rt rsig g sl d u cs cs1 (Is t) kt =
                                             u
                                             (actTyAt Zero (Succ Zero) sl t)
                                             (NTVRet NTVNil)
-                                            (closeLogicalKindPre sig rt g sl [ERet (TCon d)] t KType cs kt0) of
+                                            (closeLogicalKindPre sig rt g sl [ERet (TCon d)] t (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) cs kt0) of
                                             Refl -> InvRes k1 Refl
 
 -- | Carry the closing substitution of the branches past each trailing binder.
@@ -91,7 +91,7 @@ retTel ::
 retTel _ _ _ _ _ _ [] _ _ ys _ _ _ inv cs leaf = leaf ys Refl inv cs
 retTel sig rt g sl skB cas (MkLamB _ _ a : cbs) rB gp ys u f karr inv cs leaf =
     RTRCons
-        ( \(Is v) dv rv -> case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+        ( \(Is v) dv rv -> case Is (RANom (CoRefl TMatchability)) of
             Is k -> case Is (appSL ys (SLCons k u sl)) of
                 Is rest -> case dropTyF Zero Zero ys k u k f sl (shiftTyN (lenSL ys) a) of
                     Refl -> case inv (Is a) (LLiftedResult (arrDomKind karr)) of

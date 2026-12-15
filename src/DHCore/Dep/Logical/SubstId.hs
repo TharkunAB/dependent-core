@@ -62,11 +62,12 @@ import DHCore.Dep.Logical.SubstIdList
 import DHCore.Dep.Logical.SubstTyping (LogicalSubHit (..), LogicalTermHit (..), lshWk (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Params (shiftUnreflect (..))
+import DHCore.Dep.Rel (relWkKind)
 import DHCore.Dep.Retained
 import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
-import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (coWk (..), kindWk (..), rcoWk (..), tyWk (..))
+import DHCore.Dep.Typing hiding (SLTCons, SLTNil)
+import DHCore.Dep.Weaken (coWk (..), kindWk (..), rcoWk (..), runtimeWk (..), tyWk (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -77,7 +78,7 @@ type IdWf :: Sig -> List Entry -> Type
 data IdWf sig g where
     IWNil :: IdWf sig []
     IWType :: IdWf sig g -> IdWf sig (EType KType : g)
-    IWTypeIdx :: IdWf sig g -> IdWf sig (EType (KTy a) : g)
+    IWTypeIdx :: RuntimeType sig (relCtx g) h a -> IdWf sig g -> IdWf sig (EType (KTy (KClassVal h) a) : g)
     IWTerm :: LogicalRuntimeType sig g L0 a -> IdWf sig g -> IdWf sig (ETerm a : g)
     IWRet :: LogicalKind sig g L0 a KType -> IdWf sig g -> IdWf sig (ERet a : g)
     IWTypeR :: LogicalKind sig g L0 a KType -> IdWf sig g -> IdWf sig (ETypeR a : g)
@@ -87,7 +88,7 @@ data IdWf sig g where
 -- | The tail of an 'IdWf'.
 idWfTail :: IdWf sig (en : g) -> IdWf sig g
 idWfTail (IWType w) = w
-idWfTail (IWTypeIdx w) = w
+idWfTail (IWTypeIdx _ w) = w
 idWfTail (IWTerm _ w) = w
 idWfTail (IWRet _ w) = w
 idWfTail (IWTypeR _ w) = w
@@ -129,7 +130,7 @@ lrtWk ::
     LogicalRuntimeType sig g L0 t ->
     LogicalRuntimeType sig (b : g) L0 (shiftTy Zero t)
 lrtWk sig g t (LLiftedResult k) = LLiftedResult (logicalKindWk sig Zero g t InsZ k)
-lrtWk _ _ _ LPrimitiveResult = LPrimitiveResult
+lrtWk _ _ _ (LPrimitiveResult ip) = LPrimitiveResult ip
 
 -- | Weaken a typed list by one entry at the head of the target. See Note [The identity typed list].
 wkSub ::
@@ -157,11 +158,11 @@ idHit ::
     foreach (sig :: Sig) (g :: List Entry) (en :: Entry) ->
     IdWf sig (en : g) ->
     Hit sig (en : g) (idK en) (idE en) (shiftEntry Zero en)
-idHit _ _ (EType KType) (IWType _) = HitType (Is (TVar Zero)) (KVarT EHere)
-idHit _ _ (EType (KTy _)) (IWTypeIdx _) = HitType (Is (TVar Zero)) (KVarT EHere)
+idHit _ _ (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (IWType _) = HitType (Is (TVar Zero)) (KVarT EHere WKHeadSort)
+idHit sig g (EType (KTy (KClassVal _) a)) (IWTypeIdx rt _) = HitType (Is (TVar Zero)) (KVarT EHere (WKHeadVal (runtimeWk sig Zero (relCtx g) a InsZ rt)))
 idHit _ _ (ETerm _) (IWTerm _ _) = HitTerm (Is (EVar Zero)) (TyVar EHere)
 idHit _ _ (ERet _) (IWRet _ _) = HitRet (Is (EVar Zero)) (TyVarR EHere)
-idHit _ _ (ETypeR _) (IWTypeR _ _) = HitTypeR (Is (TVar Zero)) (KVarTR EHere) (TyVarTR EHere)
+idHit sig g (ETypeR a) (IWTypeR ka _) = HitTypeR (Is (TVar Zero)) (KVarTR EHere (RuntimeType (KRepBoxed KLevVal) (kindWk sig Zero (relCtx g) a InsZ (relWkKind g (logicalToHasKind sig ka))))) (TyVarTR EHere)
 idHit _ _ (ECoer _ _) (IWCoer _) = HitCoer (Is (CoVar Zero)) (CVar EHere)
 idHit _ _ (ECoerR _ _) (IWCoerR _) = HitRep (Is (RCoVar Zero)) (RCVar EHere)
 
@@ -170,8 +171,8 @@ idLth ::
     foreach (sig :: Sig) (g :: List Entry) (en :: Entry) ->
     IdWf sig (en : g) ->
     LogicalTypeHit sig (en : g) (idE en) (shiftEntry Zero en)
-idLth _ _ (EType KType) (IWType _) = LTHType (Is (TVar Zero)) Refl (LKVarT EHere)
-idLth _ _ (EType (KTy _)) (IWTypeIdx _) = LTHIdx
+idLth _ _ (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (IWType _) = LTHType (Is (TVar Zero)) Refl (LKVarT EHere)
+idLth _ _ (EType (KTy (KClassVal _) _)) (IWTypeIdx _ _) = LTHIdx
 idLth _ _ (ETerm _) (IWTerm _ _) = LTHTerm
 idLth _ _ (ERet _) (IWRet _ _) = LTHRet
 idLth _ _ (ETypeR _) (IWTypeR _ _) = LTHTypeR
@@ -183,8 +184,8 @@ idLtm ::
     foreach (sig :: Sig) (g :: List Entry) (en :: Entry) ->
     IdWf sig (en : g) ->
     LogicalTermHit sig (en : g) (idE en) (shiftEntry Zero en)
-idLtm _ _ (EType KType) (IWType _) = LTMType
-idLtm _ _ (EType (KTy _)) (IWTypeIdx _) = LTMType
+idLtm _ _ (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (IWType _) = LTMType
+idLtm _ _ (EType (KTy (KClassVal _) _)) (IWTypeIdx _ _) = LTMType
 idLtm sig g (ETerm a) (IWTerm rt _) = LTMTerm (LTyVar EHere (lrtWk sig g a rt))
 idLtm sig g (ERet a) (IWRet k _) = LTMRet (LTyVarR EHere (logicalKindWk sig Zero g a InsZ k))
 idLtm sig g (ETypeR a) (IWTypeR k _) = LTMTypeR (LTyVarTR EHere (logicalKindWk sig Zero g a InsZ k))

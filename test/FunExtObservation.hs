@@ -37,12 +37,12 @@ import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), 
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Logical.Positivity (DeclBoundTy (..), LogicalParamKinds (..), LogicalSig, StrictPosCon (..), StrictPosCons (..), StrictPosDecl (..), StrictPosDecls (..), StrictPosSlots (..), StrictPosTy (..), UniformSelfArgs (..))
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), mkLogicalWfSig)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalRuntimeTypeH (..), LogicalSlotsOk (..), mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), conJoinNom, confluenceNom, fromConNom, parNomRefl)
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..), shiftCo (..), substCo (..), termRepl (..))
-import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotsOk, SlotsOkM (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, KVal, Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), TypeHeadLifted, reflect (..), shiftCo (..), substCo (..), termRepl (..))
+import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), IsConcreteLev (..), IsConcreteRep (..), KArgs (..), LookupEntry (..), SlotsOk, SlotsOkM (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..), liftedResult)
 import DHCore.Dep.Untyped (U (..))
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
@@ -117,7 +117,7 @@ recoverBetaTree = reachesObservedTree oneTree (observeSym betaObservation)
 
 -- | Type a successor of a closed Nat term.
 typeNatSucc :: HasType natSig [] e (TCon Zero) -> HasType natSig [] (natSucc e) (TCon Zero)
-typeNatSucc e = TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil (SlotsField e SlotsNil)
+typeNatSucc e = TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil (SlotsField (KCon LHere) e SlotsNil)
 
 -- | Type zero in the empty context.
 typeNatZero :: HasType natSig [] natZero (TCon Zero)
@@ -125,7 +125,7 @@ typeNatZero = natValueHasType Zero LHere
 
 -- | The term with the beta redex is a closed Nat term.
 closedBetaTerm :: HasType natSig [] betaTerm (TCon Zero)
-closedBetaTerm = typeNatSucc (TyApp (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)) typeNatZero)
+closedBetaTerm = typeNatSucc (TyApp (TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyVar EHere) (fTyTCon Zero) (liftedResult (KCon LHere))) typeNatZero)
 
 -- | Its reduct is a closed term of the same type.
 closedBetaReduct :: HasType natSig [] (natSucc natZero) (TCon Zero)
@@ -145,7 +145,7 @@ settlementObservations :: AllObservations natSig (eraseE (natSucc natZero)) (era
 settlementObservations = sameTreeObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm) recoverSettlement
 
 -- | The logical arrow over the test Nat declaration.
-type LogicalNatArrow = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)
+type LogicalNatArrow = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero)
 
 -- | The identity lambda at the logical Nat arrow.
 logicalNatIdentity :: Expr
@@ -153,7 +153,7 @@ logicalNatIdentity = ELam ModeL TMultMany (TCon Zero) (EVar Zero)
 
 -- | The identity can be typed both at the top level and under another lambda.
 logicalNatIdentityType :: HasType natSig g logicalNatIdentity LogicalNatArrow
-logicalNatIdentityType = TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)
+logicalNatIdentityType = TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyVar EHere) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | Apply the identity lambda to a canonical Nat argument.
 logicalNatApplication :: Nat -> Expr
@@ -164,12 +164,12 @@ logicalNatApplicationType :: foreach (n :: Nat) -> HasType natSig [] (logicalNat
 logicalNatApplicationType n = TyApp logicalNatIdentityType (natValueHasType n LHere)
 
 -- | The reflected argument has Nat as its index kind.
-closedNatValueKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (natValue Zero n)) (KTy (TCon Zero))
+closedNatValueKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (natValue Zero n)) (KVal (TCon Zero))
 closedNatValueKind n = natValueHasKind n LHere
 
 -- | The reflected application has the same index kind as its argument.
-logicalNatApplicationKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (logicalNatApplication n)) (KTy (TCon Zero))
-logicalNatApplicationKind n = KTm (toIrrel (logicalNatApplicationType n)) Refl
+logicalNatApplicationKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (logicalNatApplication n)) (KVal (TCon Zero))
+logicalNatApplicationKind n = KTm (toIrrel (logicalNatApplicationType n)) (liftedResult (KCon LHere)) Refl
 
 -- | After reflection, the application and its numeral agree at every depth.
 logicalNatApplicationObservations ::
@@ -200,7 +200,7 @@ forwardedNatIdentity = ELam ModeL TMultMany (TCon Zero) (EApp logicalNatIdentity
 -- | The forwarding lambda has the same closed logical arrow type.
 forwardedNatIdentityType :: HasType natSig [] forwardedNatIdentity LogicalNatArrow
 forwardedNatIdentityType =
-    TyLam KMultMany (KCon LHere) (TyApp logicalNatIdentityType (TyVar EHere)) (fTyTCon Zero)
+    TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyApp logicalNatIdentityType (TyVar EHere)) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | Each application preserves the settlement of its own argument.
 relatedNatIdentities :: GroundRelatedApplications natSig NatDatatype Zero NatDatatype Zero logicalNatIdentity forwardedNatIdentity
@@ -226,7 +226,7 @@ constantNatZero = ELam ModeL TMultMany (TCon Zero) natZero
 -- | The constant lambda has the same type as the identities.
 constantNatZeroType :: HasType natSig [] constantNatZero LogicalNatArrow
 constantNatZeroType =
-    TyLam KMultMany (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero)
+    TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | Identity and constant zero disagree at input one and depth one.
 identityConstantNatApart :: GroundArrowObservations natSig NatDatatype Zero (eraseE logicalNatIdentity) (eraseE constantNatZero) -> Void
@@ -282,8 +282,9 @@ logicalBetaTerm =
         (LThere LHere)
         LKArgsNil
         ( LSlotsField
+            (KCon LHere)
             ( LTyApp
-                (LTyLam KMultMany logicalNatKind (LTyVar EHere (LLiftedResult logicalNatKind)) (fTyTCon Zero))
+                (LTyLam KMultMany logicalNatKind (LTyVar EHere (LLiftedResult logicalNatKind)) (fTyTCon Zero) (LLiftedResultH logicalNatKind))
                 (LTyCon LHere LHere LKArgsNil LSlotsNil)
             )
             LSlotsNil

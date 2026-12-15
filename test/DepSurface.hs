@@ -441,6 +441,58 @@ testLosslessSurfaceForms =
             BytesErr _ -> False
      in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab && exprCongParsed && exprCongElab && linearParsed && linearElab
 
+-- | Lossless Option A2 forms in @.dhs@: @TYPE r@, @RuntimeRep@, @Levity@, @State#@, @UTuple#@/@USum#@, @primop1@/@primop2@, @ArrHead@, and coercions.
+dhsOptionA2Module :: String
+dhsOptionA2Module =
+    unlines
+        [ "data Bool where { False :: Bool; True :: Bool; };"
+        , "newtype WrapBool = MkWrapBool Bool;"
+        , "def negI :: Int# -> Int# = \\(x :: Int#) -> @primop1 64 intNeg x;"
+        , "def addI :: Int# -> Int# -> Int# = \\(x :: Int#) -> \\(y :: Int#) -> @primop2 64 intArith add x y;"
+        , "def ordA :: Int# = @primop1 64 ord (lit char 65);"
+        , "def xorW16 :: Word16# = @primop2 64 wordSBit 16 xor (lit word16 15) (lit word16 6);"
+        , "def addrOff :: Addr# = @primop2 64 addrPlus (lit addr 0) (lit int 8);"
+        , "def useSolo :: Bool -> Solo# Bool = \\(b :: Bool) -> @solo b;"
+        , "def useUTuple0 :: Bool = @caseUTuple (@utuple {} {} {}) Bool True;"
+        , "def useUTuple2 :: Bool = @caseUTuple (@utuple { IntRep; BoxedRep Lifted } { Int#; Bool } { lit int 7; True }) Bool (\\(x :: Int#) -> \\(b :: Bool) -> b);"
+        , "def useUSum2 :: Bool = @caseUSum (@usum { IntRep; BoxedRep Lifted } { Int#; Bool } 1 False) Bool { \\(x :: Int#) -> True; \\(b :: Bool) -> b };"
+        , "def useState :: forall (s :: Type). State# s -> State# s = /\\(s :: Type) -> \\(st :: State# s) -> cast st (statePrim (refl s));"
+        , "def useRepHead :: forall (r1 :: RuntimeRep) (r2 :: RuntimeRep) (a1 :: TYPE r1) (a2 :: TYPE r2). (c :: a1 ~@(TYPE r1) @(TYPE r2) a2) => (forall (b :: TYPE r1). Bool) -> (forall (b :: TYPE r2). Bool) = /\\(r1 :: RuntimeRep) -> /\\(r2 :: RuntimeRep) -> /\\(a1 :: TYPE r1) -> /\\(a2 :: TYPE r2) -> \\~(c :: a1 ~ a2) -> \\(f :: forall (b :: TYPE r1). Bool) -> cast f (allD (refl [Unmatchable]) (b :: kty (typeHead (typeHeadRep (kindDom (kkind c))))) (refl Bool));"
+        , "def useRepPolyTy :: forall (r :: RuntimeRep) (a :: TYPE r). ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool -> ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool = /\\(r :: RuntimeRep) -> /\\(a :: TYPE r) -> \\(f :: ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool) -> f;"
+        , "def useUTupleRCo :: UTuple# { IntRep; BoxedRep Lifted } { Int#; WrapBool } -> UTuple# { IntRep; BoxedRep Lifted } { Int#; Bool } = \\(p :: UTuple# { IntRep; BoxedRep Lifted } { Int#; WrapBool }) -> castR p (utupleRCo { IntRep; BoxedRep Lifted } { refl Int#; new WrapBool });"
+        , "def useUSumRCo :: USum# { IntRep; BoxedRep Lifted } { Int#; WrapBool } -> USum# { IntRep; BoxedRep Lifted } { Int#; Bool } = \\(s :: USum# { IntRep; BoxedRep Lifted } { Int#; WrapBool }) -> castR s (usumRCo { IntRep; BoxedRep Lifted } { refl Int#; new WrapBool });"
+        ]
+
+-- | Negative Option A2 @.dhs@ controls: rep-poly lambda and unboxed ELamR/ELet/EFix.
+dhsOptionA2BadRepPoly, dhsOptionA2BadRetUnboxed, dhsOptionA2BadLetUnboxed, dhsOptionA2BadFixUnboxed :: String
+dhsOptionA2BadRepPoly =
+    "def bad :: forall (r :: RuntimeRep) (a :: TYPE r). ArrHead [Unmatchable] Many (TYPE r) (TYPE r) a a = /\\(r :: RuntimeRep) -> /\\(a :: TYPE r) -> \\(x :: a) -> x;"
+dhsOptionA2BadRetUnboxed =
+    "def bad :: foreach (x :: Int#) -> Int# = \\foreach (x :: Int#) -> x;"
+dhsOptionA2BadLetUnboxed =
+    "def bad :: Int# = let (x :: Int#) = lit int 1 in x;"
+dhsOptionA2BadFixUnboxed =
+    "def bad :: Int# = fix (x :: Int#) -> x;"
+
+-- | Check that Option A2 @.dhs@ forms parse, elaborate, and reject negative controls.
+testOptionA2SurfaceForms :: Bool
+testOptionA2SurfaceForms =
+    let posParsed = case parseFile (strToBytes dhsOptionA2Module) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        posElab = case elaborateModuleBytes (strToBytes dhsOptionA2Module) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+        rej src = case elaborateModuleBytes (strToBytes src) of
+            BytesErr (BytesElabErr _) -> True
+            _ -> False
+     in posParsed
+            && posElab
+            && rej dhsOptionA2BadRepPoly
+            && rej dhsOptionA2BadRetUnboxed
+            && rej dhsOptionA2BadLetUnboxed
+            && rej dhsOptionA2BadFixUnboxed
+
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]
 surfaceTests =
@@ -477,4 +529,5 @@ surfaceTests =
     , ("Surface.Comb end-to-end verified bytes witness on BoolNot", testBoolNotEndToEndTheorems)
     , ("Surface lossless forms: families, caseRaw/caseMatch/caseLit, primitives, and module-only parseFile", testLosslessSurfaceForms)
     , ("Surface %L and Size/ExtSize/SubCov/SubContra/ECloseCo .dhs parse, elaborate, and reject ill-polarized controls", testLogicalAndSizedSurfaceForms)
+    , ("Surface Option A2: TYPE r, RuntimeRep, UTuple#/USum#, primop1/primop2, ArrHead, and negative controls", testOptionA2SurfaceForms)
     ]

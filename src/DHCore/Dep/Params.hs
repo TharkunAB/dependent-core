@@ -194,7 +194,19 @@ shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
 -- | A shift moves into the canonical expression of a type.
 shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
 shiftUnreflect _ (TVar _) = Refl
-shiftUnreflect _ (TArr _ _ _ _ _) = Refl
+shiftUnreflect _ TSort = Refl
+shiftUnreflect _ (TTypeHead _ _) = Refl
+shiftUnreflect _ TLevity = Refl
+shiftUnreflect _ (TLevVal _) = Refl
+shiftUnreflect _ TRuntimeRep = Refl
+shiftUnreflect _ (TRepBoxed _) = Refl
+shiftUnreflect _ (TRepScalar _) = Refl
+shiftUnreflect _ (TRepTuple _) = Refl
+shiftUnreflect _ (TRepSum _) = Refl
+shiftUnreflect _ (TStatePrim _) = Refl
+shiftUnreflect _ (TUnboxedTuple _ _) = Refl
+shiftUnreflect _ (TUnboxedSum _ _) = Refl
+shiftUnreflect _ (TArr _ _ _ _ _ _ _) = Refl
 shiftUnreflect _ (TAll _ _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
 shiftUnreflect _ (TPi _ _ _ _ _) = Refl
@@ -268,7 +280,19 @@ substUnreflect ::
     unreflect (reflect e0) :~: e0 ->
     substE c (cohEvidence k0 e0) (unreflect t) :~: unreflect (substTy c (cohEvidence k0 e0) t)
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
-substUnreflect _ _ _ (TArr _ _ _ _ _) _ = Refl
+substUnreflect _ _ _ TSort _ = Refl
+substUnreflect _ _ _ (TTypeHead _ _) _ = Refl
+substUnreflect _ _ _ TLevity _ = Refl
+substUnreflect _ _ _ (TLevVal _) _ = Refl
+substUnreflect _ _ _ TRuntimeRep _ = Refl
+substUnreflect _ _ _ (TRepBoxed _) _ = Refl
+substUnreflect _ _ _ (TRepScalar _) _ = Refl
+substUnreflect _ _ _ (TRepTuple _) _ = Refl
+substUnreflect _ _ _ (TRepSum _) _ = Refl
+substUnreflect _ _ _ (TStatePrim _) _ = Refl
+substUnreflect _ _ _ (TUnboxedTuple _ _) _ = Refl
+substUnreflect _ _ _ (TUnboxedSum _ _) _ = Refl
+substUnreflect _ _ _ (TArr _ _ _ _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TAll _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
 substUnreflect _ _ _ (TPi _ _ _ _ _) _ = Refl
@@ -992,7 +1016,19 @@ substParamsUnreflectD ::
     foreach (d :: Nat) (ts :: List Arg) (u :: Ty) ->
     substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)
 substParamsUnreflectD _ _ (TVar _) = Refl
-substParamsUnreflectD _ _ (TArr _ _ _ _ _) = Refl
+substParamsUnreflectD _ _ TSort = Refl
+substParamsUnreflectD _ _ (TTypeHead _ _) = Refl
+substParamsUnreflectD _ _ TLevity = Refl
+substParamsUnreflectD _ _ (TLevVal _) = Refl
+substParamsUnreflectD _ _ TRuntimeRep = Refl
+substParamsUnreflectD _ _ (TRepBoxed _) = Refl
+substParamsUnreflectD _ _ (TRepScalar _) = Refl
+substParamsUnreflectD _ _ (TRepTuple _) = Refl
+substParamsUnreflectD _ _ (TRepSum _) = Refl
+substParamsUnreflectD _ _ (TStatePrim _) = Refl
+substParamsUnreflectD _ _ (TUnboxedTuple _ _) = Refl
+substParamsUnreflectD _ _ (TUnboxedSum _ _) = Refl
+substParamsUnreflectD _ _ (TArr _ _ _ _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TAll _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
 substParamsUnreflectD _ _ (TPi _ _ _ _ _) = Refl

@@ -67,6 +67,7 @@ import DHCore.Dep.AppendixC.Telescopes (
 import DHCore.Dep.Params (addNatSuccR)
 import DHCore.Dep.Syntax (
     Co,
+    KVal,
     Kind (..),
     Repl,
     RetVis,
@@ -259,7 +260,7 @@ data TeleCevOk sig g vs ds where
     TCSnocPi ::
         foreach (vs :: List TeleVal) (ds :: List TeleEntry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (t :: Ty) ->
         TeleCevOk sig g vs ds ->
-        HasKind sig g t (KTy (applyTeleVals ds vs a)) ->
+        HasKind sig g t (KVal (applyTeleVals ds vs a)) ->
         TeleCevOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TelePi tm vis mp a])
     TCSnocCo ::
         foreach (vs :: List TeleVal) (ds :: List TeleEntry) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (rt :: Ty) (co :: Co) ->
@@ -445,7 +446,7 @@ symEq Refl = Refl
 -- | Lemma C.21 (Cev prepend relevant type): prepend a 'TelePi' binder to 'TeleCevOk'.
 teleCevConsPi ::
     foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (t :: Ty) (vs :: List TeleVal) (ds :: List TeleEntry) ->
-    HasKind sig g t (KTy a) ->
+    HasKind sig g t (KVal a) ->
     TeleCevOk sig g vs (substTele Zero (typeRepl t) ds) ->
     TeleCevOk sig g (TVTy t : vs) (TelePi tm vis mp a : ds)
 teleCevConsPi sig g tm vis mp a t vs ds ht cev =

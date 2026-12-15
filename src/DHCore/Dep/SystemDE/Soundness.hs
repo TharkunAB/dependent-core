@@ -1004,6 +1004,9 @@ substRVarZeroShiftOne c e = go c e
     go k (RFix b) = case go (Succ k) b of Refl -> Refl
     go k (RIntAdd _ a b) = case go k a of
         Refl -> case go k b of Refl -> Refl
+    go k (RPrimOp1 _ _ a) = case go k a of Refl -> Refl
+    go k (RPrimOp2 _ _ a b) = case go k a of
+        Refl -> case go k b of Refl -> Refl
     go k (RCaseLit sc _ arms def) = case go k sc of
         Refl -> case goList (Succ k) arms of
             Refl -> case go (Succ k) def of Refl -> Refl

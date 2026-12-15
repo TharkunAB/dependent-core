@@ -22,12 +22,12 @@ signature :: Sig
 signature =
     [ MkDecl [] [MkCon []]
     , MkNewDecl [] (TCon Zero)
-    , MkDecl [KType, KType] [MkCon [SField TMultMany (TVar (Succ Zero)), SField TMultMany (TVar (Succ Zero))]]
+    , MkDecl [kType, kType] [MkCon [SField TMultMany (TVar (Succ Zero)), SField TMultMany (TVar (Succ Zero))]]
     , MkNewDecl
-        [KType]
+        [kType]
         ( TExists
             ExplicitExists
-            KType
+            kType
             (tConApp (Succ (Succ Zero)) [TVar (Succ Zero), TVar Zero])
         )
     ]
@@ -36,7 +36,7 @@ signature =
 probe :: foreach (sig :: Sig) (n :: Nat) (param :: RCo) -> Maybe Bool
 probe sig n param = do
     RCoChecked ws rt (MkLeastRoles rs _) s1 s2 dp <- checkRCoClosed sig param
-    Found (MkNewDecl [KType] (TExists flag KType (TApp (TApp (TCon f) (TVar (Succ Zero))) (TVar Zero)))) decl <- lookupAt sig n
+    Found (MkNewDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] (TExists flag (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TApp (TApp (TCon f) (TVar (Succ Zero))) (TVar Zero)))) decl <- lookupAt sig n
     Found [RRep] ln <- lookupAt rt n
     Found [RRep, RRep] lf <- lookupAt rt f
     let cr = checkRolesOf sig ws
@@ -45,8 +45,8 @@ probe sig n param = do
         payload = ECon f Zero [s1, w] [TagTm, TagTm] [] [] [ECastR z (RCoSym param), z]
         b1 = tConApp f [shiftTy Zero s1, TVar Zero]
         b2 = tConApp f [shiftTy Zero s2, TVar Zero]
-        src = TExists flag KType b1
-        tgt = TExists flag KType b2
+        src = TExists flag (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b1
+        tgt = TExists flag (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b2
         path = RCoTrans (RCoSym (RCoNew n [s1])) (RCoTrans (RCoCon n [RARep param]) (RCoNew n [s2]))
         cast = ECastR (EPack src w payload) path
         body =
@@ -55,16 +55,16 @@ probe sig n param = do
                 (EVar Zero)
                 (TCon Zero)
                 [ELam ModeP TMultMany (TCon Zero) (ELam ModeP TMultMany (TVar (Succ (Succ Zero))) (EVar (Succ Zero)))]
-    k1 <- checkKind sig cr [] s1 KType
-    k2 <- checkKind sig cr [] s2 KType
-    target <- checkKind sig cr [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType
-    kb1 <- checkKind sig cr [EType KType] (tConApp f [shiftTy Zero s1, TVar Zero]) KType
-    kb2 <- checkKind sig cr [EType KType] (tConApp f [shiftTy Zero s2, TVar Zero]) KType
-    kw <- checkKind sig cr [] w KType
+    k1 <- checkKind sig cr [] s1 kType
+    k2 <- checkKind sig cr [] s2 kType
+    target <- checkKind sig cr [] (TAll ModeP (TTm (EMatch Unmatchable)) kType (tConApp f [shiftTy Zero s2, TVar Zero])) kType
+    kb1 <- checkKind sig cr [EType kType] (tConApp f [shiftTy Zero s1, TVar Zero]) kType
+    kb2 <- checkKind sig cr [EType kType] (tConApp f [shiftTy Zero s2, TVar Zero]) kType
+    kw <- checkKind sig cr [] w kType
     de <- check sig cr [] payload (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w)
     dcast <- check sig cr [] cast tgt
     dpack <- check sig cr [] (EPack src w payload) src
-    ktgt <- checkKind sig cr [] tgt KType
+    ktgt <- checkKind sig cr [] tgt kType
     generalOpening <- check sig cr [] (EUnpack TMultMany tgt cast (TCon Zero) body) (TCon Zero)
     let replayed = case eval sig ws 80 (EUnpack TMultMany tgt cast (TCon Zero) body) generalOpening of
             Evaluated result _ _ final -> result == z && derivSize final > 0
@@ -75,7 +75,7 @@ probe sig n param = do
         loop = EFix tgt (EVar Zero)
         captured = ELet TMultMany tgt loop (ELam ModeP TMultMany (TCon Zero) (shiftE Zero demand))
     dd <- check sig cr [] closedDemand (TCon Zero)
-    suspended <- check sig cr [] captured (TArr ModeP unmatchableTy TMultMany (TCon Zero) (TCon Zero))
+    suspended <- check sig cr [] captured (tArrLifted ModeP unmatchableTy TMultMany (TCon Zero) (TCon Zero))
     let observing = case eval sig ws 80 closedDemand dd of
             Evaluated result _ _ final -> result == z && derivSize final > 0 && evalRTerm 80 (eraseTerm closedDemand) == Just (eraseTerm z)
             OutOfFuel _ _ _ -> False
@@ -90,7 +90,7 @@ probe sig n param = do
         (gamma, PackageView (Is w2) (Is e2) _ _ Refl) -> do
             general <- case progress sig ws payload de of
                 Next _ _ -> pure False
-                Done value -> case transportPackageValue sig flag KType b1 KType b2 w payload path ws value dpack ktgt gamma of
+                Done value -> case transportPackageValue sig flag (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b2 w payload path ws value dpack ktgt gamma of
                     PackageView (Is w3) (Is e3) _ de3 Refl ->
                         let template = RCoPackPush (TCon Zero) (TCon Zero) (EPack src w payload) path
                             private = case checkRCoClosed sig template of
@@ -99,7 +99,13 @@ probe sig n param = do
                          in case eval sig ws 80 e3 de3 of
                                 OutOfFuel _ _ _ -> pure False
                                 Evaluated value3 _ _ dv3 ->
-                                    pure (private && derivSize dv3 > 0 && w3 == w && eraseTerm e3 == eraseTerm cast && evalRTerm 80 (eraseTerm value3) == evalRTerm 80 (eraseTerm cast))
+                                    pure
+                                        ( private
+                                            && derivSize dv3 > 0
+                                            && w3 == adjustPackWitness kType w (RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) kType TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) kType TMatchability) (EPack src w payload) path)
+                                            && eraseTerm e3 == eraseTerm cast
+                                            && evalRTerm 80 (eraseTerm value3) == evalRTerm 80 (eraseTerm cast)
+                                        )
             let opened = EUnpackPack TMultMany tgt w2 e2 body
             openedProof <- check sig cr [] opened (TCon Zero)
             case eval sig ws 80 opened openedProof of

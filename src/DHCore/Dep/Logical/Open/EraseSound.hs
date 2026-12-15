@@ -341,7 +341,7 @@ slotsTypes (SlotsEq _ rest) = slotsTypes rest
 slotsTypes (SlotsEqR _ rest) = slotsTypes rest
 slotsTypes (SlotsPrim de rest) = FTCons de (slotsTypes rest)
 slotsTypes (SlotsSizeOrd _ rest) = slotsTypes rest
-slotsTypes (SlotsField de rest) = FTCons de (slotsTypes rest)
+slotsTypes (SlotsField _ de rest) = FTCons de (slotsTypes rest)
 
 -- | A source reduction to @v@ through cast layers.
 type CastPath :: Sig -> Expr -> Expr -> Type
@@ -597,7 +597,7 @@ eraseProofCasesL sig (LTyMultMul dp dq) = case eraseProofCasesL sig dp of
     SomePE pp -> case eraseProofCasesL sig dq of
         SomePE pq -> SomePE (PEMultMul pp pq)
 eraseProofCasesL _ LTyLit = SomePE PELit
-eraseProofCasesL sig (LTyLam _ _ de _) = case eraseProofCasesL sig de of
+eraseProofCasesL sig (LTyLam _ _ de _ _) = case eraseProofCasesL sig de of
     SomePE pb -> SomePE (PELam pb)
 eraseProofCasesL sig (LTyLamR _ _ _ de) = case eraseProofCasesL sig de of
     SomePE pb -> SomePE (PELamR pb)
@@ -623,11 +623,11 @@ eraseProofCasesL sig (LTyCoApp de _) = case eraseProofCasesL sig de of
     SomePE pf -> SomePE (PECoApp pf)
 eraseProofCasesL sig (LTyCoAppR de _) = case eraseProofCasesL sig de of
     SomePE pf -> SomePE (PECoAppR pf)
-eraseProofCasesL sig (LTyCastPrim de _) = case eraseProofCasesL sig de of
+eraseProofCasesL sig (LTyCastPrim de _ _) = case eraseProofCasesL sig de of
     SomePE pe -> SomePE (PECast pe)
 eraseProofCasesL sig (LTyCast de _ _) = case eraseProofCasesL sig de of
     SomePE pe -> SomePE (PECast pe)
-eraseProofCasesL sig (LTyCastRPrim de _) = case eraseProofCasesL sig de of
+eraseProofCasesL sig (LTyCastRPrim de _ _) = case eraseProofCasesL sig de of
     SomePE pe -> SomePE (PECastR pe)
 eraseProofCasesL sig (LTyCastR de _ _) = case eraseProofCasesL sig de of
     SomePE pe -> SomePE (PECastR pe)
@@ -659,7 +659,7 @@ eraseProofCasesL sig (LTyLet _ _ de db _ _) = case eraseProofCasesL sig de of
     SomePE pe -> case eraseProofCasesL sig db of
         SomePE pb -> SomePE (PELet pe pb)
 eraseProofCasesL _ (LTyAbsurd _ _ _) = SomePE PEAbsurd
-eraseProofCasesL _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = SomePE PEFix
+eraseProofCasesL _ (LTyFixNat{}) = SomePE PEFix
 eraseProofCasesL _ (LTyFixNatR{}) = SomePE PEFix
 eraseProofCasesL _ (LTyFixData{}) = SomePE PEFix
 eraseProofCasesL sig (LTy0To1 d0) = eraseProofCasesL sig d0
@@ -673,7 +673,7 @@ eraseSlotsL sig (LSlotsEqR _ rest) = eraseSlotsL sig rest
 eraseSlotsL sig (LSlotsPrim de rest) = case eraseProofCasesL sig de of
     SomePE pe -> case eraseSlotsL sig rest of
         SomePEList pes -> SomePEList (PECons pe pes)
-eraseSlotsL sig (LSlotsField de rest) = case eraseProofCasesL sig de of
+eraseSlotsL sig (LSlotsField _ de rest) = case eraseProofCasesL sig de of
     SomePE pe -> case eraseSlotsL sig rest of
         SomePEList pes -> SomePEList (PECons pe pes)
 
@@ -685,7 +685,7 @@ eraseLitsL sig (LLBCons de rest) = case eraseProofCasesL sig de of
         SomePEList pes -> SomePEList (PECons pe pes)
 
 -- | 'eraseProofCasesL' on the alternatives of 'LTyCase'.
-eraseAltsL :: foreach (sig :: Sig) -> LogicalAltsOk sig g q alts cs ts r -> SomePEList sig alts
+eraseAltsL :: foreach (sig :: Sig) -> LogicalAltsOk sig g q alts cs ts hr r -> SomePEList sig alts
 eraseAltsL _ LAltsNil = SomePEList PENil
 eraseAltsL sig (LAltsCons _ de rest) = case eraseProofCasesL sig de of
     SomePE pe -> case eraseAltsL sig rest of

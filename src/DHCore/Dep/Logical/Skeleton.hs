@@ -268,6 +268,7 @@ import DHCore.Dep.Sig (
     Sig,
     Slot (..),
     composeRole (..),
+    declKind (..),
     declParams (..),
     lookupAlgInd (..),
     lookupUnique,
@@ -281,10 +282,14 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
+    KType,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo,
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
     applyTyArgs (..),
@@ -296,13 +301,16 @@ import DHCore.Dep.Syntax (
     revTys (..),
     shiftTy (..),
     shiftTys (..),
+    substKind (..),
     substParams (..),
     substParamsD (..),
+    substParamsKindD (..),
     tConApp (..),
     tConSpine (..),
     tConSpineAcc (..),
     termModeTag (..),
     tyArgs (..),
+    typeRepl (..),
  )
 import DHCore.Dep.Typing (
     CoHas,
@@ -345,6 +353,7 @@ import DHCore.Dep.Untyped (
     substParamsUs (..),
     substU (..),
     substUs (..),
+    uBullet (..),
     uConApp (..),
  )
 import Data.Kind (Type)
@@ -438,7 +447,17 @@ primFromTag (Succ Zero) = PChar
 primFromTag (Succ (Succ Zero)) = PWord
 primFromTag (Succ (Succ (Succ Zero))) = PFloat
 primFromTag (Succ (Succ (Succ (Succ Zero)))) = PDouble
+primFromTag (Succ (Succ (Succ (Succ (Succ Zero))))) = PByteArray
 primFromTag (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) = PUnit
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) = PAddr
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) = PInt8
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) = PInt16
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) = PInt32
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) = PInt64
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) = PWord8
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) = PWord16
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) = PWord32
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) = PWord64
 primFromTag _ = PByteArray
 
 -- | 'primFromTag' recovers every 'PrimTy' from 'primTypeTag'.
@@ -450,6 +469,15 @@ primFromTagTag PFloat = Refl
 primFromTagTag PDouble = Refl
 primFromTagTag PByteArray = Refl
 primFromTagTag PUnit = Refl
+primFromTagTag PAddr = Refl
+primFromTagTag PInt8 = Refl
+primFromTagTag PInt16 = Refl
+primFromTagTag PInt32 = Refl
+primFromTagTag PInt64 = Refl
+primFromTagTag PWord8 = Refl
+primFromTagTag PWord16 = Refl
+primFromTagTag PWord32 = Refl
+primFromTagTag PWord64 = Refl
 
 -- | Left inverse of 'termModeTag'.
 termModeFromTag :: Nat -> TermMode
@@ -488,8 +516,8 @@ lenSig (_ : ds) = Succ (lenSig ds)
 
 -- | Keep a declaration parameter in 'SkelTy' iff it has kind 'KType' and non-phantom role.
 keepParam :: Kind -> Role -> Bool
-keepParam KType RNom = True
-keepParam KType RRep = True
+keepParam (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) RNom = True
+keepParam (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) RRep = True
 keepParam _ _ = False
 
 -- | Conditionally prepend an element to a list (avoids polymorphic @#guard:@ source table synthesis).
@@ -608,9 +636,9 @@ skelUArrBind :: Sig -> RoleTable -> Nat -> List SkelTy -> Nat -> U -> U -> SkelT
 skelUArrBind sig rt fuel env datum a (UBind b) = SKArr (termModeFromTag datum) (skelUWith sig rt fuel env a) (skelUWith sig rt fuel (SKMatch : env) b)
 skelUArrBind _ _ _ _ _ _ _ = SKMatch
 
--- | Helper matching the 5-argument list spine of an arrow node in 'skelUWith'.
+-- | Helper matching the 7-argument list spine of an arrow node in 'skelUWith'.
 skelUNode1 :: Sig -> RoleTable -> Nat -> List SkelTy -> Nat -> List U -> SkelTy
-skelUNode1 sig rt fuel env datum (_ : _ : _ : a : b : []) = skelUArrBind sig rt fuel env datum a b
+skelUNode1 sig rt fuel env datum (_ : _ : _ : _ : _ : a : b : []) = skelUArrBind sig rt fuel env datum a b
 skelUNode1 _ _ _ _ _ _ = SKMatch
 
 -- | Helper matching the kind and body binder of an index-forall node in 'skelUWith'.
@@ -768,9 +796,9 @@ openSkelUArrBind :: Sig -> RoleTable -> Nat -> KeptParamEnv -> Nat -> U -> U -> 
 openSkelUArrBind sig rt fuel env datum a (UBind b) = OSArr (termModeFromTag datum) (openSkelUWith sig rt fuel env a) (openSkelUWith sig rt fuel (OSMatch : env) b)
 openSkelUArrBind _ _ _ _ _ _ _ = OSMatch
 
--- | Helper matching the 5-argument list spine of an arrow node in 'openSkelUWith'.
+-- | Helper matching the 7-argument list spine of an arrow node in 'openSkelUWith'.
 openSkelUNode1 :: Sig -> RoleTable -> Nat -> KeptParamEnv -> Nat -> List U -> OpenSkel
-openSkelUNode1 sig rt fuel env datum (_ : _ : _ : a : b : []) = openSkelUArrBind sig rt fuel env datum a b
+openSkelUNode1 sig rt fuel env datum (_ : _ : _ : _ : _ : a : b : []) = openSkelUArrBind sig rt fuel env datum a b
 openSkelUNode1 _ _ _ _ _ _ = OSMatch
 
 -- | Helper matching the kind and body binder of an index-forall node in 'openSkelUWith'.
@@ -848,8 +876,20 @@ mentionsDeclTy _ (TSizeSub _ _) = False
 mentionsDeclTy _ (TDelayed _ _ _ _) = False
 mentionsDeclTy _ (TSizeArr _ _) = False
 mentionsDeclTy _ (TPrim _) = False
+mentionsDeclTy _ TSort = False
+mentionsDeclTy _ (TTypeHead _ _) = False
+mentionsDeclTy _ TRuntimeRep = False
+mentionsDeclTy _ TLevity = False
+mentionsDeclTy _ (TLevVal _) = False
+mentionsDeclTy _ (TRepBoxed _) = False
+mentionsDeclTy _ (TRepScalar _) = False
+mentionsDeclTy _ (TRepTuple _) = False
+mentionsDeclTy _ (TRepSum _) = False
+mentionsDeclTy _ (TStatePrim _) = False
+mentionsDeclTy _ (TUnboxedTuple _ _) = False
+mentionsDeclTy _ (TUnboxedSum _ _) = False
 mentionsDeclTy d (TSolo a) = mentionsDeclTy d a
-mentionsDeclTy d (TArr _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
+mentionsDeclTy d (TArr _ _ _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TPi _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TAll _ _ _ b) = mentionsDeclTy d b
 mentionsDeclTy d (TCoArr _ _ _ _ b) = mentionsDeclTy d b
@@ -932,11 +972,11 @@ compilePosTySelf sig rt d env bases t False =
 compilePosTySpine :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List OpenSkel -> Ty -> ConSpine -> PosCompileRes
 compilePosTySpine sig rt d env bases t (IsConSpine d' _) =
     compilePosTySelf sig rt d env bases t (eqNat d' d)
-compilePosTySpine sig rt d env bases (TArr tm _ _ a b) NoConSpine =
+compilePosTySpine sig rt d env bases (TArr tm _ _ _ _ a b) NoConSpine =
     wrapPosArr tm (lenOpenSkels bases) (compilePosTy sig rt d env (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
 compilePosTySpine sig rt d env bases (TPi tm _ _ a b) NoConSpine =
     wrapPosArr tm (lenOpenSkels bases) (compilePosTy sig rt d (OSMatch : env) (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
-compilePosTySpine sig rt d env bases (TAll _ _ (KTy _) b) NoConSpine =
+compilePosTySpine sig rt d env bases (TAll _ _ (KTy (KClassVal _) _) b) NoConSpine =
     wrapPosBox (compilePosTy sig rt d (OSMatch : env) bases b)
 compilePosTySpine sig rt d env bases (TCoArr _ _ _ _ b) NoConSpine =
     wrapPosCoArr (compilePosTy sig rt d (OSMatch : env) bases b)
@@ -1196,9 +1236,9 @@ uHeightArrBind :: Sig -> RoleTable -> Nat -> List Nat -> U -> U -> Nat
 uHeightArrBind sig rt fuel env a (UBind b) = maxNat (uHeightWith sig rt fuel env a) (uHeightWith sig rt fuel (Zero : env) b)
 uHeightArrBind _ _ _ _ _ _ = Zero
 
--- | Helper matching the 5-argument list spine of an arrow node in 'uHeightWith'.
+-- | Helper matching the 7-argument list spine of an arrow node in 'uHeightWith'.
 uHeightNode1 :: Sig -> RoleTable -> Nat -> List Nat -> List U -> Nat
-uHeightNode1 sig rt fuel env (_ : _ : _ : a : b : []) = uHeightArrBind sig rt fuel env a b
+uHeightNode1 sig rt fuel env (_ : _ : _ : _ : _ : a : b : []) = uHeightArrBind sig rt fuel env a b
 uHeightNode1 _ _ _ _ _ = Zero
 
 -- | Helper matching the kind and body binder of an index-forall node in 'uHeightWith'.
@@ -1382,6 +1422,10 @@ data TermEraseHead u where
     TEHCon :: TermEraseHead (UCon d i as)
     TEHCase :: TermEraseHead (UCase e alts)
     TEHIntAdd :: TermEraseHead (UIntAdd w a b)
+    TEHPrimOp1 :: TermEraseHead (UPrimOp1 w op a)
+    TEHPrimOp2 :: TermEraseHead (UPrimOp2 w op a b)
+    TEHUSum :: TermEraseHead (UUSum tag e)
+    TEHCaseUSum :: TermEraseHead (UCaseUSum e arms)
     TEHCaseLit :: TermEraseHead (UCaseLit e ks alts def)
     TEHCaseR :: TermEraseHead (UCaseR e alts)
     TEHFix :: TermEraseHead (UFix b)
@@ -1445,6 +1489,12 @@ termEraseHead (ECon _ _ _ _ _ _ _) _ = TEHCon
 termEraseHead (ECase _ _ _ _) _ = TEHCase
 termEraseHead (ECaseMatch _ _ _ _) _ = TEHCase
 termEraseHead (EIntAdd _ _ _) _ = TEHIntAdd
+termEraseHead (EPrimOp1 _ _ _) _ = TEHPrimOp1
+termEraseHead (EPrimOp2 _ _ _ _) _ = TEHPrimOp2
+termEraseHead (EUTuple _ _ _) _ = TEHLam
+termEraseHead (ECaseUTuple _ _ _) _ = TEHApp
+termEraseHead (EUSum _ _ _ _) _ = TEHUSum
+termEraseHead (ECaseUSum _ _ _) _ = TEHCaseUSum
 termEraseHead (ECaseLit _ _ _ _ _) _ = TEHCaseLit
 termEraseHead (ECaseR _ _ _ _ _ _) _ = TEHCaseR
 termEraseHead (ELet _ _ _ _) _ = TEHApp
@@ -1511,7 +1561,7 @@ skelUFuelIndep _ _ _ _ _ _ _ _ _ _ DBMultOne = Refl
 skelUFuelIndep _ _ _ _ _ _ _ _ _ _ DBMultMany = Refl
 skelUFuelIndep _ _ _ _ _ _ _ _ _ _ (DBMultMul _ _) = Refl
 skelUFuelIndep _ _ _ _ _ _ _ _ _ _ DBPrim = Refl
-skelUFuelIndep sig rt ls bound f1 f2 env (TArr _ _ _ a b) le1 le2 (DBArr _ _ da db) =
+skelUFuelIndep sig rt ls bound f1 f2 env (TArr _ _ _ _ _ a b) le1 le2 (DBArr _ _ da db) =
     case skelUFuelIndep sig rt ls bound f1 f2 env a le1 le2 da of
         Refl -> case skelUWithDropShift sig rt f1 [] SKMatch env (eraseTy b) of
             Refl -> case skelUWithDropShift sig rt f2 [] SKMatch env (eraseTy b) of
@@ -1521,7 +1571,7 @@ skelUFuelIndep sig rt ls bound f1 f2 env (TPi _ _ _ a b) le1 le2 (DBPi _ da db) 
     case skelUFuelIndep sig rt ls bound f1 f2 env a le1 le2 da of
         Refl -> case skelUFuelIndep sig rt ls bound f1 f2 (SKMatch : env) b le1 le2 db of
             Refl -> Refl
-skelUFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy _) b) le1 le2 (DBAllIdx _ _ db) =
+skelUFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy (KClassVal _) _) b) le1 le2 (DBAllIdx _ _ db) =
     case skelUFuelIndep sig rt ls bound f1 f2 (SKMatch : env) b le1 le2 db of
         Refl -> Refl
 skelUFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ _ _ b) le1 le2 (DBCoArr _ _ db) =
@@ -1546,6 +1596,10 @@ skelUFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt of
     TEHCon -> Refl
     TEHCase -> Refl
     TEHIntAdd -> Refl
+    TEHPrimOp1 -> Refl
+    TEHPrimOp2 -> Refl
+    TEHUSum -> Refl
+    TEHCaseUSum -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1569,11 +1623,11 @@ declBoundShiftTy _ _ DBMultMany = DBMultMany
 declBoundShiftTy c (TMultMul p q) (DBMultMul dp dq) =
     DBMultMul (declBoundShiftTy c p dp) (declBoundShiftTy c q dq)
 declBoundShiftTy _ _ DBPrim = DBPrim
-declBoundShiftTy c (TArr _ mf mp a b) (DBArr dmf dmp da db) =
+declBoundShiftTy c (TArr _ mf mp _ _ a b) (DBArr dmf dmp da db) =
     DBArr (declBoundShiftTy c mf dmf) (declBoundShiftTy c mp dmp) (declBoundShiftTy c a da) (declBoundShiftTy c b db)
 declBoundShiftTy c (TPi _ _ mp a b) (DBPi dmp da db) =
     DBPi (declBoundShiftTy c mp dmp) (declBoundShiftTy c a da) (declBoundShiftTy (Succ c) b db)
-declBoundShiftTy c (TAll _ mf (KTy a) b) (DBAllIdx dmf da db) =
+declBoundShiftTy c (TAll _ mf (KTy (KClassVal _) a) b) (DBAllIdx dmf da db) =
     DBAllIdx (declBoundShiftTy c mf dmf) (declBoundShiftTy c a da) (declBoundShiftTy (Succ c) b db)
 declBoundShiftTy c (TCoArr _ _ t1 t2 b) (DBCoArr d1 d2 db) =
     DBCoArr (declBoundShiftTy c t1 d1) (declBoundShiftTy c t2 d2) (declBoundShiftTy (Succ c) b db)
@@ -1611,9 +1665,9 @@ skelUSpineFuelIndep _ _ _ _ _ _ _ TMultOne _ _ _ DBMultOne = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ TMultMany _ _ _ DBMultMany = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ (DBMultMul _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = Refl
-skelUSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
+skelUSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ (DBPi _ _ _) = Refl
-skelUSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ (DBAllIdx _ _ _) = Refl
+skelUSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy (KClassVal _) _) _) _ _ _ (DBAllIdx _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ (DBCoArrR _ _ _) = Refl
 skelUSpineFuelIndep _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ (DBPro _ _ _) = Refl
@@ -1627,6 +1681,10 @@ skelUSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead e
     TEHCon -> Refl
     TEHCase -> Refl
     TEHIntAdd -> Refl
+    TEHPrimOp1 -> Refl
+    TEHPrimOp2 -> Refl
+    TEHUSum -> Refl
+    TEHCaseUSum -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1690,7 +1748,7 @@ uHeightFuelIndep _ _ _ _ _ _ _ _ _ _ DBMultOne = Refl
 uHeightFuelIndep _ _ _ _ _ _ _ _ _ _ DBMultMany = Refl
 uHeightFuelIndep _ _ _ _ _ _ _ _ _ _ (DBMultMul _ _) = Refl
 uHeightFuelIndep _ _ _ _ _ _ _ _ _ _ DBPrim = Refl
-uHeightFuelIndep sig rt ls bound f1 f2 env (TArr _ _ _ a b) le1 le2 (DBArr _ _ da db) =
+uHeightFuelIndep sig rt ls bound f1 f2 env (TArr _ _ _ _ _ a b) le1 le2 (DBArr _ _ da db) =
     case uHeightFuelIndep sig rt ls bound f1 f2 env a le1 le2 da of
         Refl -> case uHeightWithDropShift sig rt f1 [] Zero env (eraseTy b) of
             Refl -> case uHeightWithDropShift sig rt f2 [] Zero env (eraseTy b) of
@@ -1700,7 +1758,7 @@ uHeightFuelIndep sig rt ls bound f1 f2 env (TPi _ _ _ a b) le1 le2 (DBPi _ da db
     case uHeightFuelIndep sig rt ls bound f1 f2 env a le1 le2 da of
         Refl -> case uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db of
             Refl -> Refl
-uHeightFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy _) b) le1 le2 (DBAllIdx _ _ db) =
+uHeightFuelIndep sig rt ls bound f1 f2 env (TAll _ _ (KTy (KClassVal _) _) b) le1 le2 (DBAllIdx _ _ db) =
     uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db
 uHeightFuelIndep sig rt ls bound f1 f2 env (TCoArr _ _ _ _ b) le1 le2 (DBCoArr _ _ db) =
     uHeightFuelIndep sig rt ls bound f1 f2 (Zero : env) b le1 le2 db
@@ -1722,6 +1780,10 @@ uHeightFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt o
     TEHCon -> Refl
     TEHCase -> Refl
     TEHIntAdd -> Refl
+    TEHPrimOp1 -> Refl
+    TEHPrimOp2 -> Refl
+    TEHUSum -> Refl
+    TEHCaseUSum -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1756,9 +1818,9 @@ uHeightSpineFuelIndep _ _ _ _ _ _ _ TMultOne _ _ _ DBMultOne = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ TMultMany _ _ _ DBMultMany = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ (DBMultMul _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = Refl
-uHeightSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
+uHeightSpineFuelIndep _ _ _ _ _ _ _ (TArr _ _ _ _ _ _ _) _ _ _ (DBArr _ _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ (DBPi _ _ _) = Refl
-uHeightSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ (DBAllIdx _ _ _) = Refl
+uHeightSpineFuelIndep _ _ _ _ _ _ _ (TAll _ _ (KTy (KClassVal _) _) _) _ _ _ (DBAllIdx _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ (DBCoArr _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ (DBCoArrR _ _ _) = Refl
 uHeightSpineFuelIndep _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ (DBPro _ _ _) = Refl
@@ -1772,6 +1834,10 @@ uHeightSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead
     TEHCon -> Refl
     TEHCase -> Refl
     TEHIntAdd -> Refl
+    TEHPrimOp1 -> Refl
+    TEHPrimOp2 -> Refl
+    TEHUSum -> Refl
+    TEHCaseUSum -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1828,7 +1894,7 @@ uHeightDeclFuelIndep sig rt ls d args f1 f2 lt1 lt2 = case lookupDeclAtWitness s
 type NoTypeVarCtx :: List Entry -> Type
 data NoTypeVarCtx g where
     NTVNil :: NoTypeVarCtx []
-    NTVTypeIdx :: NoTypeVarCtx g -> NoTypeVarCtx (EType (KTy a) : g)
+    NTVTypeIdx :: NoTypeVarCtx g -> NoTypeVarCtx (EType (KTy (KClassVal h) a) : g)
     NTVTerm :: NoTypeVarCtx g -> NoTypeVarCtx (ETerm a : g)
     NTVRet :: NoTypeVarCtx g -> NoTypeVarCtx (ERet a : g)
     NTVTypeR :: NoTypeVarCtx g -> NoTypeVarCtx (ETypeR a : g)
@@ -1838,7 +1904,7 @@ data NoTypeVarCtx g where
 -- | Proof that a context entry is not @EType KType@.
 type IsNotTypeK :: Entry -> Type
 data IsNotTypeK en where
-    INTIdx :: IsNotTypeK (EType (KTy a))
+    INTIdx :: IsNotTypeK (EType (KTy (KClassVal h) a))
     INTTerm :: IsNotTypeK (ETerm a)
     INTRet :: IsNotTypeK (ERet a)
     INTTypeR :: IsNotTypeK (ETypeR a)
@@ -1891,7 +1957,7 @@ data ValidU sig rt u where
         Is b ->
         ValidU sig rt a ->
         ValidU sig rt b ->
-        ValidU sig rt (UNode (Succ Zero) d [vis, mf, mp, a, UBind b])
+        ValidU sig rt (UNode (Succ Zero) d [vis, mf, mp, h1, h2, a, UBind b])
     VUBox ::
         Is b ->
         ValidU sig rt b ->
@@ -2294,12 +2360,12 @@ logicalKArgsToValidU ::
     LogicalKArgs sig g ts ks env ->
     ValidUArgs sig rt ks rs (eraseTys ts)
 logicalKArgsToValidU _ _ _ [] [] [] _ RKNil LKArgsNil = VUANil
-logicalKArgsToValidU sig rt rsig (t : ts) (KType : ks) (r : rs) ntv (RKCons _ rk) (LKArgsType kt rest) =
+logicalKArgsToValidU sig rt rsig (t : ts) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (r : rs) ntv (RKCons _ rk) (LKArgsType kt rest) =
     case r of
         RPhant -> VUADrop Refl (logicalKArgsToValidU sig rt rsig ts ks rs ntv rk rest)
         RRep -> VUAKept (Is (eraseTy t)) Refl (logicalKindToValidU sig rt rsig t ntv kt) (logicalKArgsToValidU sig rt rsig ts ks rs ntv rk rest)
         RNom -> VUAKept (Is (eraseTy t)) Refl (logicalKindToValidU sig rt rsig t ntv kt) (logicalKArgsToValidU sig rt rsig ts ks rs ntv rk rest)
-logicalKArgsToValidU sig rt rsig (_ : ts) (KTy _ : ks) (r : rs) ntv (RKCons _ rk) (LKArgsIdx _ rest) =
+logicalKArgsToValidU sig rt rsig (_ : ts) (KTy (KClassVal _) _ : ks) (r : rs) ntv (RKCons _ rk) (LKArgsIdx _ rest) =
     case r of
         RPhant -> VUADrop Refl (logicalKArgsToValidU sig rt rsig ts ks rs ntv rk rest)
         RRep -> VUADrop Refl (logicalKArgsToValidU sig rt rsig ts ks rs ntv rk rest)
@@ -2317,13 +2383,13 @@ logicalKindToValidU _ _ _ _ ntv (LKVarT l) = noTypeVarLookup ntv l
 logicalKindToValidU _ _ _ _ _ LKMatchability = VUMatch
 logicalKindToValidU _ _ _ _ _ LKMultiplicity = VUMult
 logicalKindToValidU _ _ _ (TPrim p) _ LKPrim = VUPrim (Is p)
-logicalKindToValidU sig rt rsig (TArr _ _ _ a (TPrim p)) ntv (LKArrPrim _ _ ka) =
+logicalKindToValidU sig rt rsig (TArr _ _ _ _ _ a (TPrim p)) ntv (LKArrPrim _ _ ka _) =
     VUArr
         (Is (eraseTy a))
         (Is (shiftU Zero (eraseTy (TPrim p))))
         (logicalKindToValidU sig rt rsig a ntv ka)
         (VUPrim (Is p))
-logicalKindToValidU sig rt rsig (TArr _ _ _ a b) ntv (LKArr _ _ ka kb) =
+logicalKindToValidU sig rt rsig (TArr _ _ _ _ _ a b) ntv (LKArr _ _ ka kb) =
     VUArr
         (Is (eraseTy a))
         (Is (shiftU Zero (eraseTy b)))
@@ -2336,9 +2402,8 @@ logicalKindToValidU sig rt rsig (TPi _ _ _ a b) ntv (LKPi _ _ ka kb) =
         (logicalKindToValidU sig rt rsig a ntv ka)
         (logicalKindToValidU sig rt rsig b (NTVRet ntv) kb)
 logicalKindToValidU sig rt rsig (TAll _ _ k b) ntv (LKAllIdx _ lwik kb) = case k of
-    KTy _ -> VUBox (Is (eraseTy b)) (logicalKindToValidU sig rt rsig b (NTVTypeIdx ntv) kb)
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy (KClassVal _) _ -> VUBox (Is (eraseTy b)) (logicalKindToValidU sig rt rsig b (NTVTypeIdx ntv) kb)
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
 logicalKindToValidU sig rt rsig (TCoArr _ _ _ _ b) ntv (LKCoArr _ _ _ _ kb) =
@@ -2389,8 +2454,8 @@ skelSubstIdxTy ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
     foreach (idx :: Ty) (b :: Ty) ->
-    NoTypeVarCtx (EType (KTy a) : g) ->
-    LogicalKind sig (EType (KTy a) : g) L0 b k ->
+    NoTypeVarCtx (EType (KTy (KClassVal h) a) : g) ->
+    LogicalKind sig (EType (KTy (KClassVal h) a) : g) L0 b k ->
     skel0 sig rt (instTy b idx) :~: skel0 sig rt b
 skelSubstIdxTy sig rt rsig idx b ntv kb =
     case eraseInstTy b idx of
@@ -2412,7 +2477,7 @@ skelSubstCo sig rt rsig co b ntv kb =
                 rt
                 (lenSig sig)
                 Zero
-                (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                uBullet
                 []
                 (logicalKindToValidU sig rt rsig b ntv kb)
 
@@ -2432,7 +2497,7 @@ skelSubstRCo sig rt rsig rco b ntv kb =
                 rt
                 (lenSig sig)
                 Zero
-                (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                uBullet
                 []
                 (logicalKindToValidU sig rt rsig b ntv kb)
 
@@ -2454,7 +2519,7 @@ validUConAppEq sig rt d as ld =
 type DropEntry :: Entry -> Role -> Type
 data DropEntry en r where
     DEPhant :: DropEntry (EType KType) RPhant
-    DEIdx :: DropEntry (EType (KTy a)) r
+    DEIdx :: DropEntry (EType (KTy (KClassVal h) a)) r
     DERet :: DropEntry (ERet a) r
     DETerm :: DropEntry (ETerm a) r
     DECoer :: DropEntry (ECoer t1 t2) r
@@ -2564,48 +2629,50 @@ buildSubstEnvAcc ::
         (revAppendSkels (maskParamList SKMatch ks rs (skelUsWith sig rt (lenSig sig) [] as)) skAcc)
         (revAppendNats (maskParamList Zero ks rs (uHeightUs sig rt (lenSig sig) [] as)) hAcc)
 buildSubstEnvAcc _ _ [] [] [] LPKNil VUANil acc = acc
-buildSubstEnvAcc _ _ (KUnboxed _ : _) _ _ (LPKCons dbk _) _ _ = case dbk of {}
 buildSubstEnvAcc _ _ (KFun _ _ _ : _) _ _ (LPKCons dbk _) _ _ = case dbk of {}
 buildSubstEnvAcc _ _ (KCoFun _ _ _ : _) _ _ (LPKCons dbk _) _ _ = case dbk of {}
-buildSubstEnvAcc sig rt (KType : ks) (r : rs) (a : as) (LPKCons DBKType lks) (VUAKept iu eq va rest) acc =
-    case eq of
-        Refl ->
-            buildSubstEnvAcc
-                sig
-                rt
-                ks
-                rs
-                as
-                lks
-                rest
-                (SEUKept iu va Refl Refl acc :: SubstEnvU sig rt (EType KType : gAcc) (r : rsAcc) (a : usAcc) (skelU0 sig rt a : skAcc) (uHeight0 sig rt a : hAcc))
-buildSubstEnvAcc sig rt (KType : ks) (RPhant : rs) (a : as) (LPKCons DBKType lks) (VUADrop eq rest) acc =
-    case eq of
-        Refl ->
-            buildSubstEnvAcc
-                sig
-                rt
-                ks
-                rs
-                as
-                lks
-                rest
-                (SEUDrop DEPhant acc :: SubstEnvU sig rt (EType KType : gAcc) (RPhant : rsAcc) (a : usAcc) (SKMatch : skAcc) (Zero : hAcc))
-buildSubstEnvAcc sig rt (KTy ty : ks) (r : rs) (a : as) (LPKCons (DBKTy _) lks) (VUADrop eq rest) acc =
-    case eq of
-        Refl ->
-            buildSubstEnvAcc
-                sig
-                rt
-                ks
-                rs
-                as
-                lks
-                rest
-                (SEUDrop (DEIdx @ty) acc :: SubstEnvU sig rt (EType (KTy ty) : gAcc) (r : rsAcc) (a : usAcc) (SKMatch : skAcc) (Zero : hAcc))
-buildSubstEnvAcc _ _ (KType : _) (RRep : _) (_ : _) (LPKCons DBKType _) (VUADrop eq _) _ = case eq of {}
-buildSubstEnvAcc _ _ (KType : _) (RNom : _) (_ : _) (LPKCons DBKType _) (VUADrop eq _) _ = case eq of {}
-buildSubstEnvAcc _ _ (KTy _ : _) (_ : _) (_ : _) (LPKCons (DBKTy _) _) (VUAKept _ eq _ _) _ = case eq of {}
+buildSubstEnvAcc sig rt (KTy KClassSort h : ks) (r : rs) (a : as) (LPKCons dbk lks) vargs acc =
+    case dbk of
+        DBKType -> case vargs of
+            VUAKept iu eq va rest -> case eq of
+                Refl ->
+                    buildSubstEnvAcc
+                        sig
+                        rt
+                        ks
+                        rs
+                        as
+                        lks
+                        rest
+                        (SEUKept iu va Refl Refl acc :: SubstEnvU sig rt (EType KType : gAcc) (r : rsAcc) (a : usAcc) (skelU0 sig rt a : skAcc) (uHeight0 sig rt a : hAcc))
+            VUADrop eq rest -> case r of
+                RPhant -> case eq of
+                    Refl ->
+                        buildSubstEnvAcc
+                            sig
+                            rt
+                            ks
+                            rs
+                            as
+                            lks
+                            rest
+                            (SEUDrop DEPhant acc :: SubstEnvU sig rt (EType KType : gAcc) (RPhant : rsAcc) (a : usAcc) (SKMatch : skAcc) (Zero : hAcc))
+                RRep -> case eq of {}
+                RNom -> case eq of {}
+buildSubstEnvAcc sig rt (KTy (KClassVal h) ty : ks) (r : rs) (a : as) (LPKCons (DBKTy _) lks) vargs acc =
+    case vargs of
+        VUAKept _ eq _ _ -> case eq of {}
+        VUADrop eq rest -> case eq of
+            Refl ->
+                buildSubstEnvAcc
+                    sig
+                    rt
+                    ks
+                    rs
+                    as
+                    lks
+                    rest
+                    (SEUDrop (DEIdx @h @ty) acc :: SubstEnvU sig rt (EType (KTy (KClassVal h) ty) : gAcc) (r : rsAcc) (a : usAcc) (SKMatch : skAcc) (Zero : hAcc))
 
 --------------------------------------------------------------------------------
 -- Environment independence for uHeightWith & shift-drop lemmas
@@ -2736,6 +2803,10 @@ skelUWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
+skelUWithDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) = Refl
+skelUWithDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) = Refl
+skelUWithDropShift _ _ _ _ _ _ (UUSum _ _) = Refl
+skelUWithDropShift _ _ _ _ _ _ (UCaseUSum _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -2757,7 +2828,7 @@ skelUWithDropShift sig rt f pre s post (UNode t d as) = case t of
         [] -> Refl
         _ : _ -> Refl
     Succ Zero -> case as of
-        _ : _ : _ : a : UBind b : [] ->
+        _ : _ : _ : _ : _ : a : UBind b : [] ->
             case skelUWithDropShift sig rt f pre s post a of
                 Refl -> case skelUWithDropShift sig rt f (SKMatch : pre) s post b of
                     Refl -> Refl
@@ -2812,7 +2883,9 @@ skelNodeNonArrDropShift _ _ _ _ _ _ [_] = Refl
 skelNodeNonArrDropShift _ _ _ _ _ _ [_, _] = Refl
 skelNodeNonArrDropShift _ _ _ _ _ _ [_, _, _] = Refl
 skelNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _] = Refl
-skelNodeNonArrDropShift sig rt f pre s post [_, _, _, a, b] = case b of
+skelNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _, _] = Refl
+skelNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _, _, _] = Refl
+skelNodeNonArrDropShift sig rt f pre s post [_, _, _, _, _, a, b] = case b of
     UBind body -> case skelUWithDropShift sig rt f pre s post a of
         Refl -> case skelUWithDropShift sig rt f (SKMatch : pre) s post body of
             Refl -> Refl
@@ -2829,11 +2902,15 @@ skelNodeNonArrDropShift sig rt f pre s post [_, _, _, a, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-skelNodeNonArrDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+skelNodeNonArrDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'skelUWithDropShift' on non-'SKBox' shapes under tag 2.
 skelNodeNonBoxDropShift ::
@@ -2861,6 +2938,10 @@ skelNodeNonBoxDropShift sig rt f pre s post [_, k, b] = case k of
         UNom _ -> Refl
         UCase _ _ -> Refl
         UIntAdd _ _ _ -> Refl
+        UPrimOp1 _ _ _ -> Refl
+        UPrimOp2 _ _ _ _ -> Refl
+        UUSum _ _ -> Refl
+        UCaseUSum _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -2887,6 +2968,10 @@ skelNodeNonBoxDropShift sig rt f pre s post [_, k, b] = case k of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2919,6 +3004,10 @@ skelNodeNonCoDropShift sig rt f pre s post [_, _, _, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2949,6 +3038,10 @@ skelNodeNonCoRDropShift sig rt f pre s post [_, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2972,6 +3065,10 @@ skelUSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
+skelUSpineDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) _ = Refl
+skelUSpineDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) _ = Refl
+skelUSpineDropShift _ _ _ _ _ _ (UUSum _ _) _ = Refl
+skelUSpineDropShift _ _ _ _ _ _ (UCaseUSum _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -3013,6 +3110,10 @@ uHeightWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
+uHeightWithDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) = Refl
+uHeightWithDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) = Refl
+uHeightWithDropShift _ _ _ _ _ _ (UUSum _ _) = Refl
+uHeightWithDropShift _ _ _ _ _ _ (UCaseUSum _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -3034,7 +3135,7 @@ uHeightWithDropShift sig rt f pre n post (UNode t d as) = case t of
         [] -> Refl
         _ : _ -> Refl
     Succ Zero -> case as of
-        _ : _ : _ : a : UBind b : [] ->
+        _ : _ : _ : _ : _ : a : UBind b : [] ->
             case uHeightWithDropShift sig rt f pre n post a of
                 Refl -> case uHeightWithDropShift sig rt f (Zero : pre) n post b of
                     Refl -> Refl
@@ -3073,7 +3174,9 @@ uHeightNodeNonArrDropShift _ _ _ _ _ _ [_] = Refl
 uHeightNodeNonArrDropShift _ _ _ _ _ _ [_, _] = Refl
 uHeightNodeNonArrDropShift _ _ _ _ _ _ [_, _, _] = Refl
 uHeightNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _] = Refl
-uHeightNodeNonArrDropShift sig rt f pre n post [_, _, _, a, b] = case b of
+uHeightNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _, _] = Refl
+uHeightNodeNonArrDropShift _ _ _ _ _ _ [_, _, _, _, _, _] = Refl
+uHeightNodeNonArrDropShift sig rt f pre n post [_, _, _, _, _, a, b] = case b of
     UBind body -> case uHeightWithDropShift sig rt f pre n post a of
         Refl -> case uHeightWithDropShift sig rt f (Zero : pre) n post body of
             Refl -> Refl
@@ -3090,11 +3193,15 @@ uHeightNodeNonArrDropShift sig rt f pre n post [_, _, _, a, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-uHeightNodeNonArrDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+uHeightNodeNonArrDropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'uHeightWithDropShift' on non-box shapes under tag 2.
 uHeightNodeNonBoxDropShift ::
@@ -3121,6 +3228,10 @@ uHeightNodeNonBoxDropShift sig rt f pre n post [_, k, b] = case k of
         UNom _ -> Refl
         UCase _ _ -> Refl
         UIntAdd _ _ _ -> Refl
+        UPrimOp1 _ _ _ -> Refl
+        UPrimOp2 _ _ _ _ -> Refl
+        UUSum _ _ -> Refl
+        UCaseUSum _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -3147,6 +3258,10 @@ uHeightNodeNonBoxDropShift sig rt f pre n post [_, k, b] = case k of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3178,6 +3293,10 @@ uHeightNodeNonCoDropShift sig rt f pre n post [_, _, _, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3207,6 +3326,10 @@ uHeightNodeNonCoRDropShift sig rt f pre n post [_, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3230,6 +3353,10 @@ uHeightSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
+uHeightSpineDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) _ = Refl
+uHeightSpineDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) _ = Refl
+uHeightSpineDropShift _ _ _ _ _ _ (UUSum _ _) _ = Refl
+uHeightSpineDropShift _ _ _ _ _ _ (UCaseUSum _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -3295,7 +3422,7 @@ tySize TMultOne = Succ Zero
 tySize TMultMany = Succ Zero
 tySize (TMultMul _ _) = Succ Zero
 tySize (TPrim _) = Succ Zero
-tySize (TArr _ _ _ a b) = Succ (addNat (tySize a) (tySize b))
+tySize (TArr _ _ _ _ _ a b) = Succ (addNat (tySize a) (tySize b))
 tySize (TPi _ _ _ a b) = Succ (addNat (tySize a) (tySize b))
 tySize (TAll _ _ _ b) = Succ (tySize b)
 tySize (TCoArr _ _ _ _ b) = Succ (tySize b)
@@ -3404,7 +3531,7 @@ extractConSpineTys t eq = case tConSpine t of
 type IsNotFunK :: Entry -> Type
 data IsNotFunK en where
     INFType :: IsNotFunK (EType KType)
-    INFIdx :: IsNotFunK (EType (KTy a))
+    INFIdx :: IsNotFunK (EType (KTy (KClassVal h) a))
     INFTerm :: IsNotFunK (ETerm a)
     INFRet :: IsNotFunK (ERet a)
     INFCoer :: IsNotFunK (ECoer t1 t2)
@@ -3456,6 +3583,55 @@ data ConHeadFound (sig :: Sig) (bound :: Nat) (u :: Ty) (acc :: List Ty) where
         tConSpineAcc u acc :~: IsConSpine d ts ->
         ConHeadFound sig bound u acc
 
+-- | Witness that a kind's curried spine terminates in 'KType'.
+type EndsInKType :: Kind -> Type
+data EndsInKType k where
+    EIKType :: EndsInKType KType
+    EIKFun :: EndsInKType k2 -> EndsInKType (KFun m k1 k2)
+
+-- | Every declaration kind terminates in 'KType'.
+declKindEndsInKType :: foreach (ks :: List Kind) -> EndsInKType (declKind ks)
+declKindEndsInKType [] = EIKType
+declKindEndsInKType (_ : ks) = EIKFun (declKindEndsInKType ks)
+
+-- | Substitution preserves 'EndsInKType'.
+substEndsInKType :: forall n r k. EndsInKType k -> EndsInKType (substKind n r k)
+substEndsInKType EIKType = EIKType
+substEndsInKType (EIKFun e) = EIKFun (substEndsInKType e)
+
+-- | Parameter substitution preserves 'EndsInKType'.
+substParamsNilEnds :: forall d env k. EndsInKType k -> EndsInKType (substParamsKindD d env k)
+substParamsNilEnds EIKType = EIKType
+substParamsNilEnds (EIKFun e) = EIKFun (substParamsNilEnds e)
+
+-- | Every declaration-bounded constructor spine ends in 'KType'.
+conSpineEndsInKType ::
+    foreach (sig :: Sig) (u :: Ty) (acc :: List Ty) ->
+    HasKind sig g u k ->
+    DeclBoundTy bound u ->
+    tConSpineAcc u acc :~: IsConSpine d ts ->
+    EndsInKType k
+conSpineEndsInKType sig (TCon _) _ (KCon ld) (DBCon _) Refl =
+    case lookupVal sig ld of
+        Is decl -> substParamsNilEnds @Zero @[] (declKindEndsInKType (declParams decl))
+conSpineEndsInKType sig (TApp f a) acc (KApp hf _ _) (DBApp df _) eqSp =
+    case conSpineEndsInKType sig f (a : acc) hf df eqSp of
+        EIKFun e -> substEndsInKType @Zero @(typeRepl a) e
+conSpineEndsInKType _ (TVar _) _ _ DBVar eqSp = case eqSp of {}
+conSpineEndsInKType _ TMatchability _ _ DBMatch eqSp = case eqSp of {}
+conSpineEndsInKType _ TMultiplicity _ _ DBMultiplicity eqSp = case eqSp of {}
+conSpineEndsInKType _ TMultOne _ _ DBMultOne eqSp = case eqSp of {}
+conSpineEndsInKType _ TMultMany _ _ DBMultMany eqSp = case eqSp of {}
+conSpineEndsInKType _ (TMultMul _ _) _ _ (DBMultMul _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TPrim _) _ _ DBPrim eqSp = case eqSp of {}
+conSpineEndsInKType _ (TArr _ _ _ _ _ _ _) _ _ (DBArr _ _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TPi _ _ _ _ _) _ _ (DBPi _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TAll _ _ _ _) _ _ (DBAllIdx _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TCoArr _ _ _ _ _) _ _ (DBCoArr _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TCoArrR _ _ _) _ _ (DBCoArrR _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TPro _ _ _ _) _ _ (DBPro _ _ _) eqSp = case eqSp of {}
+conSpineEndsInKType _ (TTm _) _ _ (DBTm _) eqSp = case eqSp of {}
+
 -- | Extract the 'TCon' head from a declaration-bounded 'KFun' kinding derivation.
 findConHeadFun ::
     foreach (u :: Ty) (acc :: List Ty) ->
@@ -3467,7 +3643,7 @@ findConHeadFun (TCon d) acc _ (KCon ld) (DBCon lt) = ConHeadFound d acc ld lt Re
 findConHeadFun (TApp f a) acc env (KApp hf _ _) (DBApp df _) =
     case findConHeadFun f (a : acc) env hf df of
         ConHeadFound d ts ld lt eq -> ConHeadFound d ts ld lt eq
-findConHeadFun (TVar _) _ env (KVarT l) DBVar = noFunVarInEnv env l
+findConHeadFun (TVar _) _ env (KVarT l _) DBVar = noFunVarInEnv env l
 
 -- | Nominal 'RoleTy' on every type in a list.
 type AllNomRole :: RoleTable -> List Role -> List Ty -> Type
@@ -3534,6 +3710,18 @@ extractRoleSpineAcc u acc eqSp rge rty nom ld rk ka = case rty of
                 Refl -> case lookupUnique ld' ld of
                     Refl -> combineRoleSpine rge rargs nom rk ka
     RTVar _ _ -> case eqSp of {}
+    RTSort -> case eqSp of {}
+    RTTypeHead _ -> case eqSp of {}
+    RTLevity -> case eqSp of {}
+    RTLevVal -> case eqSp of {}
+    RTRuntimeRep -> case eqSp of {}
+    RTRepBoxed _ -> case eqSp of {}
+    RTRepScalar -> case eqSp of {}
+    RTRepTuple _ -> case eqSp of {}
+    RTRepSum _ -> case eqSp of {}
+    RTStatePrim _ -> case eqSp of {}
+    RTUTuple _ _ -> case eqSp of {}
+    RTUSum _ _ -> case eqSp of {}
     RTMatchability -> case eqSp of {}
     RTMultiplicity -> case eqSp of {}
     RTMultOne -> case eqSp of {}
@@ -3551,7 +3739,7 @@ extractRoleSpineAcc u acc eqSp rge rty nom ld rk ka = case rty of
     RTSizeSub _ _ -> case eqSp of {}
     RTDelayed _ _ _ -> case eqSp of {}
     RTSizeArr _ _ -> case eqSp of {}
-    RTArr _ _ _ _ -> case eqSp of {}
+    RTArr _ _ _ _ _ _ -> case eqSp of {}
     RTAll _ _ _ -> case eqSp of {}
     RTExists _ _ -> case eqSp of {}
     RTPi _ _ _ -> case eqSp of {}
@@ -3584,7 +3772,7 @@ unfoldRepU ::
     foreach (fuel :: Nat) (bound :: Nat) (t :: Ty) (us :: List U) (skels :: List SkelTy) (heights :: List Nat) ->
     LE (tySize t) fuel ->
     LE bound (lenSig sig) ->
-    HasKind sig g t KType ->
+    HasKind sig g t (KTy KClassSort (TTypeHead s r)) ->
     DeclBoundTy bound t ->
     RoleGe req RRep ->
     RoleTy rt rs t req ->
@@ -3597,6 +3785,18 @@ unfoldRepU ::
         (uHeightWith sig rt (lenSig sig) heights (eraseTy t))
 unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TVar _ -> case le of {}
+    TSort -> case le of {}
+    TTypeHead _ _ -> case le of {}
+    TLevity -> case le of {}
+    TLevVal _ -> case le of {}
+    TRuntimeRep -> case le of {}
+    TRepBoxed _ -> case le of {}
+    TRepScalar _ -> case le of {}
+    TRepTuple _ -> case le of {}
+    TRepSum _ -> case le of {}
+    TStatePrim _ -> case le of {}
+    TUnboxedTuple _ _ -> case le of {}
+    TUnboxedSum _ _ -> case le of {}
     TMatchability -> case le of {}
     TMultiplicity -> case le of {}
     TMultOne -> case le of {}
@@ -3616,7 +3816,7 @@ unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TSizeArr _ _ -> case le of {}
     TSolo _ -> case le of {}
     TPrim _ -> case le of {}
-    TArr _ _ _ _ _ -> case le of {}
+    TArr _ _ _ _ _ _ _ -> case le of {}
     TPi _ _ _ _ _ -> case le of {}
     TAll _ _ _ _ -> case le of {}
     TCoArr _ _ _ _ _ -> case le of {}
@@ -3630,33 +3830,25 @@ unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TCApp _ _ -> case le of {}
     TPro _ _ _ _ -> case le of {}
     TTm _ -> case le of {}
-unfoldRepU _ _ _ _ (Succ _) _ (TVar _) _ _ _ _ _ (KVarT lx) DBVar rge rty env =
+unfoldRepU _ _ _ _ (Succ _) _ (TVar _) _ _ _ _ _ (KVarT lx _) DBVar rge rty env =
     case rty of
         RTPhant -> case rge of {}
         RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-        RTVar lr rge' -> case lookupSubstEnvU lx lr (roleGeTrans rge' rge) env of
-            SubstEnvHit _ vu eqSk eqH -> UnfoldRes vu eqSk eqH
+        RTVar lr rge' -> case lookupSubstEnvInfo lx lr (roleGeTrans rge' rge) env of
+            SEIType (SubstEnvHit _ vu eqSk eqH) -> UnfoldRes vu eqSk eqH
+            SEIOther ntk -> case ntk of {}
 unfoldRepU _ _ _ _ (Succ _) _ TMatchability _ _ _ _ _ KMatchability DBMatch _ _ _ =
     UnfoldRes VUMatch Refl Refl
 unfoldRepU _ _ _ _ (Succ _) _ TMultiplicity _ _ _ _ _ KMultiplicity DBMultiplicity _ _ _ =
     UnfoldRes VUMult Refl Refl
-unfoldRepU _ _ _ _ (Succ _) _ (TArr _ _ _ _ (TSolo _)) _ _ _ _ _ KArrSolo{} (DBArr _ _ _ db) _ _ _ = case db of {}
-unfoldRepU sig rt ls rsig (Succ fuel') bound (TArr _ _ _ a (TPrim p)) us skels heights (LESucc le) leB (KArrPrim _ _ ka) (DBArr _ _ da _) rge rty env =
+unfoldRepU _ _ _ _ (Succ _) _ (TPrim p) us _ _ _ _ KPrim DBPrim _ _ _ =
+    case substParamsUNodeNil us (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (primTypeTag p) of
+        Refl -> UnfoldRes (VUPrim (Is p)) Refl Refl
+unfoldRepU sig rt ls rsig (Succ fuel') bound (TArr _ _ _ _ _ a b) us skels heights (LESucc le) leB (KArr _ _ _ _ ka kb) (DBArr _ _ da db) rge rty env =
     case rty of
         RTPhant -> case rge of {}
         RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-        RTArr _ _ ra _ ->
-            case unfoldRepU sig rt ls rsig fuel' bound a us skels heights (leTrans (leAddL (tySize a) (Succ Zero)) le) leB ka da rge ra env of
-                UnfoldRes va eqSkA eqHA ->
-                    UnfoldRes
-                        (VUArr (Is (substParamsU us (eraseTy a))) (Is (eraseTy (TPrim p))) va (VUPrim (Is p)))
-                        (case eqSkA of Refl -> Refl)
-                        (case eqHA of Refl -> Refl)
-unfoldRepU sig rt ls rsig (Succ fuel') bound (TArr _ _ _ a b) us skels heights (LESucc le) leB (KArr _ _ ka kb) (DBArr _ _ da db) rge rty env =
-    case rty of
-        RTPhant -> case rge of {}
-        RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-        RTArr _ _ ra rb ->
+        RTArr _ _ _ _ ra rb ->
             case unfoldRepU sig rt ls rsig fuel' bound a us skels heights (leTrans (leAddL (tySize a) (tySize b)) le) leB ka da rge ra env of
                 UnfoldRes va eqSkA eqHA ->
                     case unfoldRepU sig rt ls rsig fuel' bound b us skels heights (leTrans (leAddR (tySize a) (tySize b)) le) leB kb db rge rb env of
@@ -3717,7 +3909,7 @@ unfoldRepU sig rt ls rsig (Succ fuel') bound (TPi _ _ _ a b) us skels heights (L
                                             )
                                             (case eqSkA of Refl -> case eqSkB of Refl -> Refl)
                                             (case eqHA of Refl -> case eqHB of Refl -> Refl)
-unfoldRepU sig rt ls rsig (Succ fuel') bound (TAll _ _ (KTy _) b) us skels heights (LESucc le) leB (KAll _ _ kb) (DBAllIdx _ _ db) rge rty env =
+unfoldRepU sig rt ls rsig (Succ fuel') bound (TAll _ _ (KTy (KClassVal _) _) b) us skels heights (LESucc le) leB (KAll _ _ kb) (DBAllIdx _ _ db) rge rty env =
     case rty of
         RTPhant -> case rge of {}
         RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
@@ -3813,37 +4005,41 @@ unfoldRepU sig rt ls rsig (Succ fuel') bound (TCoArrR _ _ b) us skels heights (L
 unfoldRepU sig rt ls rsig (Succ fuel') bound (TCon d) us skels heights le leB hk db rge rty env =
     case hk of
         KCon ld ->
-            unfoldConAppU sig rt ls rsig fuel' bound d [] us skels heights ld hk db rge rty Refl (case le of LESucc l -> l) leB env
+            case conSpineEndsInKType sig (TCon d) [] hk db Refl of
+                EIKType ->
+                    unfoldConAppU sig rt ls rsig fuel' bound d [] us skels heights ld hk db rge rty Refl (case le of LESucc l -> l) leB env
 unfoldRepU sig rt ls rsig (Succ fuel') bound (TApp f a) us skels heights le leB (KApp hf ha trk) (DBApp df da) rge rty env =
     case findConHeadFun f [a] env hf df of
         ConHeadFound d ts ld _ eqSp ->
-            case tConSpineSound (TApp f a) eqSp of
-                Refl ->
-                    case tySizeConApp d ts of
+            case conSpineEndsInKType sig (TApp f a) [] (KApp hf ha trk) (DBApp df da) eqSp of
+                EIKType ->
+                    case tConSpineSound (TApp f a) eqSp of
                         Refl ->
-                            case le of
-                                LESucc leTs ->
-                                    unfoldConAppU
-                                        sig
-                                        rt
-                                        ls
-                                        rsig
-                                        fuel'
-                                        bound
-                                        d
-                                        ts
-                                        us
-                                        skels
-                                        heights
-                                        ld
-                                        (KApp hf ha trk)
-                                        (DBApp df da)
-                                        rge
-                                        rty
-                                        eqSp
-                                        leTs
-                                        leB
-                                        env
+                            case tySizeConApp d ts of
+                                Refl ->
+                                    case le of
+                                        LESucc leTs ->
+                                            unfoldConAppU
+                                                sig
+                                                rt
+                                                ls
+                                                rsig
+                                                fuel'
+                                                bound
+                                                d
+                                                ts
+                                                us
+                                                skels
+                                                heights
+                                                ld
+                                                (KApp hf ha trk)
+                                                (DBApp df da)
+                                                rge
+                                                rty
+                                                eqSp
+                                                leTs
+                                                leB
+                                                env
 
 -- | Substituting parameters into a nullary node leaves it unchanged.
 substParamsUNodeNil ::
@@ -3995,53 +4191,53 @@ unfoldArgsU ::
         (uHeightUs sig rt (lenSig sig) heights (eraseTys ts))
 unfoldArgsU _ _ _ _ _ _ [] [] [] _ _ _ LPKNil KArgsNil DBTysNil SRANil _ _ _ =
     UnfoldArgsRes VUANil Refl Refl Refl Refl
-unfoldArgsU _ _ _ _ _ _ (KUnboxed _ : _) _ _ _ _ _ (LPKCons dbk _) _ _ _ _ _ _ = case dbk of {}
 unfoldArgsU _ _ _ _ _ _ (KFun _ _ _ : _) _ _ _ _ _ (LPKCons dbk _) _ _ _ _ _ _ = case dbk of {}
 unfoldArgsU _ _ _ _ _ _ (KCoFun _ _ _ : _) _ _ _ _ _ (LPKCons dbk _) _ _ _ _ _ _ = case dbk of {}
-unfoldArgsU sig rt ls rsig fuel bound (KType : ks) (r : drs) (t : ts) us skels heights (LPKCons DBKType lks) (KArgsCons kt krest) (DBTysCons dt dts) sra leTs leB env =
-    case r of
-        RPhant -> case sra of
-            SRACons _ _ srest -> case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
-                UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
-                    UnfoldArgsRes
-                        (VUADrop Refl vrest)
-                        eqKS
-                        (case eqMS of Refl -> Refl)
-                        eqKH
-                        (case eqMH of Refl -> Refl)
-            SRAConsDrop srest -> case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
-                UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
-                    UnfoldArgsRes
-                        (VUADrop Refl vrest)
-                        eqKS
-                        (case eqMS of Refl -> Refl)
-                        eqKH
-                        (case eqMH of Refl -> Refl)
-        RRep -> case sra of
-            SRACons rge rty srest ->
-                case unfoldRepU sig rt ls rsig fuel bound t us skels heights (leTrans (leSuccR (leAddL (tySize t) (tyListSize ts))) leTs) leB kt dt (composeRoleGeRep rge RGRep) rty env of
-                    UnfoldRes vt eqSkT eqHT ->
-                        case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
-                            UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
-                                UnfoldArgsRes
-                                    (VUAKept (Is (substParamsU us (eraseTy t))) Refl vt vrest)
-                                    (case eqSkT of Refl -> case eqKS of Refl -> Refl)
-                                    (case eqSkT of Refl -> case eqMS of Refl -> Refl)
-                                    (case eqHT of Refl -> case eqKH of Refl -> Refl)
-                                    (case eqHT of Refl -> case eqMH of Refl -> Refl)
-        RNom -> case sra of
-            SRACons rge rty srest ->
-                case unfoldRepU sig rt ls rsig fuel bound t us skels heights (leTrans (leSuccR (leAddL (tySize t) (tyListSize ts))) leTs) leB kt dt (composeRoleGeRep rge RGNom) rty env of
-                    UnfoldRes vt eqSkT eqHT ->
-                        case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
-                            UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
-                                UnfoldArgsRes
-                                    (VUAKept (Is (substParamsU us (eraseTy t))) Refl vt vrest)
-                                    (case eqSkT of Refl -> case eqKS of Refl -> Refl)
-                                    (case eqSkT of Refl -> case eqMS of Refl -> Refl)
-                                    (case eqHT of Refl -> case eqKH of Refl -> Refl)
-                                    (case eqHT of Refl -> case eqMH of Refl -> Refl)
-unfoldArgsU sig rt ls rsig fuel bound (KTy _ : ks) (r : drs) (t : ts) us skels heights (LPKCons (DBKTy _) lks) (KArgsCons _ krest) (DBTysCons _ dts) sra leTs leB env =
+unfoldArgsU sig rt ls rsig fuel bound (KTy KClassSort _ : ks) (r : drs) (t : ts) us skels heights (LPKCons dbk lks) (KArgsCons kt krest) (DBTysCons dt dts) sra leTs leB env =
+    case dbk of
+        DBKType -> case r of
+            RPhant -> case sra of
+                SRACons _ _ srest -> case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
+                    UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
+                        UnfoldArgsRes
+                            (VUADrop Refl vrest)
+                            eqKS
+                            (case eqMS of Refl -> Refl)
+                            eqKH
+                            (case eqMH of Refl -> Refl)
+                SRAConsDrop srest -> case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
+                    UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
+                        UnfoldArgsRes
+                            (VUADrop Refl vrest)
+                            eqKS
+                            (case eqMS of Refl -> Refl)
+                            eqKH
+                            (case eqMH of Refl -> Refl)
+            RRep -> case sra of
+                SRACons rge rty srest ->
+                    case unfoldRepU sig rt ls rsig fuel bound t us skels heights (leTrans (leSuccR (leAddL (tySize t) (tyListSize ts))) leTs) leB kt dt (composeRoleGeRep rge RGRep) rty env of
+                        UnfoldRes vt eqSkT eqHT ->
+                            case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
+                                UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
+                                    UnfoldArgsRes
+                                        (VUAKept (Is (substParamsU us (eraseTy t))) Refl vt vrest)
+                                        (case eqSkT of Refl -> case eqKS of Refl -> Refl)
+                                        (case eqSkT of Refl -> case eqMS of Refl -> Refl)
+                                        (case eqHT of Refl -> case eqKH of Refl -> Refl)
+                                        (case eqHT of Refl -> case eqMH of Refl -> Refl)
+            RNom -> case sra of
+                SRACons rge rty srest ->
+                    case unfoldRepU sig rt ls rsig fuel bound t us skels heights (leTrans (leSuccR (leAddL (tySize t) (tyListSize ts))) leTs) leB kt dt (composeRoleGeRep rge RGNom) rty env of
+                        UnfoldRes vt eqSkT eqHT ->
+                            case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
+                                UnfoldArgsRes vrest eqKS eqMS eqKH eqMH ->
+                                    UnfoldArgsRes
+                                        (VUAKept (Is (substParamsU us (eraseTy t))) Refl vt vrest)
+                                        (case eqSkT of Refl -> case eqKS of Refl -> Refl)
+                                        (case eqSkT of Refl -> case eqMS of Refl -> Refl)
+                                        (case eqHT of Refl -> case eqKH of Refl -> Refl)
+                                        (case eqHT of Refl -> case eqMH of Refl -> Refl)
+unfoldArgsU sig rt ls rsig fuel bound (KTy (KClassVal _) _ : ks) (r : drs) (t : ts) us skels heights (LPKCons (DBKTy _) lks) (KArgsCons _ krest) (DBTysCons _ dts) sra leTs leB env =
     case r of
         RPhant -> case sra of
             SRACons _ _ srest -> case unfoldArgsU sig rt ls rsig fuel bound ks drs ts us skels heights lks krest dts srest (leTrans (leSuccR (leAddR (tySize t) (tyListSize ts))) leTs) leB env of
@@ -4200,7 +4396,7 @@ joinRepValidU sig rt ws ls rsig b1 b2 u1 u2 (VUArr (Is a1) (Is body1) va1 vb1) (
         Is as1 -> case unNodeArgs u2 Refl of
             Is as2 ->
                 case nodeJoinRepSucc sig rt as1 as2 jr of
-                    NodeJoinRepSucc (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 jra (ACons2 jrb ANil2))))) ->
+                    NodeJoinRepSucc (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 _ (ACons2 jra (ACons2 jrb ANil2))))))) ->
                         case uHeightEnvIndep sig rt (lenSig sig) [Zero] [] vb1 of
                             Refl -> case uHeightEnvIndep sig rt (lenSig sig) [Zero] [] vb2 of
                                 Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb1 of
@@ -4570,7 +4766,7 @@ skelUWithBounded _ _ _ _ _ _ _ TMultOne _ _ _ DBMultOne = DBSKMatch
 skelUWithBounded _ _ _ _ _ _ _ TMultMany _ _ _ DBMultMany = DBSKMatch
 skelUWithBounded _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ (DBMultMul _ _) = DBSKMatch
 skelUWithBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = DBSKPrim
-skelUWithBounded sig rt ls fuel bTy bOut env (TArr _ _ _ a b) leF leO denv (DBArr _ _ da db) =
+skelUWithBounded sig rt ls fuel bTy bOut env (TArr _ _ _ _ _ a b) leF leO denv (DBArr _ _ da db) =
     case skelUWithDropShift sig rt fuel [] SKMatch env (eraseTy b) of
         Refl ->
             DBSKArr
@@ -4580,7 +4776,7 @@ skelUWithBounded sig rt ls fuel bTy bOut env (TPi _ _ _ a b) leF leO denv (DBPi 
     DBSKArr
         (skelUWithBounded sig rt ls fuel bTy bOut env a leF leO denv da)
         (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
-skelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy _) b) leF leO denv (DBAllIdx _ _ db) =
+skelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy (KClassVal _) _) b) leF leO denv (DBAllIdx _ _ db) =
     DBSKBox (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
 skelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ _ _ b) leF leO denv (DBCoArr _ _ db) =
     DBSKCoArr (skelUWithBounded sig rt ls fuel bTy bOut (SKMatch : env) b leF leO (DBSKCons DBSKMatch denv) db)
@@ -4615,6 +4811,10 @@ skelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termEraseHead
     TEHCon -> DBSKMatch
     TEHCase -> DBSKMatch
     TEHIntAdd -> DBSKMatch
+    TEHPrimOp1 -> DBSKMatch
+    TEHPrimOp2 -> DBSKMatch
+    TEHUSum -> DBSKMatch
+    TEHCaseUSum -> DBSKMatch
     TEHCaseLit -> DBSKMatch
     TEHCaseR -> DBSKMatch
     TEHFix -> DBSKMatch
@@ -4664,9 +4864,9 @@ skelUSpineBounded _ _ _ _ _ _ _ TMultOne _ _ _ _ DBMultOne _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ TMultMany _ _ _ _ DBMultMany _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ _ (DBMultMul _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ _ DBPrim _ = DBSKMatch
-skelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBSKMatch
+skelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ _ (DBPi _ _ _) _ = DBSKMatch
-skelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBSKMatch
+skelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy (KClassVal _) _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ _ (DBCoArrR _ _ _) _ = DBSKMatch
 skelUSpineBounded _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ _ (DBPro _ _ _) _ = DBSKMatch
@@ -4680,6 +4880,10 @@ skelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termEraseHead
     TEHCon -> DBSKMatch
     TEHCase -> DBSKMatch
     TEHIntAdd -> DBSKMatch
+    TEHPrimOp1 -> DBSKMatch
+    TEHPrimOp2 -> DBSKMatch
+    TEHUSum -> DBSKMatch
+    TEHCaseUSum -> DBSKMatch
     TEHCaseLit -> DBSKMatch
     TEHCaseR -> DBSKMatch
     TEHFix -> DBSKMatch
@@ -4923,6 +5127,10 @@ openSkelUWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
+openSkelUWithDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) = Refl
+openSkelUWithDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) = Refl
+openSkelUWithDropShift _ _ _ _ _ _ (UUSum _ _) = Refl
+openSkelUWithDropShift _ _ _ _ _ _ (UCaseUSum _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -4981,7 +5189,9 @@ openSkelNode1DropShift _ _ _ _ _ _ _ [_] = Refl
 openSkelNode1DropShift _ _ _ _ _ _ _ [_, _] = Refl
 openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _] = Refl
 openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _, _] = Refl
-openSkelNode1DropShift sig rt f pre s post _ [_, _, _, a, b] = case b of
+openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _, _, _] = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _, _, _, _] = Refl
+openSkelNode1DropShift sig rt f pre s post _ [_, _, _, _, _, a, b] = case b of
     UBind body -> case openSkelUWithDropShift sig rt f pre s post a of
         Refl -> case openSkelUWithDropShift sig rt f (OSMatch : pre) s post body of
             Refl -> Refl
@@ -4996,13 +5206,17 @@ openSkelNode1DropShift sig rt f pre s post _ [_, _, _, a, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
     UTyApp _ _ -> Refl
     UNode _ _ _ -> Refl
-openSkelNode1DropShift _ _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'openSkelUWithDropShift' on tag 2 ('openSkelUNode2').
 openSkelNode2DropShift ::
@@ -5036,6 +5250,10 @@ openSkelNode2DropShift sig rt f pre s post [_, k, b] = case k of
                 UNom _ -> Refl
                 UCase _ _ -> Refl
                 UIntAdd _ _ _ -> Refl
+                UPrimOp1 _ _ _ -> Refl
+                UPrimOp2 _ _ _ _ -> Refl
+                UUSum _ _ -> Refl
+                UCaseUSum _ _ -> Refl
                 UCaseLit _ _ _ _ -> Refl
                 UCaseR _ _ -> Refl
                 UFam _ _ -> Refl
@@ -5056,6 +5274,10 @@ openSkelNode2DropShift sig rt f pre s post [_, k, b] = case k of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5087,6 +5309,10 @@ openSkelNode4DropShift sig rt f pre s post [_, _, _, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5117,6 +5343,10 @@ openSkelNode11DropShift sig rt f pre s post [_, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5142,6 +5372,10 @@ openSkelUSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
+openSkelUSpineDropShift _ _ _ _ _ _ (UPrimOp1 _ _ _) _ = Refl
+openSkelUSpineDropShift _ _ _ _ _ _ (UPrimOp2 _ _ _ _) _ = Refl
+openSkelUSpineDropShift _ _ _ _ _ _ (UUSum _ _) _ = Refl
+openSkelUSpineDropShift _ _ _ _ _ _ (UCaseUSum _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -5181,7 +5415,7 @@ openSkelUWithBounded _ _ _ _ _ _ _ TMultOne _ _ _ DBMultOne = DBOSMatch
 openSkelUWithBounded _ _ _ _ _ _ _ TMultMany _ _ _ DBMultMany = DBOSMatch
 openSkelUWithBounded _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ (DBMultMul _ _) = DBOSMatch
 openSkelUWithBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ DBPrim = DBOSPrim
-openSkelUWithBounded sig rt ls fuel bTy bOut env (TArr _ _ _ a b) leF leO denv (DBArr _ _ da db) =
+openSkelUWithBounded sig rt ls fuel bTy bOut env (TArr _ _ _ _ _ a b) leF leO denv (DBArr _ _ da db) =
     case openSkelUWithDropShift sig rt fuel [] OSMatch env (eraseTy b) of
         Refl ->
             DBOSArr
@@ -5191,7 +5425,7 @@ openSkelUWithBounded sig rt ls fuel bTy bOut env (TPi _ _ _ a b) leF leO denv (D
     DBOSArr
         (openSkelUWithBounded sig rt ls fuel bTy bOut env a leF leO denv da)
         (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
-openSkelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy _) b) leF leO denv (DBAllIdx _ _ db) =
+openSkelUWithBounded sig rt ls fuel bTy bOut env (TAll _ _ (KTy (KClassVal _) _) b) leF leO denv (DBAllIdx _ _ db) =
     DBOSBox (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
 openSkelUWithBounded sig rt ls fuel bTy bOut env (TCoArr _ _ _ _ b) leF leO denv (DBCoArr _ _ db) =
     DBOSCoArr (openSkelUWithBounded sig rt ls fuel bTy bOut (OSMatch : env) b leF leO (DBOSCons DBOSMatch denv) db)
@@ -5226,6 +5460,10 @@ openSkelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termErase
     TEHCon -> DBOSMatch
     TEHCase -> DBOSMatch
     TEHIntAdd -> DBOSMatch
+    TEHPrimOp1 -> DBOSMatch
+    TEHPrimOp2 -> DBOSMatch
+    TEHUSum -> DBOSMatch
+    TEHCaseUSum -> DBOSMatch
     TEHCaseLit -> DBOSMatch
     TEHCaseR -> DBOSMatch
     TEHFix -> DBOSMatch
@@ -5275,9 +5513,9 @@ openSkelUSpineBounded _ _ _ _ _ _ _ TMultOne _ _ _ _ DBMultOne _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ TMultMany _ _ _ _ DBMultMany _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TMultMul _ _) _ _ _ _ (DBMultMul _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TPrim _) _ _ _ _ DBPrim _ = DBOSMatch
-openSkelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBOSMatch
+openSkelUSpineBounded _ _ _ _ _ _ _ (TArr _ _ _ _ _ _ _) _ _ _ _ (DBArr _ _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TPi _ _ _ _ _) _ _ _ _ (DBPi _ _ _) _ = DBOSMatch
-openSkelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBOSMatch
+openSkelUSpineBounded _ _ _ _ _ _ _ (TAll _ _ (KTy (KClassVal _) _) _) _ _ _ _ (DBAllIdx _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TCoArr _ _ _ _ _) _ _ _ _ (DBCoArr _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TCoArrR _ _ _) _ _ _ _ (DBCoArrR _ _ _) _ = DBOSMatch
 openSkelUSpineBounded _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ _ (DBPro _ _ _) _ = DBOSMatch
@@ -5291,6 +5529,10 @@ openSkelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termErase
     TEHCon -> DBOSMatch
     TEHCase -> DBOSMatch
     TEHIntAdd -> DBOSMatch
+    TEHPrimOp1 -> DBOSMatch
+    TEHPrimOp2 -> DBOSMatch
+    TEHUSum -> DBOSMatch
+    TEHCaseUSum -> DBOSMatch
     TEHCaseLit -> DBOSMatch
     TEHCaseR -> DBOSMatch
     TEHFix -> DBOSMatch
@@ -5412,13 +5654,13 @@ declBoundNotMentions _ _ DBMultOne = Refl
 declBoundNotMentions _ _ DBMultMany = Refl
 declBoundNotMentions _ _ (DBMultMul _ _) = Refl
 declBoundNotMentions _ _ DBPrim = Refl
-declBoundNotMentions d (TArr _ _ _ a b) (DBArr _ _ da db) =
+declBoundNotMentions d (TArr _ _ _ _ _ a b) (DBArr _ _ da db) =
     case declBoundNotMentions d a da of
         Refl -> declBoundNotMentions d b db
 declBoundNotMentions d (TPi _ _ _ a b) (DBPi _ da db) =
     case declBoundNotMentions d a da of
         Refl -> declBoundNotMentions d b db
-declBoundNotMentions d (TAll _ _ (KTy _) b) (DBAllIdx _ _ db) = declBoundNotMentions d b db
+declBoundNotMentions d (TAll _ _ (KTy (KClassVal _) _) b) (DBAllIdx _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCoArr _ _ _ _ b) (DBCoArr _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCoArrR _ _ b) (DBCoArrR _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCon d') (DBCon lt) = eqNatLTFalse d' d lt
@@ -5449,13 +5691,13 @@ strictPosNoMentionsBound d t (SPSelf eqSp _) eqF =
         Is ts -> case tConSpineSound t eqSp of
             Refl -> case mentionsDeclApply d (TCon d) ts (eqNatRefl d) of
                 eqT -> case eqT of Refl -> case eqF of {}
-strictPosNoMentionsBound d (TArr _ _ _ a b) (SPArr dmf dmp da spb) eqF =
+strictPosNoMentionsBound d (TArr _ _ _ _ _ a b) (SPArr dmf dmp da spb) eqF =
     case declBoundNotMentions d a da of
         Refl -> DBArr dmf dmp da (strictPosNoMentionsBound d b spb eqF)
 strictPosNoMentionsBound d (TPi _ _ _ a b) (SPPi dmp da spb) eqF =
     case declBoundNotMentions d a da of
         Refl -> DBPi dmp da (strictPosNoMentionsBound d b spb eqF)
-strictPosNoMentionsBound d (TAll _ _ (KTy _) b) (SPAllIdx dmf da spb) eqF =
+strictPosNoMentionsBound d (TAll _ _ (KTy (KClassVal _) _) b) (SPAllIdx dmf da spb) eqF =
     DBAllIdx dmf da (strictPosNoMentionsBound d b spb eqF)
 strictPosNoMentionsBound d (TCoArr _ _ _ _ b) (SPCoArr d1 d2 spb) eqF =
     DBCoArr d1 d2 (strictPosNoMentionsBound d b spb eqF)
@@ -5512,7 +5754,7 @@ compilePosTyBoundedBool sig rt ls d env bases t denv dbases spt True Refl =
             Refl -> case eqNatRefl d of
                 Refl -> CompilePosBounded (Is bases) (extendsOpenRefl bases) dbases DBPCSelf
         SPArr _ _ da spb -> case t of
-            TArr _ _ _ a b ->
+            TArr _ _ _ _ _ a b ->
                 case compilePosTyBounded
                     sig
                     rt
@@ -5560,7 +5802,7 @@ compilePosTyBoundedBool sig rt ls d env bases t denv dbases spt True Refl =
                             dbases2
                             (DBPCArr (liftLookupExt ext2 (lookupAppendHere bases (openSkelUWith sig rt d env (eraseTy a)))) dcod)
         SPAllIdx _ _ spb -> case t of
-            TAll _ _ (KTy _) b ->
+            TAll _ _ (KTy (KClassVal _) _) b ->
                 case compilePosTyBounded sig rt ls d (OSMatch : env) bases b (DBOSCons DBOSMatch denv) dbases spb of
                     CompilePosBounded (Is bases1) ext dbases1 dcod -> CompilePosBounded (Is bases1) ext dbases1 (DBPCBox dcod)
         SPCoArr _ _ spb -> case t of
@@ -5592,7 +5834,7 @@ compileSlotsBounded ::
     CompileSlotsBounded d bases (compileSlots sig rt d env bases slots)
 compileSlotsBounded _ _ _ _ _ bases [] _ dbases SPSNil =
     CompileSlotsBounded (Is bases) (extendsOpenRefl bases) dbases DBPCsNil
-compileSlotsBounded sig rt ls d env bases (SEx (KTy _) : slots) denv dbases (SPSExIdx _ rest) =
+compileSlotsBounded sig rt ls d env bases (SEx (KTy (KClassVal _) _) : slots) denv dbases (SPSExIdx _ rest) =
     compileSlotsBounded sig rt ls d (OSMatch : env) bases slots (DBOSCons DBOSMatch denv) dbases rest
 compileSlotsBounded sig rt ls d env bases (SEq _ _ (MkEqn _ _) : slots) denv dbases (SPSEq _ _ rest) =
     compileSlotsBounded sig rt ls d (OSMatch : env) bases slots (DBOSCons DBOSMatch denv) dbases rest
@@ -5742,6 +5984,10 @@ instOpenSkelCommute _ _ _ _ _ (UBind _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UNom _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCase _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UIntAdd _ _ _) = Refl
+instOpenSkelCommute _ _ _ _ _ (UPrimOp1 _ _ _) = Refl
+instOpenSkelCommute _ _ _ _ _ (UPrimOp2 _ _ _ _) = Refl
+instOpenSkelCommute _ _ _ _ _ (UUSum _ _) = Refl
+instOpenSkelCommute _ _ _ _ _ (UCaseUSum _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCaseR _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UFam _ _) = Refl
@@ -5790,7 +6036,9 @@ instOpenNode1Commute _ _ _ _ _ _ [_] = Refl
 instOpenNode1Commute _ _ _ _ _ _ [_, _] = Refl
 instOpenNode1Commute _ _ _ _ _ _ [_, _, _] = Refl
 instOpenNode1Commute _ _ _ _ _ _ [_, _, _, _] = Refl
-instOpenNode1Commute sig rt f args env _ [_, _, _, a, b] = case b of
+instOpenNode1Commute _ _ _ _ _ _ [_, _, _, _, _] = Refl
+instOpenNode1Commute _ _ _ _ _ _ [_, _, _, _, _, _] = Refl
+instOpenNode1Commute sig rt f args env _ [_, _, _, _, _, a, b] = case b of
     UBind body -> case instOpenSkelCommute sig rt f args env a of
         Refl -> case instOpenSkelCommute sig rt f args (OSMatch : env) body of
             Refl -> Refl
@@ -5807,11 +6055,15 @@ instOpenNode1Commute sig rt f args env _ [_, _, _, a, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-instOpenNode1Commute _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+instOpenNode1Commute _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'instOpenSkelCommute' on index-forall nodes (tag 2).
 instOpenNode2Commute ::
@@ -5837,6 +6089,10 @@ instOpenNode2Commute sig rt f args env [_, k, b] = case k of
         UNom _ -> Refl
         UCase _ _ -> Refl
         UIntAdd _ _ _ -> Refl
+        UPrimOp1 _ _ _ -> Refl
+        UPrimOp2 _ _ _ _ -> Refl
+        UUSum _ _ -> Refl
+        UCaseUSum _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -5863,6 +6119,10 @@ instOpenNode2Commute sig rt f args env [_, k, b] = case k of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5894,6 +6154,10 @@ instOpenNode4Commute sig rt f args env [_, _, _, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5923,6 +6187,10 @@ instOpenNode11Commute sig rt f args env [_, _, b] = case b of
     UNom _ -> Refl
     UCase _ _ -> Refl
     UIntAdd _ _ _ -> Refl
+    UPrimOp1 _ _ _ -> Refl
+    UPrimOp2 _ _ _ _ -> Refl
+    UUSum _ _ -> Refl
+    UCaseUSum _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5946,6 +6214,10 @@ instOpenSkelSpineCommute _ _ _ _ _ (UBind _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UNom _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCase _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
+instOpenSkelSpineCommute _ _ _ _ _ (UPrimOp1 _ _ _) _ = Refl
+instOpenSkelSpineCommute _ _ _ _ _ (UPrimOp2 _ _ _ _) _ = Refl
+instOpenSkelSpineCommute _ _ _ _ _ (UUSum _ _) _ = Refl
+instOpenSkelSpineCommute _ _ _ _ _ (UCaseUSum _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCaseR _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UFam _ _) _ = Refl
@@ -6072,7 +6344,7 @@ lookupParamSkelEnv (LThere l) (PSENothing rest) = lookupParamSkelEnv l rest
 
 -- | Collect the 'skel0' of every 'KType' parameter in source order.
 typeParamSkels :: Sig -> RoleTable -> List Kind -> List U -> List SkelTy
-typeParamSkels sig rt (KType : ks) (u : us) = skelU0 sig rt u : typeParamSkels sig rt ks us
+typeParamSkels sig rt (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (u : us) = skelU0 sig rt u : typeParamSkels sig rt ks us
 typeParamSkels sig rt (_ : ks) (_ : us) = typeParamSkels sig rt ks us
 typeParamSkels _ _ _ _ = []
 
@@ -6087,7 +6359,7 @@ buildParamSkelEnvAcc ::
     ParamSkelEnv sig rt pAcc uAcc (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts))) ->
     ParamSkelEnv sig rt (paramEnvAcc pAcc (lenSkels pre) ks) (revAppendUs (eraseTys ts) uAcc) (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts)))
 buildParamSkelEnvAcc _ _ _ _ _ [] [] LKArgsNil acc = acc
-buildParamSkelEnvAcc sig rt rsig ntv pre (KType : ks) (t : ts) (LKArgsType kt rest) acc =
+buildParamSkelEnvAcc sig rt rsig ntv pre (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (t : ts) (LKArgsType kt rest) acc =
     case appendSkelsSnoc pre (skelU0 sig rt (eraseTy t)) (typeParamSkels sig rt ks (eraseTys ts)) of
         Refl -> case lenSkelsSnoc pre (skelU0 sig rt (eraseTy t)) of
             Refl ->
@@ -6101,7 +6373,7 @@ buildParamSkelEnvAcc sig rt rsig ntv pre (KType : ks) (t : ts) (LKArgsType kt re
                     ts
                     rest
                     (PSEJust (lookupAppendSkelHere pre (skelU0 sig rt (eraseTy t)) (typeParamSkels sig rt ks (eraseTys ts))) (logicalKindToValidU sig rt rsig t ntv kt) Refl acc)
-buildParamSkelEnvAcc sig rt rsig ntv pre (KTy _ : ks) (t : ts) (LKArgsIdx _ rest) acc =
+buildParamSkelEnvAcc sig rt rsig ntv pre (KTy (KClassVal _) _ : ks) (t : ts) (LKArgsIdx _ rest) acc =
     buildParamSkelEnvAcc sig rt rsig ntv pre ks ts rest (PSENothing acc :: ParamSkelEnv sig rt (Nothing : pAcc) (eraseTy t : uAcc) (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts))))
 
 -- | Lookup at @lenSkels pre@ in @appendSkels pre (s : suf)@.
@@ -6120,7 +6392,7 @@ uniformSelfKeepEq ::
     keepParamList ks rs (skelUsWith sig rt (lenSig sig) outEnv (substParamsUs slotUs (eraseTys tsRec)))
         :~: keepParamList ks rs (skelUsWith sig rt (lenSig sig) [] ts0)
 uniformSelfKeepEq _ _ _ _ [] [] [] [] _ VUANil USANil = Refl
-uniformSelfKeepEq sig rt outEnv pre (KType : ks) (r : rs) (u0 : ts0) (TVar x : tsRec) pse vargs (USAType lx urest) =
+uniformSelfKeepEq sig rt outEnv pre (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (r : rs) (u0 : ts0) (TVar x : tsRec) pse vargs (USAType lx urest) =
     case vargs of
         VUAKept _ eqKeep _ vrest -> case eqKeep of
             Refl -> case lookupParamSkelEnv lx pse of
@@ -6135,7 +6407,7 @@ uniformSelfKeepEq sig rt outEnv pre (KType : ks) (r : rs) (u0 : ts0) (TVar x : t
             Refl -> case appendSkelsSnoc pre (skelU0 sig rt u0) (typeParamSkels sig rt ks ts0) of
                 Refl -> case lenSkelsSnoc pre (skelU0 sig rt u0) of
                     Refl -> uniformSelfKeepEq sig rt outEnv (appendSkels pre [skelU0 sig rt u0]) ks rs ts0 tsRec pse vrest urest
-uniformSelfKeepEq sig rt outEnv pre (KTy _ : ks) (r : rs) (_ : ts0) (_ : tsRec) pse vargs (USAIdx _ urest) =
+uniformSelfKeepEq sig rt outEnv pre (KTy (KClassVal _) _ : ks) (r : rs) (_ : ts0) (_ : tsRec) pse vargs (USAIdx _ urest) =
     case vargs of
         VUAKept _ eqKeep _ _ -> case eqKeep of {}
         VUADrop eqDrop vrest -> case eqDrop of
@@ -6174,7 +6446,7 @@ evalPosCodeSound ::
     foreach (d :: Nat) (ks :: List Kind) (ts0 :: List U) (kenv :: KeptParamEnv) (bases :: List OpenSkel) (t :: Ty) (outEnv :: List SkelTy) (slotUs :: List U) (heights :: List Nat) ->
     Lookup sig d (MkDecl ks cs) ->
     ValidUArgs sig rt ks (rolesOf rt d) ts0 ->
-    HasKind sig g t KType ->
+    HasKind sig g t (KTy KClassSort (TTypeHead s r)) ->
     RoleGe req RRep ->
     RoleTy rt rs t req ->
     StrictPosTy d ks penv t ->
@@ -6201,7 +6473,7 @@ evalPosCodeSoundBool ::
     foreach (d :: Nat) (ks :: List Kind) (ts0 :: List U) (kenv :: KeptParamEnv) (bases :: List OpenSkel) (t :: Ty) (outEnv :: List SkelTy) (slotUs :: List U) (heights :: List Nat) ->
     Lookup sig d (MkDecl ks cs) ->
     ValidUArgs sig rt ks (rolesOf rt d) ts0 ->
-    HasKind sig g t KType ->
+    HasKind sig g t (KTy KClassSort (TTypeHead s r)) ->
     RoleGe req RRep ->
     RoleTy rt rs t req ->
     StrictPosTy d ks penv t ->
@@ -6264,15 +6536,11 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                         Refl -> case uniformSelfKeepEq sig rt outEnv [] ks (rolesOf rt d) ts0 tsRec pse vargs0 usa of
                                                             Refl -> Refl
         SPArr _ _ da spb -> case t of
-            TArr tm _ _ a b -> case hk of
-                KArrSolo{} -> case spb of
-                    SPBase db -> case db of {}
-                    SPSelf eqSp _ -> case eqSp of {}
-                KArrPrim _ _ _ -> case declBoundNotMentions d a da of {}
-                KArr _ _ ka kb -> case rty of
+            TArr tm _ _ _ _ a b -> case hk of
+                KArr _ _ _ _ ka kb -> case rty of
                     RTPhant -> case rge of {}
                     RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
-                    RTArr _ _ ra rb ->
+                    RTArr _ _ _ _ ra rb ->
                         case compilePosTyBounded
                             sig
                             rt
@@ -6406,7 +6674,7 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                                     (appendBoundedOpen bases [openSkelUWith sig rt d kenv (eraseTy a)] dbases (DBOSCons (openSkelUWithBounded sig rt ls d d d kenv a (leRefl d) (leRefl d) dkenv da) DBOSNil)) of
                                                                     Refl -> case termModeFromTagTag tm of Refl -> Refl
         SPAllIdx _ _ spb -> case t of
-            TAll _ _ (KTy _) b -> case hk of
+            TAll _ _ (KTy (KClassVal _) _) b -> case hk of
                 KAll _ _ kb -> case rty of
                     RTPhant -> case rge of {}
                     RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
@@ -6511,7 +6779,7 @@ data SlotsCodeMatch sig rt d keptArgs slots xs kos es env codes where
     SCMNil :: SlotsCodeMatch sig rt d keptArgs [] [] [] [] env []
     SCMEx ::
         SlotsCodeMatch sig rt d keptArgs slots xs kos es (ArgTy x : env) codes ->
-        SlotsCodeMatch sig rt d keptArgs (SEx (KTy a) : slots) (x : xs) kos es env codes
+        SlotsCodeMatch sig rt d keptArgs (SEx (KTy (KClassVal h) a) : slots) (x : xs) kos es env codes
     SCMEq ::
         SlotsCodeMatch sig rt d keptArgs slots xs kos es (ArgCo ko : env) codes ->
         SlotsCodeMatch sig rt d keptArgs (SEq k1 k2 (MkEqn l r) : slots) xs (RANom ko : kos) es env codes
@@ -6579,7 +6847,7 @@ evalCompiledSlotsWalk ::
         slotEnv
         (slotsResCodes (compileSlots sig rt d kenv bases slots))
 evalCompiledSlotsWalk _ _ _ _ _ _ _ _ _ [] [] [] [] _ _ _ _ _ WfSlotsNil RSNil SPSNil SlotsNil _ _ _ _ = SCMNil
-evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SEx (KTy _) : slots) (x : xs) kos es slotEnv heights ld vargs0 extEnd (WfSlotsEx _ _ wrest) (RSEx _ rrest) (SPSExIdx _ srest) (SlotsEx _ okrest) senv pse dkenv dbases =
+evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es slotEnv heights ld vargs0 extEnd (WfSlotsEx _ _ wrest) (RSEx _ rrest) (SPSExIdx _ srest) (SlotsEx _ okrest) senv pse dkenv dbases =
     SCMEx
         ( evalCompiledSlotsWalk
             sig
@@ -6680,7 +6948,7 @@ evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SPrimField p : slots) 
                             Refl -> Refl
                     )
                     (evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv (appendOpenSkels bases [OSPrim p]) slots xs kos es slotEnv heights ld vargs0 extEnd wrest rrest srest okrest senv pse dkenv (appendBoundedOpen bases [OSPrim p] dbases (DBOSCons DBOSPrim DBOSNil)))
-evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SField _ f : slots) xs kos (e : es) slotEnv heights ld vargs0 extEnd (WfSlotsField _ _ hf _ wrest) (RSField _ rf rrest) (SPSField _ spf srest) (SlotsField _ okrest) senv pse dkenv dbases =
+evalCompiledSlotsWalk sig rt ls rsig d ks ts0 kenv bases (SField _ f : slots) xs kos (e : es) slotEnv heights ld vargs0 extEnd (WfSlotsField _ _ hf _ wrest) (RSField _ rf rrest) (SPSField _ spf srest) (SlotsField _ _ okrest) senv pse dkenv dbases =
     case compilePosTyBounded sig rt ls d kenv bases f dkenv dbases spf of
         CompilePosBounded (Is bases1) _ dbases1 dcod ->
             case compileSlotsBounded sig rt ls d (OSMatch : kenv) bases1 slots (DBOSCons DBOSMatch dkenv) dbases1 srest of

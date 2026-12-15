@@ -56,8 +56,6 @@ data NominalCastTyping sig g e co t where
 -- | Invert a typed nominal cast.
 nominalCastTyping :: HasType sig g (ECast e co) t -> NominalCastTyping sig g e co t
 nominalCastTyping (TyCast de co _) = NominalCastTyping de co
-nominalCastTyping (TyCastPrim de co) = NominalCastTyping de co
-nominalCastTyping (TyCastSolo de co _) = NominalCastTyping de co
 
 -- | The operand and coercion of a representational cast with any result layout.
 data RepCastTyping sig g e co t where
@@ -66,5 +64,3 @@ data RepCastTyping sig g e co t where
 -- | Invert a typed representational cast.
 repCastTyping :: HasType sig g (ECastR e co) t -> RepCastTyping sig g e co t
 repCastTyping (TyCastR de co _) = RepCastTyping de co
-repCastTyping (TyCastRPrim de co) = RepCastTyping de co
-repCastTyping (TyCastRSolo de co _) = RepCastTyping de co

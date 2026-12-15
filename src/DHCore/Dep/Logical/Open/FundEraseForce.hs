@@ -120,13 +120,14 @@ castPushFieldsNomE ::
 castPushFieldsNomE _ _ _ _ _ _ _ [] ok0 _ ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNilE -> IFNilE
-castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx KType : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KUnboxed _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KTy _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
+castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KTy KClassSort h) : slots) (SlotsEx _ ok0) rdy ifields = case isLiftedTypeHead h of
+    True -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' ifields
+        ReadyLazy lz _ -> case lz of {}
+    False -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' ifields
+        ReadyLazy lz _ -> case lz of {}
+castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KTy (KClassVal _) _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNomE sig rt ss (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es slots ok0 rdy' ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNomE sig rt ss c (x : xs) kos es (SEx (KFun _ _ _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
@@ -148,7 +149,7 @@ castPushFieldsNomE sig rt ss c xs kos (_ : es) (SPrimField _ : slots) (SlotsPrim
     ReadyPrim rdy' -> IFConsE ip (castPushFieldsNomE sig rt ss c xs kos es slots ok0 rdy' irest)
     ReadyErased er _ -> case er of {}
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsNomE sig rt ss c xs kos (e : es) (SField _ _ : slots) (SlotsField _ ok0) rdy (IFConsE ip irest) = case rdy of
+castPushFieldsNomE sig rt ss c xs kos (e : es) (SField _ _ : slots) (SlotsField _ _ ok0) rdy (IFConsE ip irest) = case rdy of
     ReadyErased er _ -> case er of {}
     ReadyLazy _ rdy' ->
         IFConsE
@@ -165,13 +166,14 @@ castPushFieldsRepE ::
 castPushFieldsRepE _ _ _ _ _ _ _ _ _ _ _ [] ok0 _ ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNilE -> IFNilE
-castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx KType : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 slots ok0 rdy' ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KUnboxed _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 slots ok0 rdy' ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KTy _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
+castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KTy KClassSort h) : slots) (SlotsEx _ ok0) rdy ifields = case isLiftedTypeHead h of
+    True -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 slots ok0 rdy' ifields
+        ReadyLazy lz _ -> case lz of {}
+    False -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' ifields
+        ReadyLazy lz _ -> case lz of {}
+castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KTy (KClassVal _) _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsRepE sig rt ss j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SEx (KFun _ _ _) : slots) (SlotsEx _ ok0) rdy ifields = case rdy of
@@ -198,7 +200,7 @@ castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SPrimField _ : slots) 
             ReadyPrim rdy' -> IFConsE ip (castPushFieldsRepE sig rt ss j rco xs0 (Succ k) kos es' kos0 es0 slots ok0 rdy' irest)
             ReadyErased er _ -> case er of {}
             ReadyLazy lz _ -> case lz of {}
-castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SField _ _ : slots) (SlotsField _ ok0) rdy ifields = case es of
+castPushFieldsRepE sig rt ss j rco xs0 k kos es kos0 es0 (SField _ _ : slots) (SlotsField _ _ ok0) rdy ifields = case es of
     e : es' -> case ifields of
         IFConsE ip irest -> case rdy of
             ReadyErased er _ -> case er of {}
@@ -390,5 +392,3 @@ bareAtConAppE sig rt d ss ws ts0 e de (MkMuDataE j ts ord xs kos es rs conCodes 
                         CRVCast _ hrco' eqSp -> case rcoUnique hrco hrco' of
                             Eq2 Refl Refl -> case tConSpineConApp d ts0 of
                                 Refl -> case eqSp of {}
-                    TyCastRPrim _ _ -> tConAppAbsurd d ts0 Refl
-                    TyCastRSolo _ _ _ -> tConAppAbsurd d ts0 Refl

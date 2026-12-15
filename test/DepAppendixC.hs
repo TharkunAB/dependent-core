@@ -13,7 +13,7 @@ import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), RTerm (RApp, RLam), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
-import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
+import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyTypeHeadLifted, fTyVar, fTysNil)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Linear.TypedUsage (checkTypedUsageClosed)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
@@ -30,16 +30,25 @@ import DHCore.Dep.Syntax (
     ExistsFlag (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
     SizeSort (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    kType,
+    kVal,
     reflect,
     shiftE,
+    tArrLifted,
     unreflect,
  )
 import DHCore.Dep.Typing (
@@ -66,15 +75,24 @@ import DHCore.Dep.Typing (
     SameKindTag (..),
     Slot (..),
     SlotsOkM (..),
+    SomeRuntimeType (..),
     TypeRetKind (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
     WfKind (..),
+    WfKindValHead (..),
     WfKinds (..),
+    WfResultKind (..),
     WfSig,
     WfSlots (..),
+    icrLifted,
+    isConcreteRepKind,
+    kArrLifted,
+    liftedResult,
     lookupAlgInd,
+    primitiveResult,
+    wfKType,
  )
 import DHCore.Dep.Untyped (U (..))
 import Data.Fin.Dependent (Fin (..))
@@ -111,6 +129,8 @@ scopedRTermSize (SRCon es) = 1 + scopedRTermsSize es
 scopedRTermSize (SRCase e alts) = 1 + scopedRTermSize e + scopedRTermsSize alts
 scopedRTermSize (SRCaseR e alts) = 1 + scopedRTermSize e + scopedRTermsSize alts
 scopedRTermSize (SRIntAdd a b) = 1 + scopedRTermSize a + scopedRTermSize b
+scopedRTermSize (SRPrimOp1 a) = 1 + scopedRTermSize a
+scopedRTermSize (SRPrimOp2 a b) = 1 + scopedRTermSize a + scopedRTermSize b
 scopedRTermSize (SRCaseLit e arms def) = 1 + scopedRTermSize e + scopedRTermsSize arms + scopedRTermSize def
 scopedRTermSize (SRLet a b) = 1 + scopedRTermSize a + scopedRTermSize b
 scopedRTermSize (SRFix e) = 1 + scopedRTermSize e
@@ -129,6 +149,10 @@ scopedUSize SUVis = 1
 scopedUSize (SULam b) = 1 + scopedUSize b
 scopedUSize (SUApp f a) = 1 + scopedUSize f + scopedUSize a
 scopedUSize (SUIntAdd a b) = 1 + scopedUSize a + scopedUSize b
+scopedUSize (SUPrimOp1 a) = 1 + scopedUSize a
+scopedUSize (SUPrimOp2 a b) = 1 + scopedUSize a + scopedUSize b
+scopedUSize (SUUSum e) = 1 + scopedUSize e
+scopedUSize (SUCaseUSum e arms) = 1 + scopedUSize e + scopedUsSize arms
 scopedUSize (SUPack w x) = 1 + scopedUSize w + scopedUSize x
 scopedUSize (SUOpen p b) = 1 + scopedUSize p + scopedUSize b
 scopedUSize (SUCon as) = 1 + scopedUsSize as
@@ -158,32 +182,32 @@ testC83 =
 testContextLemmas :: Bool
 testContextLemmas =
     let idemOk =
-            case relIdem [ECoer TMatchability TMatchability, ETerm TMatchability, EType KType] of
+            case relIdem [ECoer TMatchability TMatchability, ETerm TMatchability, EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] of
                 Refl -> True
-        wg :: WfCtx [] [ETerm TMatchability, EType (KTy TMatchability)]
-        wg = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TypeEntry (WfKTy KMatchability)) EmptyCtx)
+        wg :: WfCtx [] [ETerm TMatchability, EType (KVal TMatchability)]
+        wg = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TypeEntry (WfKTy (KRepBoxed KLevVal) KMatchability)) EmptyCtx)
         rxOk = wfCtxSize (rxWfCtx (RSame (RRel RNil)) wg) == 3
         wgBase :: WfCtx [] [ETerm TMatchability]
-        wgBase = ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx
-        wkZero = wfCtxSize (wfCtxWk [] Zero [ETerm TMatchability] InsZ (TypeEntry WfKType) wgBase) == 3
-        wkSucc = wfCtxSize (wfCtxWk [] (Succ Zero) [ETerm TMatchability] (InsS InsZ) (TypeEntry WfKType) wgBase) == 3
+        wgBase = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx
+        wkZero = wfCtxSize (wfCtxWk [] Zero [ETerm TMatchability] InsZ (TypeEntry wfKType) wgBase) == 3
+        wkSucc = wfCtxSize (wfCtxWk [] (Succ Zero) [ETerm TMatchability] (InsS InsZ) (TypeEntry wfKType) wgBase) == 3
         wgDep :: WfCtx [] [ETerm (TVar Zero), EType KType]
-        wgDep = ExtendCtx (TermEntry (LiftedResult (KVarT EHere))) (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+        wgDep = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KVarT EHere WKHeadSort)))) (ExtendCtx (TypeEntry wfKType) EmptyCtx)
         subType =
             wfCtxSize
                 ( wfCtxSubst
                     []
                     (Succ Zero)
-                    [ETerm (TVar Zero), EType KType]
+                    [ETerm (TVar Zero), EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                     [ETerm TMatchability]
-                    (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                    (RANom (CoRefl TMatchability))
                     (unreflect TMatchability)
-                    (SS (Is Zero) (HitType (Is TMatchability) KMatchability) (SZ (Is (EType KType)) (HitType (Is TMatchability) KMatchability)))
+                    (SS (Is Zero) (HitType (Is TMatchability) KMatchability) (SZ (Is (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))) (HitType (Is TMatchability) KMatchability)))
                     wgDep
                 )
                 == 2
         wgCo :: WfCtx [] [ETerm TMatchability, ECoer TMatchability TMatchability]
-        wgCo = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (NomEntry KMatchability KMatchability) EmptyCtx)
+        wgCo = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (NomEntry KMatchability KMatchability) EmptyCtx)
         subCo =
             wfCtxSize
                 ( wfCtxSubst
@@ -192,25 +216,25 @@ testContextLemmas =
                     [ETerm TMatchability, ECoer TMatchability TMatchability]
                     [ETerm TMatchability]
                     (RANom (CoRefl TMatchability))
-                    (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                    (ETy TMatchability)
                     (SS (Is Zero) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability)) (SZ (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability))))
                     wgCo
                 )
                 == 2
-        subTwo :: SubCtx [] [ETerm TMatchability, EType (KTy TMatchability)]
+        subTwo :: SubCtx [] [ETerm TMatchability, EType (KVal TMatchability)]
         subTwo =
             subCtxTrans
-                (subCtxSingle Zero (EType (KTy TMatchability)) [EType (KTy TMatchability)] InsZ)
-                (subCtxSingle Zero (ETerm TMatchability) [ETerm TMatchability, EType (KTy TMatchability)] InsZ)
+                (subCtxSingle Zero (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability)) [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability)] InsZ)
+                (subCtxSingle Zero (ETerm TMatchability) [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability)] InsZ)
         subRelOk =
             case subCtxRel [] subTwo of
                 SubStep Zero (ETypeR TMatchability) [ETypeR TMatchability] InsZ (SubStep Zero (ETerm TMatchability) [ETerm TMatchability, ETypeR TMatchability] InsZ SubRefl) -> True
                 _ -> False
         tailOk = wfCtxSize (wfCtxTail wg) == 2
-        suffixOk = wfCtxSize (wfCtxSuffix (Succ Zero) [ETerm TMatchability, EType (KTy TMatchability)] wg) == 2
+        suffixOk = wfCtxSize (wfCtxSuffix (Succ Zero) [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability)] wg) == 2
         lookupWfOk =
-            case wfCtxLookupWf [] [ETerm TMatchability, EType (KTy TMatchability)] wg (EThere EHere) of
-                TypeEntry (WfKTy hk) -> kindSize hk > 0
+            case wfCtxLookupWf [] [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability)] wg (EThere EHere) of
+                TypeEntry (WfKTy _ hk) -> kindSize hk > 0
      in idemOk && rxOk && wkZero && wkSucc && subType && subCo && subRelOk && tailOk && suffixOk && lookupWfOk
 
 type SRedex = UApp (ULam (UVar Zero)) (UCon Zero Zero [])
@@ -334,7 +358,7 @@ testStrengthen =
                 fTyTMatchability
                 hkInBad of
                 StrengthenedKind (Is t0) (Is k0) Refl Refl hk0 ->
-                    t0 == TMatchability && k0 == KType && kindSize hk0 > 0
+                    t0 == TMatchability && k0 == kType && kindSize hk0 > 0
         coInTy :: CoHas AgeSig [EType KType] (CoRefl TMatchability) TMatchability TMatchability
         coInTy = CRefl KMatchability
         coOk =
@@ -362,14 +386,14 @@ testStrengthen =
                 StrengthenedRCo (Is rco0) (Is l0) (Is r0) Refl Refl Refl d0 ->
                     rco0 == RCoNew (Succ Zero) [] && l0 == TCon (Succ Zero) && r0 == TCon Zero && rcoSize d0 > 0
         wg2 :: WfCtx AgeSig [ETerm TMatchability, EType KType]
-        wg2 = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+        wg2 = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TypeEntry wfKType) EmptyCtx)
         ctxOk =
             wfCtxSize
                 ( wfCtxStrengthen
                     [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                     (Succ Zero)
                     [ETerm TMatchability]
-                    [ETerm TMatchability, EType KType]
+                    [ETerm TMatchability, EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                     (InsS InsZ)
                     wg2
                 )
@@ -379,7 +403,7 @@ testStrengthen =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 Zero
                 []
-                (ETApp (ETLam ModeP KType (EMatch Matchable)) TMatchability)
+                (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EMatch Matchable)) TMatchability)
                 (InsZ :: Insert Zero (EType KType) [] [EType KType])
                 (fEETApp (fEETLam ModeP fKKType (fEEMatch Matchable)) fTyTMatchability)
                 (STBeta :: Step AgeSig [EType KType] (ETApp (ETLam ModeP KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
@@ -389,23 +413,23 @@ testStrengthen =
 -- | Test C.12 scoping extraction.
 testScoping :: Bool
 testScoping =
-    let dOpen :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
-        dOpen = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+    let dOpen :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
+        dOpen = TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)) (liftedResult (KVarT EHere WKHeadSort))
         rtOk =
             scopedRTermSize
                 ( eraseTermScoped
                     [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                    [EType KType]
+                    [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                     (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                     dOpen
                 )
                 == 2
         wg :: WfCtx AgeSig [EType KType]
-        wg = ExtendCtx (TypeEntry WfKType) EmptyCtx
+        wg = ExtendCtx (TypeEntry wfKType) EmptyCtx
         uOk =
             case tyScopedU
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                [EType KType]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                 (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                 wg
                 dOpen of
@@ -413,7 +437,7 @@ testScoping =
         ctxOk =
             case wfCtxScopedU
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                [EType KType]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                 wg of
                 CtxScopedCons (SEType sk) CtxScopedNil -> scopedUSize sk > 0
         sigOk = case wfSig [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)] of
@@ -421,26 +445,26 @@ testScoping =
             Just ws ->
                 let sigDeclOk = case (sigDeclScoped ws LHere, sigDeclScoped ws (LThere LHere)) of
                         (DeclScopedData KINil (CICons SINil (CICons (SIField _ _ SINil) CINil)), DeclScopedNew KINil _) -> True
-                    rawCtxOk = case wfCtxRawScoped [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)] [EType KType] wg of
+                    rawCtxOk = case wfCtxRawScoped [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)] [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] wg of
                         WCRExtend (WERType (I.ImageK (Is k') Refl)) WCREmpty -> case k' of
-                            I.KType -> True
+                            I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) -> True
                             _ -> False
                     rawKindOk =
                         case hasKindBothRawScoped
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             (TVar Zero)
-                            KType
+                            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                             ws
                             wg
-                            (KVarT EHere) of
+                            (KVarT EHere WKHeadSort) of
                             HasKindBothRawScoped (I.ImageTy (Is t') Refl) (I.ImageK (Is k') Refl) -> case (t', k') of
-                                (I.TVar FZ, I.KType) -> True
+                                (I.TVar FZ, I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) -> True
                                 _ -> False
                     rawTypeOk =
                         case hasTypeRawScoped
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                             wg
                             dOpen of
@@ -448,20 +472,20 @@ testScoping =
                     rawKCoOk =
                         case kcoBothRawScoped
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             (KCoTy (CoRefl (TVar Zero)))
                             ws
                             wg
-                            (KCTy (WfKTy (KVarT EHere)) (WfKTy (KVarT EHere)) (CRefl (KVarT EHere))) of
+                            (KCTy (WfKTy (KRepBoxed KLevVal) (KVarT EHere WKHeadSort)) (WfKTy (KRepBoxed KLevVal) (KVarT EHere WKHeadSort)) (CRefl (KVarT EHere WKHeadSort))) of
                             KCoBothRawScoped (I.ImageKCo (Is _) Refl) (I.ImageK (Is _) Refl) (I.ImageK (Is _) Refl) -> True
                     rawCoOk =
                         case coBothRawScoped
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             (CoRefl (TVar Zero))
                             ws
                             wg
-                            (CRefl (KVarT EHere)) of
+                            (CRefl (KVarT EHere WKHeadSort)) of
                             CoBothRawScoped (I.ImageCo (Is _) Refl) (I.ImageTy (Is _) Refl) (I.ImageTy (Is _) Refl) -> True
                     rawRCoOk =
                         case rcoBothRawScoped
@@ -491,9 +515,9 @@ testDeterminacy =
         hk1 = KCon LHere
         hk2 = KCon LHere
         kOk = case kindUnique hk1 hk2 of Refl -> True
-        d1, d2 :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
-        d1 = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
-        d2 = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+        d1, d2 :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
+        d1 = TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)) (liftedResult (KVarT EHere WKHeadSort))
+        d2 = TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)) (liftedResult (KVarT EHere WKHeadSort))
         tOk = case tyUnique d1 d2 of Refl -> True
         c1, c2 :: CoHas AgeSig [] (CoRefl (TCon Zero)) (TCon Zero) (TCon Zero)
         c1 = CRefl hk1
@@ -516,13 +540,13 @@ testOpenEval =
                 nc :: NoCoer [EType KType]
                 nc = irrelNoCoer io
                 wgType :: WfCtx AgeSig [EType KType]
-                wgType = ExtendCtx (TypeEntry WfKType) EmptyCtx
-                dOpenId :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
-                dOpenId = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+                wgType = ExtendCtx (TypeEntry wfKType) EmptyCtx
+                dOpenId :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
+                dOpenId = TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc)) (liftedResult (KVarT EHere WKHeadSort))
                 cfArrOk =
                     case canonicalForms
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         nc
@@ -535,7 +559,7 @@ testOpenEval =
                 cfConOk =
                     case canonicalForms
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         nc
@@ -547,7 +571,7 @@ testOpenEval =
                 cfMatchOk =
                     case canonicalForms
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         nc
@@ -560,7 +584,7 @@ testOpenEval =
                 cfPrimOk =
                     case canonicalForms
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         nc
@@ -573,7 +597,7 @@ testOpenEval =
                 progValOk =
                     case openProgress
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         io
@@ -586,34 +610,34 @@ testOpenEval =
                         AgeSig
                         [EType KType]
                         (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
-                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
                 dOpenRedex =
                     TyTApp
                         ( TyTLam
-                            WfKType
-                            (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT (EThere EHere)))
-                            (TyLam KMultMany (KVarT (EThere EHere)) (TyVar EHere) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc)))
+                            wfKType
+                            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT (EThere EHere) WKHeadSort) (KVarT (EThere EHere) WKHeadSort))
+                            (TyLam KMultMany icrLifted (KVarT (EThere EHere) WKHeadSort) (TyVar EHere) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc)) (liftedResult (KVarT (EThere EHere) WKHeadSort)))
                         )
-                        (KVarT EHere)
+                        (KVarT EHere WKHeadSort)
                 progStepOk =
                     case openProgress
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         io
-                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex of
                         OSNext e' STBeta -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero)
                         _ -> False
                 tdnbOk =
                     case openTypesDoNotBlock
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         io
-                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         RSUnbox of
                         OpenReflectOne e' STBeta Refl -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero)
@@ -621,11 +645,11 @@ testOpenEval =
                 reflOk =
                     case openReflectSteps
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [EType KType]
+                        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                         ws
                         wgType
                         io
-                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         (StarStep RSUnbox StarRefl) of
                         OpenReflectSteps e' ss Refl -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero) && starSize ss == 2
@@ -633,9 +657,9 @@ testOpenEval =
                     starSize
                         ( openEraseSteps
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             ws
-                            (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                            (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                             dOpenRedex
                             (StarStep STBeta StarRefl)
                         )
@@ -673,17 +697,17 @@ testSubcontextLookup =
                 AgeSig
                 [ ETerm (TVar (Succ (Succ Zero)))
                 , ECoer (TVar (Succ Zero)) (TCon Zero)
-                , EType (KTy (TVar Zero))
+                , EType (KVal (TVar Zero))
                 , EType KType
                 ]
         wg4 =
             ExtendCtx
-                (TermEntry (LiftedResult (KVarT (EThere (EThere EHere)))))
+                (TermEntry (SomeRuntimeType (liftedResult (KVarT (EThere (EThere EHere)) WKHeadSort))))
                 ( ExtendCtx
-                    (NomEntry (KVarT (EThere EHere)) (KCon LHere))
+                    (NomEntry (KVarT (EThere EHere) WKHeadSort) (KCon LHere))
                     ( ExtendCtx
-                        (TypeEntry (WfKTy (KVarT EHere)))
-                        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+                        (TypeEntry (WfKTy (KRepBoxed KLevVal) (KVarT EHere WKHeadSort)))
+                        (ExtendCtx (TypeEntry wfKType) EmptyCtx)
                     )
                 )
         tyVarOk =
@@ -691,15 +715,15 @@ testSubcontextLookup =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ ETerm (TVar (Succ (Succ Zero)))
                 , ECoer (TVar (Succ Zero)) (TCon Zero)
-                , EType (KTy (TVar Zero))
-                , EType KType
+                , EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))
+                , EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 ]
                 (Succ (Succ Zero))
                 wg4
                 (EThere (EThere EHere)) of
                 SubctxTypeVar (Is g0) (Is k0) suf _ Refl wk0 _ wg0 _ ->
-                    g0 == [EType KType]
-                        && k0 == KTy (TVar Zero)
+                    g0 == [EType kType]
+                        && k0 == kVal (TVar Zero)
                         && wfCtxSize wg0 == 2
                         && case weakenFromSuffix
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -707,8 +731,8 @@ testSubcontextLookup =
                             g0
                             [ ETerm (TVar (Succ (Succ Zero)))
                             , ECoer (TVar (Succ Zero)) (TCon Zero)
-                            , EType (KTy (TVar Zero))
-                            , EType KType
+                            , EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))
+                            , EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                             ]
                             (EType k0)
                             suf
@@ -719,14 +743,14 @@ testSubcontextLookup =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ ETerm (TVar (Succ (Succ Zero)))
                 , ECoer (TVar (Succ Zero)) (TCon Zero)
-                , EType (KTy (TVar Zero))
-                , EType KType
+                , EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))
+                , EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 ]
                 (Succ Zero)
                 wg4
                 (EThere EHere) of
                 SubctxCoerVar (Is g0) (Is a0) (Is b0) _ _ Refl Refl ka0 kb0 kaRel0 kbRel0 wg0 _ ->
-                    g0 == [EType (KTy (TVar Zero)), EType KType]
+                    g0 == [EType (kVal (TVar Zero)), EType kType]
                         && a0 == TVar (Succ Zero)
                         && b0 == TCon Zero
                         && kindSize ka0 > 0
@@ -739,14 +763,14 @@ testSubcontextLookup =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ ETerm (TVar (Succ (Succ Zero)))
                 , ECoer (TVar (Succ Zero)) (TCon Zero)
-                , EType (KTy (TVar Zero))
-                , EType KType
+                , EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))
+                , EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 ]
                 Zero
                 wg4
                 EHere of
-                SubctxTermVar (Is g0) (Is a0) _ _ Refl rt0 rtRel0 wg0 _ ->
-                    g0 == [ECoer (TVar (Succ Zero)) (TCon Zero), EType (KTy (TVar Zero)), EType KType]
+                SubctxTermVar (Is g0) (Is a0) _ _ Refl (SomeRuntimeType rt0) (SomeRuntimeType rtRel0) wg0 _ ->
+                    g0 == [ECoer (TVar (Succ Zero)) (TCon Zero), EType (kVal (TVar Zero)), EType kType]
                         && a0 == TVar (Succ (Succ Zero))
                         && runtimeTypeSize rt0 > 0
                         && runtimeTypeSize rtRel0 > 0
@@ -754,8 +778,8 @@ testSubcontextLookup =
         wgRep :: WfCtx AgeSig [ECoerR (TPrim PInt) (TPrim PInt), ECoerR (TCon (Succ Zero)) (TCon Zero)]
         wgRep =
             ExtendCtx
-                (RepPrimEntry Refl)
-                (ExtendCtx (RepEntry (KCon (LThere LHere)) (KCon LHere)) EmptyCtx)
+                (RepEntry (primitiveResult PInt) (primitiveResult PInt))
+                (ExtendCtx (RepEntry (liftedResult (KCon (LThere LHere))) (liftedResult (KCon LHere))) EmptyCtx)
         repPrimOk =
             case lookupRepVarSubctx
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -763,9 +787,13 @@ testSubcontextLookup =
                 Zero
                 wgRep
                 EHere of
-                SubctxRepPrim (Is g0) _ _ Refl Refl Refl wg0 _ ->
-                    g0 == [ECoerR (TCon (Succ Zero)) (TCon Zero)] && wfCtxSize wg0 == 2
-                SubctxRepLifted _ _ _ _ _ _ _ _ _ _ _ _ _ -> False
+                SubctxRepVar (Is g0) (Is a0) (Is b0) _ _ Refl Refl rt1 rt2 _ _ wg0 _ ->
+                    g0 == [ECoerR (TCon (Succ Zero)) (TCon Zero)]
+                        && a0 == TPrim PInt
+                        && b0 == TPrim PInt
+                        && runtimeTypeSize rt1 > 0
+                        && runtimeTypeSize rt2 > 0
+                        && wfCtxSize wg0 == 2
         repLiftOk =
             case lookupRepVarSubctx
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -773,30 +801,29 @@ testSubcontextLookup =
                 (Succ Zero)
                 wgRep
                 (EThere EHere) of
-                SubctxRepLifted (Is g0) (Is a0) (Is b0) _ _ Refl Refl ka0 kb0 _ _ wg0 _ ->
+                SubctxRepVar (Is g0) (Is a0) (Is b0) _ _ Refl Refl rt1 rt2 _ _ wg0 _ ->
                     g0 == []
                         && a0 == TCon (Succ Zero)
                         && b0 == TCon Zero
-                        && kindSize ka0 > 0
-                        && kindSize kb0 > 0
+                        && runtimeTypeSize rt1 > 0
+                        && runtimeTypeSize rt2 > 0
                         && wfCtxSize wg0 == 1
-                SubctxRepPrim _ _ _ _ _ _ _ _ -> False
      in tyVarOk && coVarOk && tmVarOk && repPrimOk && repLiftOk
 
 -- | Test C.39 identity telescopes, C.24–C.26 heterogeneous vector snoc, and C.32 instantiation.
 testTelescopes :: Bool
 testTelescopes =
-    let wfDepKs :: WfKinds AgeSig [] [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+    let wfDepKs :: WfKinds AgeSig [] [KType, KVal (TCon Zero), KVal (TVar (Succ Zero))]
         wfDepKs =
             WfKindsCons
-                WfKType
-                (scopedKind I.KType)
+                wfKType
+                (scopedKind (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))))
                 ( WfKindsCons
-                    (WfKTy (KCon LHere))
-                    (scopedKind (I.KTy (I.TCon Zero)))
+                    (WfKTy (KRepBoxed KLevVal) (KCon LHere))
+                    (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero)))
                     ( WfKindsCons
-                        (WfKTy (KVarT (EThere EHere)))
-                        (scopedKind (I.KTy (I.TVar (FS FZ))))
+                        (WfKTy (KRepBoxed KLevVal) (KVarT (EThere EHere) WKHeadSort))
+                        (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TVar (FS FZ))))
                         WfKindsNil
                     )
                 )
@@ -804,37 +831,37 @@ testTelescopes =
             let ka =
                     idTelescopeKArgs
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
-                        [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+                        [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))]
                         wfDepKs
                 kaIn =
                     idTelescopeKArgsIn
                         [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                         [ETerm TMatchability]
-                        [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+                        [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))]
                         wfDepKs
-             in domVars (lenKinds [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]) == [TVar (Succ (Succ Zero)), TVar (Succ Zero), TVar Zero]
+             in domVars (lenKinds [kType, kVal (TCon Zero), kVal (TVar (Succ Zero))]) == [TVar (Succ (Succ Zero)), TVar (Succ Zero), TVar Zero]
                     && kargsSize ka > 3
                     && kargsSize kaIn > 3
         c39DeclOk =
-            case wfSig [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []] of
+            case wfSig [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []] of
                 Nothing -> False
                 Just ws ->
                     kindSize
                         ( idDeclAppKind
-                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                            [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                             []
                             (Succ Zero)
-                            [KType]
+                            [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
                             ws
                             (LThere LHere)
                         )
                         > 0
                         && kindSize
                             ( idFamilyAppKind
-                                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                                 []
                                 (Succ (Succ Zero))
-                                [KType]
+                                [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
                                 ws
                                 (LThere (LThere LHere))
                             )
@@ -848,7 +875,7 @@ testTelescopes =
                 []
                 ModeP
                 (TTm (EMatch Unmatchable))
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TVNil
                 (KCon LHere)
@@ -857,7 +884,7 @@ testTelescopes =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
                 [TVTy (TCon Zero)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                 ModeP
                 Specified
                 TMultMany
@@ -870,9 +897,9 @@ testTelescopes =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] [])]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero)]
-                KType
-                KType
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero)]
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TVar (Succ Zero))
                 (TCon Zero)
                 (CoRefl (TCon Zero))
@@ -895,54 +922,54 @@ testTelescopes =
                 (KCon LHere)
                 KMatchability
                 ( TCVPi
-                    (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
+                    (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) (liftedResult KMatchability)) (liftedResult KMatchability) Refl))
                     (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
-                    (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                    (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) (liftedResult KMatchability)) (liftedResult KMatchability) Refl)
                     (TCVCoer (CRefl (KCon LHere)) (CRefl KMatchability) TCVNil)
                 )
         dInst =
             teleInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ECoer (TCon Zero) TMatchability]
-                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
                 [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 (TVar (Succ (Succ Zero)))
                 [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 (TVar (Succ (Succ Zero)))
-                (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (WRKBind WfKType) (WRKBind WfKType) (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
+                (CRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KPi Refl KMultMany (KVarT EHere WKHeadSort) (KCoArr (WRKBind wfKType) (WRKBind wfKType) (KVarT (EThere EHere) WKHeadSort) (KVarT (EThere EHere) WKHeadSort) (KVarT (EThere (EThere EHere)) WKHeadSort)))))
                 tcvMixed
         dReflInst =
             teleInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TCon Zero)] (TVar (Succ (Succ Zero)))))
-                (reflTeleCoArgs [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))])
+                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TCon Zero)] (TVar (Succ (Succ Zero)))))
+                (reflTeleCoArgs [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))])
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TCon Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TCon Zero)]
                 (TVar (Succ (Succ Zero)))
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TCon Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TCon Zero)]
                 (TVar (Succ (Succ Zero)))
-                (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (WRKBind WfKType) (WRKBind WfKType) (KVarT (EThere EHere)) (KCon LHere) (KVarT (EThere (EThere EHere)))))))
-                (teleCoVecRefl [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
+                (CRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KPi Refl KMultMany (KVarT EHere WKHeadSort) (KCoArr (WRKBind wfKType) (WRKBind wfKType) (KVarT (EThere EHere) WKHeadSort) (KCon LHere) (KVarT (EThere (EThere EHere)) WKHeadSort)))))
+                (teleCoVecRefl [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
         dKArgsInst =
             kargsInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ECoer (TCon Zero) TMatchability]
-                (CoRefl (teleTy (kindsToTele (TTm (EMatch Unmatchable)) [KType]) (TVar Zero)))
+                (CoRefl (teleTy (kindsToTele (TTm (EMatch Unmatchable)) [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]) (TVar Zero)))
                 (TTm (EMatch Unmatchable))
                 (TTm (EMatch Unmatchable))
                 [CoVar Zero]
                 [TCon Zero]
-                [KType]
+                [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
                 (TVar Zero)
                 [TMatchability]
-                [KType]
+                [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
                 (TVar Zero)
-                (CRefl (KAll (KTm TyMatch Refl) WfKType (KVarT EHere)))
+                (CRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KVarT EHere WKHeadSort)))
                 (CoArgsCons (CVar EHere) CoArgsNil)
                 (KArgsCons (KCon LHere) KArgsNil)
                 (KArgsCons KMatchability KArgsNil)
@@ -963,7 +990,7 @@ testValueTypes =
                 []
                 (ELam ModeP TMultMany TMatchability (EVar Zero))
                 BVLam
-                (TyLam KMultMany KMatchability (TyVar EHere) fTyTMatchability) of
+                (TyLam KMultMany icrLifted KMatchability (TyVar EHere) fTyTMatchability (liftedResult KMatchability)) of
                 VTArr -> True
         vtLamRUnusedOk =
             case bareValueType
@@ -985,9 +1012,9 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (ETLam ModeP KType (EMatch Matchable))
+                (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EMatch Matchable))
                 BVTLam
-                (TyTLam WfKType KMatchability TyMatch) of
+                (TyTLam wfKType KMatchability TyMatch) of
                 VTAll -> True
         vtCoLamOk =
             case bareValueType
@@ -995,7 +1022,7 @@ testValueTypes =
                 []
                 (ECoLam TMatchability TMatchability (EMatch Matchable))
                 BVCoLam
-                (TyCoLam (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability KMatchability TyMatch) of
+                (TyCoLam (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability KMatchability TyMatch) of
                 VTCoArr -> True
         vtCoLamROk =
             case bareValueType
@@ -1033,27 +1060,27 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (EPack (TExists ExplicitExists KType (TVar Zero)) TMatchability (EMatch Matchable))
+                (EPack (TExists ExplicitExists (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)) TMatchability (EMatch Matchable))
                 (BVPack VMatch)
-                (TyPack (KExists WfKType (KVarT EHere)) KMatchability TyMatch) of
+                (TyPack (KExists wfKType (KVarT EHere WKHeadSort)) KMatchability TyMatch) of
                 VTExists -> True
         castResultOk =
             case valueType
-                [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+                [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)]
                 []
                 newtypeFnVal
                 newtypeFnIsValue
                 newtypeFnHasType of
                 CoercedFromValueTy (Is t1) _ VTArr dr ->
-                    t1 == TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability && rcoSize dr > 0
+                    t1 == tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability && rcoSize dr > 0
                 IsValueTy _ -> False
         joinRepOk =
-            case wfSig [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] of
+            case wfSig [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)] of
                 Nothing -> False
-                Just ws -> case inferLeastRoles [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] ws of
+                Just ws -> case inferLeastRoles [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)] ws of
                     HasLeastRoles rt lr ->
                         case valueTypeJoinRep
-                            [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+                            [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)]
                             rt
                             []
                             newtypeFnVal
@@ -1123,34 +1150,34 @@ testCongruence =
         dGam = CVar EHere
         ltAll =
             LTAll
-                (KTm TyMatch Refl)
+                (KTm TyMatch (liftedResult KMatchability) Refl)
                 (fTyTTm (fEEMatch Unmatchable))
-                WfKType
+                wfKType
                 fKKType
-                (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT (EThere EHere) WKHeadSort) (KVarT EHere WKHeadSort))
+                (LTArr (KTm TyMatch (liftedResult KMatchability) Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (liftedResult (KVarT (EThere EHere) WKHeadSort)) (liftedResult (KVarT EHere WKHeadSort)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere WKHeadSort)))
         allOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
+                (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)) (TVar Zero)))
                 kNat
                 kMatch
                 dGam
                 ltAll of
                 LiftedCo (Is eta) dco ->
-                    eta == CoAll ModeP (TTm (EMatch Unmatchable)) KType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
+                    eta == CoAll ModeP (TTm (EMatch Unmatchable)) kType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
                         && coSize dco > 0
-        ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (Is KType) (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType) fKKType (LTysCons LTVarHit LTysNil)
+        ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (KApp (KCon (LThere LHere)) (KVarT EHere WKHeadSort) TRKType) fKKType (LTysCons LTVarHit LTysNil)
         conOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1163,16 +1190,16 @@ testCongruence =
                     eta == CoCon (Succ Zero) [CoVar Zero] && coSize dco > 0
         ltBoxApp =
             LTApp
-                (Is KType)
-                (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType)
+                (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
+                (KApp (KCon (LThere LHere)) (KVarT EHere WKHeadSort) TRKType)
                 fKKType
                 (LTClosed (fTyTCon (Succ Zero)) (KCon (LThere LHere)))
                 LTVarHit
         appOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1188,13 +1215,13 @@ testCongruence =
                 (Is (Succ (Succ Zero)))
                 (Is [TVar Zero])
                 (LThere (LThere LHere))
-                (KArgsCons (KVarT EHere) KArgsNil)
+                (KArgsCons (KVarT EHere WKHeadSort) KArgsNil)
                 (LTysCons LTVarHit LTysNil)
         famOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1207,25 +1234,25 @@ testCongruence =
                     eta == CoFamilyCong (Succ (Succ Zero)) [CoVar Zero] && coSize dco > 0
         ltEx =
             LTExists
-                WfKType
+                wfKType
                 fKKType
-                (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT (EThere EHere) WKHeadSort) (KVarT EHere WKHeadSort))
+                (LTArr (KTm TyMatch (liftedResult KMatchability) Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (liftedResult (KVarT (EThere EHere) WKHeadSort)) (liftedResult (KVarT EHere WKHeadSort)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere WKHeadSort)))
         exOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TExists ExplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
+                (TExists ExplicitExists (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)) (TVar Zero)))
                 kNat
                 kMatch
                 dGam
                 ltEx of
                 LiftedCo (Is eta) dco ->
-                    eta == CoExists ExplicitExists (CoAll ModeP (TTm (EMatch Unmatchable)) KType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero))))
+                    eta == CoExists ExplicitExists (CoAll ModeP (TTm (EMatch Unmatchable)) kType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero))))
                         && coSize dco > 0
         ltPi =
             LTPi
@@ -1234,17 +1261,17 @@ testCongruence =
                 fTyTMultMany
                 KMatchability
                 fTyTMatchability
-                (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) KMatchability)
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult KMatchability) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed fTyTMatchability KMatchability))
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT (EThere EHere) WKHeadSort) KMatchability)
+                (LTArr (KTm TyMatch (liftedResult KMatchability) Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (liftedResult (KVarT (EThere EHere) WKHeadSort)) (liftedResult KMatchability) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed fTyTMatchability KMatchability))
         piOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TPi ModeP Specified TMultMany TMatchability (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) TMatchability))
+                (TPi ModeP Specified TMultMany TMatchability (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)) TMatchability))
                 kNat
                 kMatch
                 dGam
@@ -1252,10 +1279,10 @@ testCongruence =
                 LiftedCo (Is eta) dco ->
                     eta == CoPi ModeP Specified Specified TMultMany TMatchability (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl TMatchability))
                         && coSize dco > 0
-        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) (Is (KTy (TCon Zero))) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) (fKKTy (fTyTCon Zero)) fTysNil (LTysCons LTVarHit LTysNil)
+        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon LHere) (KVarR EHere (liftedResult (KCon LHere))) KFieldsNil)) (fKKTy fTyTypeHeadLifted (fTyTCon Zero)) fTysNil (LTysCons LTVarHit LTysNil)
         retOk =
             case liftCoZeroRet
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 []
                 (TCon Zero)
                 (ECon Zero Zero [] [] [] [] [])
@@ -1268,7 +1295,7 @@ testCongruence =
                 ltPro of
                 LiftedCo (Is eta) dco ->
                     eta == CoPro Zero (Succ Zero) [] [CoRefl (TPro Zero Zero [] [])] && coSize dco > 0
-        matchClosed = LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch Refl)
+        matchClosed = LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch (liftedResult KMatchability) Refl)
         ltLam =
             LTLam
                 (Is TMultMany)
@@ -1277,15 +1304,16 @@ testCongruence =
                 (Is TMatchability)
                 KMultMany
                 fTyTMultMany
-                (KVarT EHere)
+                (KVarT EHere WKHeadSort)
                 LTVarHit
+                KMatchability
                 TyMatch
                 matchClosed
         lamOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1304,16 +1332,16 @@ testCongruence =
                 (Is TMatchability)
                 KMultMany
                 fTyTMultMany
-                (KVarT EHere)
+                (KVarT EHere WKHeadSort)
                 LTVarHit
                 KMatchability
                 TyMatch
                 matchClosed
         lamROk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1326,36 +1354,36 @@ testCongruence =
                     eta == CoLamR ModeP Specified Specified TMultMany (CoVar Zero) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
         ltTLam =
             LTTLam
-                (Is KType)
+                (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
                 (Is (TTm (EMatch Matchable)))
                 (Is TMatchability)
-                WfKType
+                wfKType
                 fKKType
                 KMatchability
                 TyMatch
-                (LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch Refl))
+                (LTClosed (fTyTTm (fEEMatch Matchable)) (KTm TyMatch (liftedResult KMatchability) Refl))
         tLamOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TTm (ETLam ModeP KType (EMatch Matchable)))
+                (TTm (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EMatch Matchable)))
                 kNat
                 kMatch
                 dGam
                 ltTLam of
                 LiftedCo (Is eta) dco ->
-                    eta == CoTLam ModeP (KCoRefl KType) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
+                    eta == CoTLam ModeP (KCoRefl kType) (CoRefl (TTm (EMatch Matchable))) && coSize dco > 0
         ltCoLam =
             LTCoLam
                 (Is (TVar Zero))
                 (Is TMatchability)
                 (Is (TTm (EMatch Matchable)))
                 (Is TMatchability)
-                (KVarT EHere)
+                (KVarT EHere WKHeadSort)
                 KMatchability
                 LTVarHit
                 (LTClosed fTyTMatchability KMatchability)
@@ -1364,9 +1392,9 @@ testCongruence =
                 matchClosed
         coLamOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1394,9 +1422,9 @@ testCongruence =
                 matchClosed
         letOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
@@ -1411,15 +1439,15 @@ testCongruence =
             LTAbsurd
                 (Is (TVar Zero))
                 (Is (CoVar (Succ Zero)))
-                (KVarT EHere)
+                (KVarT EHere WKHeadSort)
                 (CVar (EThere EHere))
                 (ApartMatch (NeqLt ltZeroSucc))
                 LTVarHit
         absurdOk =
             case liftCoZero
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 [ECoer (TTm (EMatch Matchable)) (TTm (EMatch Unmatchable)), ECoer (TCon Zero) TMatchability]
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TCon Zero)
                 TMatchability
                 (CoVar (Succ Zero))
@@ -1432,9 +1460,9 @@ testCongruence =
                     eta == CoAbsurd (CoVar (Succ Zero)) (CoVar Zero) (CoVar Zero) && coSize dco > 0
         fixOk =
             case liftCoFix
-                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                 Zero
-                [EType KType, ECoer (TCon Zero) TMatchability]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TCon Zero) TMatchability]
                 [ECoer (TCon Zero) TMatchability]
                 (TCon Zero)
                 TMatchability
@@ -1442,12 +1470,12 @@ testCongruence =
                 TMatchability
                 (TVar Zero)
                 ( liftEnvZero
-                    [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                    [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] OpenEquations []]
                     [ECoer (TCon Zero) TMatchability]
                     (TCon Zero)
                     TMatchability
                     (CoVar Zero)
-                    KType
+                    (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                     kNat
                     kMatch
                     dGam
@@ -1455,7 +1483,7 @@ testCongruence =
                 KMatchability
                 fTyTMatchability
                 (TyVar EHere)
-                (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarO EHere)) of
+                (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarO EHere (liftedResult KMatchability))) of
                 LiftedFixCo (Is ca) (Is cb) dco ->
                     ca == CoRefl TMatchability && cb == CoRefl (TVar Zero) && coSize dco > 0
      in allOk && conOk && appOk && famOk && exOk && piOk && retOk && lamOk && lamROk && tLamOk && coLamOk && letOk && absurdOk && fixOk
@@ -1490,10 +1518,10 @@ appStepChainSize (ASCCons step rest) =
 
 -- | Force a 'WfKind' derivation tree.
 wfKindSize :: WfKind sig g k -> Int
-wfKindSize WfKType = 1
-wfKindSize WfKPrimIndex = 1
-wfKindSize (WfKTy hk) = 1 + kindSize hk
+wfKindSize (WfKTypeHead kr) = 1 + kindSize kr
+wfKindSize (WfKTy kr hk) = 1 + kindSize kr + kindSize hk
 wfKindSize (WfKFun hm k1 k2 _) = 1 + kindSize hm + wfKindSize k1 + wfKindSize k2
+wfKindSize (WfKCoFun h1 h2 k _) = 1 + kindSize h1 + kindSize h2 + wfKindSize k
 
 -- | Force a 'VecSubstOk' derivation tree.
 vecSubstSize :: VecSubstOk sig g items delta -> Int
@@ -1515,7 +1543,7 @@ testCevAndLengths =
             TVAll
                 KMatchability
                 ( TVPi
-                    (KTm TyMatch Refl)
+                    (KTm TyMatch (liftedResult KMatchability) Refl)
                     (TVCoer (CRefl KMatchability) TVNil)
                 )
         lenVecOk =
@@ -1523,7 +1551,7 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 vec3 of
                 Refl -> True
         cev3 =
@@ -1531,14 +1559,14 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 vec3
         lenCevOk =
             case teleCevLen
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 cev3 of
                 Refl -> teleCevSize cev3 > 3
         roundTrip =
@@ -1546,7 +1574,7 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 cev3
         roundTripOk = teleVecSize roundTrip > 3
         directCev =
@@ -1555,10 +1583,10 @@ testCevAndLengths =
                 []
                 ModeP
                 (TTm (EMatch Unmatchable))
-                KType
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 TMatchability
                 [TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 KMatchability
                 ( teleCevConsPi
                     []
@@ -1569,13 +1597,13 @@ testCevAndLengths =
                     TMatchability
                     (TTm (EMatch Matchable))
                     [TVCo (CoRefl TMatchability)]
-                    [TeleCo KType KType TMatchability TMatchability]
-                    (KTm TyMatch Refl)
+                    [TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability]
+                    (KTm TyMatch (liftedResult KMatchability) Refl)
                     ( teleCevConsCo
                         []
                         []
-                        KType
-                        KType
+                        (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+                        (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         TMatchability
                         TMatchability
                         (CoRefl TMatchability)
@@ -1592,9 +1620,9 @@ testCevAndLengths =
                 KMatchability
                 KMatchability
                 ( TCVPi
-                    (CRefl (KTm TyMatch Refl))
-                    (KTm TyMatch Refl)
-                    (KTm TyMatch Refl)
+                    (CRefl (KTm TyMatch (liftedResult KMatchability) Refl))
+                    (KTm TyMatch (liftedResult KMatchability) Refl)
+                    (KTm TyMatch (liftedResult KMatchability) Refl)
                     (TCVCoer (CRefl KMatchability) (CRefl KMatchability) TCVNil)
                 )
         coLenOk =
@@ -1603,9 +1631,9 @@ testCevAndLengths =
                 []
                 [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                 coVec of
                 Refl ->
                     case teleCoVecLenR
@@ -1613,9 +1641,9 @@ testCevAndLengths =
                         []
                         [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
                         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
                         coVec of
                         Refl -> True
      in lenVecOk && lenCevOk && roundTripOk && directOk && coLenOk
@@ -1642,10 +1670,10 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         , ETelePi ModeP Specified TMultMany (TVar Zero)
-                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                        , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                        , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
                         (TVar (Succ (Succ (Succ Zero))))
@@ -1657,10 +1685,10 @@ testAppSpine =
                 , EACo (CoRefl TMatchability)
                 , EARCo (RCoRefl TMatchability)
                 ]
-                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 , ETelePi ModeP Specified TMultMany (TVar Zero)
-                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
                 vec5 of
@@ -1670,20 +1698,20 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         , ETelePi ModeP Specified TMultMany (TVar Zero)
-                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                        , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                        , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
                         (TVar (Succ (Succ (Succ Zero))))
                     )
                 ]
                 (EVar Zero)
-                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 , ETelePi ModeP Specified TMultMany (TVar Zero)
-                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
                 (TVar (Succ (Succ (Succ Zero))))
@@ -1701,10 +1729,10 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         , ETelePi ModeP Specified TMultMany (TVar Zero)
-                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                        , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                        , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
                         (TVar (Succ (Succ (Succ Zero))))
@@ -1723,10 +1751,10 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         , ETelePi ModeP Specified TMultMany (TVar Zero)
-                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                        , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                        , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
                         (TVar (Succ (Succ (Succ Zero))))
@@ -1742,10 +1770,10 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         , ETelePi ModeP Specified TMultMany (TVar Zero)
-                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                        , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                        , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
                         (TVar (Succ (Succ (Succ Zero))))
@@ -1759,10 +1787,10 @@ testAppSpine =
                 , EACo (CoRefl TMatchability)
                 , EARCo (RCoRefl TMatchability)
                 ]
-                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 , ETelePi ModeP Specified TMultMany (TVar Zero)
-                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
                 (TVar (Succ (Succ (Succ Zero))))
@@ -1783,7 +1811,7 @@ testVecSubst :: Bool
 testVecSubst =
     let vs2 =
             VSCons
-                (Is (EType KType))
+                (Is (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))))
                 (HitType (Is TMatchability) KMatchability)
                 ( VSCons
                     (Is (ECoer TMatchability TMatchability))
@@ -1794,10 +1822,10 @@ testVecSubst =
             case vecSubstLen
                 []
                 []
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 vs2 of
                 Refl -> vecSubstSize vs2 > 2
         wkRes =
@@ -1805,46 +1833,46 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
-                (KTy (TVar (Succ (Succ Zero))))
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
                 vs2
-                (WfKTy (KVarT (EThere (EThere EHere))))
+                (WfKTy (KRepBoxed KLevVal) (KVarT (EThere (EThere EHere)) WKHeadSort))
         hkRes =
             vecSubstKindThm
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 (TVar (Succ (Succ Zero)))
                 vs2
-                (KVarT (EThere (EThere EHere)))
+                (KVarT (EThere (EThere EHere)) WKHeadSort)
         htRes =
             vecSubstType
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 (ECast (EVar Zero) (CoVar (Succ Zero)))
                 vs2
-                (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))
+                (TyCast (TyVar EHere) (CVar (EThere EHere)) (liftedResult (KVarT (EThere (EThere EHere)) WKHeadSort)))
         hcRes =
             vecSubstCoThm
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 (CoVar (Succ Zero))
                 vs2
                 (CVar (EThere EHere))
@@ -1853,29 +1881,29 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 (RCoSub (CoVar (Succ Zero)))
                 vs2
                 (RCSub (CVar (EThere EHere)))
         wgIn =
             ExtendCtx
-                (TermEntry (LiftedResult (KVarT (EThere EHere))))
+                (TermEntry (SomeRuntimeType (liftedResult (KVarT (EThere EHere) WKHeadSort))))
                 ( ExtendCtx
-                    (NomEntry (KVarT EHere) (KVarT EHere))
-                    (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+                    (NomEntry (KVarT EHere WKHeadSort) (KVarT EHere WKHeadSort))
+                    (ExtendCtx (TypeEntry wfKType) EmptyCtx)
                 )
         wgRes =
             vecSubstWfCtx
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 vs2
                 wgIn
         stRes =
@@ -1883,10 +1911,10 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl TMatchability)) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
                 ]
-                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
                 (EApp (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero)) (EVar Zero))
                 vs2
                 SBeta
@@ -1897,17 +1925,17 @@ testVecSubst =
                 []
                 []
                 [TVTy TMatchability, TVCo (CoRefl TMatchability)]
-                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TeleCo KType KType (TVar Zero) (TVar Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero) (TVar Zero)]
                 (TVAll KMatchability (TVCoer (CRefl KMatchability) TVNil))
         exprBridge =
             exprTeleVecToSubst
                 []
                 []
                 [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)]
-                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 , ETelePi ModeP Specified TMultMany (TVar Zero)
-                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
-                , ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero))
+                , ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
                 (ETVAll KMatchability (ETVPi TyMatch (ETVArr TyMatch (ETVCo (CRefl KMatchability) (ETVRCo (RCRefl KMatchability) ETVNil)))))
@@ -1915,8 +1943,8 @@ testVecSubst =
             vecSubstType0
                 []
                 []
-                (exprTeleArgsToSubItems [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))] [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)])
-                (exprTeleToCtxEntries [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))])
+                (exprTeleArgsToSubItems [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)), ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))] [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)])
+                (exprTeleToCtxEntries [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)), ETeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))])
                 (EVar (Succ (Succ Zero)))
                 exprBridge
                 (TyVarR (EThere (EThere EHere)))
@@ -1952,9 +1980,9 @@ soloResultTests =
     body mp arm = ELam ModeP mp bit (ECaseSolo (ESolo (EVar Zero)) arm)
     openCase = ECaseSolo (ECastR (ECast (ESolo (EVar Zero)) (CoRefl (TSolo bit))) (RCoRefl (TSolo bit))) select
     openProjection = case checkClosed sig (ELam ModeP TMultMany bit openCase) of
-        Just (Checked ws _ (TyLam _ ka de _)) -> case inspect eraseTerm openCase of
+        Just (Checked ws _ (TyLam _ cr ka de _ _)) -> case inspect eraseTerm openCase of
             Reveal (RApp (RLam _) _) Refl ->
-                case reflectOpenStep sig [ETerm bit] ws (ExtendCtx (TermEntry (LiftedResult ka)) EmptyCtx) (NCTerm NCNil) openCase de RSBeta of
+                case reflectOpenStep sig [ETerm bit] ws (ExtendCtx (TermEntry (SomeRuntimeType (RuntimeType (isConcreteRepKind cr) ka))) EmptyCtx) (NCTerm NCNil) openCase de RSBeta of
                     ReflectOpen (Is (EApp _ (ECastR (EVar Zero) (RCoSoloField _)))) _ _ Refl -> True
                     _ -> False
             _ -> False
@@ -1967,8 +1995,7 @@ soloResultTests =
 -- | Force a 'WfResultKind' derivation.
 wfResultKindSize :: WfResultKind sig g k -> Int
 wfResultKindSize (WRKBind wk) = 1 + wfKindSize wk
-wfResultKindSize WRKUnboxed = 1
-wfResultKindSize (WRKSoloIndex hk) = 1 + kindSize hk
+wfResultKindSize WRKSort = 1
 
 -- | Local copy of the C.62 Box counterexample signature for type-level reduction in tests.
 testBoxSig :: Sig
@@ -1976,10 +2003,10 @@ testBoxSig =
     [ MkDecl [] [MkCon []]
     , MkNewDecl [] (TCon Zero)
     , MkDecl
-        [KType]
+        [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
         [ MkCon
             [ SField TMultMany (TVar Zero)
-            , SEq (KTy (TVar (Succ Zero))) (KTy (TVar (Succ Zero))) (MkEqn (TVar Zero) (TVar Zero))
+            , SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))) (MkEqn (TVar Zero) (TVar Zero))
             ]
         ]
     ]
@@ -1990,8 +2017,8 @@ testRegularity =
     let hkBox :: HasKind testBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
         hkBox = KApp (KCon (LThere (LThere LHere))) (KCon LHere) TRKType
         kBoxOk = wfResultKindSize (kindRegularity testBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) c62BoxWfSig EmptyCtx hkBox) > 0
-        kPrimOk = wfResultKindSize (kindRegularity testBoxSig [] (TPrim PInt) c62BoxWfSig EmptyCtx KPrim) == 1
-        kSoloOk = wfResultKindSize (kindRegularity testBoxSig [] (TSolo (TCon Zero)) c62BoxWfSig EmptyCtx (KSolo (KCon LHere))) == 1
+        kPrimOk = wfResultKindSize (kindRegularity testBoxSig [] (TPrim PInt) c62BoxWfSig EmptyCtx KPrim) > 0
+        kSoloOk = wfResultKindSize (kindRegularity testBoxSig [] (TSolo (TCon Zero)) c62BoxWfSig EmptyCtx (KSolo (KCon LHere))) > 0
         kConOk = wfResultKindSize (kindRegularity testBoxSig [] (TCon (Succ (Succ Zero))) c62BoxWfSig EmptyCtx (KCon (LThere (LThere LHere)))) > 0
         kTmOk =
             wfResultKindSize
@@ -2006,9 +2033,9 @@ testRegularity =
                 > 0
         dUnit :: HasType testBoxSig [] (ECon Zero Zero [] [] [] [] []) (TCon Zero)
         dUnit = TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil
-        tyOk = runtimeTypeSize (typeRegularity testBoxSig [] EmptyCtx (ECon Zero Zero [] [] [] [] []) dUnit) > 0
+        tyOk = case typeRegularity testBoxSig [] EmptyCtx (ECon Zero Zero [] [] [] [] []) dUnit of SomeRuntimeType r -> runtimeTypeSize r > 0
         kcoOk =
-            case kcoRegularity testBoxSig [] (KCoTy (CoRefl (TCon Zero))) c62BoxWfSig EmptyCtx (KCTy (WfKTy (KCon LHere)) (WfKTy (KCon LHere)) (CRefl (KCon LHere))) of
+            case kcoRegularity testBoxSig [] (KCoTy (CoRefl (TCon Zero))) c62BoxWfSig EmptyCtx (KCTy (WfKTy (KRepBoxed KLevVal) (KCon LHere)) (WfKTy (KRepBoxed KLevVal) (KCon LHere)) (CRefl (KCon LHere))) of
                 KCoEndWfs w1 w2 -> wfKindSize w1 > 0 && wfKindSize w2 > 0
         coFieldOk =
             case coRegularity
@@ -2028,7 +2055,7 @@ testRegularity =
 
 -- | Local size-indexed constructor signature for 'CDelayedFn' C.62 part 2 testing.
 testSizeFnSig :: Sig
-testSizeFnSig = MkDecl (KTy TSize : []) (MkCon [] : []) : []
+testSizeFnSig = MkDecl (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize : []) (MkCon [] : []) : []
 
 -- | Test C.60 type constant kinds shape, C.62 part 2 kind joinability, and RSField/RoleExpr/RoleRCo role soundness.
 testKindComplete :: Bool
@@ -2039,7 +2066,7 @@ testKindComplete =
         hkBoxAge = KApp (KCon (LThere (LThere LHere))) (KCon (LThere LHere)) TRKType
         spUnit = tConSpineKindShape testBoxSig (Succ (Succ Zero)) [TCon Zero] (LThere (LThere LHere)) hkBoxUnit
         c60ShapeOk = case spUnit of
-            TConSpineKind [KType] [] Refl (KArgsCons _ KArgsNil) Refl -> True
+            TConSpineKind [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [] Refl (KArgsCons _ KArgsNil) Refl -> True
             _ -> False
         c60JoinOk = case declKindJoinNom [TCon Zero] [TCon Zero] spUnit spUnit (ACons2 (MkJoin StarRefl StarRefl) ANil2) of
             MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
@@ -2070,38 +2097,38 @@ testKindComplete =
             case coRegularity c62BoxSig [] c62BoxUnitFieldCoTerm c62BoxWfSig EmptyCtx c62BoxUnitFieldCo of
                 CoEndKinds hkL hkR -> case (hkL, hkR) of
                     (KPro{}, KTm{}) -> case kindRegularity c62BoxSig [] (TTm (ECastR (ECon Zero Zero [] [] [] [] []) (RCoField Zero Zero [] (RANom (CoRefl (TPro Zero Zero [] [])) : []) (ECon Zero Zero [] [] [] [] [] : []) (RCoCon (Succ (Succ Zero)) (RANom (CoRefl (TCon Zero)) : []))))) c62BoxWfSig EmptyCtx hkR of
-                        WRKBind wf2@(WfKTy ka) ->
+                        WRKBind wf2@(WfKTy _ ka) ->
                             let okField = case completeCoKind c62BoxSig [[], [], [RNom]] [] c62BoxUnitFieldCoTerm c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil c62BoxUnitFieldCo hkL hkR of
                                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
-                                dKCoKind = KCKind hkL hkR (WfKTy (KCon LHere)) wf2 c62BoxUnitFieldCo
+                                dKCoKind = KCKind hkL hkR (WfKTy (KRepBoxed KLevVal) (KCon LHere)) wf2 c62BoxUnitFieldCo
                                 okKCoKind = case completeKCo c62BoxSig [[], [], [RNom]] [] (KCoKind c62BoxUnitFieldCoTerm) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dKCoKind of
                                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
                                 okKindDom = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoKindDom (KCoKind c62BoxUnitFieldCoTerm)) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil (CKindDom dKCoKind) (KCon LHere) ka of
                                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
                              in okField && okKCoKind && okKindDom
                         _ -> False
-        hkHetCoArr :: HasKind c62BoxSig [] (TCoArr (KTy (TCon Zero)) KType (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)) KType
-        hkHetCoArr = KCoArr (WRKBind (WfKTy (KCon LHere))) (WRKBind WfKType) c62BoxUnitKind (KCon LHere) (KCon LHere)
+        hkHetCoArr :: HasKind c62BoxSig [] (TCoArr (KVal (TCon Zero)) KType (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)) KType
+        hkHetCoArr = KCoArr (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere))) (WRKBind wfKType) c62BoxUnitKind (KCon LHere) (KCon LHere)
         c62CoArrLROk =
             let dL = CCoArrL (RCRefl hkHetCoArr)
                 dR = CCoArrR (RCRefl hkHetCoArr)
-                okL = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoCoArrL (RCoRefl (TCoArr (KTy (TCon Zero)) KType (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dL c62BoxUnitKind c62BoxUnitKind of
+                okL = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoCoArrL (RCoRefl (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dL c62BoxUnitKind c62BoxUnitKind of
                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
-                okR = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoCoArrR (RCoRefl (TCoArr (KTy (TCon Zero)) KType (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dR (KCon LHere) (KCon LHere) of
+                okR = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoCoArrR (RCoRefl (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dR (KCon LHere) (KCon LHere) of
                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
              in okL && okR
-        dCod :: CoHas testBoxSig [] (CoCod (CoRefl (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))) (TCon Zero) (TCon Zero)
-        dCod = CCod (CRefl (KArr (KTm TyMatch Refl) KMultMany (KCon LHere) (KCon LHere))) (KCon LHere) (KCon LHere) SKType
+        dCod :: CoHas testBoxSig [] (CoCod (CoRefl (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero)))) (TCon Zero) (TCon Zero)
+        dCod = CCod (CRefl (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KCon LHere) (KCon LHere)))
         c62CodOk =
-            case completeCoKind testBoxSig [[], [], [RNom]] [] (CoCod (CoRefl (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dCod (KCon LHere) (KCon LHere) of
+            case completeCoKind testBoxSig [[], [], [RNom]] [] (CoCod (CoRefl (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) (TCon Zero)))) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil dCod (KCon LHere) (KCon LHere) of
                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
         c62DelayedFnOk =
             let szWf :: WfSig testSizeFnSig
-                szWf = WfDeclsCons (WfKindsCons (WfKTy KSize) (scopedKind (I.KTy I.TSize)) WfKindsNil) (WfConsCons (WfCon WfSlotsNil) WfConsNil) WfDeclsNil
+                szWf = WfDeclsCons (WfKindsCons (WfKTy (KRepBoxed KLevVal) KSize) (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) I.TSize)) WfKindsNil) (WfConsCons (WfCon WfSlotsNil) WfConsNil) WfDeclsNil
              in case inferLeastRoles testSizeFnSig szWf of
                     HasLeastRoles szRT szLR ->
                         let hkDel :: HasKind testSizeFnSig [] (TDelayed SortSize (TTm (EMatch Matchable)) TSize0 (TCon Zero)) KType
-                            hkDel = KDelayed (KTm TyMatch Refl) KSize0 (KCon LHere)
+                            hkDel = KDelayed (KTm TyMatch (liftedResult KMatchability) Refl) KSize0 (KCon LHere)
                             dDelFn = CDelayedFn (RCRefl hkDel)
                          in case completeCoKind testSizeFnSig szRT [] (CoDelayedFn (RCoRefl (TDelayed SortSize (TTm (EMatch Matchable)) TSize0 (TCon Zero)))) szWf szLR EmptyCtx NCNil dDelFn (KCon LHere) (KCon LHere) of
                                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1

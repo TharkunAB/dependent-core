@@ -34,7 +34,7 @@ import DHCore.Dep.Logical.WkCommute (
     wkTysAtCons,
     wkTysAtNil,
  )
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, Kind (..), MatchFlag (..), RArg (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)

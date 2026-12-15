@@ -40,7 +40,7 @@ import DHCore.Dep.Logical.WkInst (skelWkOk)
 import DHCore.Dep.Logical.WkTyping (logicalKindWkOk, logicalRuntimeWkOk)
 import DHCore.Dep.Sig (RoleTable, Sig)
 import DHCore.Dep.Subst (Hit, HitM (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), shiftTyN (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, Kind (..), LevityVal (..), MatchFlag (..), RArg (..), SortTyCon (..), TermMode (..), Ty (..), shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), RolesSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -84,13 +84,13 @@ retInvBase sig rt rsig gt g sl d u wd ss ss1 (Is t) kt = case wd of
                     sig
                     g1
                     (ERet (TCon d) : g)
-                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u (wkSL w sl))
+                    (SLCons (RANom (CoRefl TMatchability)) u (wkSL w sl))
                     []
                     t
                     (semSubToSubOk ss1)
                     kt of
                     k1 -> case kt of
-                        LPrimitiveResult -> case t of
+                        LPrimitiveResult _ -> case t of
                             TPrim p -> case actTyAtPrim (lenEntries gt) (Succ Zero) sl p of
                                 Refl -> case actTyAtPrim (lenEntries g1) (Succ Zero) (wkSL w sl) p of
                                     Refl -> InvRes k1 Refl
@@ -167,7 +167,7 @@ retTelO sig rt rsig g gt root skB cas (MkLamB _ _ a : cbs) rB gp g1 ys u f sl ka
         ( \wd iu@(Is v) dv rv -> case wd of
             World we _ _ _ -> case worldWk wd of
                 Is w -> case worldTarget g1 wd of
-                    Is g2 -> case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+                    Is g2 -> case Is (RANom (CoRefl TMatchability)) of
                         Is k -> case Is (appSL ys (SLCons k u sl)) of
                             Is now -> case wkSLApp w ys (SLCons k u (SLCons k f sl)) of
                                 Refl -> case wkSLApp w ys (SLCons k u sl) of
@@ -241,13 +241,15 @@ skelArrsR ::
         :~: skArrs (skelsR sig rt n sl cbs) (skel0 sig rt (actTyAt n (Succ Zero) sl rB))
 skelArrsR _ _ _ _ [] _ = Refl
 skelArrsR sig rt n sl (MkLamB tm mp a : cbs) rB =
-    case actTyAtArr n (Succ Zero) sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs rB) of
+    case actTyAtArr n (Succ Zero) sl tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (arrsTy cbs rB) of
         Refl -> case skel0Arr
             sig
             rt
             tm
             (actTyAt n (Succ Zero) sl (TTm (EMatch Unmatchable)))
             (actTyAt n (Succ Zero) sl mp)
+            (actTyAt n (Succ Zero) sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+            (actTyAt n (Succ Zero) sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
             (actTyAt n (Succ Zero) sl a)
             (actTyAt n (Succ Zero) sl (arrsTy cbs rB)) of
             Refl -> case skelArrsR sig rt n sl cbs rB of Refl -> Refl

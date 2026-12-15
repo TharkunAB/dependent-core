@@ -73,6 +73,8 @@ module DHCore.Dep.Logical.SubstCompose (
     actKindType (..),
     shiftKindAtNKTy (..),
     actKindKTy (..),
+    shiftKindAtNVal (..),
+    actKindVal (..),
     subOkLen (..),
     hitSubstList (..),
     lthSubstList (..),
@@ -105,7 +107,7 @@ import DHCore.Dep.Retained
 import DHCore.Dep.StepLemmas (substReflect (..))
 import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), coSubst (..), kindSubst (..), rcoSubst (..), tySubst (..), under (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
-import DHCore.Dep.Typing
+import DHCore.Dep.Typing hiding (SLTCons, SLTNil)
 import DHCore.Dep.Weaken (coWk (..), kindWk (..), rcoWk (..), tyWk (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -366,14 +368,23 @@ actKindType n c SLNil = shiftKindAtNType n c
 actKindType n c (SLCons _ _ rest) = case actKindType n (Succ c) rest of Refl -> Refl
 
 -- | @shiftKindAtN@ on 'KTy'.
-shiftKindAtNKTy :: forall a. foreach (n :: Nat) (c :: Nat) -> shiftKindAtN n c (KTy a) :~: KTy (shiftTyAtN n c a)
+shiftKindAtNKTy :: forall a. foreach (n :: Nat) (c :: Nat) -> shiftKindAtN n c (KVal a) :~: KVal (shiftTyAtN n c a)
 shiftKindAtNKTy Zero _ = Refl
 shiftKindAtNKTy (Succ n) c = case shiftKindAtNKTy @a n c of Refl -> Refl
 
--- | The list action on 'KTy'.
-actKindKTy :: forall a. foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actKindAt n c sl (KTy a) :~: KTy (actTyAt n c sl a)
+-- | The list action on 'KVal'.
+actKindKTy :: forall a. foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actKindAt n c sl (KVal a) :~: KVal (actTyAt n c sl a)
 actKindKTy n c SLNil = shiftKindAtNKTy @a n c
 actKindKTy n c (SLCons _ _ rest) = case actKindKTy @a n (Succ c) rest of Refl -> Refl
+
+shiftKindAtNVal :: forall h a. foreach (n :: Nat) (c :: Nat) -> shiftKindAtN n c (KTy (KClassVal h) a) :~: KTy (KClassVal (shiftTyAtN n c h)) (shiftTyAtN n c a)
+shiftKindAtNVal Zero _ = Refl
+shiftKindAtNVal (Succ n) c = case shiftKindAtNVal @h @a n c of Refl -> Refl
+
+-- | The list action on 'KTy (KClassVal h) a'.
+actKindVal :: forall h a. foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actKindAt n c sl (KTy (KClassVal h) a) :~: KTy (KClassVal (actTyAt n c sl h)) (actTyAt n c sl a)
+actKindVal n c SLNil = shiftKindAtNVal @h @a n c
+actKindVal n c (SLCons _ _ rest) = case actKindVal @h @a n (Succ c) rest of Refl -> Refl
 
 -- | The length of the list of a 'SubOk' is the length of its source context.
 subOkLen :: SubOk sig gt sl g -> lenSL sl :~: lenEntries g
@@ -415,12 +426,12 @@ hitSubstList sig g2 g3 sl2 _ _ _ so (HitCoer (Is k) d) _ =
                 Refl -> HitCoer (Is (actCoAt (lenEntries g3) Zero sl2 k)) (coHasSubstList sig g3 g2 sl2 [] k so d)
 hitSubstList _ _ _ _ _ _ _ _ (HitSizeOrd _ _) lth = case lth of {}
 hitSubstList _ _ _ _ _ _ _ _ (HitSizeSub _ _) lth = case lth of {}
-hitSubstList sig g2 g3 sl2 _ _ _ so (HitTypeR @_ @_ @_ @a (Is t) kd d) _ =
+hitSubstList sig g2 g3 sl2 _ _ _ so (HitTypeR @_ @_ @_ @h @a (Is t) kd d) _ =
     case actRArgNom (lenEntries g3) Zero sl2 (CoRefl unitBody) of
         Refl -> case actCoRefl (lenEntries g3) Zero sl2 unitBody of
             Refl -> case actTyUnit (lenEntries g3) Zero sl2 of
                 Refl -> case actEUnreflect sig (lenEntries g3) Zero sl2 g2 g3 t so of
-                    Refl -> case actKindKTy @a (lenEntries g3) Zero sl2 of
+                    Refl -> case actKindVal @h @a (lenEntries g3) Zero sl2 of
                         Refl -> HitTypeR (Is (actTyAt (lenEntries g3) Zero sl2 t)) (hasKindSubstList sig g3 g2 sl2 [] t so kd) (hasTypeSubstList sig g3 g2 sl2 [] (unreflect t) so d)
 
 -- | Act on the logical kind data of a replacement with a typed list.
@@ -434,7 +445,7 @@ lthSubstList sig g2 g3 sl2 e0 _ so (LTHType (Is t) eq kt) =
         Refl -> case eq of
             Refl -> case actTyReflect (lenEntries g3) Zero sl2 e0 of
                 Refl -> LTHType (Is (actTyAt (lenEntries g3) Zero sl2 (reflect e0))) Refl (logicalKindSubstList sig g3 g2 sl2 [] (reflect e0) so kt)
-lthSubstList _ _ g3 sl2 _ _ _ (LTHIdx @_ @_ @_ @a) = case actKindKTy @a (lenEntries g3) Zero sl2 of Refl -> LTHIdx
+lthSubstList _ _ g3 sl2 _ _ _ (LTHIdx @_ @_ @_ @h @a) = case actKindVal @h @a (lenEntries g3) Zero sl2 of Refl -> LTHIdx
 lthSubstList _ _ _ _ _ _ _ LTHTerm = LTHTerm
 lthSubstList _ _ _ _ _ _ _ LTHRet = LTHRet
 lthSubstList _ _ _ _ _ _ _ LTHTypeR = LTHTypeR

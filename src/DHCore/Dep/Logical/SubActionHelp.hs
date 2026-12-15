@@ -56,16 +56,16 @@ import GHC.List (List)
 shiftTyAtNInstTm :: foreach (n :: Nat) (c :: Nat) (b :: Ty) (e :: Expr) -> shiftTyAtN n c (instTm b e) :~: instTm (shiftTyAtN n (Succ c) b) (shiftEAtN n c e)
 shiftTyAtNInstTm Zero _ _ _ = Refl
 shiftTyAtNInstTm (Succ n) c b e = case shiftTyAtNInstTm n c b e of
-    Refl -> case shiftCohEvidence c (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (shiftEAtN n c e) of
-        Refl -> shiftInstTy Zero c LEZero (cohEvidence (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (shiftEAtN n c e)) (shiftTyAtN n (Succ c) b)
+    Refl -> case shiftCohEvidence c (RANom (CoRefl TMatchability)) (shiftEAtN n c e) of
+        Refl -> shiftInstTy Zero c LEZero (cohEvidence (RANom (CoRefl TMatchability)) (shiftEAtN n c e)) (shiftTyAtN n (Succ c) b)
 
 -- | @n@ shifts commute with 'instTy'.
 shiftTyAtNInstTy :: foreach (n :: Nat) (c :: Nat) (b :: Ty) (t :: Ty) -> shiftTyAtN n c (instTy b t) :~: instTy (shiftTyAtN n (Succ c) b) (shiftTyAtN n c t)
 shiftTyAtNInstTy Zero _ _ _ = Refl
 shiftTyAtNInstTy (Succ n) c b t = case shiftTyAtNInstTy n c b t of
-    Refl -> case shiftCohEvidence c (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect (shiftTyAtN n c t)) of
+    Refl -> case shiftCohEvidence c (RANom (CoRefl TMatchability)) (unreflect (shiftTyAtN n c t)) of
         Refl -> case shiftUnreflect c (shiftTyAtN n c t) of
-            Refl -> shiftInstTy Zero c LEZero (cohEvidence (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect (shiftTyAtN n c t))) (shiftTyAtN n (Succ c) b)
+            Refl -> shiftInstTy Zero c LEZero (cohEvidence (RANom (CoRefl TMatchability)) (unreflect (shiftTyAtN n c t))) (shiftTyAtN n (Succ c) b)
 
 -- | The list action commutes with 'instTm'.
 actTyAtInstTm :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (b :: Ty) (e :: Expr) -> actTyAt n c sl (instTm b e) :~: instTm (actTyAt n (Succ c) sl b) (actEAt n c sl e)
@@ -103,7 +103,7 @@ shiftTyAtNRetFun (Succ n) c tm vis mp a b = case shiftTyAtNRetFun n c tm vis mp 
 shiftTyAtNLower :: foreach (n :: Nat) (c :: Nat) (b :: Ty) -> shiftTyAtN n c (lowerTy b) :~: lowerTy (shiftTyAtN n (Succ c) b)
 shiftTyAtNLower Zero _ _ = Refl
 shiftTyAtNLower (Succ n) c b = case shiftTyAtNLower n c b of
-    Refl -> shiftInstTy Zero c LEZero (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (shiftTyAtN n (Succ c) b)
+    Refl -> shiftInstTy Zero c LEZero (coerRepl (CoRefl TMatchability)) (shiftTyAtN n (Succ c) b)
 
 -- | @n@ shifts commute with 'instCo'.
 shiftTyAtNInstCo :: foreach (n :: Nat) (c :: Nat) (b :: Ty) (k :: Co) -> shiftTyAtN n c (instCo b k) :~: instCo (shiftTyAtN n (Succ c) b) (shiftCoAtN n c k)
@@ -131,7 +131,7 @@ actTyAtLower n c SLNil b = shiftTyAtNLower n c b
 actTyAtLower n c (SLCons k0 e0 rest) b =
     case actTyAtLower n (Succ c) rest b of
         Refl ->
-            case substSubstTy Zero c LEZero (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (actTyAt n (Succ (Succ c)) rest b) of
+            case substSubstTy Zero c LEZero (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (coerRepl (CoRefl TMatchability)) (actTyAt n (Succ (Succ c)) rest b) of
                 Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
 
 -- | The list action commutes with 'instCo'.

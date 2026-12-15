@@ -292,7 +292,7 @@ forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) 
                         LHere -> case ok of
                             SlotsNil -> NFZeroO st
                         LThere LHere -> case ok of
-                            SlotsField dp SlotsNil -> NFSuccO (Is CSNone) st dp
+                            SlotsField _ dp SlotsNil -> NFSuccO (Is CSNone) st dp
                         LThere (LThere l) -> case l of {}
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
@@ -315,12 +315,12 @@ forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) 
                                                 SlotsNil -> case lcon of
                                                     LHere -> NFZeroO st
                                             LThere LHere -> case ok0 of
-                                                SlotsField _ SlotsNil -> case lcon of
+                                                SlotsField _ _ SlotsNil -> case lcon of
                                                     LThere LHere -> case preserveOpen sig g ws (ECast (ECon d j ts ord xs kos es) co) dcast stPush of
                                                         TyCon ld2 lcon2 _ okNext -> case lookupAlgUnique (lookupAlgInd lNat) ld2 of
                                                             AlgEq Refl Refl -> case lcon2 of
                                                                 LThere LHere -> case okNext of
-                                                                    SlotsField dp SlotsNil ->
+                                                                    SlotsField _ dp SlotsNil ->
                                                                         NFSuccO (Is (CSNom (CoPiDom (CoRefl (substParams [] (conPushTy [] [SField m (TCon d)])))))) st dp
                                             LThere (LThere l) -> case l of {}
     CSRep rco ->
@@ -345,11 +345,11 @@ forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) 
                                         LHere -> case ok0 of
                                             SlotsNil -> NFZeroO st
                                         LThere LHere -> case ok0 of
-                                            SlotsField _ SlotsNil -> case preserveOpen sig g ws (ECastR (ECon d j ts ord xs kos es) rco) dcast stPush of
+                                            SlotsField _ _ SlotsNil -> case preserveOpen sig g ws (ECastR (ECon d j ts ord xs kos es) rco) dcast stPush of
                                                 TyCon ld2 lcon2 _ okNext -> case lookupAlgUnique (lookupAlgInd lNat) ld2 of
                                                     AlgEq Refl Refl -> case lcon2 of
                                                         LThere LHere -> case okNext of
-                                                            SlotsField dp SlotsNil ->
+                                                            SlotsField _ dp SlotsNil ->
                                                                 NFSuccO (Is (CSRep (RCoField j Zero xs kos es rco))) st dp
                                         LThere (LThere l) -> case l of {}
 forceNatO sig g ws wg nc d m lNat cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
@@ -578,7 +578,7 @@ natRedAt ::
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (skB :: SkelTy) ->
-    HasType sig g (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) bty) ->
+    HasType sig g (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA h1A h2A (TCon d) bty) ->
     ( forall (v :: Expr).
       Is v ->
       HasType sig g v (TCon d) ->
@@ -679,17 +679,17 @@ fixNatRedO ::
     Lookup sig d (NatDecl m d) ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (b :: Ty) ->
+    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h1A :: Ty) (h2A :: Ty) (b :: Ty) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
-    HasType sig gt (actEAt (lenEntries gt) Zero sl (natFix d a tm mp q r z tm2 mp2 a2 s)) (actTyAt (lenEntries gt) Zero sl (TArr tmA mfA mpA (TCon d) b)) ->
+    HasType sig gt (actEAt (lenEntries gt) Zero sl (natFix d a tm mp q r z tm2 mp2 a2 s)) (actTyAt (lenEntries gt) Zero sl (TArr tmA mfA mpA h1A h2A (TCon d) b)) ->
     LogicalKind sig g L0 b KType ->
     FundIH sig rt (ETerm (TCon d) : g) L0 z (shiftTy Zero b) ->
     FundIH sig rt (ETerm (shiftTy Zero (shiftTy Zero b)) : ETerm (TCon d) : ETerm (TCon d) : g) L0 s (shiftTy Zero (shiftTy Zero (shiftTy Zero b))) ->
-    FundRes sig rt gt sl L0 (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) b)
-fixNatRedO sig rt ws rsig d m lNat gt g sl a tm mp q r z tm2 mp2 a2 s tmA mfA mpA b _ ss dF kb ihZ ihS =
+    FundRes sig rt gt sl L0 (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA h1A h2A (TCon d) b)
+fixNatRedO sig rt ws rsig d m lNat gt g sl a tm mp q r z tm2 mp2 a2 s tmA mfA mpA h1A h2A b _ ss dF kb ihZ ihS =
     case actNatFix (lenEntries gt) sl d a tm mp q r z tm2 mp2 a2 s of
-        Refl -> case actTyAtArr (lenEntries gt) Zero sl tmA mfA mpA (TCon d) b of
+        Refl -> case actTyAtArr (lenEntries gt) Zero sl tmA mfA mpA h1A h2A (TCon d) b of
             Refl -> case actTyAtTCon (lenEntries gt) Zero sl d of
                 Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (actTyAt (lenEntries gt) Zero sl b)) of
                     Refl -> case skel0ConAppEq sig rt d [] lNat of
@@ -716,8 +716,8 @@ fixNatRedO sig rt ws rsig d m lNat gt g sl a tm mp q r z tm2 mp2 a2 s tmA mfA mp
                                                             Refl -> case actNatFix (lenEntries g1) (wkSL wv sl) d a tm mp q r z tm2 mp2 a2 s of
                                                                 Refl -> case wkActE gt Zero sl (natFix d a tm mp q r z tm2 mp2 a2 s) we of
                                                                     Refl -> case wkActTy gt Zero sl b we of
-                                                                        Refl -> case wkActTy gt Zero sl (TArr tmA mfA mpA (TCon d) b) we of
-                                                                            Refl -> case actTyAtArr (lenEntries g1) Zero (wkSL wv sl) tmA mfA mpA (TCon d) b of
+                                                                        Refl -> case wkActTy gt Zero sl (TArr tmA mfA mpA h1A h2A (TCon d) b) we of
+                                                                            Refl -> case actTyAtArr (lenEntries g1) Zero (wkSL wv sl) tmA mfA mpA h1A h2A (TCon d) b of
                                                                                 Refl -> case actTyAtTCon (lenEntries g1) Zero (wkSL wv sl) d of
                                                                                     Refl -> case wkTyAtTCon wv Zero d of
                                                                                         Refl -> case wkKindAtType @Zero wv of
@@ -727,7 +727,7 @@ fixNatRedO sig rt ws rsig d m lNat gt g sl a tm mp q r z tm2 mp2 a2 s tmA mfA mp
                                                                                                         Refl -> case dApp of
                                                                                                             TyAppR dLam _ -> case dLam of {}
                                                                                                             TyApp dLam du -> case dLam of
-                                                                                                                TyLam _ _ _ _ ->
+                                                                                                                TyLam _ _ _ _ _ _ ->
                                                                                                                     natRedAt
                                                                                                                         sig
                                                                                                                         rt

@@ -111,8 +111,8 @@ import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), Eqn (MkEqn), FieldsOf (FieldsOfCons, FieldsOfNil), GadtRetSlots (..), HasExOrEq (..), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPManyL, MPOneL, MPOneR), NonVanillaRetSlots (..), Sig, Slot (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (FieldReduces), Star (..), Step (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy), FieldStep (FieldHere, FieldPastErased, FieldPastLazy, FieldPastPrim), FieldsReady (..), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Arg (ArgTy), Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), instTy (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), Apart (ApartArrMatch), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType, HasTypeM (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches, LitBranchesM (..), LookupEntry (..), RCoHas (RCRefl, RCSym, RCVar), RuntimeType (..), SizeOrdHas (SO_UpLt, SO_Var), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKTy, WfKType), WfResultKind (WRKBind))
+import DHCore.Dep.Syntax (Arg (ArgTy), Co (..), Expr (..), KTyClass (..), KType, KVal, Kind (..), LevityVal (..), MatchFlag (..), RArg (RANom, RARep, RASizeOrd), RCo (..), RetVis (..), ScalarRep (..), SizeOrdEv (SOrdUpLt, SOrdVar), SizeOrdRel (SizeLt), SizeSort (SortSize), SlotTag (..), SortTyCon (..), SubMultCo (..), TermMode (..), Ty (..), TypeHeadLifted, instTy (..), lowerTy (..), primRepTy (..), shiftE (..), shiftTy (..), unmatchableTy (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), Apart (ApartArrMatch), CoHas (CRefl, CStep, CTrans, CVar), Entry (..), FieldMultsOk (FieldMultsCons, FieldMultsNil), HasKind (..), HasType, HasTypeM (..), IsSizeOrdPred (ISOPLt), KArgs (KArgsCons, KArgsNil), KFields (KFieldsCons, KFieldsNil), LitBranches, LitBranchesM (..), LookupEntry (..), RCoHas (RCRefl, RCSym, RCVar), RuntimeType (..), SizeOrdHas (SO_UpLt, SO_Var), SlotMultsOk (SlotMultsEq, SlotMultsEqR, SlotMultsEx, SlotMultsField, SlotMultsNil, SlotMultsPrim, SlotMultsSizeOrd), SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsNil, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), SomeRuntimeType (..), TypeRetKind (TRKType), WfDecls (WfDeclsNil), WfKind (WfKTy, WfKTypeHead), WfKindValHead (..), WfResultKind (WRKBind), icrLifted, kArrLifted, liftedResult, primitiveResult, wfKTyLifted, wfKType)
 import DHCore.Dep.Typing qualified as Kernel (SubMultHas (SMOne))
 import Data.Nat.Dependent (Nat (..))
 import Data.Sigma.Dependent (Sigma (Pair))
@@ -147,7 +147,7 @@ lvecConsExpr = ELam ModeP TMultOne natTy (ELam ModeP TMultOne lvecTy (mkLVConsE 
 
 -- | Multiplicity-polymorphic application @\f x -> f x@.
 polyAppExpr :: Expr
-polyAppExpr = ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
+polyAppExpr = ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
 
 -- | Linear @Region@ consumer @\r -> case r of MkRegion n -> n@.
 regionUseExpr :: Expr
@@ -163,7 +163,7 @@ testCbnUsageStep =
 
 -- | The closed type of the function captured by the beta argument.
 oneBetaArrow :: Ty
-oneBetaArrow = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability
+oneBetaArrow = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
 
 -- | Introduce one binder and pass it to the outer function.
 oneBetaBody :: Expr
@@ -176,9 +176,11 @@ testOpenOneBeta =
         typedArg =
             TyLam
                 KMultOne
+                icrLifted
                 KMatchability
                 (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                 (FreshTyFlag Zero TMatchability Refl)
+                (liftedResult KMatchability)
         bodyUsage :: OneLambda [ETerm oneBetaArrow, ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne, UZero]
         bodyUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         argUsage :: OneLambda [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
@@ -197,7 +199,7 @@ testOpenOneBeta =
             argUsage of
             LambdaBetaResult
                 _
-                (TUOLam _ MOOne (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
+                (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
                 (SCCons (UMult MOne) (UMult MOne) _ SCNil) -> True
             LambdaBetaResult _ _ _ -> False
 
@@ -217,14 +219,18 @@ testOpenOneTrace =
                 ( TyApp
                     ( TyLam
                         KMultOne
-                        (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                        icrLifted
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
                         ( TyLam
                             KMultOne
+                            icrLifted
                             KMatchability
                             (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                             (FreshTyFlag Zero TMatchability Refl)
+                            (liftedResult KMatchability)
                         )
                         (FreshTyFlag Zero oneBetaArrow Refl)
+                        (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                     )
                     (TyVar (EThere EHere))
                 )
@@ -265,7 +271,7 @@ testOpenManyDrop =
     let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability
         sourceTyping =
             TyApp
-                (TyLam KMultMany KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
+                (TyLam KMultMany icrLifted KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
                 (TyVar (EThere EHere))
         sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
         sourceUsage =
@@ -286,16 +292,16 @@ testOpenOneNeedAllocation :: Bool
 testOpenOneNeedAllocation =
     let sourceTyping :: HasType [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability
         sourceTyping =
-            TyApp (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)) (TyVar EHere)
+            TyApp (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)) (TyVar EHere)
         sourceUsage :: TypedUsageOk [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability [UMult MOne]
         sourceUsage =
             TUOApp
                 (Is MOne)
                 MOOne
-                (TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl))
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl))
                 (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere)
      in case letIndexDec TMultOne (EVar Zero) of
-            Just index -> case preserveNeedBeta sourceTyping sourceUsage index of
+            Just index -> case preserveNeedBeta KMatchability sourceTyping sourceUsage index of
                 (TyLet KMultOne _ (TyVar EHere) (TyVar EHere) _ _, TUOLet (Is MOne) MOOne _ _ _ _, step) ->
                     case needStepTarget (RApp (RLam (RVar Zero)) (RVar Zero)) step of
                         Is target -> target == RLet (RVar Zero) (RVar Zero)
@@ -310,7 +316,7 @@ testOpenManyNeedAllocation =
     let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability
         sourceTyping =
             TyApp
-                (TyLam KMultMany KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
+                (TyLam KMultMany icrLifted KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
                 (TyVar (EThere EHere))
         sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
         sourceUsage =
@@ -319,7 +325,7 @@ testOpenManyNeedAllocation =
                 LambdaMany
                 (LULam MMany LambdaMany (LUVar (EThere EHere)) (SUZeroMany SMRefl))
                 (LUVar (EThere EHere))
-     in case preserveNeedBeta sourceTyping (lambdaTypedUsage [ETerm TMatchability, ETerm TMatchability] manyDropSource sourceUsage) LetIndexMany of
+     in case preserveNeedBeta KMatchability sourceTyping (lambdaTypedUsage [ETerm TMatchability, ETerm TMatchability] manyDropSource sourceUsage) LetIndexMany of
             (TyLet KMultMany _ (TyVar (EThere EHere)) (TyVar (EThere EHere)) _ LetIndexMany, TUOLet (Is MMany) MOMany _ _ _ _, step) ->
                 case needStepTarget (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) step of
                     Is target -> target == RLet (RVar (Succ Zero)) (RVar (Succ Zero))
@@ -328,6 +334,7 @@ testOpenManyNeedAllocation =
 -- | Allocate an ignored Many argument while returning the open function.
 needAllocateOpenFunction ::
     foreach (arrow :: Ty) ->
+    HasKind [] [ETerm arrow, ETerm TMatchability, ETerm TMatchability] arrow KType ->
     shiftTy Zero arrow :~: arrow ->
     lowerTy arrow :~: arrow ->
     LiveNeedStep
@@ -337,15 +344,17 @@ needAllocateOpenFunction ::
         (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero)))
         arrow
         [UMult MOne, UMult MMany, UZero]
-needAllocateOpenFunction arrow Refl Refl =
+needAllocateOpenFunction arrow kArrow Refl Refl =
     case preserveNeedBeta
-        (TyApp (TyLam KMultMany KMatchability (TyVar (EThere EHere)) (freshShiftedTy Zero arrow)) (TyVar (EThere EHere)))
+        KMatchability
+        (TyApp (TyLam KMultMany icrLifted KMatchability (TyVar (EThere EHere)) (freshShiftedTy Zero arrow) (liftedResult kArrow)) (TyVar (EThere EHere)))
         ( TUOApp
             (Is MMany)
             MOMany
             ( TUOLam
                 (Is MMany)
                 MOMany
+                (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TUOVar (Is [ETerm TMatchability, ETerm arrow, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
                 (SUZeroMany SMRefl)
             )
@@ -358,22 +367,22 @@ needAllocateOpenFunction arrow Refl Refl =
 testOpenNeedAppLeft :: Bool
 testOpenNeedAppLeft =
     checkLift @TMatchability
-        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
         ( preserveNeedAppLeft
             MOne
             MOOne
             (TyVar (EThere (EThere EHere)))
-            (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
-            (needAllocateOpenFunction (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability) Refl Refl)
+            (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+            (needAllocateOpenFunction (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) Refl Refl)
         )
-        && checkLift @(TCoArr (KTy TMatchability) (KTy TMatchability) (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero))) TMatchability)
-            [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy TMatchability) (KTy TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]
+        && checkLift @(TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero))) TMatchability)
+            [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]
             ( preserveNeedRetainedAppLeft
                 MOne
                 MOOne
                 (TyVar (EThere (EThere EHere)))
-                (TUOVar (Is [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy TMatchability) (KTy TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
-                (needAllocateOpenFunction (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy TMatchability) (KTy TMatchability) (TVar Zero) (TVar Zero) TMatchability)) Refl Refl)
+                (TUOVar (Is [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                (needAllocateOpenFunction (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)) (KPi Refl KMultOne KMatchability (KCoArr (WRKBind (wfKTyLifted KMatchability)) (WRKBind (wfKTyLifted KMatchability)) (KVarR EHere (liftedResult KMatchability)) (KVarR EHere (liftedResult KMatchability)) KMatchability)) Refl Refl)
             )
   where
     checkLift ::
@@ -432,19 +441,19 @@ testNeedLiftManyApplication =
         Just index ->
             case preserveNeedLiftApp
                 []
-                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]
                 TMultOne
-                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                 (EVar Zero)
                 (EVar Zero)
                 (EVar (Succ Zero))
                 ( TyApp
                     ( TyLet
                         KMultOne
-                        (KArr (KTm TyMatch Refl) KMultMany KMatchability KMatchability)
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability KMatchability)
                         (TyVar EHere)
                         (TyVar EHere)
-                        (FreshTyFlag Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability) Refl)
+                        (FreshTyFlag Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) Refl)
                         index
                     )
                     (TyVar (EThere EHere))
@@ -455,12 +464,12 @@ testNeedLiftManyApplication =
                     ( TUOLet
                         (Is MOne)
                         MOOne
-                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
-                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
                         (SUMult SMRefl)
                         (letIndexToTermVarOk MOOne index)
                     )
-                    (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+                    (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
                 ) of
                 Just
                     ( LiveNeedStep
@@ -478,15 +487,15 @@ testNeedLiftSymbolicApplication :: Bool
 testNeedLiftSymbolicApplication =
     case checkTypedUsage
         []
-        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
-        (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+        (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
         typing of
         Just (CheckedTypedUsage _ usage) ->
             case preserveNeedLiftApp
                 []
-                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
                 TMultOne
-                (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability)
+                (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                 (EVar Zero)
                 (EVar Zero)
                 (EVar (Succ Zero))
@@ -507,17 +516,17 @@ testNeedLiftSymbolicApplication =
     typing ::
         HasType
             []
-            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
-            (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+            (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
             TMatchability
     typing =
         TyApp
             ( TyLet
                 KMultOne
-                (KArr (KTm TyMatch Refl) (KVarT (EThere (EThere EHere))) KMatchability KMatchability)
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
                 (TyVar EHere)
                 (TyVar EHere)
-                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability))
+                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))
                 (LetIndexFresh TUVar)
             )
             (TyVar (EThere EHere))
@@ -534,28 +543,30 @@ testOpenOneNeedDeref =
         typedValue =
             TyLam
                 KMultOne
+                icrLifted
                 KMatchability
                 (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                 (FreshTyFlag Zero TMatchability Refl)
+                (liftedResult KMatchability)
         usedValue :: LambdaUsage True [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
         usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         typed :: HasType [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow
-        typed = TyApp (TyLam KMultOne (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl)) typedValue
+        typed = TyApp (TyLam KMultOne icrLifted (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))) typedValue
         used :: TypedUsageOk [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow [UMult MOne]
         used =
             TUOApp
                 (Is MOne)
                 MOOne
-                (TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm oneBetaArrow, ETerm oneBetaArrow]) (Is Zero) EHere) (SUMult SMRefl))
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm oneBetaArrow, ETerm oneBetaArrow]) (Is Zero) EHere) (SUMult SMRefl))
                 (lambdaTypedUsage [ETerm oneBetaArrow] oneBetaBody usedValue)
      in case letIndexDec TMultOne (EVar Zero) of
-            Just index -> case preserveNeedBeta typed used index of
+            Just index -> case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) typed used index of
                 (allocated, TUOLet _ MOOne rhsUsage _ _ _, NBeta) ->
                     case checkLambdaUsage True rhsUsage of
                         Just rhs -> case preserveNeedHeadDeref [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody allocated rhs RVLam of
-                            (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyLam KMultOne _ _ _) _ _) bodyUsage, step) ->
+                            (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyLam KMultOne _ _ _ _ _) _ _) bodyUsage, step) ->
                                 case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow] (shiftE Zero oneBetaBody) bodyUsage of
-                                    TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _ ->
+                                    TUOLam _ MOOne _ (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _ ->
                                         case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RVar Zero)) step of
                                             Is target ->
                                                 target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero)))
@@ -577,7 +588,7 @@ type OpenNeedAppSource = EApp (ELam ModeP TMultOne oneBetaArrow (EApp (EVar Zero
 testOpenOneNeedAppDeref :: Bool
 testOpenOneNeedAppDeref =
     let typedValue :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
-        typedValue = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+        typedValue = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
         usedValue :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
         usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         usedBody :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) TMatchability [UMult MOne, UZero, UMult MOne]
@@ -585,22 +596,22 @@ testOpenOneNeedAppDeref =
         typed :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability
         typed =
             TyApp
-                (TyLam KMultOne (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (FreshTyFlag Zero TMatchability Refl))
+                (TyLam KMultOne icrLifted (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
                 typedValue
         used :: TypedUsageOk [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability [UMult MOne, UMult MOne]
         used =
             TUOApp
                 (Is MOne)
                 MOOne
-                (TUOLam (Is MOne) MOOne (lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) usedBody) (SUMult SMRefl))
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) usedBody) (SUMult SMRefl))
                 (lambdaTypedUsage [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody usedValue)
      in case letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand) of
-            Just index -> case preserveNeedBeta typed used index of
+            Just index -> case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) typed used index of
                 (allocated, TUOLet _ MOOne _ _ _ _, NBeta) ->
                     case preserveNeedAppHeadDeref [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaArrow oneBetaBody openNeedOperand allocated usedValue usedBody RVLam of
-                        (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyApp (TyLam KMultOne _ _ _) _) _ _) bodyUsage, step) ->
+                        (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyApp (TyLam KMultOne _ _ _ _ _) _) _ _) bodyUsage, step) ->
                             case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (shiftE Zero oneBetaBody) openNeedOperand) bodyUsage of
-                                TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere (EThere EHere))) ->
+                                TUOApp _ MOOne (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere (EThere EHere))) ->
                                     case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))) step of
                                         Is target ->
                                             target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero))) (RVar (Succ (Succ Zero))))
@@ -648,22 +659,28 @@ testOpenNeedAnswer =
         valueTyping =
             TyLam
                 KMultOne
+                icrLifted
                 KMatchability
                 ( TyLam
                     KMultOne
+                    icrLifted
                     KMatchability
                     (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
                     (FreshTyFlag Zero TMatchability Refl)
+                    (liftedResult KMatchability)
                 )
                 (FreshTyFlag Zero oneBetaArrow Refl)
+                (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
         sourceTyping :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow
         sourceTyping =
             TyApp
                 ( TyLam
                     KMultOne
-                    (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+                    icrLifted
+                    (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                     (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
                     (FreshTyFlag Zero oneBetaArrow Refl)
+                    (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                 )
                 valueTyping
         sourceUsage :: TypedUsageOk [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow [UMult MOne, UMult MOne]
@@ -671,16 +688,16 @@ testOpenNeedAnswer =
             TUOApp
                 (Is MOne)
                 MOOne
-                (TUOLam (Is MOne) MOOne (lambdaTypedUsage [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) bodyUsage) (SUMult SMRefl))
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) bodyUsage) (SUMult SMRefl))
                 (lambdaTypedUsage [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue valueUsage)
      in case (letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand), letIndexDec TMultOne (shiftE (Succ Zero) needAnswerLambda)) of
             (Just outerIndex, Just innerIndex) ->
-                case preserveNeedBeta sourceTyping sourceUsage outerIndex of
+                case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)) sourceTyping sourceUsage outerIndex of
                     (allocated, TUOLet _ MOOne _ _ _ _, step1) ->
                         case preserveNeedAppHeadDeref [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue openNeedOperand allocated valueUsage bodyUsage RVLam of
                             (_, spent, step2) ->
-                                case preserveSpentNeedBodyBeta [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue ModeP TMultOne TMatchability (shiftE (Succ Zero) needAnswerLambda) openNeedOperand spent innerIndex of
-                                    (SpentOneBody RVLam typedTarget (NeedBodyLive finalUse), step3) ->
+                                case preserveSpentNeedBodyBeta [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue ModeP TMultOne TMatchability (shiftE (Succ Zero) needAnswerLambda) openNeedOperand KMatchability spent innerIndex of
+                                    Just (SpentOneBody RVLam typedTarget (NeedBodyLive finalUse), step3) ->
                                         case ( typedUsageLen finalUse
                                              , needSound
                                                 (eraseTerm needAnswerSource)
@@ -767,21 +784,23 @@ testNestedSpentNeedBody =
         NeedBodyUse [] g e a d ->
         Bool
     checkTarget g e typing used =
-        isJust (matchNeedBodyType g e used typing)
+        isJust (matchNeedBodyType [] g e used typing)
             && isNothing (checkTypedUsage [] g e typing)
-            && isNothing (matchNeedBodyType [] (EMatch Matchable) (NeedBodyLive (TUOMatch (Is []))) TyMatch)
+            && isNothing (matchNeedBodyType [] [] (EMatch Matchable) (NeedBodyLive (TUOMatch (Is []))) TyMatch)
 
-    arrowKind :: HasKind sig g oneBetaArrow KType
-    arrowKind = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+    arrowKind :: HasKind sig g oneBetaArrow (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+    arrowKind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
     parentTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow] spentParentValue oneBetaArrow
-    parentTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+    parentTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
     childTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow
     childTyping =
         TyLam
             KMultOne
+            icrLifted
             KMatchability
             (TyApp (TyVar (EThere (EThere EHere))) (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar EHere)))
             (FreshTyFlag Zero TMatchability Refl)
+            (liftedResult KMatchability)
     childUse :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow [UZero, UMult MOne, UMult MOne]
     childUse =
         LULam
@@ -824,14 +843,18 @@ testOpenNeedForceTrace checkLift =
         TyApp
             ( TyLam
                 KMultOne
+                icrLifted
                 KMatchability
                 ( TyLam
                     KMultOne
+                    icrLifted
                     KMatchability
                     (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
                     (FreshTyFlag Zero TMatchability Refl)
+                    (liftedResult KMatchability)
                 )
                 (FreshTyFlag Zero oneBetaArrow Refl)
+                (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
             )
             (TyVar (EThere EHere))
 
@@ -859,7 +882,7 @@ testOpenNeedForceTrace checkLift =
 
     force ::
         foreach (mp :: Ty) (p :: Mult) ->
-        HasKind [] NeedForceEnv mp (KTy TMultiplicity) ->
+        HasKind [] NeedForceEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
         MultOfTy (Succ (Succ (Succ Zero))) mp p ->
         SubUsage (UMult MOne) (UMult p) ->
         Bool
@@ -876,7 +899,7 @@ testOpenNeedForceTrace checkLift =
                         TypedUsageOk [] NeedForceEnv needForceRhs oneBetaArrow d ->
                         LiveNeedStep [] NeedForceEnv needForceRhs (ELet TMultOne TMatchability (EVar (Succ Zero)) needAnswerLambda) oneBetaArrow d
                     rhsStep sourceUse =
-                        case preserveNeedBeta rhsTyping sourceUse rhsIndex of
+                        case preserveNeedBeta KMatchability rhsTyping sourceUse rhsIndex of
                             (targetTyping, targetUse, step) -> case sameLenR (typedUsageLen targetUse) of
                                 Is ds -> LiveNeedStep targetTyping targetUse (subCtxRefl ds) step
                  in case preserveNeedSpineForce
@@ -892,7 +915,7 @@ testOpenNeedForceTrace checkLift =
                         (NCRApp NCRHole)
                         ( TyLet
                             kmp
-                            (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
                             rhsTyping
                             (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
                             (FreshTyFlag Zero TMatchability Refl)
@@ -961,7 +984,7 @@ testOpenNeedLiftInnerMany =
 
     lift ::
         foreach (mp :: Ty) (p :: Mult) ->
-        HasKind [] NeedForceEnv mp (KTy TMultiplicity) ->
+        HasKind [] NeedForceEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
         MultOfTy (Succ (Succ (Succ Zero))) mp p ->
         SubUsage (UMult MOne) (UMult p) ->
         Bool
@@ -980,16 +1003,18 @@ testOpenNeedLiftInnerMany =
                     needForceBody
                     ( TyLet
                         kmp
-                        (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
                         ( TyLet
                             KMultMany
                             KMatchability
                             (TyVar (EThere EHere))
                             ( TyLam
                                 KMultOne
+                                icrLifted
                                 KMatchability
                                 (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
                                 (FreshTyFlag Zero TMatchability Refl)
+                                (liftedResult KMatchability)
                             )
                             (FreshTyFlag Zero oneBetaArrow Refl)
                             LetIndexMany
@@ -1023,7 +1048,7 @@ testOpenNeedLiftSymbolic :: Bool
 testOpenNeedLiftSymbolic =
     case checkTypedUsage
         []
-        [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+        [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
         ( ELet
             (TVar (Succ (Succ Zero)))
             TMatchability
@@ -1034,7 +1059,7 @@ testOpenNeedLiftSymbolic =
         Just (CheckedTypedUsage _ usage) ->
             case preserveNeedLift
                 []
-                [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+                [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
                 (TVar (Succ (Succ Zero)))
                 (TVar (Succ Zero))
                 TMatchability
@@ -1047,10 +1072,10 @@ testOpenNeedLiftSymbolic =
                 Just
                     ( LiveNeedStep
                             ( TyLet
-                                    (KMultMul (KVarT (EThere (EThere EHere))) (KVarT (EThere EHere)))
+                                    (KMultMul (KVarT (EThere (EThere EHere)) _) (KVarT (EThere EHere) _))
                                     _
                                     _
-                                    (TyLet (KVarT (EThere (EThere (EThere EHere)))) _ _ _ _ _)
+                                    (TyLet (KVarT (EThere (EThere (EThere EHere))) _) _ _ _ _ _)
                                     _
                                     (LetIndexFresh _)
                                 )
@@ -1066,7 +1091,7 @@ testOpenNeedLiftSymbolic =
     typing ::
         HasType
             []
-            [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+            [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
             ( ELet
                 (TVar (Succ (Succ Zero)))
                 TMatchability
@@ -1076,16 +1101,16 @@ testOpenNeedLiftSymbolic =
             TMatchability
     typing =
         TyLet
-            (KVarT (EThere (EThere EHere)))
+            (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))
             KMatchability
-            (TyLet (KVarT (EThere EHere)) KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (LetIndexFresh TUVar))
+            (TyLet (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (LetIndexFresh TUVar))
             (TyVar EHere)
             (FreshTyFlag Zero TMatchability Refl)
             (LetIndexFresh TUVar)
 
 -- | The extra result arrow keeps the open head k under the final lambda.
 threeOneArrows :: Ty
-threeOneArrows = TArr ModeP unmatchableTy TMultOne TMatchability twoOneArrows
+threeOneArrows = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability twoOneArrows
 
 -- | The final lambda calls k with all three distinct One arguments.
 needFullResult :: Expr
@@ -1128,14 +1153,18 @@ testOpenNeedFullAnswer =
     functionTyping =
         TyLam
             KMultOne
+            icrLifted
             KMatchability
             ( TyLam
                 KMultOne
+                icrLifted
                 KMatchability
                 (TyApp (TyApp (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere (EThere EHere)))) (TyVar (EThere EHere))) (TyVar EHere))
                 (FreshTyFlag Zero TMatchability Refl)
+                (liftedResult KMatchability)
             )
             (FreshTyFlag Zero oneBetaArrow Refl)
+            (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
 
     functionUsage :: LambdaUsage True NeedFullBound needFullFunction twoOneArrows [UMult MOne, UMult MOne, UZero, UZero]
     functionUsage =
@@ -1158,19 +1187,19 @@ testOpenNeedFullAnswer =
 
     rhsTyping :: HasType [] NeedFullEnv needFullRhs twoOneArrows
     rhsTyping =
-        TyApp (TyLam KMultOne KMatchability functionTyping (FreshTyFlag Zero twoOneArrows Refl)) argumentTyping
+        TyApp (TyLam KMultOne icrLifted KMatchability functionTyping (FreshTyFlag Zero twoOneArrows Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)))) argumentTyping
 
     rhsUse :: TypedUsageOk [] NeedFullEnv needFullRhs twoOneArrows [UMult MOne, UMult MOne, UZero]
     rhsUse =
         TUOApp
             (Is MOne)
             MOOne
-            (TUOLam (Is MOne) MOOne (lambdaTypedUsage (ETerm TMatchability : [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]) needFullFunction functionUsage) (SUMult SMRefl))
+            (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage (ETerm TMatchability : [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]) needFullFunction functionUsage) (SUMult SMRefl))
             argumentUse
 
     run ::
         foreach (mp :: Ty) (p :: Mult) ->
-        HasKind [] NeedFullEnv mp (KTy TMultiplicity) ->
+        HasKind [] NeedFullEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
         MultOfTy (Succ (Succ (Succ Zero))) mp p ->
         SubUsage (UMult MOne) (UMult p) ->
         shiftTy Zero mp :~: mp ->
@@ -1188,7 +1217,7 @@ testOpenNeedFullAnswer =
                         TypedUsageOk [] NeedFullEnv needFullRhs twoOneArrows d ->
                         LiveNeedStep [] NeedFullEnv needFullRhs (ELet TMultOne TMatchability (EVar (Succ Zero)) needFullFunction) twoOneArrows d
                     rhsStep original =
-                        case preserveNeedBeta rhsTyping original rhsIndex of
+                        case preserveNeedBeta KMatchability rhsTyping original rhsIndex of
                             (target, used, edge) -> case sameLenR (typedUsageLen used) of
                                 Is ds -> LiveNeedStep target used (subCtxRefl ds) edge
                  in case preserveNeedSpineForce
@@ -1204,7 +1233,7 @@ testOpenNeedFullAnswer =
                         (NCRApp NCRHole)
                         ( TyLet
                             kmp
-                            (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+                            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                             rhsTyping
                             (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
                             (FreshTyFlag Zero oneBetaArrow Refl)
@@ -1247,6 +1276,7 @@ testOpenNeedFullAnswer =
         case (letIndexDec TMultOne (shiftE (Succ Zero) needFullResult), letIndexDec mp (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult))) of
             (Just betaIndex, Just childIndex) ->
                 case stepNeedLetBody
+                    []
                     [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                     TMatchability
                     (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
@@ -1266,6 +1296,7 @@ testOpenNeedFullAnswer =
                     ) of
                     Just (NeedBodyStep derefTyping derefUse derefBudget@(SCCons (UMult k) _ _ (SCCons (UMult x) _ _ (SCCons (UMult MOne) _ _ SCNil))) derefStep) ->
                         case stepNeedLetBody
+                            []
                             [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                             TMatchability
                             (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument))
@@ -1274,13 +1305,14 @@ testOpenNeedFullAnswer =
                             finalIndex
                             ( \typing used ->
                                 stepNeedLetBody
+                                    []
                                     [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                                     twoOneArrows
                                     (EApp (shiftE Zero needFullFunction) needFullArgument)
                                     typing
                                     used
                                     childIndex
-                                    (\typedBeta usedBeta -> Just (stepNeedBeta typedBeta usedBeta betaIndex))
+                                    (\typedBeta usedBeta -> Just (stepNeedBeta KMatchability typedBeta usedBeta betaIndex))
                             ) of
                             Just (NeedBodyStep _ finalUse finalBudget betaStep) ->
                                 k == p
@@ -1288,6 +1320,7 @@ testOpenNeedFullAnswer =
                                     && expectedFinal p finalUse
                                     && isNothing
                                         ( stepNeedLetBody
+                                            []
                                             [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                                             TMatchability
                                             (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
@@ -1408,11 +1441,11 @@ testNeedAppDerefOveruse =
 
 -- | The second argument has grade Many; the first and third have grade One.
 needSpineTail :: Ty
-needSpineTail = TArr ModeP unmatchableTy TMultMany TMatchability oneBetaArrow
+needSpineTail = TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability oneBetaArrow
 
 -- | The type of the evaluated closure in the three-frame test.
 needSpineArrow :: Ty
-needSpineArrow = TArr ModeP unmatchableTy TMultOne TMatchability needSpineTail
+needSpineArrow = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability needSpineTail
 
 -- | Each operand has its own slot after the two function slots.
 needSpineBody :: Expr
@@ -1429,7 +1462,7 @@ type NeedSpineEnv = [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchabil
 testNeedSpineDeref :: Bool
 testNeedSpineDeref =
     let valueTyping :: HasType [] NeedSpineEnv oneBetaBody needSpineArrow
-        valueTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero needSpineTail Refl)
+        valueTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero needSpineTail Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)))
         bodyTyping :: HasType [] (ETerm needSpineArrow : NeedSpineEnv) needSpineBody TMatchability
         bodyTyping =
             TyApp
@@ -1444,7 +1477,7 @@ testNeedSpineDeref =
                 LambdaOne
                 (LUApp MMany LambdaMany (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))) (LUVar (EThere (EThere (EThere EHere)))))
                 (LUVar (EThere (EThere (EThere (EThere EHere)))))
-        kind = KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultMany KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+        kind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
      in case letIndexDec TMultOne needSpineBody of
             Nothing -> False
             Just index ->
@@ -1481,14 +1514,14 @@ manyNeedSpineBody = EApp (EVar Zero) (EApp (EVar Zero) openNeedOperand)
 testManyNeedSpineDeref :: Bool
 testManyNeedSpineDeref =
     let valueTyping :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
-        valueTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+        valueTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
         bodyTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability
         bodyTyping = TyApp (TyVar EHere) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
         valueUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
         valueUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         bodyUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability [UMult MMany, UZero, UMult MOne]
         bodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere))))
-        kind = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+        kind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
      in case preserveManyNeedSpineDeref
             []
             [ETerm oneBetaArrow, ETerm TMatchability]
@@ -1536,7 +1569,7 @@ The allocation rule requires a let premise that this body fails.
 -}
 testNeedAllocationIndexRefusal :: Bool
 testNeedAllocationIndexRefusal =
-    let polyTy = TAll ModeP unmatchableTy (KTy TMatchability) oneBetaArrow
+    let polyTy = TAll ModeP unmatchableTy (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) oneBetaArrow
         body = EApp linLetTermVarBody (EVar Zero)
         arg = EMatch Matchable
         source = ELam ModeP TMultOne polyTy (EApp (ELam ModeP TMultOne TMatchability body) arg)
@@ -1550,7 +1583,7 @@ testNeedAllocationIndexRefusal =
 
 -- | The function capture uses each of its two arguments once.
 twoOneArrows :: Ty
-twoOneArrows = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability oneBetaArrow
+twoOneArrows = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability oneBetaArrow
 
 -- | First substitute the One function through a Many binder, then apply that binder.
 manyCopySource :: Expr
@@ -1581,18 +1614,22 @@ testOpenManyCopy =
                 ( TyApp
                     ( TyLam
                         KMultOne
-                        (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+                        icrLifted
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                         ( TyLam
                             KMultMany
+                            icrLifted
                             KMatchability
                             (TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar EHere))
                             (FreshTyFlag Zero TMatchability Refl)
+                            (liftedResult KMatchability)
                         )
                         ( FreshTyFlag
                             Zero
-                            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
+                            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                             Refl
                         )
+                        (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability KMatchability))
                     )
                     (TyVar (EThere EHere))
                 )
@@ -1667,7 +1704,7 @@ manyLetChain =
         (ELam ModeP TMultOne TMatchability (EVar Zero))
         ( ELet
             TMultMany
-            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany oneBetaArrow oneBetaArrow)
+            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) oneBetaArrow oneBetaArrow)
             (ELam ModeP TMultMany oneBetaArrow (EVar (Succ Zero)))
             (EApp (EVar Zero) (EVar (Succ Zero)))
         )
@@ -1683,7 +1720,7 @@ testManyLetChain = case checkClosed [] manyLetChain of
                         Just (Stepped _ s3) -> case (s1, s2, s3) of
                             (SLet, SLet, SBeta) ->
                                 case preserveLambdaChainSteps [] [] manyLetChain wf typed batch (StarStep s1 (StarStep s2 (StarStep s3 StarRefl))) of
-                                    LambdaChainResult (TyLam _ _ (TyVar EHere) _) (LambdaEntry (LULam MOne LambdaOne (LUVar EHere) _)) SCNil -> True
+                                    LambdaChainResult (TyLam _ _ _ (TyVar EHere) _ _) (LambdaEntry (LULam MOne LambdaOne (LUVar EHere) _)) SCNil -> True
                                     LambdaChainResult _ _ _ -> False
                             _ -> False
                         Nothing -> False
@@ -1791,7 +1828,7 @@ needCaseRedexTyping =
         needCaseUnitTyping
         (LookupAlg LHere AlgInd)
         KArgsNil
-        (LiftedResult (KCon LHere))
+        (liftedResult (KCon LHere))
         (AltsCons SlotMultsNil needCaseUnitTyping AltsNil)
 
 -- | Reuse the same nullary constructor step under either outer case.
@@ -1807,7 +1844,7 @@ testNeedCaseScrut =
         MOOne
         (LookupAlg LHere AlgInd)
         KArgsNil
-        (LiftedResult (KCon LHere))
+        (liftedResult (KCon LHere))
         (AltsCons SlotMultsNil needCaseUnitTyping AltsNil)
         (TAUOne SlotMultsNil (TUOCon (LookupAlg LHere AlgInd) LHere (TSUNil (Is []))))
         needCaseUnitStep of
@@ -1816,11 +1853,11 @@ testNeedCaseScrut =
 -- | The retained arm keeps the original index. Its scrutinee changes.
 testNeedCaseRScrut :: Bool
 testNeedCaseRScrut =
-    let idx = KTm (toIrrel needCaseRedexTyping) Refl
+    let idx = KTm (toIrrel needCaseRedexTyping) (liftedResult (KCon LHere)) Refl
         oldLink = CRefl idx
         newLink = CStep (SCase ReadyEnd LHere) (toIrrel needCaseUnitTyping) (toIrrel needCaseRedexTyping)
-        arm = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idx (KPro (LookupAlg LHere AlgInd) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch
-        armUse = TUOCoLam (Is (KTy (TCon Zero))) (Is (KTy (TCon Zero))) (TUOMatch (Is [ECoer (TTm (ECase TMultOne (ECon Zero Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []])) (TPro Zero Zero [] [])])) SUZero
+        arm = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) idx (KPro (LookupAlg LHere AlgInd) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch
+        armUse = TUOCoLam (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))) (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))) (TUOMatch (Is [ECoer (TTm (ECase TMultOne (ECon Zero Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []])) (TPro Zero Zero [] [])])) SUZero
      in case preserveNeedCaseRScrut
             MOne
             KMultOne
@@ -1859,7 +1896,7 @@ testNeedCaseMatchScrut =
                     [UMult MOne, UZero]
         branch = TyVar (EThere EHere)
         branchUse = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
-     in case preserveNeedCaseMatchScrut MOne (LiftedResult KMatchability) branch branch branchUse branchUse scrut of
+     in case preserveNeedCaseMatchScrut MOne (liftedResult KMatchability) branch branch branchUse branchUse scrut of
             LiveNeedStep
                 (TyCaseMatch (TyVar EHere) _ (TyVar (EThere EHere)) (TyVar (EThere EHere)))
                 (TUOCaseMatch _ _ _ _)
@@ -1874,7 +1911,7 @@ testNeedCaseLitScrut =
         []
         []
         (ECaseMatch (EMatch Matchable) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero)))))
-        (TyCaseMatch TyMatch PrimitiveResult TyLit TyLit) of
+        (TyCaseMatch TyMatch (primitiveResult PInt) TyLit TyLit) of
         Just (CheckedTypedUsage [] _) ->
             let scrut =
                     LiveNeedStep TyLit (TUOLit (Is [])) SCNil (NCase ReadyEnd LHere) ::
@@ -1888,7 +1925,7 @@ testNeedCaseLitScrut =
                 armUse = TUOVar (Is [ETerm (TPrim PInt)]) (Is Zero) EHere
              in case preserveNeedCaseLitScrut
                     MOne
-                    PrimitiveResult
+                    (primitiveResult PInt)
                     (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
                     (LBCons (TyVar EHere) LBNil)
                     (TyVar EHere)
@@ -1905,9 +1942,9 @@ testNeedCaseLitScrut =
 -- | Skip an erased type, a lazy field, and a ready primitive before floating.
 testNeedLiftStrictField :: Bool
 testNeedLiftStrictField =
-    case Is [SEx KType, SField TMultOne TMatchability, SPrimField PInt, SPrimField PInt, SPrimField PInt] of
+    case Is [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultOne TMatchability, SPrimField PInt, SPrimField PInt, SPrimField PInt] of
         Is slots -> case Is [MkDecl [] [MkCon slots]] of
-            Is sig -> case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt)), ETerm TMatchability, EType KType] of
+            Is sig -> case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)), ETerm TMatchability, EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] of
                 Is g ->
                     let rhs = EVar (Succ (Succ (Succ Zero)))
                         body = EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)
@@ -1927,7 +1964,7 @@ testNeedLiftStrictField =
                         focusType = TyLet KMultOne KMatchability typedRhs typedBody (freshShiftedTy Zero (TPrim PInt)) index
                         alg = LookupAlg LHere AlgInd
                         witness = TVar (Succ (Succ (Succ (Succ Zero))))
-                        types = SlotsEx (KVarT (EThere (EThere (EThere (EThere EHere))))) (SlotsField (TyVar (EThere EHere)) (SlotsPrim TyLit (SlotsPrim focusType (SlotsPrim (TyVar EHere) SlotsNil))))
+                        types = SlotsEx (KVarT (EThere (EThere (EThere (EThere EHere)))) WKHeadSort) (SlotsField KMatchability (TyVar (EThere EHere)) (SlotsPrim TyLit (SlotsPrim focusType (SlotsPrim (TyVar EHere) SlotsNil))))
                         path =
                             FloatPastEx
                                 witness
@@ -1952,7 +1989,7 @@ testNeedLiftStrictField =
                                 Just (CheckedTypedUsage [UMult MMany, UMult MOne, UMult MMany, UMult MMany, UZero] (TUOCon _ _ (TSUEx (TSUField _ MOOne _ (TSUPrim (TUOLit _) (TSUPrim (TUOLet _ MOOne _ _ _ _) _)))))) ->
                                     case preserveNeedLiftConField sig g TMatchability Zero Zero slots [] [witness] [] es alg LHere KArgsNil types path of
                                         LiveNeedStep
-                                            (TyLet KMultMany _ _ (TyCon _ LHere _ (SlotsEx (KVarT (EThere (EThere (EThere (EThere (EThere EHere)))))) (SlotsField (TyVar (EThere (EThere EHere))) (SlotsPrim TyLit (SlotsPrim (TyApp (TyVar _) (TyVar EHere)) (SlotsPrim (TyVar (EThere EHere)) SlotsNil)))))) _ LetIndexMany)
+                                            (TyLet KMultMany _ _ (TyCon _ LHere _ (SlotsEx (KVarT (EThere (EThere (EThere (EThere (EThere EHere))))) _) (SlotsField _ (TyVar (EThere (EThere EHere))) (SlotsPrim TyLit (SlotsPrim (TyApp (TyVar _) (TyVar EHere)) (SlotsPrim (TyVar (EThere EHere)) SlotsNil)))))) _ LetIndexMany)
                                             (TUOLet _ MOMany _ (TUOCon _ LHere _) _ _)
                                             (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons UZero UZero _ SCNil)))))
                                             (NLiftConField (LFAfterErased EraseTy (LFAfterLazy LazyTm (LFAfterPrim LFHere)))) -> True
@@ -1961,7 +1998,7 @@ testNeedLiftStrictField =
 
 -- | The field-free arm sees the retained index in the context before its binding.
 type RetainedLiftCtx =
-    [ ETerm (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability)
+    [ ETerm (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability)
     , ETerm (TCon Zero)
     , ETerm (TCon Zero)
     ]
@@ -1992,7 +2029,7 @@ retainedLiftLink =
 testNeedLiftRetainedCase :: Bool
 testNeedLiftRetainedCase =
     case Is [MkDecl [] [MkCon []]] of
-        Is sig -> case Is [ETerm (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)] of
+        Is sig -> case Is [ETerm (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar Zero) (EVar (Succ Zero)))) (TPro Zero Zero [] []) TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)] of
             Is g ->
                 let rhs = EVar (Succ Zero)
                     body = EVar (Succ (Succ Zero))
@@ -2004,7 +2041,7 @@ testNeedLiftRetainedCase =
                     bodyUse = TUOVar (Is (ETerm (TCon Zero) : g)) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
                     binding = LiveLet KMultMany kind typedRhs typedBody (Is MMany) MOMany rhsUse bodyUse (SUZeroMany SMMany) LetIndexMany
                     typedLet = TyLet KMultMany kind typedRhs typedBody (freshShiftedTy Zero (TCon Zero)) LetIndexMany
-                    idx = KTm typedLet Refl
+                    idx = KTm typedLet (liftedResult (KCon LHere)) Refl
                     alg = LookupAlg LHere AlgInd
                     armTypes = AltsRCons FieldsOfNil FieldMultsNil (TyVar EHere) AltsRNil
                     armUses = TARUOne FieldsOfNil FieldMultsNil (TUOVar (Is g) (Is Zero) EHere)
@@ -2050,13 +2087,13 @@ testNeedLiftRetainedCase =
 -- | Float an ordinary case whose symbolic grade also appears in its field arm.
 testNeedLiftOrdinaryCase :: Bool
 testNeedLiftOrdinaryCase =
-    case Is [MkDecl [KTy TMultiplicity] [MkCon [], MkCon [SField TMultOne TMatchability]]] of
-        Is sig -> case Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability), ETerm TMatchability, ETerm (TApp (TCon Zero) (TVar Zero)), EType (KTy TMultiplicity)] of
+    case Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [], MkCon [SField TMultOne TMatchability]]] of
+        Is sig -> case Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, ETerm (TApp (TCon Zero) (TVar Zero)), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)] of
             Is g -> case Is [EVar (Succ Zero), EVar Zero] of
                 Is arms ->
                     let q = TVar (Succ (Succ (Succ Zero)))
                         rhs = EVar (Succ (Succ Zero))
-                        kq = KVarT (EThere (EThere (EThere EHere)))
+                        kq = KVarT (EThere (EThere (EThere EHere))) (WKHeadVal (liftedResult KMultiplicity))
                         alg = LookupAlg LHere AlgInd
                         dom = TApp (TCon Zero) q
                         kdom = KApp (KCon LHere) kq TRKType
@@ -2074,7 +2111,7 @@ testNeedLiftOrdinaryCase =
                                 SlotMultsNil
                                 (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere))
                                 (TAUOne oneField (TUOVar (Is g) (Is Zero) EHere))
-                        sourceTyping = TyCase kq (TyLet KMultOne kdom typedRhs typedBody (freshShiftedTy Zero dom) index) alg kargs (LiftedResult KMatchability) types
+                        sourceTyping = TyCase kq (TyLet KMultOne kdom typedRhs typedBody (freshShiftedTy Zero dom) index) alg kargs (liftedResult KMatchability) types
                      in case checkTypedUsage sig g (ECase q (ELet TMultOne dom rhs (EVar Zero)) TMatchability arms) sourceTyping of
                             Just (CheckedTypedUsage [UMult MMany, UMult MMany, UMult (MVar Zero), UZero] (TUOCase (Is (MVar Zero)) MOVar _ (TUOLet _ MOOne _ _ _ _) _)) ->
                                 case preserveNeedLiftCase
@@ -2094,13 +2131,13 @@ testNeedLiftOrdinaryCase =
                                     MOVar
                                     alg
                                     kargs
-                                    (LiftedResult KMatchability)
+                                    (liftedResult KMatchability)
                                     (LitArmsCons (LitBranchVar (Succ Zero)) (LitArmsCons (LitBranchVar Zero) LitArmsNil))
                                     types
                                     uses
                                     binding of
                                     LiveNeedStep
-                                        (TyLet (KVarT _) _ _ (TyCase (KVarT _) (TyVar EHere) _ (KArgsCons (KVarT _) KArgsNil) _ (AltsCons SlotMultsNil (TyVar _) (AltsCons (SlotMultsField MPOneR SlotMultsNil) (TyVar _) AltsNil))) _ (LetIndexFresh _))
+                                        (TyLet (KVarT _ _) _ _ (TyCase (KVarT _ _) (TyVar EHere) _ (KArgsCons (KVarT _ _) KArgsNil) _ (AltsCons SlotMultsNil (TyVar _) (AltsCons (SlotMultsField MPOneR SlotMultsNil) (TyVar _) AltsNil))) _ (LetIndexFresh _))
                                         (TUOLet _ MOVar _ (TUOCase (Is (MVar Zero)) MOVar _ _ (TAUCons _ (TUOVar _ (Is (Succ (Succ Zero))) (EThere (EThere EHere))) (TAUOne _ (TUOVar _ (Is (Succ Zero)) (EThere EHere))))) _ _)
                                         (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult (MVar Zero)) (UMult (MVar Zero)) _ (SCCons UZero UZero _ SCNil))))
                                         NLiftCase -> True
@@ -2110,7 +2147,7 @@ testNeedLiftOrdinaryCase =
 -- | The matchability case preserves a symbolic let grade and shifts its open arm.
 testNeedLiftMatchCase :: Bool
 testNeedLiftMatchCase =
-    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm TMatchability, ETerm TMatchability] of
+    case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm TMatchability, ETerm TMatchability] of
         Is g ->
             let grade = MVar (Succ (Succ (Succ Zero)))
                 rhs = EVar (Succ Zero)
@@ -2123,8 +2160,8 @@ testNeedLiftMatchCase =
                 bodyUse = TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere
                 yesType = TyVar (EThere (EThere EHere))
                 noType = TyVar (EThere (EThere (EThere EHere)))
-                binding = LiveLet (KVarT EHere) KMatchability typedRhs typedBody (Is grade) MOVar rhsUse bodyUse (SUMult SMOne) index
-                sourceTyping = TyCaseMatch (TyLet (KVarT EHere) KMatchability typedRhs typedBody (freshShiftedTy Zero TMatchability) index) (LiftedResult KMatchability) yesType noType
+                binding = LiveLet (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability typedRhs typedBody (Is grade) MOVar rhsUse bodyUse (SUMult SMOne) index
+                sourceTyping = TyCaseMatch (TyLet (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability typedRhs typedBody (freshShiftedTy Zero TMatchability) index) (liftedResult KMatchability) yesType noType
              in case checkTypedUsage [] g (ECaseMatch (ELet (TVar Zero) TMatchability rhs (EVar Zero)) TMatchability yes no) sourceTyping of
                     Just (CheckedTypedUsage [UZero, UMult (MVar (Succ (Succ (Succ Zero)))), UMult MMany, UMult MMany] (TUOCaseMatch (Is MOne) (TUOLet (Is (MVar (Succ (Succ (Succ Zero))))) MOVar _ _ _ _) _ _)) ->
                         case preserveNeedLiftCaseMatch
@@ -2137,7 +2174,7 @@ testNeedLiftMatchCase =
                             MOne
                             KMultOne
                             MOOne
-                            (LiftedResult KMatchability)
+                            (liftedResult KMatchability)
                             yesType
                             noType
                             (LitBranchVar (Succ (Succ Zero)))
@@ -2146,7 +2183,7 @@ testNeedLiftMatchCase =
                             (TUOVar (Is g) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere))))
                             binding of
                             LiveNeedStep
-                                (TyLet (KVarT EHere) _ _ (TyCaseMatch (TyVar EHere) _ (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))) _ (LetIndexFresh _))
+                                (TyLet (KVarT EHere _) _ _ (TyCaseMatch (TyVar EHere) _ (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))) _ (LetIndexFresh _))
                                 (TUOLet (Is (MVar (Succ (Succ (Succ Zero))))) MOVar _ (TUOCaseMatch (Is MOne) (TUOVar _ (Is Zero) EHere) (TUOVar _ (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere)))) (TUOVar _ (Is (Succ (Succ (Succ (Succ Zero))))) (EThere (EThere (EThere (EThere EHere)))))) _ _)
                                 (SCCons UZero UZero _ (SCCons (UMult (MVar (Succ (Succ (Succ Zero))))) (UMult (MVar (Succ (Succ (Succ Zero))))) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))))
                                 NLiftCase -> True
@@ -2162,7 +2199,7 @@ testNeedLiftLiteralCase =
                 body = ECaseMatch (EVar Zero) (TPrim PInt) (ELit key) (ELit key)
                 scrut = ELet TMultOne TMatchability (EVar (Succ Zero)) body
                 typedRhs = TyVar (EThere EHere)
-                typedBody = TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit
+                typedBody = TyCaseMatch (TyVar EHere) (primitiveResult PInt) TyLit TyLit
                 rhsUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
                 bodyUse =
                     TUOCaseMatch
@@ -2176,7 +2213,7 @@ testNeedLiftLiteralCase =
                 outer = TUOVar (Is branchCtx) (Is (Succ Zero)) (EThere EHere)
                 keyType :: HasType [] [ETerm (TPrim PInt), ETerm (TPrim PInt), ETerm TMatchability] (EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))) (TPrim PInt)
                 keyType = TyIntAdd (TyVar EHere) (TyVar (EThere EHere))
-                sourceType = TyCaseLit (TyLet KMultOne KMatchability typedRhs typedBody (freshShiftedTy Zero (TPrim PInt)) index) PrimitiveResult (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True) (LBCons keyType LBNil) (TyVar EHere)
+                sourceType = TyCaseLit (TyLet KMultOne KMatchability typedRhs typedBody (freshShiftedTy Zero (TPrim PInt)) index) (primitiveResult PInt) (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True) (LBCons keyType LBNil) (TyVar EHere)
                 checkedArms ::
                     TypedLitAltsUsageOk [] [ETerm (TPrim PInt), ETerm TMatchability] PInt MMany [LInt (Nonnegative BZero)] [EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))] (EVar Zero) (TPrim PInt) [UMult MMany, UZero]
                 checkedArms = TLUCons (TUOIntAdd literalBinder outer) (SUMult SMRefl) (TLUNil literalBinder (SUMult SMOne))
@@ -2193,7 +2230,7 @@ testNeedLiftLiteralCase =
                             MMany
                             KMultMany
                             MOMany
-                            PrimitiveResult
+                            (primitiveResult PInt)
                             (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
                             (LitArmsCons (LitBranchAdd (LitBranchVar Zero) (LitBranchVar (Succ Zero))) LitArmsNil :: LitArmForms [EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero))])
                             (LitBranchVar Zero)
@@ -2212,7 +2249,7 @@ testNeedLiftLiteralCase =
 -- | The moved One cell feeds an open function returning an unboxed integer.
 testNeedLiftIntAdd :: Bool
 testNeedLiftIntAdd =
-    case Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt)) of
+    case Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)) of
         Is arrow -> case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm arrow] of
             Is g ->
                 let typedRhs = TyVar (EThere EHere)
@@ -2269,7 +2306,7 @@ testNeedLiftIntAddOrder =
 -- | Allocate an outer function at One and consume the new cell once.
 liftIdentityLet ::
     foreach (header :: Entry) (dom :: Ty) ->
-    HasKind [] [header, ETerm dom] dom KType ->
+    HasKind [] [header, ETerm dom] dom (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) ->
     LookupEntry [header, ETerm dom] (Succ Zero) (ETerm dom) ->
     LiveLet [] [header, ETerm dom] TMultOne dom (EVar (Succ Zero)) (EVar Zero) dom [UZero, UMult MOne]
 liftIdentityLet header dom kind rhs =
@@ -2288,16 +2325,16 @@ liftIdentityLet header dom kind rhs =
 -- | Type application shifts its outer type variable into the live let.
 testNeedLiftErasedType :: Bool
 testNeedLiftErasedType =
-    case Is (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero)) of
+    case Is (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)) of
         Is dom ->
-            let kind = KAll (KTm TyMatch Refl) WfKType (KVarT EHere)
-                binding = liftIdentityLet (EType KType) dom kind (EThere EHere)
-                source = TyTApp (TyLet KMultOne kind (TyVar (EThere EHere)) (TyVar EHere) (freshShiftedTy Zero dom) (LetIndexFresh TUVar)) (KVarT EHere)
-             in case checkTypedUsage [] [EType KType, ETerm dom] (ETApp (ELet TMultOne dom (EVar (Succ Zero)) (EVar Zero)) (TVar Zero)) source of
+            let kind = KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KVarT EHere WKHeadSort)
+                binding = liftIdentityLet (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) dom kind (EThere EHere)
+                source = TyTApp (TyLet KMultOne kind (TyVar (EThere EHere)) (TyVar EHere) (freshShiftedTy Zero dom) (LetIndexFresh TUVar)) (KVarT EHere WKHeadSort)
+             in case checkTypedUsage [] [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETerm dom] (ETApp (ELet TMultOne dom (EVar (Succ Zero)) (EVar Zero)) (TVar Zero)) source of
                     Just (CheckedTypedUsage [UZero, UMult MOne] (TUOTApp (TUOLet _ MOOne _ _ _ _))) ->
-                        case preserveNeedLiftTApp [] [EType KType, ETerm dom] dom (TVar Zero) (TVar Zero) (KVarT EHere) binding of
+                        case preserveNeedLiftTApp [] [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETerm dom] dom (TVar Zero) (TVar Zero) (KVarT EHere WKHeadSort) binding of
                             LiveNeedStep
-                                (TyLet _ _ _ (TyTApp (TyVar EHere) (KVarT (EThere EHere))) _ _)
+                                (TyLet _ _ _ (TyTApp (TyVar EHere) (KVarT (EThere EHere) _)) _ _)
                                 (TUOLet _ MOOne _ (TUOTApp (TUOVar _ (Is Zero) EHere)) _ _)
                                 (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
                                 edge@NLiftUnbox -> case needStepTarget (RUnbox (RLet (RVar (Succ Zero)) (RVar Zero))) edge of
@@ -2308,13 +2345,13 @@ testNeedLiftErasedType =
 -- | Each erased proof variable keeps its identity when entering the let.
 testNeedLiftErasedProofs :: Bool
 testNeedLiftErasedProofs =
-    case (Is (TCoArr KType KType TMatchability TMatchability TMatchability), Is (TCoArrR TMatchability TMatchability TMatchability), Is (TSizeLt SortSize TSize0 (TSizeUp TSize0))) of
+    case (Is (TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability TMatchability), Is (TCoArrR TMatchability TMatchability TMatchability), Is (TSizeLt SortSize TSize0 (TSizeUp TSize0))) of
         (Is nominal, Is representational, Is pred) ->
             let n = ECoer TMatchability TMatchability
                 r = ECoerR TMatchability TMatchability
                 s = ESizeOrd pred
                 size = TSizeArr pred TMatchability
-                nominalLet = liftIdentityLet n nominal (KCoArr (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability KMatchability) (EThere EHere)
+                nominalLet = liftIdentityLet n nominal (KCoArr (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability KMatchability) (EThere EHere)
                 repLet = liftIdentityLet r representational (KCoArrR KMatchability KMatchability KMatchability) (EThere EHere)
                 orderLet = liftIdentityLet s size (KSizeArr (KSizeLt KSize0 (KSizeUp KSize0)) KMatchability) (EThere EHere)
                 validNominal = case preserveNeedLiftCoApp [] [n, ETerm nominal] nominal TMatchability (CoVar Zero) (CVar EHere) nominalLet of
@@ -2343,20 +2380,20 @@ testNeedLiftErasedProofs =
 -- | An observed type instantiates the retained application of an outer variable.
 testNeedErasedTypeBeta :: Bool
 testNeedErasedTypeBeta =
-    case Is [ETerm (TAll ModeP unmatchableTy KType (TVar Zero))] of
+    case Is [ETerm (TAll ModeP unmatchableTy (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))] of
         Is g ->
-            let typing = TyTApp (TyVar (EThere EHere)) (KVarT EHere)
-                use = TUOTApp (TUOVar (Is (EType KType : g)) (Is (Succ Zero)) (EThere EHere))
-             in case Is (ETApp (ETLam ModeP KType (ETApp (EVar (Succ Zero)) (TVar Zero))) TMatchability) of
+            let typing = TyTApp (TyVar (EThere EHere)) (KVarT EHere WKHeadSort)
+                use = TUOTApp (TUOVar (Is (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g)) (Is (Succ Zero)) (EThere EHere))
+             in case Is (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ETApp (EVar (Succ Zero)) (TVar Zero))) TMatchability) of
                     Is source ->
-                        case checkTypedUsage [] g source (TyTApp (TyTLam WfKType (KVarT EHere) typing) KMatchability) of
+                        case checkTypedUsage [] g source (TyTApp (TyTLam wfKType (KVarT EHere WKHeadSort) typing) KMatchability) of
                             Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOTLam _ _))) ->
                                 case stepOfIn [] NoRoles g source of
                                     Just (Stepped (ETApp (EVar Zero) TMatchability) STBeta) ->
                                         case preserveNeedTAppBeta
                                             []
                                             g
-                                            KType
+                                            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                                             TMatchability
                                             (ETApp (EVar (Succ Zero)) (TVar Zero))
                                             KMatchability
@@ -2375,27 +2412,27 @@ testNeedMultAppBeta ::
     foreach (t :: Ty) (grade :: Mult) ->
     HasKind
         []
-        [ EType (KTy TMultiplicity)
+        [ EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)
         , ETerm TMatchability
-        , ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))
+        , ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))
         ]
         t
-        (KTy TMultiplicity) ->
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
     Bool
 testNeedMultAppBeta t grade kind =
-    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
             let f = ETApp (EVar (Succ (Succ (Succ Zero)))) (TVar Zero)
                 x = EVar (Succ (Succ Zero))
-                fTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)
+                fTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
                 xTy = TyVar (EThere (EThere EHere))
-                multKind = WfKTy KMultiplicity
-                flagKind = KTm TyMatch Refl
-                fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
-                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
+                multKind = wfKTyLifted KMultiplicity
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
                 body = EApp f x
                 sourceTy = TyTApp (TyTLam multKind KMatchability (TyApp fTy xTy)) kind
-             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) t) of
+             in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) t) of
                     Is e -> case checkTypedUsage [] g e sourceTy of
                         Just (CheckedTypedUsage [UZero, UMult (MVar (Succ (Succ (Succ Zero)))), UMult MOne] use) ->
                             case stepOfIn [] NoRoles g e of
@@ -2429,28 +2466,28 @@ testNeedMultArrowBeta ::
     foreach (p :: Ty) (sourceGrade :: Mult) (newP :: Ty) (targetGrade :: Mult) ->
     HasKind
         []
-        [ EType (KTy TMultiplicity)
-        , EType (KTy TMultiplicity)
+        [ EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)
+        , EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)
         , ETerm TMatchability
-        , ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))
+        , ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))
         ]
         p
-        (KTy TMultiplicity) ->
+        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
     MultOfTy (Succ (Succ (Succ (Succ Zero)))) p sourceGrade ->
     Bool
 testNeedMultArrowBeta p sourceGrade newP targetGrade arrowKind arrowMult =
     case kindedCanon p arrowKind of
         Refl ->
-            case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+            case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
                 Is g ->
                     let f = ETApp (EVar (Succ (Succ (Succ Zero)))) p
                         x = EVar (Succ (Succ Zero))
-                        h = EType (KTy TMultiplicity) : g
+                        h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
                         fTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) arrowKind
                         xTy = TyVar (EThere (EThere EHere))
                         xUse = TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
-                        sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyApp fTy xTy)) KMultOne
-                     in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) (EApp f x)) TMultOne) of
+                        sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability (TyApp fTy xTy)) KMultOne
+                     in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (EApp f x)) TMultOne) of
                             Is e -> case checkTypedUsage [] g e sourceTy of
                                 Just (CheckedTypedUsage [UZero, UMult charged, UMult MOne] (TUOTApp (TUOTLam (TUOApp _ _ _ _) _))) ->
                                     case (eqMult sourceGrade charged, stepOfIn [] NoRoles g e) of
@@ -2499,7 +2536,7 @@ testNeedMultArrowOuter =
         (MVar (Succ (Succ Zero)))
         (TVar Zero)
         (MVar (Succ (Succ Zero)))
-        (KVarT (EThere EHere))
+        (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))
         MOVar
 
 -- | The left grade is substituted, and the right grade retains its level.
@@ -2510,15 +2547,15 @@ testNeedMultArrowProduct =
         (MMul (MVar (Succ (Succ (Succ Zero)))) (MVar (Succ (Succ Zero))))
         (TMultMul TMultOne (TVar Zero))
         (MMul MOne (MVar (Succ (Succ Zero))))
-        (KMultMul (KVarT EHere) (KVarT (EThere EHere)))
+        (KMultMul (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))))
         (MOMul MOVar MOVar)
 
 -- | An enclosing application scales the full substituted usage of its argument.
 testNeedMultTreeBeta :: Bool
 testNeedMultTreeBeta =
-    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
-            let h = EType (KTy TMultiplicity) : g
+            let h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
                 f = EVar (Succ (Succ (Succ Zero)))
                 x = EVar (Succ (Succ Zero))
                 p = TVar Zero
@@ -2526,10 +2563,10 @@ testNeedMultTreeBeta =
                 body = EApp (ETApp f p) (EApp (ETApp f qp) x)
                 fTy = TyVar (EThere (EThere (EThere EHere)))
                 xTy = TyVar (EThere (EThere EHere))
-                pKind = KVarT EHere
-                qpKind = KMultMul (KVarT (EThere EHere)) (KVarT EHere)
+                pKind = KVarT EHere (WKHeadVal (liftedResult KMultiplicity))
+                qpKind = KMultMul (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
                 bodyTy = TyApp (TyTApp fTy pKind) (TyApp (TyTApp fTy qpKind) xTy)
-                sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultOne
+                sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability bodyTy) KMultOne
                 fUse = TUOVar (Is h) (Is (Succ (Succ (Succ Zero)))) (EThere (EThere (EThere EHere)))
                 xUse = TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
                 fnForm = ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ (Succ Zero)))))
@@ -2537,9 +2574,9 @@ testNeedMultTreeBeta =
                 pGrade = MVar (Succ (Succ (Succ Zero)))
                 qGrade = MVar (Succ (Succ Zero))
                 inner = MultAppNode qp (MMul qGrade pGrade) (kindTyScopedU [] h qp qpKind) (MOMul MOVar MOVar) (MultAppLeaf fnForm (TUOTApp fUse)) (MultAppLeaf argForm xUse)
-                tree :: MultAppTree [] (EType (KTy TMultiplicity) : g) body TMatchability [UZero, UZero, UMult (MMul pGrade (MMul qGrade pGrade)), UMult MMany]
+                tree :: MultAppTree [] (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g) body TMatchability [UZero, UZero, UMult (MMul pGrade (MMul qGrade pGrade)), UMult MMany]
                 tree = MultAppNode p pGrade (kindTyScopedU [] h p pKind) MOVar (MultAppLeaf fnForm (TUOTApp fUse)) inner
-             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+             in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne) of
                     Is e -> case checkTypedUsage [] g e sourceTy of
                         Just (CheckedTypedUsage [UZero, UMult old, UMult MMany] (TUOTApp (TUOTLam (TUOApp _ _ _ (TUOApp _ _ _ _)) _))) ->
                             case (eqMult old (MMul pGrade (MMul qGrade pGrade)), stepOfIn [] NoRoles g e) of
@@ -2564,19 +2601,19 @@ testNeedMultTreeBeta =
 -- | A type application over an ordinary subtree keeps its exact argument.
 testNeedMultTreeTypeWrapper :: Bool
 testNeedMultTreeTypeWrapper =
-    case Is (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability) of
+    case Is (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) of
         Is arrow ->
-            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) arrow)))] of
+            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) arrow)))] of
                 Is g ->
-                    let h = EType (KTy TMultiplicity) : g
+                    let h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
                         f = EVar (Succ (Succ Zero))
                         x = EVar (Succ Zero)
                         body = ETApp (EApp (ETApp f (TVar Zero)) x) (TVar Zero)
-                        fTy = TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere)
+                        fTy = TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
                         xTy = TyVar (EThere EHere)
-                        bodyTy = TyTApp (TyApp fTy xTy) (KVarT EHere)
-                        resultKind = KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability
-                        sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) resultKind bodyTy) KMultMany
+                        bodyTy = TyTApp (TyApp fTy xTy) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
+                        resultKind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                        sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) resultKind bodyTy) KMultMany
                         fUse = TUOTApp (TUOVar (Is h) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
                         xUse = TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)
                         tree =
@@ -2585,12 +2622,12 @@ testNeedMultTreeTypeWrapper =
                                 ( MultAppNode
                                     (TVar Zero)
                                     (MVar (Succ (Succ Zero)))
-                                    (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
+                                    (kindTyScopedU [] h (TVar Zero) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))))
                                     MOVar
                                     (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar (Succ (Succ Zero))))) fUse)
                                     (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) xUse)
                                 )
-                     in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultMany) of
+                     in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultMany) of
                             Is e -> case checkTypedUsage [] g e sourceTy of
                                 Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam (TUOTApp (TUOApp _ _ _ _)) _))) ->
                                     case stepOfIn [] NoRoles g e of
@@ -2618,10 +2655,10 @@ testNeedMultTreeProofWrappers =
         Is rel ->
             let repBody = TSizeArr rel TMatchability
                 coBody = TCoArrR TMatchability TMatchability repBody
-                codomain = TCoArr KType KType TMatchability TMatchability coBody
-             in case Is [ESizeOrd rel, ECoerR TMatchability TMatchability, ECoer TMatchability TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability codomain))] of
+                codomain = TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability coBody
+             in case Is [ESizeOrd rel, ECoerR TMatchability TMatchability, ECoer TMatchability TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability codomain))] of
                     Is g ->
-                        let h = EType (KTy TMultiplicity) : g
+                        let h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
                             fi = Succ (Succ (Succ (Succ (Succ Zero))))
                             xi = Succ (Succ (Succ (Succ Zero)))
                             f = EVar fi
@@ -2631,31 +2668,31 @@ testNeedMultTreeProofWrappers =
                             representational = RCoVar (Succ (Succ Zero))
                             order = SOrdVar (Succ Zero)
                             body = ESizeOrdApp (ECoAppR (ECoApp app nominal) representational) order
-                            fTy = TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT EHere)
+                            fTy = TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
                             xTy = TyVar (EThere (EThere (EThere (EThere EHere))))
                             bodyTy = TySizeOrdApp (TyCoAppR (TyCoApp (TyApp fTy xTy) (CVar (EThere (EThere (EThere EHere))))) (RCVar (EThere (EThere EHere)))) (SO_Var (EThere EHere))
-                            sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultMany
-                            multKind = WfKTy KMultiplicity
+                            sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability bodyTy) KMultMany
+                            multKind = wfKTyLifted KMultiplicity
                             relKind = KSizeLt KSize0 (KSizeUp KSize0)
-                            fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability (KCoArr (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability (KCoArrR KMatchability KMatchability (KSizeArr relKind KMatchability))))
-                            flagKind = KTm TyMatch Refl
+                            fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability (KCoArr (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability (KCoArrR KMatchability KMatchability (KSizeArr relKind KMatchability))))
+                            flagKind = KTm TyMatch (liftedResult KMatchability) Refl
                             wf =
                                 ExtendCtx
                                     (TypeEntry multKind)
                                     ( ExtendCtx
                                         (SizeOrdEntry ISOPLt relKind)
                                         ( ExtendCtx
-                                            (RepEntry KMatchability KMatchability)
+                                            (RepEntry (liftedResult KMatchability) (liftedResult KMatchability))
                                             ( ExtendCtx
                                                 (NomEntry KMatchability KMatchability)
                                                 ( ExtendCtx
-                                                    (TermEntry (LiftedResult KMatchability))
-                                                    (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx)
+                                                    (TermEntry (SomeRuntimeType (liftedResult KMatchability)))
+                                                    (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx)
                                                 )
                                             )
                                         )
                                     )
-                         in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultMany) of
+                         in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultMany) of
                                 Is e -> case checkTypedUsage [] g e sourceTy of
                                     Just (CheckedTypedUsage [UZero, UZero, UZero, UMult old, UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))) ->
                                         case (eqMult old (MVar fi), stepOfIn [] NoRoles g e, recoverMultAppTree [] h body wf bodyTy checkedUse) of
@@ -2687,33 +2724,33 @@ testNeedMultTreeProofWrappers =
 -- | Removing an erased binder moves the local term level and keeps the older level.
 testNeedMultLamBeta :: Bool
 testNeedMultLamBeta =
-    case Is [EType (KTy TMultiplicity), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMultiplicity TMultiplicity))] of
+    case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMultiplicity TMultiplicity))] of
         Is g ->
             let p = TMultMul (TMultMul (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))) (TVar Zero)
                 grade = MMul (MMul (MVar (Succ (Succ Zero))) (MVar (Succ Zero))) (MVar (Succ (Succ (Succ Zero))))
-                pKind = KMultMul (KMultMul (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))) (KVarO EHere)
+                pKind = KMultMul (KMultMul (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))) (KVarO EHere (liftedResult KMultiplicity))
                 body = EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) p) (EVar Zero)
                 lam = ELam ModeP TMultMany TMultiplicity body
                 bodyTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) pKind) (TyVar EHere)
-                lamTy = TyLam KMultMany KMultiplicity bodyTy (freshShiftedTy Zero TMultiplicity)
-                h = EType (KTy TMultiplicity) : g
-                multKind = WfKTy KMultiplicity
-                flagKind = KTm TyMatch Refl
-                fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMultiplicity KMultiplicity)
-                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
-                lamKind = KArr (KTm TyMatch Refl) KMultMany KMultiplicity KMultiplicity
-                sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) lamKind lamTy) KMultOne
-             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) lam) TMultOne) of
+                lamTy = TyLam KMultMany icrLifted KMultiplicity bodyTy (freshShiftedTy Zero TMultiplicity) (liftedResult KMultiplicity)
+                h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
+                multKind = wfKTyLifted KMultiplicity
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMultiplicity KMultiplicity)
+                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
+                lamKind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMultiplicity KMultiplicity
+                sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) lamKind lamTy) KMultOne
+             in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) lam) TMultOne) of
                     Is e -> case checkTypedUsage [] g e sourceTy of
-                        Just (CheckedTypedUsage [UZero, UMult MOne] (TUOTApp (TUOTLam checkedUse@(TUOLam _ MOMany (TUOApp (Is old) _ _ _) _) SUZero))) ->
+                        Just (CheckedTypedUsage [UZero, UMult MOne] (TUOTApp (TUOTLam checkedUse@(TUOLam _ MOMany _ (TUOApp (Is old) _ _ _) _) SUZero))) ->
                             case (eqMult old grade, stepOfIn [] NoRoles g e, recoverMultAppTree [] h lam wf lamTy checkedUse) of
                                 (Just Refl, Just (Stepped target STBeta), Just (Refl, tree)) ->
                                     case eqE target (ELam ModeP TMultMany TMultiplicity (EApp (ETApp (EVar (Succ (Succ Zero))) (TMultMul (TMultMul TMultOne (TVar (Succ Zero))) (TVar Zero))) (EVar Zero))) of
                                         Just Refl ->
                                             case preserveNeedMultTreeBeta [] g TMultOne MOne lam KMultOne MOOne lamTy tree of
                                                 LiveNeedStep
-                                                    (TyLam KMultMany KMultiplicity (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KMultMul (KMultMul KMultOne (KVarT (EThere EHere))) (KVarO EHere))) (TyVar EHere)) fresh)
-                                                    (TUOLam _ MOMany (TUOApp (Is charged) (MOMul (MOMul MOOne MOVar) MOVar) (TUOTApp _) _) _)
+                                                    (TyLam KMultMany _ KMultiplicity (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KMultMul (KMultMul KMultOne (KVarT (EThere EHere) _)) (KVarO EHere _))) (TyVar EHere)) fresh _)
+                                                    (TUOLam _ MOMany _ (TUOApp (Is charged) (MOMul (MOMul MOOne MOVar) MOVar) (TUOTApp _) _) _)
                                                     (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
                                                     edge@NUnbox ->
                                                         case ( lowerFresh TMultiplicity fresh
@@ -2733,28 +2770,28 @@ testNeedMultLamBeta =
 -- | Opening p shifts the inner q level. Opening q then instantiates that level.
 testNeedNestedMultBeta :: Bool
 testNeedNestedMultBeta =
-    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 h = EType k : g
                 fi = Succ (Succ (Succ Zero))
                 xi = Succ (Succ Zero)
                 inner = EApp (ETApp (EVar fi) (TVar Zero)) (EVar xi)
                 middle = EApp (ETApp (EVar xi) (TVar Zero)) (EVar (Succ Zero))
                 final = EApp (ETApp (EVar (Succ Zero)) TMultMany) (EVar Zero)
-                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)) (TyVar (EThere (EThere EHere)))
+                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere (EThere EHere)))
                 nested = ETLam ModeP k inner
-                nestedTy = TyTLam (WfKTy KMultiplicity) KMatchability innerTy
-                outerTy = TyTLam (WfKTy KMultiplicity) (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) KMatchability) nestedTy
-                multKind = WfKTy KMultiplicity
-                flagKind = KTm TyMatch Refl
-                fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
-                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
+                nestedTy = TyTLam (wfKTyLifted KMultiplicity) KMatchability innerTy
+                outerTy = TyTLam (wfKTyLifted KMultiplicity) (KAll (KTm TyMatch (liftedResult KMatchability) Refl) (wfKTyLifted KMultiplicity) KMatchability) nestedTy
+                multKind = wfKTyLifted KMultiplicity
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
                 middleTree =
                     MultAppNode
                         (TVar Zero)
                         (MVar xi)
-                        (kindTyScopedU [] h (TVar Zero) (KVarT EHere))
+                        (kindTyScopedU [] h (TVar Zero) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))))
                         MOVar
                         (MultAppLeaf (ErasedBetaTApp (ErasedBetaBase (LitBranchVar xi))) (TUOTApp (TUOVar (Is h) (Is xi) (EThere (EThere EHere)))))
                         (MultAppLeaf (ErasedBetaBase (LitBranchVar (Succ Zero))) (TUOVar (Is h) (Is (Succ Zero)) (EThere EHere)))
@@ -2771,7 +2808,7 @@ testNeedNestedMultBeta =
                                             case needStepTarget (eraseTerm e) first of
                                                 Is (RBox (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar (Succ Zero)))) ->
                                                     case Is (ETApp target TMultMany) of
-                                                        Is call -> case (checkTypedUsage [] g call (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability middleTy) KMultMany), stepOfIn [] NoRoles g call) of
+                                                        Is call -> case (checkTypedUsage [] g call (TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability middleTy) KMultMany), stepOfIn [] NoRoles g call) of
                                                             (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped result STBeta)) ->
                                                                 case (eqE result final, eqE result (EApp (ETApp (EVar (Succ Zero)) TMultOne) (EVar Zero))) of
                                                                     (Just Refl, Nothing) ->
@@ -2794,9 +2831,9 @@ testNeedNestedMultBeta =
 -- | The three erased proof binders keep their zero head usage through beta.
 testNeedMultProofLamBeta :: Bool
 testNeedMultProofLamBeta =
-    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 relation = TSizeLt SortSize TSize0 (TSizeUp TSize0)
                 h = ESizeOrd relation : ECoerR TMatchability TMatchability : ECoer TMatchability TMatchability : EType k : g
                 fi = Succ (Succ (Succ (Succ (Succ Zero))))
@@ -2804,17 +2841,17 @@ testNeedMultProofLamBeta =
                 qi = Succ (Succ (Succ Zero))
                 inner = EApp (ETApp (EVar fi) (TVar qi)) (EVar xi)
                 body = ECoLam TMatchability TMatchability (ECoLamR TMatchability TMatchability (ESizeOrdLam relation inner))
-                multKind = KVarT (EThere (EThere (EThere EHere)))
+                multKind = KVarT (EThere (EThere (EThere EHere))) (WKHeadVal (liftedResult KMultiplicity))
                 innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) multKind) (TyVar (EThere (EThere (EThere (EThere EHere)))))
                 relKind = KSizeLt KSize0 (KSizeUp KSize0)
                 sizeKind = KSizeArr relKind KMatchability
                 repKind = KCoArrR KMatchability KMatchability sizeKind
-                bodyKind = KCoArr (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability repKind
-                bodyTy = TyCoLam (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability repKind (TyCoLamR KMatchability KMatchability sizeKind (TySizeOrdLam ISOPLt relKind (Is TMatchability) KMatchability innerTy))
+                bodyKind = KCoArr (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability repKind
+                bodyTy = TyCoLam (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability repKind (TyCoLamR KMatchability KMatchability sizeKind (TySizeOrdLam ISOPLt relKind (Is TMatchability) KMatchability innerTy))
                 tree =
                     MultAppCoLam
-                        (Is KType)
-                        (Is KType)
+                        (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
+                        (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
                         ( MultAppRepLam
                             ( MultAppOrderLam
                                 TMatchability
@@ -2832,7 +2869,7 @@ testNeedMultProofLamBeta =
                         )
                         SUZero
              in case Is (ETApp (ETLam ModeP k body) TMultMany) of
-                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) bodyKind bodyTy) KMultMany), stepOfIn [] NoRoles g e) of
+                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (wfKTyLifted KMultiplicity) bodyKind bodyTy) KMultMany), stepOfIn [] NoRoles g e) of
                         (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] _), Just (Stepped target STBeta)) ->
                             case eqE target (ECoLam TMatchability TMatchability (ECoLamR TMatchability TMatchability (ESizeOrdLam relation (EApp (ETApp (EVar xi) TMultMany) (EVar qi))))) of
                                 Just Refl -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany bodyTy tree of
@@ -2851,10 +2888,10 @@ testNeedMultProofLamBeta =
 -- | A retained application still returns the family at its original argument.
 testNeedMultRetainedBeta :: Bool
 testNeedMultRetainedBeta =
-    case Is [MkDecl [KTy TMatchability] [MkCon []]] of
-        Is sig -> case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TPi ModeP Required (TVar Zero) TMatchability (TApp (TCon Zero) (TVar Zero))))] of
+    case Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]] of
+        Is sig -> case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TPi ModeP Required (TVar Zero) TMatchability (TApp (TCon Zero) (TVar Zero))))] of
             Is g ->
-                let k = KTy TMultiplicity
+                let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                     h = EType k : g
                     p = TVar Zero
                     innerP = TVar (Succ Zero)
@@ -2863,18 +2900,18 @@ testNeedMultRetainedBeta =
                     inner = EApp (ETApp (EVar fIndex) innerP) (EVar Zero)
                     lam = ELamR ModeP Required p TMatchability inner
                     body = EApp lam arg
-                    hTy = TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere EHere))
+                    hTy = TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))
                     innerTy = TyAppR hTy (TyVarR EHere)
-                    lamTy = TyLamR (KVarT EHere) KMatchability (KApp (KCon LHere) (KVarR EHere) TRKType) innerTy
+                    lamTy = TyLamR (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability (KApp (KCon LHere) (KVarR EHere (liftedResult KMatchability)) TRKType) innerTy
                     bodyTy = TyAppR lamTy (TyVar (EThere EHere))
-                    multKind = WfKTy KMultiplicity
-                    fnKind = KAll (KTm TyMatch Refl) multKind (KPi Refl (KVarT EHere) KMatchability (KApp (KCon LHere) (KVarR EHere) TRKType))
+                    multKind = wfKTyLifted KMultiplicity
+                    fnKind = KAll (KTm TyMatch (liftedResult KMatchability) Refl) multKind (KPi Refl (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability (KApp (KCon LHere) (KVarR EHere (liftedResult KMatchability)) TRKType))
                     wf =
                         ExtendCtx
                             (TypeEntry multKind)
                             ( ExtendCtx
-                                (TermEntry (LiftedResult KMatchability))
-                                (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
+                                (TermEntry (SomeRuntimeType (liftedResult KMatchability)))
+                                (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
                             )
                     targetLam =
                         ELamR
@@ -2890,7 +2927,7 @@ testNeedMultRetainedBeta =
                                     (Just Refl, Nothing, Just (Refl, tree)) ->
                                         case preserveNeedMultTreeBeta sig g TMultMany MMany body KMultMany MOMany bodyTy tree of
                                             LiveNeedStep
-                                                (TyAppR (TyLamR KMultMany _ (KApp (KCon LHere) (KVarR EHere) TRKType) (TyAppR (TyTApp _ KMultMany) (TyVarR EHere))) (TyVar EHere))
+                                                (TyAppR (TyLamR KMultMany _ (KApp (KCon LHere) (KVarR EHere _) TRKType) (TyAppR (TyTApp _ KMultMany) (TyVarR EHere))) (TyVar EHere))
                                                 (TUOAppR _ MOMany (TUOLamR _ MOMany (TUOAppR _ MOMany (TUOTApp _) (TUOVarR _ _ EHere)) _) (TUOVar _ _ EHere))
                                                 (SCCons (UMult MMany) (UMult MMany) _ (SCCons UZero UZero _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))
                                                 edge@NUnbox ->
@@ -2904,9 +2941,9 @@ testNeedMultRetainedBeta =
 -- | A let uses both the transported head bound and its checked freshness.
 testNeedMultLetBeta :: Bool
 testNeedMultLetBeta =
-    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 h = EType k : g
                 fi = Succ (Succ (Succ Zero))
                 p = TVar Zero
@@ -2914,16 +2951,16 @@ testNeedMultLetBeta =
                 arg = EVar (Succ Zero)
                 inside = EApp (ETApp (EVar fi) innerP) (EVar Zero)
                 body = ELet p TMatchability arg inside
-                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere))) (TyVar EHere)
+                innerTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar EHere)
                 index = LetIndexFresh (TUApp (TUTApp TUVar (freshShiftedTy Zero p)) TUVar)
-                typing = TyLet (KVarT EHere) KMatchability (TyVar (EThere EHere)) innerTy (freshShiftedTy Zero TMatchability) index
-                multKind = WfKTy KMultiplicity
-                flagKind = KTm TyMatch Refl
-                fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
-                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
+                typing = TyLet (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability (TyVar (EThere EHere)) innerTy (freshShiftedTy Zero TMatchability) index
+                multKind = wfKTyLifted KMultiplicity
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                wf = ExtendCtx (TypeEntry multKind) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
                 targetBody = EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) (EVar Zero)
              in case Is (ETApp (ETLam ModeP k body) TMultOne) of
-                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultOne), stepOfIn [] NoRoles g e) of
+                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability typing) KMultOne), stepOfIn [] NoRoles g e) of
                         (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))), Just (Stepped target STBeta)) ->
                             case (eqE target (ELet TMultOne TMatchability (EVar Zero) targetBody), recoverMultAppTree [] h body wf typing checkedUse) of
                                 (Just Refl, Just (Refl, tree)) -> case preserveNeedMultTreeBeta [] g TMultOne MOne body KMultOne MOOne typing tree of
@@ -2942,7 +2979,7 @@ testNeedMultLetBeta =
 -- | A One let cannot expose its cell in a retained type argument.
 testNeedMultLetIndex :: Bool
 testNeedMultLetIndex =
-    let k = KTy TMultiplicity
+    let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
         f = TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability
         body = ETApp (EVar (Succ Zero)) (TVar Zero)
      in isNothing (checkClosed [] (ELam ModeP TMultOne f (ELet TMultOne TMultiplicity EMultOne body)))
@@ -2951,24 +2988,24 @@ testNeedMultLetIndex =
 -- | A directed coercion exposes the instantiated grade on application.
 testNeedMultSubMultBeta :: Bool
 testNeedMultSubMultBeta =
-    case Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)] of
+    case Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 h = EType k : g
                 f = EVar (Succ (Succ Zero))
                 x = EVar (Succ Zero)
                 p = TVar Zero
                 cast = SMCoOne ModeP (TTm (EMatch Unmatchable)) p TMatchability TMatchability
                 fTy = TyVar (EThere (EThere EHere))
-                sm = Kernel.SMOne (KTm TyMatch Refl) (KVarT EHere) KMatchability (LiftedResult KMatchability)
+                sm = Kernel.SMOne (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) (liftedResult KMatchability) (liftedResult KMatchability)
                 body = EApp (ESubMult f cast) x
                 typing = TyApp (TySubMult fTy sm) (TyVar (EThere EHere))
-                flagKind = KTm TyMatch Refl
-                fnKind = KArr flagKind KMultOne KMatchability KMatchability
-                wf = ExtendCtx (TypeEntry (WfKTy KMultiplicity)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx))
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = kArrLifted flagKind KMultOne KMatchability KMatchability
+                wf = ExtendCtx (TypeEntry (wfKTyLifted KMultiplicity)) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
                 reversed = ESubMult (ELam ModeP TMultMany TMatchability (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
              in case Is (ETApp (ETLam ModeP k body) TMultMany) of
-                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultMany), stepOfIn [] NoRoles g e) of
+                    Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability typing) KMultMany), stepOfIn [] NoRoles g e) of
                         (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))), Just (Stepped target STBeta)) ->
                             case (eqE target (EApp (ESubMult (EVar (Succ Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) (EVar Zero)), recoverMultAppTree [] h body wf typing checkedUse) of
                                 (Just Refl, Just (Refl, tree)) -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany typing tree of
@@ -2986,29 +3023,29 @@ testNeedMultSubMultBeta =
 -- | Nominal and representational casts preserve the substituted arrow and charge.
 testNeedMultCastsBeta :: Bool
 testNeedMultCastsBeta =
-    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
             let flag = TTm (EMatch Unmatchable)
-                k = KTy TMultiplicity
+                k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 p = TVar Zero
-                fnType = TArr ModeP flag p TMatchability TMatchability
+                fnType = TArr ModeP flag p (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
                 fn = ETApp (EVar (Succ (Succ Zero))) p
                 arg = EVar (Succ Zero)
                 nominal = CoRefl fnType
                 rep = RCoSym (RCoRefl fnType)
                 body = EApp (ECastR (ECast fn nominal) rep) arg
-                multKind = WfKTy KMultiplicity
-                flagKind = KTm TyMatch Refl
-                fnKind = KArr flagKind (KVarT EHere) KMatchability KMatchability
-                wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult (KAll flagKind multKind fnKind))) EmptyCtx)
-                typedFn = TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere)
-                typedCast = TyCast typedFn (CRefl fnKind) fnKind
-                typedCasts = TyCastR typedCast (RCSym (RCRefl fnKind)) fnKind
+                multKind = wfKTyLifted KMultiplicity
+                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                fnKind = kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KAll flagKind multKind fnKind)))) EmptyCtx)
+                typedFn = TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
+                typedCast = TyCast typedFn (CRefl fnKind) (liftedResult fnKind)
+                typedCasts = TyCastR typedCast (RCSym (RCRefl fnKind)) (liftedResult fnKind)
                 sourceTy = TyTApp (TyTLam multKind KMatchability (TyApp typedCasts (TyVar (EThere EHere)))) KMultMany
                 newFn = ETApp (EVar (Succ Zero)) TMultMany
                 newArg = EVar Zero
-                newType = TArr ModeP flag TMultMany TMatchability TMatchability
-                oldType = TArr ModeP flag TMultOne TMatchability TMatchability
+                newType = TArr ModeP flag TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
+                oldType = TArr ModeP flag TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
                 newNom = ECast newFn (CoRefl newType)
                 exact = EApp (ECastR newNom (RCoSym (RCoRefl newType))) newArg
                 wrongRole = EApp (ECast newNom (CoRefl newType)) newArg
@@ -3027,7 +3064,7 @@ testNeedMultCastsBeta =
                                 (Just Refl, Nothing, Nothing, Nothing, RApp (RUnbox (RVar (Succ Zero))) (RVar Zero), RApp (RUnbox (RVar (Succ Zero))) (RVar Zero)) ->
                                     case live of
                                         LiveNeedStep
-                                            (TyApp (TyCastR (TyCast (TyTApp _ KMultMany) (CRefl (KArr _ KMultMany _ _)) _) (RCSym (RCRefl (KArr _ KMultMany _ _))) _) (TyVar EHere))
+                                            (TyApp (TyCastR (TyCast (TyTApp _ KMultMany) (CRefl (KArr _ KMultMany _ _ _ _)) _) (RCSym (RCRefl (KArr _ KMultMany _ _ _ _))) _) (TyVar EHere))
                                             (TUOApp (Is MMany) MOMany (TUOCastR (RCSym (RCRefl _)) (TUOCast (CRefl _) _)) _)
                                             (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
                                             edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
@@ -3040,29 +3077,29 @@ testNeedMultCastsBeta =
 -- | An absurd branch inherits its sibling usage vector and substitutes it under multiplicity beta.
 testNeedMultAbsurdBeta :: Bool
 testNeedMultAbsurdBeta =
-    case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 p = TVar Zero
-                left = TArr ModeP (TTm (EMatch Matchable)) p TMatchability TMatchability
-                right = TArr ModeP (TTm (EMatch Unmatchable)) p TMatchability TMatchability
+                left = TArr ModeP (TTm (EMatch Matchable)) p (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
+                right = TArr ModeP (TTm (EMatch Unmatchable)) p (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
                 scrut = EVar (Succ (Succ Zero))
                 f = ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) (TVar (Succ Zero))
                 x = EVar (Succ (Succ (Succ Zero)))
                 dead = EAbsurd TMatchability (CoVar Zero)
                 body = ECoLam left right (ECaseMatch scrut TMatchability dead (EApp f x))
-                multKind = WfKTy KMultiplicity
-                kindL = KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability
-                kindR = KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability
-                funKind = KAll (KTm TyMatch Refl) multKind kindR
-                wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult funKind)) EmptyCtx))
-                unreachable = TyAbsurd (CVar EHere) (ApartArrMatch (NeqLt ltZeroSucc)) KMatchability
-                call = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere EHere))) (TyVar (EThere (EThere (EThere EHere))))
-                bodyTy = TyCoLam (WRKBind WfKType) (WRKBind WfKType) kindL kindR KMatchability (TyCaseMatch (TyVar (EThere (EThere EHere))) (LiftedResult KMatchability) unreachable call)
-                resultKind = KCoArr (WRKBind WfKType) (WRKBind WfKType) kindL kindR KMatchability
+                multKind = wfKTyLifted KMultiplicity
+                kindL = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                kindR = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                funKind = KAll (KTm TyMatch (liftedResult KMatchability) Refl) multKind kindR
+                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult funKind))) EmptyCtx))
+                unreachable = TyAbsurd (CVar EHere) (ApartArrMatch (NeqLt ltZeroSucc)) (liftedResult KMatchability)
+                call = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere (EThere (EThere EHere))))
+                bodyTy = TyCoLam (WRKBind wfKType) (WRKBind wfKType) kindL kindR KMatchability (TyCaseMatch (TyVar (EThere (EThere EHere))) (liftedResult KMatchability) unreachable call)
+                resultKind = KCoArr (WRKBind wfKType) (WRKBind wfKType) kindL kindR KMatchability
                 sourceTy = TyTApp (TyTLam multKind resultKind bodyTy) KMultMany
-                newL = TArr ModeP (TTm (EMatch Matchable)) TMultMany TMatchability TMatchability
-                newR = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability
+                newL = TArr ModeP (TTm (EMatch Matchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
+                newR = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
                 newF = ETApp (EVar (Succ (Succ (Succ Zero)))) TMultMany
                 newX = EVar (Succ (Succ Zero))
                 newCase = ECaseMatch (EVar (Succ Zero)) TMatchability dead (EApp newF newX)
@@ -3088,22 +3125,22 @@ testNeedMultAbsurdBeta =
 -- | A constructor with existential, primitive, and multiplicity-polymorphic field slots opens at One and Many.
 testNeedMultConSlotsBeta :: Bool
 testNeedMultConSlotsBeta =
-    case (Is [MkDecl [KTy TMultiplicity] [MkCon [SEx KType, SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]], Is [ETerm TMatchability]) of
+    case (Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]], Is [ETerm TMatchability]) of
         (Is sig, Is g) ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 h = EType k : g
-                decl :: LookupAlg [MkDecl [KTy TMultiplicity] [MkCon [SEx KType, SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]] Zero [KTy TMultiplicity] [MkCon [SEx KType, SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]
+                decl :: LookupAlg [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]] Zero [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SPrimField PInt, SField (TVar (Succ Zero)) TMatchability]]
                 decl = LookupAlg LHere AlgInd
                 litZero = ELit (LInt (Nonnegative BZero))
                 tags = [TagTy, TagPrim, TagTm]
              in case Is (ECon Zero Zero [TVar Zero] [TagTy, TagPrim, TagTm] [TMatchability] [] [ELit (LInt (Nonnegative BZero)), EVar (Succ Zero)]) of
                     Is body ->
-                        let bodyTy = TyCon decl LHere (KArgsCons (KVarT EHere) KArgsNil) (SlotsEx KMatchability (SlotsPrim TyLit (SlotsField (TyVar (EThere EHere)) SlotsNil)))
-                            resKind = KApp (KCon LHere) (KVarT EHere) TRKType
-                            wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx
-                            wfH = ExtendCtx (TypeEntry (WfKTy KMultiplicity)) wf
-                            oneTy = TyTApp (TyTLam (WfKTy KMultiplicity) resKind bodyTy) KMultOne
-                            manyTy = TyTApp (TyTLam (WfKTy KMultiplicity) resKind bodyTy) KMultMany
+                        let bodyTy = TyCon decl LHere (KArgsCons (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KArgsNil) (SlotsEx KMatchability (SlotsPrim TyLit (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil)))
+                            resKind = KApp (KCon LHere) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) TRKType
+                            wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx
+                            wfH = ExtendCtx (TypeEntry (wfKTyLifted KMultiplicity)) wf
+                            oneTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) resKind bodyTy) KMultOne
+                            manyTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) resKind bodyTy) KMultMany
                             expectedOne = ECon Zero Zero [TMultOne] tags [TMatchability] [] [litZero, EVar Zero]
                             expectedMany = ECon Zero Zero [TMultMany] tags [TMatchability] [] [litZero, EVar Zero]
                             recoveredOk = case checkTypedUsage sig h body bodyTy of
@@ -3128,49 +3165,51 @@ testNeedMultConSlotsBeta =
 testNeedMultNestedCasesBeta :: Bool
 testNeedMultNestedCasesBeta =
     let ordOk =
-            case (Is [MkDecl [] [MkCon [], MkCon [SField TMultMany TMatchability]]], Is [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))]) of
+            case (Is [MkDecl [] [MkCon [], MkCon [SField TMultMany TMatchability]]], Is [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))]) of
                 (Is sig, Is g) ->
                     case Is (ELam ModeP (TVar Zero) TMatchability (ECase TMultOne (EVar (Succ (Succ Zero))) TMatchability [EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero))) (EVar Zero), ELam ModeP TMultMany TMatchability (EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) (TVar (Succ (Succ Zero)))) (EVar (Succ Zero)))])) of
                         Is body ->
-                            let k = KTy TMultiplicity
+                            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                                 decl :: LookupAlg [MkDecl [] [MkCon [], MkCon [SField TMultMany TMatchability]]] Zero [] [MkCon [], MkCon [SField TMultMany TMatchability]]
                                 decl = LookupAlg LHere AlgInd
                                 grades :: SlotMultsOk TMultOne [SField TMultMany TMatchability] [] [TMultMany]
                                 grades = SlotMultsField MPOneL SlotMultsNil
-                                flagKind = KTm TyMatch Refl
-                                resKind = KArr flagKind (KVarT EHere) KMatchability KMatchability
-                                wf = ExtendCtx (TermEntry (LiftedResult (KCon LHere))) (ExtendCtx (TermEntry (LiftedResult (KAll flagKind (WfKTy KMultiplicity) resKind))) EmptyCtx)
+                                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                                resKind = kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KCon LHere)))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KAll flagKind (wfKTyLifted KMultiplicity) resKind)))) EmptyCtx)
                                 sourceTy ::
                                     HasType
                                         [MkDecl [] [MkCon [], MkCon [SField TMultMany TMatchability]]]
-                                        [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))]
-                                        (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne)
-                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
+                                        [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))]
+                                        (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne)
+                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                                 sourceTy =
                                     TyTApp
                                         ( TyTLam
-                                            (WfKTy KMultiplicity)
+                                            (wfKTyLifted KMultiplicity)
                                             resKind
                                             ( TyLam
-                                                (KVarT EHere)
+                                                (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
+                                                icrLifted
                                                 KMatchability
                                                 ( TyCase
                                                     KMultOne
                                                     (TyVar (EThere (EThere EHere)))
                                                     decl
                                                     KArgsNil
-                                                    (LiftedResult KMatchability)
+                                                    (liftedResult KMatchability)
                                                     ( AltsCons
                                                         SlotMultsNil
-                                                        (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere))) (TyVar EHere))
+                                                        (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar EHere))
                                                         ( AltsCons
                                                             grades
-                                                            (TyLam KMultMany KMatchability (TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere (EThere EHere)))) (TyVar (EThere EHere))) (freshShiftedTy Zero TMatchability))
+                                                            (TyLam KMultMany icrLifted KMatchability (TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere EHere))) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability))
                                                             AltsNil
                                                         )
                                                     )
                                                 )
                                                 (freshShiftedTy Zero TMatchability)
+                                                (liftedResult KMatchability)
                                             )
                                         )
                                         KMultOne
@@ -3179,82 +3218,82 @@ testNeedMultNestedCasesBeta =
                                 exact = ELam ModeP TMultOne TMatchability (ECase TMultOne (EVar (Succ Zero)) TMatchability [newArm0, newArm1])
                              in case Is (ETApp (ETLam ModeP k body) TMultOne) of
                                     Is src -> case (checkNeedMultBeta sig g ModeP TMultOne body wf sourceTy, stepOfIn sig NoRoles g src) of
-                                        (Just (CheckedMultBeta [UMult MOne, UMult MOne] MOne MOOne _ (LiveNeedStep (TyLam KMultOne _ (TyCase KMultOne _ _ _ _ _) _) (TUOLam _ MOOne (TUOCase (Is MOne) MOOne _ _ _) _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NUnbox)), Just (Stepped target STBeta)) ->
+                                        (Just (CheckedMultBeta [UMult MOne, UMult MOne] MOne MOOne _ (LiveNeedStep (TyLam KMultOne _ _ (TyCase KMultOne _ _ _ _ _) _ _) (TUOLam _ MOOne _ (TUOCase (Is MOne) MOOne _ _ _) _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NUnbox)), Just (Stepped target STBeta)) ->
                                             isJust (eqE target exact)
                                         _ -> False
         retOk =
-            case (Is [MkDecl [] [MkCon [], MkCon []]], Is [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))]) of
+            case (Is [MkDecl [] [MkCon [], MkCon []]], Is [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))]) of
                 (Is sig, Is g) ->
                     case Is (ELam ModeP (TVar Zero) TMatchability (ECaseR TMultOne (TVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))) (CoRefl (TVar (Succ (Succ Zero)))) TMatchability [ECoLam (TVar (Succ (Succ Zero))) (TPro Zero Zero [] []) (EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) (TVar (Succ (Succ Zero)))) (EVar (Succ Zero))), ECoLam (TVar (Succ (Succ Zero))) (TPro Zero (Succ Zero) [] []) (EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) (TVar (Succ (Succ Zero)))) (EVar (Succ Zero)))])) of
                         Is body ->
                             let decl :: LookupAlg [MkDecl [] [MkCon [], MkCon []]] Zero [] [MkCon [], MkCon []]
                                 decl = LookupAlg LHere AlgInd
-                                idxK = KVarO (EThere (EThere EHere))
-                                armBodyTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere (EThere EHere)))) (TyVar (EThere EHere))
-                                arm0Ty = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idxK (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability armBodyTy
-                                arm1Ty = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idxK (KPro decl KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability armBodyTy
+                                idxK = KVarO (EThere (EThere EHere)) (liftedResult (KCon LHere))
+                                armBodyTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere EHere))
+                                arm0Ty = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) idxK (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability armBodyTy
+                                arm1Ty = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) idxK (KPro decl KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability armBodyTy
                                 caseRTy = TyCaseR KMultOne (TyVar (EThere (EThere EHere))) idxK (CRefl idxK) decl KArgsNil KMatchability (AltsRCons FieldsOfNil FieldMultsNil arm0Ty (AltsRCons FieldsOfNil FieldMultsNil arm1Ty AltsRNil))
-                                bodyTy = TyLam (KVarT EHere) KMatchability caseRTy (freshShiftedTy Zero TMatchability)
-                                flagKind = KTm TyMatch Refl
-                                resKind = KArr flagKind (KVarT EHere) KMatchability KMatchability
-                                wf = ExtendCtx (TermEntry (LiftedResult (KCon LHere))) (ExtendCtx (TermEntry (LiftedResult (KAll flagKind (WfKTy KMultiplicity) resKind))) EmptyCtx)
+                                bodyTy = TyLam (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) icrLifted KMatchability caseRTy (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
+                                flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                                resKind = kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability
+                                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KCon LHere)))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KAll flagKind (wfKTyLifted KMultiplicity) resKind)))) EmptyCtx)
                                 sourceTy ::
                                     HasType
                                         [MkDecl [] [MkCon [], MkCon []]]
-                                        [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))]
-                                        (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne)
-                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
-                                sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) resKind bodyTy) KMultOne
+                                        [ETerm (TCon Zero), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))]
+                                        (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne)
+                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                                sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) resKind bodyTy) KMultOne
                              in case checkNeedMultBeta sig g ModeP TMultOne body wf sourceTy of
-                                    Just (CheckedMultBeta [UMult MOne, UMult MOne] MOne MOOne _ (LiveNeedStep (TyLam KMultOne _ (TyCaseR KMultOne _ _ _ _ _ _ _) _) (TUOLam _ MOOne (TUOCaseR (Is MOne) MOOne _ _ _) _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NUnbox)) -> True
+                                    Just (CheckedMultBeta [UMult MOne, UMult MOne] MOne MOOne _ (LiveNeedStep (TyLam KMultOne _ _ (TyCaseR KMultOne _ _ _ _ _ _ _) _ _) (TUOLam _ MOOne _ (TUOCaseR (Is MOne) MOOne _ _ _) _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NUnbox)) -> True
                                     _ -> False
      in ordOk && retOk
 
 -- | Recursive EFix, ESolo/ECaseSolo, and non-leaf EIntAdd all open under multiplicity beta.
 testNeedMultFixSoloAddBeta :: Bool
 testNeedMultFixSoloAddBeta =
-    let flagKind = KTm TyMatch Refl
-        multKind = WfKTy KMultiplicity
+    let flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+        multKind = wfKTyLifted KMultiplicity
         fixAndSoloOk =
-            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
                 Is g ->
-                    let fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
-                        wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx)
+                    let fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                        wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx)
                         fixOk = case Is (EFix TMatchability (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero))) (EVar (Succ (Succ Zero))))) of
                             Is fixBody ->
-                                let fixBodyTy = TyFix KMatchability (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere))) (TyVar (EThere (EThere EHere))))
+                                let fixBodyTy = TyFix KMatchability (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere (EThere EHere))))
                                     fixSourceTy = TyTApp (TyTLam multKind KMatchability fixBodyTy) KMultOne
                                  in case checkNeedMultBeta [] g ModeP TMultOne fixBody wf fixSourceTy of
                                         Just (CheckedMultBeta [UMult MMany, UMult MMany] MOne MOOne _ (LiveNeedStep (TyFix _ _) (TUOFix _) (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)) NUnbox)) -> True
                                         _ -> False
                         soloOk = case Is (ECaseSolo (ESolo (EApp (ETApp (EVar (Succ (Succ Zero))) (TVar Zero)) (EVar (Succ Zero)))) (ELam ModeP TMultOne TMatchability (EVar Zero))) of
                             Is soloBody ->
-                                let soloProdTy = TySolo KMatchability (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere)) (TyVar (EThere EHere)))
-                                    soloArmTy = TyLam KMultOne KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability)
-                                    soloBodyTy = TyCaseSolo SoloOne soloProdTy soloArmTy KMatchability
+                                let soloProdTy = TySolo KMatchability (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere EHere)))
+                                    soloArmTy = TyLam KMultOne icrLifted KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
+                                    soloBodyTy = TyCaseSolo SoloOne soloProdTy soloArmTy (liftedResult KMatchability)
                                     soloSourceTy = TyTApp (TyTLam multKind KMatchability soloBodyTy) KMultOne
                                  in case checkNeedMultBeta [] g ModeP TMultOne soloBody wf soloSourceTy of
                                         Just (CheckedMultBeta [UMult (MVar (Succ (Succ Zero))), UMult MOne] MOne MOOne _ (LiveNeedStep (TyCaseSolo SoloOne (TySolo _ _) _ _) (TUOCaseSolo (Is MOne) MOOne (TUOSolo _) _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NUnbox)) -> True
                                         _ -> False
                      in fixOk && soloOk
         addOk =
-            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability (TPrim PInt)))] of
+            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)))] of
                 Is g ->
                     case Is (ECaseLit (EIntAdd Int64Bits (EApp (ETApp (EVar (Succ (Succ Zero))) (TVar Zero)) (EVar (Succ Zero))) (ELit (LInt (Nonnegative BZero)))) TMatchability [] [] (EMatch Matchable)) of
                         Is addBody ->
-                            let fnKind = KAll flagKind multKind (KArrPrim flagKind (KVarT EHere) KMatchability)
-                                wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) EmptyCtx)
-                                addScrutTy = TyIntAdd (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere)) (TyVar (EThere EHere))) TyLit
-                                addBodyTy = TyCaseLit addScrutTy (LiftedResult KMatchability) Refl LBNil TyMatch
+                            let fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) (KRepBoxed KLevVal) KRepScalar KMatchability KPrim)
+                                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx)
+                                addScrutTy = TyIntAdd (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere EHere))) TyLit
+                                addBodyTy = TyCaseLit addScrutTy (liftedResult KMatchability) Refl LBNil TyMatch
                                 addSourceTy = TyTApp (TyTLam multKind KMatchability addBodyTy) KMultOne
                              in case checkNeedMultBeta [] g ModeP TMultOne addBody wf addSourceTy of
                                     Just (CheckedMultBeta [UMult MMany, UMult MMany] MOne MOOne _ (LiveNeedStep (TyCaseLit (TyIntAdd (TyApp (TyTApp _ KMultOne) _) TyLit) _ Refl LBNil TyMatch) (TUOCaseLit (Is MMany) (TUOIntAdd (TUOApp (Is MOne) MOOne _ _) (TUOLit _)) _) (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)) NUnbox)) -> True
                                     _ -> False
      in fixAndSoloOk && addOk
 
-type RecoveryScheme = TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)
-type RecoveryOuter = [EType (KTy TMultiplicity), ETerm TMatchability, ETerm RecoveryScheme]
-type RecoveryScope = EType (KTy TMultiplicity) : RecoveryOuter
+type RecoveryScheme = TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+type RecoveryOuter = [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm RecoveryScheme]
+type RecoveryScope = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : RecoveryOuter
 type RecoveryFunction = EVar (Succ (Succ (Succ Zero)))
 type RecoveryArgument = EVar (Succ (Succ Zero))
 type RecoveryCall = EApp (ETApp RecoveryFunction (TVar Zero)) (EApp (ETApp RecoveryFunction (TMultMul (TVar (Succ Zero)) (TVar Zero))) RecoveryArgument)
@@ -3263,13 +3302,13 @@ type RecoveryCall = EApp (ETApp RecoveryFunction (TVar Zero)) (EApp (ETApp Recov
 recoveryContext :: WfCtx [] RecoveryScope
 recoveryContext =
     ExtendCtx
-        (TypeEntry (WfKTy KMultiplicity))
+        (TypeEntry (wfKTyLifted KMultiplicity))
         ( ExtendCtx
-            (TypeEntry (WfKTy KMultiplicity))
+            (TypeEntry (wfKTyLifted KMultiplicity))
             ( ExtendCtx
-                (TermEntry (LiftedResult KMatchability))
+                (TermEntry (SomeRuntimeType (liftedResult KMatchability)))
                 ( ExtendCtx
-                    (TermEntry (LiftedResult (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) (KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability))))
+                    (TermEntry (SomeRuntimeType (liftedResult (KAll (KTm TyMatch (liftedResult KMatchability) Refl) (wfKTyLifted KMultiplicity) (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)))))
                     EmptyCtx
                 )
             )
@@ -3279,22 +3318,22 @@ recoveryContext =
 recoveryTyping :: HasType [] RecoveryScope RecoveryCall TMatchability
 recoveryTyping =
     TyApp
-        (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere))
-        (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KMultMul (KVarT (EThere EHere)) (KVarT EHere))) (TyVar (EThere (EThere EHere))))
+        (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))))
+        (TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KMultMul (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))))) (TyVar (EThere (EThere EHere))))
 
 -- | Recover an application tree from the kernel's own graded derivation.
 testNeedRecoverMultTree :: Bool
 testNeedRecoverMultTree =
-    case Is [EType (KTy TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
             case Is (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TVar Zero)) (EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) (TMultMul (TVar (Succ Zero)) (TVar Zero))) (EVar (Succ (Succ Zero))))) of
                 Is body ->
-                    let h = EType (KTy TMultiplicity) : g
+                    let h = EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) : g
                         targetF = EVar (Succ (Succ Zero))
                         targetX = EVar (Succ Zero)
                         targetCall = EApp (ETApp targetF TMultOne) (EApp (ETApp targetF (TMultMul (TVar Zero) TMultOne)) targetX)
                         wrongCall = EApp (ETApp targetF TMultOne) (EApp (ETApp targetF (TMultMul TMultOne (TVar Zero))) targetX)
-                     in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                     in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne) of
                             Is e -> case (checkTypedUsage [] h body recoveryTyping, stepOfIn [] NoRoles g e) of
                                 (Just (CheckedTypedUsage (UZero : _) use), Just (Stepped target STBeta)) ->
                                     case (recoverMultAppTree [] h body recoveryContext recoveryTyping use, eqE target targetCall, eqE target wrongCall) of
@@ -3319,7 +3358,7 @@ testNeedRecoverRelevantVar =
     case Is [ETypeR TMatchability] of
         Is g -> case checkTypedUsage [] g (EVar Zero) (TyVarTR EHere) of
             Just (CheckedTypedUsage [UMult MOne] use) ->
-                case recoverMultAppTree [] g (EVar Zero) (ExtendCtx (RelevantEntry (LiftedResult KMatchability)) EmptyCtx) (TyVarTR EHere) use of
+                case recoverMultAppTree [] g (EVar Zero) (ExtendCtx (RelevantEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx) (TyVarTR EHere) use of
                     Just (Refl, MultAppLeaf (ErasedBetaBase (LitBranchVar Zero)) (TUOVarTR _ _ EHere)) -> True
                     _ -> False
             _ -> False
@@ -3329,7 +3368,7 @@ testNeedRecoverPrimitive :: Bool
 testNeedRecoverPrimitive =
     case Is [ETerm (TPrim PInt), ETerm (TPrim PInt)] of
         Is g ->
-            let wf = ExtendCtx (TermEntry PrimitiveResult) (ExtendCtx (TermEntry PrimitiveResult) EmptyCtx)
+            let wf = ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult PInt))) (ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult PInt))) EmptyCtx)
                 typing = TyIntAdd TyLit (TyIntAdd (TyVar EHere) (TyVar (EThere EHere)))
              in case Is (EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (EIntAdd Int64Bits (EVar Zero) (EVar (Succ Zero)))) of
                     Is e -> case checkTypedUsage [] g e typing of
@@ -3344,14 +3383,14 @@ testNeedRecoverOrderLam :: Bool
 testNeedRecoverOrderLam =
     case Is [ETerm (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) TMatchability)] of
         Is g ->
-            let k = KTy TMultiplicity
+            let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 h = EType k : g
                 rel = TSizeLt SortSize TSize0 (TSizeUp TSize0)
                 relKind = KSizeLt KSize0 (KSizeUp KSize0)
-                wf = ExtendCtx (TypeEntry (WfKTy KMultiplicity)) (ExtendCtx (TermEntry (LiftedResult (KSizeArr relKind KMatchability))) EmptyCtx)
+                wf = ExtendCtx (TypeEntry (wfKTyLifted KMultiplicity)) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KSizeArr relKind KMatchability)))) EmptyCtx)
                 typing = TySizeOrdLam ISOPLt relKind (Is TMatchability) KMatchability (TySizeOrdApp (TyVar (EThere (EThere EHere))) (SO_Var EHere))
-                outerWf = ExtendCtx (TermEntry (LiftedResult (KSizeArr relKind KMatchability))) EmptyCtx
-                sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) (KSizeArr relKind KMatchability) typing) KMultOne
+                outerWf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KSizeArr relKind KMatchability)))) EmptyCtx
+                sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) (KSizeArr relKind KMatchability) typing) KMultOne
                 body = ESizeOrdLam rel (ESizeOrdApp (EVar (Succ (Succ Zero))) (SOrdVar Zero))
              in case Is (ETApp (ETLam ModeP k body) TMultOne) of
                     Is e -> case (checkTypedUsage [] h body typing, stepOfIn [] NoRoles g e, checkTypedUsage [] g e sourceTy) of
@@ -3380,16 +3419,16 @@ type MatchBetaScope = [ETerm TMatchability, ETerm TMatchability, ETerm RecoveryS
 -- | Both arms call a polymorphic function stored in a separate context entry.
 matchBetaFunction :: WfEntry [] g (ETerm RecoveryScheme)
 matchBetaFunction =
-    TermEntry (LiftedResult (KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) (KArr (KTm TyMatch Refl) (KVarT EHere) KMatchability KMatchability)))
+    TermEntry (SomeRuntimeType (liftedResult (KAll (KTm TyMatch (liftedResult KMatchability) Refl) (wfKTyLifted KMultiplicity) (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability))))
 
 -- | The opened join lies below the substituted original join at One.
 testNeedMultMatchBeta :: Bool
 testNeedMultMatchBeta =
-    case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
             let wf :: WfCtx [] MatchBetaScope
-                wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
-                k = KTy TMultiplicity
+                wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
+                k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 p = TVar Zero
                 oldP = MVar (Succ (Succ (Succ (Succ Zero))))
                 oldX = EVar (Succ (Succ Zero))
@@ -3397,9 +3436,9 @@ testNeedMultMatchBeta =
                 noArm = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) p) oldX
                 body = ECaseMatch (EVar (Succ Zero)) TMatchability yesArm noArm
                 xTy = TyVar (EThere (EThere EHere))
-                yesTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)) xTy
-                noTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT EHere)) xTy
-                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) yesTy noTy)) KMultOne
+                yesTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))) xTy
+                noTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere EHere))))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))) xTy
+                typing = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability (TyCaseMatch (TyVar (EThere EHere)) (liftedResult KMatchability) yesTy noTy)) KMultOne
                 targetX = EVar (Succ Zero)
                 newYes = EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) targetX
                 newNo = EApp (ETApp (EVar (Succ (Succ (Succ Zero)))) TMultOne) targetX
@@ -3430,22 +3469,22 @@ type LitBetaScope = [ETerm (TPrim PInt), ETerm TMatchability, ETerm RecoverySche
 -- | Preserve the observed value, keyed arm, default and directed outer join.
 testNeedMultLitBeta :: Bool
 testNeedMultLitBeta =
-    case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability))] of
+    case Is [ETerm (TPrim PInt), ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))] of
         Is g ->
             let wf :: WfCtx [] LitBetaScope
-                wf = ExtendCtx (TermEntry PrimitiveResult) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
-                k = KTy TMultiplicity
+                wf = ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult PInt))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx matchBetaFunction (ExtendCtx matchBetaFunction EmptyCtx)))
+                k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                 oldP = MVar (Succ (Succ (Succ (Succ Zero))))
                 key = LInt (Nonnegative BZero)
                 inside = EApp (ETApp (EVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (TVar (Succ (Succ Zero)))) (EVar (Succ (Succ (Succ (Succ Zero)))))
                 arm = ECaseLit (EVar Zero) TMatchability [] [] inside
                 def = EApp (ETApp (EVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (TVar (Succ Zero))) (EVar (Succ (Succ (Succ Zero))))
                 body = ECaseLit (EVar (Succ Zero)) TMatchability [key] [arm] def
-                insideTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))
-                armTy = TyCaseLit (TyVar EHere) (LiftedResult KMatchability) Refl LBNil insideTy
-                defTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere EHere))) (TyVar (EThere (EThere (EThere EHere))))
-                bodyTy = TyCaseLit (TyVar (EThere EHere)) (LiftedResult KMatchability) Refl (LBCons armTy LBNil) defTy
-                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability bodyTy) KMultOne
+                insideTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere (EThere (EThere (EThere EHere)))))
+                armTy = TyCaseLit (TyVar EHere) (liftedResult KMatchability) Refl LBNil insideTy
+                defTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere (EThere (EThere EHere)))))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar (EThere (EThere (EThere EHere))))
+                bodyTy = TyCaseLit (TyVar (EThere EHere)) (liftedResult KMatchability) Refl (LBCons armTy LBNil) defTy
+                typing = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability bodyTy) KMultOne
                 newInside = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) TMultOne) (EVar (Succ (Succ (Succ Zero))))
                 newArm = ECaseLit (EVar Zero) TMatchability [] [] newInside
                 newDef = EApp (ETApp (EVar (Succ (Succ (Succ (Succ Zero))))) TMultOne) (EVar (Succ (Succ Zero)))
@@ -3473,13 +3512,13 @@ testNeedMultLitBeta =
 -- | A case with a nullary arm and a field graded by its datatype argument.
 testNeedMultOrdBeta :: Bool
 testNeedMultOrdBeta =
-    case Is [MkDecl [KTy TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]] of
+    case Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]] of
         Is sig ->
-            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TApp (TCon Zero) (TVar Zero)))] of
+            case Is [ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)), ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TApp (TCon Zero) (TVar Zero)))] of
                 Is g ->
-                    let k = KTy TMultiplicity
+                    let k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                         p = TVar Zero
-                        decl :: LookupAlg [MkDecl [KTy TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]
+                        decl :: LookupAlg [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [], MkCon [SField (TVar Zero) TMatchability]]
                         decl = LookupAlg LHere AlgInd
                         grades :: SlotMultsOk TMultOne [SField (TVar Zero) TMatchability] [ArgTy (TVar Zero)] [TVar Zero]
                         grades = SlotMultsField MPOneL SlotMultsNil
@@ -3489,16 +3528,16 @@ testNeedMultOrdBeta =
                         fieldBody = EApp (ETApp (EVar fIndex) fieldP) (EVar Zero)
                         arm = ELam ModeP p TMatchability fieldBody
                         body = ECase TMultOne scrut TMatchability [EVar (Succ Zero), arm]
-                        fieldTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere))) (TyVar EHere)
-                        armTy = TyLam (KVarT EHere) KMatchability fieldTy (freshShiftedTy Zero TMatchability)
-                        scrutTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)
-                        typing = TyCase KMultOne scrutTy decl (KArgsCons (KVarT EHere) KArgsNil) (LiftedResult KMatchability) (AltsCons SlotMultsNil (TyVar (EThere EHere)) (AltsCons grades armTy AltsNil))
-                        sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultOne
-                        multKind = WfKTy KMultiplicity
-                        flagKind = KTm TyMatch Refl
-                        fnKind = KAll flagKind multKind (KArr flagKind (KVarT EHere) KMatchability KMatchability)
-                        scrutKind = KAll flagKind multKind (KApp (KCon LHere) (KVarT EHere) TRKType)
-                        wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult fnKind)) (ExtendCtx (TermEntry (LiftedResult scrutKind)) EmptyCtx))
+                        fieldTy = TyApp (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity)))) (TyVar EHere)
+                        armTy = TyLam (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) icrLifted KMatchability fieldTy (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
+                        scrutTy = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
+                        typing = TyCase KMultOne scrutTy decl (KArgsCons (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KArgsNil) (liftedResult KMatchability) (AltsCons SlotMultsNil (TyVar (EThere EHere)) (AltsCons grades armTy AltsNil))
+                        sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability typing) KMultOne
+                        multKind = wfKTyLifted KMultiplicity
+                        flagKind = KTm TyMatch (liftedResult KMatchability) Refl
+                        fnKind = KAll flagKind multKind (kArrLifted flagKind (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                        scrutKind = KAll flagKind multKind (KApp (KCon LHere) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) TRKType)
+                        wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult scrutKind))) EmptyCtx))
                         newArm = ELam ModeP TMultOne TMatchability (EApp (ETApp (EVar (Succ (Succ Zero))) TMultOne) (EVar Zero))
                         newScrut = ETApp (EVar (Succ (Succ Zero))) TMultOne
                      in case Is (ETApp (ETLam ModeP k body) TMultOne) of
@@ -3512,8 +3551,8 @@ testNeedMultOrdBeta =
                                              ) of
                                             (Just Refl, Nothing) -> case live of
                                                 LiveNeedStep
-                                                    (TyCase KMultOne (TyTApp _ KMultOne) _ (KArgsCons KMultOne KArgsNil) _ (AltsCons SlotMultsNil _ (AltsCons (SlotMultsField MPOneL SlotMultsNil) (TyLam KMultOne _ _ _) AltsNil)))
-                                                    (TUOCase (Is MOne) MOOne _ _ (TAUCons SlotMultsNil _ (TAUOne (SlotMultsField MPOneL SlotMultsNil) (TUOLam _ MOOne _ _))))
+                                                    (TyCase KMultOne (TyTApp _ KMultOne) _ (KArgsCons KMultOne KArgsNil) _ (AltsCons SlotMultsNil _ (AltsCons (SlotMultsField MPOneL SlotMultsNil) (TyLam KMultOne _ _ _ _ _) AltsNil)))
+                                                    (TUOCase (Is MOne) MOOne _ _ (TAUCons SlotMultsNil _ (TAUOne (SlotMultsField MPOneL SlotMultsNil) (TUOLam _ MOOne _ _ _))))
                                                     (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)))
                                                     edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
                                                         Is (RCase (RUnbox (RVar (Succ (Succ Zero)))) [RVar Zero, RLam (RApp (RUnbox (RVar (Succ (Succ Zero)))) (RVar Zero))]) -> True
@@ -3527,12 +3566,12 @@ testNeedMultEmptyCaseBeta :: Bool
 testNeedMultEmptyCaseBeta =
     case (Is [MkDecl [] []], Is [ETerm (TCon Zero)]) of
         (Is sig, Is g) ->
-            let wf = ExtendCtx (TermEntry (LiftedResult (KCon LHere))) EmptyCtx
+            let wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KCon LHere)))) EmptyCtx
                 decl :: LookupAlg [MkDecl [] []] Zero [] []
                 decl = LookupAlg LHere AlgInd
                 body = ECase TMultOne (EVar (Succ Zero)) TMatchability []
-                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyCase KMultOne (TyVar (EThere EHere)) decl KArgsNil (LiftedResult KMatchability) AltsNil)) KMultOne
-             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                typing = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability (TyCase KMultOne (TyVar (EThere EHere)) decl KArgsNil (liftedResult KMatchability) AltsNil)) KMultOne
+             in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne) of
                     Is source ->
                         case (checkTypedUsage sig g source typing, checkNeedMultBeta sig g ModeP TMultOne body wf typing, stepOfIn sig NoRoles g source) of
                             ( Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOTLam (TUOCase (Is MOne) MOOne _ _ (TAUEmpty _ _)) SUZero)))
@@ -3554,11 +3593,11 @@ testNeedMultEmptyCaseBeta =
 testNeedMultRetainedCaseBeta :: Bool
 testNeedMultRetainedCaseBeta =
     case Is [MkDecl [] [MkCon [], MkCon []]] of
-        Is sig -> case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMultiplicity) (TCon Zero))] of
+        Is sig -> case Is [ETerm TMatchability, ETerm TMatchability, ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (TCon Zero))] of
             Is g ->
                 let decl :: LookupAlg [MkDecl [] [MkCon [], MkCon []]] Zero [] [MkCon [], MkCon []]
                     decl = LookupAlg LHere AlgInd
-                    k = KTy TMultiplicity
+                    k = KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity
                     p = TVar Zero
                     v = Succ (Succ (Succ Zero))
                     scrut = ETApp (EVar v) p
@@ -3566,14 +3605,14 @@ testNeedMultRetainedCaseBeta =
                     arm0 = ECoLam idx (TPro Zero Zero [] []) (EVar (Succ (Succ Zero)))
                     arm1 = ECoLam idx (TPro Zero (Succ Zero) [] []) (EVar (Succ (Succ (Succ Zero))))
                     body = ECaseR p idx scrut (CoRefl idx) TMatchability [arm0, arm1]
-                    typingS = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere)
-                    typingI = KTm (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarTR EHere)) Refl
-                    typing0 = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) typingI (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability (TyVar (EThere (EThere EHere)))
-                    typing1 = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) typingI (KPro decl KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability (TyVar (EThere (EThere (EThere EHere))))
-                    typing = TyCaseR (KVarT EHere) typingS typingI (CRefl typingI) decl KArgsNil KMatchability (AltsRCons FieldsOfNil FieldMultsNil typing0 (AltsRCons FieldsOfNil FieldMultsNil typing1 AltsRNil))
-                    polyKind = KAll (KTm TyMatch Refl) (WfKTy KMultiplicity) (KCon LHere)
-                    wf = ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult KMatchability)) (ExtendCtx (TermEntry (LiftedResult polyKind)) EmptyCtx))
-                    sourceTy = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability typing) KMultOne
+                    typingS = TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity)))
+                    typingI = KTm (TyTApp (TyVar (EThere (EThere (EThere EHere)))) (KVarTR EHere (liftedResult KMultiplicity))) (liftedResult (KCon LHere)) Refl
+                    typing0 = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) typingI (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability (TyVar (EThere (EThere EHere)))
+                    typing1 = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) typingI (KPro decl KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability (TyVar (EThere (EThere (EThere EHere))))
+                    typing = TyCaseR (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) typingS typingI (CRefl typingI) decl KArgsNil KMatchability (AltsRCons FieldsOfNil FieldMultsNil typing0 (AltsRCons FieldsOfNil FieldMultsNil typing1 AltsRNil))
+                    polyKind = KAll (KTm TyMatch (liftedResult KMatchability) Refl) (wfKTyLifted KMultiplicity) (KCon LHere)
+                    wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult polyKind))) EmptyCtx))
+                    sourceTy = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability typing) KMultOne
                     newS = ETApp (EVar (Succ (Succ Zero))) TMultOne
                     newI = TTm newS
                     newA = ECoLam newI (TPro Zero Zero [] []) (EVar (Succ Zero))
@@ -3607,13 +3646,13 @@ testNeedMultEmptyRetainedCaseBeta :: Bool
 testNeedMultEmptyRetainedCaseBeta =
     case (Is [MkDecl [] []], Is [ETerm (TCon Zero)]) of
         (Is sig, Is g) ->
-            let wf = ExtendCtx (TermEntry (LiftedResult (KCon LHere))) EmptyCtx
+            let wf = ExtendCtx (TermEntry (SomeRuntimeType (liftedResult (KCon LHere)))) EmptyCtx
                 decl :: LookupAlg [MkDecl [] []] Zero [] []
                 decl = LookupAlg LHere AlgInd
                 body = ECaseR TMultOne (TVar (Succ Zero)) (EVar (Succ Zero)) (CoRefl (TVar (Succ Zero))) TMatchability []
-                idx = KVarO (EThere EHere)
-                typing = TyTApp (TyTLam (WfKTy KMultiplicity) KMatchability (TyCaseR KMultOne (TyVar (EThere EHere)) idx (CRefl idx) decl KArgsNil KMatchability AltsRNil)) KMultOne
-             in case Is (ETApp (ETLam ModeP (KTy TMultiplicity) body) TMultOne) of
+                idx = KVarO (EThere EHere) (liftedResult (KCon LHere))
+                typing = TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability (TyCaseR KMultOne (TyVar (EThere EHere)) idx (CRefl idx) decl KArgsNil KMatchability AltsRNil)) KMultOne
+             in case Is (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) body) TMultOne) of
                     Is source ->
                         case (checkTypedUsage sig g source typing, checkNeedMultBeta sig g ModeP TMultOne body wf typing, stepOfIn sig NoRoles g source) of
                             ( Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOTLam (TUOCaseR (Is MOne) MOOne _ _ (TARUEmpty _ _)) SUZero)))
@@ -3622,7 +3661,7 @@ testNeedMultEmptyRetainedCaseBeta =
                                 ) -> case eqE target (ECaseR TMultOne (TVar Zero) (EVar Zero) (CoRefl (TVar Zero)) TMatchability []) of
                                     Just Refl -> case live of
                                         LiveNeedStep
-                                            (TyCaseR KMultOne (TyVar EHere) (KVarO EHere) (CRefl (KVarO EHere)) _ KArgsNil _ AltsRNil)
+                                            (TyCaseR KMultOne (TyVar EHere) (KVarO EHere _) (CRefl (KVarO EHere _)) _ KArgsNil _ AltsRNil)
                                             (TUOCaseR (Is MOne) MOOne _ (TUOVar _ _ EHere) (TARUEmpty (BFCCons UZero BFZero BFCNil) _))
                                             (SCCons (UMult MOne) (UMult MOne) _ SCNil)
                                             edge@NUnbox -> case needStepTarget (eraseTerm source) edge of
@@ -3634,8 +3673,8 @@ testNeedMultEmptyRetainedCaseBeta =
 -- | An instantiated arrow can agree while the original arrow types differ.
 testNeedMultInstCollision :: Bool
 testNeedMultInstCollision =
-    let symbolic = TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TMatchability TMatchability
-        fixed = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability
+    let symbolic = TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
+        fixed = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
      in case (eqTy symbolic fixed, eqTy (instTy symbolic TMultOne) (instTy fixed TMultOne)) of
             (Nothing, Just Refl) -> True
             _ -> False
@@ -3643,14 +3682,14 @@ testNeedMultInstCollision =
 -- | A nominal beta substitutes the exact composed proof through an outer call.
 testNeedErasedNominalBeta :: Bool
 testNeedErasedNominalBeta =
-    case Is [ETerm (TCoArr KType KType TMatchability TMatchability TMatchability)] of
+    case Is [ETerm (TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability TMatchability)] of
         Is g ->
             let typing = TyCoApp (TyVar (EThere EHere)) (CVar EHere)
                 ev = CTrans (CRefl KMatchability) (CRefl KMatchability)
                 use = TUOCoApp (TUOVar (Is (ECoer TMatchability TMatchability : g)) (Is (Succ Zero)) (EThere EHere))
              in case Is (ECoApp (ECoLam TMatchability TMatchability (ECoApp (EVar (Succ Zero)) (CoVar Zero))) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability))) of
                     Is source ->
-                        case checkTypedUsage [] g source (TyCoApp (TyCoLam (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability KMatchability typing) ev) of
+                        case checkTypedUsage [] g source (TyCoApp (TyCoLam (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability KMatchability typing) ev) of
                             Just (CheckedTypedUsage [UMult MOne] (TUOCoApp (TUOCoLam _ _ _ _))) ->
                                 case stepOfIn [] NoRoles g source of
                                     Just (Stepped (ECoApp (EVar Zero) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability))) SCoBeta) ->
@@ -3735,12 +3774,12 @@ testNeedErasedOrderBeta =
 -- | A shared child step crosses four erased applications without consuming their arguments.
 testNeedErasedFrames :: Bool
 testNeedErasedFrames =
-    case Is (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr KType KType TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero))))) of
+    case Is (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability (TAll ModeP unmatchableTy (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))))) of
         Is arrow ->
             let arrowKind =
                     KSizeArr
                         (KSizeLt KSize0 (KSizeUp KSize0))
-                        (KCoArrR KMultiplicity KMultiplicity (KCoArr (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability (KAll (KTm TyMatch Refl) WfKType (KVarT EHere))))
+                        (KCoArrR KMultiplicity KMultiplicity (KCoArr (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KVarT EHere WKHeadSort))))
                 typing = TyFix arrowKind (TyVar (EThere EHere))
                 size = SO_UpLt KSize0
                 rep = RCSym (RCRefl KMultiplicity)
@@ -3771,7 +3810,7 @@ testNeedErasedFrames =
 type ErasedFrameArrow =
     TSizeArr
         (TSizeLt SortSize TSize0 (TSizeUp TSize0))
-        (TCoArrR TMultiplicity TMultiplicity (TCoArr KType KType TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero))))
+        (TCoArrR TMultiplicity TMultiplicity (TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability (TAll ModeP unmatchableTy (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero))))
 
 -- | The nested demand applies the same erased arguments as the live frame test.
 type ErasedFrameDemand =
@@ -3800,7 +3839,7 @@ testNeedErasedFrameDemand =
             Is source ->
                 case checkTypedUsage
                     []
-                    [ETerm (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr KType KType TMatchability TMatchability (TAll ModeP unmatchableTy KType (TVar Zero)))))]
+                    [ETerm (TSizeArr (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (TCoArrR TMultiplicity TMultiplicity (TCoArr (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability TMatchability (TAll ModeP unmatchableTy (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)))))]
                     source
                     (TyTApp (TyCoApp (TyCoAppR (TySizeOrdApp (TyVar EHere) size) rep) nominal) KMatchability) of
                     Just (CheckedTypedUsage [UMult MOne] (TUOTApp (TUOCoApp (TUOCoAppR (TUOSizeOrdApp (TUOVar _ (Is Zero) EHere)))))) ->
@@ -3818,8 +3857,8 @@ testNeedFix =
     case Is (EFix TMatchability (ECaseMatch (EVar Zero) TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ Zero)))) of
         Is source ->
             let outer = TyVar (EThere EHere)
-                repeated = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) outer outer
-                typing = TyFix KMatchability (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) repeated outer)
+                repeated = TyCaseMatch (TyVar EHere) (liftedResult KMatchability) outer outer
+                typing = TyFix KMatchability (TyCaseMatch (TyVar EHere) (liftedResult KMatchability) repeated outer)
              in case checkTypedUsage [] [ETerm TMatchability] source typing of
                     Just (CheckedTypedUsage [UMult MMany] used@(TUOFix bodyUse)) -> case typedUsageLen bodyUse of
                         SameLenCons _ (UMult MMany) (SameLenCons _ (UMult MOne) SameLenNil) ->
@@ -3847,10 +3886,10 @@ testNeedCaseSoloShared ::
     MultOfTy (Succ (Succ Zero)) q m ->
     Bool
 testNeedCaseSoloShared q m Refl solo grade =
-    case Is [ETerm TMatchability, ETerm (TArr ModeP unmatchableTy q TMatchability TMatchability)] of
+    case Is [ETerm TMatchability, ETerm (TArr ModeP unmatchableTy q (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)] of
         Is g ->
             let armType = TyVar (EThere EHere)
-                srcType = TyCaseSolo solo (TySolo KMatchability (TyVar EHere)) armType KMatchability
+                srcType = TyCaseSolo solo (TySolo KMatchability (TyVar EHere)) armType (liftedResult KMatchability)
              in case checkTypedUsage [] g (ECaseSolo (ESolo (EVar Zero)) (EVar (Succ Zero))) srcType of
                     Just (CheckedTypedUsage [UMult sourceGrade, UMult MOne] (TUOCaseSolo _ _ (TUOSolo (TUOVar _ (Is Zero) EHere)) (TUOVar _ (Is (Succ Zero)) (EThere EHere)))) ->
                         case stepOfIn [] NoRoles g (ECaseSolo (ESolo (EVar Zero)) (EVar (Succ Zero))) of
@@ -3904,7 +3943,7 @@ testNeedCaseLitSelection =
                             []
                             [ETerm (TPrim PInt)]
                             (ECaseLit (ELit (LInt (Nonnegative (B1 BZero)))) (TPrim PInt) keys arms (EVar Zero))
-                            (TyCaseLit TyLit PrimitiveResult Refl bodyTypes defaultType) of
+                            (TyCaseLit TyLit (primitiveResult PInt) Refl bodyTypes defaultType) of
                             Just (CheckedTypedUsage [UMult MMany] (TUOCaseLit (Is MMany) (TUOLit _) _)) ->
                                 case preserveNeedCaseLit
                                     []
@@ -3960,16 +3999,16 @@ testNeedCaseSoloScrut =
                     (ESolo (EMatch Unmatchable))
                     (TSolo TMatchability)
                     []
-        armUse = TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
+        armUse = TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
      in case preserveNeedCaseSoloScrut
             MOne
             SoloOne
             MOOne
-            (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl))
-            KMatchability
+            (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
+            (liftedResult KMatchability)
             armUse
             scrut of
-            LiveNeedStep (TyCaseSolo SoloOne (TySolo _ TyMatch) (TyLam _ _ (TyVar EHere) _) _) (TUOCaseSolo _ MOOne _ _) SCNil (NAppL (NCase ReadyEnd LHere)) -> True
+            LiveNeedStep (TyCaseSolo SoloOne (TySolo _ TyMatch) (TyLam _ _ _ (TyVar EHere) _ _) _) (TUOCaseSolo _ MOOne _ _) SCNil (NAppL (NCase ReadyEnd LHere)) -> True
             _ -> False
 
 -- | The demanded variable is outside the nested let.
@@ -4008,7 +4047,7 @@ testNeedNestedMatchSpine =
                 KMultMany
                 KMatchability
                 TyMatch
-                (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) TyMatch TyMatch)
+                (TyCaseMatch (TyVar (EThere EHere)) (liftedResult KMatchability) TyMatch TyMatch)
                 (FreshTyFlag Zero TMatchability Refl)
                 LetIndexMany
             ) of
@@ -4047,7 +4086,7 @@ testIntAddRejectOne =
                     (ELit (LInt (Nonnegative BZero)))
                 )
             )
-            (TyLam KMultOne KMatchability (TyIntAdd (TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit) TyLit) (FreshTyFlag Zero (TPrim PInt) Refl))
+            (TyLam KMultOne icrLifted KMatchability (TyIntAdd (TyCaseMatch (TyVar EHere) (primitiveResult PInt) TyLit TyLit) TyLit) (FreshTyFlag Zero (TPrim PInt) Refl) (primitiveResult PInt))
         )
         && isNothing
             ( checkTypedUsage
@@ -4063,7 +4102,7 @@ testIntAddRejectOne =
                         (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative BZero))))
                     )
                 )
-                (TyLam KMultOne KMatchability (TyIntAdd TyLit (TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit)) (FreshTyFlag Zero (TPrim PInt) Refl))
+                (TyLam KMultOne icrLifted KMatchability (TyIntAdd TyLit (TyCaseMatch (TyVar EHere) (primitiveResult PInt) TyLit TyLit)) (FreshTyFlag Zero (TPrim PInt) Refl) (primitiveResult PInt))
             )
 
 -- | The same live operand step keeps its charge in either valid position.
@@ -4145,7 +4184,7 @@ refuteSpentIntAddRight =
 -- | Each operand path charges the original lifted variable at Many.
 testIntAddDemandSpines :: Bool
 testIntAddDemandSpines =
-    let operandTyping = TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit
+    let operandTyping = TyCaseMatch (TyVar EHere) (primitiveResult PInt) TyLit TyLit
      in case ( checkTypedUsage
                 []
                 [ETerm TMatchability]
@@ -4196,8 +4235,8 @@ testNeedCaseNullary :: Bool
 testNeedCaseNullary =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability], MkCon []]] Zero [] [MkCon [SField TMultOne TMatchability], MkCon []]
         fields = SlotMultsField MPOneL SlotMultsNil
-        fieldArm = TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)
-        fieldUse = TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
+        fieldArm = TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
+        fieldUse = TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
         nullaryArm = TyVar EHere
         nullaryUse = TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere
         armTypes = AltsCons fields fieldArm (AltsCons SlotMultsNil nullaryArm AltsNil)
@@ -4227,18 +4266,18 @@ testNeedCaseRNullary =
         other = KPro declaration KArgsNil LHere FieldsOfNil KFieldsNil
         selected = KPro declaration KArgsNil (LThere LHere) FieldsOfNil KFieldsNil
         sourceLink = CRefl selected
-        otherType = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) selected other KMatchability TyMatch
-        selectedType = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) selected selected KMatchability (TyVar (EThere EHere))
+        otherType = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) selected other KMatchability TyMatch
+        selectedType = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) selected selected KMatchability (TyVar (EThere EHere))
         otherUse =
             TUOCoLam
-                (Is (KTy (TCon Zero)))
-                (Is (KTy (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
                 (TUOMatch (Is [ECoer (TPro Zero (Succ Zero) [] []) (TPro Zero Zero [] []), ETerm TMatchability]))
                 SUZero
         selectedUse =
             TUOCoLam
-                (Is (KTy (TCon Zero)))
-                (Is (KTy (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
                 (TUOVar (Is [ECoer (TPro Zero (Succ Zero) [] []) (TPro Zero (Succ Zero) [] []), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
                 SUZero
         armTypes = AltsRCons FieldsOfNil FieldMultsNil otherType (AltsRCons FieldsOfNil FieldMultsNil selectedType AltsRNil)
@@ -4273,34 +4312,34 @@ testNeedCaseRFields =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SField TMultMany TMatchability]]] Zero [] [MkCon [], MkCon [SField TMultOne TMatchability, SField TMultMany TMatchability]]
         fields = FieldsOfCons (FieldsOfCons FieldsOfNil)
         grades = FieldMultsCons MPOneL (FieldMultsCons MPOneL FieldMultsNil)
-        conFields = SlotsField (TyVar EHere) (SlotsField (TyVar (EThere EHere)) SlotsNil)
+        conFields = SlotsField KMatchability (TyVar EHere) (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil)
         uses =
             TSUField
                 (Is MOne)
                 MOOne
                 (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere)
                 (TSUField (Is MMany) MOMany (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)) (TSUNil (Is [ETerm TMatchability, ETerm TMatchability])))
-        sourceKind = KPro declaration KArgsNil (LThere LHere) fields (KFieldsCons (KVarO EHere) (KFieldsCons (KVarO (EThere EHere)) KFieldsNil))
+        sourceKind = KPro declaration KArgsNil (LThere LHere) fields (KFieldsCons KMatchability (KVarO EHere (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarO (EThere EHere) (liftedResult KMatchability)) KFieldsNil))
         sourceLink = CRefl sourceKind
         otherKind = KPro declaration KArgsNil LHere FieldsOfNil KFieldsNil
-        skipped = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) sourceKind otherKind KMatchability TyMatch
+        skipped = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) sourceKind otherKind KMatchability TyMatch
         armIndex =
             KPro
                 declaration
                 KArgsNil
                 (LThere LHere)
                 fields
-                (KFieldsCons (KVarO (EThere (EThere EHere))) (KFieldsCons (KVarO (EThere (EThere (EThere EHere)))) KFieldsNil))
+                (KFieldsCons KMatchability (KVarO (EThere (EThere EHere)) (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarO (EThere (EThere (EThere EHere))) (liftedResult KMatchability)) KFieldsNil))
         matchIndex =
             KPro
                 declaration
                 KArgsNil
                 (LThere LHere)
                 fields
-                (KFieldsCons (KVarR (EThere EHere)) (KFieldsCons (KVarR EHere) KFieldsNil))
+                (KFieldsCons KMatchability (KVarR (EThere EHere) (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarR EHere (liftedResult KMatchability)) KFieldsNil))
         retFirst = TyVarR (EThere (EThere EHere))
         retSecond = TyVarR (EThere EHere)
-        armKind = KCoArr (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIndex matchIndex KMatchability
+        armKind = KCoArr (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIndex matchIndex KMatchability
         chosen =
             TyLamR
                 KMultOne
@@ -4310,12 +4349,12 @@ testNeedCaseRFields =
                     KMultMany
                     KMatchability
                     armKind
-                    (TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIndex matchIndex KMatchability (TyCaseMatch retSecond (LiftedResult KMatchability) retFirst retFirst))
+                    (TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIndex matchIndex KMatchability (TyCaseMatch retSecond (liftedResult KMatchability) retFirst retFirst))
                 )
         firstUse =
             TUOCoLam
-                (Is (KTy (TCon Zero)))
-                (Is (KTy (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
+                (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)))
                 (TUOMatch (Is [ECoer (TPro Zero (Succ Zero) [] [TVar Zero, TVar (Succ Zero)]) (TPro Zero Zero [] []), ETerm TMatchability, ETerm TMatchability]))
                 SUZero
         bodyG =
@@ -4335,7 +4374,7 @@ testNeedCaseRFields =
                 ( TUOLamR
                     (Is MMany)
                     MOMany
-                    (TUOCoLam (Is (KTy (TCon Zero))) (Is (KTy (TCon Zero))) (TUOCaseMatch (Is MOne) useSecond useFirst useFirst) SUZero)
+                    (TUOCoLam (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))) (Is (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))) (TUOCaseMatch (Is MOne) useSecond useFirst useFirst) SUZero)
                     (SUMult SMOne)
                 )
                 (SUMult SMRefl)
@@ -4468,11 +4507,12 @@ testNeedCaseFieldOne =
         capture = TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
         captured = TyVar (EThere (EThere EHere))
         second = ELam ModeP TMultOne TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))
-        secondType = TyLam KMultOne KMatchability (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) captured captured) (FreshTyFlag Zero TMatchability Refl)
+        secondType = TyLam KMultOne icrLifted KMatchability (TyCaseMatch (TyVar EHere) (liftedResult KMatchability) captured captured) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
         secondUse =
             TUOLam
                 (Is MOne)
                 MOOne
+                (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 ( TUOCaseMatch
                     (Is MOne)
                     (TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere)
@@ -4497,13 +4537,13 @@ testNeedCaseFieldOne =
                     KArgsNil
                     (LThere LHere)
                     (LThere LHere)
-                    (SlotsField (TyVar EHere) SlotsNil)
+                    (SlotsField KMatchability (TyVar EHere) SlotsNil)
                     (TSUField (Is MOne) MOOne fieldUse (TSUNil (Is [ETerm TMatchability, ETerm TMatchability])))
                     armTypes
                     armUses of
                     LiveNeedStep
-                        (TyApp (TyLam _ _ _ _) (TyVar EHere))
-                        (TUOApp _ MOOne (TUOLam _ MOOne _ _) (TUOVar _ (Is Zero) EHere))
+                        (TyApp (TyLam _ _ _ _ _ _) (TyVar EHere))
+                        (TUOApp _ MOOne (TUOLam _ MOOne _ _ _) (TUOVar _ (Is Zero) EHere))
                         (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MMany) _ SCNil))
                         (NCase (ReadyLazy LazyTm ReadyEnd) (LThere LHere)) -> True
                     _ -> False
@@ -4512,24 +4552,25 @@ testNeedCaseFieldOne =
 -- | A Many field keeps its type parameter and its charge under a One case.
 testNeedCaseFieldMany :: Bool
 testNeedCaseFieldMany =
-    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]] Zero [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [(KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]] Zero [(KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]
         slots = SlotMultsField MPOneL SlotMultsNil
         args = KArgsCons KMatchability KArgsNil
-        conSlots = SlotsField (TyVar EHere) SlotsNil
+        conSlots = SlotsField KMatchability (TyVar EHere) SlotsNil
         fieldUse = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere
         capture = TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
         secondUse =
             TUOLam
                 (Is MMany)
                 MOMany
+                (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                 (TUOCaseMatch (Is MOne) (TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) capture capture)
                 (SUMult SMOne)
         armUse = TAUCons SlotMultsNil (TUOMatch (Is [ETerm TMatchability, ETerm TMatchability])) (TAUOne slots secondUse)
         captured = TyVar (EThere (EThere EHere))
-        secondType = TyLam KMultMany KMatchability (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) captured captured) (FreshTyFlag Zero TMatchability Refl)
+        secondType = TyLam KMultMany icrLifted KMatchability (TyCaseMatch (TyVar EHere) (liftedResult KMatchability) captured captured) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slots secondType AltsNil)
      in case checkTypedUsage
-            [MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]]
+            [MkDecl [(KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]]
             [ETerm TMatchability, ETerm TMatchability]
             ( ECase
                 TMultOne
@@ -4537,7 +4578,7 @@ testNeedCaseFieldMany =
                 TMatchability
                 [EMatch Unmatchable, ELam ModeP TMultMany TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) args conSlots) declaration args (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) args conSlots) declaration args (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MMany, UMult MMany] (TUOCase (Is MOne) MOOne _ (TUOCon _ (LThere LHere) (TSUField (Is MMany) MOMany _ (TSUNil _))) _)) ->
                 case preserveNeedCaseField
                     MOne
@@ -4553,8 +4594,8 @@ testNeedCaseFieldMany =
                     armTypes
                     armUse of
                     LiveNeedStep
-                        (TyApp (TyLam _ _ _ _) (TyVar EHere))
-                        (TUOApp _ MOMany (TUOLam _ MOMany _ _) (TUOVar _ (Is Zero) EHere))
+                        (TyApp (TyLam _ _ _ _ _ _) (TyVar EHere))
+                        (TUOApp _ MOMany (TUOLam _ MOMany _ _ _) (TUOVar _ (Is Zero) EHere))
                         (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MMany) _ SCNil))
                         (NCase (ReadyLazy LazyTm ReadyEnd) (LThere LHere)) -> True
                     _ -> False
@@ -4564,7 +4605,7 @@ testNeedCaseFieldMany =
 type DependentFieldSlots = [SField TMultOne TMatchability, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))]
 
 -- | The second declaration provides the lifted indexed field type.
-type DependentFieldSig = [MkDecl [] [MkCon [], MkCon DependentFieldSlots], MkDecl [KTy TMatchability] [MkCon []]]
+type DependentFieldSig = [MkDecl [] [MkCon [], MkCon DependentFieldSlots], MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]]
 
 -- | The second field is indexed by slot 1. Slot 2 has the same classifier.
 type DependentFieldCtx = [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm TMatchability]
@@ -4575,7 +4616,8 @@ testNeedCaseDependentFields =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg DependentFieldSig Zero [] [MkCon [], MkCon DependentFieldSlots]
         fields = FieldsOfCons (FieldsOfCons FieldsOfNil)
         grades = SlotMultsField MPOneL (SlotMultsField MPOneL SlotMultsNil)
-        conFields = SlotsField (TyVar (EThere EHere)) (SlotsField (TyVar EHere) SlotsNil)
+        conFields :: SlotsOk DependentFieldSig DependentFieldCtx DependentFieldSlots [] [] [EVar (Succ Zero), EVar Zero] []
+        conFields = SlotsField KMatchability (TyVar (EThere EHere)) (SlotsField (KApp (KCon (LThere LHere)) (KVarO (EThere EHere) (liftedResult KMatchability)) TRKType) (TyVar EHere) SlotsNil)
         ctxt :: Is DependentFieldCtx
         ctxt = Is [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm TMatchability]
         uses =
@@ -4584,13 +4626,13 @@ testNeedCaseDependentFields =
                 MOOne
                 (TUOVar ctxt (Is (Succ Zero)) (EThere EHere))
                 (TSUField (Is MMany) MOMany (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt))
-        indexedKind = KApp (KCon (LThere LHere)) (KVarR EHere) TRKType
+        indexedKind = KApp (KCon (LThere LHere)) (KVarR EHere (liftedResult KMatchability)) TRKType
         chosen =
             TyLamR
                 KMultOne
                 KMatchability
-                (KArr (KTm TyMatch Refl) KMultMany indexedKind KMatchability)
-                (TyLam KMultMany indexedKind (TyVarR (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany indexedKind KMatchability)
+                (TyLam KMultMany icrLifted indexedKind (TyVarR (EThere EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
         bodyG =
             Is
                 [ ETerm (TApp (TCon (Succ Zero)) (TVar Zero))
@@ -4599,12 +4641,12 @@ testNeedCaseDependentFields =
                 , ETerm TMatchability
                 , ETerm TMatchability
                 ]
-        chosenUse = TUOLamR (Is MOne) MOOne (TUOLam (Is MMany) MOMany (TUOVarR bodyG (Is (Succ Zero)) (EThere EHere)) subUsageZeroMany) (SUMult SMRefl)
+        chosenUse = TUOLamR (Is MOne) MOOne (TUOLam (Is MMany) MOMany (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVarR bodyG (Is (Succ Zero)) (EThere EHere)) subUsageZeroMany) (SUMult SMRefl)
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons grades chosen AltsNil)
         armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne grades chosenUse)
      in case checkTypedUsage
             [ MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))]]
-            , MkDecl [KTy TMatchability] [MkCon []]
+            , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]
             ]
             [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm TMatchability]
             ( ECase
@@ -4620,17 +4662,18 @@ testNeedCaseDependentFields =
                     (ELam ModeP TMultMany (TApp (TCon (Succ Zero)) (TVar Zero)) (EVar (Succ Zero)))
                 ]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MMany, UMult MOne, UZero] (TUOCase (Is MOne) MOOne _ _ _)) ->
                 case preserveNeedCaseFields
                     [ MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))]]
-                    , MkDecl [KTy TMatchability] [MkCon []]
+                    , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]
                     ]
                     MOne
                     TMultOne
                     []
                     [SField TMultOne TMatchability, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))]
                     [EVar (Succ Zero), EVar Zero]
+                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                     TMatchability
                     [ EMatch Unmatchable
                     , ELamR
@@ -4661,48 +4704,51 @@ testNeedCaseDependentFields =
 -- | An ordinary branch instantiates its field using the existential type.
 testNeedCaseExistentialField :: Bool
 testNeedCaseExistentialField =
-    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SEx KType, SField TMultMany (TVar Zero)]]] Zero [] [MkCon [], MkCon [SEx KType, SField TMultMany (TVar Zero)]]
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultMany (TVar Zero)]]] Zero [] [MkCon [], MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultMany (TVar Zero)]]
         slots = SlotMultsEx (SlotMultsField MPOneL SlotMultsNil)
-        conFields = SlotsEx KMatchability (SlotsField (TyVar EHere) SlotsNil)
+        conFields :: SlotsOk [MkDecl [] [MkCon [], MkCon [SEx KType, SField TMultMany (TVar Zero)]]] [ETerm TMatchability] [SEx KType, SField TMultMany (TVar Zero)] [TMatchability] [] [EVar Zero] []
+        conFields = SlotsEx KMatchability (SlotsField KMatchability (TyVar EHere) SlotsNil)
         conUses = TSUEx (TSUField (Is MMany) MOMany (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (TSUNil (Is [ETerm TMatchability])))
         chosen =
             TyTLam
-                WfKType
-                (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) KMatchability)
-                (TyLam KMultMany (KVarT EHere) TyMatch (FreshTyFlag Zero TMatchability Refl))
+                wfKType
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT EHere WKHeadSort) KMatchability)
+                (TyLam KMultMany icrLifted (KVarT EHere WKHeadSort) TyMatch (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
         chosenUse =
             TUOTLam
                 ( TUOLam
                     (Is MMany)
                     MOMany
-                    (TUOMatch (Is [ETerm (TVar Zero), EType KType, ETerm TMatchability]))
+                    (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+                    (TUOMatch (Is [ETerm (TVar Zero), EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETerm TMatchability]))
                     subUsageZeroMany
                 )
                 SUZero
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slots chosen AltsNil)
         armUses = TAUCons SlotMultsNil (TUOMatch (Is [ETerm TMatchability])) (TAUOne slots chosenUse)
      in case checkTypedUsage
-            [MkDecl [] [MkCon [], MkCon [SEx KType, SField TMultMany (TVar Zero)]]]
+            [MkDecl [] [MkCon [], MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultMany (TVar Zero)]]]
             [ETerm TMatchability]
             ( ECase
                 TMultOne
                 (ECon Zero (Succ Zero) [] [TagTy, TagTm] [TMatchability] [] [EVar Zero])
                 TMatchability
-                [EMatch Unmatchable, ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EMatch Matchable))]
+                [EMatch Unmatchable, ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EMatch Matchable))]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MMany] (TUOCase (Is MOne) MOOne _ _ _)) ->
                 case preserveNeedCaseSlots
-                    [MkDecl [] [MkCon [], MkCon [SEx KType, SField TMultMany (TVar Zero)]]]
+                    [MkDecl [] [MkCon [], MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultMany (TVar Zero)]]]
                     MOne
                     TMultOne
                     []
-                    [SEx KType, SField TMultMany (TVar Zero)]
+                    [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SField TMultMany (TVar Zero)]
                     [TMatchability]
                     []
                     [EVar Zero]
+                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                     TMatchability
-                    [EMatch Unmatchable, ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EMatch Matchable))]
+                    [EMatch Unmatchable, ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EMatch Matchable))]
                     MOOne
                     declaration
                     KArgsNil
@@ -4722,10 +4768,10 @@ testNeedCaseExistentialField =
             _ -> False
 
 -- | The field type uses the preceding nominal coercion.
-type EqualityFieldSlots = [SEq KType KType (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
+type EqualityFieldSlots = [SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
 
 -- | The second constructor stores both equations and a lifted field.
-type EqualityFieldSig = [MkDecl [] [MkCon [], MkCon EqualityFieldSlots], MkDecl [KTy TMatchability] [MkCon []]]
+type EqualityFieldSig = [MkDecl [] [MkCon [], MkCon EqualityFieldSlots], MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]]
 
 -- | The source field is indexed by the exact nominal witness.
 type EqualityFieldCtx = [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
@@ -4735,31 +4781,33 @@ testNeedCaseEqualityFields :: Bool
 testNeedCaseEqualityFields =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg EqualityFieldSig Zero [] [MkCon [], MkCon EqualityFieldSlots]
         slots = SlotMultsEq (SlotMultsEqR (SlotMultsField MPOneL SlotMultsNil))
+        conFields :: SlotsOk EqualityFieldSig EqualityFieldCtx EqualityFieldSlots [] [RANom (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)), RARep (RCoSym (RCoRefl TMultiplicity))] [EVar Zero] []
         conFields =
             SlotsEq
                 (CTrans (CRefl KMatchability) (CRefl KMatchability))
-                (SlotsEqR (RCSym (RCRefl KMultiplicity)) (SlotsField (TyVar EHere) SlotsNil))
+                (SlotsEqR (RCSym (RCRefl KMultiplicity)) (SlotsField (KApp (KCon (LThere LHere)) (KTm (TyCast TyMatch (CTrans (CRefl KMatchability) (CRefl KMatchability)) (liftedResult KMatchability)) (liftedResult KMatchability) Refl) TRKType) (TyVar EHere) SlotsNil))
         ctxt :: Is EqualityFieldCtx
         ctxt = Is [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
         conUses = TSUEq (TSUEqR (TSUField (Is MMany) MOMany (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt)))
-        indexedKind = KApp (KCon (LThere LHere)) (KTm (TyCast TyMatch (CVar (EThere EHere)) KMatchability) Refl) TRKType
-        fieldKind = KArr (KTm TyMatch Refl) KMultMany indexedKind KMatchability
+        indexedKind = KApp (KCon (LThere LHere)) (KTm (TyCast TyMatch (CVar (EThere EHere)) (liftedResult KMatchability)) (liftedResult KMatchability) Refl) TRKType
+        fieldKind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany indexedKind KMatchability
         chosen =
             TyCoLam
-                (WRKBind WfKType)
-                (WRKBind WfKType)
+                (WRKBind wfKType)
+                (WRKBind wfKType)
                 KMatchability
                 KMatchability
                 (KCoArrR KMultiplicity KMultiplicity fieldKind)
-                (TyCoLamR KMultiplicity KMultiplicity fieldKind (TyLam KMultMany indexedKind TyMatch (FreshTyFlag Zero TMatchability Refl)))
+                (TyCoLamR KMultiplicity KMultiplicity fieldKind (TyLam KMultMany icrLifted indexedKind TyMatch (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)))
         chosenUse =
             TUOCoLam
-                (Is KType)
-                (Is KType)
+                (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
+                (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
                 ( TUOCoLamR
                     ( TUOLam
                         (Is MMany)
                         MOMany
+                        (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                         (TUOMatch (Is [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))), ECoerR TMultiplicity TMultiplicity, ECoer TMatchability TMatchability, ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]))
                         subUsageZeroMany
                     )
@@ -4769,8 +4817,8 @@ testNeedCaseEqualityFields =
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slots chosen AltsNil)
         armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne slots chosenUse)
      in case checkTypedUsage
-            [ MkDecl [] [MkCon [], MkCon [SEq KType KType (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
-            , MkDecl [KTy TMatchability] [MkCon []]
+            [ MkDecl [] [MkCon [], MkCon [SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
+            , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]
             ]
             [ETerm (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)))))]
             ( ECase
@@ -4779,19 +4827,20 @@ testNeedCaseEqualityFields =
                 TMatchability
                 [EMatch Unmatchable, ECoLam TMatchability TMatchability (ECoLamR TMultiplicity TMultiplicity (ELam ModeP TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))) (EMatch Matchable)))]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MMany] (TUOCase (Is MOne) MOOne _ _ _)) ->
                 case preserveNeedCaseSlots
-                    [ MkDecl [] [MkCon [], MkCon [SEq KType KType (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
-                    , MkDecl [KTy TMatchability] [MkCon []]
+                    [ MkDecl [] [MkCon [], MkCon [SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]]
+                    , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]
                     ]
                     MOne
                     TMultOne
                     []
-                    [SEq KType KType (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
+                    [SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn TMatchability TMatchability), SEqR (MkEqn TMultiplicity TMultiplicity), SField TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar Zero))))]
                     []
                     [RANom (CoTrans (CoRefl TMatchability) (CoRefl TMatchability)), RARep (RCoSym (RCoRefl TMultiplicity))]
                     [EVar Zero]
+                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                     TMatchability
                     [EMatch Unmatchable, ECoLam TMatchability TMatchability (ECoLamR TMultiplicity TMultiplicity (ELam ModeP TMultMany (TApp (TCon (Succ Zero)) (TTm (ECast (EMatch Matchable) (CoVar (Succ Zero))))) (EMatch Matchable)))]
                     MOOne
@@ -4817,18 +4866,21 @@ testNeedCasePrimitiveField :: Bool
 testNeedCasePrimitiveField =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SPrimField PInt]]] Zero [] [MkCon [], MkCon [SField TMultOne TMatchability, SPrimField PInt]]
         slotGrades = SlotMultsField MPOneL (SlotMultsPrim SlotMultsNil)
-        conFields = SlotsField (TyVar EHere) (SlotsPrim TyLit SlotsNil)
+        conFields :: SlotsOk [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SPrimField PInt]]] [ETerm TMatchability] [SField TMultOne TMatchability, SPrimField PInt] [] [] [EVar Zero, ELit (LInt (Nonnegative (B1 BZero)))] []
+        conFields = SlotsField KMatchability (TyVar EHere) (SlotsPrim TyLit SlotsNil)
         ctxt = Is [ETerm TMatchability]
         conUses = TSUField (Is MOne) MOOne (TUOVar ctxt (Is Zero) EHere) (TSUPrim (TUOLit ctxt) (TSUNil ctxt))
-        thunkKind = KArrPrim (KTm TyMatch Refl) KMultMany KMatchability
+        thunkKind = KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) KRepScalar KMatchability KPrim
         chosen =
             TyLam
                 KMultOne
+                icrLifted
                 KMatchability
-                (TyLam KMultMany thunkKind (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
-                (FreshTyFlag Zero (TArr ModeP unmatchableTy TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)) TMatchability) Refl)
-        bodyG = Is [ETerm (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)), ETerm TMatchability, ETerm TMatchability]
-        chosenUse = TUOLam (Is MOne) MOOne (TUOLam (Is MMany) MOMany (TUOVar bodyG (Is (Succ Zero)) (EThere EHere)) subUsageZeroMany) (SUMult SMRefl)
+                (TyLam KMultMany icrLifted thunkKind (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
+                (FreshTyFlag Zero (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)) TMatchability) Refl)
+                (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany thunkKind KMatchability))
+        bodyG = Is [ETerm (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)), ETerm TMatchability, ETerm TMatchability]
+        chosenUse = TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOLam (Is MMany) MOMany (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar bodyG (Is (Succ Zero)) (EThere EHere)) subUsageZeroMany) (SUMult SMRefl)
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slotGrades chosen AltsNil)
         armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne slotGrades chosenUse)
      in case checkTypedUsage
@@ -4838,9 +4890,9 @@ testNeedCasePrimitiveField =
                 TMultOne
                 (ECon Zero (Succ Zero) [] [TagTm, TagPrim] [] [] [EVar Zero, ELit (LInt (Nonnegative (B1 BZero)))])
                 TMatchability
-                [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
+                [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MOne] (TUOCase (Is MOne) MOOne _ _ _)) ->
                 case preserveNeedCaseSlots
                     [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability, SPrimField PInt]]]
@@ -4851,8 +4903,9 @@ testNeedCasePrimitiveField =
                     []
                     []
                     [EVar Zero, ELit (LInt (Nonnegative (B1 BZero)))]
+                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                     TMatchability
-                    [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
+                    [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
                     MOOne
                     declaration
                     KArgsNil
@@ -4864,8 +4917,8 @@ testNeedCasePrimitiveField =
                     armTypes
                     armUses of
                     LiveNeedStep
-                        (TyApp (TyApp _ (TyVar EHere)) (TyLam _ _ TyLit _))
-                        (TUOApp _ MOMany (TUOApp _ MOOne _ (TUOVar _ (Is Zero) EHere)) (TUOLam _ MOMany (TUOLit _) _))
+                        (TyApp (TyApp _ (TyVar EHere)) (TyLam _ _ _ TyLit _ _))
+                        (TUOApp _ MOMany (TUOApp _ MOOne _ (TUOVar _ (Is Zero) EHere)) (TUOLam _ MOMany _ (TUOLit _) _))
                         (SCCons (UMult MOne) (UMult MOne) _ SCNil)
                         (NCase (ReadyLazy LazyTm (ReadyPrim ReadyEnd)) (LThere LHere)) -> True
                     _ -> False
@@ -4890,7 +4943,7 @@ testNeedCasePrimitiveDemand =
                 [EVar Zero, EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero))))]
             )
             TMatchability
-            [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
+            [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)) (EVar (Succ Zero)))]
         ) of
         Just (Stepped _ (SCaseScrut (SConField (FieldPastLazy LazyTm (FieldHere (FieldReduces SIntAddValues)))))) -> True
         _ -> False
@@ -4901,9 +4954,9 @@ type LivePrimCtx = [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchabi
 -- | A primitive step leaves the later dependent field at its original index.
 testNeedConField :: Bool
 testNeedConField =
-    case Is [SEx KType, SPrimField PInt, SField TMultOne TMatchability, SPrimField PInt, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))] of
+    case Is [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SPrimField PInt, SField TMultOne TMatchability, SPrimField PInt, SField TMultMany (TApp (TCon (Succ Zero)) (TVar Zero))] of
         Is slots ->
-            case Is [MkDecl [] [MkCon [], MkCon slots], MkDecl [KTy TMatchability] [MkCon []]] of
+            case Is [MkDecl [] [MkCon [], MkCon slots], MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability] [MkCon []]] of
                 Is sig ->
                     let ctxt :: Is LivePrimCtx
                         ctxt = Is [ETerm (TApp (TCon (Succ Zero)) (TVar Zero)), ETerm TMatchability, ETerm (TPrim PInt)]
@@ -4912,9 +4965,9 @@ testNeedConField =
                         lazyTerm = TyVar (EThere EHere)
                         depTerm = TyVar EHere
                         intVar = TyVar (EThere (EThere EHere))
-                        primType = TyCaseMatch TyMatch PrimitiveResult intVar intVar
-                        sourceType = TyCon declaration selection KArgsNil (SlotsEx KMultiplicity (SlotsPrim TyLit (SlotsField lazyTerm (SlotsPrim primType (SlotsField depTerm SlotsNil)))))
-                        tailType = SlotsField depTerm SlotsNil
+                        primType = TyCaseMatch TyMatch (primitiveResult PInt) intVar intVar
+                        sourceType = TyCon declaration selection KArgsNil (SlotsEx KMultiplicity (SlotsPrim TyLit (SlotsField KMatchability lazyTerm (SlotsPrim primType (SlotsField (KApp (KCon (LThere LHere)) (KVarO (EThere EHere) (liftedResult KMatchability)) TRKType) depTerm SlotsNil)))))
+                        tailType = SlotsField (KApp (KCon (LThere LHere)) (KVarO (EThere EHere) (liftedResult KMatchability)) TRKType) depTerm SlotsNil
                         tailUse = TSUField (Is MMany) MOMany (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt)
                         lazyUse = TUOVar ctxt (Is (Succ Zero)) (EThere EHere)
                         primStep ::
@@ -4934,7 +4987,7 @@ testNeedConField =
                         fields =
                             NeedPastEx
                                 KMultiplicity
-                                (NeedPastPrim @(LInt (Nonnegative BZero)) ctxt (NeedPastField (Is MOne) MOOne lazyTerm lazyUse (NeedPrimHere primStep tailType tailUse)))
+                                (NeedPastPrim @(LInt (Nonnegative BZero)) ctxt (NeedPastField (Is MOne) MOOne KMatchability lazyTerm lazyUse (NeedPrimHere primStep tailType tailUse)))
                      in case Is
                             ( ECon
                                 Zero
@@ -4960,7 +5013,7 @@ testNeedConField =
                                                     ) ->
                                                     case preserveNeedConField slots declaration selection KArgsNil fields of
                                                         LiveNeedStep
-                                                            (TyCon _ (LThere LHere) _ (SlotsEx _ (SlotsPrim TyLit (SlotsField (TyVar (EThere EHere)) (SlotsPrim (TyVar (EThere (EThere EHere))) (SlotsField (TyVar EHere) SlotsNil))))))
+                                                            (TyCon _ (LThere LHere) _ (SlotsEx _ (SlotsPrim TyLit (SlotsField _ (TyVar (EThere EHere)) (SlotsPrim (TyVar (EThere (EThere EHere))) (SlotsField _ (TyVar EHere) SlotsNil))))))
                                                             (TUOCon _ _ (TSUEx (TSUPrim _ (TSUField (Is MOne) MOOne _ (TSUPrim _ (TSUField (Is MMany) MOMany _ (TSUNil _)))))))
                                                             (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)))
                                                             (NConField (FieldPastErased EraseTy (FieldPastPrim (FieldPastLazy LazyTm (FieldHere (NCase ReadyEnd LHere)))))) -> True
@@ -4998,18 +5051,19 @@ testNeedCaseSizeOrder :: Bool
 testNeedCaseSizeOrder =
     let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]] Zero [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]
         grades = SlotMultsSizeOrd (SlotMultsField MPOneL SlotMultsNil)
-        conFields = SlotsSizeOrd (SO_UpLt KSize0) (SlotsField (TyVar EHere) SlotsNil)
+        conFields :: SlotsOk [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]] [ETerm TMatchability] [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability] [] [RASizeOrd (SOrdUpLt TSize0)] [EVar Zero] []
+        conFields = SlotsSizeOrd (SO_UpLt KSize0) (SlotsField KMatchability (TyVar EHere) SlotsNil)
         ctxt = Is [ETerm TMatchability]
         conUses = TSUSizeOrd (TSUField (Is MOne) MOOne (TUOVar ctxt (Is Zero) EHere) (TSUNil ctxt))
         chosen =
             TySizeOrdLam
                 ISOPLt
                 (KSizeLt KSize0 (KSizeUp KSize0))
-                (Is (TArr ModeP unmatchableTy TMultOne TMatchability TMatchability))
-                (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
-                (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl))
+                (Is (TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
+                (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
         bodyG = Is [ETerm TMatchability, ESizeOrd (TSizeLt SortSize TSize0 (TSizeUp TSize0)), ETerm TMatchability]
-        chosenUse = TUOSizeOrdLam (TUOLam (Is MOne) MOOne (TUOVar bodyG (Is Zero) EHere) (SUMult SMRefl)) SUZero
+        chosenUse = TUOSizeOrdLam (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar bodyG (Is Zero) EHere) (SUMult SMRefl)) SUZero
         armTypes = AltsCons SlotMultsNil TyMatch (AltsCons grades chosen AltsNil)
         armUses = TAUCons SlotMultsNil (TUOMatch ctxt) (TAUOne grades chosenUse)
      in case checkTypedUsage
@@ -5021,7 +5075,7 @@ testNeedCaseSizeOrder =
                 TMatchability
                 [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
             )
-            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (LiftedResult KMatchability) armTypes) of
+            (TyCase KMultOne (TyCon declaration (LThere LHere) KArgsNil conFields) declaration KArgsNil (liftedResult KMatchability) armTypes) of
             Just (CheckedTypedUsage [UMult MOne] (TUOCase (Is MOne) MOOne _ _ _)) ->
                 case preserveNeedCaseSlots
                     [MkDecl [] [MkCon [], MkCon [SSizeOrd SizeLt SortSize TSize0 (TSizeUp TSize0), SField TMultOne TMatchability]]]
@@ -5032,6 +5086,7 @@ testNeedCaseSizeOrder =
                     []
                     [RASizeOrd (SOrdUpLt TSize0)]
                     [EVar Zero]
+                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                     TMatchability
                     [EMatch Unmatchable, ESizeOrdLam (TSizeLt SortSize TSize0 (TSizeUp TSize0)) (ELam ModeP TMultOne TMatchability (EVar Zero))]
                     MOOne
@@ -5083,7 +5138,7 @@ testNeedCaseSizeOrderChecked =
                     )
                 )
                 typing of
-                Just (TUOLam _ MOOne (TUOCase (Is MOne) MOOne _ _ _) _) -> True
+                Just (TUOLam _ MOOne _ (TUOCase (Is MOne) MOOne _ _ _) _) -> True
                 _ -> False
         Nothing -> False
 
@@ -5094,8 +5149,8 @@ phase1Sig =
     , MkDecl [] [MkCon [], MkCon [SField TMultOne (TCon (Succ Zero))]]
     , MkDecl [] [MkCon [SField TMultOne (TCon (Succ Zero)), SField TMultOne (TCon (Succ Zero))]]
     , MkDecl [] [MkCon [SField TMultMany (TCon (Succ Zero))]]
-    , MkDecl [KTy (TCon (Succ Zero))] [MkCon []]
-    , MkNewDecl [] (TArr ModeP unmatchableTy TMultOne (TCon (Succ Zero)) (TCon (Succ Zero)))
+    , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))] [MkCon []]
+    , MkNewDecl [] (TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (TCon (Succ Zero)))
     ]
 
 -- | Phase 1 bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk checks.
@@ -5125,11 +5180,11 @@ testPhase1KernelAndBridge =
         hasNothing :: Maybe a -> Bool
         hasNothing Nothing = True
         hasNothing (Just _) = False
-        swapT = TArr ModeP unmatchableTy TMultOne pairT pairT
-        urDupT = TArr ModeP unmatchableTy TMultOne urT pairT
-        weakenT = TArr ModeP unmatchableTy TMultMany natT natT
-        badDupT = TArr ModeP unmatchableTy TMultOne natT pairT
-        badDropT = TArr ModeP unmatchableTy TMultOne natT natT
+        swapT = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) pairT pairT
+        urDupT = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) urT pairT
+        weakenT = TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) natT natT
+        badDupT = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) natT pairT
+        badDropT = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) natT natT
         fuel = Succ (Succ (Succ (Succ Zero)))
         bridgePosOk =
             hasJust (checkClosed phase1Sig swapE)
@@ -5156,7 +5211,7 @@ testPhase1KernelAndBridge =
                 && hasJust (checkClosed phase1Sig letIdxMany)
                 && hasJust (checkClosed phase1Sig letIdxUnused)
         -- 4. CoSelMult and CoSelMultR accept valid arrow equalities and reject non-arrow equalities
-        arr1 = TArr ModeP unmatchableTy TMultOne natT natT
+        arr1 = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) natT natT
         selNomOk =
             hasJust
                 ( checkClosed
@@ -5164,7 +5219,7 @@ testPhase1KernelAndBridge =
                     ( ECoLam
                         arr1
                         arr1
-                        (ELam ModeP TMultMany (TCoArr (KTy TMultiplicity) (KTy TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
         selRepOk =
@@ -5174,7 +5229,7 @@ testPhase1KernelAndBridge =
                     ( ECoLamR
                         arr1
                         arr1
-                        (ELam ModeP TMultMany (TCoArr (KTy TMultiplicity) (KTy TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMultR (RCoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMultR (RCoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
         selBadRejected =
@@ -5184,7 +5239,7 @@ testPhase1KernelAndBridge =
                     ( ECoLam
                         natT
                         natT
-                        (ELam ModeP TMultMany (TCoArr (KTy TMultiplicity) (KTy TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
      in rtOk && bridgePosOk && bridgeNegOk && letIdxOk && selNomOk && selRepOk && selBadRejected
@@ -5196,7 +5251,7 @@ testTypedUsage =
         urT = TCon (Succ (Succ (Succ Zero)))
         dPoly = Succ (Succ (Succ (Succ (Succ (Succ Zero)))))
         -- Append polymorphic PolyPair :: Type -> Type -> Type with two %1 fields (slot 2 shifts past slot 1)
-        polyPairDecl = MkDecl [KType, KType] [MkCon [SField TMultOne (TVar (Succ Zero)), SField TMultOne (TVar (Succ Zero))]]
+        polyPairDecl = MkDecl [(KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] [MkCon [SField TMultOne (TVar (Succ Zero)), SField TMultOne (TVar (Succ Zero))]]
         sig = phase1Sig ++ [polyPairDecl]
         polyPairUrT = TApp (TApp (TCon dPoly) urT) urT
         mkUrE x = ECon (Succ (Succ (Succ Zero))) Zero [] [TagTm] [] [] [x]
@@ -5242,33 +5297,33 @@ testWeakenMultTreeLevels :: Bool
 testWeakenMultTreeLevels =
     let conOk :: Bool
         conOk =
-            case (Is [MkDecl [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]], Is [EType (KTy TMultiplicity), ETerm TMatchability]) of
+            case (Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]], Is [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability]) of
                 (Is sig, Is g) ->
                     case Is (ECon Zero Zero [TVar Zero] [TagTm] [] [] [EVar (Succ Zero)]) of
                         Is e ->
-                            let decl :: LookupAlg [MkDecl [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]
+                            let decl :: LookupAlg [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]
                                 decl = LookupAlg LHere AlgInd
-                                typing = TyCon decl LHere (KArgsCons (KVarT EHere) KArgsNil) (SlotsField (TyVar (EThere EHere)) SlotsNil)
+                                typing = TyCon decl LHere (KArgsCons (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) KArgsNil) (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil)
                              in case checkMultAppTree sig g e typing of
                                     Just (CheckedMultAppTree [UZero, UMult (MVar (Succ Zero))] tree) ->
                                         let wk0Ok = case weakenMultAppTreeZero sig (ETerm TMatchability) g e tree of
                                                 Just (MultAppCon _ _ (MultSlotsField _ _ _ _ (MultSlotsNil _))) -> True
                                                 _ -> False
-                                            wk1ShiftReject = isNothing (weakenMultAppTreeOne sig (ETerm TMatchability) (EType (KTy TMultiplicity)) [ETerm TMatchability] e tree)
+                                            wk1ShiftReject = isNothing (weakenMultAppTreeOne sig (ETerm TMatchability) (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)) [ETerm TMatchability] e tree)
                                          in wk0Ok && wk1ShiftReject
                                     _ -> False
         wk1OuterOk :: Bool
         wk1OuterOk =
-            case (Is [MkDecl [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]], Is [ETerm TMatchability, EType (KTy TMultiplicity), ETerm TMatchability]) of
+            case (Is [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]], Is [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability]) of
                 (Is sig, Is g) ->
                     case Is (ECon Zero Zero [TVar (Succ Zero)] [TagTm] [] [] [EVar Zero]) of
                         Is e ->
-                            let decl :: LookupAlg [MkDecl [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]
+                            let decl :: LookupAlg [MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]] Zero [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity] [MkCon [SField (TVar Zero) TMatchability]]
                                 decl = LookupAlg LHere AlgInd
-                                typing = TyCon decl LHere (KArgsCons (KVarT (EThere EHere)) KArgsNil) (SlotsField (TyVar EHere) SlotsNil)
+                                typing = TyCon decl LHere (KArgsCons (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) KArgsNil) (SlotsField KMatchability (TyVar EHere) SlotsNil)
                              in case checkMultAppTree sig g e typing of
                                     Just (CheckedMultAppTree [UMult (MVar (Succ Zero)), UZero, UZero] tree) ->
-                                        case weakenMultAppTreeOne sig (ETerm TMatchability) (ETerm TMatchability) [EType (KTy TMultiplicity), ETerm TMatchability] e tree of
+                                        case weakenMultAppTreeOne sig (ETerm TMatchability) (ETerm TMatchability) [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), ETerm TMatchability] e tree of
                                             Just (MultAppCon _ _ (MultSlotsField _ _ _ _ (MultSlotsNil _))) -> True
                                             _ -> False
                                     _ -> False
@@ -5289,28 +5344,28 @@ testNeedLiftAppAndLetTrees :: Bool
 testNeedLiftAppAndLetTrees =
     let ordAppOk :: Bool
         ordAppOk =
-            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability), ETerm TMatchability], Is (ECon Zero Zero [] [TagTm] [] [] [EVar (Succ Zero)])) of
+            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability), ETerm TMatchability], Is (ECon Zero Zero [] [TagTm] [] [] [EVar (Succ Zero)])) of
                 (Is sig, Is g, Is arg) ->
                     let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability]]] Zero [] [MkCon [SField TMultOne TMatchability]]
                         decl = LookupAlg LHere AlgInd
-                        argTy = TyCon decl LHere KArgsNil (SlotsField (TyVar (EThere EHere)) SlotsNil)
+                        argTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil)
                         live =
                             mkLiveLet
-                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability)
+                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability)
                                 KMultOne
-                                (KArr (KTm TyMatch Refl) KMultOne (KCon LHere) KMatchability)
+                                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne (KCon LHere) KMatchability)
                                 (TyVar EHere)
                                 (TyVar EHere)
-                                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability))
+                                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability))
                                 (LetIndexFresh TUVar)
                                 (Is MOne)
                                 MOOne
                                 (TUOVar (Is g) (Is Zero) EHere)
-                                (TUOVar (Is (ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability) : g)) (Is Zero) EHere)
+                                (TUOVar (Is (ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability) : g)) (Is Zero) EHere)
                                 (SUMult SMRefl)
                      in case checkMultAppTree sig g arg argTy of
                             Just (CheckedMultAppTree [UZero, UMult MOne] argTree) ->
-                                case preserveNeedLiftAppTree sig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability) arg TMatchability MOne MOOne argTy argTree live of
+                                case preserveNeedLiftAppTree sig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability) arg TMatchability MOne MOOne argTy argTree live of
                                     Just
                                         ( LiveNeedStep
                                                 (TyLet KMultOne _ _ (TyApp _ (TyCon _ LHere KArgsNil _)) _ _)
@@ -5322,26 +5377,26 @@ testNeedLiftAppAndLetTrees =
                             _ -> False
         retAppOk :: Bool
         retAppOk =
-            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability], Is (ECon Zero Zero [] [TagTm] [] [] [EVar (Succ Zero)])) of
+            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability], Is (ECon Zero Zero [] [TagTm] [] [] [EVar (Succ Zero)])) of
                 (Is sig, Is g, Is arg) ->
                     let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability]]] Zero [] [MkCon [SField TMultOne TMatchability]]
                         decl = LookupAlg LHere AlgInd
-                        argTy = TyCon decl LHere KArgsNil (SlotsField (TyVar (EThere EHere)) SlotsNil)
+                        argTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil)
                         live =
                             LiveLet
                                 KMultOne
-                                (KPi Refl KMultOne (KCon LHere) (KCoArr (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) (KVarR EHere) (KVarR EHere) KMatchability))
+                                (KPi Refl KMultOne (KCon LHere) (KCoArr (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) (KVarR EHere (liftedResult (KCon LHere))) (KVarR EHere (liftedResult (KCon LHere))) KMatchability))
                                 (TyVar EHere)
                                 (TyVar EHere)
                                 (Is MOne)
                                 MOOne
                                 (TUOVar (Is g) (Is Zero) EHere)
-                                (TUOVar (Is (ETerm (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)) : g)) (Is Zero) EHere)
+                                (TUOVar (Is (ETerm (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)) : g)) (Is Zero) EHere)
                                 (SUMult SMRefl)
                                 (LetIndexFresh TUVar)
                      in case checkMultAppTree sig g arg argTy of
                             Just (CheckedMultAppTree [UZero, UMult MOne] argTree) ->
-                                case preserveNeedLiftRetainedAppTree sig g (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)) arg (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability) MOne MOOne argTy argTree live of
+                                case preserveNeedLiftRetainedAppTree sig g (TPi ModeP Required TMultOne (TCon Zero) (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability)) arg (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TVar Zero) (TVar Zero) TMatchability) MOne MOOne argTy argTree live of
                                     Just
                                         ( LiveNeedStep
                                                 (TyLet KMultOne _ _ (TyAppR _ (TyCon _ LHere KArgsNil _)) _ _)
@@ -5355,7 +5410,7 @@ testNeedLiftAppAndLetTrees =
         letOk =
             case (Is [ETerm TMatchability, ETerm TMatchability], Is (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))) of
                 (Is g, Is outerBody) ->
-                    let outerBodyTy = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) (TyVar (EThere (EThere EHere))) (TyVar (EThere (EThere EHere)))
+                    let outerBodyTy = TyCaseMatch (TyVar EHere) (liftedResult KMatchability) (TyVar (EThere (EThere EHere))) (TyVar (EThere (EThere EHere)))
                         innerLive =
                             LiveLet
                                 KMultOne
@@ -5395,7 +5450,7 @@ testNeedLiftCaseAndCaseRTrees :: Bool
 testNeedLiftCaseAndCaseRTrees =
     let ordCaseOk :: Bool
         ordCaseOk =
-            case (Is [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability]]], Is [ETerm (TCon Zero), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability]) of
+            case (Is [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability]]], Is [ETerm (TCon Zero), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) of
                 (Is sig, Is g) ->
                     case (Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero)))), Is (ELam ModeP TMultOne TMatchability (EApp (EVar (Succ (Succ Zero))) (EVar Zero)))) of
                         (Is arm0, Is arm1) ->
@@ -5407,10 +5462,10 @@ testNeedLiftCaseAndCaseRTrees =
                                 arm1Ty ::
                                     HasType
                                         [MkDecl [] [MkCon [], MkCon [SField TMultOne TMatchability]]]
-                                        [ETerm (TCon Zero), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability]
+                                        [ETerm (TCon Zero), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]
                                         (ELam ModeP TMultOne TMatchability (EApp (EVar (Succ (Succ Zero))) (EVar Zero)))
-                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
-                                arm1Ty = TyLam KMultOne KMatchability (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (freshShiftedTy Zero TMatchability)
+                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                                arm1Ty = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
                                 live =
                                     LiveLet
                                         KMultOne
@@ -5425,11 +5480,11 @@ testNeedLiftCaseAndCaseRTrees =
                                         (LetIndexFresh TUVar)
                              in case (checkMultAppTree sig g arm0 arm0Ty, checkMultAppTree sig g arm1 arm1Ty) of
                                     (Just (CheckedMultAppTree _ arm0Tree), Just (CheckedMultAppTree _ arm1Tree)) ->
-                                        case preserveNeedLiftCaseTree sig g (TCon Zero) TMultOne (EVar Zero) (EVar Zero) TMultOne MOne Zero [] TMatchability [arm0, arm1] KMultOne MOOne decl KArgsNil (LiftedResult KMatchability) (AltsCons SlotMultsNil arm0Ty (AltsCons grades arm1Ty AltsNil)) (MultOrdCons SlotMultsNil arm0Tree (MultOrdOne grades arm1Tree)) live of
+                                        case preserveNeedLiftCaseTree sig g (TCon Zero) TMultOne (EVar Zero) (EVar Zero) TMultOne MOne Zero [] TMatchability [arm0, arm1] KMultOne MOOne decl KArgsNil (liftedResult KMatchability) (AltsCons SlotMultsNil arm0Ty (AltsCons grades arm1Ty AltsNil)) (MultOrdCons SlotMultsNil arm0Tree (MultOrdOne grades arm1Tree)) live of
                                             Just
                                                 ( LiveNeedStep
-                                                        (TyLet KMultOne _ _ (TyCase KMultOne _ _ KArgsNil _ (AltsCons _ _ (AltsCons _ (TyLam _ _ _ _) AltsNil))) _ _)
-                                                        (TUOLet (Is MOne) MOOne _ (TUOCase (Is MOne) MOOne _ _ (TAUCons _ _ (TAUOne _ (TUOLam _ MOOne _ _)))) _ _)
+                                                        (TyLet KMultOne _ _ (TyCase KMultOne _ _ KArgsNil _ (AltsCons _ _ (AltsCons _ (TyLam _ _ _ _ _ _) AltsNil))) _ _)
+                                                        (TUOLet (Is MOne) MOOne _ (TUOCase (Is MOne) MOOne _ _ (TAUCons _ _ (TAUOne _ (TUOLam _ MOOne _ _ _)))) _ _)
                                                         (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)))
                                                         NLiftCase
                                                     ) -> True
@@ -5437,7 +5492,7 @@ testNeedLiftCaseAndCaseRTrees =
                                     _ -> False
         retCaseOk :: Bool
         retCaseOk =
-            case (Is [MkDecl [] [MkCon []]], Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)]) of
+            case (Is [MkDecl [] [MkCon []]], Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)]) of
                 (Is sig, Is g) ->
                     case Is (ECoLam (TTm (ELet TMultMany (TCon Zero) (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) (TPro Zero Zero [] []) (EApp (EVar (Succ Zero)) (EMatch Matchable))) of
                         Is arm ->
@@ -5448,20 +5503,20 @@ testNeedLiftCaseAndCaseRTrees =
                                 bodyUse = TUOVar (Is (ETerm (TCon Zero) : g)) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
                                 live = LiveLet KMultMany kind typedRhs typedBody (Is MMany) MOMany rhsUse bodyUse (SUZeroMany SMRefl) LetIndexMany
                                 typedLet = TyLet KMultMany kind typedRhs typedBody (freshShiftedTy Zero (TCon Zero)) LetIndexMany
-                                idx = KTm typedLet Refl
+                                idx = KTm typedLet (liftedResult (KCon LHere)) Refl
                                 decl :: LookupAlg [MkDecl [] [MkCon []]] Zero [] [MkCon []]
                                 decl = LookupAlg LHere AlgInd
                                 armTy ::
                                     HasType
                                         [MkDecl [] [MkCon []]]
-                                        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)]
+                                        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)]
                                         (ECoLam (TTm (ELet TMultMany (TCon Zero) (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) (TPro Zero Zero [] []) (EApp (EVar (Succ Zero)) (EMatch Matchable)))
-                                        (TCoArr (KTy (TCon Zero)) (KTy (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) (TPro Zero Zero [] []) TMatchability)
-                                armTy = TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idx (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability (TyApp (TyVar (EThere EHere)) TyMatch)
+                                        (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (TTm (ELet TMultMany (TCon Zero) (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) (TPro Zero Zero [] []) TMatchability)
+                                armTy = TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) idx (KPro decl KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability (TyApp (TyVar (EThere EHere)) TyMatch)
                                 link ::
                                     CoHas
                                         [MkDecl [] [MkCon []]]
-                                        (ETerm (TCon Zero) : [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)])
+                                        (ETerm (TCon Zero) : [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm (TCon Zero), ETerm (TCon Zero)])
                                         (CoStep (ELet TMultMany (TCon Zero) (EVar (Succ (Succ Zero))) (EVar (Succ (Succ (Succ Zero))))) (EVar (Succ (Succ Zero))))
                                         (TTm (ELet TMultMany (TCon Zero) (EVar (Succ (Succ Zero))) (EVar (Succ (Succ (Succ Zero))))))
                                         (TVar (Succ (Succ Zero)))
@@ -5484,7 +5539,7 @@ testNeedLiftCaseAndCaseRTrees =
                                     _ -> False
         matchOk :: Bool
         matchOk =
-            case (Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
+            case (Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
                 (Is g, Is appArm) ->
                     let appArmTy = TyApp (TyVar (EThere EHere)) (TyVar (EThere (EThere EHere)))
                         live =
@@ -5501,13 +5556,13 @@ testNeedLiftCaseAndCaseRTrees =
                                 (LetIndexFresh TUVar)
                      in case checkMultAppTree [] g appArm appArmTy of
                             Just (CheckedMultAppTree _ appArmTree) ->
-                                case preserveNeedLiftCaseMatchTree [] g TMatchability TMatchability appArm appArm MOne KMultOne MOOne (LiftedResult KMatchability) appArmTy appArmTy appArmTree appArmTree live of
+                                case preserveNeedLiftCaseMatchTree [] g TMatchability TMatchability appArm appArm MOne KMultOne MOOne (liftedResult KMatchability) appArmTy appArmTy appArmTree appArmTree live of
                                     Just (LiveNeedStep (TyLet KMultOne _ _ (TyCaseMatch _ _ (TyApp _ _) (TyApp _ _)) _ _) _ _ NLiftCase) -> True
                                     _ -> False
                             _ -> False
         litOk :: Bool
         litOk =
-            case (Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ (Succ Zero))) (EVar (Succ (Succ (Succ Zero)))))) of
+            case (Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ (Succ Zero))) (EVar (Succ (Succ (Succ Zero)))))) of
                 (Is litCtx, Is litDef) ->
                     let litDefTy = TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere (EThere (EThere EHere))))
                         litLive =
@@ -5524,7 +5579,7 @@ testNeedLiftCaseAndCaseRTrees =
                                 LetIndexMany
                      in case checkMultAppTree [] (ETerm (TPrim PInt) : litCtx) litDef litDefTy of
                             Just (CheckedMultAppTree (UZero : _) litDefTree) ->
-                                case preserveNeedLiftCaseLitTree [] litCtx TMatchability PInt TMatchability [] litDef MMany KMultMany MOMany (LiftedResult KMatchability) Refl LBNil litDefTy (MultLitDefault litDefTree (SUZeroMany SMRefl)) litLive of
+                                case preserveNeedLiftCaseLitTree [] litCtx TMatchability PInt TMatchability [] litDef MMany KMultMany MOMany (liftedResult KMatchability) Refl LBNil litDefTy (MultLitDefault litDefTree (SUZeroMany SMRefl)) litLive of
                                     Just (LiveNeedStep (TyLet KMultMany _ _ (TyCaseLit _ _ Refl LBNil (TyApp _ _)) _ _) _ _ NLiftCaseLit) -> True
                                     _ -> False
                             _ -> False
@@ -5535,7 +5590,7 @@ testNeedLiftIntAddConSoloTrees :: Bool
 testNeedLiftIntAddConSoloTrees =
     let addOk :: Bool
         addOk =
-            case (Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt)), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
+            case (Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
                 (Is g, Is rhsApp) ->
                     let rhsAppTy = TyApp (TyVar (EThere EHere)) (TyVar (EThere (EThere EHere)))
                         live =
@@ -5558,7 +5613,7 @@ testNeedLiftIntAddConSoloTrees =
                             _ -> False
         conOk :: Bool
         conOk =
-            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]], Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
+            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]], Is [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar (Succ (Succ Zero))))) of
                 (Is sig, Is g, Is lazyApp) ->
                     let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]] Zero [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]
                         decl = LookupAlg LHere AlgInd
@@ -5567,7 +5622,7 @@ testNeedLiftIntAddConSoloTrees =
                             LiveLet
                                 KMultMany
                                 KMatchability
-                                (TyMatch :: HasType [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]] [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability] (EMatch Matchable) TMatchability)
+                                (TyMatch :: HasType [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]] [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability] (EMatch Matchable) TMatchability)
                                 (TyVar (EThere EHere))
                                 (Is MMany)
                                 MOMany
@@ -5575,7 +5630,7 @@ testNeedLiftIntAddConSoloTrees =
                                 (TUOVar (Is (ETerm TMatchability : g)) (Is (Succ Zero)) (EThere EHere))
                                 (SUZeroMany SMRefl)
                                 LetIndexMany
-                        slotsTy = SlotsField lazyTy (SlotsPrim (TyLet KMultMany KMatchability (TyMatch :: HasType [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]] [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability] (EMatch Matchable) TMatchability) (TyVar (EThere EHere)) (freshShiftedTy Zero (TPrim PInt)) LetIndexMany) SlotsNil)
+                        slotsTy = SlotsField KMatchability lazyTy (SlotsPrim (TyLet KMultMany KMatchability (TyMatch :: HasType [MkDecl [] [MkCon [SField TMultOne TMatchability, SPrimField PInt]]] [ETerm (TPrim PInt), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability] (EMatch Matchable) TMatchability) (TyVar (EThere EHere)) (freshShiftedTy Zero (TPrim PInt)) LetIndexMany) SlotsNil)
                      in case checkMultAppTree sig g lazyApp lazyTy of
                             Just (CheckedMultAppTree _ lazyTree) ->
                                 case preserveNeedLiftConFieldTree sig g TMatchability Zero Zero [SField TMultOne TMatchability, SPrimField PInt] [] [] [] [lazyApp, ELet TMultMany TMatchability (EMatch Matchable) (EVar (Succ Zero))] decl LHere KArgsNil slotsTy (FloatTreePastField lazyApp (Is MOne) MOOne lazyTree (FloatTreePrimHere [] live (MultSlotsNil (Is g)))) of
@@ -5584,14 +5639,14 @@ testNeedLiftIntAddConSoloTrees =
                             _ -> False
         soloOk :: Bool
         soloOk =
-            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) TMatchability)], Is (ECon Zero Zero [] [TagTm] [] [] [EVar Zero])) of
+            case (Is [MkDecl [] [MkCon [SField TMultOne TMatchability]]], Is [ETerm TMatchability, ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) TMatchability)], Is (ECon Zero Zero [] [TagTm] [] [] [EVar Zero])) of
                 (Is sig, Is g, Is payload) ->
                     let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability]]] Zero [] [MkCon [SField TMultOne TMatchability]]
                         decl = LookupAlg LHere AlgInd
-                        payloadTy = TyCon decl LHere KArgsNil (SlotsField (TyVar EHere) SlotsNil)
+                        payloadTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar EHere) SlotsNil)
                      in case checkMultAppTree sig g payload payloadTy of
                             Just (CheckedMultAppTree _ payloadTree) ->
-                                case preserveNeedCaseSoloValueTree sig g TMultOne MOne (TCon Zero) TMatchability payload SoloOne MOOne (KCon LHere) KMatchability payloadTy payloadTree (TyVar (EThere EHere)) (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)) of
+                                case preserveNeedCaseSoloValueTree sig g TMultOne MOne (TCon Zero) TMatchability payload SoloOne MOOne (KCon LHere) (liftedResult KMatchability) payloadTy payloadTree (TyVar (EThere EHere)) (TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)) of
                                     Just (LiveNeedStep (TyLet KMultOne _ _ (TyApp (TyVar EHere) (TyCon _ LHere KArgsNil _)) _ _) (TUOLet (Is MOne) MOOne _ (TUOApp (Is MOne) MOOne _ (TUOCon _ LHere _)) _ _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NBeta) -> True
                                     _ -> False
                             _ -> False
@@ -5603,23 +5658,23 @@ testNeedBodyForceSpines =
     case (Is [ETerm TMatchability], Is (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero))) of
         (Is g, Is rhs) ->
             let rhsTy :: HasType [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability
-                rhsTy = TyApp (TyLam KMultOne KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability)) (TyVar EHere)
+                rhsTy = TyApp (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)) (TyVar EHere)
                 rhsStep ::
                     forall d.
                     TypedUsageOk [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability d ->
                     LiveNeedStep [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)) TMatchability d
                 rhsStep use =
-                    case preserveNeedBeta rhsTy use (LetIndexFresh TUVar) of
+                    case preserveNeedBeta KMatchability rhsTy use (LetIndexFresh TUVar) of
                         (t, u, edge) -> case typedUsageLen u of
                             SameLenCons _ u0 SameLenNil -> LiveNeedStep t u (subCtxRefl [u0]) edge
-                rhsUse = TUOApp (Is MOne) MOOne (TUOLam (Is MOne) MOOne (TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere) (SUMult SMRefl)) (TUOVar (Is g) (Is Zero) EHere)
+                rhsUse = TUOApp (Is MOne) MOOne (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere) (SUMult SMRefl)) (TUOVar (Is g) (Is Zero) EHere)
                 matchOk :: Bool
                 matchOk =
                     case Is (ECaseMatch (EVar Zero) TMatchability (EMatch Matchable) (EMatch Unmatchable)) of
                         Is matchBody ->
                             let matchIdx = LetIndexFresh (TUCaseMatch TUVar (freshShiftedTy Zero TMatchability) (freshToTypeUnusedE (freshShiftedE Zero (EMatch Matchable))) (freshToTypeUnusedE (freshShiftedE Zero (EMatch Unmatchable))))
                                 matchTy :: HasType [] [ETerm TMatchability] (ELet TMultOne TMatchability rhs matchBody) TMatchability
-                                matchTy = TyLet KMultOne KMatchability rhsTy (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) TyMatch TyMatch) (freshShiftedTy Zero TMatchability) matchIdx
+                                matchTy = TyLet KMultOne KMatchability rhsTy (TyCaseMatch (TyVar EHere) (liftedResult KMatchability) TyMatch TyMatch) (freshShiftedTy Zero TMatchability) matchIdx
                                 matchUse = TUOLet (Is MOne) MOOne rhsUse (TUOCaseMatch (Is MOne) (TUOVar (Is (ETerm TMatchability : g)) (Is Zero) EHere) (TUOMatch (Is (ETerm TMatchability : g))) (TUOMatch (Is (ETerm TMatchability : g)))) (SUMult SMRefl) (letIndexToTermVarOk MOOne matchIdx)
                              in case preserveNeedBodyForce [] g TMultOne TMatchability rhs (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)) matchBody (NCCase NCHole [eraseTerm (EMatch Matchable), eraseTerm (EMatch Unmatchable)]) (LetSpineCaseMatch LetSpineVar) (NCRCase NCRHole) matchTy matchUse rhsStep of
                                     LiveNeedStep (TyLet KMultOne _ (TyLet KMultOne _ _ _ _ _) _ _ _) _ _ (NForce _ (NCRCase NCRHole) NBeta) -> True
@@ -5658,15 +5713,15 @@ testNeedFocusDerefOneAndMany =
                         decl = LookupAlg LHere AlgInd
                         grades :: SlotMultsOk TMultOne [SField TMultOne TMatchability] [] [TMultOne]
                         grades = SlotMultsField MPOneL SlotMultsNil
-                        valTy = TyCon decl LHere KArgsNil (SlotsField (TyVar EHere) SlotsNil)
+                        valTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar EHere) SlotsNil)
                         armTy ::
                             HasType
                                 [MkDecl [] [MkCon [SField TMultOne TMatchability]]]
                                 (ETerm (TCon Zero) : [ETerm TMatchability])
                                 (ELam ModeP TMultOne TMatchability (EVar Zero))
-                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
-                        armTy = TyLam KMultOne KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability)
-                        bodyTy = TyCase KMultOne (TyVar EHere) decl KArgsNil (LiftedResult KMatchability) (AltsCons grades armTy AltsNil)
+                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                        armTy = TyLam KMultOne icrLifted KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
+                        bodyTy = TyCase KMultOne (TyVar EHere) decl KArgsNil (liftedResult KMatchability) (AltsCons grades armTy AltsNil)
                         idx = LetIndexFresh (TUCase (freshShiftedTy Zero TMultOne) TUVar (freshShiftedTy Zero TMatchability) (freshToTypeUnusedEs (freshShiftedEs Zero [ELam ModeP TMultOne TMatchability (EVar Zero)])))
                         letTy = TyLet KMultOne (KCon LHere) valTy bodyTy (freshShiftedTy Zero TMatchability) idx
                         evaluated = RVCon (ReadyLazy LazyTm ReadyEnd)
@@ -5684,7 +5739,7 @@ testNeedFocusDerefOneAndMany =
                 (Is sig, Is g, Is val, Is body) ->
                     let decl :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability]]] Zero [] [MkCon [SField TMultOne TMatchability]]
                         decl = LookupAlg LHere AlgInd
-                        valTy = TyCon decl LHere KArgsNil (SlotsField (TyVar EHere) SlotsNil)
+                        valTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar EHere) SlotsNil)
                         grades :: SlotMultsOk TMultMany [SField TMultOne TMatchability] [] [TMultMany]
                         grades = SlotMultsField MPManyL SlotMultsNil
                         armTy ::
@@ -5692,9 +5747,9 @@ testNeedFocusDerefOneAndMany =
                                 [MkDecl [] [MkCon [SField TMultOne TMatchability]]]
                                 (ETerm (TCon Zero) : [ETerm TMatchability])
                                 (ELam ModeP TMultMany TMatchability (EVar Zero))
-                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
-                        armTy = TyLam KMultMany KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability)
-                        bodyTy = TyCase KMultMany (TyVar EHere) decl KArgsNil (LiftedResult KMatchability) (AltsCons grades armTy AltsNil)
+                                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                        armTy = TyLam KMultMany icrLifted KMatchability (TyVar EHere) (freshShiftedTy Zero TMatchability) (liftedResult KMatchability)
+                        bodyTy = TyCase KMultMany (TyVar EHere) decl KArgsNil (liftedResult KMatchability) (AltsCons grades armTy AltsNil)
                         letTy = TyLet KMultMany (KCon LHere) valTy bodyTy (freshShiftedTy Zero TMatchability) LetIndexMany
                         evaluated = RVCon (ReadyLazy LazyTm ReadyEnd)
                      in case (checkMultAppTree sig g val valTy, checkTypedUsage sig (ETerm (TCon Zero) : g) body bodyTy) of
@@ -5722,68 +5777,76 @@ testNeedErasedBetaTrees :: Bool
 testNeedErasedBetaTrees =
     let tAppOk :: Bool
         tAppOk =
-            case (Is [ETerm (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TVar Zero) (TVar Zero)))], Is (ELam ModeP TMultOne (TVar Zero) (EApp (ETApp (EVar (Succ (Succ Zero))) (TVar (Succ Zero))) (EVar Zero)))) of
+            case (Is [ETerm (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero)))], Is (ELam ModeP TMultOne (TVar Zero) (EApp (ETApp (EVar (Succ (Succ Zero))) (TVar (Succ Zero))) (EVar Zero)))) of
                 (Is g, Is body) ->
                     let bodyTy =
                             TyLam
                                 KMultOne
-                                (KVarT EHere)
-                                (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT (EThere EHere))) (TyVar EHere))
+                                icrLifted
+                                (KVarT EHere WKHeadSort)
+                                (TyApp (TyTApp (TyVar (EThere (EThere EHere))) (KVarT (EThere EHere) WKHeadSort)) (TyVar EHere))
                                 (freshShiftedTy Zero (TVar Zero))
-                     in case checkMultAppTree [] (EType KType : g) body bodyTy of
+                                (liftedResult (KVarT EHere WKHeadSort))
+                     in case checkMultAppTree [] (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body bodyTy of
                             Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
-                                case preserveNeedTAppBetaTree @ModeP [] g KType TMatchability body KMatchability bodyTy tree of
-                                    Just (LiveNeedStep (TyLam KMultOne KMatchability (TyApp (TyTApp (TyVar (EThere EHere)) KMatchability) (TyVar EHere)) _) (TUOLam _ MOOne (TUOApp _ MOOne (TUOTApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NUnbox) -> True
+                                case preserveNeedTAppBetaTree @ModeP [] g (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability body KMatchability bodyTy tree of
+                                    Just (LiveNeedStep (TyLam KMultOne _ KMatchability (TyApp (TyTApp (TyVar (EThere EHere)) KMatchability) (TyVar EHere)) _ _) (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOTApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NUnbox) -> True
                                     _ -> False
                             _ -> False
         coAppOk :: Bool
         coAppOk =
-            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECast (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (CoVar (Succ Zero))))) of
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECast (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (CoVar (Succ Zero))))) of
                 (Is g, Is body) ->
                     case TyLam
                         KMultOne
+                        icrLifted
                         KMatchability
-                        (TyCast (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (CVar (EThere EHere)) KMatchability)
-                        (freshShiftedTy Zero TMatchability) of
+                        (TyCast (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (CVar (EThere EHere)) (liftedResult KMatchability))
+                        (freshShiftedTy Zero TMatchability)
+                        (liftedResult KMatchability) of
                         bodyTy ->
                             case checkMultAppTree [] (ECoer TMatchability TMatchability : g) body bodyTy of
                                 Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
                                     case preserveNeedCoAppBetaTree [] g TMatchability TMatchability (CoRefl TMatchability) body (CRefl KMatchability) bodyTy tree of
-                                        Just (LiveNeedStep (TyLam KMultOne KMatchability (TyCast (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (CRefl KMatchability) KMatchability) _) (TUOLam _ MOOne (TUOCast _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                        Just (LiveNeedStep (TyLam KMultOne _ KMatchability (TyCast (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (CRefl KMatchability) _) _ _) (TUOLam _ MOOne _ (TUOCast _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
                                         _ -> False
                                 _ -> False
         coAppROk :: Bool
         coAppROk =
-            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECastR (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (RCoVar (Succ Zero))))) of
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)], Is (ELam ModeP TMultOne TMatchability (ECastR (EApp (EVar (Succ (Succ Zero))) (EVar Zero)) (RCoVar (Succ Zero))))) of
                 (Is g, Is body) ->
                     case TyLam
                         KMultOne
+                        icrLifted
                         KMatchability
-                        (TyCastR (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (RCVar (EThere EHere)) KMatchability)
-                        (freshShiftedTy Zero TMatchability) of
+                        (TyCastR (TyApp (TyVar (EThere (EThere EHere))) (TyVar EHere)) (RCVar (EThere EHere)) (liftedResult KMatchability))
+                        (freshShiftedTy Zero TMatchability)
+                        (liftedResult KMatchability) of
                         bodyTy ->
                             case checkMultAppTree [] (ECoerR TMatchability TMatchability : g) body bodyTy of
                                 Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
                                     case preserveNeedCoAppRBetaTree [] g TMatchability TMatchability (RCoRefl TMatchability) body (RCRefl KMatchability) bodyTy tree of
-                                        Just (LiveNeedStep (TyLam KMultOne KMatchability (TyCastR (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (RCRefl KMatchability) KMatchability) _) (TUOLam _ MOOne (TUOCastR _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                        Just (LiveNeedStep (TyLam KMultOne _ KMatchability (TyCastR (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (RCRefl KMatchability) _) _ _) (TUOLam _ MOOne _ (TUOCastR _ (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
                                         _ -> False
                                 _ -> False
         sizeOrdOk :: Bool
         sizeOrdOk =
-            case (Is (TSizeLt SortSize TSize0 (TSizeUp TSize0)), Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), Is (ELam ModeP TMultOne TMatchability (EApp (ESizeOrdApp (EVar (Succ (Succ Zero))) (SOrdVar (Succ Zero))) (EVar Zero)))) of
+            case (Is (TSizeLt SortSize TSize0 (TSizeUp TSize0)), Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), Is (ELam ModeP TMultOne TMatchability (EApp (ESizeOrdApp (EVar (Succ (Succ Zero))) (SOrdVar (Succ Zero))) (EVar Zero)))) of
                 (Is p, Is r, Is body) ->
                     case Is [ETerm (TSizeArr p r)] of
                         Is g ->
                             let bodyTy =
                                     TyLam
                                         KMultOne
+                                        icrLifted
                                         KMatchability
                                         (TyApp (TySizeOrdApp (TyVar (EThere (EThere EHere))) (SO_Var (EThere EHere))) (TyVar EHere))
                                         (freshShiftedTy Zero TMatchability)
+                                        (liftedResult KMatchability)
                              in case checkMultAppTree [] (ESizeOrd p : g) body bodyTy of
                                     Just (CheckedMultAppTree [UZero, UMult MOne] tree) ->
                                         case preserveNeedSizeOrdAppBetaTree [] g p r (SOrdUpLt TSize0) body (SO_UpLt KSize0) bodyTy tree of
-                                            Just (LiveNeedStep (TyLam KMultOne KMatchability (TyApp (TySizeOrdApp (TyVar (EThere EHere)) (SO_UpLt KSize0)) (TyVar EHere)) _) (TUOLam _ MOOne (TUOApp _ MOOne (TUOSizeOrdApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
+                                            Just (LiveNeedStep (TyLam KMultOne _ KMatchability (TyApp (TySizeOrdApp (TyVar (EThere EHere)) (SO_UpLt KSize0)) (TyVar EHere)) _ _) (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOSizeOrdApp (TUOVar _ _ (EThere EHere))) (TUOVar _ _ EHere)) _) (SCCons (UMult MOne) (UMult MOne) _ SCNil) NCoBeta) -> True
                                             _ -> False
                                     _ -> False
      in tAppOk && coAppOk && coAppROk && sizeOrdOk
@@ -5791,7 +5854,7 @@ testNeedErasedBetaTrees =
 -- | Generalized literal case selects and substitutes arbitrary MultAppTree arms outside LitArmForms.
 testNeedCaseLitTrees :: Bool
 testNeedCaseLitTrees =
-    let intFnTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TPrim PInt) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability (TPrim PInt))
+    let intFnTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepScalar SIntRep)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TPrim PInt) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt))
      in case (Is [ETerm intFnTy, ETerm TMatchability], Is [LInt (Nonnegative BZero)], Is (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar (Succ (Succ Zero)))), Is (EApp (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))) (EVar (Succ (Succ Zero))))) of
             (Is g, Is keys, Is arm0, Is defArm) ->
                 let arm0Ty :: HasType [] (ETerm (TPrim PInt) : [ETerm intFnTy, ETerm TMatchability]) (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar (Succ (Succ Zero)))) (TPrim PInt)
@@ -5799,7 +5862,7 @@ testNeedCaseLitTrees =
                     defTy :: HasType [] (ETerm (TPrim PInt) : [ETerm intFnTy, ETerm TMatchability]) (EApp (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))) (EVar (Succ (Succ Zero)))) (TPrim PInt)
                     defTy =
                         TyApp
-                            (TyLam KMultOne KMatchability (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere)) (freshShiftedTy Zero (TPrim PInt)))
+                            (TyLam KMultOne icrLifted KMatchability (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere)) (freshShiftedTy Zero (TPrim PInt)) (primitiveResult PInt))
                             (TyVar (EThere (EThere EHere)))
                     branches = LBCons arm0Ty LBNil
                  in case (checkMultAppTree [] (ETerm (TPrim PInt) : g) arm0 arm0Ty, checkMultAppTree [] (ETerm (TPrim PInt) : g) defArm defTy) of
@@ -5809,7 +5872,7 @@ testNeedCaseLitTrees =
                                     Just (LiveNeedStep (TyApp (TyApp (TyVar EHere) TyLit) (TyVar (EThere EHere))) (TUOApp _ MOOne (TUOApp _ MOOne (TUOVar _ _ EHere) (TUOLit _)) (TUOVar _ _ (EThere EHere))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NCaseLit) -> True
                                     _ -> False
                                 defOk = case preserveNeedCaseLitTree [] g MMany (LInt (Nonnegative (B1 BZero))) (TPrim PInt) keys [arm0] defArm branches defTy armsTree of
-                                    Just (LiveNeedStep (TyApp (TyLam KMultOne KMatchability (TyApp (TyApp (TyVar (EThere EHere)) TyLit) (TyVar EHere)) _) (TyVar (EThere EHere))) (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOLit _)) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere EHere))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NCaseLit) -> True
+                                    Just (LiveNeedStep (TyApp (TyLam KMultOne _ KMatchability (TyApp (TyApp (TyVar (EThere EHere)) TyLit) (TyVar EHere)) _ _) (TyVar (EThere EHere))) (TUOApp _ MOOne (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere EHere)) (TUOLit _)) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere EHere))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) NCaseLit) -> True
                                     _ -> False
                              in hitOk && defOk
                         _ -> False
@@ -5819,7 +5882,7 @@ testNeedRetainedBeta :: Bool
 testNeedRetainedBeta =
     let reqOk :: Bool
         reqOk =
-            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
                 (Is g, Is body, Is arg) ->
                     case Is (EApp (ELamR ModeP Required TMultOne TMatchability body) arg) of
                         Is app ->
@@ -5833,7 +5896,7 @@ testNeedRetainedBeta =
                                         _ -> False
         specOk :: Bool
         specOk =
-            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
+            case (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability], Is (EApp (EVar (Succ Zero)) (EVar Zero)), Is (EVar (Succ Zero))) of
                 (Is g, Is body, Is arg) ->
                     case Is (EApp (ELamR ModeP Specified TMultOne TMatchability body) arg) of
                         Is app ->
@@ -5851,7 +5914,7 @@ testNeedRetainedBeta =
                 (Is g, Is body, Is arg) ->
                     case Is (EApp (ELamR ModeP Required TMultMany TMatchability body) arg) of
                         Is app ->
-                            let appTy = TyAppR (TyLamR KMultMany KMatchability (KCoArr (WRKBind (WfKTy KMatchability)) (WRKBind (WfKTy KMatchability)) (KVarR EHere) (KVarR EHere) KMatchability) (TyCoLam (WRKBind (WfKTy KMatchability)) (WRKBind (WfKTy KMatchability)) (KVarR EHere) (KVarR EHere) KMatchability (TyVarR (EThere EHere)))) (TyVar EHere)
+                            let appTy = TyAppR (TyLamR KMultMany KMatchability (KCoArr (WRKBind (wfKTyLifted KMatchability)) (WRKBind (wfKTyLifted KMatchability)) (KVarR EHere (liftedResult KMatchability)) (KVarR EHere (liftedResult KMatchability)) KMatchability) (TyCoLam (WRKBind (wfKTyLifted KMatchability)) (WRKBind (wfKTyLifted KMatchability)) (KVarR EHere (liftedResult KMatchability)) (KVarR EHere (liftedResult KMatchability)) KMatchability (TyVarR (EThere EHere)))) (TyVar EHere)
                              in case checkMultAppTree [] g app appTy of
                                     Just (CheckedMultAppTree [UMult MMany] tree) ->
                                         isNothing (preserveNeedRetainedBetaPacked [] g ModeP Required TMultMany TMatchability body arg appTy tree LetIndexMany)
@@ -5863,31 +5926,33 @@ testNeedDirectCaseWrappers :: Bool
 testNeedDirectCaseWrappers =
     let ordOk :: Bool
         ordOk =
-            case (Is [MkDecl [] [MkCon [SEx KType, SEq KType KType (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]], Is [ETerm TMatchability]) of
+            case (Is [MkDecl [] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]], Is [ETerm TMatchability]) of
                 (Is sig, Is g) ->
-                    let decl :: LookupAlg [MkDecl [] [MkCon [SEx KType, SEq KType KType (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]] Zero [] [MkCon [SEx KType, SEq KType KType (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]
+                    let decl :: LookupAlg [MkDecl [] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]] Zero [] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn (TVar Zero) TMatchability), SField TMultOne (TVar (Succ Zero))]]
                         decl = LookupAlg LHere AlgInd
-                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar EHere) SlotsNil)))
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField KMatchability (TyVar EHere) SlotsNil)))
                         armTy =
                             TyTLam
-                                WfKType
-                                (KCoArr (WRKBind WfKType) (WRKBind WfKType) (KVarT EHere) KMatchability (KArr (KTm TyMatch Refl) KMultOne (KVarT (EThere EHere)) KMatchability))
+                                wfKType
+                                (KCoArr (WRKBind wfKType) (WRKBind wfKType) (KVarT EHere WKHeadSort) KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne (KVarT (EThere EHere) WKHeadSort) KMatchability))
                                 ( TyCoLam
-                                    (WRKBind WfKType)
-                                    (WRKBind WfKType)
-                                    (KVarT EHere)
+                                    (WRKBind wfKType)
+                                    (WRKBind wfKType)
+                                    (KVarT EHere WKHeadSort)
                                     KMatchability
-                                    (KArr (KTm TyMatch Refl) KMultOne (KVarT (EThere EHere)) KMatchability)
+                                    (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne (KVarT (EThere EHere) WKHeadSort) KMatchability)
                                     ( TyLam
                                         KMultOne
-                                        (KVarT (EThere EHere))
-                                        (TyCast (TyVar EHere) (CVar (EThere EHere)) KMatchability)
+                                        icrLifted
+                                        (KVarT (EThere EHere) WKHeadSort)
+                                        (TyCast (TyVar EHere) (CVar (EThere EHere)) (liftedResult KMatchability))
                                         (freshShiftedTy Zero TMatchability)
+                                        (liftedResult KMatchability)
                                     )
                                 )
                         grades = SlotMultsEx (SlotMultsEq (SlotMultsField MPOneL SlotMultsNil))
-                        caseTy = TyCase KMultOne scrutTy decl KArgsNil (LiftedResult KMatchability) (AltsCons grades armTy AltsNil)
-                     in case (Is [TMatchability], Is [RANom (CoRefl TMatchability)], Is [EVar Zero], Is [ETLam ModeP KType (ECoLam (TVar Zero) TMatchability (ELam ModeP TMultOne (TVar (Succ Zero)) (ECast (EVar Zero) (CoVar (Succ Zero)))))]) of
+                        caseTy = TyCase KMultOne scrutTy decl KArgsNil (liftedResult KMatchability) (AltsCons grades armTy AltsNil)
+                     in case (Is [TMatchability], Is [RANom (CoRefl TMatchability)], Is [EVar Zero], Is [ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ECoLam (TVar Zero) TMatchability (ELam ModeP TMultOne (TVar (Succ Zero)) (ECast (EVar Zero) (CoVar (Succ Zero)))))]) of
                             (Is xs, Is kos, Is es, Is alts) ->
                                 case checkMultAppTree sig g (ECase TMultOne (ECon Zero Zero [] [TagTy, TagCo, TagTm] xs kos es) TMatchability alts) caseTy of
                                     Just (CheckedMultAppTree [UMult MOne] tree) ->
@@ -5903,11 +5968,11 @@ testNeedDirectCaseWrappers =
                         decl = LookupAlg LHere AlgInd
                         fields = FieldsOfCons (FieldsOfCons FieldsOfNil)
                         grades = FieldMultsCons MPOneL (FieldMultsCons MPOneL FieldMultsNil)
-                        scrutTy = TyCon decl LHere KArgsNil (SlotsField (TyVar EHere) (SlotsField (TyVar (EThere EHere)) SlotsNil))
-                        idxKind = KPro decl KArgsNil LHere fields (KFieldsCons (KVarO EHere) (KFieldsCons (KVarO (EThere EHere)) KFieldsNil))
-                        armIdx = KPro decl KArgsNil LHere fields (KFieldsCons (KVarO (EThere (EThere EHere))) (KFieldsCons (KVarO (EThere (EThere (EThere EHere)))) KFieldsNil))
-                        matchIdx = KPro decl KArgsNil LHere fields (KFieldsCons (KVarR (EThere EHere)) (KFieldsCons (KVarR EHere) KFieldsNil))
-                        armKind = KCoArr (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIdx matchIdx KMatchability
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsField KMatchability (TyVar EHere) (SlotsField KMatchability (TyVar (EThere EHere)) SlotsNil))
+                        idxKind = KPro decl KArgsNil LHere fields (KFieldsCons KMatchability (KVarO EHere (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarO (EThere EHere) (liftedResult KMatchability)) KFieldsNil))
+                        armIdx = KPro decl KArgsNil LHere fields (KFieldsCons KMatchability (KVarO (EThere (EThere EHere)) (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarO (EThere (EThere (EThere EHere))) (liftedResult KMatchability)) KFieldsNil))
+                        matchIdx = KPro decl KArgsNil LHere fields (KFieldsCons KMatchability (KVarR (EThere EHere) (liftedResult KMatchability)) (KFieldsCons KMatchability (KVarR EHere (liftedResult KMatchability)) KFieldsNil))
+                        armKind = KCoArr (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIdx matchIdx KMatchability
                         armTy =
                             TyLamR
                                 KMultOne
@@ -5917,7 +5982,7 @@ testNeedDirectCaseWrappers =
                                     KMultMany
                                     KMatchability
                                     armKind
-                                    (TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIdx matchIdx KMatchability (TyVarR (EThere (EThere EHere))))
+                                    (TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIdx matchIdx KMatchability (TyVarR (EThere (EThere EHere))))
                                 )
                         caseTy = TyCaseR KMultOne scrutTy idxKind (CRefl idxKind) decl KArgsNil KMatchability (AltsRCons fields grades armTy AltsRNil)
                      in case (Is (TPro Zero Zero [] [TVar Zero, TVar (Succ Zero)]), Is [EVar Zero, EVar (Succ Zero)], Is [ELamR ModeP Required TMultOne TMatchability (ELamR ModeP Required TMultMany TMatchability (ECoLam (TPro Zero Zero [] [TVar (Succ (Succ Zero)), TVar (Succ (Succ (Succ Zero)))]) (TPro Zero Zero [] [TVar (Succ Zero), TVar Zero]) (EVar (Succ (Succ Zero)))))]) of
@@ -5932,8 +5997,8 @@ testNeedDirectCaseWrappers =
         matchOk =
             case (Is [ETerm TMatchability], Is (EVar Zero)) of
                 (Is g, Is v) ->
-                    let mTy = TyCaseMatch TyMatch (LiftedResult KMatchability) (TyVar EHere) (TyVar EHere)
-                        uTy = TyCaseMatch TyMatch (LiftedResult KMatchability) (TyVar EHere) (TyVar EHere)
+                    let mTy = TyCaseMatch TyMatch (liftedResult KMatchability) (TyVar EHere) (TyVar EHere)
+                        uTy = TyCaseMatch TyMatch (liftedResult KMatchability) (TyVar EHere) (TyVar EHere)
                         mUse = TUOCaseMatch (Is MOne) (TUOMatch (Is g)) (TUOVar (Is g) (Is Zero) EHere) (TUOVar (Is g) (Is Zero) EHere)
                         uUse = TUOCaseMatch (Is MOne) (TUOMatch (Is g)) (TUOVar (Is g) (Is Zero) EHere) (TUOVar (Is g) (Is Zero) EHere)
                      in case (preserveNeedCaseMatch [] g Matchable v v mTy mUse, preserveNeedCaseMatch [] g Unmatchable v v uTy uUse) of
@@ -5941,24 +6006,24 @@ testNeedDirectCaseWrappers =
                             _ -> False
         retGadtOk :: Bool
         retGadtOk =
-            case (Is [MkDecl [] [MkCon [SEx KType, SEq KType KType (MkEqn TMatchability TMatchability), SField TMultOne TMatchability]]], Is [ETerm TMatchability]) of
+            case (Is [MkDecl [] [MkCon [SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), SEq (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (MkEqn TMatchability TMatchability), SField TMultOne TMatchability]]], Is [ETerm TMatchability]) of
                 (Is sig, Is g) ->
                     let decl = LookupAlg LHere AlgInd
                         grs = NonVanillaRetSlots (GRSEx (GRSEq (GRSField GRSNil))) HExHere
                         grades = SlotMultsEx (SlotMultsEq (SlotMultsField MPOneL SlotMultsNil))
-                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar EHere) SlotsNil)))
-                        idxKind = KTm scrutTy Refl
-                        armCon = TyCon decl LHere KArgsNil (SlotsEx (KVarT (EThere (EThere EHere))) (SlotsEq (CVar (EThere EHere)) (SlotsField (TyVarR EHere) SlotsNil)))
-                        armIdx = KTm (TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField (TyVar (EThere (EThere (EThere EHere)))) SlotsNil)))) Refl
-                        armMatch = KTm armCon Refl
-                        armKind = KCoArr (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIdx armMatch KMatchability
+                        scrutTy = TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField KMatchability (TyVar EHere) SlotsNil)))
+                        idxKind = KTm (toIrrel scrutTy) (liftedResult (KCon LHere)) Refl
+                        armCon = TyCon decl LHere KArgsNil (SlotsEx (KVarT (EThere (EThere EHere)) WKHeadSort) (SlotsEq (CVar (EThere EHere)) (SlotsField KMatchability (TyVarR EHere) SlotsNil)))
+                        armIdx = KTm (TyCon decl LHere KArgsNil (SlotsEx KMatchability (SlotsEq (CRefl KMatchability) (SlotsField KMatchability (TyVar (EThere (EThere (EThere EHere)))) SlotsNil)))) (liftedResult (KCon LHere)) Refl
+                        armMatch = KTm (toIrrel armCon) (liftedResult (KCon LHere)) Refl
+                        armKind = KCoArr (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIdx armMatch KMatchability
                         armTy =
                             TyTLam
-                                WfKType
-                                (KCoArr (WRKBind WfKType) (WRKBind WfKType) KMatchability KMatchability (KPi Refl KMultOne KMatchability armKind))
+                                wfKType
+                                (KCoArr (WRKBind wfKType) (WRKBind wfKType) KMatchability KMatchability (KPi Refl KMultOne KMatchability armKind))
                                 ( TyCoLam
-                                    (WRKBind WfKType)
-                                    (WRKBind WfKType)
+                                    (WRKBind wfKType)
+                                    (WRKBind wfKType)
                                     KMatchability
                                     KMatchability
                                     (KPi Refl KMultOne KMatchability armKind)
@@ -5966,7 +6031,7 @@ testNeedDirectCaseWrappers =
                                         KMultOne
                                         KMatchability
                                         armKind
-                                        (TyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) armIdx armMatch KMatchability (TyVarR (EThere EHere)))
+                                        (TyCoLam (WRKBind (wfKTyLifted (KCon LHere))) (WRKBind (wfKTyLifted (KCon LHere))) armIdx armMatch KMatchability (TyVarR (EThere EHere)))
                                     )
                                 )
                         caseTy = TyCaseR KMultOne scrutTy idxKind (CRefl idxKind) decl KArgsNil KMatchability (AltsRConsGadt grs grades armTy AltsRNil)
@@ -5974,7 +6039,7 @@ testNeedDirectCaseWrappers =
                              , Is
                                 [ ETLam
                                     ModeP
-                                    KType
+                                    (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                                     ( ECoLam
                                         TMatchability
                                         TMatchability
@@ -6006,9 +6071,9 @@ testNeedDeepDeref :: Bool
 testNeedDeepDeref =
     case Is [ETerm oneBetaArrow, ETerm TMatchability] of
         Is g ->
-            let kindOne = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+            let kindOne = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
                 valTy :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
-                valTy = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+                valTy = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
              in case checkMultAppTree [] g oneBetaBody valTy of
                     Just (CheckedMultAppTree [UMult MOne, UZero] valTree) ->
                         let oneLetOk =
@@ -6123,9 +6188,9 @@ testNeedEvalCongruencesAndSpentRefutation =
         refuteSpentEvalFocus = spentOneEvalNotDemanded
      in case (Is [ETerm oneBetaArrow, ETerm TMatchability], Is (EApp (EVar Zero) (EVar (Succ (Succ Zero))))) of
             (Is g, Is body0) ->
-                let kindOne = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+                let kindOne = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
                     valTy :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
-                    valTy = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+                    valTy = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
                  in case checkMultAppTree [] g oneBetaBody valTy of
                         Just (CheckedMultAppTree [UMult MOne, UZero] valTree) ->
                             case letIndexDec TMultOne body0 of
@@ -6151,13 +6216,13 @@ testNeedEvalCongruencesAndSpentRefutation =
                                                         let evalStep0 = bodyToEvalStep spentStep
                                                             armUse = TUOVar (Is g) (Is (Succ Zero)) (EThere EHere)
                                                             caseMatchCongOk =
-                                                                case preserveNeedEvalCaseMatch MOne (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere EHere)) armUse armUse evalStep0 of
+                                                                case preserveNeedEvalCaseMatch MOne (liftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere EHere)) armUse armUse evalStep0 of
                                                                     NeedEvalStep _ (NEUCaseMatch _ (NEUSpent RVLam _ _) _ _) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil)) (NCaseScrut (NDeref _ RVLam _)) -> True
                                                                     _ -> False
                                                             spentBodyStepOk =
-                                                                case (matchNeedBodyType (ETerm oneBetaArrow : g) (EApp (shiftE Zero oneBetaBody) (EVar (Succ (Succ Zero)))) (NeedBodyLive body1Use) body1Ty, letIndexDec TMultOne (EApp (EVar (Succ (Succ Zero))) (EVar Zero)), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (EApp (EVar (Succ (Succ Zero))) (EVar Zero)))) of
+                                                                case (matchNeedBodyType [] (ETerm oneBetaArrow : g) (EApp (shiftE Zero oneBetaBody) (EVar (Succ (Succ Zero)))) (NeedBodyLive body1Use) body1Ty, letIndexDec TMultOne (EApp (EVar (Succ (Succ Zero))) (EVar Zero)), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (EApp (EVar (Succ (Succ Zero))) (EVar Zero)))) of
                                                                     (Just Refl, Just innerBetaIdx, Just outerSpentIdx) ->
-                                                                        case preserveNeedEvalLetBodySpent kindOne valTy RVLam fresh1 outerSpentIdx (evalTypedNeedStep (TNSBeta body1Ty body1Use innerBetaIdx)) of
+                                                                        case preserveNeedEvalLetBodySpent kindOne valTy RVLam fresh1 outerSpentIdx (evalTypedNeedStep (TNSBeta KMatchability body1Ty body1Use innerBetaIdx)) of
                                                                             NeedEvalStep _ (NEUSpent RVLam _ (NEULive (TUOLet _ MOOne _ _ _ _))) (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) (NLetBody NBeta) -> True
                                                                             _ -> False
                                                                     _ -> False
@@ -6176,39 +6241,47 @@ testTypedNeedPreserveStar =
         (Is g, Is twoArgFn) ->
             case Is (EApp (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero)))))) (shiftE Zero twoArgFn)) of
                 Is tLamBody ->
-                    case Is (ETApp (ETLam ModeP KType tLamBody) TMatchability) of
+                    case Is (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) tLamBody) TMatchability) of
                         Is e0 ->
-                            let kindTwo = KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                            let kindTwo = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
                                 twoArgTy :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero)))) twoOneArrows
                                 twoArgTy =
                                     TyLam
                                         KMultOne
+                                        icrLifted
                                         KMatchability
                                         ( TyLam
                                             KMultOne
+                                            icrLifted
                                             KMatchability
                                             (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
                                             (FreshTyFlag Zero TMatchability Refl)
+                                            (liftedResult KMatchability)
                                         )
                                         (FreshTyFlag Zero oneBetaArrow Refl)
-                                tLamBodyTy :: HasType [] (EType KType : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero)))))) (shiftE Zero (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero)))))) oneBetaArrow
+                                        (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+                                tLamBodyTy :: HasType [] (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero)))))) (shiftE Zero (ELam ModeP TMultOne TMatchability (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero)))))) oneBetaArrow
                                 tLamBodyTy =
                                     TyApp
-                                        (TyLamR KMultOne kindTwo (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyApp (TyVarR EHere) (TyVar (EThere (EThere (EThere EHere))))))
+                                        (TyLamR KMultOne kindTwo (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) (TyApp (TyVarR EHere) (TyVar (EThere (EThere (EThere EHere))))))
                                         ( TyLam
                                             KMultOne
+                                            icrLifted
                                             KMatchability
                                             ( TyLam
                                                 KMultOne
+                                                icrLifted
                                                 KMatchability
                                                 (TyApp (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere EHere))) (TyVar EHere))
                                                 (FreshTyFlag Zero TMatchability Refl)
+                                                (liftedResult KMatchability)
                                             )
                                             (FreshTyFlag Zero oneBetaArrow Refl)
+                                            (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
                                         )
-                             in case (checkMultAppTree [] (EType KType : g) tLamBody tLamBodyTy, checkMultAppTree [] g twoArgFn twoArgTy) of
+                             in case (checkMultAppTree [] (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) tLamBody tLamBodyTy, checkMultAppTree [] g twoArgFn twoArgTy) of
                                     (Just (CheckedMultAppTree [UZero, UMult MOne, UMult MOne] tLamTree), Just (CheckedMultAppTree [UMult MOne, UZero] valTree)) ->
-                                        case preserveNeedTAppBetaTree @ModeP [] g KType TMatchability tLamBody KMatchability tLamBodyTy tLamTree of
+                                        case preserveNeedTAppBetaTree @ModeP [] g (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability tLamBody KMatchability tLamBodyTy tLamTree of
                                             Just unboxLive ->
                                                 let retBodyTy :: HasType [] (ERet twoOneArrows : [ETerm twoOneArrows, ETerm TMatchability]) (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) oneBetaArrow
                                                     retBodyTy = TyApp (TyVarR EHere) (TyVar (EThere (EThere EHere)))
@@ -6252,7 +6325,7 @@ testTypedNeedPreserveStar =
                                                                                     (SUMult SMRefl)
                                                                                     RVLam of
                                                                                     Just derefStep@(NeedBodyStep (TyLet _ _ _ e3BodyTy e3Fresh _) (NeedBodySpent (SpentOneBody RVLam _ (NeedBodyLive e3BodyUse))) derefSub _) ->
-                                                                                        case (matchNeedBodyType (ETerm twoOneArrows : g) (EApp (shiftE Zero twoArgFn) (EVar (Succ (Succ Zero)))) (NeedBodyLive e3BodyUse) e3BodyTy, sameLenR (typedUsageLen e3BodyUse), letIndexDec TMultOne (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))))) of
+                                                                                        case (matchNeedBodyType [] (ETerm twoOneArrows : g) (EApp (shiftE Zero twoArgFn) (EVar (Succ (Succ Zero)))) (NeedBodyLive e3BodyUse) e3BodyTy, sameLenR (typedUsageLen e3BodyUse), letIndexDec TMultOne (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))), letIndexDec TMultOne (ELet TMultOne TMatchability (EVar (Succ (Succ Zero))) (ELam ModeP TMultOne TMatchability (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))))) of
                                                                                             (Just Refl, Is (_ : d3), Just innerIdx, Just outerIdx) ->
                                                                                                 let step2 = TNSDerefOne derefStep
                                                                                                     step3 =
@@ -6262,7 +6335,7 @@ testTypedNeedPreserveStar =
                                                                                                             RVLam
                                                                                                             e3Fresh
                                                                                                             outerIdx
-                                                                                                            (TNSBeta e3BodyTy e3BodyUse innerIdx)
+                                                                                                            (TNSBeta KMatchability e3BodyTy e3BodyUse innerIdx)
                                                                                                  in case typedNeedPreserve step3 of
                                                                                                         (finalSt@(NeedEvalState _ _ finalStepSub), _) ->
                                                                                                             let trace =
@@ -6305,7 +6378,7 @@ testRecoverFullMultAppTreeAndSpentLift =
                             case checkTypedUsage sig [] eCase caseTy of
                                 Just (CheckedTypedUsage [] caseUse) ->
                                     case recoverFullMultAppTree sig [] eCase EmptyCtx caseTy caseUse of
-                                        Just (MultAppOrdCase _ MOne Zero _ [] _ MOOne _ _ _) -> True
+                                        Just (MultAppOrdCase _ MOne Zero _ [] _ _ MOOne _ _ _) -> True
                                         _ -> False
                                 _ -> False
                         Nothing -> False
@@ -6317,7 +6390,7 @@ testRecoverFullMultAppTreeAndSpentLift =
                             case checkTypedUsage [] [] lamExpr lamTy of
                                 Just (CheckedTypedUsage [] lamUse) ->
                                     case recoverFullMultAppTree [] [] lamExpr EmptyCtx lamTy lamUse of
-                                        Just (MultAppLam _ _ _ _ _ _ bodyTree _) -> case bodyTree of
+                                        Just (MultAppLam _ _ _ _ _ _ _ bodyTree _) -> case bodyTree of
                                             MultAppOrderLam _ _ _ -> True
                                             _ -> False
                                         _ -> False
@@ -6326,18 +6399,18 @@ testRecoverFullMultAppTreeAndSpentLift =
         absurdBudgetOk =
             case ( Is
                     [ ECoer
-                        (TArr ModeP (TTm (EMatch Matchable)) TMultOne TMatchability TMatchability)
-                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
+                        (TArr ModeP (TTm (EMatch Matchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                     , ETerm TMatchability
                     ]
                  , Is (EAbsurd TMatchability (CoVar Zero))
                  ) of
                 (Is gAbs, Is absExpr) ->
-                    let kL = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
-                        kR = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
-                        wfAbs = ExtendCtx (NomEntry kL kR) (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx)
-                        absTy :: HasType [] [ECoer (TArr ModeP (TTm (EMatch Matchable)) TMultOne TMatchability TMatchability) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability] (EAbsurd TMatchability (CoVar Zero)) TMatchability
-                        absTy = TyAbsurd (CVar EHere) (ApartArrMatch (NeqLt ltZeroSucc)) KMatchability
+                    let kL = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
+                        kR = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
+                        wfAbs = ExtendCtx (NomEntry kL kR) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx)
+                        absTy :: HasType [] [ECoer (TArr ModeP (TTm (EMatch Matchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability] (EAbsurd TMatchability (CoVar Zero)) TMatchability
+                        absTy = TyAbsurd (CVar EHere) (ApartArrMatch (NeqLt ltZeroSucc)) (liftedResult KMatchability)
                         widenedUse =
                             TUOAbsurd
                                 (CVar EHere)
@@ -6345,8 +6418,8 @@ testRecoverFullMultAppTreeAndSpentLift =
                                 (BFCCons UZero BFZero (BFCCons (UMult MOne) (BFMult MOne) BFCNil))
                                 ( SameLenCons
                                     ( ECoer
-                                        (TArr ModeP (TTm (EMatch Matchable)) TMultOne TMatchability TMatchability)
-                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability)
+                                        (TArr ModeP (TTm (EMatch Matchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                                     )
                                     UZero
                                     (SameLenCons (ETerm TMatchability) (UMult MOne) SameLenNil)
@@ -6359,9 +6432,9 @@ testRecoverFullMultAppTreeAndSpentLift =
             let spentAppOk =
                     case (Is (ELam ModeP TMultOne TMatchability (EVar Zero)), Is (EVar Zero)) of
                         (Is valExpr, Is innerBody) ->
-                            let kindOne = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+                            let kindOne = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
                                 valTy :: HasType [] [] (ELam ModeP TMultOne TMatchability (EVar Zero)) oneBetaArrow
-                                valTy = TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)
+                                valTy = TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
                                 innerTy :: HasType [] [ETerm oneBetaArrow] (EVar Zero) oneBetaArrow
                                 innerTy = TyVar EHere
                              in case (checkMultAppTree [] [] valExpr valTy, letIndexDec TMultOne innerBody) of
@@ -6370,7 +6443,7 @@ testRecoverFullMultAppTreeAndSpentLift =
                                             innerUse = TUOVar (Is [ETerm oneBetaArrow]) (Is Zero) EHere
                                          in case preserveNeedDeepDerefEval [] [] oneBetaArrow valExpr innerBody NCHole (DFocusVar Zero) NCRHole letTy valTree (NEULive innerUse) (SUMult SMRefl) RVLam of
                                                 Just (NeedEvalStep (TyLet KMultOne _ _ body1Ty fresh1 idx1) (NEUSpent rv _ body1Use) _ _) ->
-                                                    case (matchNeedEvalType [] [ETerm oneBetaArrow] (shiftE Zero valExpr) (ExtendCtx (TermEntry (LiftedResult kindOne)) EmptyCtx) body1Ty body1Use, checkMultAppTree [] [] (EMatch Matchable) (TyMatch :: HasType [] [] (EMatch Matchable) TMatchability)) of
+                                                    case (matchNeedEvalType [] [ETerm oneBetaArrow] (shiftE Zero valExpr) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kindOne))) EmptyCtx) body1Ty body1Use, checkMultAppTree [] [] (EMatch Matchable) (TyMatch :: HasType [] [] (EMatch Matchable) TMatchability)) of
                                                         (Just Refl, Just (CheckedMultAppTree [] argTree)) ->
                                                             case preserveNeedLiftSpentApp [] [] oneBetaArrow (shiftE Zero valExpr) (EMatch Matchable) TMatchability MOne MOOne kindOne valTy rv body1Ty fresh1 idx1 Refl body1Use TyMatch argTree of
                                                                 Just (NeedEvalStep _ (NEUSpent RVLam _ (NEUApp (Is MOne) MOOne _ _)) SCNil NLiftApp) -> True
@@ -6391,9 +6464,9 @@ testRecoverFullMultAppTreeAndSpentLift =
                                             innerUse = TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere
                                          in case preserveNeedDeepDerefEval [] [] TMatchability valExpr innerBody NCHole (DFocusVar Zero) NCRHole letTy valTree (NEULive innerUse) (SUMult SMRefl) (RVCon ReadyEnd) of
                                                 Just (NeedEvalStep (TyLet KMultOne _ _ body1Ty fresh1 idx1) (NEUSpent rv _ body1Use) _ _) ->
-                                                    case (matchNeedEvalType [] [ETerm TMatchability] (shiftE Zero valExpr) (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx) body1Ty body1Use, checkMultAppTree [] [] (EMatch Unmatchable) (TyMatch :: HasType [] [] (EMatch Unmatchable) TMatchability)) of
+                                                    case (matchNeedEvalType [] [ETerm TMatchability] (shiftE Zero valExpr) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx) body1Ty body1Use, checkMultAppTree [] [] (EMatch Unmatchable) (TyMatch :: HasType [] [] (EMatch Unmatchable) TMatchability)) of
                                                         (Just Refl, Just (CheckedMultAppTree [] armTree)) ->
-                                                            case preserveNeedLiftSpentCaseMatch [] [] TMatchability (shiftE Zero valExpr) TMatchability (EMatch Unmatchable) (EMatch Unmatchable) MOne (LiftedResult KMatchability) TyMatch TyMatch armTree armTree KMatchability valTy rv body1Ty fresh1 idx1 Refl body1Use of
+                                                            case preserveNeedLiftSpentCaseMatch [] [] TMatchability (shiftE Zero valExpr) TMatchability (EMatch Unmatchable) (EMatch Unmatchable) MOne (liftedResult KMatchability) TyMatch TyMatch armTree armTree KMatchability valTy rv body1Ty fresh1 idx1 Refl body1Use of
                                                                 Just (NeedEvalStep _ (NEUSpent (RVCon ReadyEnd) _ (NEUCaseMatch (Is MOne) _ _ _)) SCNil NLiftCase) -> True
                                                                 _ -> False
                                                         _ -> False
@@ -6410,14 +6483,14 @@ testRecoverFullMultAppTreeAndSpentLift =
                                 litTy :: HasType [] [] (ELit (LInt (Nonnegative (B1 BZero)))) (TPrim PInt)
                                 litTy = TyLit
                                 innerTy :: HasType [] [ETerm TMatchability] (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative (B1 BZero)))) (ELit (LInt (Nonnegative (B1 BZero))))) (TPrim PInt)
-                                innerTy = TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit
+                                innerTy = TyCaseMatch (TyVar EHere) (primitiveResult PInt) TyLit TyLit
                              in case (checkMultAppTree [] [] valExpr valTy, letIndexDec TMultOne innerBody, checkMultAppTree [] [] lit1 litTy) of
                                     (Just (CheckedMultAppTree [] valTree), Just idx0, Just (CheckedMultAppTree [] litTree)) ->
                                         let letTy = TyLet KMultOne KMatchability valTy innerTy (FreshTyFlag Zero (TPrim PInt) Refl) idx0
                                             innerUse = TUOCaseMatch (Is MOne) (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (TUOLit (Is [ETerm TMatchability])) (TUOLit (Is [ETerm TMatchability]))
                                          in case preserveNeedDeepDerefEval [] [] TMatchability valExpr innerBody (NCCase NCHole [eraseTerm lit1, eraseTerm lit1]) (DFocusCaseMatch (DFocusVar Zero)) (NCRCase NCRHole) letTy valTree (NEULive innerUse) (SUMult SMRefl) (RVCon ReadyEnd) of
                                                 Just (NeedEvalStep (TyLet KMultOne _ _ body1Ty fresh1 idx1) (NEUSpent rv _ body1Use) _ _) ->
-                                                    case matchNeedEvalType [] [ETerm TMatchability] (ECaseMatch (shiftE Zero valExpr) (TPrim PInt) lit1 lit1) (ExtendCtx (TermEntry (LiftedResult KMatchability)) EmptyCtx) body1Ty body1Use of
+                                                    case matchNeedEvalType [] [ETerm TMatchability] (ECaseMatch (shiftE Zero valExpr) (TPrim PInt) lit1 lit1) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) EmptyCtx) body1Ty body1Use of
                                                         Just Refl ->
                                                             case preserveNeedLiftSpentIntAddLeft [] [] TMatchability (ECaseMatch (shiftE Zero valExpr) (TPrim PInt) lit1 lit1) lit1 litTy litTree KMatchability valTy rv body1Ty fresh1 idx1 Refl body1Use of
                                                                 Just (NeedEvalStep _ (NEUSpent (RVCon ReadyEnd) _ (NEUIntAddLeft _ _)) SCNil NLiftIntAddLeft) -> True
@@ -6450,7 +6523,7 @@ testEvalClosedAutoHigherOrder =
                         ( ETApp
                             ( ETLam
                                 ModeP
-                                KType
+                                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                                 (ELamR ModeP Required TMultOne twoOneArrows (EApp (EVar Zero) (EMatch Matchable)))
                             )
                             TMatchability
@@ -6466,7 +6539,7 @@ testEvalClosedAutoHigherOrder =
                 )
             )
             ( EApp
-                (ETApp (ETLam ModeP (KTy TMultiplicity) (ELam ModeP (TVar Zero) TMatchability (EVar Zero))) TMultOne)
+                (ETApp (ETLam ModeP (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) (ELam ModeP (TVar Zero) TMatchability (EVar Zero))) TMultOne)
                 (EMatch Unmatchable)
             )
         ) of
@@ -6500,7 +6573,7 @@ testEvalClosedAutoStrictCaseSolo =
                 [ ELam
                     ModeP
                     TMultMany
-                    (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt))
+                    (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt))
                     ( ELam
                         ModeP
                         TMultOne
@@ -6530,7 +6603,7 @@ testEvalClosedAutoFixRecursion =
     case Is
         ( EApp
             ( EFix
-                (TArr ModeP unmatchableTy TMultMany TMatchability TMatchability)
+                (TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
                 ( ELam
                     ModeP
                     TMultMany
@@ -6567,8 +6640,8 @@ testStepClosedFromProgressBridge =
             case Is (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EMatch Matchable)) of
                 Is betaRedex ->
                     let betaTy :: HasType [] [] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EMatch Matchable)) TMatchability
-                        betaTy = TyApp (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)) TyMatch
-                        betaUse = NEULive (TUOApp (Is MOne) MOOne (TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)) (TUOMatch (Is [])))
+                        betaTy = TyApp (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)) TyMatch
+                        betaUse = NEULive (TUOApp (Is MOne) MOOne (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)) (TUOMatch (Is [])))
                      in case stepClosedFromProgress [] betaRedex betaTy betaUse RSBeta of
                             CPStep (Is (ELet TMultOne TMatchability (EMatch Matchable) (EVar Zero))) (NeedCanStep _ _) step ->
                                 case typedNeedPreserve step of
@@ -6670,7 +6743,7 @@ linearTests =
     , ("linear preservation: three proof applications move past the checked let", testNeedLiftErasedProofs)
     , ("linear preservation: erased beta substitutes One for the application grade", testNeedMultAppBeta TMultOne MOne KMultOne)
     , ("linear preservation: erased beta substitutes Many for the application grade", testNeedMultAppBeta TMultMany MMany KMultMany)
-    , ("linear preservation: erased beta keeps the outer multiplicity level", testNeedMultAppBeta (TVar Zero) (MVar (Succ (Succ Zero))) (KVarT EHere))
+    , ("linear preservation: erased beta keeps the outer multiplicity level", testNeedMultAppBeta (TVar Zero) (MVar (Succ (Succ Zero))) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))))
     , ("linear preservation: erased beta preserves a scoped outer arrow grade", testNeedMultArrowOuter)
     , ("linear preservation: erased beta preserves the order of symbolic grade products", testNeedMultArrowProduct)
     , ("linear preservation: erased beta scales the nested application budget", testNeedMultTreeBeta)

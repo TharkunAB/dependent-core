@@ -134,6 +134,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalHasType (..),
     LogicalKind (..),
     LogicalLitBranches (..),
+    LogicalRuntimeTypeH (..),
     LogicalSlotsOk (..),
     logicalKArgsToKArgs,
     logicalToHasType,
@@ -213,6 +214,12 @@ hasNoFix ESizeInfty = True
 hasNoFix (ELam _ _ _ b) = hasNoFix b
 hasNoFix (ELamR _ _ _ _ b) = hasNoFix b
 hasNoFix (EIntAdd _ a b) = andBool (hasNoFix a) (hasNoFix b)
+hasNoFix (EPrimOp1 _ _ a) = hasNoFix a
+hasNoFix (EPrimOp2 _ _ a b) = andBool (hasNoFix a) (hasNoFix b)
+hasNoFix (EUTuple _ _ es) = hasNoFixList es
+hasNoFix (ECaseUTuple e _ arm) = andBool (hasNoFix e) (hasNoFix arm)
+hasNoFix (EUSum _ _ _ e) = hasNoFix e
+hasNoFix (ECaseUSum e _ arms) = andBool (hasNoFix e) (hasNoFixList arms)
 hasNoFix (ESolo e) = hasNoFix e
 hasNoFix (ECaseSolo e b) = andBool (hasNoFix e) (hasNoFix b)
 hasNoFix (EApp f u) = andBool (hasNoFix f) (hasNoFix u)
@@ -296,14 +303,14 @@ data PassC1Fund1 sig rt g e a where
         PassC1Fund1 sig rt g e a
 
 -- | Pass C1 output for 'LogicalAltsOk'.
-type PassC1Alts :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
-data PassC1Alts sig rt g q alts cs ts r where
+type PassC1Alts :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Ty -> Type
+data PassC1Alts sig rt g q alts cs ts hr r where
     PassC1Alts ::
-        forall sig rt g q alts cs ts r ralts.
+        forall sig rt g q alts cs ts hr r ralts.
         Is ralts ->
         PEList sig alts ralts ->
-        Either Unit (AltsE sig rt g q alts cs ts r ralts) ->
-        PassC1Alts sig rt g q alts cs ts r
+        Either Unit (AltsE sig rt g q alts cs ts hr r ralts) ->
+        PassC1Alts sig rt g q alts cs ts hr r
 
 -- | Pass C1 output for 'LogicalAltsROk'.
 type PassC1AltsR :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
@@ -345,6 +352,10 @@ data PassC1Lits1 sig rt g ks arms t where
         Either Unit (LitE1 sig rt g ks arms t rarms) ->
         PassC1Lits1 sig rt g ks arms t
 
+runtimeHeadH :: LogicalRuntimeTypeH sig g lvl hr r -> Is hr
+runtimeHeadH (LLiftedResultH _) = Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+runtimeHeadH (LPrimitiveResultH (Is p)) = Is (TTypeHead SortType (primRepTy p))
+
 -- | Fused Pass C1 erasure and Level 0 binary fundamental lemma with zero 'C1Mismatch'.
 passC1FundE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
@@ -378,17 +389,18 @@ passC1FundE _ _ _ _ _ _ (ELit l) _ LTyLit =
     PassC1Fund0 (Is (RLit l)) PELit (Right (FundE (\sl _ rs -> fundLitE sl l rs)))
 passC1FundE sig rt ws _ lr g (EAbsurd t co) _ der@(LTyAbsurd _ _ _) =
     PassC1Fund0 (Is RAbsurd) PEAbsurd (Right (FundE (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der)))
-passC1FundE sig rt ws ls lr g (ELam tm mp a body) _ (LTyLam _ ka de fr) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE sig rt ws ls lr (ETerm a : g) body b de of
-            PassC1Fund0 (Is rb) pb mb ->
-                PassC1Fund0
-                    (Is (RLam rb))
-                    (PELam pb)
-                    ( case mb of
-                        Left () -> Left ()
-                        Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp a body b rb rs ka fr fb))
-                    )
+passC1FundE sig rt ws ls lr g (ELam tm mp a body) ty (LTyLam _ ka de fr _) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case passC1FundE sig rt ws ls lr (ETerm a : g) body b de of
+                PassC1Fund0 (Is rb) pb mb ->
+                    PassC1Fund0
+                        (Is (RLam rb))
+                        (PELam pb)
+                        ( case mb of
+                            Left () -> Left ()
+                            Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
+                        )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ (LTyLamR _ _ kb de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundE sig rt ws ls lr (ERet a : g) body b de of
@@ -402,7 +414,7 @@ passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ (
                     )
 passC1FundE sig rt ws ls lr g (EApp f u) b der@(LTyApp df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) -> case passC1FundE sig rt ws ls lr g f (TArr tm mf mp a b) df of
+        Is (TArr tm mf mp h1 h2 a _) -> case passC1FundE sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) df of
             PassC1Fund0 (Is rf) pf mf' -> case passC1FundE sig rt ws ls lr g u a de of
                 PassC1Fund0 (Is ru) pu mu' ->
                     PassC1Fund0
@@ -412,7 +424,7 @@ passC1FundE sig rt ws ls lr g (EApp f u) b der@(LTyApp df de) =
                             Left () -> Left ()
                             Right (FundE ff) -> case mu' of
                                 Left () -> Left ()
-                                Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp a b rs der (ff sl rl rs) (fu sl rl rs)))
+                                Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (ff sl rl rs) (fu sl rl rs)))
                         )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ der@(LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
@@ -429,30 +441,29 @@ passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ der@(LTyAppR df
                                 Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppRE sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der df (ff sl rl rs) (fu sl rl rs)))
                         )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ETLam tm k body) _ (LTyTLamIdx lwik kb de) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE sig rt ws ls lr (EType (KTy a) : g) body b de of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundE sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b de of
             PassC1Fund0 (Is rb) pb mb ->
                 PassC1Fund0
                     (Is (RBox rb))
                     (PETLam pb)
                     ( case mb of
                         Left () -> Left ()
-                        Right fb -> Right (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb fb))
+                        Right fb -> Right (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm h a body b rb rs kb fb))
                     )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ der@(LTyTAppIdx df _) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case passC1FundE sig rt ws ls lr g f (TAll tm mf (KTy a) b) df of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case passC1FundE sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) df of
             PassC1Fund0 (Is rf) pf mf' ->
                 PassC1Fund0
                     (Is (RUnbox rf))
                     (PETApp pf)
                     ( case mf' of
                         Left () -> Left ()
-                        Right (FundE ff) -> Right (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf a b rs der df (ff sl rl rs)))
+                        Right (FundE ff) -> Right (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf h a b rs der df (ff sl rl rs)))
                     )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) (LTyCoLam _ _ _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
@@ -498,7 +509,7 @@ passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoAppR f rco) _ der@(LTyCo
                         Left () -> Left ()
                         Right (FundE ff) -> Right (FundE (\sl rl rs -> fundCoAppRE sig rt ws rsig g sl f rf rco t1 t2 b rs der df (ff sl rl rs)))
                     )
-passC1FundE sig rt ws ls lr g (ECast e0 co) a (LTyCastPrim de hco) =
+passC1FundE sig rt ws ls lr g (ECast e0 co) a (LTyCastPrim de hco _) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case passC1FundE sig rt ws ls lr g e0 te de of
             PassC1Fund0 (Is r) pe me ->
@@ -520,7 +531,7 @@ passC1FundE sig rt ws ls lr g (ECast e0 co) a (LTyCast de hco kt2) =
                         Left () -> Left ()
                         Right (FundE fe) -> Right (FundE (\sl rl rs -> fundCastE sig rt ws ls lr g sl e0 r co te a rs de hco kt2 (fe sl rl rs)))
                     )
-passC1FundE sig rt ws ls lr g (ECastR e0 rco) a (LTyCastRPrim de hrco) =
+passC1FundE sig rt ws ls lr g (ECastR e0 rco) a (LTyCastRPrim de hrco _) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case passC1FundE sig rt ws ls lr g e0 te de of
             PassC1Fund0 (Is r) pe me ->
@@ -585,77 +596,78 @@ passC1FundE sig rt ws ls lr g (ECaseLit e0 r ks arms def) _ (LTyCaseLit de _ _ l
                                         Left () -> Left ()
                                         Right fdef -> Right (FundE (\sl rl rs -> fundCaseLitE sig rt ws g sl rl p e0 r ks arms def re rarms rdef rs de (fe sl rl rs) lits fdef))
                             )
-passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ (LTyCase _ de ld lka _ lalts) =
-    case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
-        Is2 d ts -> case passC1FundE sig rt ws ls lr g e0 (tConApp d ts) de of
-            PassC1Fund0 (Is re) pe me -> case lalts of
-                LAltsNil ->
-                    PassC1Fund0
-                        (Is (RCase re []))
-                        (PECase pe PENil)
-                        ( case me of
-                            Left () -> Left ()
-                            Right (FundE fe) -> Right (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 r [] [] d ts re rs de ld lka (fe sl rl rs) AENil))
-                        )
-                LAltsCons sm da LAltsNil -> case alts of
-                    [alt] -> case typeOfD sig g alt (logicalToHasType sig da) of
-                        Is ta -> case passC1FundE sig rt ws ls lr g alt ta da of
-                            PassC1Fund0 (Is ra) pa ma -> case lookupVal sig ld of
-                                Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
-                                    Just nf ->
-                                        PassC1Fund0
-                                            (Is (rApplyOrd (slotOrder slots) ra []))
-                                            (PECaseProof (slotOrder slots) pe pa)
-                                            ( case me of
-                                                Left () -> Left ()
-                                                Right (FundE fp) -> case ma of
+passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ (LTyCase _ de ld lka hrW lalts) =
+    case runtimeHeadH hrW of
+        Is hr -> case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
+            Is2 d ts -> case passC1FundE sig rt ws ls lr g e0 (tConApp d ts) de of
+                PassC1Fund0 (Is re) pe me -> case lalts of
+                    LAltsNil ->
+                        PassC1Fund0
+                            (Is (RCase re []))
+                            (PECase pe PENil)
+                            ( case me of
+                                Left () -> Left ()
+                                Right (FundE fe) -> Right (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 hr r [] [] d ts re rs de ld lka (fe sl rl rs) AENil))
+                            )
+                    LAltsCons sm da LAltsNil -> case alts of
+                        [alt] -> case typeOfD sig g alt (logicalToHasType sig da) of
+                            Is ta -> case passC1FundE sig rt ws ls lr g alt ta da of
+                                PassC1Fund0 (Is ra) pa ma -> case lookupVal sig ld of
+                                    Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
+                                        Just nf ->
+                                            PassC1Fund0
+                                                (Is (rApplyOrd (slotOrder slots) ra []))
+                                                (PECaseProof (slotOrder slots) pe pa)
+                                                ( case me of
                                                     Left () -> Left ()
-                                                    Right fa ->
-                                                        Right
-                                                            ( FundE
-                                                                ( \sl rl rs ->
-                                                                    fundCaseProofE sig rt ws ls rsig g sl rl q e0 r alt ra slots d ts re rs de ld lka nf (fp sl rl rs) (AECons sm da fa AENil)
+                                                    Right (FundE fp) -> case ma of
+                                                        Left () -> Left ()
+                                                        Right fa ->
+                                                            Right
+                                                                ( FundE
+                                                                    ( \sl rl rs ->
+                                                                        fundCaseProofE sig rt ws ls rsig g sl rl q e0 hr r alt ra slots d ts re rs de ld lka nf (fp sl rl rs) (AECons sm da fa AENil)
+                                                                    )
                                                                 )
-                                                            )
-                                            )
-                                    Nothing ->
+                                                )
+                                        Nothing ->
+                                            PassC1Fund0
+                                                (Is (RCase re [ra]))
+                                                (PECase pe (PECons pa PENil))
+                                                ( case me of
+                                                    Left () -> Left ()
+                                                    Right (FundE fe) -> case ma of
+                                                        Left () -> Left ()
+                                                        Right fa ->
+                                                            Right
+                                                                ( FundE
+                                                                    ( \sl rl rs ->
+                                                                        fundCaseE sig rt ws ls rsig g sl rl q e0 hr r [alt] [ra] d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa AENil)
+                                                                    )
+                                                                )
+                                                )
+                    LAltsCons sm da rest@(LAltsCons _ _ _) -> case alts of
+                        (alt : alts') -> case typeOfD sig g alt (logicalToHasType sig da) of
+                            Is ta -> case passC1FundE sig rt ws ls lr g alt ta da of
+                                PassC1Fund0 (Is ra) pa ma -> case passC1AltsE sig rt ws ls lr g alts' rest of
+                                    PassC1Alts (Is ralts') pas' mas' ->
                                         PassC1Fund0
-                                            (Is (RCase re [ra]))
-                                            (PECase pe (PECons pa PENil))
+                                            (Is (RCase re (ra : ralts')))
+                                            (PECase pe (PECons pa pas'))
                                             ( case me of
                                                 Left () -> Left ()
                                                 Right (FundE fe) -> case ma of
                                                     Left () -> Left ()
-                                                    Right fa ->
-                                                        Right
-                                                            ( FundE
-                                                                ( \sl rl rs ->
-                                                                    fundCaseE sig rt ws ls rsig g sl rl q e0 r [alt] [ra] d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa AENil)
+                                                    Right fa -> case mas' of
+                                                        Left () -> Left ()
+                                                        Right aes' ->
+                                                            Right
+                                                                ( FundE
+                                                                    ( \sl rl rs ->
+                                                                        fundCaseE sig rt ws ls rsig g sl rl q e0 hr r (alt : alts') (ra : ralts') d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa aes')
+                                                                    )
                                                                 )
-                                                            )
                                             )
-                LAltsCons sm da rest@(LAltsCons _ _ _) -> case alts of
-                    (alt : alts') -> case typeOfD sig g alt (logicalToHasType sig da) of
-                        Is ta -> case passC1FundE sig rt ws ls lr g alt ta da of
-                            PassC1Fund0 (Is ra) pa ma -> case passC1AltsE sig rt ws ls lr g alts' rest of
-                                PassC1Alts (Is ralts') pas' mas' ->
-                                    PassC1Fund0
-                                        (Is (RCase re (ra : ralts')))
-                                        (PECase pe (PECons pa pas'))
-                                        ( case me of
-                                            Left () -> Left ()
-                                            Right (FundE fe) -> case ma of
-                                                Left () -> Left ()
-                                                Right fa -> case mas' of
-                                                    Left () -> Left ()
-                                                    Right aes' ->
-                                                        Right
-                                                            ( FundE
-                                                                ( \sl rl rs ->
-                                                                    fundCaseE sig rt ws ls rsig g sl rl q e0 r (alt : alts') (ra : ralts') d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa aes')
-                                                                )
-                                                            )
-                                        )
 passC1FundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECaseR q i e0 co r alts) _ der@(LTyCaseR _ de _ hco ld lka _ lalts) =
     case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
         Is2 d ts -> case passC1FundE sig rt ws ls lr g e0 (tConApp d ts) de of
@@ -716,17 +728,18 @@ passC1FundE1 _ _ _ _ _ g (EVar x) _ (LTyVar l _) =
     PassC1Fund1 (Is (RVar x)) PEVar (Right (FundE1 (\sl _ rs -> fundVarE1 g sl x rs l)))
 passC1FundE1 sig rt ws _ lr g (EAbsurd t co) _ der@(LTyAbsurd _ _ _) =
     PassC1Fund1 (Is RAbsurd) PEAbsurd (Right (FundE1 (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der)))
-passC1FundE1 sig rt ws ls lr g (ELam tm mp a body) _ (LTyLam _ ka de fr) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1 sig rt ws ls lr (ETerm a : g) body b de of
-            PassC1Fund1 (Is rb) pb mb ->
-                PassC1Fund1
-                    (Is (RLam rb))
-                    (PELam pb)
-                    ( case mb of
-                        Left () -> Left ()
-                        Right fb -> Right (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp a body b rb rs ka fr fb))
-                    )
+passC1FundE1 sig rt ws ls lr g (ELam tm mp a body) ty (LTyLam _ ka de fr _) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case passC1FundE1 sig rt ws ls lr (ETerm a : g) body b de of
+                PassC1Fund1 (Is rb) pb mb ->
+                    PassC1Fund1
+                        (Is (RLam rb))
+                        (PELam pb)
+                        ( case mb of
+                            Left () -> Left ()
+                            Right fb -> Right (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
+                        )
 passC1FundE1 sig rt ws ls lr g (ELamR tm vis mp a body) _ (LTyLamR _ _ _ de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundE1 sig rt ws ls lr (ERet a : g) body b de of
@@ -740,7 +753,7 @@ passC1FundE1 sig rt ws ls lr g (ELamR tm vis mp a body) _ (LTyLamR _ _ _ de) =
                     )
 passC1FundE1 sig rt ws ls lr g (EApp f u) b der@(LTyApp df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) -> case passC1FundE1 sig rt ws ls lr g f (TArr tm mf mp a b) df of
+        Is (TArr tm mf mp h1 h2 a _) -> case passC1FundE1 sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) df of
             PassC1Fund1 (Is rf) pf mf' -> case passC1FundE sig rt ws ls lr g u a de of
                 PassC1Fund0 (Is ru) pu mu' ->
                     PassC1Fund1
@@ -750,7 +763,7 @@ passC1FundE1 sig rt ws ls lr g (EApp f u) b der@(LTyApp df de) =
                             Left () -> Left ()
                             Right (FundE1 ff) -> case mu' of
                                 Left () -> Left ()
-                                Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp a b rs der (ff sl rl rs) (fu sl rl rs)))
+                                Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (ff sl rl rs) (fu sl rl rs)))
                         )
 passC1FundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ der@(LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
@@ -767,23 +780,22 @@ passC1FundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ der@(LTyAppR d
                                 Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppRE1 sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der de (ff sl rl rs) (fu sl rl rs)))
                         )
 passC1FundE1 sig rt ws ls lr g (ETLam tm k body) _ (LTyTLamIdx lwik _ de) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1 sig rt ws ls lr (EType (KTy a) : g) body b de of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundE1 sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b de of
             PassC1Fund1 (Is rb) pb mb ->
                 PassC1Fund1
                     (Is (RBox rb))
                     (PETLam pb)
                     ( case mb of
                         Left () -> Left ()
-                        Right fb -> Right (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm a body b rb rs fb))
+                        Right fb -> Right (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm h a body b rb rs fb))
                     )
 passC1FundE1 sig rt ws ls lr g (ETLam tm _ body) _ (LTyTLamType _ de) =
-    case typeOfD sig (EType KType : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1 sig rt ws ls lr (EType KType : g) body b de of
+    case typeOfD sig (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundE1 sig rt ws ls lr (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body b de of
             PassC1Fund1 (Is rb) pb mb ->
                 PassC1Fund1
                     (Is (RBox rb))
@@ -794,26 +806,27 @@ passC1FundE1 sig rt ws ls lr g (ETLam tm _ body) _ (LTyTLamType _ de) =
                     )
 passC1FundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ der@(LTyTAppIdx df kt) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case passC1FundE1 sig rt ws ls lr g f (TAll tm mf (KTy a) b) df of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case passC1FundE1 sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) df of
             PassC1Fund1 (Is rf) pf mf' ->
                 PassC1Fund1
                     (Is (RUnbox rf))
                     (PETApp pf)
                     ( case mf' of
                         Left () -> Left ()
-                        Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf a b rs der kt (ff sl rl rs)))
+                        Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf h a b rs der kt (ff sl rl rs)))
                     )
 passC1FundE1 sig rt ws ls lr g (ETApp f t) _ der@(LTyTAppType df kt) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf KType b) -> case passC1FundE1 sig rt ws ls lr g f (TAll tm mf KType b) df of
-            PassC1Fund1 (Is rf) pf mf' ->
-                PassC1Fund1
-                    (Is (RUnbox rf))
-                    (PETApp pf)
-                    ( case mf' of
-                        Left () -> Left ()
-                        Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (ff sl rl rs)))
-                    )
+        Is (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) ->
+            case passC1FundE1 sig rt ws ls lr g f (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) df of
+                PassC1Fund1 (Is rf) pf mf' ->
+                    PassC1Fund1
+                        (Is (RUnbox rf))
+                        (PETApp pf)
+                        ( case mf' of
+                            Left () -> Left ()
+                            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (ff sl rl rs)))
+                        )
 passC1FundE1 sig rt ws ls lr g (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) (LTyCoLam _ _ _ _ _ de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundE1 sig rt ws ls lr (ECoer t1 t2 : g) body b de of
@@ -935,8 +948,8 @@ passC1AltsE ::
     LogicalSig sig ->
     LeastRoles sig rt ->
     foreach (g :: List Entry) (alts :: List Expr) ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    PassC1Alts sig rt g q alts cs ts r
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    PassC1Alts sig rt g q alts cs ts hr r
 passC1AltsE _ _ _ _ _ _ [] LAltsNil = PassC1Alts (Is []) PENil (Right AENil)
 passC1AltsE sig rt ws ls lr g (alt : alts) (LAltsCons sm da rest) =
     case typeOfD sig g alt (logicalToHasType sig da) of
@@ -1029,7 +1042,7 @@ passC1SlotsE sig rt ws ls lr g (e : es) (LSlotsPrim de rest) =
                                 Left () -> Left ()
                                 Right sih -> Right (SEPrim de fe sih)
                         )
-passC1SlotsE sig rt ws ls lr g (e : es) (LSlotsField de rest) =
+passC1SlotsE sig rt ws ls lr g (e : es) (LSlotsField _ de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
         Is te -> case passC1FundE sig rt ws ls lr g e te de of
             PassC1Fund0 (Is r) pe me -> case passC1SlotsE sig rt ws ls lr g es rest of
@@ -1119,14 +1132,14 @@ data PassC1Fund1Ok sig rt g e a where
         PassC1Fund1Ok sig rt g e a
 
 -- | Unconditional Pass C1 output for fix-free 'LogicalAltsOk'.
-type PassC1AltsOk :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
-data PassC1AltsOk sig rt g q alts cs ts r where
+type PassC1AltsOk :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Ty -> Type
+data PassC1AltsOk sig rt g q alts cs ts hr r where
     PassC1AltsOk ::
-        forall sig rt g q alts cs ts r ralts.
+        forall sig rt g q alts cs ts hr r ralts.
         Is ralts ->
         PEList sig alts ralts ->
-        AltsE sig rt g q alts cs ts r ralts ->
-        PassC1AltsOk sig rt g q alts cs ts r
+        AltsE sig rt g q alts cs ts hr r ralts ->
+        PassC1AltsOk sig rt g q alts cs ts hr r
 
 -- | Unconditional Pass C1 output for fix-free 'LogicalAltsROk'.
 type PassC1AltsROk :: Sig -> RoleTable -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
@@ -1203,11 +1216,12 @@ passC1FundEFixFree _ _ _ _ _ _ (ELit l) _ _ LTyLit =
     PassC1Fund0Ok (Is (RLit l)) PELit (FundE (\sl _ rs -> fundLitE sl l rs))
 passC1FundEFixFree sig rt ws _ lr g (EAbsurd t co) _ _ der@(LTyAbsurd _ _ _) =
     PassC1Fund0Ok (Is RAbsurd) PEAbsurd (FundE (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der))
-passC1FundEFixFree sig rt ws ls lr g (ELam tm mp a body) _ ff (LTyLam _ ka de fr) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundEFixFree sig rt ws ls lr (ETerm a : g) body b ff de of
-            PassC1Fund0Ok (Is rb) pb fb ->
-                PassC1Fund0Ok (Is (RLam rb)) (PELam pb) (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp a body b rb rs ka fr fb))
+passC1FundEFixFree sig rt ws ls lr g (ELam tm mp a body) ty ff (LTyLam _ ka de fr _) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case passC1FundEFixFree sig rt ws ls lr (ETerm a : g) body b ff de of
+                PassC1Fund0Ok (Is rb) pb fb ->
+                    PassC1Fund0Ok (Is (RLam rb)) (PELam pb) (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ ff (LTyLamR _ _ kb de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundEFixFree sig rt ws ls lr (ERet a : g) body b ff de of
@@ -1215,15 +1229,15 @@ passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a bo
                 PassC1Fund0Ok (Is (RLam rb)) (PELamR pb) (FundE (\sl rl rs -> fundLamRE sig rt rsig g sl rl tm vis mp a body b rb rs kb fb))
 passC1FundEFixFree sig rt ws ls lr g (EApp f u) b ff der@(LTyApp df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) ->
-            case passC1FundEFixFree sig rt ws ls lr g f (TArr tm mf mp a b) (andBoolL (hasNoFix f) (hasNoFix u) ff) df of
+        Is (TArr tm mf mp h1 h2 a _) ->
+            case passC1FundEFixFree sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) (andBoolL (hasNoFix f) (hasNoFix u) ff) df of
                 PassC1Fund0Ok (Is rf) pf (FundE funF) ->
                     case passC1FundEFixFree sig rt ws ls lr g u a (andBoolR (hasNoFix f) (hasNoFix u) ff) de of
                         PassC1Fund0Ok (Is ru) pu (FundE funU) ->
                             PassC1Fund0Ok
                                 (Is (RApp rf ru))
                                 (PEApp pf pu)
-                                (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp a b rs der (funF sl rl rs) (funU sl rl rs)))
+                                (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (funF sl rl rs) (funU sl rl rs)))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ ff der@(LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TPi tm vis mp a b) ->
@@ -1236,19 +1250,18 @@ passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ ff der@(
                                 (PEApp pf pu)
                                 (FundE (\sl rl rs -> fundAppRE sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der df (funF sl rl rs) (funU sl rl rs)))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ETLam tm k body) _ ff (LTyTLamIdx lwik kb de) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundEFixFree sig rt ws ls lr (EType (KTy a) : g) body b ff de of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundEFixFree sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b ff de of
             PassC1Fund0Ok (Is rb) pb fb ->
-                PassC1Fund0Ok (Is (RBox rb)) (PETLam pb) (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb fb))
+                PassC1Fund0Ok (Is (RBox rb)) (PETLam pb) (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm h a body b rb rs kb fb))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ ff der@(LTyTAppIdx df _) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case passC1FundEFixFree sig rt ws ls lr g f (TAll tm mf (KTy a) b) ff df of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case passC1FundEFixFree sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) ff df of
             PassC1Fund0Ok (Is rf) pf (FundE funF) ->
-                PassC1Fund0Ok (Is (RUnbox rf)) (PETApp pf) (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf a b rs der df (funF sl rl rs)))
+                PassC1Fund0Ok (Is (RUnbox rf)) (PETApp pf) (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf h a b rs der df (funF sl rl rs)))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) ff (LTyCoLam _ _ _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundEFixFree sig rt ws ls lr (ECoer t1 t2 : g) body b ff de of
@@ -1269,7 +1282,7 @@ passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoAppR f rco) _ ff 
         Is (TCoArrR t1 t2 b) -> case passC1FundEFixFree sig rt ws ls lr g f (TCoArrR t1 t2 b) ff df of
             PassC1Fund0Ok (Is rf) pf (FundE funF) ->
                 PassC1Fund0Ok (Is (RCoApp rf)) (PECoAppR pf) (FundE (\sl rl rs -> fundCoAppRE sig rt ws rsig g sl f rf rco t1 t2 b rs der df (funF sl rl rs)))
-passC1FundEFixFree sig rt ws ls lr g (ECast e0 co) a ff (LTyCastPrim de hco) =
+passC1FundEFixFree sig rt ws ls lr g (ECast e0 co) a ff (LTyCastPrim de hco _) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case passC1FundEFixFree sig rt ws ls lr g e0 te ff de of
             PassC1Fund0Ok (Is r) pe (FundE fe) ->
@@ -1279,7 +1292,7 @@ passC1FundEFixFree sig rt ws ls lr g (ECast e0 co) a ff (LTyCast de hco kt2) =
         Is te -> case passC1FundEFixFree sig rt ws ls lr g e0 te ff de of
             PassC1Fund0Ok (Is r) pe (FundE fe) ->
                 PassC1Fund0Ok (Is r) (PECast pe) (FundE (\sl rl rs -> fundCastE sig rt ws ls lr g sl e0 r co te a rs de hco kt2 (fe sl rl rs)))
-passC1FundEFixFree sig rt ws ls lr g (ECastR e0 rco) a ff (LTyCastRPrim de hrco) =
+passC1FundEFixFree sig rt ws ls lr g (ECastR e0 rco) a ff (LTyCastRPrim de hrco _) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case passC1FundEFixFree sig rt ws ls lr g e0 te ff de of
             PassC1Fund0Ok (Is r) pe (FundE fe) ->
@@ -1320,46 +1333,47 @@ passC1FundEFixFree sig rt ws ls lr g (ECaseLit e0 r ks arms def) _ ff (LTyCaseLi
                                 (Is (RCaseLit re ks rarms rdef))
                                 (PECaseLit pe parms pdef)
                                 (FundE (\sl rl rs -> fundCaseLitE sig rt ws g sl rl p e0 r ks arms def re rarms rdef rs de (fe sl rl rs) lits fdef))
-passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ ff (LTyCase _ de ld lka _ lalts) =
+passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ ff (LTyCase _ de ld lka hrW lalts) =
     let ffe = andBoolL (hasNoFix e0) (hasNoFixList alts) ff
         ffas = andBoolR (hasNoFix e0) (hasNoFixList alts) ff
-     in case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
-            Is2 d ts -> case passC1FundEFixFree sig rt ws ls lr g e0 (tConApp d ts) ffe de of
-                PassC1Fund0Ok (Is re) pe (FundE fe) -> case lalts of
-                    LAltsNil ->
-                        PassC1Fund0Ok
-                            (Is (RCase re []))
-                            (PECase pe PENil)
-                            (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 r [] [] d ts re rs de ld lka (fe sl rl rs) AENil))
-                    LAltsCons sm da LAltsNil -> case alts of
-                        [alt] ->
-                            let ffa = andBoolL (hasNoFix alt) True ffas
-                             in case typeOfD sig g alt (logicalToHasType sig da) of
-                                    Is ta -> case passC1FundEFixFree sig rt ws ls lr g alt ta ffa da of
-                                        PassC1Fund0Ok (Is ra) pa fa -> case lookupVal sig ld of
-                                            Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
-                                                Just nf ->
+     in case runtimeHeadH hrW of
+            Is hr -> case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
+                Is2 d ts -> case passC1FundEFixFree sig rt ws ls lr g e0 (tConApp d ts) ffe de of
+                    PassC1Fund0Ok (Is re) pe (FundE fe) -> case lalts of
+                        LAltsNil ->
+                            PassC1Fund0Ok
+                                (Is (RCase re []))
+                                (PECase pe PENil)
+                                (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 hr r [] [] d ts re rs de ld lka (fe sl rl rs) AENil))
+                        LAltsCons sm da LAltsNil -> case alts of
+                            [alt] ->
+                                let ffa = andBoolL (hasNoFix alt) True ffas
+                                 in case typeOfD sig g alt (logicalToHasType sig da) of
+                                        Is ta -> case passC1FundEFixFree sig rt ws ls lr g alt ta ffa da of
+                                            PassC1Fund0Ok (Is ra) pa fa -> case lookupVal sig ld of
+                                                Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
+                                                    Just nf ->
+                                                        PassC1Fund0Ok
+                                                            (Is (rApplyOrd (slotOrder slots) ra []))
+                                                            (PECaseProof (slotOrder slots) pe pa)
+                                                            (FundE (\sl rl rs -> fundCaseProofE sig rt ws ls rsig g sl rl q e0 hr r alt ra slots d ts re rs de ld lka nf (fe sl rl rs) (AECons sm da fa AENil)))
+                                                    Nothing ->
+                                                        PassC1Fund0Ok
+                                                            (Is (RCase re [ra]))
+                                                            (PECase pe (PECons pa PENil))
+                                                            (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 hr r [alt] [ra] d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa AENil)))
+                        LAltsCons sm da rest@(LAltsCons _ _ _) -> case alts of
+                            (alt : alts') ->
+                                let ffa = andBoolL (hasNoFix alt) (hasNoFixList alts') ffas
+                                    ffr = andBoolR (hasNoFix alt) (hasNoFixList alts') ffas
+                                 in case typeOfD sig g alt (logicalToHasType sig da) of
+                                        Is ta -> case passC1FundEFixFree sig rt ws ls lr g alt ta ffa da of
+                                            PassC1Fund0Ok (Is ra) pa fa -> case passC1AltsEFixFree sig rt ws ls lr g alts' ffr rest of
+                                                PassC1AltsOk (Is ralts') pas' aes' ->
                                                     PassC1Fund0Ok
-                                                        (Is (rApplyOrd (slotOrder slots) ra []))
-                                                        (PECaseProof (slotOrder slots) pe pa)
-                                                        (FundE (\sl rl rs -> fundCaseProofE sig rt ws ls rsig g sl rl q e0 r alt ra slots d ts re rs de ld lka nf (fe sl rl rs) (AECons sm da fa AENil)))
-                                                Nothing ->
-                                                    PassC1Fund0Ok
-                                                        (Is (RCase re [ra]))
-                                                        (PECase pe (PECons pa PENil))
-                                                        (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 r [alt] [ra] d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa AENil)))
-                    LAltsCons sm da rest@(LAltsCons _ _ _) -> case alts of
-                        (alt : alts') ->
-                            let ffa = andBoolL (hasNoFix alt) (hasNoFixList alts') ffas
-                                ffr = andBoolR (hasNoFix alt) (hasNoFixList alts') ffas
-                             in case typeOfD sig g alt (logicalToHasType sig da) of
-                                    Is ta -> case passC1FundEFixFree sig rt ws ls lr g alt ta ffa da of
-                                        PassC1Fund0Ok (Is ra) pa fa -> case passC1AltsEFixFree sig rt ws ls lr g alts' ffr rest of
-                                            PassC1AltsOk (Is ralts') pas' aes' ->
-                                                PassC1Fund0Ok
-                                                    (Is (RCase re (ra : ralts')))
-                                                    (PECase pe (PECons pa pas'))
-                                                    (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 r (alt : alts') (ra : ralts') d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa aes')))
+                                                        (Is (RCase re (ra : ralts')))
+                                                        (PECase pe (PECons pa pas'))
+                                                        (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 hr r (alt : alts') (ra : ralts') d ts re rs de ld lka (fe sl rl rs) (AECons sm da fa aes')))
 passC1FundEFixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ECaseR q i e0 co r alts) _ ff der@(LTyCaseR _ de _ hco ld lka _ lalts) =
     let ffe = andBoolL (hasNoFix e0) (hasNoFixList alts) ff
         ffas = andBoolR (hasNoFix e0) (hasNoFixList alts) ff
@@ -1407,11 +1421,12 @@ passC1FundE1FixFree _ _ _ _ _ g (EVar x) _ _ (LTyVar l _) =
     PassC1Fund1Ok (Is (RVar x)) PEVar (FundE1 (\sl _ rs -> fundVarE1 g sl x rs l))
 passC1FundE1FixFree sig rt ws _ lr g (EAbsurd t co) _ _ der@(LTyAbsurd _ _ _) =
     PassC1Fund1Ok (Is RAbsurd) PEAbsurd (FundE1 (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der))
-passC1FundE1FixFree sig rt ws ls lr g (ELam tm mp a body) _ ff (LTyLam _ ka de fr) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1FixFree sig rt ws ls lr (ETerm a : g) body b ff de of
-            PassC1Fund1Ok (Is rb) pb fb ->
-                PassC1Fund1Ok (Is (RLam rb)) (PELam pb) (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp a body b rb rs ka fr fb))
+passC1FundE1FixFree sig rt ws ls lr g (ELam tm mp a body) ty ff (LTyLam _ ka de fr _) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case passC1FundE1FixFree sig rt ws ls lr (ETerm a : g) body b ff de of
+                PassC1Fund1Ok (Is rb) pb fb ->
+                    PassC1Fund1Ok (Is (RLam rb)) (PELam pb) (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
 passC1FundE1FixFree sig rt ws ls lr g (ELamR tm vis mp a body) _ ff (LTyLamR _ _ _ de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundE1FixFree sig rt ws ls lr (ERet a : g) body b ff de of
@@ -1419,15 +1434,15 @@ passC1FundE1FixFree sig rt ws ls lr g (ELamR tm vis mp a body) _ ff (LTyLamR _ _
                 PassC1Fund1Ok (Is (RLam rb)) (PELamR pb) (FundE1 (\sl rl rs -> fundLamRE1 sig rt sl rl tm vis mp a body b rb rs fb))
 passC1FundE1FixFree sig rt ws ls lr g (EApp f u) b ff der@(LTyApp df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) ->
-            case passC1FundE1FixFree sig rt ws ls lr g f (TArr tm mf mp a b) (andBoolL (hasNoFix f) (hasNoFix u) ff) df of
+        Is (TArr tm mf mp h1 h2 a _) ->
+            case passC1FundE1FixFree sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) (andBoolL (hasNoFix f) (hasNoFix u) ff) df of
                 PassC1Fund1Ok (Is rf) pf (FundE1 funF) ->
                     case passC1FundEFixFree sig rt ws ls lr g u a (andBoolR (hasNoFix f) (hasNoFix u) ff) de of
                         PassC1Fund0Ok (Is ru) pu (FundE funU) ->
                             PassC1Fund1Ok
                                 (Is (RApp rf ru))
                                 (PEApp pf pu)
-                                (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp a b rs der (funF sl rl rs) (funU sl rl rs)))
+                                (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (funF sl rl rs) (funU sl rl rs)))
 passC1FundE1FixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ ff der@(LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TPi tm vis mp a b) ->
@@ -1440,29 +1455,29 @@ passC1FundE1FixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ ff der@
                                 (PEApp pf pu)
                                 (FundE1 (\sl rl rs -> fundAppRE1 sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der de (funF sl rl rs) (funU sl rl rs)))
 passC1FundE1FixFree sig rt ws ls lr g (ETLam tm k body) _ ff (LTyTLamIdx lwik _ de) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1FixFree sig rt ws ls lr (EType (KTy a) : g) body b ff de of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundE1FixFree sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b ff de of
             PassC1Fund1Ok (Is rb) pb fb ->
-                PassC1Fund1Ok (Is (RBox rb)) (PETLam pb) (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm a body b rb rs fb))
+                PassC1Fund1Ok (Is (RBox rb)) (PETLam pb) (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm h a body b rb rs fb))
 passC1FundE1FixFree sig rt ws ls lr g (ETLam tm _ body) _ ff (LTyTLamType _ de) =
-    case typeOfD sig (EType KType : g) body (logicalToHasType sig de) of
-        Is b -> case passC1FundE1FixFree sig rt ws ls lr (EType KType : g) body b ff de of
+    case typeOfD sig (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body (logicalToHasType sig de) of
+        Is b -> case passC1FundE1FixFree sig rt ws ls lr (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body b ff de of
             PassC1Fund1Ok (Is rb) pb fb ->
                 PassC1Fund1Ok (Is (RBox rb)) (PETLam pb) (FundE1 (\sl rl rs -> fundTLamTypeE1 sig rt sl rl tm body b rb rs fb))
 passC1FundE1FixFree sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ ff der@(LTyTAppIdx df kt) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case passC1FundE1FixFree sig rt ws ls lr g f (TAll tm mf (KTy a) b) ff df of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case passC1FundE1FixFree sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) ff df of
             PassC1Fund1Ok (Is rf) pf (FundE1 funF) ->
-                PassC1Fund1Ok (Is (RUnbox rf)) (PETApp pf) (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf a b rs der kt (funF sl rl rs)))
+                PassC1Fund1Ok (Is (RUnbox rf)) (PETApp pf) (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf h a b rs der kt (funF sl rl rs)))
 passC1FundE1FixFree sig rt ws ls lr g (ETApp f t) _ ff der@(LTyTAppType df kt) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf KType b) -> case passC1FundE1FixFree sig rt ws ls lr g f (TAll tm mf KType b) ff df of
-            PassC1Fund1Ok (Is rf) pf (FundE1 funF) ->
-                PassC1Fund1Ok (Is (RUnbox rf)) (PETApp pf) (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (funF sl rl rs)))
+        Is (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) ->
+            case passC1FundE1FixFree sig rt ws ls lr g f (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) ff df of
+                PassC1Fund1Ok (Is rf) pf (FundE1 funF) ->
+                    PassC1Fund1Ok (Is (RUnbox rf)) (PETApp pf) (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (funF sl rl rs)))
 passC1FundE1FixFree sig rt ws ls lr g (ECoLam t1 t2 body) (TCoArr k1 k2 _ _ _) ff (LTyCoLam _ _ _ _ _ de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> case passC1FundE1FixFree sig rt ws ls lr (ECoer t1 t2 : g) body b ff de of
@@ -1541,8 +1556,8 @@ passC1AltsEFixFree ::
     LeastRoles sig rt ->
     foreach (g :: List Entry) (alts :: List Expr) ->
     FixFreeList alts ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    PassC1AltsOk sig rt g q alts cs ts r
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    PassC1AltsOk sig rt g q alts cs ts hr r
 passC1AltsEFixFree _ _ _ _ _ _ [] _ LAltsNil = PassC1AltsOk (Is []) PENil AENil
 passC1AltsEFixFree sig rt ws ls lr g (alt : alts) ff (LAltsCons sm da rest) =
     case typeOfD sig g alt (logicalToHasType sig da) of
@@ -1589,7 +1604,7 @@ passC1SlotsEFixFree sig rt ws ls lr g (e : es) ff (LSlotsPrim de rest) =
         Is te -> case passC1FundEFixFree sig rt ws ls lr g e te (andBoolL (hasNoFix e) (hasNoFixList es) ff) de of
             PassC1Fund0Ok (Is r) pe fe -> case passC1SlotsEFixFree sig rt ws ls lr g es (andBoolR (hasNoFix e) (hasNoFixList es) ff) rest of
                 PassC1SlotsOk (Is rs) pes sih -> PassC1SlotsOk (Is (r : rs)) (PECons pe pes) (SEPrim de fe sih)
-passC1SlotsEFixFree sig rt ws ls lr g (e : es) ff (LSlotsField de rest) =
+passC1SlotsEFixFree sig rt ws ls lr g (e : es) ff (LSlotsField _ de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
         Is te -> case passC1FundEFixFree sig rt ws ls lr g e te (andBoolL (hasNoFix e) (hasNoFixList es) ff) de of
             PassC1Fund0Ok (Is r) pe fe -> case passC1SlotsEFixFree sig rt ws ls lr g es (andBoolR (hasNoFix e) (hasNoFixList es) ff) rest of
@@ -1647,7 +1662,7 @@ slotsTypesC1 (SlotsEq _ rest) = slotsTypesC1 rest
 slotsTypesC1 (SlotsEqR _ rest) = slotsTypesC1 rest
 slotsTypesC1 (SlotsPrim de rest) = FTC1Cons de (slotsTypesC1 rest)
 slotsTypesC1 (SlotsSizeOrd _ rest) = slotsTypesC1 rest
-slotsTypesC1 (SlotsField de rest) = FTC1Cons de (slotsTypesC1 rest)
+slotsTypesC1 (SlotsField _ de rest) = FTC1Cons de (slotsTypesC1 rest)
 
 -- | A source reduction to @v@ through cast layers.
 type CastPathC1 :: Sig -> Expr -> Expr -> Type

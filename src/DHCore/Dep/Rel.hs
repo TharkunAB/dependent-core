@@ -12,13 +12,20 @@ module DHCore.Dep.Rel (
     toIrrelAlts (..),
     toIrrelAltsR (..),
     toIrrelLitBranches (..),
+    toIrrelUTuple (..),
+    toIrrelUSumAlts (..),
     relWkWfKind (..),
+    wfKindValHead (..),
     relWkWfResultKind (..),
     relWkKind (..),
     relWkKArgs (..),
+    relWkKRepTys (..),
+    relWkKUTupleTys (..),
     relWkKCo (..),
     relWkCo (..),
     relWkRCo (..),
+    relWkRCoList (..),
+    relWkRuntime (..),
     relWkSubMult (..),
     relWkSizeOrd (..),
     relWkSizeSub (..),
@@ -30,10 +37,14 @@ module DHCore.Dep.Rel (
     relWkTrace (..),
     rxTy (..),
     rxKind (..),
+    rxKRepTys (..),
+    rxKUTupleTys (..),
     rxWfResultKind (..),
     rxKArgs (..),
     rxCo (..),
     rxRCo (..),
+    rxRCoList (..),
+    rxRuntime (..),
     rxSubMult (..),
     rxSizeOrd (..),
     rxSizeSub (..),
@@ -63,6 +74,7 @@ toIrrel (TyVar l) = TyVar l
 toIrrel (TyVarR l) = TyVarR l
 toIrrel (TyVarTR l) = TyVarTR l
 toIrrel (TyIdxFamily l ka kr) = TyIdxFamily l ka kr
+toIrrel (TyRepIndex iri kt) = TyRepIndex iri kt
 toIrrel TyMatch = TyMatch
 toIrrel TyMultOne = TyMultOne
 toIrrel TyMultMany = TyMultMany
@@ -73,7 +85,7 @@ toIrrel (TySizeMax di dj) = TySizeMax (toIrrel di) (toIrrel dj)
 toIrrel (TySizeFin di) = TySizeFin (toIrrel di)
 toIrrel TySizeInfty = TySizeInfty
 toIrrel TyLit = TyLit
-toIrrel (TyLam kpi ka de fr) = TyLam kpi ka (toIrrel de) fr
+toIrrel (TyLam kpi cr ka de fr kb) = TyLam kpi cr ka (toIrrel de) fr kb
 toIrrel (TyLamR kpi ka kb de) = TyLamR kpi ka kb (toIrrel de)
 toIrrel (TyApp df de) = TyApp (toIrrel df) (toIrrel de)
 toIrrel (TyAppR df de) = TyAppR (toIrrel df) (toIrrel de)
@@ -91,11 +103,7 @@ toIrrel (TyUnpackCase d ts k p l ka kr arms) = TyUnpackCase d ts k (toIrrel p) l
 toIrrel (TyUnpackPack kpi r dp db) = TyUnpackPack kpi r (toIrrel dp) (toIrrel db)
 toIrrel (TyCoApp df dco) = TyCoApp (toIrrel df) dco
 toIrrel (TyCoAppR df dco) = TyCoAppR (toIrrel df) dco
-toIrrel (TyCastPrim de d) = TyCastPrim (toIrrel de) d
 toIrrel (TyCast de c kt) = TyCast (toIrrel de) c kt
-toIrrel (TyCastSolo de d kf) = TyCastSolo (toIrrel de) d kf
-toIrrel (TyCastRSolo de d kf) = TyCastRSolo (toIrrel de) d kf
-toIrrel (TyCastRPrim de d) = TyCastRPrim (toIrrel de) d
 toIrrel (TyCastR de d kt) = TyCastR (toIrrel de) d kt
 toIrrel (TySubMult de sc) = TySubMult (toIrrel de) sc
 toIrrel (TyCon ld lc kts slotsOk) = TyCon ld lc kts (toIrrelSlots slotsOk)
@@ -103,6 +111,12 @@ toIrrel (TyCaseMatch de kr dm du) = TyCaseMatch (toIrrel de) kr (toIrrel dm) (to
 toIrrel (TySolo ka de) = TySolo ka (toIrrel de)
 toIrrel (TyCaseSolo mult de da kr) = TyCaseSolo mult (toIrrel de) (toIrrel da) kr
 toIrrel (TyIntAdd da db) = TyIntAdd (toIrrel da) (toIrrel db)
+toIrrel (TyPrimOp1 da) = TyPrimOp1 (toIrrel da)
+toIrrel (TyPrimOp2 da db) = TyPrimOp2 (toIrrel da) (toIrrel db)
+toIrrel (TyUTuple us) = TyUTuple (toIrrelUTuple us)
+toIrrel (TyCaseUTuple de ku kr darm) = TyCaseUTuple (toIrrel de) ku kr (toIrrel darm)
+toIrrel (TyUSum ku li de) = TyUSum ku li (toIrrel de)
+toIrrel (TyCaseUSum de ku kr arms) = TyCaseUSum (toIrrel de) ku kr (toIrrelUSumAlts arms)
 toIrrel (TyCaseLit de result valid ds df) = TyCaseLit (toIrrel de) result valid (toIrrelLitBranches ds) (toIrrel df)
 toIrrel (TyCase kq de ld kts kr alts) = TyCase kq (toIrrel de) ld kts kr (toIrrelAlts alts)
 toIrrel (TyCaseR kq de ki co ld kts kr alts) = TyCaseR kq (toIrrel de) ki co ld kts kr (toIrrelAltsR alts)
@@ -126,10 +140,10 @@ toIrrelSlots (SlotsEq dk rest) = SlotsEq dk (toIrrelSlots rest)
 toIrrelSlots (SlotsEqR dk rest) = SlotsEqR dk (toIrrelSlots rest)
 toIrrelSlots (SlotsPrim de rest) = SlotsPrim (toIrrel de) (toIrrelSlots rest)
 toIrrelSlots (SlotsSizeOrd dev rest) = SlotsSizeOrd dev (toIrrelSlots rest)
-toIrrelSlots (SlotsField de rest) = SlotsField (toIrrel de) (toIrrelSlots rest)
+toIrrelSlots (SlotsField kf de rest) = SlotsField kf (toIrrel de) (toIrrelSlots rest)
 
 -- | Lift ordinary match alternatives into the erased evaluation mode.
-toIrrelAlts :: AltsOkM m sig g q alts cs ts res -> AltsOkM Irrel sig g q alts cs ts res
+toIrrelAlts :: AltsOkM m sig g q alts cs ts hr res -> AltsOkM Irrel sig g q alts cs ts hr res
 toIrrelAlts AltsNil = AltsNil
 toIrrelAlts (AltsCons sm dx dxs) = AltsCons sm (toIrrel dx) (toIrrelAlts dxs)
 
@@ -143,6 +157,16 @@ toIrrelAltsR (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (toIrrel dx) (
 toIrrelLitBranches :: LitBranchesM m sig g ks es t -> LitBranchesM Irrel sig g ks es t
 toIrrelLitBranches LBNil = LBNil
 toIrrelLitBranches (LBCons de ds) = LBCons (toIrrel de) (toIrrelLitBranches ds)
+
+-- | Lift unboxed-tuple element typing into the erased evaluation mode.
+toIrrelUTuple :: UTupleExprsOkM m sig g rs ts es -> UTupleExprsOkM Irrel sig g rs ts es
+toIrrelUTuple UTupleNil = UTupleNil
+toIrrelUTuple (UTupleCons kr kt de rest) = UTupleCons kr kt (toIrrel de) (toIrrelUTuple rest)
+
+-- | Lift unboxed-sum alternatives into the erased evaluation mode.
+toIrrelUSumAlts :: USumAltsOkM m sig g rs ts hr r arms -> USumAltsOkM Irrel sig g rs ts hr r arms
+toIrrelUSumAlts USumAltsNil = USumAltsNil
+toIrrelUSumAlts (USumAltsCons da rest) = USumAltsCons (toIrrel da) (toIrrelUSumAlts rest)
 
 -- | A kind well-formedness derivation holds in @Rel(Γ)@.
 relWkWfKind :: foreach (g :: List Entry) -> WfKind sig g k -> WfKind sig (relCtx g) k
@@ -160,6 +184,14 @@ relWkKind g d = rxKind (relaxAll g) d
 relWkKArgs :: foreach (g :: List Entry) -> KArgs sig g ts ks env -> KArgs sig (relCtx g) ts ks env
 relWkKArgs g d = rxKArgs (relaxAll g) d
 
+-- | Representation list kinding holds in @Rel(Γ)@.
+relWkKRepTys :: foreach (g :: List Entry) -> KRepTys sig g rs -> KRepTys sig (relCtx g) rs
+relWkKRepTys g d = rxKRepTys (relaxAll g) d
+
+-- | Unboxed tuple/sum element kinding holds in @Rel(Γ)@.
+relWkKUTupleTys :: foreach (g :: List Entry) -> KUTupleTys sig g rs ts -> KUTupleTys sig (relCtx g) rs ts
+relWkKUTupleTys g d = rxKUTupleTys (relaxAll g) d
+
 -- | A kind coercion derivation holds in @Rel(Γ)@.
 relWkKCo :: foreach (g :: List Entry) -> KCoHas sig g kco k1 k2 -> KCoHas sig (relCtx g) kco k1 k2
 relWkKCo g d = rxKCo (relaxAll g) d
@@ -171,6 +203,14 @@ relWkCo g d = rxCo (relaxAll g) d
 -- | A representational coercion derivation holds in @Rel(Γ)@.
 relWkRCo :: foreach (g :: List Entry) -> RCoHas sig g rco t1 t2 -> RCoHas sig (relCtx g) rco t1 t2
 relWkRCo g d = rxRCo (relaxAll g) d
+
+-- | A representational coercion list holds in @Rel(Γ)@.
+relWkRCoList :: foreach (g :: List Entry) -> RCoList sig g rcos ts1 ts2 -> RCoList sig (relCtx g) rcos ts1 ts2
+relWkRCoList g d = rxRCoList (relaxAll g) d
+
+-- | A runtime type witness holds in @Rel(Γ)@.
+relWkRuntime :: foreach (g :: List Entry) -> RuntimeType sig g h t -> RuntimeType sig (relCtx g) h t
+relWkRuntime g d = rxRuntime (relaxAll g) d
 
 -- | A sub-multiplicity coercion derivation holds in @Rel(Γ)@.
 relWkSubMult :: foreach (g :: List Entry) -> SubMultHas sig g sc t1 t2 -> SubMultHas sig (relCtx g) sc t1 t2
@@ -208,22 +248,48 @@ relWkWitness g obs = rxWitness (relaxAll g) obs
 relWkTrace :: foreach (g :: List Entry) -> StepsTo sig g p q -> StepsTo sig (relCtx g) p q
 relWkTrace g tr = rxTrace (relaxAll g) tr
 
+-- | Extract the 'WfKindValHead' witness from a well-formed kind in @Rel(Γ)@.
+wfKindValHead :: foreach (g :: List Entry) -> WfKind sig g k -> WfKindValHead sig (relCtx g) k
+wfKindValHead _ (WfKTypeHead _) = WKHeadSort
+wfKindValHead g (WfKTy kr ka) = WKHeadVal (RuntimeType (relWkKind g kr) (relWkKind g ka))
+wfKindValHead _ (WfKFun _ _ _ _) = WKHeadFun
+wfKindValHead _ (WfKCoFun _ _ _ _) = WKHeadCoFun
+
 -- | Kind well-formedness in a relaxed context.
 rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
-rxWfKind _ WfKType = WfKType
-rxWfKind _ WfKPrimIndex = WfKPrimIndex
-rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
+rxWfKind r (WfKTypeHead kr) = WfKTypeHead (rxKind r kr)
+rxWfKind r (WfKTy kr ka) = WfKTy (rxKind r kr) (rxKind r ka)
 rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
 rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWfKind (RSame r) wk2) trk
 
 -- | Result-kind well-formedness in a relaxed context.
 rxWfResultKind :: Relax g g' -> WfResultKind sig g k -> WfResultKind sig g' k
 rxWfResultKind r (WRKBind wk) = WRKBind (rxWfKind r wk)
-rxWfResultKind _ WRKUnboxed = WRKUnboxed
-rxWfResultKind r (WRKSoloIndex hf) = WRKSoloIndex (rxKind r hf)
+rxWfResultKind _ WRKSort = WRKSort
+
+-- | Representation-list kinding in a relaxed context.
+rxKRepTys :: Relax g g' -> KRepTys sig g rs -> KRepTys sig g' rs
+rxKRepTys _ KRepTysNil = KRepTysNil
+rxKRepTys r (KRepTysCons kr rest) = KRepTysCons (rxKind r kr) (rxKRepTys r rest)
+
+-- | Unboxed tuple/sum element kinding in a relaxed context.
+rxKUTupleTys :: Relax g g' -> KUTupleTys sig g rs ts -> KUTupleTys sig g' rs ts
+rxKUTupleTys _ KUTupleTysNil = KUTupleTysNil
+rxKUTupleTys r (KUTupleTysCons kr kt rest) = KUTupleTysCons (rxKind r kr) (rxKind r kt) (rxKUTupleTys r rest)
 
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
+rxKind r (KTypeHead kr) = KTypeHead (rxKind r kr)
+rxKind _ KLevity = KLevity
+rxKind _ KLevVal = KLevVal
+rxKind _ KRuntimeRep = KRuntimeRep
+rxKind r (KRepBoxed kl) = KRepBoxed (rxKind r kl)
+rxKind _ KRepScalar = KRepScalar
+rxKind r (KRepTuple krs) = KRepTuple (rxKRepTys r krs)
+rxKind r (KRepSum krs) = KRepSum (rxKRepTys r krs)
+rxKind r (KStatePrim ks) = KStatePrim (rxKind r ks)
+rxKind r (KUTuple kts) = KUTuple (rxKUTupleTys r kts)
+rxKind r (KUSum kts) = KUSum (rxKUTupleTys r kts)
 rxKind _ KMatchability = KMatchability
 rxKind _ KMultiplicity = KMultiplicity
 rxKind _ KMultOne = KMultOne
@@ -241,20 +307,23 @@ rxKind r (KSizeLe ki kj) = KSizeLe (rxKind r ki) (rxKind r kj)
 rxKind r (KSizeSub ka kb) = KSizeSub (rxKind r ka) (rxKind r kb)
 rxKind r (KDelayed kmf ki kf) = KDelayed (rxKind r kmf) (rxKind r ki) (rxKind r kf)
 rxKind r (KSizeArr kp kb) = KSizeArr (rxKind r kp) (rxKind r kb)
-rxKind r (KVarT l) = case lookupRelax r l of
-    RLSame l' -> KVarT l'
-    RLRel l' -> KVarTR l'
-rxKind r (KVarTR l) = case lookupRelax r l of
-    RLSame l' -> KVarTR l'
-rxKind r (KVarR l) = case lookupRelax r l of
-    RLSame l' -> KVarR l'
-rxKind r (KVarO l) = case lookupRelax r l of
-    RLSame l' -> KVarO l'
+rxKind r (KVarT l wh) = case relaxRel r of
+    Refl -> case lookupRelax r l of
+        RLSame l' -> KVarT l' wh
+        RLRel l' -> case wh of
+            WKHeadVal rt -> KVarTR l' rt
+rxKind r (KVarTR l rt) = case relaxRel r of
+    Refl -> case lookupRelax r l of
+        RLSame l' -> KVarTR l' rt
+rxKind r (KVarR l rt) = case relaxRel r of
+    Refl -> case lookupRelax r l of
+        RLSame l' -> KVarR l' rt
+rxKind r (KVarO l rt) = case relaxRel r of
+    Refl -> case lookupRelax r l of
+        RLSame l' -> KVarO l' rt
 rxKind _ KPrim = KPrim
 rxKind r (KSolo ka) = KSolo (rxKind r ka)
-rxKind r (KArrSolo km kp ka kb) = KArrSolo (rxKind r km) (rxKind r kp) (rxKind r ka) (rxKind r kb)
-rxKind r (KArrPrim km kpi ka) = KArrPrim (rxKind r km) (rxKind r kpi) (rxKind r ka)
-rxKind r (KArr km kpi ka kb) = KArr (rxKind r km) (rxKind r kpi) (rxKind r ka) (rxKind r kb)
+rxKind r (KArr km kpi kr1 kr2 ka kb) = KArr (rxKind r km) (rxKind r kpi) (rxKind r kr1) (rxKind r kr2) (rxKind r ka) (rxKind r kb)
 rxKind r (KAll km wk kb) = KAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KExists wk kb) = KExists (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi canonical kpi ka kb) = KPi canonical (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) kb)
@@ -268,8 +337,8 @@ rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
 rxKind r (KCApp hf dco trk) = case relaxRel r of Refl -> KCApp (rxKind r hf) dco trk
 rxKind r (KCast shk ht hkco) = KCast shk (rxKind r ht) (rxKCo r hkco)
 rxKind r (KPro ld kts lc fo kfs) = KPro ld (rxKArgs r kts) lc fo (rxKFields r kfs)
-rxKind r (KTm de eq) = case relaxRel r of
-    Refl -> KTm de eq
+rxKind r (KTm de rt eq) = case relaxRel r of
+    Refl -> KTm de rt eq
 
 -- | 'rxKind' on the arguments of a datatype.
 rxKArgs :: Relax g g' -> KArgs sig g ts ks env -> KArgs sig g' ts ks env
@@ -279,7 +348,7 @@ rxKArgs r (KArgsCons k ks) = KArgsCons (rxKind r k) (rxKArgs r ks)
 -- | 'rxKind' on the index terms of a promoted constructor.
 rxKFields :: Relax g g' -> KFields sig g ts fs env -> KFields sig g' ts fs env
 rxKFields _ KFieldsNil = KFieldsNil
-rxKFields r (KFieldsCons k ks) = KFieldsCons (rxKind r k) (rxKFields r ks)
+rxKFields r (KFieldsCons kf k ks) = case relaxRel r of Refl -> KFieldsCons kf (rxKind r k) (rxKFields r ks)
 
 -- | Context relaxation preserves nominal head matchability.
 rxMatchHeads :: Relax g g' -> MatchHeads sig g f1 f2 -> MatchHeads sig g' f1 f2
@@ -292,6 +361,7 @@ rxKCo r (KCRefl w) = KCRefl (rxWfKind r w)
 rxKCo r (KCSym d) = KCSym (rxKCo r d)
 rxKCo r (KCTrans d1 d2) = KCTrans (rxKCo r d1) (rxKCo r d2)
 rxKCo r (KCTy w1 w2 d) = KCTy (rxWfKind r w1) (rxWfKind r w2) (rxCo r d)
+rxKCo r (KCTySort w1 w2 d) = KCTySort (rxWfKind r w1) (rxWfKind r w2) (rxCo r d)
 rxKCo r (KCFun skt dm km1 km2 dk1 wk1 wk2 wkb1 wkb2 t1 t2 dk2) =
     KCFun
         skt
@@ -355,7 +425,7 @@ rxCo r (CCall cs d1 d2) = case relaxRel r of
 rxCo r (CMultMul c1 c2 kp1 kp2 kq1 kq2) = CMultMul (rxCo r c1) (rxCo r c2) (rxKind r kp1) (rxKind r kp2) (rxKind r kq1) (rxKind r kq2)
 rxCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (rxCo r d)
 rxCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (rxRCo r d)
-rxCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = CArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxCo r d2) (rxRuntime r rb1) (rxRuntime r rb2)
+rxCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 kb1 kb2) = CArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxCo r d1) (rxRuntime r ka1) (rxRuntime r ka2) (rxCo r d2) (rxRuntime r kb1) (rxRuntime r kb2)
 rxCo r (CAll km wk kb1 kb2 d) = CAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxCo (RSame r) d)
 rxCo r (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     CAllD
@@ -387,7 +457,7 @@ rxCo r (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
         ad
 rxCo r (CPiDom d) = CPiDom (rxCo r d)
 rxCo r (CDom v1 v2 d) = CDom v1 v2 (rxCo r d)
-rxCo r (CCod d hb1 hb2 skt) = CCod (rxCo r d) (rxKind r hb1) (rxKind r hb2) skt
+rxCo r (CCod d) = CCod (rxCo r d)
 rxCo r (CInst d darg kt1 kt2) = CInst (rxCo r d) (rxCo r darg) (rxKind r kt1) (rxKind r kt2)
 rxCo r (CInstR d darg kt1 kt2) = CInstR (rxCo r d) (rxCo r darg) (rxKind r kt1) (rxKind r kt2)
 rxCo r (CCoInst d d1 d2) = CCoInst (rxCo r d) (rxCo r d1) (rxCo r d2)
@@ -397,8 +467,9 @@ rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = CFieldR (rxRCo r d)
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CKindDom d) = CKindDom (rxKCo r d)
-rxCo r (CLam kpi da ka1 ka2 db du1 fr1 du2 fr2) = case relaxRel r of
-    Refl -> CLam (rxKind r kpi) (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) du1 fr1 du2 fr2
+rxCo r (CKindDomSort d) = CKindDomSort (rxKCo r d)
+rxCo r (CLam kpi da cr1 cr2 ka1 ka2 db du1 fr1 kb1 du2 fr2 kb2) = case relaxRel r of
+    Refl -> CLam (rxKind r kpi) (rxCo r da) cr1 cr2 (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) du1 fr1 (rxRuntime r kb1) du2 fr2 (rxRuntime r kb2)
 rxCo r (CLamR v kpi da ka1 ka2 db kr1 du1 kr2 du2) = case relaxRel r of
     Refl -> CLamR v (rxKind r kpi) (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) kr1 du1 kr2 du2
 rxCo r (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) = case relaxRel r of
@@ -410,7 +481,23 @@ rxCo r (CFix da ka1 ka2 db du1 du2) = case relaxRel r of
 rxCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) = case relaxRel r of
     Refl -> CLet (rxKind r kpi) (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo r de) dv1 dv2 (rxCo (RSame r) db) du1 fr1 li1 du2 fr2 li2
 rxCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) = case relaxRel r of
-    Refl -> CAbsurd (rxCo r dr) (rxKind r kr1) (rxKind r kr2) d1 ap1 d2 ap2
+    Refl -> CAbsurd (rxCo r dr) (rxRuntime r kr1) (rxRuntime r kr2) d1 ap1 d2 ap2
+rxCo r (CTypeHead d kr1 kr2) = CTypeHead (rxCo r d) (rxKind r kr1) (rxKind r kr2)
+rxCo r (CTypeHeadRep d) = CTypeHeadRep (rxCo r d)
+rxCo r (CRepBoxed d kl1 kl2) = CRepBoxed (rxCo r d) (rxKind r kl1) (rxKind r kl2)
+rxCo r (CRepBoxedLev d) = CRepBoxedLev (rxCo r d)
+rxCo r (CRepTuple ds k1 k2) = CRepTuple (rxCoArgs r ds) (rxKRepTys r k1) (rxKRepTys r k2)
+rxCo r (CRepTupleNth d l1 l2) = CRepTupleNth (rxCo r d) l1 l2
+rxCo r (CRepSum ds k1 k2) = CRepSum (rxCoArgs r ds) (rxKRepTys r k1) (rxKRepTys r k2)
+rxCo r (CRepSumNth d l1 l2) = CRepSumNth (rxCo r d) l1 l2
+rxCo r (CStatePrim d ks1 ks2) = CStatePrim (rxCo r d) (rxKind r ks1) (rxKind r ks2)
+rxCo r (CStatePrimDom d) = CStatePrimDom (rxCo r d)
+rxCo r (CUTuple drs dts k1 k2) = CUTuple (rxCoArgs r drs) (rxCoArgs r dts) (rxKUTupleTys r k1) (rxKUTupleTys r k2)
+rxCo r (CUTupleRepNth d l1 l2) = CUTupleRepNth (rxCo r d) l1 l2
+rxCo r (CUTupleElemNth d l1 l2) = CUTupleElemNth (rxCo r d) l1 l2
+rxCo r (CUSum drs dts k1 k2) = CUSum (rxCoArgs r drs) (rxCoArgs r dts) (rxKUTupleTys r k1) (rxKUTupleTys r k2)
+rxCo r (CUSumRepNth d l1 l2) = CUSumRepNth (rxCo r d) l1 l2
+rxCo r (CUSumElemNth d l1 l2) = CUSumElemNth (rxCo r d) l1 l2
 rxCo r (CSizeUp d ki1 ki2) = CSizeUp (rxCo r d) (rxKind r ki1) (rxKind r ki2)
 rxCo r (CSizeUpDom d) = CSizeUpDom (rxCo r d)
 rxCo r (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = CSizeMax (rxCo r d1) (rxCo r d2) (rxKind r ki1) (rxKind r ki2) (rxKind r kj1) (rxKind r kj2)
@@ -448,7 +535,7 @@ rxRCo r (RCCoArrLR d) = RCCoArrLR (rxRCo r d)
 rxRCo r (RCVar l) = case lookupRelax r l of
     RLSame l' -> RCVar l'
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
-rxRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = RCArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxRCo r d1) (rxKind r ka1) (rxKind r ka2) (rxRCo r d2) (rxRuntime r rb1) (rxRuntime r rb2)
+rxRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 kb1 kb2) = RCArr (rxKind r km) (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxRCo r d1) (rxRuntime r ka1) (rxRuntime r ka2) (rxRCo r d2) (rxRuntime r kb1) (rxRuntime r kb2)
 rxRCo r (RCAll km wk kb1 kb2 d) = RCAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxRCo (RSame r) d)
 rxRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     RCAllD
@@ -486,6 +573,15 @@ rxRCo r (RCCoInstR d dco) = RCCoInstR (rxRCo r d) (rxRCo r dco)
 rxRCo r (RCField d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (rxSlotsOk r ok) eq1 eq2
 rxRCo r (RCSizeArr d1 d2 kp1 kp2 kb1 kb2) = RCSizeArr (rxCo r d1) (rxRCo r d2) (rxKind r kp1) (rxKind r kp2) (rxKind r kb1) (rxKind r kb2)
 rxRCo r (RCSizeArrCod d) = RCSizeArrCod (rxRCo r d)
+rxRCo r (RCUTuple drcos k1 k2) = RCUTuple (rxRCoList r drcos) (rxKUTupleTys r k1) (rxKUTupleTys r k2)
+rxRCo r (RCUTupleElem d l1 l2) = RCUTupleElem (rxRCo r d) l1 l2
+rxRCo r (RCUSum drcos k1 k2) = RCUSum (rxRCoList r drcos) (rxKUTupleTys r k1) (rxKUTupleTys r k2)
+rxRCo r (RCUSumElem d l1 l2) = RCUSumElem (rxRCo r d) l1 l2
+
+-- | 'rxRCo' on each coercion of a list.
+rxRCoList :: Relax g g' -> RCoList sig g rcos ts1 ts2 -> RCoList sig g' rcos ts1 ts2
+rxRCoList _ RCoListNil = RCoListNil
+rxRCoList r (RCoListCons d rest) = RCoListCons (rxRCo r d) (rxRCoList r rest)
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
@@ -500,16 +596,16 @@ rxSlotsOk _ SlotsNil = SlotsNil
 rxSlotsOk r (SlotsEx kx rest) = SlotsEx (rxKind r kx) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEqR dk rest) = SlotsEqR (rxRCo r dk) (rxSlotsOk r rest)
-rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsField kf de rest) = case relaxRel r of Refl -> SlotsField kf (rxTy r de) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsPrim de rest) = SlotsPrim (rxTy r de) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsSizeOrd dev rest) = SlotsSizeOrd (rxSizeOrd r dev) (rxSlotsOk r rest)
 
 -- | Sub-multiplicity coercions in a relaxed context.
 rxSubMult :: Relax g g' -> SubMultHas sig g sc t1 t2 -> SubMultHas sig g' sc t1 t2
 rxSubMult _ SMRefl = SMRefl
-rxSubMult r (SMOne km kw ka kb) = SMOne (rxKind r km) (rxKind r kw) (rxKind r ka) (rxRuntime r kb)
+rxSubMult r (SMOne km kw ka kb) = SMOne (rxKind r km) (rxKind r kw) (rxRuntime r ka) (rxRuntime r kb)
 rxSubMult r (SMArr km kpi ka1 ka2 kb1 kb2 sc1 sc2) =
-    SMArr (rxKind r km) (rxKind r kpi) (rxKind r ka1) (rxKind r ka2) (rxRuntime r kb1) (rxRuntime r kb2) (rxSubMult r sc1) (rxSubMult r sc2)
+    SMArr (rxKind r km) (rxKind r kpi) (rxRuntime r ka1) (rxRuntime r ka2) (rxRuntime r kb1) (rxRuntime r kb2) (rxSubMult r sc1) (rxSubMult r sc2)
 rxSubMult r (SMAll km wk kb1 kb2 sc) =
     SMAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxSubMult (RSame r) sc)
 rxSubMult r (SMPi c1 c2 kpi ka kb1 kb2 sc) =
@@ -587,6 +683,7 @@ rxCloseCoTargetOk r (CCTOkArr kmf kmp ka okTgt) =
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasTypeM m sig g e a -> HasTypeM m sig g' e a
 rxTy r (TyIdxFamily l ka kr) = TyIdxFamily l (rxKArgs r ka) (rxKind r kr)
+rxTy r (TyRepIndex iri kt) = TyRepIndex iri (rxKind r kt)
 rxTy _ TyMatch = TyMatch
 rxTy _ TyMultOne = TyMultOne
 rxTy _ TyMultMany = TyMultMany
@@ -603,7 +700,7 @@ rxTy r (TyVarR l) = case lookupRelax r l of
 rxTy r (TyVarTR l) = case lookupRelax r l of
     RLSame l' -> TyVarTR l'
 rxTy _ TyLit = TyLit
-rxTy r (TyLam kpi ka de fr) = TyLam (rxKind r kpi) (rxKind r ka) (rxTy (RSame r) de) fr
+rxTy r (TyLam kpi cr ka de fr kb) = TyLam (rxKind r kpi) cr (rxKind r ka) (rxTy (RSame r) de) fr (rxRuntime r kb)
 rxTy r (TyLamR kpi ka kb de) = TyLamR (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) kb) (rxTy (RSame r) de)
 rxTy r (TyApp df de) = TyApp (rxTy r df) (rxTy r de)
 rxTy r (TyAppR df de) = TyAppR (rxTy r df) (rxTy r de)
@@ -621,24 +718,26 @@ rxTy rel (TyUnpackCase d ts k p l ka kr arms) = TyUnpackCase d ts (rxKind rel k)
 rxTy rx (TyUnpackPack kpi r dp db) = TyUnpackPack (rxKind rx kpi) r (rxTy rx dp) (rxTy (RSame (RSame rx)) db)
 rxTy r (TyCoApp df dco) = TyCoApp (rxTy r df) (rxCo r dco)
 rxTy r (TyCoAppR df dco) = TyCoAppR (rxTy r df) (rxRCo r dco)
-rxTy r (TyCastPrim de d) = TyCastPrim (rxTy r de) (rxCo r d)
-rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxKind r kt)
-rxTy r (TyCastSolo de d kf) = TyCastSolo (rxTy r de) (rxCo r d) (rxKind r kf)
-rxTy r (TyCastRSolo de d kf) = TyCastRSolo (rxTy r de) (rxRCo r d) (rxKind r kf)
-rxTy r (TyCastRPrim de d) = TyCastRPrim (rxTy r de) (rxRCo r d)
-rxTy r (TyCastR de d kt) = TyCastR (rxTy r de) (rxRCo r d) (rxKind r kt)
+rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxRuntime r kt)
+rxTy r (TyCastR de d kt) = TyCastR (rxTy r de) (rxRCo r d) (rxRuntime r kt)
 rxTy r (TySubMult de sc) = TySubMult (rxTy r de) (rxSubMult r sc)
 rxTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (rxKArgs r kts) (rxSlotsOk r slotsOk)
 rxTy r (TyCaseMatch de kr dm du) = TyCaseMatch (rxTy r de) (rxRuntime r kr) (rxTy r dm) (rxTy r du)
 rxTy r (TySolo ka de) = TySolo (rxKind r ka) (rxTy r de)
-rxTy r (TyCaseSolo mult de da kr) = TyCaseSolo mult (rxTy r de) (rxTy r da) (rxKind r kr)
+rxTy r (TyCaseSolo mult de da kr) = TyCaseSolo mult (rxTy r de) (rxTy r da) (rxRuntime r kr)
 rxTy r (TyIntAdd da db) = TyIntAdd (rxTy r da) (rxTy r db)
+rxTy r (TyPrimOp1 da) = TyPrimOp1 (rxTy r da)
+rxTy r (TyPrimOp2 da db) = TyPrimOp2 (rxTy r da) (rxTy r db)
+rxTy r (TyUTuple us) = TyUTuple (rxUTuple r us)
+rxTy r (TyCaseUTuple de ku kr darm) = TyCaseUTuple (rxTy r de) (rxKUTupleTys r ku) (rxRuntime r kr) (rxTy r darm)
+rxTy r (TyUSum ku li de) = TyUSum (rxKUTupleTys r ku) li (rxTy r de)
+rxTy r (TyCaseUSum de ku kr arms) = TyCaseUSum (rxTy r de) (rxKUTupleTys r ku) (rxRuntime r kr) (rxUSumAlts r arms)
 rxTy r (TyCaseLit de result valid ds df) = TyCaseLit (rxTy r de) (rxRuntime r result) valid (rxLitBranches (RSame r) ds) (rxTy (RSame r) df)
 rxTy r (TyCase kq de ld kts kr alts) = TyCase (rxKind r kq) (rxTy r de) ld (rxKArgs r kts) (rxRuntime r kr) (rxAlts r alts)
 rxTy r (TyCaseR kq de ki co ld kts kr alts) = TyCaseR (rxKind r kq) (rxTy r de) (rxKind r ki) (rxCo r co) ld (rxKArgs r kts) (rxKind r kr) (rxAltsR r alts)
 rxTy r (TyLet kpi ka de db fr li) = TyLet (rxKind r kpi) (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr li
 rxTy r (TyFix ka de) = TyFix (rxKind r ka) (rxTy (RSame r) de)
-rxTy r (TyAbsurd c ap kr) = TyAbsurd (rxCo r c) ap (rxKind r kr)
+rxTy r (TyAbsurd c ap kr) = TyAbsurd (rxCo r c) ap (rxRuntime r kr)
 rxTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (rxKind r kp) ir (rxKind r kr) (rxTy (RSame r) de)
 rxTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (rxKind r ka) (rxKind r kb) ir (rxKind r kr) (rxTy (RSame r) de)
 rxTy r (TySizeOrdApp df dev) = TySizeOrdApp (rxTy r df) (rxSizeOrd r dev)
@@ -649,7 +748,7 @@ rxTy r (TyCoerceSize de dsc) = TyCoerceSize (rxTy r de) (rxSizeSub r dsc)
 rxTy r (TyCloseCo ok dbody) = TyCloseCo (rxCloseCoTargetOk r ok) (rxTy (RSame r) dbody)
 
 -- | 'rxTy' on the alternatives of an ordinary match.
-rxAlts :: Relax g g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
+rxAlts :: Relax g g' -> AltsOkM m sig g q alts cs ts hr res -> AltsOkM m sig g' q alts cs ts hr res
 rxAlts _ AltsNil = AltsNil
 rxAlts r (AltsCons sm dx dxs) = AltsCons sm (rxTy r dx) (rxAlts r dxs)
 
@@ -660,10 +759,18 @@ rxAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (rxTy r dx) (rxAltsR r dxs)
 rxAltsR r (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (rxTy r dx) (rxAltsR r dxs)
 
 -- | Relax the context in a runtime result type.
-rxRuntime :: Relax g g' -> RuntimeType sig g t -> RuntimeType sig g' t
-rxRuntime r (LiftedResult d) = LiftedResult (rxKind r d)
-rxRuntime r (SoloResult ka) = SoloResult (rxKind r ka)
-rxRuntime _ PrimitiveResult = PrimitiveResult
+rxRuntime :: Relax g g' -> RuntimeType sig g h t -> RuntimeType sig g' h t
+rxRuntime r (RuntimeType kr d) = RuntimeType (rxKind r kr) (rxKind r d)
+
+-- | Relax the context for unboxed-tuple element typing.
+rxUTuple :: Relax g g' -> UTupleExprsOkM m sig g rs ts es -> UTupleExprsOkM m sig g' rs ts es
+rxUTuple _ UTupleNil = UTupleNil
+rxUTuple r (UTupleCons kr kt de rest) = UTupleCons (rxKind r kr) (rxKind r kt) (rxTy r de) (rxUTuple r rest)
+
+-- | Relax the context for unboxed-sum alternatives.
+rxUSumAlts :: Relax g g' -> USumAltsOkM m sig g rs ts hr r arms -> USumAltsOkM m sig g' rs ts hr r arms
+rxUSumAlts _ USumAltsNil = USumAltsNil
+rxUSumAlts r (USumAltsCons da rest) = USumAltsCons (rxTy r da) (rxUSumAlts r rest)
 
 -- | Relax the context for each literal branch.
 rxLitBranches :: Relax g g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks es t
@@ -683,6 +790,8 @@ rxValue _ VDelay = VDelay
 rxValue r (VCoerceSize eq v) = VCoerceSize eq (rxValue r v)
 rxValue r (VCloseCo icv v) = VCloseCo icv (rxValue (RSame r) v)
 rxValue _ VSolo = VSolo
+rxValue _ VUTuple = VUTuple
+rxValue _ VUSum = VUSum
 rxValue _ VLit = VLit
 rxValue _ (VCon ready) = VCon ready
 rxValue _ VMatch = VMatch
@@ -717,6 +826,8 @@ rxCastRVal _ CRVSizeMax = CRVSizeMax
 rxCastRVal _ CRVSizeFin = CRVSizeFin
 rxCastRVal _ CRVSizeInfty = CRVSizeInfty
 rxCastRVal _ CRVSolo = CRVSolo
+rxCastRVal _ CRVUTuple = CRVUTuple
+rxCastRVal _ CRVUSum = CRVUSum
 rxCastRVal _ CRVLit = CRVLit
 rxCastRVal r (CRVPack v) = CRVPack (rxValue r v)
 rxCastRVal r (CRVSubMult eq v) = CRVSubMult eq (rxValue r v)
@@ -810,10 +921,8 @@ rxStep _ SPushRAppR = SPushRAppR
 rxStep r (SPushRAppSM fsm v) = SPushRAppSM fsm (rxValue r v)
 rxStep r (SPushRAppCS v) = SPushRAppCS (rxValue r v)
 rxStep r (SPushRAppCloseCo v) = SPushRAppCloseCo (rxValue (RSame r) v)
-rxStep r (SPushRTApp d) = SPushRTApp (rxRCo r d)
 rxStep r (SPushRTAppK d) = SPushRTAppK (rxRCo r d)
 rxStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (rxRCo r d)
-rxStep r (SPushRTAppSM v d) = SPushRTAppSM (rxValue r v) (rxRCo r d)
 rxStep r (SPushRTAppKSM v d) = SPushRTAppKSM (rxValue r v) (rxRCo r d)
 rxStep r (SPushRTAppArrSM v shk d) = SPushRTAppArrSM (rxValue r v) shk (rxRCo r d)
 rxStep _ SPushRCoApp = SPushRCoApp
@@ -828,9 +937,22 @@ rxStep r (SCaseSoloScrut s) = SCaseSoloScrut (rxStep r s)
 rxStep _ SCaseSolo = SCaseSolo
 rxStep r (SCaseSoloCast d) = SCaseSoloCast (rxRCo r d)
 rxStep _ SCastSolo = SCastSolo
+rxStep _ SCastUTuple = SCastUTuple
+rxStep _ SCastUSum = SCastUSum
 rxStep r (SIntAddLeft s) = SIntAddLeft (rxPrimField r s)
 rxStep r (SIntAddRight s) = SIntAddRight (rxPrimField r s)
 rxStep _ SIntAddValues = SIntAddValues
+rxStep r (SPrimOp1Arg s) = SPrimOp1Arg (rxPrimField r s)
+rxStep _ (SPrimOp1Val eq) = SPrimOp1Val eq
+rxStep r (SPrimOp2Left s) = SPrimOp2Left (rxPrimField r s)
+rxStep r (SPrimOp2Right s) = SPrimOp2Right (rxPrimField r s)
+rxStep _ (SPrimOp2Val eq) = SPrimOp2Val eq
+rxStep r (SCaseUTupleScrut s) = SCaseUTupleScrut (rxStep r s)
+rxStep _ SCaseUTuple = SCaseUTuple
+rxStep r (SCaseUTupleCast d sl) = SCaseUTupleCast (rxRCo r d) sl
+rxStep r (SCaseUSumScrut s) = SCaseUSumScrut (rxStep r s)
+rxStep _ (SCaseUSum l) = SCaseUSum l
+rxStep r (SCaseUSumCast d l) = SCaseUSumCast (rxRCo r d) l
 rxStep r (SCaseLitScrut st) = SCaseLitScrut (rxStep r st)
 rxStep _ SLitCase = SLitCase
 rxStep r (SLitCaseCast d) = SLitCaseCast (rxRCo r d)

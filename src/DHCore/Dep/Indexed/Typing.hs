@@ -6,21 +6,21 @@
 -- | Typing and preservation on syntax in a bounded context.
 module DHCore.Dep.Indexed.Typing where
 
-import qualified DHCore.Dep.Context as C
-import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Context qualified as C
+import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Context
 import DHCore.Dep.Indexed.Context.Action
-import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed.Operations qualified as O
 import DHCore.Dep.Indexed.Reflect (UnitAt (..), unitAt)
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (Step (..))
-import qualified DHCore.Dep.Subst as S
-import qualified DHCore.Dep.Syntax as Raw
-import qualified DHCore.Dep.Typing as R
-import qualified DHCore.Dep.Weaken as W
+import DHCore.Dep.Subst qualified as S
+import DHCore.Dep.Syntax qualified as Raw
+import DHCore.Dep.Typing qualified as R
+import DHCore.Dep.Weaken qualified as W
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -57,17 +57,27 @@ preserveClosed ::
     R.WfSig sig ->
     foreach (e :: I.Expr (Local Zero)) (target :: I.Expr (Local Zero)) (a :: I.Ty (Local Zero)) ->
     HasType sig Empty e a -> Step sig [] (I.forgetE e) (I.forgetE target) -> HasType sig Empty target a
-preserveClosed sig _ (I.EFix annotation body) _ result typing@(R.TyFix _ bodyTyping) SFix =
-    termSubstitution sig annotation (I.EFix annotation body) body result typing bodyTyping
-preserveClosed sig _ (I.ELet _ annotation value body) _ result (R.TyLet _ _ valueTyping bodyTyping fresh _) SLet =
-    case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
-        Is b -> case lowerFresh b fresh of
-            Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
-preserveClosed sig _ (I.EApp (I.ELam _ _ annotation body) value) _ result (R.TyApp (R.TyLam _ _ bodyTyping fresh) valueTyping) SBeta =
-    case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
-        Is b -> case lowerFresh b fresh of
-            Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
-preserveClosed sig ws e _ _ d st = preserve sig ws (I.forgetE e) d st
+preserveClosed sig ws e _ result d st = case e of
+    I.EFix annotation body -> case st of
+        SFix -> case d of
+            R.TyFix _ bodyTyping -> termSubstitution sig annotation (I.EFix annotation body) body result d bodyTyping
+    I.ELet _ annotation value body -> case st of
+        SLet -> case d of
+            R.TyLet _ _ valueTyping bodyTyping fresh _ ->
+                case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
+                    Is b -> case lowerFresh b fresh of
+                        Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
+    I.EApp fn value -> case fn of
+        I.ELam _ _ annotation body -> case st of
+            SBeta -> case d of
+                R.TyApp (R.TyLam _ _ _ bodyTyping fresh _) valueTyping ->
+                    case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
+                        Is b -> case lowerFresh b fresh of
+                            Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
+                _ -> preserve sig ws (I.forgetE e) d st
+            _ -> preserve sig ws (I.forgetE e) d st
+        _ -> preserve sig ws (I.forgetE e) d st
+    _ -> preserve sig ws (I.forgetE e) d st
 
 -- | Instantiate a finite body at an ordinary binder and cancel weakening of its result type.
 termSubstitution ::

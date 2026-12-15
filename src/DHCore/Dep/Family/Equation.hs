@@ -19,7 +19,7 @@ module DHCore.Dep.Family.Equation (
 ) where
 
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..), gadtSlotOrder (..))
-import DHCore.Dep.Syntax (Co (CoRefl), Expr (ECon, EMatch), Kind, RArg (RANom), Ty (..), tConApp (..), unreflect (..))
+import DHCore.Dep.Syntax (Co (CoRefl), Expr (ECon, EMatch), Kind, LevityVal (..), RArg (RANom), SortTyCon (..), Ty (..), tConApp (..), unreflect (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), minus (..))
 import GHC.List (List)
 
@@ -94,7 +94,7 @@ paramPatTy :: ParamPat -> Ty
 paramPatTy (PVar x) = TVar x
 paramPatTy (PCon d ps) = tConApp d (paramPatTys ps)
 paramPatTy (PApp f a) = TApp (paramPatTy f) (paramPatTy a)
-paramPatTy (PArr tm mf mp a b) = TArr tm (paramPatTy mf) (paramPatTy mp) (paramPatTy a) (paramPatTy b)
+paramPatTy (PArr tm mf mp a b) = TArr tm (paramPatTy mf) (paramPatTy mp) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (paramPatTy a) (paramPatTy b)
 paramPatTy (PMatch flag) = TTm (EMatch flag)
 paramPatTy PMultOne = TMultOne
 paramPatTy PMultMany = TMultMany

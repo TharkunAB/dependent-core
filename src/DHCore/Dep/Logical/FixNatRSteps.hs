@@ -103,7 +103,7 @@ natCaseSuccSteps sig g ws d lNat q i w co r z tm vis mp a lhs rhs body p dw hco 
             case lookupAlgUnique (lookupAlgInd lNat) ld of
                 AlgEq Refl Refl -> case ka of
                     KArgsNil -> case slots of
-                        SlotsField _ SlotsNil ->
+                        SlotsField _ _ SlotsNil ->
                             case stepsCaseRScrut sig g q i w (ECon d (Succ Zero) [] [TagTm] [] [] [p]) co r [z, ELamR tm vis mp a (ECoLam lhs rhs body)] ws dw hco trace of
                                 CaseRScrutSteps co' ch steps ->
                                     RetNatBranch
@@ -180,7 +180,7 @@ proveRetCase sig g ws d lNat ys w f sl q i co r z tm2 vis2 mp2 a2 s dw der =
     case actNatCaseR (lenEntries g) ys w f sl d q i co r z tm2 vis2 mp2 a2 s of
         Refl -> case der of
             TyCaseR _ _ _ hco _ _ _ _ ->
-                case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+                case Is (RANom (CoRefl TMatchability)) of
                     Is k -> case Is (appSL ys (SLCons k w (SLCons k f sl))) of
                         Is full -> case Is (appSL ys (SLCons k w sl)) of
                             Is short ->

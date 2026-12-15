@@ -88,6 +88,7 @@ import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.Fresh (fTyTMatchability)
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Par (JoinRep, joinRepRefl)
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig (AlgDecl (..), Decl (..), LookupAlg (..), RoleTable, Sig)
@@ -96,6 +97,7 @@ import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (
     Co,
     Expr (..),
+    KVal,
     Kind (..),
     MatchFlag (..),
     PrimLit,
@@ -109,6 +111,7 @@ import DHCore.Dep.Syntax (
     SubMultCo,
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     applyTyArgs (..),
     isAtomSizeSub (..),
     isAtomSubMult (..),
@@ -120,6 +123,8 @@ import DHCore.Dep.Typing (
     HasType,
     HasTypeM (..),
     IsCloseCoVal (..),
+    IsConcreteLev (..),
+    IsConcreteRep (..),
     KArgs (..),
     Lookup (..),
     LookupEntry (..),
@@ -127,6 +132,7 @@ import DHCore.Dep.Typing (
     SizeSubHas (..),
     SubMultHas (..),
     WfSig,
+    liftedResult,
  )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -164,7 +170,7 @@ binder is 'Required'.
 -- | Canonical value type forms of the second kernel (Pico Lemma C.76).
 type ValueTy :: Sig -> Ty -> Type
 data ValueTy sig t where
-    VTArr :: ValueTy sig (TArr tm mf mp a b)
+    VTArr :: ValueTy sig (TArr tm mf mp h1 h2 a b)
     VTPi :: ValueTy sig (TPi tm vis mp a b)
     VTAll :: ValueTy sig (TAll tm mf k b)
     VTCoArr :: ValueTy sig (TCoArr k1 k2 t1 t2 b)
@@ -174,6 +180,8 @@ data ValueTy sig t where
     VTMatchability :: ValueTy sig TMatchability
     VTMultiplicity :: ValueTy sig TMultiplicity
     VTSolo :: ValueTy sig (TSolo a)
+    VTUTuple :: ValueTy sig (TUnboxedTuple rs ts)
+    VTUSum :: ValueTy sig (TUnboxedSum rs ts)
     VTPrim :: ValueTy sig (TPrim p)
     VTSize :: ValueTy sig TSize
     VTExtSize :: ValueTy sig TExtSize
@@ -192,8 +200,10 @@ data BareValue sig g e where
     BVSizeSubLam :: BareValue sig g (ESizeSubLam a b e)
     BVDelay :: BareValue sig g (EDelay s i f body)
     BVCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> BareValue sig g (ECoerceSize v sc)
-    BVCloseCo :: IsCloseCoVal tgt -> Value sig (EType (KTy TSize) : g) v -> BareValue sig g (ECloseCo tgt v)
+    BVCloseCo :: IsCloseCoVal tgt -> Value sig (EType (KVal TSize) : g) v -> BareValue sig g (ECloseCo tgt v)
     BVSolo :: BareValue sig g (ESolo e)
+    BVUTuple :: BareValue sig g (EUTuple rs ts es)
+    BVUSum :: BareValue sig g (EUSum rs ts tag e)
     BVLit :: BareValue sig g (ELit l)
     BVCon :: FieldsReady ELit ord es -> BareValue sig g (ECon d i ts ord xs kos es)
     BVMatch :: BareValue sig g (EMatch m)
@@ -221,6 +231,8 @@ bareValueToValue BVDelay = VDelay
 bareValueToValue (BVCoerceSize eq v) = VCoerceSize eq v
 bareValueToValue (BVCloseCo icv v) = VCloseCo icv v
 bareValueToValue BVSolo = VSolo
+bareValueToValue BVUTuple = VUTuple
+bareValueToValue BVUSum = VUSum
 bareValueToValue BVLit = VLit
 bareValueToValue (BVCon ready) = VCon ready
 bareValueToValue BVMatch = VMatch
@@ -254,6 +266,8 @@ castRInnerBare CRVSizeMax = BVSizeMax
 castRInnerBare CRVSizeFin = BVSizeFin
 castRInnerBare CRVSizeInfty = BVSizeInfty
 castRInnerBare CRVSolo = BVSolo
+castRInnerBare CRVUTuple = BVUTuple
+castRInnerBare CRVUSum = BVUSum
 castRInnerBare CRVLit = BVLit
 castRInnerBare (CRVPack v) = BVPack v
 castRInnerBare (CRVSubMult eq v) = BVSubMult eq v
@@ -269,7 +283,7 @@ bareValueType ::
     BareValue sig g v ->
     HasType sig g v a ->
     ValueTy sig a
-bareValueType _ _ (ELam _ _ _ _) BVLam (TyLam _ _ _ _) = VTArr
+bareValueType _ _ (ELam _ _ _ _) BVLam (TyLam _ _ _ _ _ _) = VTArr
 bareValueType sig g (ELamR tm vis mp a e) BVLamR (TyLamR _ _ _ de) =
     case typeOfD sig (ERet a : g) e de of
         Is b -> case retFunView tm vis mp a b of
@@ -294,6 +308,8 @@ bareValueType _ _ (ECloseCo _ _) (BVCloseCo icv _) (TyCloseCo _ _) = case icv of
     ICCVDelay -> VTDelayed
     ICCVArr -> VTArr
 bareValueType _ _ (ESolo _) BVSolo TySolo{} = VTSolo
+bareValueType _ _ (EUTuple _ _ _) BVUTuple TyUTuple{} = VTUTuple
+bareValueType _ _ (EUSum _ _ _ _) BVUSum TyUSum{} = VTUSum
 bareValueType _ _ (ELit _) BVLit TyLit = VTPrim
 bareValueType _ _ (ECon d _ ts _ _ _ _) (BVCon _) (TyCon ld _ _ _) = VTData (Is d) (Is ts) ld
 bareValueType _ _ (EMatch _) BVMatch TyMatch = VTMatchability
@@ -342,6 +358,8 @@ valueType sig g v VDelay d = IsValueTy (bareValueType sig g v BVDelay d)
 valueType sig g v (VCoerceSize eq pv) d = IsValueTy (bareValueType sig g v (BVCoerceSize eq pv) d)
 valueType sig g v (VCloseCo icv pv) d = IsValueTy (bareValueType sig g v (BVCloseCo icv pv) d)
 valueType sig g v VSolo d = IsValueTy (bareValueType sig g v BVSolo d)
+valueType sig g v VUTuple d = IsValueTy (bareValueType sig g v BVUTuple d)
+valueType sig g v VUSum d = IsValueTy (bareValueType sig g v BVUSum d)
 valueType sig g v VLit d = IsValueTy (bareValueType sig g v BVLit d)
 valueType sig g v (VCon ready) d = IsValueTy (bareValueType sig g v (BVCon ready) d)
 valueType sig g v VMatch d = IsValueTy (bareValueType sig g v BVMatch d)
@@ -355,8 +373,6 @@ valueType sig g v VSizeFin d = IsValueTy (bareValueType sig g v BVSizeFin d)
 valueType sig g v VSizeInfty d = IsValueTy (bareValueType sig g v BVSizeInfty d)
 valueType sig g v (VPack pv) d = IsValueTy (bareValueType sig g v (BVPack pv) d)
 valueType sig g v (VSubMult eq pv) d = IsValueTy (bareValueType sig g v (BVSubMult eq pv) d)
-valueType _ _ (ECastR _ _) (VCastR _) TyCastRSolo{} = IsValueTy VTSolo
-valueType _ _ (ECastR _ _) (VCastR _) (TyCastRPrim _ _) = IsValueTy VTPrim
 valueType sig g (ECastR v0 rco) (VCastR crv) (TyCastR dv dr _) =
     case typeOfD sig g v0 dv of
         Is t1 -> CoercedFromValueTy (Is t1) (Is rco) (bareValueType sig g v0 (castRInnerBare crv) dv) dr
@@ -392,7 +408,7 @@ valueTypeJoinRep sig rt g v ws lr wg nc val d = case valueType sig g v val d of
 
 -- | Single-declaration signature containing a zero-parameter newtype over functions.
 type NewtypeFnSig =
-    [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+    [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted TMatchability TMatchability)]
 
 -- | A lambda wrapped in a newtype cast (type level).
 type NewtypeFnVal =
@@ -410,9 +426,9 @@ newtypeFnIsValue = VCastR (CRVLam LVLam)
 newtypeFnHasType :: HasType NewtypeFnSig [] NewtypeFnVal (TCon Zero)
 newtypeFnHasType =
     TyCastR
-        (TyLam KMultMany KMatchability (TyVar EHere) fTyTMatchability)
+        (TyLam KMultMany (ICRBoxed ICLev) KMatchability (TyVar EHere) fTyTMatchability (liftedResult KMatchability))
         (RCSym (RCNew LHere KArgsNil))
-        (KCon LHere)
+        (liftedResult (KCon LHere))
 
 -- | A non-empty 'TApp' spine never equals a bare 'TCon'.
 applyTyArgsAppNotCon ::
@@ -437,9 +453,9 @@ newtypeFnNotValueTy (VTData (Is d) (Is ts) (LookupAlg ld alg)) = case ts of
 -- | Two 'ValueTy' types share a compatible representational head.
 type ValueTySameHead :: Ty -> Ty -> Type
 data ValueTySameHead t1 t2 where
-    SHArrArr :: ValueTySameHead (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
-    SHArrPi :: ValueTySameHead (TArr tm1 mf1 mp1 a1 b1) (TPi tm2 vis mp2 a2 b2)
-    SHPiArr :: ValueTySameHead (TPi tm1 vis mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
+    SHArrArr :: ValueTySameHead (TArr tm1 mf1 mp1 h11 h12 a1 b1) (TArr tm2 mf2 mp2 h21 h22 a2 b2)
+    SHArrPi :: ValueTySameHead (TArr tm1 mf1 mp1 h11 h12 a1 b1) (TPi tm2 vis mp2 a2 b2)
+    SHPiArr :: ValueTySameHead (TPi tm1 vis mp1 a1 b1) (TArr tm2 mf2 mp2 h21 h22 a2 b2)
     SHPiPi :: ValueTySameHead (TPi tm1 v1 mp1 a1 b1) (TPi tm2 v2 mp2 a2 b2)
     SHAll :: SameKindTag k1 k2 -> ValueTySameHead (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2)
     SHCoArr :: ValueTySameHead (TCoArr k11 k12 a1 b1 c1) (TCoArr k21 k22 a2 b2 c2)
@@ -449,6 +465,8 @@ data ValueTySameHead t1 t2 where
     SHMatchability :: ValueTySameHead TMatchability TMatchability
     SHMultiplicity :: ValueTySameHead TMultiplicity TMultiplicity
     SHSolo :: ValueTySameHead (TSolo a) (TSolo b)
+    SHUTuple :: ValueTySameHead (TUnboxedTuple rs1 ts1) (TUnboxedTuple rs2 ts2)
+    SHUSum :: ValueTySameHead (TUnboxedSum rs1 ts1) (TUnboxedSum rs2 ts2)
     SHPrim :: p :~: q -> ValueTySameHead (TPrim p) (TPrim q)
     SHSize :: ValueTySameHead TSize TSize
     SHExtSize :: ValueTySameHead TExtSize TExtSize
@@ -469,7 +487,7 @@ valueTyRepConsistent ::
 valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco d of
     Is2 u1 u2 -> case vt1 of
         VTArr -> case u1 of
-            TArr _ _ _ a1 b1 -> case vt2 of
+            TArr _ _ _ _ _ a1 b1 -> case vt2 of
                 VTArr -> SHArrArr
                 VTPi -> SHArrPi
                 VTAll -> case u2 of
@@ -487,6 +505,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
                 VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHExtSize Refl
                 VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHDelayed Refl
                 VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHSolo Refl
+                VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHUTuple Refl
+                VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHUSum Refl
                 VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHArr RNHSizeArr Refl
         VTPi -> case u1 of
             TPi _ _ _ a1 b1 -> case vt2 of
@@ -507,11 +527,13 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
                 VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHExtSize Refl
                 VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHDelayed Refl
                 VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHSolo Refl
+                VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHUTuple Refl
+                VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHUSum Refl
                 VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPi RNHSizeArr Refl
         VTAll -> case u1 of
             TAll _ _ k1 b1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr wg nc (RCSym d)
+                    TArr _ _ _ _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
                     TPi _ _ _ a2 b2 -> rOpenAllNotPi sig rt g rco k1 b1 a2 b2 ws lr wg nc d
                 VTAll -> SHAll (rOpenAllSameKind sig rt g rco ws lr wg nc d)
@@ -528,11 +550,13 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
                 VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHExtSize Refl
                 VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHDelayed Refl
                 VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHSolo Refl
+                VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHUTuple Refl
+                VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHUSum Refl
                 VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHAll RNHSizeArr Refl
         VTCoArr -> case u1 of
             TCoArr _ _ x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
+                    TArr _ _ _ _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
                     TPi _ _ _ a2 b2 -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTAll -> case u2 of
@@ -548,11 +572,13 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
                 VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHExtSize Refl
                 VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHDelayed Refl
                 VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHSolo Refl
+                VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHUTuple Refl
+                VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHUSum Refl
                 VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArr RNHSizeArr Refl
         VTCoArrR -> case u1 of
             TCoArrR x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
+                    TArr _ _ _ _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTPi -> case u2 of
                     TPi _ _ _ a2 b2 -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr wg nc (RCSym d)
                 VTAll -> case u2 of
@@ -568,6 +594,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
                 VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHExtSize Refl
                 VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHDelayed Refl
                 VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHSolo Refl
+                VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHUTuple Refl
+                VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHUSum Refl
                 VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHCoArrR RNHSizeArr Refl
         VTExists -> case vt2 of
             VTArr -> rOpenExistsNotArr sig rt g rco ws lr wg nc d
@@ -585,10 +613,12 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExists RNHSizeArr Refl
         VTData (Is d1) (Is ts1) ld1 -> case vt2 of
             VTArr -> case u2 of
-                TArr _ _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr wg nc ld1 d
+                TArr _ _ _ _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr wg nc ld1 d
             VTPi -> case u2 of
                 TPi _ _ _ a2 b2 -> rOpenDataNotPi sig rt g rco d1 ts1 a2 b2 ws lr wg nc ld1 d
             VTAll -> case u2 of
@@ -607,6 +637,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHExtSize
             VTDelayed -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHDelayed
             VTSolo -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHSolo
+            VTUTuple -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHUTuple
+            VTUSum -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHUSum
             VTSizeArr -> rOpenDataNotRigid sig rt g rco d1 ts1 ws lr wg nc ld1 d RNHSizeArr
         VTMatchability -> case vt2 of
             VTArr -> rOpenMatchNotHead sig rt g rco ws lr wg nc d NMArr
@@ -623,6 +655,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMatch RNHSizeArr Refl
         VTMultiplicity -> case vt2 of
             VTArr -> rOpenMultNotHead sig rt g rco ws lr wg nc d NMuArr
@@ -639,6 +673,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHMult RNHSizeArr Refl
         VTPrim -> case vt2 of
             VTArr -> rOpenPrimNotHead sig rt g rco ws lr wg nc d NPArr
@@ -655,6 +691,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHPrim RNHSizeArr Refl
         VTSize -> case vt2 of
             VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHArr Refl
@@ -671,6 +709,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSize RNHSizeArr Refl
         VTExtSize -> case vt2 of
             VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHArr Refl
@@ -687,6 +727,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> SHExtSize
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHExtSize RNHSizeArr Refl
         VTDelayed -> case vt2 of
             VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHArr Refl
@@ -703,6 +745,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHExtSize Refl
             VTDelayed -> SHDelayed (rOpenDelayedSortEq sig rt g rco ws lr wg nc d)
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHUSum Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHDelayed RNHSizeArr Refl
         VTSizeArr -> case vt2 of
             VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHArr Refl
@@ -719,6 +763,8 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHDelayed Refl
             VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSizeArr RNHUSum Refl
             VTSizeArr -> SHSizeArr
         VTSolo -> case vt2 of
             VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHArr Refl
@@ -734,8 +780,46 @@ valueTyRepConsistent sig rt g rco ws lr wg nc vt1 vt2 d = case rcoEnds sig g rco
             VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHExtSize Refl
             VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHDelayed Refl
             VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHSizeArr Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHUTuple Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHSolo RNHUSum Refl
             VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHSolo
             VTSolo -> SHSolo
+        VTUTuple -> case vt2 of
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHExists Refl
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHDelayed Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHSizeArr Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHSolo Refl
+            VTUSum -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUTuple RNHUSum Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHUTuple
+            VTUTuple -> SHUTuple
+        VTUSum -> case vt2 of
+            VTArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHArr Refl
+            VTPi -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHPi Refl
+            VTAll -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHAll Refl
+            VTCoArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHCoArr Refl
+            VTCoArrR -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHCoArrR Refl
+            VTExists -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHExists Refl
+            VTMatchability -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHMatch Refl
+            VTMultiplicity -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHMult Refl
+            VTPrim -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHPrim Refl
+            VTSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHSize Refl
+            VTExtSize -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHExtSize Refl
+            VTDelayed -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHDelayed Refl
+            VTSizeArr -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHSizeArr Refl
+            VTSolo -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHSolo Refl
+            VTUTuple -> rOpenRigidDisjoint sig rt g rco ws lr wg nc d RNHUSum RNHUTuple Refl
+            VTData (Is d2) (Is ts2) ld2 -> rOpenDataNotRigid sig rt g (RCoSym rco) d2 ts2 ws lr wg nc ld2 (RCSym d) RNHUSum
+            VTUSum -> SHUSum
 
 -- | Closed specialization of 'valueTyRepConsistent'.
 closedValueTyRepConsistent ::

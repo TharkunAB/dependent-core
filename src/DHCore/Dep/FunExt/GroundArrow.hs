@@ -22,7 +22,7 @@ import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree (..), SameTree (
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Par (ParNomStar)
 import DHCore.Dep.Sig (Con (..), Decl (..), FieldsOf (..), Lookup (..), Sig, lookupAlgInd)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), reflect (..))
+import DHCore.Dep.Syntax (Expr (..), KVal, Kind (..), Ty (..), reflect (..))
 import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), KArgs (..), KFields (..), SlotsOk, SlotsOkM (..))
 import DHCore.Dep.Untyped (U (..))
 import Data.Kind (Type)
@@ -55,7 +55,7 @@ groundValueHasType (GroundBoolDecl decl) BoolTrue = TyCon (lookupAlgInd decl) (L
 groundValueHasType (GroundEmptyDecl _) value = case value of {}
 
 -- | The reflected value has its declared index kind in the empty context.
-groundValueHasKind :: GroundDecl sig datatype d -> GroundValue datatype d e -> HasKind sig [] (reflect e) (KTy (TCon d))
+groundValueHasKind :: GroundDecl sig datatype d -> GroundValue datatype d e -> HasKind sig [] (reflect e) (KVal (TCon d))
 groundValueHasKind (GroundNatDecl decl) (NatValue n) = natValueHasKind n decl
 groundValueHasKind (GroundBoolDecl decl) BoolFalse = KPro (lookupAlgInd decl) KArgsNil LHere FieldsOfNil KFieldsNil
 groundValueHasKind (GroundBoolDecl decl) BoolTrue = KPro (lookupAlgInd decl) KArgsNil (LThere LHere) FieldsOfNil KFieldsNil

@@ -105,6 +105,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalHasType (..),
     LogicalKind (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
  )
 import DHCore.Dep.Realizability.CwF (
     CtxEl,
@@ -128,9 +129,9 @@ import DHCore.Dep.Realizability.CwF (
  )
 import DHCore.Dep.Realizability.Syntax (openToComb (..), substOpen (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), TermMode (..), Ty (TAll, TMultMany, TTm, TVar))
-import qualified DHCore.Dep.Syntax as S
-import DHCore.Dep.Typing (Entry, HasKind (..), HasType, HasTypeM (..), LookupEntry (..))
+import DHCore.Dep.Syntax (Expr (..), KType, MatchFlag (..), TermMode (..), Ty (TAll, TMultMany, TTm, TVar), TypeHeadLifted)
+import DHCore.Dep.Syntax qualified as S
+import DHCore.Dep.Typing (Entry, HasKind (..), HasType, HasTypeM (..), LookupEntry (..), liftedResult)
 import Data.Algebra.Combinatory.Lowering.Dependent (SKEq, skIsCombinatoryAlgebra)
 import Data.Algebra.Combinatory.Morphism.Dependent (CompRel)
 import Data.Combinator.Dependent (CombOp (..), CombTerm (..), lowerToSK (..))
@@ -478,18 +479,19 @@ type PolyIdTy =
         ModeP
         (TTm (EMatch Unmatchable))
         KType
-        (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+        (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
 
 -- | Logical Level-1 derivation of polymorphic identity in any signature and context.
 polyIdLogical :: LogicalHasType sig g L1 PolyIdExpr PolyIdTy
 polyIdLogical =
     LTyTLamType
-        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+        (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
         ( LTyLam
             KMultMany
             (LKVarT EHere)
             (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
             (FreshTyFlag Zero (TVar (Succ Zero)) Refl)
+            (LLiftedResultH (LK0To1 (LKVarT EHere)))
         )
 
 -- | The @{S, K}@ identity @S K K@ realizes 'PolyIdTy' in the impredicative PER intersection 'IntersectPER'.
@@ -523,8 +525,10 @@ type ChurchBoolTy =
             ModeP
             (TTm (EMatch Unmatchable))
             TMultMany
+            TypeHeadLifted
+            TypeHeadLifted
             (TVar Zero)
-            (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+            (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
         )
 
 -- | Level-1 Church true expression @/\(a :: Type). \(x :: a). \(y :: a). x@.
@@ -541,10 +545,10 @@ churchTrueLogical =
     LTyTLamType
         ( LK0To1
             ( LKArr
-                (KTm TyMatch Refl)
+                (KTm TyMatch (liftedResult KMatchability) Refl)
                 KMultMany
                 (LKVarT EHere)
-                (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere))
+                (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))
             )
         )
         ( LTyLam
@@ -555,12 +559,14 @@ churchTrueLogical =
                 (LKVarT (EThere EHere))
                 (LTyVar (EThere EHere) (LLiftedResult (LK0To1 (LKVarT (EThere (EThere EHere))))))
                 (FreshTyFlag Zero (TVar (Succ (Succ Zero))) Refl)
+                (LLiftedResultH (LK0To1 (LKVarT (EThere EHere))))
             )
             ( FreshTyFlag
                 Zero
-                (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar (Succ Zero)))
+                (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar (Succ Zero)) (TVar (Succ Zero)))
                 Refl
             )
+            (LLiftedResultH (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))
         )
 
 -- | Logical Level-1 derivation of Church false in any signature and context.
@@ -569,10 +575,10 @@ churchFalseLogical =
     LTyTLamType
         ( LK0To1
             ( LKArr
-                (KTm TyMatch Refl)
+                (KTm TyMatch (liftedResult KMatchability) Refl)
                 KMultMany
                 (LKVarT EHere)
-                (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere))
+                (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))
             )
         )
         ( LTyLam
@@ -583,12 +589,14 @@ churchFalseLogical =
                 (LKVarT (EThere EHere))
                 (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere (EThere EHere))))))
                 (FreshTyFlag Zero (TVar (Succ (Succ Zero))) Refl)
+                (LLiftedResultH (LK0To1 (LKVarT (EThere EHere))))
             )
             ( FreshTyFlag
                 Zero
-                (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar (Succ Zero)))
+                (S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar (Succ Zero)) (TVar (Succ Zero)))
                 Refl
             )
+            (LLiftedResultH (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))
         )
 
 -- | @K@ realizes Church true in 'IntersectPER' over 'skIsCombinatoryAlgebra'.

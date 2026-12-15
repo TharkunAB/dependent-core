@@ -52,6 +52,7 @@ import DHCore.Dep.Logical.WkCommute (
     wkEntryAtType,
     wkKindAtTy,
     wkKindAtType,
+    wkKindAtVal,
  )
 import DHCore.Dep.Logical.WkInst (skelWkOk)
 import DHCore.Dep.Logical.WkTyping (logicalKindWkOk, logicalRuntimeWkOk)
@@ -128,84 +129,106 @@ red1ToRed0 _ _ _ _ _ _ _ _ _ lrt (R1AllType _ _ _ _) = case lrt of
     LLiftedResult k -> case k of
         LKAllIdx _ wk _ -> case wk of {}
         LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-red1ToRed0 sig rt rsig g (TAll _ _ (KTy a) b) _ _ ntv eq lrt (R1AllIdx (Is tm) (Is body) st fn) =
-    case lrt of
-        LLiftedResult k -> case k of
-            LKAllIdx _ _ kb -> case eq of
-                Refl ->
-                    RedBoxO
-                        (Is (ETLam tm (KTy a) body))
-                        (BVBare (Is tm) (Is a) (Is body) st)
-                        ( \wd (Is u) dTApp -> case worldWk wd of
-                            Is w -> case worldTarget g wd of
-                                Is g1 -> case wkEntryAtType @Zero @(KTy a) w of
-                                    Refl -> case wkKindAtTy @Zero @a w of
-                                        Refl -> case wkKindAtType @(Succ Zero) w of
-                                            Refl -> case wkEAtTLam @Zero @tm @(KTy a) @body w of
-                                                Refl -> case dTApp of
-                                                    TyTApp (TyTLam _ _ _) ku -> case kindedCanon u ku of
-                                                        Refl ->
-                                                            let kbW = logicalKindWkOk sig (WkLift w) (EType (KTy a) : g) b (WkOkLift (worldOk wd)) kb
-                                                                vb = logicalKindToValidU sig rt rsig b (NTVTypeIdx ntv) kb
-                                                                kbInst =
-                                                                    logicalKindSubst
+red1ToRed0 sig rt rsig g (TAll _ _ k0 b) _ _ ntv eq lrt (R1AllIdx (Is tm) (Is body) st fn) =
+    case k0 of
+        KTy (KClassVal h) a -> case lrt of
+            LLiftedResult k -> case k of
+                LKAllIdx _ _ kb -> case eq of
+                    Refl ->
+                        RedBoxO
+                            (Is (ETLam tm (KTy (KClassVal h) a) body))
+                            (BVBare (Is tm) (Is h) (Is a) (Is body) st)
+                            ( \wd (Is u) dTApp -> case worldWk wd of
+                                Is w -> case worldTarget g wd of
+                                    Is g1 -> case wkEntryAtType @Zero @(KTy (KClassVal h) a) w of
+                                        Refl -> case wkKindAtVal @Zero @h @a w of
+                                            Refl -> case wkKindAtType @(Succ Zero) w of
+                                                Refl -> case wkEAtTLam @Zero @tm @(KTy (KClassVal h) a) @body w of
+                                                    Refl -> case dTApp of
+                                                        TyTApp (TyTLam _ _ _) ku -> case kindedCanon u ku of
+                                                            Refl ->
+                                                                let kbW = logicalKindWkOk sig (WkLift w) (EType (KTy (KClassVal h) a) : g) b (WkOkLift (worldOk wd)) kb
+                                                                    vb = logicalKindToValidU sig rt rsig b (NTVTypeIdx ntv) kb
+                                                                    kbInst =
+                                                                        logicalKindSubst
+                                                                            sig
+                                                                            Zero
+                                                                            (EType (KTy (KClassVal (wkTyAt w Zero h)) (wkTyAt w Zero a)) : g1)
+                                                                            g1
+                                                                            (RANom (CoRefl unitBody))
+                                                                            (unreflect u)
+                                                                            (wkTyAt w (Succ Zero) b)
+                                                                            (SZ (Is (EType (KTy (KClassVal (wkTyAt w Zero h)) (wkTyAt w Zero a)))) (HitType (Is u) ku))
+                                                                            LTHIdx
+                                                                            kbW
+                                                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                                                        Refl -> case skelWkOk sig rt rsig (WkLift w) (EType (KTy (KClassVal h) a) : g) b (WkOkLift (worldOk wd)) (NTVTypeIdx (worldNoTypeVar wd)) kb of
+                                                                            Refl -> case skelSubstIdxTy sig rt rsig u (wkTyAt w (Succ Zero) b) (NTVTypeIdx (worldNoTypeVar wd)) kbW of
+                                                                                Refl -> Refl
+                                                                 in red1ToRed0
                                                                         sig
-                                                                        Zero
-                                                                        (EType (KTy (wkTyAt w Zero a)) : g1)
+                                                                        rt
+                                                                        rsig
                                                                         g1
-                                                                        (RANom (CoRefl unitBody))
-                                                                        (unreflect u)
-                                                                        (wkTyAt w (Succ Zero) b)
-                                                                        (SZ (Is (EType (KTy (wkTyAt w Zero a)))) (HitType (Is u) ku))
-                                                                        LTHIdx
-                                                                        kbW
-                                                                eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
-                                                                    Refl -> case skelWkOk sig rt rsig (WkLift w) (EType (KTy a) : g) b (WkOkLift (worldOk wd)) (NTVTypeIdx (worldNoTypeVar wd)) kb of
-                                                                        Refl -> case skelSubstIdxTy sig rt rsig u (wkTyAt w (Succ Zero) b) (NTVTypeIdx (worldNoTypeVar wd)) kbW of
-                                                                            Refl -> Refl
-                                                             in red1ToRed0
-                                                                    sig
-                                                                    rt
-                                                                    rsig
-                                                                    g1
-                                                                    (instTy (wkTyAt w (Succ Zero) b) u)
-                                                                    (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
-                                                                    (ETApp (wkEAt w Zero (ETLam tm (KTy a) body)) u)
-                                                                    (worldNoTypeVar wd)
-                                                                    eqSkel
-                                                                    (LLiftedResult kbInst)
-                                                                    (fn wd (Is u) ku dTApp)
-                        )
-            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-red1ToRed0 sig rt rsig g (TArr _ _ _ _ b) _ _ _ eq lrt (R1Arr (Is lam) bav _ fn) =
+                                                                        (instTy (wkTyAt w (Succ Zero) b) u)
+                                                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                                                        (ETApp (wkEAt w Zero (ETLam tm (KTy (KClassVal h) a) body)) u)
+                                                                        (worldNoTypeVar wd)
+                                                                        eqSkel
+                                                                        (LLiftedResult kbInst)
+                                                                        (fn wd (Is u) ku dTApp)
+                            )
+                LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+red1ToRed0 sig rt rsig g (TArr _ _ _ _ _ _ b) _ _ _ eq lrt (R1Arr (Is lam) bav _ fn) =
     case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
         Refl -> case eq of
             Refl ->
-                let lrtB = case lrt of
-                        LLiftedResult k -> case k of
-                            LKArr _ _ _ kb -> LLiftedResult kb
-                            LKArrPrim _ _ _ -> LPrimitiveResult
-                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-                 in RedArrO
-                        (Is lam)
-                        (bareToArrVal bav)
-                        ( \wd (Is u) dApp ru -> case worldWk wd of
-                            Is w -> case worldTarget g wd of
-                                Is g1 -> case skelWkRuntime sig rt rsig w g b wd lrtB of
-                                    Refl ->
-                                        red1ToRed0
-                                            sig
-                                            rt
-                                            rsig
-                                            g1
-                                            (wkTyAt w Zero b)
-                                            (skel0 sig rt b)
-                                            (EApp (wkEAt w Zero lam) u)
-                                            (worldNoTypeVar wd)
-                                            Refl
-                                            (logicalRuntimeWkOk sig w g b (worldOk wd) lrtB)
-                                            (fn wd (Is u) dApp ru)
-                        )
+                case lrt of
+                    LLiftedResult k -> case k of
+                        LKArr _ _ _ kb ->
+                            let lrtB = LLiftedResult kb
+                             in RedArrO
+                                    (Is lam)
+                                    (bareToArrVal bav)
+                                    ( \wd (Is u) dApp ru -> case worldWk wd of
+                                        Is w -> case worldTarget g wd of
+                                            Is g1 -> case skelWkRuntime sig rt rsig w g b wd lrtB of
+                                                Refl ->
+                                                    red1ToRed0
+                                                        sig
+                                                        rt
+                                                        rsig
+                                                        g1
+                                                        (wkTyAt w Zero b)
+                                                        (skel0 sig rt b)
+                                                        (EApp (wkEAt w Zero lam) u)
+                                                        (worldNoTypeVar wd)
+                                                        Refl
+                                                        (logicalRuntimeWkOk sig w g b (worldOk wd) lrtB)
+                                                        (fn wd (Is u) dApp ru)
+                                    )
+                        LKArrPrim _ _ _ ip ->
+                            RedArrO
+                                (Is lam)
+                                (bareToArrVal bav)
+                                ( \wd (Is u) dApp ru -> case worldWk wd of
+                                    Is w -> case worldTarget g wd of
+                                        Is g1 -> case skelWkRuntime sig rt rsig w g b wd (LPrimitiveResult ip) of
+                                            Refl ->
+                                                red1ToRed0
+                                                    sig
+                                                    rt
+                                                    rsig
+                                                    g1
+                                                    (wkTyAt w Zero b)
+                                                    (skel0 sig rt b)
+                                                    (EApp (wkEAt w Zero lam) u)
+                                                    (worldNoTypeVar wd)
+                                                    Refl
+                                                    (logicalRuntimeWkOk sig w g b (worldOk wd) (LPrimitiveResult ip))
+                                                    (fn wd (Is u) dApp ru)
+                                )
+                        LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 red1ToRed0 sig rt rsig g (TPi _ vis mp a b) _ _ ntv eq lrt (R1Pi (Is tm) (Is body) st _ fn) =
     case lrt of
         LLiftedResult k -> case k of

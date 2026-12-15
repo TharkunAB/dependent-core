@@ -31,7 +31,7 @@ strictFieldTests = mapM report cases
     second = identityCase c PChar
     box = build first second
     ready = build i c
-    constTy p = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim p)
+    constTy p = TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p)
     readField n = EApp (EVar n) (EMatch Matchable)
     observe =
         ELam
@@ -56,7 +56,7 @@ strictFieldTests = mapM report cases
                 )
             )
     discard = ELam ModeP TMultMany bit (ELam ModeP TMultMany (constTy PInt) (ELam ModeP TMultMany (constTy PChar) yes))
-    loop p = EApp (EFix (TArr ModeP unmatchableTy TMultMany bit (TPrim p)) (EVar 0)) yes
+    loop p = EApp (EFix (TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (primRepTy p)) bit (TPrim p)) (EVar 0)) yes
     stuck = build i (loop PChar)
     outer = ECase TMultMany stuck bit [discard]
     castInput = build (ECastR i (RCoRefl (TPrim PInt))) c

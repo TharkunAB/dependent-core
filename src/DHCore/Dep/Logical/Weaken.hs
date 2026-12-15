@@ -37,6 +37,7 @@ What the proof reuses, unchanged:
 -}
 
 module DHCore.Dep.Logical.Weaken (
+    logicalRuntimeHHead (..),
     logicalHasTypeWk (..),
     logicalLitBranchesWk (..),
     logicalSlotsOkWk (..),
@@ -81,7 +82,7 @@ import DHCore.Dep.Logical.FixNat (
  )
 import DHCore.Dep.Logical.FixNatRTransport (shiftNatFixR, shiftRetIhTy)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixR (..), retSuccCtx (..), retZeroCtx (..))
-import DHCore.Dep.Logical.NbE (SubList (SLNil), logicalKArgsWk (..), logicalKindWk (..), logicalRuntimeWk (..), logicalWfIdxWk (..))
+import DHCore.Dep.Logical.NbE (SubList (SLNil), logicalKArgsWk (..), logicalKindWk (..), logicalRuntimeHWk (..), logicalRuntimeWk (..), logicalWfIdxWk (..))
 import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
@@ -89,13 +90,13 @@ import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtTy (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtTy (..), galtTyH (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
 import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..), tyWk (..), wfResultKindWk (..))
+import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..), shiftGAltTyH (..), tyWk (..), wfResultKindWk (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -124,7 +125,7 @@ logicalHasTypeWk sig c g (EVar x) ins d@(LTyVarR l kt) = case tyOf sig g (EVar x
 logicalHasTypeWk sig c g (EVar x) ins d@(LTyVarTR l kt) = case tyOf sig g (EVar x) d of
     Is a -> LTyVarTR (lookupWk g ins l) (logicalKindWk sig c g a ins kt)
 logicalHasTypeWk _ _ _ (ELit _) _ LTyLit = LTyLit
-logicalHasTypeWk sig c g (ELam _ mp a body) ins (LTyLam kpi ka db fr) = case tyOf sig (ETerm a : g) body db of
+logicalHasTypeWk sig c g (ELam _ mp a body) ins (LTyLam kpi ka db fr rb) = case tyOf sig (ETerm a : g) body db of
     Is b -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of
         Refl ->
             LTyLam
@@ -132,6 +133,7 @@ logicalHasTypeWk sig c g (ELam _ mp a body) ins (LTyLam kpi ka db fr) = case tyO
                 (logicalKindWk sig c g a ins ka)
                 (logicalHasTypeWk sig (Succ c) (ETerm a : g) body (InsS ins) db)
                 (freshShiftTy (Succ c) fr)
+                (logicalRuntimeHWk sig c g (lowerTy b) ins rb)
 logicalHasTypeWk sig c g (ELamR tm vis mp a body) ins (LTyLamR kpi ka kb db) = case tyOf sig (ERet a : g) body db of
     Is b -> case shiftRetFun c tm vis mp a b of
         Refl ->
@@ -147,8 +149,8 @@ logicalHasTypeWk sig c g (EApp f e) ins (LTyAppR df re) = case piBody (tyOf sig 
             Refl -> LTyAppR (logicalHasTypeWk sig c g f ins df) (logicalHasTypeWk sig c g e ins re)
 logicalHasTypeWk sig c g (ETLam _ k body) ins (LTyTLamIdx wk kb db) = case tyOf sig (EType k : g) body db of
     Is b -> LTyTLamIdx (logicalWfIdxWk sig c g k ins wk) (logicalKindWk sig (Succ c) (EType k : g) b (InsS ins) kb) (logicalHasTypeWk sig (Succ c) (EType k : g) body (InsS ins) db)
-logicalHasTypeWk sig c g (ETLam _ _ body) ins (LTyTLamType kb db) = case tyOf sig (EType KType : g) body db of
-    Is b -> LTyTLamType (logicalKindWk sig (Succ c) (EType KType : g) b (InsS ins) kb) (logicalHasTypeWk sig (Succ c) (EType KType : g) body (InsS ins) db)
+logicalHasTypeWk sig c g (ETLam _ _ body) ins (LTyTLamType kb db) = case tyOf sig (EType kType : g) body db of
+    Is b -> LTyTLamType (logicalKindWk sig (Succ c) (EType kType : g) b (InsS ins) kb) (logicalHasTypeWk sig (Succ c) (EType kType : g) body (InsS ins) db)
 logicalHasTypeWk sig c g (ETApp e t) ins (LTyTAppIdx de kt) = case allBody (tyOf sig g e de) of
     Is b -> case shiftInstTy Zero c LEZero (typeRepl t) b of
         Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t) of
@@ -176,10 +178,10 @@ logicalHasTypeWk sig c g (ECoApp f co) ins (LTyCoApp df dco) = case coArrBody (t
 logicalHasTypeWk sig c g (ECoAppR f co) ins (LTyCoAppR df dco) = case rcoArrBody (tyOf sig g f df) of
     Is b -> case shiftInstTy Zero c LEZero (repRepl co) b of
         Refl -> LTyCoAppR (logicalHasTypeWk sig c g f ins df) (rcoWk sig c g co ins dco)
-logicalHasTypeWk sig c g (ECast e co) ins (LTyCastPrim de d) = LTyCastPrim (logicalHasTypeWk sig c g e ins de) (coWk sig c g co ins d)
+logicalHasTypeWk sig c g (ECast e co) ins (LTyCastPrim de d ip) = LTyCastPrim (logicalHasTypeWk sig c g e ins de) (coWk sig c g co ins d) ip
 logicalHasTypeWk sig c g (ECast e co) ins (LTyCast de dco kt) = case coEnds sig g co dco of
     Is2 _ t2 -> LTyCast (logicalHasTypeWk sig c g e ins de) (coWk sig c g co ins dco) (logicalKindWk sig c g t2 ins kt)
-logicalHasTypeWk sig c g (ECastR e rco) ins (LTyCastRPrim de d) = LTyCastRPrim (logicalHasTypeWk sig c g e ins de) (rcoWk sig c g rco ins d)
+logicalHasTypeWk sig c g (ECastR e rco) ins (LTyCastRPrim de d ip) = LTyCastRPrim (logicalHasTypeWk sig c g e ins de) (rcoWk sig c g rco ins d) ip
 logicalHasTypeWk sig c g (ECastR e rco) ins (LTyCastR de drco kt) = case rcoEnds sig g rco drco of
     Is2 _ t2 -> LTyCastR (logicalHasTypeWk sig c g e ins de) (rcoWk sig c g rco ins drco) (logicalKindWk sig c g t2 ins kt)
 logicalHasTypeWk sig c g (ECon d _ ts _ xs kos es) ins (LTyCon ld lc lka lsok) = case lookupVal sig ld of
@@ -199,14 +201,15 @@ logicalHasTypeWk sig c g (ECaseLit e r _ arms def) ins (LTyCaseLit de result val
 logicalHasTypeWk sig c g (ECase q e r alts) ins (LTyCase kq de ld lka kr ok) = case conPartsKArgs ld (tyOf sig g e de) (logicalKArgsToKArgs sig lka) of
     Is2 d ts -> case lookupVal sig ld of
         Is (MkDecl ks cs) -> case shiftApplyTyArgs c (TCon d) ts of
-            Refl ->
-                LTyCase
-                    (kindWk sig c g q ins kq)
-                    (logicalHasTypeWk sig c g e ins de)
-                    ld
-                    (logicalKArgsWk sig c g ts ks [] ins lka)
-                    (logicalRuntimeWk sig c g r ins kr)
-                    (logicalAltsOkWk sig c g q alts cs ts r ins ok)
+            Refl -> case logicalRuntimeHHead kr of
+                Is hr ->
+                    LTyCase
+                        (kindWk sig c g q ins kq)
+                        (logicalHasTypeWk sig c g e ins de)
+                        ld
+                        (logicalKArgsWk sig c g ts ks [] ins lka)
+                        (logicalRuntimeHWk sig c g r ins kr)
+                        (logicalAltsOkWk sig c g q alts cs ts hr r ins ok)
 logicalHasTypeWk sig c g (ECaseR q i e co r alts) ins (LTyCaseR kq de ki dco ld lka kr ok) = case shiftReflect c e of
     Refl -> case conPartsKArgs ld (tyOf sig g e de) (logicalKArgsToKArgs sig lka) of
         Is2 d ts -> case lookupVal sig ld of
@@ -232,7 +235,7 @@ logicalHasTypeWk sig c g (ELet mp a e b) ins (LTyLet kpi ka de db fr li) = case 
                 (freshShiftTy (Succ c) fr)
                 (letIndexShift c mp b li)
 logicalHasTypeWk sig c g (EAbsurd r co) ins (LTyAbsurd dco ap kr) = LTyAbsurd (coWk sig c g co ins dco) (apartShift @c ap) (logicalKindWk sig c g r ins kr)
-logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) lNat dF kF dz ds) =
+logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) (Is h2A) lNat dF kF dz ds) =
     case shiftNatFixN c d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s of
         Refl -> case telLiftShift (Succ Zero) c cbs of
             Refl -> case arrsTyShift c cbs rB of
@@ -266,9 +269,10 @@ logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (
                                                                     (Is tmA)
                                                                     (Is (shiftTy c mfA))
                                                                     (Is (shiftTy c mpA))
+                                                                    (Is (shiftTy c h2A))
                                                                     lNat
                                                                     (tyWk sig c g (natFixN d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s) ins dF)
-                                                                    (logicalKindWk sig c g (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ins kF)
+                                                                    (logicalKindWk sig c g (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB)) ins kF)
                                                                     (logicalHasTypeWk sig (lamsLen (Succ c) cbs) (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) z (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins)) dz)
                                                                     ( logicalHasTypeWk
                                                                         sig
@@ -278,7 +282,7 @@ logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (
                                                                         (insTerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (insTerm (TCon d) (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins))))
                                                                         ds
                                                                     )
-logicalHasTypeWk sig c g _ ins (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+logicalHasTypeWk sig c g _ ins (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) (Is h2A) ld df kf lka shape branches) =
     let bs = telLift (Succ Zero) cbs
         width = lamsLen Zero cbs
         base = lamsLen (Succ Zero) cbs
@@ -313,9 +317,10 @@ logicalHasTypeWk sig c g _ ins (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b
                                                             (Is tmA)
                                                             (Is (shiftTy c mfA))
                                                             (Is (shiftTy c mpA))
+                                                            (Is (shiftTy c h2A))
                                                             ld
                                                             (tyWk sig c g (dataFix a dom tm mp bs q r alts) ins df)
-                                                            (logicalKindWk sig c g (TArr tmA mfA mpA src rec) ins kf)
+                                                            (logicalKindWk sig c g (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A src rec) ins kf)
                                                             (logicalKArgsWk sig c g ts ks [] ins lka)
                                                             (actFixAltsShapeAt (Succ Zero) c width SLNil src alts shape)
                                                             (weakenStructuralPremises sig c base (telCtx bs (ETerm src : g)) rec b alts (telIns bs (insTerm src ins)) branches)
@@ -388,21 +393,26 @@ logicalLitBranchesWk ::
 logicalLitBranchesWk _ _ _ [] _ LLBNil = LLBNil
 logicalLitBranchesWk sig c g (e : es) ins (LLBCons de ds) = LLBCons (logicalHasTypeWk sig c g e ins de) (logicalLitBranchesWk sig c g es ins ds)
 
+-- | Extract the type classifier head from a 'LogicalRuntimeTypeH'.
+logicalRuntimeHHead :: LogicalRuntimeTypeH sig g lvl hr r -> Is hr
+logicalRuntimeHHead (LLiftedResultH _) = Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+logicalRuntimeHHead (LPrimitiveResultH (Is p)) = Is (TTypeHead SortType (primRepTy p))
+
 -- | 'logicalHasTypeWk' on the alternatives of an ordinary match.
 logicalAltsOkWk ::
     forall en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     Insert c en g g' ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    LogicalAltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r)
-logicalAltsOkWk _ _ _ _ [] _ _ _ _ LAltsNil = LAltsNil
-logicalAltsOkWk sig c g q (alt : alts) (MkCon slots : cs) ts r ins (LAltsCons sm d ds) =
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    LogicalAltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c hr) (shiftTy c r)
+logicalAltsOkWk _ _ _ _ [] _ _ _ _ _ LAltsNil = LAltsNil
+logicalAltsOkWk sig c g q (alt : alts) (MkCon slots : cs) ts hr r ins (LAltsCons sm d ds) =
     case slotMultsPis q slots (tyArgs (revTys ts)) sm of
         Is pis -> case shiftRevTys c ts of
             Refl -> case shiftTyArgs c (revTys ts) of
-                Refl -> case shiftGAltTy c slots pis (revTys ts) r of
-                    Refl -> LAltsCons (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) sm) (logicalHasTypeWk sig c g alt ins d) (logicalAltsOkWk sig c g q alts cs ts r ins ds)
-logicalAltsOkWk _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
+                Refl -> case shiftGAltTyH c slots pis (revTys ts) hr r of
+                    Refl -> LAltsCons (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) sm) (logicalHasTypeWk sig c g alt ins d) (logicalAltsOkWk sig c g q alts cs ts hr r ins ds)
+logicalAltsOkWk _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 
 -- | 'logicalHasTypeWk' on the alternatives of a retained match.
 logicalAltsROkWk ::
@@ -451,10 +461,10 @@ logicalSlotsOkWkEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es en
     case shiftParamsDTy Zero c env l of
         Refl -> case shiftParamsDTy Zero c env rt of
             Refl -> LSlotsEqR (rcoWk sig c g k ins dk) (logicalSlotsOkWkEnv sig c g slots xs kos es env ins rest)
-logicalSlotsOkWkEnv sig c g (SField _ f : slots) xs kos (e : es) env ins (LSlotsField de rest) =
+logicalSlotsOkWkEnv sig c g (SField _ f : slots) xs kos (e : es) env ins (LSlotsField kf de rest) =
     case shiftParamsDTy Zero c env f of
         Refl -> case shiftReflect c e of
-            Refl -> LSlotsField (logicalHasTypeWk sig c g e ins de) (logicalSlotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
+            Refl -> LSlotsField (kindWk sig c (relCtx g) (substParamsD Zero env f) (insertRel g ins) kf) (logicalHasTypeWk sig c g e ins de) (logicalSlotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 logicalSlotsOkWkEnv sig c g (SPrimField _ : slots) xs kos (e : es) env ins (LSlotsPrim de rest) =
     LSlotsPrim (logicalHasTypeWk sig c g e ins de) (logicalSlotsOkWkEnv sig c g slots xs kos es env ins rest)
 logicalSlotsOkWkEnv _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}

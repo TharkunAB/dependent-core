@@ -240,15 +240,15 @@ directFields d (MkLamB _ _ t : bs) =
             Just Refl -> lamsLen Zero bs : rest
             Nothing -> rest
 
--- | The parts of the type of a fixed point, in the order of 'LTyFixNat': @tmA@, @mfA@, @mpA@, @cbs@ and @rB@.
-data FixArrow = MkFixArrow TermMode Ty Ty (List LamB) Ty
+-- | The parts of the type of a fixed point, in the order of 'LTyFixNat': @tmA@, @mfA@, @mpA@, @h2A@, @cbs@ and @rB@.
+data FixArrow = MkFixArrow TermMode Ty Ty Ty (List LamB) Ty
 
 {- | The parts of an arrow type with one more arrow after the first for each
 binder of @bs@. See Note [Recognizing recursor-shaped fixed points].
 -}
 fixArrow :: List LamB -> Ty -> Maybe FixArrow
-fixArrow bs (TArr tmA mfA mpA _ t) = case arrowsAfter bs t of
-    Just (MkArrows cbs rB) -> Just (MkFixArrow tmA mfA mpA cbs rB)
+fixArrow bs (TArr tmA mfA mpA _ h2A _ t) = case arrowsAfter bs t of
+    Just (MkArrows cbs rB) -> Just (MkFixArrow tmA mfA mpA h2A cbs rB)
     Nothing -> Nothing
 fixArrow _ _ = Nothing
 
@@ -268,7 +268,7 @@ data Arrows = MkArrows (List LamB) Ty
 -- | The binder types of the next arrows, one for each binder of @bs@, and the result type.
 arrowsAfter :: List LamB -> Ty -> Maybe Arrows
 arrowsAfter [] t = Just (MkArrows [] t)
-arrowsAfter (_ : bs) (TArr tm _ mp a t) = case arrowsAfter bs t of
+arrowsAfter (_ : bs) (TArr tm _ mp _ _ a t) = case arrowsAfter bs t of
     Just (MkArrows cbs r) -> Just (MkArrows (MkLamB tm mp a : cbs) r)
     Nothing -> Nothing
 arrowsAfter (_ : _) _ = Nothing

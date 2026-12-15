@@ -31,7 +31,7 @@ import DHCore.Dep.EraseThm.Step (
     rValueNoStep,
  )
 import DHCore.Dep.Step (Step (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), KTyClass (..), KType, Kind (..), LevityVal (..), MatchFlag (..), SortTyCon (..), TermMode (..), Ty (..))
 import DHCore.Dep.Typing (HasType, HasTypeM (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..))
@@ -78,7 +78,10 @@ and 'eraseTerm':
 
 -- | Ill-typed term whose irrelevant type binder occurs at runtime index @1@.
 c83BadExpr :: Expr
-c83BadExpr = ETApp (ETLam ModeP KType (ELam ModeP TMultMany TMatchability (EVar (Succ Zero)))) (TTm (EMatch Matchable))
+c83BadExpr =
+    ETApp
+        (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))))
+        (TTm (EMatch Matchable))
 
 -- | Reduct of 'c83BadExpr' under untyped 'STBeta'.
 c83BadExpr' :: Expr
@@ -90,7 +93,7 @@ c83UntypedStep = STBeta
 
 -- | 'c83BadExpr' has no typing derivation in the empty context.
 c83IllTyped :: HasType sig [] c83BadExpr a -> Absurd
-c83IllTyped (TyTApp (TyTLam _ _ (TyLam _ _ dv _)) _) = case dv of
+c83IllTyped (TyTApp (TyTLam _ _ (TyLam _ _ _ dv _ _)) _) = case dv of
     TyVar (EThere l) -> case l of {}
     TyVarR (EThere l) -> case l of {}
     TyVarTR (EThere l) -> case l of {}

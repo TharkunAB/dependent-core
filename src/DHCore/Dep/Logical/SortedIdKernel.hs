@@ -188,7 +188,7 @@ lwcTail :: LogicalWfCtx sig (en : g) -> LogicalWfCtx sig g
 lwcTail (LWCType w) = w
 lwcTail (LWCTypeIdx _ w) = w
 lwcTail (LWCTerm _ w) = w
-lwcTail (LWCTermPrim w) = w
+lwcTail (LWCTermPrim _ w) = w
 lwcTail (LWCRet _ w) = w
 lwcTail (LWCTypeR _ w) = w
 lwcTail (LWCCoer _ _ w) = w
@@ -200,7 +200,7 @@ fixId [] LWCNil = FixNil
 fixId (_ : g) (LWCType w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
 fixId (_ : g) (LWCTypeIdx _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
 fixId (_ : g) (LWCTerm _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (LWCTermPrim w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCTermPrim _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
 fixId (_ : g) (LWCRet _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
 fixId (_ : g) (LWCTypeR _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
 fixId (_ : g) (LWCCoer _ _ w) = case descRsShift (idSL g) of Refl -> FixCons HitCo (fixShift (fixId g w))

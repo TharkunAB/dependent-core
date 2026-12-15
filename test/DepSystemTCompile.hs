@@ -2,6 +2,7 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -freduction-depth=1000 #-}
 
 {- | End-to-end runtime and proof-forcing tests for the typed Gödel System T
 fragment recognizer, compiler, runtime adequacy theorem, and verified
@@ -108,11 +109,13 @@ import DHCore.Dep.Logical (
     efixVoidExpr,
     mkLogicalWfSig,
     negDataInhabitsVoid,
-    negDataSig,
-    negDataVoidExpr,
+    negDataOmega (..),
+    negDataSig (..),
+    negDataVoidExpr (..),
     negNewtypeInhabitsVoid,
-    negNewtypeSig,
-    negNewtypeVoidExpr,
+    negNewtypeOmega (..),
+    negNewtypeSig (..),
+    negNewtypeVoidExpr (..),
     voidSig,
     wfNegDataSig,
     wfNegNewtypeSig,
@@ -123,14 +126,20 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Is (..), Lookup (..), Sig,
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    kType,
+    kVal,
+    tArrLifted,
     tConApp,
  )
 import Data.Nat.Dependent (Nat (..))
@@ -156,7 +165,7 @@ unmatchTy :: Ty
 unmatchTy = TTm (EMatch Unmatchable)
 
 arr :: Ty -> Ty -> Ty
-arr = TArr ModeP unmatchTy TMultMany
+arr = tArrLifted ModeP unmatchTy TMultMany
 
 natToInt :: Nat -> Int
 natToInt Zero = 0
@@ -310,11 +319,11 @@ sigRich =
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n4)]]
-    , MkDecl [KTy (TCon n4)] [MkCon [SField TMultMany (TCon n2)]]
+    , MkDecl [kVal (TCon n4)] [MkCon [SField TMultMany (TCon n2)]]
     , MkNewDecl [] (TCon n4)
-    , MkNewDecl [KTy (TCon n4)] (TApp (TCon n5) (TVar n0))
+    , MkNewDecl [kVal (TCon n4)] (TApp (TCon n5) (TVar n0))
     , MkDecl [] [MkCon [SField TMultMany (TCon n6)]]
-    , MkDecl [KTy (TCon n4), KTy (TCon n4)] [MkCon [SEq (KTy (TCon n4)) (KTy (TCon n4)) (MkEqn (TVar n1) (TVar n0))]]
+    , MkDecl [kVal (TCon n4), kVal (TCon n4)] [MkCon [SEq (kVal (TCon n4)) (kVal (TCon n4)) (MkEqn (TVar n1) (TVar n0))]]
     ]
 
 voidTy, unitTy, boolTy, ordTy, natTy, ageTy, ageBoxTy :: Ty
@@ -474,7 +483,7 @@ applyTwiceE = ELam ModeP TMultMany (arr natTy natTy) (ELam ModeP TMultMany natTy
 
 -- | Erased index quantifier @idxId :: forall (n :: Nat) -> Nat -> Nat@.
 idxIdE :: Expr
-idxIdE = ETLam ModeP (KTy natTy) (ELam ModeP TMultMany natTy (sE (EVar n0)))
+idxIdE = ETLam ModeP (kVal natTy) (ELam ModeP TMultMany natTy (sE (EVar n0)))
 
 --------------------------------------------------------------------------------
 -- Layer-2 primitive-recursive Nat programs
@@ -598,7 +607,7 @@ sigPairList :: Sig
 sigPairList =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
     , MkDecl [] [MkCon [SField TMultMany (TCon n0), SField TMultMany (TCon n0)]]
-    , MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0), SField TMultMany (TApp (TCon n2) (TVar n1))]]
+    , MkDecl [kType] [MkCon [], MkCon [SField TMultMany (TVar n0), SField TMultMany (TApp (TCon n2) (TVar n1))]]
     ]
 
 --------------------------------------------------------------------------------
@@ -893,7 +902,7 @@ systemTCompileTests =
         )
     ,
         ( "Negative control: Level-1 polymorphism (ETLam ModeP KType), multi-field Pair, List, and ELit rejected by both layers"
-        , checkRejectedBoth sigRich (ETLam ModeP KType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
+        , checkRejectedBoth sigRich (ETLam ModeP kType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
             && checkRejectedBoth sigRich (ELit (LInt (Nonnegative (B1 BZero))))
             && checkRejectedBoth sigPairList (ECon n1 n0 [] [TagTm, TagTm] [] [] [ECon n0 n0 [] [] [] [] [], ECon n0 n0 [] [] [] [] []])
             && checkRejectedBoth sigPairList (ECon n2 n0 [TCon n0] [] [] [] [])

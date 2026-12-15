@@ -30,6 +30,7 @@ module DHCore.Dep.Syntax.Desc (
     toDescCos (..),
     toDescKCo (..),
     toDescRCo (..),
+    toDescRCos (..),
     toDescRArg (..),
     toDescRArgs (..),
     toDescSubMultCo (..),
@@ -49,6 +50,7 @@ module DHCore.Dep.Syntax.Desc (
     fromDescCos (..),
     fromDescKCo (..),
     fromDescRCo (..),
+    fromDescRCos (..),
     fromDescRArg (..),
     fromDescRArgs (..),
     fromDescSubMultCo (..),
@@ -76,6 +78,8 @@ module DHCore.Dep.Syntax.Desc (
     toDescKCoInj,
     fromToRCo,
     toDescRCoInj,
+    fromToRCos,
+    toDescRCosInj,
     fromToRArg,
     toDescRArgInj,
     fromToRArgs,
@@ -110,8 +114,10 @@ module DHCore.Dep.Syntax.Desc (
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Repl4 (..), Tm4 (..), VarSort (..), shiftRepl4 (..), substArg4 (..), substArgs4 (..), substTm4 (..), substTms4 (..))
-import DHCore.Dep.Prim (eqPrimLit, eqPrimTy, eqUnliftedRep)
+import DHCore.Dep.Prim (eqPrimLit, eqPrimTy)
 import DHCore.Dep.Prim.IntAdd (eqIntWidth)
+import DHCore.Dep.Prim.Ops (eqPrimOp1, eqPrimOp2)
+import DHCore.Dep.Prim.RuntimeRep (eqLevityVal, eqScalarRep, eqSortTyCon)
 import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Syntax
 import Data.Nat.Dependent (Nat (..))
@@ -179,11 +185,22 @@ eqTags _ _ = Nothing
 
 -- | Constructor tags with static payloads for "DHCore.Dep.Syntax".
 data SynTag
-    = SKType
-    | SKUnboxed UnliftedRep
-    | SKTy
+    = SKTySort
+    | SKTyVal
     | SKFun
     | SKCoFun
+    | STSort
+    | STTypeHead SortTyCon
+    | STLevity
+    | STLevVal LevityVal
+    | STRuntimeRep
+    | STRepBoxed
+    | STRepScalar ScalarRep
+    | STRepTuple
+    | STRepSum
+    | STStatePrim
+    | STUnboxedTuple
+    | STUnboxedSum
     | STMatchability
     | STMultiplicity
     | STMultOne
@@ -281,6 +298,22 @@ data SynTag
     | SCoCoLam
     | SCoFix
     | SCoLet
+    | SCoTypeHead SortTyCon
+    | SCoTypeHeadRep
+    | SCoRepBoxed
+    | SCoRepBoxedLev
+    | SCoRepTuple
+    | SCoRepTupleNth Nat
+    | SCoRepSum
+    | SCoRepSumNth Nat
+    | SCoStatePrim
+    | SCoStatePrimDom
+    | SCoUTuple
+    | SCoUTupleRepNth Nat
+    | SCoUTupleElemNth Nat
+    | SCoUSum
+    | SCoUSumRepNth Nat
+    | SCoUSumElemNth Nat
     | SCoAbsurd
     | SKCoRefl
     | SKCoSym
@@ -322,6 +355,10 @@ data SynTag
     | SRCoField Nat Nat
     | SRCoSizeArr
     | SRCoSizeArrCod
+    | SRCoUTuple
+    | SRCoUTupleElem Nat
+    | SRCoUSum
+    | SRCoUSumElem Nat
     | SRANom
     | SRARep
     | SRAPhant
@@ -386,6 +423,12 @@ data SynTag
     | SELam TermMode
     | SELamR TermMode RetVis
     | SEIntAdd IntWidth
+    | SEPrimOp1 IntWidth PrimOp1
+    | SEPrimOp2 IntWidth PrimOp2
+    | SEUTuple
+    | SECaseUTuple
+    | SEUSum Nat
+    | SECaseUSum
     | SESolo
     | SECaseSolo
     | SEApp
@@ -427,14 +470,31 @@ data SynTag
 
 -- | Decide equality of syntax constructor tags.
 eqSynTag :: foreach (a :: SynTag) (b :: SynTag) -> Maybe (a :~: b)
-eqSynTag SKType SKType = Just Refl
-eqSynTag (SKUnboxed x0) (SKUnboxed y0) =
-    case eqUnliftedRep x0 y0 of
-        Just Refl -> Just Refl
-        Nothing -> Nothing
-eqSynTag SKTy SKTy = Just Refl
+eqSynTag SKTySort SKTySort = Just Refl
+eqSynTag SKTyVal SKTyVal = Just Refl
 eqSynTag SKFun SKFun = Just Refl
 eqSynTag SKCoFun SKCoFun = Just Refl
+eqSynTag STSort STSort = Just Refl
+eqSynTag (STTypeHead x0) (STTypeHead y0) =
+    case eqSortTyCon x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag STLevity STLevity = Just Refl
+eqSynTag (STLevVal x0) (STLevVal y0) =
+    case eqLevityVal x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag STRuntimeRep STRuntimeRep = Just Refl
+eqSynTag STRepBoxed STRepBoxed = Just Refl
+eqSynTag (STRepScalar x0) (STRepScalar y0) =
+    case eqScalarRep x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag STRepTuple STRepTuple = Just Refl
+eqSynTag STRepSum STRepSum = Just Refl
+eqSynTag STStatePrim STStatePrim = Just Refl
+eqSynTag STUnboxedTuple STUnboxedTuple = Just Refl
+eqSynTag STUnboxedSum STUnboxedSum = Just Refl
 eqSynTag STMatchability STMatchability = Just Refl
 eqSynTag STMultiplicity STMultiplicity = Just Refl
 eqSynTag STMultOne STMultOne = Just Refl
@@ -647,6 +707,43 @@ eqSynTag (SCoTLam m0) (SCoTLam n0) =
 eqSynTag SCoCoLam SCoCoLam = Just Refl
 eqSynTag SCoFix SCoFix = Just Refl
 eqSynTag SCoLet SCoLet = Just Refl
+eqSynTag (SCoTypeHead x0) (SCoTypeHead y0) =
+    case eqSortTyCon x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoTypeHeadRep SCoTypeHeadRep = Just Refl
+eqSynTag SCoRepBoxed SCoRepBoxed = Just Refl
+eqSynTag SCoRepBoxedLev SCoRepBoxedLev = Just Refl
+eqSynTag SCoRepTuple SCoRepTuple = Just Refl
+eqSynTag (SCoRepTupleNth x0) (SCoRepTupleNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoRepSum SCoRepSum = Just Refl
+eqSynTag (SCoRepSumNth x0) (SCoRepSumNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoStatePrim SCoStatePrim = Just Refl
+eqSynTag SCoStatePrimDom SCoStatePrimDom = Just Refl
+eqSynTag SCoUTuple SCoUTuple = Just Refl
+eqSynTag (SCoUTupleRepNth x0) (SCoUTupleRepNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SCoUTupleElemNth x0) (SCoUTupleElemNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoUSum SCoUSum = Just Refl
+eqSynTag (SCoUSumRepNth x0) (SCoUSumRepNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SCoUSumElemNth x0) (SCoUSumElemNth y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
 eqSynTag SCoAbsurd SCoAbsurd = Just Refl
 eqSynTag SKCoRefl SKCoRefl = Just Refl
 eqSynTag SKCoSym SKCoSym = Just Refl
@@ -732,6 +829,16 @@ eqSynTag SRASizeOrd SRASizeOrd = Just Refl
 eqSynTag SRASizeSub SRASizeSub = Just Refl
 eqSynTag SRCoSizeArr SRCoSizeArr = Just Refl
 eqSynTag SRCoSizeArrCod SRCoSizeArrCod = Just Refl
+eqSynTag SRCoUTuple SRCoUTuple = Just Refl
+eqSynTag (SRCoUTupleElem x0) (SRCoUTupleElem y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SRCoUSum SRCoUSum = Just Refl
+eqSynTag (SRCoUSumElem x0) (SRCoUSumElem y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
 eqSynTag SSMCoRefl SSMCoRefl = Just Refl
 eqSynTag (SSMCoOne m0) (SSMCoOne n0) =
     case eqTermMode m0 n0 of
@@ -860,6 +967,25 @@ eqSynTag (SELamR m0 x0) (SELamR n0 y0) =
 eqSynTag (SEIntAdd w) (SEIntAdd v) = case eqIntWidth w v of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqSynTag (SEPrimOp1 w0 op0) (SEPrimOp1 w1 op1) =
+    case eqIntWidth w0 w1 of
+        Just Refl -> case eqPrimOp1 op0 op1 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+eqSynTag (SEPrimOp2 w0 op0) (SEPrimOp2 w1 op1) =
+    case eqIntWidth w0 w1 of
+        Just Refl -> case eqPrimOp2 op0 op1 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+eqSynTag SEUTuple SEUTuple = Just Refl
+eqSynTag SECaseUTuple SECaseUTuple = Just Refl
+eqSynTag (SEUSum x0) (SEUSum y0) =
+    case eqNatMaybe x0 y0 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SECaseUSum SECaseUSum = Just Refl
 eqSynTag SESolo SESolo = Just Refl
 eqSynTag SECaseSolo SECaseSolo = Just Refl
 eqSynTag SEApp SEApp = Just Refl
@@ -921,15 +1047,26 @@ eqSynTag _ _ = Nothing
 
 -- | Embed 'Kind' into 'Tm4'.
 toDescK :: Kind -> Tm4 SynTag
-toDescK KType = DCon SKType []
-toDescK (KUnboxed a0) = DCon (SKUnboxed a0) []
-toDescK (KTy a0) = DCon SKTy [AOne (toDescTy a0)]
+toDescK (KTy KClassSort a0) = DCon SKTySort [AOne (toDescTy a0)]
+toDescK (KTy (KClassVal h0) a0) = DCon SKTyVal [AOne (toDescTy h0), AOne (toDescTy a0)]
 toDescK (KFun a0 a1 a2) = DCon SKFun [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescK a2))]
 toDescK (KCoFun a0 a1 a2) = DCon SKCoFun [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescK a2))]
 
 -- | Embed 'Ty' into 'Tm4'.
 toDescTy :: Ty -> Tm4 SynTag
 toDescTy (TVar x) = DVar VTy x
+toDescTy TSort = DCon STSort []
+toDescTy (TTypeHead s r) = DCon (STTypeHead s) [AOne (toDescTy r)]
+toDescTy TLevity = DCon STLevity []
+toDescTy (TLevVal l) = DCon (STLevVal l) []
+toDescTy TRuntimeRep = DCon STRuntimeRep []
+toDescTy (TRepBoxed l) = DCon STRepBoxed [AOne (toDescTy l)]
+toDescTy (TRepScalar sr) = DCon (STRepScalar sr) []
+toDescTy (TRepTuple rs) = DCon STRepTuple [AMany (toDescTys rs)]
+toDescTy (TRepSum rs) = DCon STRepSum [AMany (toDescTys rs)]
+toDescTy (TStatePrim s) = DCon STStatePrim [AOne (toDescTy s)]
+toDescTy (TUnboxedTuple rs ts) = DCon STUnboxedTuple [AMany (toDescTys rs), AMany (toDescTys ts)]
+toDescTy (TUnboxedSum rs ts) = DCon STUnboxedSum [AMany (toDescTys rs), AMany (toDescTys ts)]
 toDescTy TMatchability = DCon STMatchability []
 toDescTy TMultiplicity = DCon STMultiplicity []
 toDescTy TMultOne = DCon STMultOne []
@@ -949,7 +1086,7 @@ toDescTy (TSizeSub a0 a1) = DCon STSizeSub [AOne (toDescTy a0), AOne (toDescTy a
 toDescTy (TDelayed s a0 a1 a2) = DCon (STDelayed s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2)]
 toDescTy (TSizeArr a0 a1) = DCon STSizeArr [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (THidden a0) = DCon STHidden [AOne (toDescE a0)]
-toDescTy (TArr tm a0 a1 a2 a3) = DCon (STArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3)]
+toDescTy (TArr tm a0 a1 h1 h2 a2 a3) = DCon (STArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy h1), AOne (toDescTy h2), AOne (toDescTy a2), AOne (toDescTy a3)]
 toDescTy (TAll tm a0 a1 a2) = DCon (STAll tm) [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TExists a0 a1 a2) = DCon (STExists a0) [AOne (toDescK a1), AUnder (AOne (toDescTy a2))]
 toDescTy (TPi tm a0 a1 a2 a3) = DCon (STPi tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescTy a3))]
@@ -1031,6 +1168,22 @@ toDescCo (CoTLam tm a0 a1) = DCon (SCoTLam tm) [AOne (toDescKCo a0), AUnder (AOn
 toDescCo (CoCoLam a0 a1 a2) = DCon SCoCoLam [AOne (toDescCo a0), AOne (toDescCo a1), AUnder (AOne (toDescCo a2))]
 toDescCo (CoFix a0 a1) = DCon SCoFix [AOne (toDescCo a0), AUnder (AOne (toDescCo a1))]
 toDescCo (CoLet a0 a1 a2 a3) = DCon SCoLet [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescCo a2), AUnder (AOne (toDescCo a3))]
+toDescCo (CoTypeHead s a0) = DCon (SCoTypeHead s) [AOne (toDescCo a0)]
+toDescCo (CoTypeHeadRep a0) = DCon SCoTypeHeadRep [AOne (toDescCo a0)]
+toDescCo (CoRepBoxed a0) = DCon SCoRepBoxed [AOne (toDescCo a0)]
+toDescCo (CoRepBoxedLev a0) = DCon SCoRepBoxedLev [AOne (toDescCo a0)]
+toDescCo (CoRepTuple a0) = DCon SCoRepTuple [AMany (toDescCos a0)]
+toDescCo (CoRepTupleNth n a0) = DCon (SCoRepTupleNth n) [AOne (toDescCo a0)]
+toDescCo (CoRepSum a0) = DCon SCoRepSum [AMany (toDescCos a0)]
+toDescCo (CoRepSumNth n a0) = DCon (SCoRepSumNth n) [AOne (toDescCo a0)]
+toDescCo (CoStatePrim a0) = DCon SCoStatePrim [AOne (toDescCo a0)]
+toDescCo (CoStatePrimDom a0) = DCon SCoStatePrimDom [AOne (toDescCo a0)]
+toDescCo (CoUTuple a0 a1) = DCon SCoUTuple [AMany (toDescCos a0), AMany (toDescCos a1)]
+toDescCo (CoUTupleRepNth n a0) = DCon (SCoUTupleRepNth n) [AOne (toDescCo a0)]
+toDescCo (CoUTupleElemNth n a0) = DCon (SCoUTupleElemNth n) [AOne (toDescCo a0)]
+toDescCo (CoUSum a0 a1) = DCon SCoUSum [AMany (toDescCos a0), AMany (toDescCos a1)]
+toDescCo (CoUSumRepNth n a0) = DCon (SCoUSumRepNth n) [AOne (toDescCo a0)]
+toDescCo (CoUSumElemNth n a0) = DCon (SCoUSumElemNth n) [AOne (toDescCo a0)]
 toDescCo (CoAbsurd a0 a1 a2) = DCon SCoAbsurd [AOne (toDescCo a0), AOne (toDescCo a1), AOne (toDescCo a2)]
 
 -- | Embed 'KCo' into 'Tm4'.
@@ -1079,6 +1232,10 @@ toDescRCo (RCoRCoInst a0 a1) = DCon SRCoRCoInst [AOne (toDescRCo a0), AOne (toDe
 toDescRCo (RCoField a0 a1 a2 a3 a4 a5) = DCon (SRCoField a0 a1) [AMany (toDescTys a2), AMany (toDescRArgs a3), AMany (toDescEs a4), AOne (toDescRCo a5)]
 toDescRCo (RCoSizeArr a0 a1) = DCon SRCoSizeArr [AOne (toDescCo a0), AOne (toDescRCo a1)]
 toDescRCo (RCoSizeArrCod a0) = DCon SRCoSizeArrCod [AOne (toDescRCo a0)]
+toDescRCo (RCoUTuple a0 a1) = DCon SRCoUTuple [AMany (toDescTys a0), AMany (toDescRCos a1)]
+toDescRCo (RCoUTupleElem n a0) = DCon (SRCoUTupleElem n) [AOne (toDescRCo a0)]
+toDescRCo (RCoUSum a0 a1) = DCon SRCoUSum [AMany (toDescTys a0), AMany (toDescRCos a1)]
+toDescRCo (RCoUSumElem n a0) = DCon (SRCoUSumElem n) [AOne (toDescRCo a0)]
 
 -- | Embed 'RArg' into 'Tm4'.
 toDescRArg :: RArg -> Tm4 SynTag
@@ -1181,6 +1338,12 @@ toDescE ESizeInfty = DCon SESizeInfty []
 toDescE (ELam tm a0 a1 a2) = DCon (SELam tm) [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescE a2))]
 toDescE (ELamR tm a0 a1 a2 a3) = DCon (SELamR tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescE a3))]
 toDescE (EIntAdd w a b) = DCon (SEIntAdd w) [AOne (toDescE a), AOne (toDescE b)]
+toDescE (EPrimOp1 w op a) = DCon (SEPrimOp1 w op) [AOne (toDescE a)]
+toDescE (EPrimOp2 w op a b) = DCon (SEPrimOp2 w op) [AOne (toDescE a), AOne (toDescE b)]
+toDescE (EUTuple rs ts es) = DCon SEUTuple [AMany (toDescTys rs), AMany (toDescTys ts), AMany (toDescEs es)]
+toDescE (ECaseUTuple e r arm) = DCon SECaseUTuple [AOne (toDescE e), AOne (toDescTy r), AOne (toDescE arm)]
+toDescE (EUSum rs ts i e) = DCon (SEUSum i) [AMany (toDescTys rs), AMany (toDescTys ts), AOne (toDescE e)]
+toDescE (ECaseUSum e r alts) = DCon SECaseUSum [AOne (toDescE e), AOne (toDescTy r), AMany (toDescEs alts)]
 toDescE (ESolo e) = DCon SESolo [AOne (toDescE e)]
 toDescE (ECaseSolo e arm) = DCon SECaseSolo [AOne (toDescE e), AOne (toDescE arm)]
 toDescE (EApp a0 a1) = DCon SEApp [AOne (toDescE a0), AOne (toDescE a1)]
@@ -1230,6 +1393,11 @@ toDescCos :: List Co -> List (Tm4 SynTag)
 toDescCos [] = []
 toDescCos (x : xs) = toDescCo x : toDescCos xs
 
+-- | Embed 'List RCo' into 'Tm4'.
+toDescRCos :: List RCo -> List (Tm4 SynTag)
+toDescRCos [] = []
+toDescRCos (x : xs) = toDescRCo x : toDescRCos xs
+
 -- | Embed 'List RArg' into 'Tm4'.
 toDescRArgs :: List RArg -> List (Tm4 SynTag)
 toDescRArgs [] = []
@@ -1247,7 +1415,7 @@ toDescRepl (Repl t (RANom k) e) =
 toDescRepl (Repl t (RARep r) e) =
     Repl4
         (toDescTy t)
-        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+        (toDescCo (CoRefl TMatchability))
         (toDescRCo r)
         (toDescE e)
         (toDescSizeOrd (SOrdReflLe SortSize TSize0))
@@ -1255,40 +1423,51 @@ toDescRepl (Repl t (RARep r) e) =
 toDescRepl (Repl t (RAPhant _ _) e) =
     Repl4
         (toDescTy t)
-        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-        (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+        (toDescCo (CoRefl TMatchability))
+        (toDescRCo (RCoSub (CoRefl TMatchability)))
         (toDescE e)
         (toDescSizeOrd (SOrdReflLe SortSize TSize0))
         (toDescSizeSub (SubRefl TSize))
 toDescRepl (Repl t (RASizeOrd ev) e) =
     Repl4
         (toDescTy t)
-        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-        (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+        (toDescCo (CoRefl TMatchability))
+        (toDescRCo (RCoSub (CoRefl TMatchability)))
         (toDescE e)
         (toDescSizeOrd ev)
         (toDescSizeSub (SubRefl TSize))
 toDescRepl (Repl t (RASizeSub ev) e) =
     Repl4
         (toDescTy t)
-        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-        (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+        (toDescCo (CoRefl TMatchability))
+        (toDescRCo (RCoSub (CoRefl TMatchability)))
         (toDescE e)
         (toDescSizeOrd (SOrdReflLe SortSize TSize0))
         (toDescSizeSub ev)
 
 -- | Left inverse of 'toDescK'.
 fromDescK :: Tm4 SynTag -> Kind
-fromDescK (DCon SKType []) = KType
-fromDescK (DCon (SKUnboxed a0) []) = KUnboxed a0
-fromDescK (DCon SKTy [AOne a0]) = KTy (fromDescTy a0)
+fromDescK (DCon SKTySort [AOne a0]) = KTy KClassSort (fromDescTy a0)
+fromDescK (DCon SKTyVal [AOne h0, AOne a0]) = KTy (KClassVal (fromDescTy h0)) (fromDescTy a0)
 fromDescK (DCon SKFun [AOne a0, AOne a1, AUnder (AOne a2)]) = KFun (fromDescTy a0) (fromDescK a1) (fromDescK a2)
 fromDescK (DCon SKCoFun [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoFun (fromDescTy a0) (fromDescTy a1) (fromDescK a2)
-fromDescK _ = KType
+fromDescK _ = KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
 
 -- | Left inverse of 'toDescTy'.
 fromDescTy :: Tm4 SynTag -> Ty
 fromDescTy (DVar VTy x) = TVar x
+fromDescTy (DCon STSort []) = TSort
+fromDescTy (DCon (STTypeHead s) [AOne r]) = TTypeHead s (fromDescTy r)
+fromDescTy (DCon STLevity []) = TLevity
+fromDescTy (DCon (STLevVal l) []) = TLevVal l
+fromDescTy (DCon STRuntimeRep []) = TRuntimeRep
+fromDescTy (DCon STRepBoxed [AOne l]) = TRepBoxed (fromDescTy l)
+fromDescTy (DCon (STRepScalar sr) []) = TRepScalar sr
+fromDescTy (DCon STRepTuple [AMany rs]) = TRepTuple (fromDescTys rs)
+fromDescTy (DCon STRepSum [AMany rs]) = TRepSum (fromDescTys rs)
+fromDescTy (DCon STStatePrim [AOne s]) = TStatePrim (fromDescTy s)
+fromDescTy (DCon STUnboxedTuple [AMany rs, AMany ts]) = TUnboxedTuple (fromDescTys rs) (fromDescTys ts)
+fromDescTy (DCon STUnboxedSum [AMany rs, AMany ts]) = TUnboxedSum (fromDescTys rs) (fromDescTys ts)
 fromDescTy (DCon STMatchability []) = TMatchability
 fromDescTy (DCon STMultiplicity []) = TMultiplicity
 fromDescTy (DCon STMultOne []) = TMultOne
@@ -1308,7 +1487,7 @@ fromDescTy (DCon STSizeSub [AOne a0, AOne a1]) = TSizeSub (fromDescTy a0) (fromD
 fromDescTy (DCon (STDelayed s) [AOne a0, AOne a1, AOne a2]) = TDelayed s (fromDescTy a0) (fromDescTy a1) (fromDescTy a2)
 fromDescTy (DCon STSizeArr [AOne a0, AOne a1]) = TSizeArr (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon STHidden [AOne a0]) = THidden (fromDescE a0)
-fromDescTy (DCon (STArr tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = TArr tm (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
+fromDescTy (DCon (STArr tm) [AOne a0, AOne a1, AOne h1, AOne h2, AOne a2, AOne a3]) = TArr tm (fromDescTy a0) (fromDescTy a1) (fromDescTy h1) (fromDescTy h2) (fromDescTy a2) (fromDescTy a3)
 fromDescTy (DCon (STAll tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = TAll tm (fromDescTy a0) (fromDescK a1) (fromDescTy a2)
 fromDescTy (DCon (STExists a0) [AOne a1, AUnder (AOne a2)]) = TExists a0 (fromDescK a1) (fromDescTy a2)
 fromDescTy (DCon (STPi tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = TPi tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
@@ -1391,6 +1570,22 @@ fromDescCo (DCon (SCoTLam tm) [AOne a0, AUnder (AOne a1)]) = CoTLam tm (fromDesc
 fromDescCo (DCon SCoCoLam [AOne a0, AOne a1, AUnder (AOne a2)]) = CoCoLam (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo (DCon SCoFix [AOne a0, AUnder (AOne a1)]) = CoFix (fromDescCo a0) (fromDescCo a1)
 fromDescCo (DCon SCoLet [AOne a0, AOne a1, AOne a2, AUnder (AOne a3)]) = CoLet (fromDescTy a0) (fromDescCo a1) (fromDescCo a2) (fromDescCo a3)
+fromDescCo (DCon (SCoTypeHead s) [AOne a0]) = CoTypeHead s (fromDescCo a0)
+fromDescCo (DCon SCoTypeHeadRep [AOne a0]) = CoTypeHeadRep (fromDescCo a0)
+fromDescCo (DCon SCoRepBoxed [AOne a0]) = CoRepBoxed (fromDescCo a0)
+fromDescCo (DCon SCoRepBoxedLev [AOne a0]) = CoRepBoxedLev (fromDescCo a0)
+fromDescCo (DCon SCoRepTuple [AMany a0]) = CoRepTuple (fromDescCos a0)
+fromDescCo (DCon (SCoRepTupleNth n) [AOne a0]) = CoRepTupleNth n (fromDescCo a0)
+fromDescCo (DCon SCoRepSum [AMany a0]) = CoRepSum (fromDescCos a0)
+fromDescCo (DCon (SCoRepSumNth n) [AOne a0]) = CoRepSumNth n (fromDescCo a0)
+fromDescCo (DCon SCoStatePrim [AOne a0]) = CoStatePrim (fromDescCo a0)
+fromDescCo (DCon SCoStatePrimDom [AOne a0]) = CoStatePrimDom (fromDescCo a0)
+fromDescCo (DCon SCoUTuple [AMany a0, AMany a1]) = CoUTuple (fromDescCos a0) (fromDescCos a1)
+fromDescCo (DCon (SCoUTupleRepNth n) [AOne a0]) = CoUTupleRepNth n (fromDescCo a0)
+fromDescCo (DCon (SCoUTupleElemNth n) [AOne a0]) = CoUTupleElemNth n (fromDescCo a0)
+fromDescCo (DCon SCoUSum [AMany a0, AMany a1]) = CoUSum (fromDescCos a0) (fromDescCos a1)
+fromDescCo (DCon (SCoUSumRepNth n) [AOne a0]) = CoUSumRepNth n (fromDescCo a0)
+fromDescCo (DCon (SCoUSumElemNth n) [AOne a0]) = CoUSumElemNth n (fromDescCo a0)
 fromDescCo (DCon SCoAbsurd [AOne a0, AOne a1, AOne a2]) = CoAbsurd (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo _ = CoRefl TMatchability
 
@@ -1404,7 +1599,7 @@ fromDescKCo (DCon SKCoFunK [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoFunK (from
 fromDescKCo (DCon SKCoCoFun [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoCoFun (fromDescCo a0) (fromDescCo a1) (fromDescKCo a2)
 fromDescKCo (DCon SKCoAllDom [AOne a0]) = KCoAllDom (fromDescRCo a0)
 fromDescKCo (DCon SKCoKind [AOne a0]) = KCoKind (fromDescCo a0)
-fromDescKCo _ = KCoRefl KType
+fromDescKCo _ = KCoRefl (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
 
 -- | Left inverse of 'toDescRCo'.
 fromDescRCo :: Tm4 SynTag -> RCo
@@ -1441,6 +1636,10 @@ fromDescRCo (DCon SRCoRCoInst [AOne a0, AOne a1]) = RCoRCoInst (fromDescRCo a0) 
 fromDescRCo (DCon (SRCoField a0 a1) [AMany a2, AMany a3, AMany a4, AOne a5]) = RCoField a0 a1 (fromDescTys a2) (fromDescRArgs a3) (fromDescEs a4) (fromDescRCo a5)
 fromDescRCo (DCon SRCoSizeArr [AOne a0, AOne a1]) = RCoSizeArr (fromDescCo a0) (fromDescRCo a1)
 fromDescRCo (DCon SRCoSizeArrCod [AOne a0]) = RCoSizeArrCod (fromDescRCo a0)
+fromDescRCo (DCon SRCoUTuple [AMany a0, AMany a1]) = RCoUTuple (fromDescTys a0) (fromDescRCos a1)
+fromDescRCo (DCon (SRCoUTupleElem n) [AOne a0]) = RCoUTupleElem n (fromDescRCo a0)
+fromDescRCo (DCon SRCoUSum [AMany a0, AMany a1]) = RCoUSum (fromDescTys a0) (fromDescRCos a1)
+fromDescRCo (DCon (SRCoUSumElem n) [AOne a0]) = RCoUSumElem n (fromDescRCo a0)
 fromDescRCo _ = RCoRefl TMatchability
 
 -- | Left inverse of 'toDescRArg'.
@@ -1551,6 +1750,12 @@ fromDescE (DCon SESizeInfty []) = ESizeInfty
 fromDescE (DCon (SELam tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = ELam tm (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
 fromDescE (DCon (SELamR tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = ELamR tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescE a3)
 fromDescE (DCon (SEIntAdd w) [AOne a, AOne b]) = EIntAdd w (fromDescE a) (fromDescE b)
+fromDescE (DCon (SEPrimOp1 w op) [AOne a]) = EPrimOp1 w op (fromDescE a)
+fromDescE (DCon (SEPrimOp2 w op) [AOne a, AOne b]) = EPrimOp2 w op (fromDescE a) (fromDescE b)
+fromDescE (DCon SEUTuple [AMany rs, AMany ts, AMany es]) = EUTuple (fromDescTys rs) (fromDescTys ts) (fromDescEs es)
+fromDescE (DCon SECaseUTuple [AOne e, AOne r, AOne arm]) = ECaseUTuple (fromDescE e) (fromDescTy r) (fromDescE arm)
+fromDescE (DCon (SEUSum i) [AMany rs, AMany ts, AOne e]) = EUSum (fromDescTys rs) (fromDescTys ts) i (fromDescE e)
+fromDescE (DCon SECaseUSum [AOne e, AOne r, AMany alts]) = ECaseUSum (fromDescE e) (fromDescTy r) (fromDescEs alts)
 fromDescE (DCon SESolo [AOne e]) = ESolo (fromDescE e)
 fromDescE (DCon SECaseSolo [AOne e, AOne arm]) = ECaseSolo (fromDescE e) (fromDescE arm)
 fromDescE (DCon SEApp [AOne a0, AOne a1]) = EApp (fromDescE a0) (fromDescE a1)
@@ -1601,6 +1806,11 @@ fromDescCos :: List (Tm4 SynTag) -> List Co
 fromDescCos [] = []
 fromDescCos (x : xs) = fromDescCo x : fromDescCos xs
 
+-- | Left inverse of 'toDescRCos'.
+fromDescRCos :: List (Tm4 SynTag) -> List RCo
+fromDescRCos [] = []
+fromDescRCos (x : xs) = fromDescRCo x : fromDescRCos xs
+
 -- | Left inverse of 'toDescRArgs'.
 fromDescRArgs :: List (Tm4 SynTag) -> List RArg
 fromDescRArgs [] = []
@@ -1613,9 +1823,8 @@ fromDescEs (x : xs) = fromDescE x : fromDescEs xs
 
 -- | Left-inverse identity for 'Kind'.
 fromToK :: foreach (t :: Kind) -> fromDescK (toDescK t) :~: t
-fromToK KType = Refl
-fromToK (KUnboxed _) = Refl
-fromToK (KTy a0) = case fromToTy a0 of Refl -> Refl
+fromToK (KTy KClassSort a0) = case fromToTy a0 of Refl -> Refl
+fromToK (KTy (KClassVal h0) a0) = case fromToTy h0 of Refl -> case fromToTy a0 of Refl -> Refl
 fromToK (KFun a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToK a2 of Refl -> Refl
 fromToK (KCoFun a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToK a2 of Refl -> Refl
 
@@ -1628,6 +1837,18 @@ toDescKInj a b eq = case fromToK a of
 -- | Left-inverse identity for 'Ty'.
 fromToTy :: foreach (t :: Ty) -> fromDescTy (toDescTy t) :~: t
 fromToTy (TVar _) = Refl
+fromToTy TSort = Refl
+fromToTy (TTypeHead _ r) = case fromToTy r of Refl -> Refl
+fromToTy TLevity = Refl
+fromToTy (TLevVal _) = Refl
+fromToTy TRuntimeRep = Refl
+fromToTy (TRepBoxed l) = case fromToTy l of Refl -> Refl
+fromToTy (TRepScalar _) = Refl
+fromToTy (TRepTuple rs) = case fromToTys rs of Refl -> Refl
+fromToTy (TRepSum rs) = case fromToTys rs of Refl -> Refl
+fromToTy (TStatePrim s) = case fromToTy s of Refl -> Refl
+fromToTy (TUnboxedTuple rs ts) = case fromToTys rs of Refl -> case fromToTys ts of Refl -> Refl
+fromToTy (TUnboxedSum rs ts) = case fromToTys rs of Refl -> case fromToTys ts of Refl -> Refl
 fromToTy TMatchability = Refl
 fromToTy TMultiplicity = Refl
 fromToTy TMultOne = Refl
@@ -1647,7 +1868,7 @@ fromToTy (TSizeSub a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl
 fromToTy (TDelayed _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TSizeArr a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (THidden a0) = case fromToE a0 of Refl -> Refl
-fromToTy (TArr _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
+fromToTy (TArr _ a0 a1 h1 h2 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy h1 of Refl -> case fromToTy h2 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
 fromToTy (TAll _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TExists _ a1 a2) = case fromToK a1 of Refl -> case fromToTy a2 of Refl -> Refl
 fromToTy (TPi _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
@@ -1735,6 +1956,22 @@ fromToCo (CoTLam _ a0 a1) = case fromToKCo a0 of Refl -> case fromToCo a1 of Ref
 fromToCo (CoCoLam a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoFix a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToCo (CoLet a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> case fromToCo a3 of Refl -> Refl
+fromToCo (CoTypeHead _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoTypeHeadRep a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoRepBoxed a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoRepBoxedLev a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoRepTuple a0) = case fromToCos a0 of Refl -> Refl
+fromToCo (CoRepTupleNth _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoRepSum a0) = case fromToCos a0 of Refl -> Refl
+fromToCo (CoRepSumNth _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoStatePrim a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoStatePrimDom a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoUTuple a0 a1) = case fromToCos a0 of Refl -> case fromToCos a1 of Refl -> Refl
+fromToCo (CoUTupleRepNth _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoUTupleElemNth _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoUSum a0 a1) = case fromToCos a0 of Refl -> case fromToCos a1 of Refl -> Refl
+fromToCo (CoUSumRepNth _ a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoUSumElemNth _ a0) = case fromToCo a0 of Refl -> Refl
 fromToCo (CoAbsurd a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 
 -- | Injectivity of 'toDescCo'.
@@ -1795,6 +2032,10 @@ fromToRCo (RCoRCoInst a0 a1) = case fromToRCo a0 of Refl -> case fromToRCo a1 of
 fromToRCo (RCoField _ _ a2 a3 a4 a5) = case fromToTys a2 of Refl -> case fromToRArgs a3 of Refl -> case fromToEs a4 of Refl -> case fromToRCo a5 of Refl -> Refl
 fromToRCo (RCoSizeArr a0 a1) = case fromToCo a0 of Refl -> case fromToRCo a1 of Refl -> Refl
 fromToRCo (RCoSizeArrCod a0) = case fromToRCo a0 of Refl -> Refl
+fromToRCo (RCoUTuple a0 a1) = case fromToTys a0 of Refl -> case fromToRCos a1 of Refl -> Refl
+fromToRCo (RCoUTupleElem _ a0) = case fromToRCo a0 of Refl -> Refl
+fromToRCo (RCoUSum a0 a1) = case fromToTys a0 of Refl -> case fromToRCos a1 of Refl -> Refl
+fromToRCo (RCoUSumElem _ a0) = case fromToRCo a0 of Refl -> Refl
 
 -- | Injectivity of 'toDescRCo'.
 toDescRCoInj :: foreach (a :: RCo) (b :: RCo) -> toDescRCo a :~: toDescRCo b -> a :~: b
@@ -1953,6 +2194,12 @@ fromToE ESizeInfty = Refl
 fromToE (ELam _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (ELamR _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToE a3 of Refl -> Refl
 fromToE (EIntAdd _ a b) = case fromToE a of Refl -> case fromToE b of Refl -> Refl
+fromToE (EPrimOp1 _ _ a) = case fromToE a of Refl -> Refl
+fromToE (EPrimOp2 _ _ a b) = case fromToE a of Refl -> case fromToE b of Refl -> Refl
+fromToE (EUTuple rs ts es) = case fromToTys rs of Refl -> case fromToTys ts of Refl -> case fromToEs es of Refl -> Refl
+fromToE (ECaseUTuple e r arm) = case fromToE e of Refl -> case fromToTy r of Refl -> case fromToE arm of Refl -> Refl
+fromToE (EUSum rs ts _ e) = case fromToTys rs of Refl -> case fromToTys ts of Refl -> case fromToE e of Refl -> Refl
+fromToE (ECaseUSum e r alts) = case fromToE e of Refl -> case fromToTy r of Refl -> case fromToEs alts of Refl -> Refl
 fromToE (ESolo e) = case fromToE e of Refl -> Refl
 fromToE (ECaseSolo e arm) = case fromToE e of Refl -> case fromToE arm of Refl -> Refl
 fromToE (EApp a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
@@ -2018,6 +2265,17 @@ fromToCos (x : xs) = case fromToCo x of Refl -> case fromToCos xs of Refl -> Ref
 toDescCosInj :: foreach (a :: List Co) (b :: List Co) -> toDescCos a :~: toDescCos b -> a :~: b
 toDescCosInj a b eq = case fromToCos a of
     Refl -> case fromToCos b of
+        Refl -> case eq of Refl -> Refl
+
+-- | Left-inverse identity for 'List RCo'.
+fromToRCos :: foreach (ts :: List RCo) -> fromDescRCos (toDescRCos ts) :~: ts
+fromToRCos [] = Refl
+fromToRCos (x : xs) = case fromToRCo x of Refl -> case fromToRCos xs of Refl -> Refl
+
+-- | Injectivity of 'toDescRCos'.
+toDescRCosInj :: foreach (a :: List RCo) (b :: List RCo) -> toDescRCos a :~: toDescRCos b -> a :~: b
+toDescRCosInj a b eq = case fromToRCos a of
+    Refl -> case fromToRCos b of
         Refl -> case eq of Refl -> Refl
 
 -- | Left-inverse identity for 'List RArg'.

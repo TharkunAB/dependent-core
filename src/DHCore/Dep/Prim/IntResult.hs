@@ -35,7 +35,7 @@ boxIntResult d operand = ECon d Zero [] [TagPrim] [] [] [operand]
 
 -- | The lifted function used to pass an observed primitive field to an arm.
 intFieldType :: Ty
-intFieldType = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)
+intFieldType = TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepScalar SIntRep)) TMatchability (TPrim PInt)
 
 -- | Apply the field function to recover the literal that it holds.
 intFieldSelector :: Expr
@@ -53,9 +53,23 @@ typeIntResult ::
 typeIntResult ld operand =
     let alg = lookupAlgInd ld
         wrapped = TyCon alg LHere KArgsNil (SlotsPrim operand SlotsNil)
-        fieldKind = KArrPrim (KTm TyMatch Refl) KMultMany KMatchability
-        selector = TyLam KMultMany fieldKind (TyApp (TyVar EHere) TyMatch) (FreshTyFlag Zero (TPrim PInt) Refl)
-     in TyCase KMultMany wrapped alg KArgsNil PrimitiveResult (AltsCons (SlotMultsPrim SlotMultsNil) selector AltsNil)
+        fieldKind =
+            KArr
+                (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl)
+                KMultMany
+                (KRepBoxed KLevVal)
+                KRepScalar
+                KMatchability
+                KPrim
+        selector =
+            TyLam
+                KMultMany
+                (ICRBoxed ICLev)
+                fieldKind
+                (TyApp (TyVar EHere) TyMatch)
+                (FreshTyFlag Zero (TPrim PInt) Refl)
+                (RuntimeType KRepScalar KPrim)
+     in TyCase KMultMany wrapped alg KArgsNil (RuntimeType KRepScalar KPrim) (AltsCons (SlotMultsPrim SlotMultsNil) selector AltsNil)
 
 -- | While the operand steps, evaluation of the adapter takes that step in I#.
 intResultFieldStep :: PrimFieldReduction sig g e e' -> Step sig g (unboxIntResult (boxIntResult d e)) (unboxIntResult (boxIntResult d e'))
@@ -107,7 +121,20 @@ intResultLoop = EApp (EFix intFieldType (EVar Zero)) (EMatch Matchable)
 
 -- | The looping operand has the same Int# type as a finite operand.
 typeIntResultLoop :: HasType sig g intResultLoop (TPrim PInt)
-typeIntResultLoop = TyApp (TyFix (KArrPrim (KTm TyMatch Refl) KMultMany KMatchability) (TyVar EHere)) TyMatch
+typeIntResultLoop =
+    TyApp
+        ( TyFix
+            ( KArr
+                (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl)
+                KMultMany
+                (KRepBoxed KLevVal)
+                KRepScalar
+                KMatchability
+                KPrim
+            )
+            (TyVar EHere)
+        )
+        TyMatch
 
 -- | The erased box of the looping operand cannot reach a value.
 intResultLoopNoValue :: RStepsTo (eraseTerm (unboxIntResult (boxIntResult d intResultLoop))) v -> RValue v -> Absurd

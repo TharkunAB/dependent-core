@@ -35,6 +35,7 @@ import DHCore.Dep.Erase (
     eraseE (..),
     eraseEs (..),
     eraseKind (..),
+    eraseNomTys (..),
     eraseTy (..),
     eraseTys (..),
     lenPlan (..),
@@ -45,7 +46,7 @@ import DHCore.Dep.Erase (
  )
 import DHCore.Dep.Fresh (Neq (..))
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Lookup (..), LookupAlg (..), Sig, Slot (..), slotOrder (..))
-import DHCore.Dep.Syntax (Kind (..))
+import DHCore.Dep.Syntax (KTyClass (..), Kind (..), isLiftedTypeHead (..))
 import DHCore.Dep.Typing (
     AltsOkM (..),
     AltsROkM (..),
@@ -58,15 +59,19 @@ import DHCore.Dep.Typing (
     HasTypeM (..),
     KArgs (..),
     KFields (..),
+    KRepTys (..),
+    KUTupleTys (..),
     LitBranchesM (..),
     LookupEntry (..),
     SlotsOkM (..),
+    USumAltsOkM (..),
+    UTupleExprsOkM (..),
     WfKind (..),
     WfResultKind (..),
     relCtx (..),
     shiftEntry (..),
  )
-import DHCore.Dep.Untyped (U (..), VisibilityClass (..), shiftU (..), shiftUs (..), substU (..), substUs (..), substVarU (..))
+import DHCore.Dep.Untyped (U (..), VisibilityClass (..), applyU (..), shiftU (..), shiftUs (..), substU (..), substUs (..), substVarU (..))
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -110,6 +115,10 @@ data NoVarU c t where
     NVNom :: NoVarU c u -> NoVarU c (UNom u)
     NVCase :: NoVarU c e -> NoVarUs c alts -> NoVarU c (UCase e alts)
     NVIntAdd :: NoVarU c a -> NoVarU c b -> NoVarU c (UIntAdd w a b)
+    NVPrimOp1 :: NoVarU c a -> NoVarU c (UPrimOp1 w op a)
+    NVPrimOp2 :: NoVarU c a -> NoVarU c b -> NoVarU c (UPrimOp2 w op a b)
+    NVUSum :: NoVarU c a -> NoVarU c (UUSum tag a)
+    NVCaseUSum :: NoVarU c e -> NoVarUs c arms -> NoVarU c (UCaseUSum e arms)
     NVCaseLit :: NoVarU c e -> NoVarUs (Succ c) alts -> NoVarU (Succ c) def -> NoVarU c (UCaseLit e ks alts def)
     NVCaseR :: NoVarU c e -> NoVarUs c alts -> NoVarU c (UCaseR e alts)
     NVFam :: NoVarUs c us -> NoVarU c (UFam f us)
@@ -126,52 +135,13 @@ noVarBullet ::
     foreach (c :: Nat) ->
     NoVarU
         c
-        ( UNode
-            (Succ (Succ Zero))
-            Zero
-            [ UNom (UCon Zero (Succ Zero) [])
-            , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            , UBind
-                ( UNode
-                    (Succ Zero)
-                    Zero
-                    [ UVisibility VisibleClass
-                    , UNom (UCon Zero (Succ Zero) [])
-                    , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
-                    , UVar Zero
-                    , UBind (UVar (Succ Zero))
-                    ]
-                )
-            ]
-        )
-noVarBullet _ =
-    NVNode
-        ( NVCons
-            (NVNom (NVCon NVNil))
-            ( NVCons
-                (NVNode NVNil)
-                ( NVCons
-                    ( NVBind
-                        ( NVNode
-                            ( NVCons
-                                NVVisibility
-                                ( NVCons
-                                    (NVNom (NVCon NVNil))
-                                    ( NVCons
-                                        (NVNom (NVNode NVNil))
-                                        ( NVCons
-                                            (NVVar (Is Zero) (NeqGt ltZeroSucc))
-                                            (NVCons (NVBind (NVVar (Is (Succ Zero)) (NeqGt (LESucc ltZeroSucc)))) NVNil)
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    NVNil
-                )
-            )
-        )
+        (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero [])
+noVarBullet _ = NVNode NVNil
+
+-- | Applying a 'NoVarU' head to a list of 'NoVarU' arguments preserves 'NoVarU'.
+noVarApplyU :: NoVarU c f -> NoVarUs c us -> NoVarU c (applyU f us)
+noVarApplyU nf NVNil = nf
+noVarApplyU nf (NVCons nu nus) = noVarApplyU (NVApp nf nu) nus
 
 -- | Shifting at @i <= c@ preserves 'NoVarU' at @Succ c@.
 noVarShift :: foreach (i :: Nat) (c :: Nat) -> LE i c -> NoVarU c t -> NoVarU (Succ c) (shiftU i t)
@@ -182,6 +152,10 @@ noVarShift i c le (NVLam nb) = NVLam (noVarShift (Succ i) (Succ c) (LESucc le) n
 noVarShift i c le (NVPack nw ne) = NVPack (noVarShift i c le nw) (noVarShift i c le ne)
 noVarShift i c le (NVOpen np nb) = NVOpen (noVarShift i c le np) (noVarShift (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) nb)
 noVarShift i c le (NVIntAdd nf na) = NVIntAdd (noVarShift i c le nf) (noVarShift i c le na)
+noVarShift i c le (NVPrimOp1 na) = NVPrimOp1 (noVarShift i c le na)
+noVarShift i c le (NVPrimOp2 nf na) = NVPrimOp2 (noVarShift i c le nf) (noVarShift i c le na)
+noVarShift i c le (NVUSum na) = NVUSum (noVarShift i c le na)
+noVarShift i c le (NVCaseUSum ne narms) = NVCaseUSum (noVarShift i c le ne) (noVarShifts i c le narms)
 noVarShift i c le (NVApp nf na) = NVApp (noVarShift i c le nf) (noVarShift i c le na)
 noVarShift i c le (NVCon nus) = NVCon (noVarShifts i c le nus)
 noVarShift i c le (NVNode nus) = NVNode (noVarShifts i c le nus)
@@ -226,6 +200,10 @@ noVarSubst i c le ns (NVOpen np nb) =
         (noVarSubst i c le ns np)
         (noVarSubst (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (noVarShift Zero (Succ c) LEZero (noVarShift Zero c LEZero ns)) nb)
 noVarSubst i c le ns (NVIntAdd nf na) = NVIntAdd (noVarSubst i c le ns nf) (noVarSubst i c le ns na)
+noVarSubst i c le ns (NVPrimOp1 na) = NVPrimOp1 (noVarSubst i c le ns na)
+noVarSubst i c le ns (NVPrimOp2 nf na) = NVPrimOp2 (noVarSubst i c le ns nf) (noVarSubst i c le ns na)
+noVarSubst i c le ns (NVUSum na) = NVUSum (noVarSubst i c le ns na)
+noVarSubst i c le ns (NVCaseUSum ne narms) = NVCaseUSum (noVarSubst i c le ns ne) (noVarSubsts i c le ns narms)
 noVarSubst i c le ns (NVApp nf na) = NVApp (noVarSubst i c le ns nf) (noVarSubst i c le ns na)
 noVarSubst i c le ns (NVCon nus) = NVCon (noVarSubsts i c le ns nus)
 noVarSubst i c le ns (NVNode nus) = NVNode (noVarSubsts i c le ns nus)
@@ -263,6 +241,12 @@ substShiftSuccNoVar c (NVOpen np nb) = case substShiftSuccNoVar @u c np of
     Refl -> case substShiftSuccNoVar @(shiftU Zero (shiftU Zero u)) (Succ (Succ c)) nb of Refl -> Refl
 substShiftSuccNoVar c (NVIntAdd nf na) = case substShiftSuccNoVar @u c nf of
     Refl -> case substShiftSuccNoVar @u c na of Refl -> Refl
+substShiftSuccNoVar c (NVPrimOp1 na) = case substShiftSuccNoVar @u c na of Refl -> Refl
+substShiftSuccNoVar c (NVPrimOp2 nf na) = case substShiftSuccNoVar @u c nf of
+    Refl -> case substShiftSuccNoVar @u c na of Refl -> Refl
+substShiftSuccNoVar c (NVUSum na) = case substShiftSuccNoVar @u c na of Refl -> Refl
+substShiftSuccNoVar c (NVCaseUSum ne narms) = case substShiftSuccNoVar @u c ne of
+    Refl -> case substShiftSuccNoVars @u c narms of Refl -> Refl
 substShiftSuccNoVar c (NVApp nf na) = case substShiftSuccNoVar @u c nf of
     Refl -> case substShiftSuccNoVar @u c na of Refl -> Refl
 substShiftSuccNoVar c (NVCon nus) = case substShiftSuccNoVars @u c nus of Refl -> Refl
@@ -358,9 +342,9 @@ coerNeqLookup = coerNeqLookupAux Zero
 
 -- | The erasure of any well-formed kind does not mention a coercion variable.
 coerNoVarWfKind :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> WfKind sig g k -> NoVarU c (eraseKind k)
-coerNoVarWfKind _ _ _ WfKType = NVNode NVNil
-coerNoVarWfKind _ _ _ WfKPrimIndex = NVNode (NVCons (NVNom (NVNode NVNil)) NVNil)
-coerNoVarWfKind sig c ca (WfKTy ka) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca ka)) NVNil)
+coerNoVarWfKind sig c ca (WfKTypeHead kr) = NVNode (NVCons (NVNom (NVNode (NVCons (NVNom (coerNoVarKind sig c ca kr)) NVNil))) NVNil)
+coerNoVarWfKind sig c ca (WfKTy kr ka) =
+    NVNode (NVCons (NVNom (NVNode (NVCons (NVNom (coerNoVarKind sig c ca kr)) NVNil))) (NVCons (NVNom (coerNoVarKind sig c ca ka)) NVNil))
 coerNoVarWfKind sig c ca (WfKFun km wk1 wk2 _) =
     NVNode
         ( NVCons
@@ -377,42 +361,56 @@ coerNoVarWfKind sig c ca (WfKCoFun kt1 kt2 wk2 _) =
 -- | The erasure of any well-formed result kind does not mention a coercion variable.
 coerNoVarResultKind :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> WfResultKind sig g k -> NoVarU c (eraseKind k)
 coerNoVarResultKind sig c ca (WRKBind wk) = coerNoVarWfKind sig c ca wk
-coerNoVarResultKind _ _ _ WRKUnboxed = NVNode NVNil
-coerNoVarResultKind sig c ca (WRKSoloIndex hf) = NVNode (NVCons (NVNom (NVNode (NVCons (coerNoVarKind sig c ca hf) NVNil))) NVNil)
+coerNoVarResultKind _ _ _ WRKSort = NVNode (NVCons (NVNom (NVNode NVNil)) NVNil)
+
+-- | 'coerNoVarKind' on a list of runtime representations wrapped in 'UNom'.
+coerNoVarRepTys :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> KRepTys sig g rs -> NoVarUs c (eraseNomTys rs)
+coerNoVarRepTys _ _ _ KRepTysNil = NVNil
+coerNoVarRepTys sig c ca (KRepTysCons kr rest) = NVCons (NVNom (coerNoVarKind sig c ca kr)) (coerNoVarRepTys sig c ca rest)
+
+-- | 'coerNoVarKind' on the representations of an unboxed tuple or sum.
+coerNoVarUTupleReps :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> KUTupleTys sig g rs ts -> NoVarUs c (eraseTys rs)
+coerNoVarUTupleReps _ _ _ KUTupleTysNil = NVNil
+coerNoVarUTupleReps sig c ca (KUTupleTysCons kr _ rest) = NVCons (coerNoVarKind sig c ca kr) (coerNoVarUTupleReps sig c ca rest)
+
+-- | 'coerNoVarKind' on the element types of an unboxed tuple or sum.
+coerNoVarUTupleTys :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> KUTupleTys sig g rs ts -> NoVarUs c (eraseTys ts)
+coerNoVarUTupleTys _ _ _ KUTupleTysNil = NVNil
+coerNoVarUTupleTys sig c ca (KUTupleTysCons _ kt rest) = NVCons (coerNoVarKind sig c ca kt) (coerNoVarUTupleTys sig c ca rest)
 
 -- | The erasure of any well-kinded type does not mention a coercion variable.
 coerNoVarKind :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> HasKind sig g t k -> NoVarU c (eraseTy t)
-coerNoVarKind _ _ ca (KVarT l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCEType)
-coerNoVarKind _ _ ca (KVarTR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETypeR)
-coerNoVarKind _ _ ca (KVarR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCERet)
-coerNoVarKind _ _ ca (KVarO l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETerm)
+coerNoVarKind _ _ ca (KVarT l _) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCEType)
+coerNoVarKind _ _ ca (KVarTR l _) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETypeR)
+coerNoVarKind _ _ ca (KVarR l _) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCERet)
+coerNoVarKind _ _ ca (KVarO l _) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETerm)
 coerNoVarKind sig c ca (KHidden _ dp) =
     NVOpen (coerNoVarTy sig c (relCoerAt ca) dp) (NVVar (Is (Succ Zero)) (NeqGt (LESucc ltZeroSucc)))
 coerNoVarKind sig c ca (KFamily _ kargs) = NVFam (coerNoVarKArgs sig c ca kargs)
 coerNoVarKind sig c ca (KIdxFamily _ kargs _) = NVFam (coerNoVarKArgs sig c ca kargs)
+coerNoVarKind sig c ca (KTypeHead kr) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca kr)) NVNil)
+coerNoVarKind _ _ _ KLevity = NVNode NVNil
+coerNoVarKind _ _ _ KLevVal = NVNode NVNil
+coerNoVarKind _ _ _ KRuntimeRep = NVNode NVNil
+coerNoVarKind sig c ca (KRepBoxed kl) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca kl)) NVNil)
+coerNoVarKind _ _ _ KRepScalar = NVNode NVNil
+coerNoVarKind sig c ca (KRepTuple krs) = NVNode (coerNoVarRepTys sig c ca krs)
+coerNoVarKind sig c ca (KRepSum krs) = NVNode (coerNoVarRepTys sig c ca krs)
+coerNoVarKind sig c ca (KStatePrim ks) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca ks)) NVNil)
+coerNoVarKind sig c ca (KUTuple kts) =
+    NVNode
+        ( NVCons
+            (NVNom (NVNode (coerNoVarUTupleReps sig c ca kts)))
+            (NVCons (NVNode (coerNoVarUTupleTys sig c ca kts)) NVNil)
+        )
+coerNoVarKind sig c ca (KUSum kts) =
+    NVNode
+        ( NVCons
+            (NVNom (NVNode (coerNoVarUTupleReps sig c ca kts)))
+            (NVCons (NVNode (coerNoVarUTupleTys sig c ca kts)) NVNil)
+        )
 coerNoVarKind sig c ca (KSolo ka) = NVNode (NVCons (coerNoVarKind sig c ca ka) NVNil)
-coerNoVarKind sig c ca (KArrSolo km kmp ka kb) =
-    NVNode
-        ( NVCons
-            NVVisibility
-            ( NVCons
-                (NVNom (coerNoVarKind sig c ca km))
-                ( NVCons
-                    (NVNom (coerNoVarKind sig c ca kmp))
-                    (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (noVarShift Zero c LEZero (NVNode (NVCons (coerNoVarKind sig c ca kb) NVNil)))) NVNil))
-                )
-            )
-        )
 coerNoVarKind _ _ _ KPrim = NVNode NVNil
-coerNoVarKind sig c ca (KArrPrim km kmp ka) =
-    NVNode
-        ( NVCons
-            NVVisibility
-            ( NVCons
-                (NVNom (coerNoVarKind sig c ca km))
-                (NVCons (NVNom (coerNoVarKind sig c ca kmp)) (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (NVNode NVNil)) NVNil)))
-            )
-        )
 coerNoVarKind _ _ _ KMatchability = NVNode NVNil
 coerNoVarKind _ _ _ KMultiplicity = NVNode NVNil
 coerNoVarKind _ _ _ KMultOne = NVNode NVNil
@@ -437,7 +435,7 @@ coerNoVarKind sig c ca (KDelayed kmf ki kf) =
     NVNode (NVCons (NVNom (coerNoVarKind sig c ca kmf)) (NVCons (NVNom (coerNoVarKind sig c ca ki)) (NVCons (NVNom (coerNoVarKind sig c ca kf)) NVNil)))
 coerNoVarKind sig c ca (KSizeArr kp kb) =
     NVNode (NVCons (NVNom (coerNoVarKind sig c ca kp)) (NVCons (coerNoVarKind sig c ca kb) NVNil))
-coerNoVarKind sig c ca (KArr km kmp ka kb) =
+coerNoVarKind sig c ca (KArr km kmp kr1 kr2 ka kb) =
     NVNode
         ( NVCons
             NVVisibility
@@ -445,7 +443,13 @@ coerNoVarKind sig c ca (KArr km kmp ka kb) =
                 (NVNom (coerNoVarKind sig c ca km))
                 ( NVCons
                     (NVNom (coerNoVarKind sig c ca kmp))
-                    (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (noVarShift Zero c LEZero (coerNoVarKind sig c ca kb))) NVNil))
+                    ( NVCons
+                        (NVNom (NVNode (NVCons (NVNom (coerNoVarKind sig c ca kr1)) NVNil)))
+                        ( NVCons
+                            (NVNom (NVNode (NVCons (NVNom (coerNoVarKind sig c ca kr2)) NVNil)))
+                            (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (noVarShift Zero c LEZero (coerNoVarKind sig c ca kb))) NVNil))
+                        )
+                    )
                 )
             )
         )
@@ -458,14 +462,24 @@ coerNoVarKind sig c ca (KAll km wk kb) =
 coerNoVarKind sig c ca (KExists wk kb) =
     NVNode (NVCons (coerNoVarWfKind sig c ca wk) (NVCons (NVBind (coerNoVarKind sig (Succ c) (CAThere ca) kb)) NVNil))
 coerNoVarKind sig c ca (KPi _ kmp ka kb) =
-    NVNode
-        ( NVCons
-            NVVisibility
+    let liftedHead = NVNom (NVNode (NVCons (NVNom (NVNode (NVCons (NVNom (NVNode NVNil)) NVNil))) NVNil))
+     in NVNode
             ( NVCons
-                (NVNom (NVCon NVNil))
-                (NVCons (NVNom (coerNoVarKind sig c ca kmp)) (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (coerNoVarKind sig (Succ c) (CAThere ca) kb)) NVNil)))
+                NVVisibility
+                ( NVCons
+                    (NVNom (NVCon NVNil))
+                    ( NVCons
+                        (NVNom (coerNoVarKind sig c ca kmp))
+                        ( NVCons
+                            liftedHead
+                            ( NVCons
+                                liftedHead
+                                (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (coerNoVarKind sig (Succ c) (CAThere ca) kb)) NVNil))
+                            )
+                        )
+                    )
+                )
             )
-        )
 coerNoVarKind sig c ca (KCoArr wrk1 wrk2 kt1 kt2 kb) =
     NVNode
         ( NVCons
@@ -489,7 +503,7 @@ coerNoVarKind sig c ca (KApp kf ka _) = NVTyApp (coerNoVarKind sig c ca kf) (coe
 coerNoVarKind sig c ca (KCApp kf _ _) = NVTyApp (coerNoVarKind sig c ca kf) (noVarBullet c)
 coerNoVarKind sig c ca (KCast _ kt _) = coerNoVarKind sig c ca kt
 coerNoVarKind sig c ca (KPro _ _ _ _ kfs) = NVCon (coerNoVarKFields sig c ca kfs)
-coerNoVarKind sig c ca (KTm de _) = coerNoVarTy sig c (relCoerAt ca) de
+coerNoVarKind sig c ca (KTm de _ _) = coerNoVarTy sig c (relCoerAt ca) de
 
 -- | 'coerNoVarKind' on a list of parameter arguments.
 coerNoVarKArgs :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> KArgs sig g ts ks env -> NoVarUs c (eraseTys ts)
@@ -499,11 +513,12 @@ coerNoVarKArgs sig c ca (KArgsCons kt rest) = NVCons (coerNoVarKind sig c ca kt)
 -- | 'coerNoVarKind' on promoted constructor fields.
 coerNoVarKFields :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> KFields sig g fs fts env -> NoVarUs c (eraseTys fs)
 coerNoVarKFields _ _ _ KFieldsNil = NVNil
-coerNoVarKFields sig c ca (KFieldsCons kt rest) = NVCons (coerNoVarKind sig c ca kt) (coerNoVarKFields sig c ca rest)
+coerNoVarKFields sig c ca (KFieldsCons _ kt rest) = NVCons (coerNoVarKind sig c ca kt) (coerNoVarKFields sig c ca rest)
 
 -- | The erasure of any well-typed expression does not mention a coercion variable.
 coerNoVarTy :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> HasTypeM m sig g e a -> NoVarU c (eraseE e)
 coerNoVarTy sig c ca (TyIdxFamily _ kargs _) = NVFam (coerNoVarKArgs sig c ca kargs)
+coerNoVarTy sig c ca (TyRepIndex _ kt) = coerNoVarKind sig c ca kt
 coerNoVarTy _ _ ca (TyVar l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETerm)
 coerNoVarTy _ _ ca (TyVarR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCERet)
 coerNoVarTy _ _ ca (TyVarTR l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NCETypeR)
@@ -519,12 +534,19 @@ coerNoVarTy sig c ca (TySizeMax di dj) =
 coerNoVarTy sig c ca (TySizeFin di) = NVNode (NVCons (NVNom (coerNoVarTy sig c ca di)) NVNil)
 coerNoVarTy _ _ _ TySizeInfty = NVNode NVNil
 coerNoVarTy _ _ _ TyLit = NVLit
-coerNoVarTy sig c ca (TyLam _ _ de _) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
+coerNoVarTy sig c ca (TyLam _ _ _ de _ _) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy sig c ca (TyLamR _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy sig c ca (TySolo _ de) =
     NVLam (NVApp (NVVar (Is Zero) (NeqGt ltZeroSucc)) (noVarShift Zero c LEZero (coerNoVarTy sig c ca de)))
 coerNoVarTy sig c ca (TyCaseSolo _ d da _) = NVApp (coerNoVarTy sig c ca d) (coerNoVarTy sig c ca da)
 coerNoVarTy sig c ca (TyIntAdd df de) = NVIntAdd (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
+coerNoVarTy sig c ca (TyPrimOp1 da) = NVPrimOp1 (coerNoVarTy sig c ca da)
+coerNoVarTy sig c ca (TyPrimOp2 da db) = NVPrimOp2 (coerNoVarTy sig c ca da) (coerNoVarTy sig c ca db)
+coerNoVarTy sig c ca (TyUTuple us) =
+    NVLam (noVarApplyU (NVVar (Is Zero) (NeqGt ltZeroSucc)) (noVarShifts Zero c LEZero (coerNoVarUTupleExprs sig c ca us)))
+coerNoVarTy sig c ca (TyCaseUTuple de _ _ darm) = NVApp (coerNoVarTy sig c ca de) (coerNoVarTy sig c ca darm)
+coerNoVarTy sig c ca (TyUSum _ _ de) = NVUSum (coerNoVarTy sig c ca de)
+coerNoVarTy sig c ca (TyCaseUSum de _ _ arms) = NVCaseUSum (coerNoVarTy sig c ca de) (coerNoVarUSumAlts sig c ca arms)
 coerNoVarTy sig c ca (TyApp df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyAppR df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyTLam _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
@@ -574,11 +596,7 @@ coerNoVarTy sig c ca (TyUnpackPack _ _ (TyPack _ kw de) dbody) =
      in NVApp (NVLam (noVarSubst (Succ Zero) (Succ c) (LESucc LEZero) (noVarShift Zero c LEZero nw) nbody)) ne
 coerNoVarTy sig c ca (TyCoApp df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
 coerNoVarTy sig c ca (TyCoAppR df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
-coerNoVarTy sig c ca (TyCastSolo de _ _) = coerNoVarTy sig c ca de
-coerNoVarTy sig c ca (TyCastRSolo de _ _) = coerNoVarTy sig c ca de
-coerNoVarTy sig c ca (TyCastPrim de _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCast de _ _) = coerNoVarTy sig c ca de
-coerNoVarTy sig c ca (TyCastRPrim de _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCastR de _ _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TySubMult de _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCon (LookupAlg ld alg) lc _ dslots) = case lookupVal sig ld of
@@ -823,9 +841,10 @@ coerNoVarSlots ::
     NoVarUs c (conArgsUOrd (slotOrder slots) xs kos es)
 coerNoVarSlots _ _ [] _ SlotsNil = NVNil
 coerNoVarSlots sig c (SEx k : slots) ca (SlotsEx kx rest) = case k of
-    KType -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
-    KUnboxed _ -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
-    KTy _ -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
+    KTy KClassSort h -> case isLiftedTypeHead h of
+        True -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
+        False -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
+    KTy (KClassVal _) _ -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
     KFun _ _ _ -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
     KCoFun _ _ _ -> NVCons (coerNoVarKind sig c ca kx) (coerNoVarSlots sig c slots ca rest)
 coerNoVarSlots sig c (SEq _ _ _ : slots) ca (SlotsEq _ rest) = NVCons (noVarBullet c) (coerNoVarSlots sig c slots ca rest)
@@ -833,12 +852,22 @@ coerNoVarSlots sig c (SEqR _ : slots) ca (SlotsEqR _ rest) = NVCons (noVarBullet
 coerNoVarSlots sig c (SPrimField _ : slots) ca (SlotsPrim de rest) =
     NVCons (NVLam (noVarShift Zero c LEZero (coerNoVarTy sig c ca de))) (coerNoVarSlots sig c slots ca rest)
 coerNoVarSlots sig c (SSizeOrd _ _ _ _ : slots) ca (SlotsSizeOrd _ rest) = NVCons (noVarBullet c) (coerNoVarSlots sig c slots ca rest)
-coerNoVarSlots sig c (SField _ _ : slots) ca (SlotsField de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarSlots sig c slots ca rest)
+coerNoVarSlots sig c (SField _ _ : slots) ca (SlotsField _ de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarSlots sig c slots ca rest)
 
 -- | 'coerNoVarTy' on ordinary case alternatives.
-coerNoVarAlts :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsOkM m sig g q alts cs ts r -> NoVarUs c (eraseEs alts)
+coerNoVarAlts :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsOkM m sig g q alts cs ts hr r -> NoVarUs c (eraseEs alts)
 coerNoVarAlts _ _ _ AltsNil = NVNil
 coerNoVarAlts sig c ca (AltsCons _ dalt rest) = NVCons (coerNoVarTy sig c ca dalt) (coerNoVarAlts sig c ca rest)
+
+-- | 'coerNoVarTy' on unboxed-tuple elements.
+coerNoVarUTupleExprs :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> UTupleExprsOkM m sig g rs ts es -> NoVarUs c (eraseEs es)
+coerNoVarUTupleExprs _ _ _ UTupleNil = NVNil
+coerNoVarUTupleExprs sig c ca (UTupleCons _ _ de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarUTupleExprs sig c ca rest)
+
+-- | 'coerNoVarTy' on unboxed-sum alternatives.
+coerNoVarUSumAlts :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> USumAltsOkM m sig g rs ts hr r arms -> NoVarUs c (eraseEs arms)
+coerNoVarUSumAlts _ _ _ USumAltsNil = NVNil
+coerNoVarUSumAlts sig c ca (USumAltsCons da rest) = NVCons (coerNoVarTy sig c ca da) (coerNoVarUSumAlts sig c ca rest)
 
 -- | 'coerNoVarTy' on retained case alternatives.
 coerNoVarAltsR :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> AltsROkM m sig g q alts cs ts i d j r -> NoVarUs c (eraseEs alts)

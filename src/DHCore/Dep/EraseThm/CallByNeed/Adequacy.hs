@@ -89,6 +89,7 @@ import DHCore.Dep.EraseThm.CallByNeed (
     flattenShift,
     flattenShiftList,
     flattenSubst,
+    justLitVal,
     liftFieldFlatten,
     lookupAlt,
     lookupFlatten,
@@ -165,8 +166,9 @@ import DHCore.Dep.EraseThm.Step (
     rStepUnique,
     rValueNoStep,
  )
-import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.Prim (PrimLit (..))
+import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2, evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..), lookupUnique)
 import DHCore.Dep.StrictFields (
@@ -304,6 +306,19 @@ rStepSubst c s a b st = case st of
             RIntAdd _ _ r' -> RSIntAddRight (rStepSubst c s r r' st)
     RSIntAddValues -> case a of
         RIntAdd _ (RLit (LInt _)) (RLit (LInt _)) -> RSIntAddValues
+    RSPrimOp1Arg st -> case a of
+        RPrimOp1 _ _ l -> case b of
+            RPrimOp1 _ _ l' -> RSPrimOp1Arg (rStepSubst c s l l' st)
+    RSPrimOp1Val eq -> case a of
+        RPrimOp1 _ _ (RLit _) -> RSPrimOp1Val eq
+    RSPrimOp2Left st -> case a of
+        RPrimOp2 _ _ l _ -> case b of
+            RPrimOp2 _ _ l' _ -> RSPrimOp2Left (rStepSubst c s l l' st)
+    RSPrimOp2Right st -> case a of
+        RPrimOp2 _ _ _ r -> case b of
+            RPrimOp2 _ _ _ r' -> RSPrimOp2Right (rStepSubst c s r r' st)
+    RSPrimOp2Val eq -> case a of
+        RPrimOp2 _ _ (RLit _) (RLit _) -> RSPrimOp2Val eq
     RSCaseLitScrut stE -> case a of
         RCaseLit e _ _ _ -> case b of
             RCaseLit e' _ _ _ -> RSCaseLitScrut (rStepSubst c s e e' stE)
@@ -460,6 +475,42 @@ rStepParRSemiComm a a2 a' st p = case st of
         PRIntAdd PRLit PRLit -> case a of
             RIntAdd w (RLit (LInt x)) (RLit (LInt y)) -> RSPROne (Is (RLit (LInt (addMachineInt w x y)))) RSIntAddValues PRLit
         PRIntAddValues -> RSPRZero PRLit
+    RSPrimOp1Arg st -> case p of
+        PRPrimOp1 pl -> case a of
+            RPrimOp1 _ _ l -> case a2 of
+                RPrimOp1 _ _ l2 -> case a' of
+                    RPrimOp1 w op l' -> case rStepParRSemiComm l l2 l' st pl of
+                        RSPRZero pl2 -> RSPRZero (PRPrimOp1 pl2)
+                        RSPROne (Is l2') st' pl2' -> RSPROne (Is (RPrimOp1 w op l2')) (RSPrimOp1Arg st') (PRPrimOp1 pl2')
+        PRPrimOp1Val _ -> case rValueNoStep RVLit st of {}
+    RSPrimOp1Val eq1 -> case p of
+        PRPrimOp1 PRLit -> case a of
+            RPrimOp1 w op (RLit l) -> case justLitVal (evalPrimOp1Lit w op l) eq1 of
+                Is res -> RSPROne (Is (RLit res)) (RSPrimOp1Val eq1) PRLit
+        PRPrimOp1Val eq2 -> case eq1 of
+            Refl -> case eq2 of Refl -> RSPRZero PRLit
+    RSPrimOp2Left st -> case p of
+        PRPrimOp2 pl pr -> case a of
+            RPrimOp2 _ _ l _ -> case a2 of
+                RPrimOp2 _ _ l2 _ -> case a' of
+                    RPrimOp2 w op l' r' -> case rStepParRSemiComm l l2 l' st pl of
+                        RSPRZero pl2 -> RSPRZero (PRPrimOp2 pl2 pr)
+                        RSPROne (Is l2') st' pl2' -> RSPROne (Is (RPrimOp2 w op l2' r')) (RSPrimOp2Left st') (PRPrimOp2 pl2' pr)
+        PRPrimOp2Val _ -> case rValueNoStep RVLit st of {}
+    RSPrimOp2Right st -> case p of
+        PRPrimOp2 PRLit pr -> case a of
+            RPrimOp2 _ _ _ r -> case a2 of
+                RPrimOp2 _ _ _ r2 -> case a' of
+                    RPrimOp2 w op x r' -> case rStepParRSemiComm r r2 r' st pr of
+                        RSPRZero pr2 -> RSPRZero (PRPrimOp2 PRLit pr2)
+                        RSPROne (Is r2') st' pr2' -> RSPROne (Is (RPrimOp2 w op x r2')) (RSPrimOp2Right st') (PRPrimOp2 PRLit pr2')
+        PRPrimOp2Val _ -> case rValueNoStep RVLit st of {}
+    RSPrimOp2Val eq1 -> case p of
+        PRPrimOp2 PRLit PRLit -> case a of
+            RPrimOp2 w op (RLit l1) (RLit l2) -> case justLitVal (evalPrimOp2Lit w op l1 l2) eq1 of
+                Is res -> RSPROne (Is (RLit res)) (RSPrimOp2Val eq1) PRLit
+        PRPrimOp2Val eq2 -> case eq1 of
+            Refl -> case eq2 of Refl -> RSPRZero PRLit
     RSCaseLitScrut stE -> case p of
         PRCaseLit pe parms pdef -> case a of
             RCaseLit e _ _ _ -> case a2 of
@@ -630,6 +681,9 @@ adminWeightShift _ (RVar _) = Refl
 adminWeightShift _ (RLam _) = Refl
 adminWeightShift c (RIntAdd _ a b) = case adminWeightShift c a of
     Refl -> case adminWeightShift c b of Refl -> Refl
+adminWeightShift c (RPrimOp1 _ _ a) = case adminWeightShift c a of Refl -> Refl
+adminWeightShift c (RPrimOp2 _ _ a b) = case adminWeightShift c a of
+    Refl -> case adminWeightShift c b of Refl -> Refl
 adminWeightShift c (RApp f _) = case adminWeightShift c f of Refl -> Refl
 adminWeightShift _ (RBox _) = Refl
 adminWeightShift c (RUnbox e) = case adminWeightShift c e of Refl -> Refl
@@ -649,6 +703,9 @@ adminWeightPrimShift :: foreach (c :: Nat) (e :: RTerm) -> adminWeightPrim (shif
 adminWeightPrimShift _ (RVar _) = Refl
 adminWeightPrimShift _ (RLam _) = Refl
 adminWeightPrimShift c (RIntAdd _ a b) = case adminWeightShift c a of
+    Refl -> case adminWeightShift c b of Refl -> Refl
+adminWeightPrimShift c (RPrimOp1 _ _ a) = case adminWeightShift c a of Refl -> Refl
+adminWeightPrimShift c (RPrimOp2 _ _ a b) = case adminWeightShift c a of
     Refl -> case adminWeightShift c b of Refl -> Refl
 adminWeightPrimShift c (RApp f _) = case adminWeightShift c f of Refl -> Refl
 adminWeightPrimShift _ (RBox _) = Refl
@@ -708,6 +765,8 @@ adminWeightPrimBound (RLit _) = LEZero
 adminWeightPrimBound (RVar x) = leRefl (Succ (doubleNat (adminWeight (RVar x))))
 adminWeightPrimBound (RLam b) = leRefl (Succ (doubleNat (adminWeight (RLam b))))
 adminWeightPrimBound (RIntAdd w f a) = leRefl (Succ (doubleNat (adminWeight (RIntAdd w f a))))
+adminWeightPrimBound (RPrimOp1 w op a) = leRefl (Succ (doubleNat (adminWeight (RPrimOp1 w op a))))
+adminWeightPrimBound (RPrimOp2 w op f a) = leRefl (Succ (doubleNat (adminWeight (RPrimOp2 w op f a))))
 adminWeightPrimBound (RApp f a) = leRefl (Succ (doubleNat (adminWeight (RApp f a))))
 adminWeightPrimBound (RBox b) = leRefl (Succ (doubleNat (adminWeight (RBox b))))
 adminWeightPrimBound (RUnbox e) = leRefl (Succ (doubleNat (adminWeight (RUnbox e))))
@@ -729,6 +788,8 @@ adminWeightPrimLtStep (RLit _) _ = ltZeroSucc
 adminWeightPrimLtStep (RVar _) lt = LESucc (doubleLt lt)
 adminWeightPrimLtStep (RLam _) lt = LESucc (doubleLt lt)
 adminWeightPrimLtStep (RIntAdd _ _ _) lt = LESucc (doubleLt lt)
+adminWeightPrimLtStep (RPrimOp1 _ _ _) lt = LESucc (doubleLt lt)
+adminWeightPrimLtStep (RPrimOp2 _ _ _ _) lt = LESucc (doubleLt lt)
 adminWeightPrimLtStep (RApp _ _) lt = LESucc (doubleLt lt)
 adminWeightPrimLtStep (RBox _) lt = LESucc (doubleLt lt)
 adminWeightPrimLtStep (RUnbox _) lt = LESucc (doubleLt lt)
@@ -761,6 +822,8 @@ adminWeightPrimLt x _ nl lt = case nl of
     NLLet -> adminWeightPrimLtStep x lt
     NLFix -> adminWeightPrimLtStep x lt
     NLIntAdd -> adminWeightPrimLtStep x lt
+    NLPrimOp1 -> adminWeightPrimLtStep x lt
+    NLPrimOp2 -> adminWeightPrimLtStep x lt
     NLCaseLit -> adminWeightPrimLtStep x lt
     NLAbsurd -> adminWeightPrimLtStep x lt
 
@@ -773,6 +836,9 @@ fillNeedCtxNotLit (NCCase _ _) _ _ = NLCase
 fillNeedCtxNotLit (NCCaseR _ _) _ _ = NLCaseR
 fillNeedCtxNotLit (NCIntAddLeft _ _ _) _ _ = NLIntAdd
 fillNeedCtxNotLit (NCIntAddRight _ _ _) _ _ = NLIntAdd
+fillNeedCtxNotLit (NCPrimOp1 _ _ _) _ _ = NLPrimOp1
+fillNeedCtxNotLit (NCPrimOp2Left _ _ _ _) _ _ = NLPrimOp2
+fillNeedCtxNotLit (NCPrimOp2Right _ _ _ _) _ _ = NLPrimOp2
 fillNeedCtxNotLit (NCCaseLit _ _ _ _) _ _ = NLCaseLit
 fillNeedCtxNotLit (NCCon _ _ _ _ _) _ _ = NLCon
 fillNeedCtxNotLit (NCLet _ _) _ _ = NLLet
@@ -825,6 +891,13 @@ adminWeightFillCtxLt q a b rq nlb lt = case rq of
             LESucc (doubleLt (addLtR (adminWeight (fillNeedCtx q' b)) (adminWeightFillCtxLt q' a b rq' nlb lt) (adminWeight r)))
     NCRIntAddRight rq' -> case q of
         NCIntAddRight _ _ q' -> LESucc (doubleLt (adminWeightFillCtxLt q' a b rq' nlb lt))
+    NCRPrimOp1 rq' -> case q of
+        NCPrimOp1 _ _ q' -> LESucc (doubleLt (adminWeightFillCtxLt q' a b rq' nlb lt))
+    NCRPrimOp2Left rq' -> case q of
+        NCPrimOp2Left _ _ q' r ->
+            LESucc (doubleLt (addLtR (adminWeight (fillNeedCtx q' b)) (adminWeightFillCtxLt q' a b rq' nlb lt) (adminWeight r)))
+    NCRPrimOp2Right rq' -> case q of
+        NCPrimOp2Right _ _ _ q' -> LESucc (doubleLt (adminWeightFillCtxLt q' a b rq' nlb lt))
     NCRCaseLit rq' -> case q of
         NCCaseLit q' _ _ _ -> LESucc (doubleLt (adminWeightFillCtxLt q' a b rq' nlb lt))
     NCRCon rnf rq' -> case q of
@@ -905,6 +978,8 @@ needStepNotLit (RCaseR _ _) _ = NLCaseR
 needStepNotLit (RLet _ _) _ = NLLet
 needStepNotLit (RFix _) _ = NLFix
 needStepNotLit (RIntAdd _ _ _) _ = NLIntAdd
+needStepNotLit (RPrimOp1 _ _ _) _ = NLPrimOp1
+needStepNotLit (RPrimOp2 _ _ _ _) _ = NLPrimOp2
 needStepNotLit (RCaseLit _ _ _ _) _ = NLCaseLit
 needStepNotLit RAbsurd _ = NLAbsurd
 
@@ -918,6 +993,18 @@ applyTelAtIntAdd ::
     applyTelAt c ts (RIntAdd w a b) :~: RIntAdd w (applyTelAt c ts a) (applyTelAt c ts b)
 applyTelAtIntAdd _ [] _ _ _ = Refl
 applyTelAtIntAdd c (r : rs) w a b = applyTelAtIntAdd c rs w (substRTerm c r a) (substRTerm c r b)
+
+applyTelAtPrimOp1 ::
+    foreach (c :: Nat) (ts :: List RTerm) (w :: IntWidth) (op :: PrimOp1) (a :: RTerm) ->
+    applyTelAt c ts (RPrimOp1 w op a) :~: RPrimOp1 w op (applyTelAt c ts a)
+applyTelAtPrimOp1 _ [] _ _ _ = Refl
+applyTelAtPrimOp1 c (r : rs) w op a = applyTelAtPrimOp1 c rs w op (substRTerm c r a)
+
+applyTelAtPrimOp2 ::
+    foreach (c :: Nat) (ts :: List RTerm) (w :: IntWidth) (op :: PrimOp2) (a :: RTerm) (b :: RTerm) ->
+    applyTelAt c ts (RPrimOp2 w op a b) :~: RPrimOp2 w op (applyTelAt c ts a) (applyTelAt c ts b)
+applyTelAtPrimOp2 _ [] _ _ _ _ = Refl
+applyTelAtPrimOp2 c (r : rs) w op a b = applyTelAtPrimOp2 c rs w op (substRTerm c r a) (substRTerm c r b)
 
 applyTelAtApp ::
     foreach (c :: Nat) (ts :: List RTerm) (f :: RTerm) (a :: RTerm) ->
@@ -1127,6 +1214,32 @@ forceCtxStep (NCIntAddRight w a q) (NCRIntAddRight rq) k env1 env2 pEnv hyp =
                     Refl -> case applyTelAtLit Zero env2 (LInt a) of
                         Refl -> case forceCtxStep q rq k env1 env2 pEnv hyp of
                             ForceCtxResult (Is m) rs pm -> ForceCtxResult (Is (RIntAdd w l m)) (RSIntAddRight rs) (PRIntAdd PRLit pm)
+forceCtxStep (NCPrimOp1 w op q) (NCRPrimOp1 rq) k env1 env2 pEnv hyp =
+    let a = flatten (fillNeedCtx q (RVar (plus k (ctxDepth q))))
+     in case applyTelAtPrimOp1 Zero env1 w op a of
+            Refl -> case applyTelAtPrimOp1 Zero env2 w op a of
+                Refl -> case forceCtxStep q rq k env1 env2 pEnv hyp of
+                    ForceCtxResult (Is m) rs pm -> ForceCtxResult (Is (RPrimOp1 w op m)) (RSPrimOp1Arg rs) (PRPrimOp1 pm)
+forceCtxStep (NCPrimOp2Left w op q b) (NCRPrimOp2Left rq) k env1 env2 pEnv hyp =
+    let a = flatten (fillNeedCtx q (RVar (plus k (ctxDepth q))))
+        r = flatten b
+     in case applyTelAtPrimOp2 Zero env1 w op a r of
+            Refl -> case applyTelAtPrimOp2 Zero env2 w op a r of
+                Refl -> case forceCtxStep q rq k env1 env2 pEnv hyp of
+                    ForceCtxResult (Is m) rs pm ->
+                        ForceCtxResult
+                            (Is (RPrimOp2 w op m (applyTelAt Zero env1 r)))
+                            (RSPrimOp2Left rs)
+                            (PRPrimOp2 pm (parRApplyTelAt Zero env1 env2 r r pEnv (parRRefl r)))
+forceCtxStep (NCPrimOp2Right w op lit q) (NCRPrimOp2Right rq) k env1 env2 pEnv hyp =
+    let l = RLit lit
+        b = flatten (fillNeedCtx q (RVar (plus k (ctxDepth q))))
+     in case applyTelAtPrimOp2 Zero env1 w op l b of
+            Refl -> case applyTelAtPrimOp2 Zero env2 w op l b of
+                Refl -> case applyTelAtLit Zero env1 lit of
+                    Refl -> case applyTelAtLit Zero env2 lit of
+                        Refl -> case forceCtxStep q rq k env1 env2 pEnv hyp of
+                            ForceCtxResult (Is m) rs pm -> ForceCtxResult (Is (RPrimOp2 w op l m)) (RSPrimOp2Right rs) (PRPrimOp2 PRLit pm)
 forceCtxStep (NCCaseLit q keys arms def) (NCRCaseLit rq) k env1 env2 pEnv hyp =
     let e = flatten (fillNeedCtx q (RVar (plus k (ctxDepth q))))
         farms = flattenList arms
@@ -1327,6 +1440,28 @@ classifyNeedStep a b st = case st of
                 NSProd (Is m) rs pm -> NSProd (Is (RIntAdd w l m)) (RSIntAddRight rs) (PRIntAdd PRLit pm)
     NIntAddValues -> case a of
         RIntAdd w (RLit (LInt l)) (RLit (LInt r)) -> NSProd (Is (RLit (LInt (addMachineInt w l r)))) RSIntAddValues PRLit
+    NPrimOp1Arg st -> case a of
+        RPrimOp1 w op l -> case b of
+            RPrimOp1 _ _ l' -> case classifyNeedStep l l' st of
+                NSAdmin eq lt -> case eq of Refl -> NSAdmin Refl (LESucc (doubleLt lt))
+                NSProd (Is m) rs pm -> NSProd (Is (RPrimOp1 w op m)) (RSPrimOp1Arg rs) (PRPrimOp1 pm)
+    NPrimOp1Val eq -> case a of
+        RPrimOp1 w op (RLit l) -> case justLitVal (evalPrimOp1Lit w op l) eq of
+            Is res -> NSProd (Is (RLit res)) (RSPrimOp1Val eq) PRLit
+    NPrimOp2Left st -> case a of
+        RPrimOp2 w op l r -> case b of
+            RPrimOp2 _ _ l' _ -> case classifyNeedStep l l' st of
+                NSAdmin eq lt -> case eq of
+                    Refl -> NSAdmin Refl (LESucc (doubleLt (addLtR (adminWeight l) lt (adminWeight r))))
+                NSProd (Is m) rs pm -> NSProd (Is (RPrimOp2 w op m (flatten r))) (RSPrimOp2Left rs) (PRPrimOp2 pm (parRRefl (flatten r)))
+    NPrimOp2Right st -> case a of
+        RPrimOp2 w op l@(RLit _) r -> case b of
+            RPrimOp2 _ _ _ r' -> case classifyNeedStep r r' st of
+                NSAdmin eq lt -> case eq of Refl -> NSAdmin Refl (LESucc (doubleLt lt))
+                NSProd (Is m) rs pm -> NSProd (Is (RPrimOp2 w op l m)) (RSPrimOp2Right rs) (PRPrimOp2 PRLit pm)
+    NPrimOp2Val eq -> case a of
+        RPrimOp2 w op (RLit l1) (RLit l2) -> case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+            Is res -> NSProd (Is (RLit res)) (RSPrimOp2Val eq) PRLit
     NCaseLitScrut stE -> case a of
         RCaseLit e keys arms def -> case b of
             RCaseLit e' _ _ _ -> case classifyNeedStep e e' stE of
@@ -1417,6 +1552,18 @@ classifyNeedStep a b st = case st of
                         Refl -> NSAdmin Refl (liftFrameLt (adminWeight e) (plus (adminWeight l) (adminWeight r)))
     NLiftIntAddRight -> case a of
         RIntAdd _ (RLit (LInt _)) (RLet e r) ->
+            NSAdmin Refl (liftFrameLt (adminWeight e) (adminWeight r))
+    NLiftPrimOp1 -> case a of
+        RPrimOp1 _ _ (RLet e l) ->
+            NSAdmin Refl (liftFrameLt (adminWeight e) (adminWeight l))
+    NLiftPrimOp2Left -> case a of
+        RPrimOp2 _ _ (RLet e l) r -> case flattenShift Zero r of
+            Refl -> case substShiftRTerm Zero (flatten e) (flatten r) of
+                Refl -> case adminWeightShift Zero r of
+                    Refl -> case plusAssoc (doubleNat (adminWeight e)) (adminWeight l) (adminWeight r) of
+                        Refl -> NSAdmin Refl (liftFrameLt (adminWeight e) (plus (adminWeight l) (adminWeight r)))
+    NLiftPrimOp2Right -> case a of
+        RPrimOp2 _ _ (RLit _) (RLet e r) ->
             NSAdmin Refl (liftFrameLt (adminWeight e) (adminWeight r))
     NLiftCaseLit -> case a of
         RCaseLit (RLet e f) _ arms def ->

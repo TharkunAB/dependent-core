@@ -72,7 +72,7 @@ import DHCore.Dep.Logical.Wk (Wk (..), WkChain (..), compWk (..), wkEAt (..), wk
 import DHCore.Dep.Sig (Decl (..), Is (..), Lookup, RoleTable, Sig, lookupUnique, rolesOf (..))
 import DHCore.Dep.Step (stepTarget, stepUnique)
 import DHCore.Dep.Subst (Hit, HitM (HitTerm))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), shiftE (..), tConApp (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), LevityVal (..), MatchFlag (..), RArg (..), SortTyCon (..), TermMode (..), Ty (..), TypeHeadLifted, shiftE (..), tConApp (..))
 import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), NonCastSteps (..), RolesSig, Star (..), Step, WfSig)
 import DHCore.Dep.Weaken (stepWk)
 import Data.List.Dependent.All (All2 (..))
@@ -95,7 +95,7 @@ openDataTrailBody ::
     Lookup sig d (MkDecl ks cs) ->
     LogicalKArgs sig gt (actTysAt (lenEntries gt) Zero ambient ts) ks [] ->
     LogicalRuntimeType sig gt L0 (actTyAt (lenEntries gt) Zero ambient b) ->
-    HasType sig gt f (TArr m mf mp (tConApp d (actTysAt (lenEntries gt) Zero ambient ts)) (actTyAt (lenEntries gt) Zero ambient b)) ->
+    HasType sig gt f (TArr m mf mp h1 h2 (tConApp d (actTysAt (lenEntries gt) Zero ambient ts)) (actTyAt (lenEntries gt) Zero ambient b)) ->
     World sig w gt home ->
     Succ (lenSL ys) :~: depth ->
     SemSub sig rt gt (appSL ys (bindArg v ambient)) ctx ->
@@ -131,7 +131,7 @@ openDataTrailBody sig rt d ks ts b res depth ctx gt ambient f ys v alts ws ls rs
 -- | Use the related trailing arguments to construct the source branch context.
 openConstructorTrailLeaf ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (cbs :: List LamB) (result :: Ty) (g :: List Entry) (source :: List Entry) (ambient :: SubList) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) ->
     WfSig sig ->
     LogicalSig sig ->
     RolesSig sig rt ->
@@ -141,7 +141,7 @@ openConstructorTrailLeaf ::
     LogicalRuntimeType sig source L0 (arrsTy cbs result) ->
     SemSub sig rt g ambient source ->
     FixAltsShape d (tConApp d ts) (lamsLen Zero cbs) cs alts ->
-    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result)) ->
+    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result)) ->
     DataPremises (FieldKinds sig) (BranchOpenIH sig rt) (lamsLen (Succ Zero) cbs) (arrsTy cbs result) result (telCtx (telLift (Succ Zero) cbs) (ETerm (tConApp d ts) : source)) alts ->
     OpenBuildLeaf
         sig
@@ -168,7 +168,7 @@ openConstructorTrailLeaf ::
             (declCodes sig rt d)
             (OpenCallAt sig rt (skArrs (skelsAct sig rt (lenEntries g) ambient cbs) (skel0 sig rt (actTyAt (lenEntries g) Zero ambient result))) ambient a tm mp dom (telLift (Succ Zero) cbs) q r alts)
         )
-openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka kd karr ss shape df bodies wd (Is v) _ delayed target final given dt =
+openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA h2A ws ls rsig ld lka kd karr ss shape df bodies wd (Is v) _ delayed target final given dt =
     case wd of
         World we1 _ _ _ -> case worldWk wd of
             Is w1 -> case worldTarget g wd of
@@ -177,7 +177,8 @@ openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp 
                         n1 = lenEntries first
                         sourceDom = tConApp d ts
                         sourceRec = arrsTy cbs result
-                        sourceTy = TArr tmA mfA mpA sourceDom sourceRec
+                        h1A = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+                        sourceTy = TArr tmA mfA mpA h1A h2A sourceDom sourceRec
                         sourceBs = telLift (Succ Zero) cbs
                         orig = dataFix a dom tm mp sourceBs q r alts
                         depth = lamsLen (Succ Zero) cbs
@@ -189,7 +190,7 @@ openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp 
                         karr0 = logicalRuntimeSubstList sig g source ambient [] sourceRec (semSubToSubOk ss) karr
                         kres = arrsRuntimeCod cbs karr
                         kres0 = logicalRuntimeSubstList sig g source ambient [] result (semSubToSubOk ss) kres
-                        dummy = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                        dummy = RANom (CoRefl TMatchability)
                         ambient1 = wkSL w1 ambient
                         f1 = actEAt n1 Zero ambient1 orig
                         ss1 = semSubWk sig rt rsig g source ambient wd ss
@@ -244,7 +245,7 @@ openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp 
                                                                                                                                             Refl -> case skelOpenTypeAtWorld sig rt rsig g ambient sourceRec both karr0 of
                                                                                                                                                 Refl -> case skelArrs sig rt n0 ambient cbs result of
                                                                                                                                                     Refl -> case skelOpenTypeAtWorld sig rt rsig g ambient result both kres0 of
-                                                                                                                                                        Refl -> case actTyAtArr n2 Zero ambient2 tmA mfA mpA sourceDom sourceRec of
+                                                                                                                                                        Refl -> case actTyAtArr n2 Zero ambient2 tmA mfA mpA h1A h2A sourceDom sourceRec of
                                                                                                                                                             Refl -> case actTysAtNil n2 Zero ambient2 of
                                                                                                                                                                 Refl -> case delayed wd2 of
                                                                                                                                                                     ODVConstructor j ct ord xs kos es codes pos fields ih dv2 forced related2 -> case stepTarget sig target f2 step2 of
@@ -349,7 +350,7 @@ unwrapCallIhs (ACons2 (AtSelf (CastIH run)) rest) =
 -- | Start induction in the world that supplies the initial scrutinee.
 reduceOpenCurriedTrail ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (cbs :: List LamB) (result :: Ty) (g :: List Entry) (source :: List Entry) (ambient :: SubList) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (v :: Expr) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) (v :: Expr) ->
     WfSig sig ->
     LogicalSig sig ->
     RolesSig sig rt ->
@@ -360,7 +361,7 @@ reduceOpenCurriedTrail ::
     SemSub sig rt g ambient source ->
     World sig WkId g g ->
     FixAltsShape d (tConApp d ts) (lamsLen Zero cbs) cs alts ->
-    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result)) ->
+    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result)) ->
     DataPremises (FieldKinds sig) (BranchOpenIH sig rt) (lamsLen (Succ Zero) cbs) (arrsTy cbs result) result (telCtx (telLift (Succ Zero) cbs) (ETerm (tConApp d ts) : source)) alts ->
     HasType sig g v (tConApp d (actTysAt (lenEntries g) Zero ambient ts)) ->
     MuDataO
@@ -372,13 +373,14 @@ reduceOpenCurriedTrail ::
         g
         v ->
     OpenCallAt sig rt (skArrs (skelsAct sig rt (lenEntries g) ambient cbs) (skel0 sig rt (actTyAt (lenEntries g) Zero ambient result))) ambient a tm mp dom (telLift (Succ Zero) cbs) q r alts WkId g v
-reduceOpenCurriedTrail sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA v ws ls rsig ld lka kd kb ss self shape df bodies dv mu =
+reduceOpenCurriedTrail sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA h2A v ws ls rsig ld lka kd kb ss self shape df bodies dv mu =
     let n = lenEntries g
         args = actTysAt n Zero ambient ts
         kept = keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys args))
         bs = telLift (Succ Zero) cbs
         rec = arrsTy cbs result
         sourceDom = tConApp d ts
+        h1A = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
         sks = skelsAct sig rt n ambient cbs
         skB = skel0 sig rt (actTyAt n Zero ambient result)
         paired = pairedOpenTrail sig rt n ambient (Succ Zero) cbs
@@ -412,6 +414,8 @@ reduceOpenCurriedTrail sig rt d ks ts cbs result g source ambient a dom tm mp q 
                         tmA
                         mfA
                         mpA
+                        h1A
+                        h2A
                         sks
                         skB
                         ws
@@ -419,7 +423,7 @@ reduceOpenCurriedTrail sig rt d ks ts cbs result g source ambient a dom tm mp q 
                         paired
                         ss
                         df
-                        (openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka kd kb ss shape df bodies)
+                        (openConstructorTrailLeaf sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA h2A ws ls rsig ld lka kd kb ss shape df bodies)
                     )
                     ( buildCurriedTrailO
                         sig
@@ -440,6 +444,8 @@ reduceOpenCurriedTrail sig rt d ks ts cbs result g source ambient a dom tm mp q 
                         tmA
                         mfA
                         mpA
+                        h1A
+                        h2A
                         sks
                         skB
                         ws
@@ -466,7 +472,7 @@ stepWkChain sig c (WkLift w) e (WkChainLift wo) st = stepWkChain sig (Succ c) w 
 -- | The open fundamental theorem at an ordinary curried structural fixed point.
 fixDataFundOpen ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (cbs :: List LamB) (result :: Ty) (g :: List Entry) (source :: List Entry) (ambient :: SubList) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) ->
     WfSig sig ->
     LogicalSig sig ->
     RolesSig sig rt ->
@@ -476,18 +482,19 @@ fixDataFundOpen ::
     LogicalRuntimeType sig source L0 (arrsTy cbs result) ->
     SemSub sig rt g ambient source ->
     FixAltsShape d (tConApp d ts) (lamsLen Zero cbs) cs alts ->
-    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result)) ->
+    HasType sig source (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result)) ->
     DataPremises (FieldKinds sig) (BranchOpenIH sig rt) (lamsLen (Succ Zero) cbs) (arrsTy cbs result) result (telCtx (telLift (Succ Zero) cbs) (ETerm (tConApp d ts) : source)) alts ->
     Red0O
         sig
         rt
-        (skel0 sig rt (actTyAt (lenEntries g) Zero ambient (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result))))
+        (skel0 sig rt (actTyAt (lenEntries g) Zero ambient (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result))))
         g
         (actEAt (lenEntries g) Zero ambient (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts))
-fixDataFundOpen sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka kd kb ss shapes df bodies =
+fixDataFundOpen sig rt d ks ts cbs result g source ambient a dom tm mp q r alts tmA mfA mpA h2A ws ls rsig ld lka kd kb ss shapes df bodies =
     let n = lenEntries g
         sourceDom = tConApp d ts
         sourceRec = arrsTy cbs result
+        h1A = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
         bs = telLift (Succ Zero) cbs
         width = lamsLen Zero bs
         body = lamsE (shiftLamBs (Succ Zero) bs) (ECase q (EVar width) r (dataFixAlts width alts))
@@ -499,8 +506,8 @@ fixDataFundOpen sig rt d ks ts cbs result g source ambient a dom tm mp q r alts 
         args0 = actTysAt n Zero ambient ts
         kd0 = logicalRuntimeSubstList sig g source ambient [] sourceDom (semSubToSubOk ss) kd
         kb0 = logicalRuntimeSubstList sig g source ambient [] sourceRec (semSubToSubOk ss) kb
-     in case actTyAtArr n Zero ambient tmA mfA mpA sourceDom sourceRec of
-            Refl -> case skel0Arr sig rt tmA (actTyAt n Zero ambient mfA) (actTyAt n Zero ambient mpA) dom0 rec0 of
+     in case actTyAtArr n Zero ambient tmA mfA mpA h1A h2A sourceDom sourceRec of
+            Refl -> case skel0Arr sig rt tmA (actTyAt n Zero ambient mfA) (actTyAt n Zero ambient mpA) (actTyAt n Zero ambient h1A) (actTyAt n Zero ambient h2A) dom0 rec0 of
                 Refl -> case actTyAtConApp n Zero ambient d ts of
                     Refl -> case skel0ConAppEq sig rt d args0 ld of
                         Refl -> case stepTarget sig g f0 step0 of
@@ -527,14 +534,14 @@ fixDataFundOpen sig rt d ks ts cbs result g source ambient a dom tm mp q r alts 
                                                                                 Refl -> case skelWkRuntime sig rt rsig w g dom0 wd kd0 of
                                                                                     Refl -> case actTyAtConApp n1 Zero ambient1 d ts of
                                                                                         Refl -> case skel0ConAppEq sig rt d args1 ld of
-                                                                                            Refl -> case actTyAtArr n1 Zero ambient1 tmA mfA mpA sourceDom sourceRec of
+                                                                                            Refl -> case actTyAtArr n1 Zero ambient1 tmA mfA mpA h1A h2A sourceDom sourceRec of
                                                                                                 Refl -> case activeFixNotCast n1 ambient1 a dom tm mp body of
                                                                                                     Refl -> case stepTarget sig first f1 step1 of
                                                                                                         Is lam1 ->
                                                                                                             let df1 = hasTypeSubstList sig first source ambient1 [] orig (semSubToSubOk ss1) df
                                                                                                                 dl1 = preserveNcs sig first ws f1 lam1 df1 (NCSStep Refl step1 NCSRefl)
                                                                                                              in case wkSLId ambient1 of
-                                                                                                                    Refl -> case reduceOpenCurriedTrail sig rt d ks ts cbs result first source ambient1 a dom tm mp q r alts tmA mfA mpA v ws ls rsig ld lka kd kb ss1 (worldHere wd) shapes df bodies (argOfArrow dl1 dapp) mu of
+                                                                                                                    Refl -> case reduceOpenCurriedTrail sig rt d ks ts cbs result first source ambient1 a dom tm mp q r alts tmA mfA mpA h2A v ws ls rsig ld lka kd kb ss1 (worldHere wd) shapes df bodies (argOfArrow dl1 dapp) mu of
                                                                                                                         OpenCallAt (OpenCall _ red) -> red
                                     )
 

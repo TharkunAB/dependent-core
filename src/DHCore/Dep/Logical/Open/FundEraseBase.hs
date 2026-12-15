@@ -286,22 +286,22 @@ elimRelBox ::
 elimRelBox sig rt ws sB f t dtapp (RelBox bv rst fn) =
     let rsteps = starTrans (rStepsUnbox rst) (starSingle RSUnbox)
      in case bv of
-            BVBare (Is tm) (Is a) (Is b) st ->
+            BVBare (Is tm) (Is h) (Is a) (Is b) st ->
                 relExpandS
                     sig
                     rt
                     sB
                     (stepsTAppL st)
-                    (relExpandR sig rt sB rsteps (fn (Is t) (preserveNcs sig [] ws (ETApp f t) (ETApp (ETLam tm (KTy a) b) t) dtapp (stepsTAppL st))))
-            BVCast (Is tm) (Is a) (Is b) (Is r0) st ->
+                    (relExpandR sig rt sB rsteps (fn (Is t) (preserveNcs sig [] ws (ETApp f t) (ETApp (ETLam tm (KTy (KClassVal h) a) b) t) dtapp (stepsTAppL st))))
+            BVCast (Is tm) (Is h) (Is a) (Is b) (Is r0) st ->
                 case progressOpen
                     sig
                     []
                     ws
                     EmptyCtx
                     NCNil
-                    (ETApp (ECastR (ETLam tm (KTy a) b) r0) t)
-                    (preserveNcs sig [] ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp (stepsTAppL st)) of
+                    (ETApp (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) t)
+                    (preserveNcs sig [] ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) t) dtapp (stepsTAppL st)) of
                     OpenDone v -> case v of {}
                     OpenBlocked _ act -> tlamCastNoActive act
                     OpenNext _ stPush -> case stPush of
@@ -314,7 +314,7 @@ elimRelBox sig rt ws sB f t dtapp (RelBox bv rst fn) =
                                     []
                                     ws
                                     (ETApp f t)
-                                    (ECastR (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t))
+                                    (ECastR (ETApp (ETLam tm (KTy (KClassVal h) a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t))
                                     dtapp
                                     (ncsTrans (stepsTAppL st) (ncsSingle Refl stPush))
                                 )
@@ -333,7 +333,7 @@ elimRelBox sig rt ws sB f t dtapp (RelBox bv rst fn) =
                                                 sig
                                                 rt
                                                 sB
-                                                (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0))))))
+                                                (ETApp (ETLam tm (KTy (KClassVal h) a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0))))))
                                                 (OCRep (RCoInstK r0 t))
                                                 (fn (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner)
                                             )

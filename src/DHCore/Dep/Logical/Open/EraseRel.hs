@@ -210,10 +210,10 @@ castArrVal sig e oc av = case av of
 -- | One outer cast of a 'BoxValO' at the empty context.
 castBoxVal :: foreach (sig :: Sig) (e :: Expr) (oc :: OuterCast) -> BoxValO sig [] e lam -> BoxValO sig [] (wrapOC oc e) lam
 castBoxVal sig e oc bv = case bv of
-    BVBare itm ia@(Is a) ib st -> case replaceCastStack sig [] e CSNone oc st (NCTBare (NCBTLam itm (Is (KTy a)) ib)) of
-        CastToRep ir st' -> BVCast itm ia ib ir st'
-    BVCast itm ia@(Is a) ib ir0 st -> case replaceCastStack sig [] e CSNone oc st (NCTCast ir0 (NCBTLam itm (Is (KTy a)) ib)) of
-        CastToRep ir st' -> BVCast itm ia ib ir st'
+    BVBare itm ih@(Is h) ia@(Is a) ib st -> case replaceCastStack sig [] e CSNone oc st (NCTBare (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+        CastToRep ir st' -> BVCast itm ih ia ib ir st'
+    BVCast itm ih@(Is h) ia@(Is a) ib ir0 st -> case replaceCastStack sig [] e CSNone oc st (NCTCast ir0 (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+        CastToRep ir st' -> BVCast itm ih ia ib ir st'
 
 -- | One outer cast of a 'CoArrValO' at the empty context.
 castCoArrVal :: foreach (sig :: Sig) (e :: Expr) (oc :: OuterCast) -> CoArrValO sig [] e lam -> CoArrValO sig [] (wrapOC oc e) lam
@@ -472,8 +472,8 @@ relExpandS _ _ (SKArr _ _ _) s (RelArr av rst fn) = RelArr (expandArrVal (ncsToS
 relExpandS _ _ (SKBox _) s (RelBox bv rst fn) =
     RelBox
         ( case bv of
-            BVBare itm ia ib st -> BVBare itm ia ib (stepsTrans (ncsToSteps s) st)
-            BVCast itm ia ib ir0 st -> BVCast itm ia ib ir0 (stepsTrans (ncsToSteps s) st)
+            BVBare itm ih ia ib st -> BVBare itm ih ia ib (stepsTrans (ncsToSteps s) st)
+            BVCast itm ih ia ib ir0 st -> BVCast itm ih ia ib ir0 (stepsTrans (ncsToSteps s) st)
         )
         rst
         fn
@@ -565,15 +565,15 @@ data RelE1 sig rt t e r where
     RE1AllIdx ::
         Is tm ->
         Is body ->
-        StepsTo sig [] e (ETLam tm (KTy a) body) ->
+        StepsTo sig [] e (ETLam tm (KTy (KClassVal h) a) body) ->
         RStepsTo r (RBox rb) ->
         ( forall (t :: Ty) (res :: Ty).
           Is t ->
-          HasKind sig [] t (KTy a) ->
-          HasType sig [] (ETApp (ETLam tm (KTy a) body) t) res ->
-          RelE1 sig rt (instTy b t) (ETApp (ETLam tm (KTy a) body) t) (substRTerm Zero RAbsurd rb)
+          HasKind sig [] t (KTy (KClassVal h) a) ->
+          HasType sig [] (ETApp (ETLam tm (KTy (KClassVal h) a) body) t) res ->
+          RelE1 sig rt (instTy b t) (ETApp (ETLam tm (KTy (KClassVal h) a) body) t) (substRTerm Zero RAbsurd rb)
         ) ->
-        RelE1 sig rt (TAll tm mf (KTy a) b) e r
+        RelE1 sig rt (TAll tm mf (KTy (KClassVal h) a) b) e r
     RE1Arr ::
         Is lam ->
         BareArrValO sig [] e lam ->
@@ -585,7 +585,7 @@ data RelE1 sig rt t e r where
           RelE0 sig rt (skel0 sig rt a) u ru ->
           RelE1 sig rt b (EApp lam u) (substRTerm Zero ru rb)
         ) ->
-        RelE1 sig rt (TArr tm mf mp a b) e r
+        RelE1 sig rt (TArr tm mf mp h1 h2 a b) e r
     RE1Pi ::
         Is tm ->
         Is body ->
@@ -671,60 +671,67 @@ relE1ToRelE0 _ _ _ _ _ _ _ lrt (RE1AllType _ _ _ _ _) = case lrt of
     LLiftedResult k -> case k of
         LKAllIdx _ wk _ -> case wk of {}
         LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-relE1ToRelE0 sig rt rsig (TAll _ _ (KTy a) b) _ _ eq lrt (RE1AllIdx (Is tm) (Is body) st rst fn) =
-    case lrt of
-        LLiftedResult k -> case k of
-            LKAllIdx _ _ kb -> case eq of
-                Refl ->
-                    RelBox
-                        (BVBare (Is tm) (Is a) (Is body) st)
-                        rst
-                        ( \(Is u) dTApp -> case dTApp of
-                            TyTApp (TyTLam _ _ _) ku ->
-                                let vb = logicalKindToValidU sig rt rsig b (NTVTypeIdx NTVNil) kb
-                                    kbInst = case kindedCanon u ku of
-                                        Refl ->
-                                            logicalKindSubst
-                                                sig
-                                                Zero
-                                                [EType (KTy a)]
-                                                []
-                                                (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-                                                (unreflect u)
-                                                b
-                                                (SZ (Is (EType (KTy a))) (HitType (Is u) ku))
-                                                LTHIdx
-                                                kb
-                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
-                                        Refl -> case skelSubstIdxTy sig rt rsig u b (NTVTypeIdx NTVNil) kb of
-                                            Refl -> Refl
-                                 in relE1ToRelE0
-                                        sig
-                                        rt
-                                        rsig
-                                        (instTy b u)
-                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
-                                        (ETApp (ETLam tm (KTy a) body) u)
-                                        eqSkel
-                                        (LLiftedResult kbInst)
-                                        (fn (Is u) ku dTApp)
-                        )
-            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-relE1ToRelE0 sig rt rsig (TArr _ _ _ _ b) _ _ eq lrt (RE1Arr (Is lam) bav rst fn) =
+relE1ToRelE0 sig rt rsig (TAll _ _ k0 b) _ _ eq lrt (RE1AllIdx (Is tm) (Is body) st rst fn) =
+    case k0 of
+        KTy (KClassVal h) a -> case lrt of
+            LLiftedResult k -> case k of
+                LKAllIdx _ _ kb -> case eq of
+                    Refl ->
+                        RelBox
+                            (BVBare (Is tm) (Is h) (Is a) (Is body) st)
+                            rst
+                            ( \(Is u) dTApp -> case dTApp of
+                                TyTApp (TyTLam _ _ _) ku ->
+                                    let vb = logicalKindToValidU sig rt rsig b (NTVTypeIdx NTVNil) kb
+                                        kbInst = case kindedCanon u ku of
+                                            Refl ->
+                                                logicalKindSubst
+                                                    sig
+                                                    Zero
+                                                    [EType (KTy (KClassVal h) a)]
+                                                    []
+                                                    (RANom (CoRefl TMatchability))
+                                                    (unreflect u)
+                                                    b
+                                                    (SZ (Is (EType (KTy (KClassVal h) a))) (HitType (Is u) ku))
+                                                    LTHIdx
+                                                    kb
+                                        eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                            Refl -> case skelSubstIdxTy sig rt rsig u b (NTVTypeIdx NTVNil) kb of
+                                                Refl -> Refl
+                                     in relE1ToRelE0
+                                            sig
+                                            rt
+                                            rsig
+                                            (instTy b u)
+                                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                            (ETApp (ETLam tm (KTy (KClassVal h) a) body) u)
+                                            eqSkel
+                                            (LLiftedResult kbInst)
+                                            (fn (Is u) ku dTApp)
+                            )
+                LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+relE1ToRelE0 sig rt rsig (TArr _ _ _ _ _ _ b) _ _ eq lrt (RE1Arr (Is lam) bav rst fn) =
     case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
         Refl -> case eq of
             Refl ->
-                let lrtB = case lrt of
-                        LLiftedResult k -> case k of
-                            LKArr _ _ _ kb -> LLiftedResult kb
-                            LKArrPrim _ _ _ -> LPrimitiveResult
-                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-                 in RelArr
-                        (bareToArrVal bav)
-                        rst
-                        ( \(Is u) iru dApp rel ->
-                            relE1ToRelE0 sig rt rsig b (skel0 sig rt b) (EApp lam u) Refl lrtB (fn (Is u) iru dApp rel)
-                        )
+                case lrt of
+                    LLiftedResult k -> case k of
+                        LKArr _ _ _ kb ->
+                            RelArr
+                                (bareToArrVal bav)
+                                rst
+                                ( \(Is u) iru dApp rel ->
+                                    relE1ToRelE0 sig rt rsig b (skel0 sig rt b) (EApp lam u) Refl (LLiftedResult kb) (fn (Is u) iru dApp rel)
+                                )
+                        LKArrPrim _ _ _ ip ->
+                            RelArr
+                                (bareToArrVal bav)
+                                rst
+                                ( \(Is u) iru dApp rel ->
+                                    relE1ToRelE0 sig rt rsig b (skel0 sig rt b) (EApp lam u) Refl (LPrimitiveResult ip) (fn (Is u) iru dApp rel)
+                                )
+                        LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 relE1ToRelE0 sig rt rsig (TPi _ vis mp a b) _ _ eq lrt (RE1Pi (Is tm) (Is body) st rst fn) =
     case lrt of
         LLiftedResult k -> case k of
@@ -742,7 +749,7 @@ relE1ToRelE0 sig rt rsig (TPi _ vis mp a b) _ _ eq lrt (RE1Pi (Is tm) (Is body) 
                                         Zero
                                         [ERet a]
                                         []
-                                        (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                        (RANom (CoRefl TMatchability))
                                         u
                                         b
                                         (SZ (Is (ERet a)) (HitRet (Is u) du))
@@ -781,7 +788,7 @@ relE1ToRelE0 sig rt rsig (TCoArr _ _ t1 t2 b) _ _ eq lrt (RE1CoArr (Is body) st 
                                             [ECoer t1 t2]
                                             []
                                             (RANom co)
-                                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                            (ETy TMatchability)
                                             b
                                             (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) hco))
                                             LTHCoer
@@ -819,7 +826,7 @@ relE1ToRelE0 sig rt rsig (TCoArrR t1 t2 b) _ _ eq lrt (RE1CoArrR (Is body) st rs
                                             [ECoerR t1 t2]
                                             []
                                             (RARep rco)
-                                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                            (ETy TMatchability)
                                             b
                                             (SZ (Is (ECoerR t1 t2)) (HitRep (Is rco) hrco))
                                             LTHCoerR
@@ -946,7 +953,7 @@ peErase LTyMultOne = PEMultOne
 peErase LTyMultMany = PEMultMany
 peErase (LTyMultMul dp dq) = PEMultMul (peErase dp) (peErase dq)
 peErase LTyLit = PELit
-peErase (LTyLam _ _ de _) = PELam (peErase de)
+peErase (LTyLam _ _ de _ _) = PELam (peErase de)
 peErase (LTyLamR _ _ _ de) = PELamR (peErase de)
 peErase (LTyApp df de) = PEApp (peErase df) (peErase de)
 peErase (LTyAppR df de) = PEApp (peErase df) (peErase de)
@@ -958,9 +965,9 @@ peErase (LTyCoLam _ _ _ _ _ de) = PECoLam (peErase de)
 peErase (LTyCoLamR _ _ _ de) = PECoLamR (peErase de)
 peErase (LTyCoApp de _) = PECoApp (peErase de)
 peErase (LTyCoAppR de _) = PECoAppR (peErase de)
-peErase (LTyCastPrim de _) = PECast (peErase de)
+peErase (LTyCastPrim de _ _) = PECast (peErase de)
 peErase (LTyCast de _ _) = PECast (peErase de)
-peErase (LTyCastRPrim de _) = PECastR (peErase de)
+peErase (LTyCastRPrim de _ _) = PECastR (peErase de)
 peErase (LTyCastR de _ _) = PECastR (peErase de)
 peErase (LTyCon _ _ _ dslots) = PECon (peSlots dslots)
 peErase (LTyCaseMatch de _ dm du) = PECaseMatch (peErase de) (peErase dm) (peErase du)
@@ -969,7 +976,7 @@ peErase (LTyCase _ de _ _ _ dalts) = PECase (peErase de) (peAlts dalts)
 peErase (LTyCaseR _ de _ _ _ _ _ dalts) = PECaseR (peErase de) (peAltsR dalts)
 peErase (LTyLet _ _ de db _ _) = PELet (peErase de) (peErase db)
 peErase (LTyAbsurd _ _ _) = PEAbsurd
-peErase (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = PEFix
+peErase (LTyFixNat{}) = PEFix
 peErase (LTyFixNatR{}) = PEFix
 peErase (LTyFixData{}) = PEFix
 peErase (LTy0To1 d0) = peErase d0
@@ -981,7 +988,7 @@ peSlots (LSlotsExIdx _ rest) = peSlots rest
 peSlots (LSlotsEq _ rest) = peSlots rest
 peSlots (LSlotsEqR _ rest) = peSlots rest
 peSlots (LSlotsPrim de rest) = PECons (peErase de) (peSlots rest)
-peSlots (LSlotsField de rest) = PECons (peErase de) (peSlots rest)
+peSlots (LSlotsField _ de rest) = PECons (peErase de) (peSlots rest)
 
 -- | 'peErase' on the arms of a literal case.
 peLits :: LogicalLitBranches sig g lvl ks es t -> PEList sig es (eraseTerms es)
@@ -989,7 +996,7 @@ peLits LLBNil = PENil
 peLits (LLBCons de rest) = PECons (peErase de) (peLits rest)
 
 -- | 'peErase' on the alternatives of a case.
-peAlts :: LogicalAltsOk sig g q alts cs ts r -> PEList sig alts (eraseTerms alts)
+peAlts :: LogicalAltsOk sig g q alts cs ts hr r -> PEList sig alts (eraseTerms alts)
 peAlts LAltsNil = PENil
 peAlts (LAltsCons _ de rest) = PECons (peErase de) (peAlts rest)
 

@@ -77,14 +77,14 @@ import DHCore.Dep.Sig (
     lookupVal (..),
  )
 import DHCore.Dep.Syntax
-import DHCore.Dep.Syntax.Desc (SynTag (STSolo), toDescCloseCoPlans (..), toDescCloseCoSlots (..), toDescCloseCoTarget (..), toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
+import DHCore.Dep.Syntax.Desc (SynTag (STSolo), toDescCloseCoPlans (..), toDescCloseCoSlots (..), toDescCloseCoTarget (..), toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescRCos (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
 import DHCore.Dep.Syntax.DescLaws (toShiftTy (..))
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-import GHC.Tuple (Tuple2)
+import GHC.Tuple (Tuple2, Tuple3)
 
 -- | A constructor without fields is sorted.
 k0 :: forall {tag} c tg. foreach (cs :: List Cls) -> SortedL c cs (DCon tg ([] :: List (Arg4 tag)))
@@ -168,6 +168,22 @@ boolView :: foreach (e :: Bool) -> BoolView e
 boolView True = BTrue
 boolView False = BFalse
 
+-- | 'TypeHeadLifted' is sorted in every class list.
+typeHeadLiftedS :: foreach (cs :: List Cls) -> SortedL Zero cs (toDescTy TypeHeadLifted)
+typeHeadLiftedS cs = sCon (aO (sCon (aO (k0 cs) (argsNil cs))) (argsNil cs))
+
+-- | Every concrete runtime representation is sorted.
+concRepS :: foreach (cs :: List Cls) (r :: Ty) -> IsConcreteRep r -> SortedL Zero cs (toDescTy r)
+concRepS cs _ (ICRBoxed ICLev) = sCon (aO (k0 cs) (argsNil cs))
+concRepS cs _ ICRScalar = k0 cs
+concRepS cs (TRepTuple rs) (ICRTuple crs) = sCon (aM (concRepsS cs rs crs) (argsNil cs))
+concRepS cs (TRepSum rs) (ICRSum crs) = sCon (aM (concRepsS cs rs crs) (argsNil cs))
+
+-- | 'concRepS' on a list of concrete runtime representations.
+concRepsS :: foreach (cs :: List Cls) (rs :: List Ty) -> IsConcreteReps rs -> SortedTms Zero cs (toDescTys rs)
+concRepsS cs [] ICRsNil = tmsNil cs
+concRepsS cs (r : rs) (ICRsCons cr crs) = tmsCons (concRepS cs r cr) (concRepsS cs rs crs)
+
 -- | The sortedness of a function type with a retained binder.
 mkRetFunS ::
     foreach (cs :: List Cls) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
@@ -176,7 +192,7 @@ mkRetFunS ::
     SortedL (Succ Zero) cs (toDescTy b) ->
     SortedL Zero cs (toDescTy (mkRetFun tm vis mp a b))
 mkRetFunS cs tm Required mp a b smp sa sb = case boolView (freshFlagTy Zero b) of
-    BTrue -> sCon (aO (ttmU cs) (aO smp (aO sa (aO (lowerTySorted cs b sb) (argsNil cs)))))
+    BTrue -> sCon (aO (ttmU cs) (aO smp (aO (typeHeadLiftedS cs) (aO (typeHeadLiftedS cs) (aO sa (aO (lowerTySorted cs b sb) (argsNil cs)))))))
     BFalse -> sCon (aO smp (aO sa (aU sb (argsNil cs))))
 mkRetFunS cs _ Specified _ _ _ smp sa sb = sCon (aO smp (aO sa (aU sb (argsNil cs))))
 mkRetFunS cs _ Inferred _ _ _ smp sa sb = sCon (aO smp (aO sa (aU sb (argsNil cs))))
@@ -254,7 +270,7 @@ paramPatS cs captures (PVar x) sc = familyCaptureS cs captures x sc
 paramPatS cs captures (PCon d ps) sc = familyAppS cs captures (TCon d) (paramPatTys ps) (k0 cs) (paramPatsS cs captures ps sc)
 paramPatS cs captures (PApp f a) sc = sCon (aO (paramPatS cs captures f sc) (aO (paramPatS cs captures a sc) (argsNil cs)))
 paramPatS cs captures (PArr _ mf mp a b) sc =
-    sCon (aO (paramPatS cs captures mf sc) (aO (paramPatS cs captures mp sc) (aO (paramPatS cs captures a sc) (aO (paramPatS cs captures b sc) (argsNil cs)))))
+    sCon (aO (paramPatS cs captures mf sc) (aO (paramPatS cs captures mp sc) (aO (typeHeadLiftedS cs) (aO (typeHeadLiftedS cs) (aO (paramPatS cs captures a sc) (aO (paramPatS cs captures b sc) (argsNil cs)))))))
 paramPatS cs _ (PMatch _) _ = sCon (aO (k0 cs) (argsNil cs))
 paramPatS cs _ PMultOne _ = k0 cs
 paramPatS cs _ PMultMany _ = k0 cs
@@ -388,9 +404,8 @@ adjustWitnessS ::
     SortedL Zero cs (toDescTy w) ->
     SortedL Zero cs (toDescRCo marker) ->
     SortedL Zero cs (toDescTy (adjustPackWitness k2 w marker))
-adjustWitnessS _ KType _ _ sw _ = sw
-adjustWitnessS _ (KUnboxed _) _ _ sw _ = sw
-adjustWitnessS cs (KTy _) w _ sw sm =
+adjustWitnessS cs (KTy KClassSort _) _ _ sw sm = sCon (aO sw (aO (sCon (aO sm (argsNil cs))) (argsNil cs)))
+adjustWitnessS cs (KTy (KClassVal _) _) w _ sw sm =
     sCon (aO (sCon (aO (sortedUnreflect w sw) (aO (sCon (aO (sCon (aO sm (argsNil cs))) (argsNil cs))) (argsNil cs)))) (argsNil cs))
 adjustWitnessS cs (KFun _ _ _) _ _ sw sm = sCon (aO sw (aO (sCon (aO sm (argsNil cs))) (argsNil cs)))
 adjustWitnessS cs (KCoFun _ _ _) _ _ sw sm = sCon (aO sw (aO (sCon (aO sm (argsNil cs))) (argsNil cs)))
@@ -427,9 +442,10 @@ data TyS g e a where
 
 -- | A well-formed kind is sorted.
 wfkS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> WfKind sig g k -> SortedIn g (toDescK k)
-wfkS _ g _ KType WfKType = k0 (clsList g)
-wfkS _ g _ (KTy _) WfKPrimIndex = sCon (aO (k0 (clsList g)) (argsNil (clsList g)))
-wfkS sig g cx (KTy a) (WfKTy d) = sCon (aO (hkS sig g cx a d) (nl g))
+wfkS sig g cx (KTy KClassSort (TTypeHead _ r)) (WfKTypeHead dr) =
+    sCon (aO (sCon (aO (hkS sig g cx r dr) (nl g))) (nl g))
+wfkS sig g cx (KTy (KClassVal (TTypeHead _ r)) a) (WfKTy dr da) =
+    sCon (aO (sCon (aO (hkS sig g cx r dr) (nl g))) (aO (hkS sig g cx a da) (nl g)))
 wfkS sig g cx (KFun m k1 k2) (WfKFun dm d1 d2 _) =
     let s1 = wfkS sig g cx k1 d1
      in sCon (aO (hkS sig g cx m dm) (aO s1 (aU (sTail (wfkS sig (EType k1 : g) (cTy s1 cx) k2 d2)) (nl g))))
@@ -441,8 +457,7 @@ wfkS sig g cx (KCoFun t1 t2 k) (WfKCoFun d1 d2 dk _) =
 -- | A result kind is sorted.
 wrkS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> WfResultKind sig g k -> SortedIn g (toDescK k)
 wrkS sig g cx k (WRKBind wk) = wfkS sig g cx k wk
-wrkS _ g _ (KUnboxed _) WRKUnboxed = k0 (clsList g)
-wrkS sig g cx (KTy (TSolo a)) (WRKSoloIndex ka) = sCon (aO (soloTyS g (hkS sig g cx a ka)) (nl g))
+wrkS _ g _ (KTy KClassSort TSort) WRKSort = sCon (aO (k0 (clsList g)) (nl g))
 
 -- | A kind coercion is sorted.
 kcoS :: forall k1 k2. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (kco :: KCo) -> KCoHas sig g kco k1 k2 -> SortedIn g (toDescKCo kco)
@@ -451,6 +466,7 @@ kcoS sig g cx (KCoSym kc) (KCSym d) = sCon (aO (kcoS sig g cx kc d) (nl g))
 kcoS sig g cx (KCoTrans kc1 kc2) (KCTrans d1 d2) =
     sCon (aO (kcoS sig g cx kc1 d1) (aO (kcoS sig g cx kc2 d2) (nl g)))
 kcoS sig g cx (KCoTy co) (KCTy _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
+kcoS sig g cx (KCoTy co) (KCTySort _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
 kcoS sig g cx (KCoFunK cm kc1 kc2) (KCFun _ dm _ _ d1 wk1 _ _ _ _ _ d2) =
     case kcoEnds sig g kc1 d1 of
         Is2 k1 _ ->
@@ -605,6 +621,23 @@ rcoS sig g cx (RCoField _ _ xs kos es r) (RCField dr _ _ _ _ _ _ _ ds _ _) =
 rcoS sig g cx (RCoSizeArr co r) (RCSizeArr dc dr _ _ _ _) =
     sCon (aO (coS sig g cx co dc) (aO (rcoS sig g cx r dr) (nl g)))
 rcoS sig g cx (RCoSizeArrCod r) (RCSizeArrCod d) = sCon (aO (rcoS sig g cx r d) (nl g))
+rcoS sig g cx (RCoUTuple rs rcos) (RCUTuple drcs k1 _) =
+    sCon (aM (kUTupleRepsS sig g cx rs k1) (aM (rcoListS sig g cx rcos drcs) (nl g)))
+rcoS sig g cx (RCoUTupleElem _ r) (RCUTupleElem d _ _) = sCon (aO (rcoS sig g cx r d) (nl g))
+rcoS sig g cx (RCoUSum rs rcos) (RCUSum drcs k1 _) =
+    sCon (aM (kUTupleRepsS sig g cx rs k1) (aM (rcoListS sig g cx rcos drcs) (nl g)))
+rcoS sig g cx (RCoUSumElem _ r) (RCUSumElem d _ _) = sCon (aO (rcoS sig g cx r d) (nl g))
+
+-- | A list of representational coercions is sorted.
+rcoListS ::
+    forall ts1 ts2.
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (rcos :: List RCo) ->
+    RCoList sig g rcos ts1 ts2 ->
+    SortedTms Zero (clsList g) (toDescRCos rcos)
+rcoListS _ g _ [] RCoListNil = tmsNil (clsList g)
+rcoListS sig g cx (r : rs) (RCoListCons d ds) = tmsCons (rcoS sig g cx r d) (rcoListS sig g cx rs ds)
 
 -- | A nominal coercion is sorted.
 coS :: forall t1 t2. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (co :: Co) -> CoHas sig g co t1 t2 -> SortedIn g (toDescCo co)
@@ -724,7 +757,7 @@ coS sig g cx (CoCoArr c1 c2 cb) (CCoArr dt ds _ _ _ _ d1 d2 db _) =
                  in sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (aU (sTail sb) (nl g))))
 coS sig g cx (CoPiDom co) (CPiDom d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoDom co) (CDom _ _ d) = sCon (aO (coS sig g cx co d) (nl g))
-coS sig g cx (CoCod co) (CCod d _ _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoCod co) (CCod d) = sCon (aO (coS sig g cx co d) (nl g))
 coS sig g cx (CoInst c1 c2) (CInst d1 d2 _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoInstR c1 c2) (CInstR d1 d2 _ _) =
@@ -742,7 +775,8 @@ coS sig g cx (CoFieldR _ _ xs kos es r) (CFieldR dr _ _ _ _ _ _ _ ds _ _) =
 coS sig g cx (CoCoArrL co) (CCoArrL d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoCoArrR co) (CCoArrR d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoKindDom kc) (CKindDom d) = sCon (aO (kcoS sig g cx kc d) (nl g))
-coS sig g cx (CoLam _ mp ca cb) (CLam dm d1 da _ db _ _ _ _) =
+coS sig g cx (CoKindDom kc) (CKindDomSort d) = sCon (aO (kcoS sig g cx kc d) (nl g))
+coS sig g cx (CoLam _ mp ca cb) (CLam dm d1 _ _ da _ db _ _ _ _ _ _) =
     case coEnds sig g ca d1 of
         Is2 a _ ->
             let sa = hkS sig g cx a da
@@ -810,22 +844,68 @@ coS sig g cx (CoSizeArr c1 c2) (CSizeArr d1 d2 _ _ _ _) =
     sCon (aO (coS sig g cx c1 d1) (aO (coS sig g cx c2 d2) (nl g)))
 coS sig g cx (CoSizeArrDom co) (CSizeArrDom d) = sCon (aO (rcoS sig g cx co d) (nl g))
 coS sig g cx (CoSizeArrCod co) (CSizeArrCod d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoTypeHead _ cr) (CTypeHead d _ _) = sCon (aO (coS sig g cx cr d) (nl g))
+coS sig g cx (CoTypeHeadRep co) (CTypeHeadRep d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoRepBoxed cl) (CRepBoxed d _ _) = sCon (aO (coS sig g cx cl d) (nl g))
+coS sig g cx (CoRepBoxedLev co) (CRepBoxedLev d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoRepTuple cs) (CRepTuple d _ _) = sCon (aM (coArgsS sig g cx cs d) (nl g))
+coS sig g cx (CoRepTupleNth _ co) (CRepTupleNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoRepSum cs) (CRepSum d _ _) = sCon (aM (coArgsS sig g cx cs d) (nl g))
+coS sig g cx (CoRepSumNth _ co) (CRepSumNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoStatePrim cs) (CStatePrim d _ _) = sCon (aO (coS sig g cx cs d) (nl g))
+coS sig g cx (CoStatePrimDom co) (CStatePrimDom d) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoUTuple crs cts) (CUTuple dr dt _ _) = sCon (aM (coArgsS sig g cx crs dr) (aM (coArgsS sig g cx cts dt) (nl g)))
+coS sig g cx (CoUTupleRepNth _ co) (CUTupleRepNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoUTupleElemNth _ co) (CUTupleElemNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoUSum crs cts) (CUSum dr dt _ _) = sCon (aM (coArgsS sig g cx crs dr) (aM (coArgsS sig g cx cts dt) (nl g)))
+coS sig g cx (CoUSumRepNth _ co) (CUSumRepNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+coS sig g cx (CoUSumElemNth _ co) (CUSumElemNth d _ _) = sCon (aO (coS sig g cx co d) (nl g))
+
+-- | A list of well-kinded runtime representations is sorted.
+kRepTysS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (rs :: List Ty) -> KRepTys sig g rs -> SortedTms Zero (clsList g) (toDescTys rs)
+kRepTysS _ g _ [] KRepTysNil = tmsNil (clsList g)
+kRepTysS sig g cx (r : rs) (KRepTysCons dr drs) = tmsCons (hkS sig g cx r dr) (kRepTysS sig g cx rs drs)
+
+-- | The element representations of a well-kinded unboxed tuple or sum are sorted.
+kUTupleRepsS :: forall ts. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (rs :: List Ty) -> KUTupleTys sig g rs ts -> SortedTms Zero (clsList g) (toDescTys rs)
+kUTupleRepsS _ g _ [] KUTupleTysNil = tmsNil (clsList g)
+kUTupleRepsS sig g cx (r : rs) (KUTupleTysCons dr _ rest) = tmsCons (hkS sig g cx r dr) (kUTupleRepsS sig g cx rs rest)
+
+-- | Both element representations and element types of a well-kinded unboxed tuple or sum are sorted.
+kUTupleTysS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (rs :: List Ty) (ts :: List Ty) ->
+    KUTupleTys sig g rs ts ->
+    Tuple2 (SortedTms Zero (clsList g) (toDescTys rs)) (SortedTms Zero (clsList g) (toDescTys ts))
+kUTupleTysS _ g _ [] [] KUTupleTysNil = (tmsNil (clsList g), tmsNil (clsList g))
+kUTupleTysS sig g cx (r : rs) (t : ts) (KUTupleTysCons dr dt rest) = case kUTupleTysS sig g cx rs ts rest of
+    (srs, sts) -> (tmsCons (hkS sig g cx r dr) srs, tmsCons (hkS sig g cx t dt) sts)
 
 -- | A kinding judgment has a sorted type.
 hkS :: forall kk. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> HasKind sig g t kk -> SortedIn g (toDescTy t)
-hkS _ g _ (TVar x) (KVarT l) = sVar g x l AccTy
-hkS _ g _ (TVar x) (KVarTR l) = sVar g x l AccTy
-hkS _ g _ (TVar x) (KVarR l) = sVar g x l AccTy
-hkS _ g _ (TVar x) (KVarO l) = sVar g x l AccTy
+hkS _ g _ (TVar x) (KVarT l _) = sVar g x l AccTy
+hkS _ g _ (TVar x) (KVarTR l _) = sVar g x l AccTy
+hkS _ g _ (TVar x) (KVarR l _) = sVar g x l AccTy
+hkS _ g _ (TVar x) (KVarO l _) = sVar g x l AccTy
 hkS sig g cx (THidden p) (KHidden _ d) = sCon (aO (relS g (sj (tyS sig (relCtx g) (relSC g cx) p d))) (nl g))
 hkS sig g cx (TFam _ args) (KFamily _ ka) = sCon (aM (kargsS sig g cx args ka) (nl g))
 hkS sig g cx (TFam _ args) (KIdxFamily _ ka _) = sCon (aM (kargsS sig g cx args ka) (nl g))
+hkS sig g cx (TTypeHead _ r) (KTypeHead dr) = sCon (aO (hkS sig g cx r dr) (nl g))
+hkS _ g _ TLevity KLevity = k0 (clsList g)
+hkS _ g _ (TLevVal _) KLevVal = k0 (clsList g)
+hkS _ g _ TRuntimeRep KRuntimeRep = k0 (clsList g)
+hkS sig g cx (TRepBoxed l) (KRepBoxed dl) = sCon (aO (hkS sig g cx l dl) (nl g))
+hkS _ g _ (TRepScalar _) KRepScalar = k0 (clsList g)
+hkS sig g cx (TRepTuple rs) (KRepTuple drs) = sCon (aM (kRepTysS sig g cx rs drs) (nl g))
+hkS sig g cx (TRepSum rs) (KRepSum drs) = sCon (aM (kRepTysS sig g cx rs drs) (nl g))
+hkS sig g cx (TStatePrim s) (KStatePrim ds) = sCon (aO (hkS sig g cx s ds) (nl g))
+hkS sig g cx (TUnboxedTuple rs ts) (KUTuple kts) = case kUTupleTysS sig g cx rs ts kts of
+    (srs, sts) -> sCon (aM srs (aM sts (nl g)))
+hkS sig g cx (TUnboxedSum rs ts) (KUSum kts) = case kUTupleTysS sig g cx rs ts kts of
+    (srs, sts) -> sCon (aM srs (aM sts (nl g)))
 hkS sig g cx (TSolo a) (KSolo ka) = soloTyS g (hkS sig g cx a ka)
-hkS sig g cx (TArr _ m mp a (TSolo b)) (KArrSolo dm dmp da db) =
-    sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (soloTyS g (hkS sig g cx b db)) (nl g)))))
 hkS _ g _ (TPrim _) KPrim = k0 (clsList g)
-hkS sig g cx (TArr _ m mp a _) (KArrPrim dm dmp da) =
-    sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (k0 (clsList g)) (nl g)))))
 hkS _ g _ TMatchability KMatchability = k0 (clsList g)
 hkS _ g _ TMultiplicity KMultiplicity = k0 (clsList g)
 hkS _ g _ TMultOne KMultOne = k0 (clsList g)
@@ -843,8 +923,8 @@ hkS sig g cx (TSizeLe _ i j) (KSizeLe di dj) = sCon (aO (hkS sig g cx i di) (aO 
 hkS sig g cx (TSizeSub a b) (KSizeSub da db) = sCon (aO (hkS sig g cx a da) (aO (hkS sig g cx b db) (nl g)))
 hkS sig g cx (TDelayed _ mf i f) (KDelayed dmf di df) = sCon (aO (hkS sig g cx mf dmf) (aO (hkS sig g cx i di) (aO (hkS sig g cx f df) (nl g))))
 hkS sig g cx (TSizeArr p b) (KSizeArr dp db) = sCon (aO (hkS sig g cx p dp) (aO (hkS sig g cx b db) (nl g)))
-hkS sig g cx (TArr _ m mp a b) (KArr dm dmp da db) =
-    sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (hkS sig g cx b db) (nl g)))))
+hkS sig g cx (TArr _ m mp (TTypeHead _ r1) (TTypeHead _ r2) a b) (KArr dm dmp dr1 dr2 da db) =
+    sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (sCon (aO (hkS sig g cx r1 dr1) (nl g))) (aO (sCon (aO (hkS sig g cx r2 dr2) (nl g))) (aO (hkS sig g cx a da) (aO (hkS sig g cx b db) (nl g)))))))
 hkS sig g cx (TAll _ m k b) (KAll dm dk db) =
     let sk = wfkS sig g cx k dk
      in sCon (aO (hkS sig g cx m dm) (aO sk (aU (sTail (hkS sig (EType k : g) (cTy sk cx) b db)) (nl g))))
@@ -870,7 +950,7 @@ hkS sig g cx (TCApp f co) (KCApp df dco _) =
     sCon (aO (hkS sig g cx f df) (aO (relS g (coS sig (relCtx g) (relSC g cx) co dco)) (nl g)))
 hkS sig g cx (TCast t kco) (KCast _ dt dkco) = sCon (aO (hkS sig g cx t dt) (aO (kcoS sig g cx kco dkco) (nl g)))
 hkS sig g cx (TPro _ _ ts fs) (KPro _ ka _ _ kf) = sCon (aM (kargsS sig g cx ts ka) (aM (kfieldsS sig g cx fs kf) (nl g)))
-hkS sig g cx (TTm e) (KTm d _) = sCon (aO (relS g (sj (tyS sig (relCtx g) (relSC g cx) e d))) (nl g))
+hkS sig g cx (TTm e) (KTm d _ _) = sCon (aO (relS g (sj (tyS sig (relCtx g) (relSC g cx) e d))) (nl g))
 
 -- | The arguments of a datatype are sorted.
 kargsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (ts :: List Ty) -> KArgs sig g ts ks env -> SortedTms Zero (clsList g) (toDescTys ts)
@@ -880,13 +960,15 @@ kargsS sig g cx (t : ts) (KArgsCons d r) = tmsCons (hkS sig g cx t d) (kargsS si
 -- | The index terms of a promoted constructor are sorted.
 kfieldsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (fs :: List Ty) -> KFields sig g fs fts env -> SortedTms Zero (clsList g) (toDescTys fs)
 kfieldsS _ g _ [] KFieldsNil = tmsNil (clsList g)
-kfieldsS sig g cx (t : fs) (KFieldsCons d r) = tmsCons (hkS sig g cx t d) (kfieldsS sig g cx fs r)
+kfieldsS sig g cx (t : fs) (KFieldsCons _ d r) = tmsCons (hkS sig g cx t d) (kfieldsS sig g cx fs r)
 
 -- | A runtime type is sorted.
-rtS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> RuntimeType sig g t -> SortedIn g (toDescTy t)
-rtS sig g cx t (LiftedResult d) = hkS sig g cx t d
-rtS sig g cx (TSolo a) (SoloResult ka) = soloTyS g (hkS sig g cx a ka)
-rtS _ g _ (TPrim _) PrimitiveResult = k0 (clsList g)
+rtS :: forall h. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> RuntimeType sig g h t -> SortedIn g (toDescTy t)
+rtS sig g cx t (RuntimeType _ d) = hkS sig g cx t d
+
+-- | The type classifier head of a 'RuntimeType' is sorted.
+rtHeadS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (h :: Ty) -> RuntimeType sig g h t -> SortedIn g (toDescTy h)
+rtHeadS sig g cx (TTypeHead _ r) (RuntimeType dr _) = sCon (aO (hkS sig g cx r dr) (nl g))
 
 -- | The alternatives of a literal match are sorted.
 litS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (es :: List Expr) -> LitBranchesM m sig g ks es t -> SortedTms Zero (clsList g) (toDescEs es)
@@ -894,7 +976,7 @@ litS _ g _ [] LBNil = tmsNil (clsList g)
 litS sig g cx (e : es) (LBCons d r) = tmsCons (sj (tyS sig g cx e d)) (litS sig g cx es r)
 
 -- | The alternatives of an ordinary match are sorted.
-altsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsOkM m sig g q alts cs ts r -> SortedTms Zero (clsList g) (toDescEs alts)
+altsS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (alts :: List Expr) -> AltsOkM m sig g q alts cs ts hr r -> SortedTms Zero (clsList g) (toDescEs alts)
 altsS _ g _ [] AltsNil = tmsNil (clsList g)
 altsS sig g cx (alt : alts) (AltsCons _ d r) = tmsCons (sj (tyS sig g cx alt d)) (altsS sig g cx alts r)
 
@@ -929,7 +1011,7 @@ slotsS sig g cx xs kos (e : es) (SlotsPrim d r) = case slotsS sig g cx xs kos es
     SlotsSorted sx sk se -> SlotsSorted sx sk (tmsCons (sj (tyS sig g cx e d)) se)
 slotsS sig g cx xs (RASizeOrd ev : kos) es (SlotsSizeOrd d r) = case slotsS sig g cx xs kos es r of
     SlotsSorted sx sk se -> SlotsSorted sx (tmsCons (sCon (aO (sizeOrdS sig g cx ev d) (nl g))) sk) se
-slotsS sig g cx xs kos (e : es) (SlotsField d r) = case slotsS sig g cx xs kos es r of
+slotsS sig g cx xs kos (e : es) (SlotsField _ d r) = case slotsS sig g cx xs kos es r of
     SlotsSorted sx sk se -> SlotsSorted sx sk (tmsCons (sj (tyS sig g cx e d)) se)
 
 -- | A sub-multiplicity coercion and its right type are sorted.
@@ -947,24 +1029,30 @@ subMultS ::
     SubMultHas sig g sc t1 t2 ->
     SubMultSorted g sc t2
 subMultS _ g _ _ s1 SMRefl = SubMultSorted (sCon (aO s1 (nl g))) s1
-subMultS sig g cx (SMCoOne _ mf w a b) _ (SMOne km kw ka kb) =
+subMultS sig g cx (SMCoOne _ mf w a b) s1 (SMOne km kw ka kb) =
     let smf = hkS sig g cx mf km
         sw = hkS sig g cx w kw
-        sa = hkS sig g cx a ka
+        sa = rtS sig g cx a ka
         sb = rtS sig g cx b kb
+        a1 = argsTail (argsTail (sConInv s1))
+        sh1 = argOneInv (argsHead a1)
+        sh2 = argOneInv (argsHead (argsTail a1))
      in SubMultSorted
             (sCon (aO smf (aO sw (aO sa (aO sb (nl g))))))
-            (sCon (aO smf (aO sw (aO sa (aO sb (nl g))))))
-subMultS sig g cx (SMCoArr _ mf mp sc1 sc2) _ (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
-    Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
-        Is2 b1 b2 -> case subMultS sig g cx sc1 (hkS sig g cx a2 ka2) d1 of
+            (sCon (aO smf (aO sw (aO sh1 (aO sh2 (aO sa (aO sb (nl g))))))))
+subMultS sig g cx (SMCoArr _ mf mp sc1 sc2) s0 (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
+    Is2 a2 _ -> case subMultEnds sig g sc2 d2 of
+        Is2 b1 b2 -> case subMultS sig g cx sc1 (rtS sig g cx a2 ka2) d1 of
             SubMultSorted s1 _ -> case subMultS sig g cx sc2 (rtS sig g cx b1 kb1) d2 of
                 SubMultSorted s2 _ ->
                     let smf = hkS sig g cx mf km
                         smp = hkS sig g cx mp kpi
+                        a0 = argsTail (argsTail (sConInv s0))
+                        sh1 = argOneInv (argsHead a0)
+                        sh2 = argOneInv (argsHead (argsTail a0))
                      in SubMultSorted
                             (sCon (aO smf (aO smp (aO s1 (aO s2 (nl g))))))
-                            (sCon (aO smf (aO smp (aO (hkS sig g cx a2 ka2) (aO (rtS sig g cx b2 kb2) (nl g))))))
+                            (sCon (aO smf (aO smp (aO sh1 (aO sh2 (aO (rtS sig g cx a2 ka2) (aO (rtS sig g cx b2 kb2) (nl g))))))))
 subMultS sig g cx (SMCoAll _ mf k sc) _ (SMAll km wk kb1 kb2 d) = case subMultEnds sig (EType k : g) sc d of
     Is2 b1 b2 ->
         let sk = wfkS sig g cx k wk
@@ -1049,19 +1137,19 @@ sizeSubS sig g cx (SubFun _ mf mp s1 s2) (SSubFun dmf dmp _ ka2 _ kb2 d1 d2) = c
                         smp = hkS sig g cx mp dmp
                      in SizeSubSorted
                             (sCon (aO smf (aO smp (aO t1 (aO t2 (nl g))))))
-                            (sCon (aO smf (aO smp (aO (hkS sig g cx a2 ka2) (aO (hkS sig g cx b2 kb2) (nl g))))))
+                            (sCon (aO smf (aO smp (aO (typeHeadLiftedS (clsList g)) (aO (typeHeadLiftedS (clsList g)) (aO (hkS sig g cx a2 ka2) (aO (hkS sig g cx b2 kb2) (nl g))))))))
 sizeSubS sig g cx (SubDelay s i k f hh le pw) (SSubDelay _ dmf2 di dk df dh dle dpw) =
     case kindOfD sig g hh dh of
         Is (KFun mf2 _ _) ->
             let sk = hkS sig g cx k dk
-                skd = sCon (aO (k0 (clsList g)) (nl g))
-                cx1 :: SortedCtx (EType (KTy TSize) : g)
+                skd = sCon (aO (typeHeadLiftedS (clsList g)) (aO (k0 (clsList g)) (nl g)))
+                cx1 :: SortedCtx (EType (KVal TSize) : g)
                 cx1 = cTy skd cx
-                sv = sVar (EType (KTy TSize) : g) Zero EHere AccTy
-                sbound = sCon (aO sv (aO (case toShiftTy Zero k of Refl -> sortedShift0 (toDescTy k) sk) (nl (EType (KTy TSize) : g))))
-                cx2 :: SortedCtx (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+                sv = sVar (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) Zero EHere AccTy
+                sbound = sCon (aO sv (aO (case toShiftTy Zero k of Refl -> sortedShift0 (toDescTy k) sk) (nl (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g))))
+                cx2 :: SortedCtx (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KVal TSize) : g)
                 cx2 = cSO sbound cx1
-             in case sizeSubS sig (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g) cx2 pw dpw of
+             in case sizeSubS sig (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) cx2 pw dpw of
                     SizeSubSorted sp _ ->
                         SizeSubSorted
                             (sCon (aO (hkS sig g cx i di) (aO sk (aO (hkS sig g cx f df) (aO (hkS sig g cx hh dh) (aO (sizeOrdS sig g cx le dle) (aUU (sTail (sTail sp)) (nl g))))))))
@@ -1153,7 +1241,7 @@ closeCoTargetS sig g cx (CCTArr _ mf mp a tgt) (CCTOkArr kmf kmp ka dok) =
      in case closeCoTargetS sig g cx tgt dok of
             (stgt, sinf) ->
                 ( sCon (aO smf (aO smp (aO sa (aO stgt (nl g)))))
-                , sCon (aO smf (aO smp (aO sa (aO sinf (nl g)))))
+                , sCon (aO smf (aO smp (aO (typeHeadLiftedS (clsList g)) (aO (typeHeadLiftedS (clsList g)) (aO sa (aO sinf (nl g)))))))
                 )
 
 -- | A typing judgment has a sorted expression and a sorted type.
@@ -1164,6 +1252,12 @@ tyS _ g cx (EVar x) (TyVarR l) = case lookupSorted g l cx of
     SERet s -> TyS (sVar g x l AccEx) s
 tyS _ g cx (EVar x) (TyVarTR l) = case lookupSorted g l cx of
     SETypeR s -> TyS (sVar g x l AccEx) s
+tyS sig g cx (ETy t) (TyRepIndex iri kt) = case iri of
+    IRILevVal -> case kt of KLevVal -> TyS (sCon (aO (hkS sig g cx t kt) (nl g))) (k0 (clsList g))
+    IRIRepBoxed -> case kt of KRepBoxed _ -> TyS (sCon (aO (hkS sig g cx t kt) (nl g))) (k0 (clsList g))
+    IRIRepScalar -> case kt of KRepScalar -> TyS (sCon (aO (hkS sig g cx t kt) (nl g))) (k0 (clsList g))
+    IRIRepTuple -> case kt of KRepTuple _ -> TyS (sCon (aO (hkS sig g cx t kt) (nl g))) (k0 (clsList g))
+    IRIRepSum -> case kt of KRepSum _ -> TyS (sCon (aO (hkS sig g cx t kt) (nl g))) (k0 (clsList g))
 tyS _ g _ (EMatch _) TyMatch = TyS (k0 (clsList g)) (k0 (clsList g))
 tyS _ g _ EMultOne TyMultOne = TyS (k0 (clsList g)) (k0 (clsList g))
 tyS _ g _ EMultMany TyMultMany = TyS (k0 (clsList g)) (k0 (clsList g))
@@ -1176,15 +1270,17 @@ tyS sig g cx (ESizeMax i j) (TySizeMax di dj) =
 tyS sig g cx (ESizeFin i) (TySizeFin d) = TyS (sCon (aO (sj (tyS sig g cx i d)) (nl g))) (k0 (clsList g))
 tyS _ g _ ESizeInfty TySizeInfty = TyS (k0 (clsList g)) (k0 (clsList g))
 tyS _ g _ (ELit _) TyLit = TyS (k0 (clsList g)) (k0 (clsList g))
-tyS sig g cx (ELam _ mp a e) (TyLam dmp da de _) =
+tyS sig g cx (ELam _ mp a e) (TyLam dmp icr da de _ rt2@(RuntimeType _ db2)) =
     let smp = hkS sig g cx mp dmp
         sa = hkS sig g cx a da
-     in case typeOfD sig (ETerm a : g) e de of
-            Is b -> case tyS sig (ETerm a : g) (cTm sa cx) e de of
-                TyS se sb ->
-                    TyS
-                        (sCon (aO smp (aO sa (aU (sTail se) (nl g)))))
-                        (sCon (aO (ttmU (clsList g)) (aO smp (aO sa (aO (lowerTySorted (clsList g) b (sTail sb)) (nl g))))))
+     in case kindOfD sig g a da of
+            Is (KTy KClassSort (TTypeHead _ r1)) -> case typeOfD sig (ETerm a : g) e de of
+                Is b -> case kindOfD sig g (lowerTy b) db2 of
+                    Is (KTy KClassSort h2) -> case tyS sig (ETerm a : g) (cTm sa cx) e de of
+                        TyS se sb ->
+                            TyS
+                                (sCon (aO smp (aO sa (aU (sTail se) (nl g)))))
+                                (sCon (aO (ttmU (clsList g)) (aO smp (aO (sCon (aO (concRepS (clsList g) r1 icr) (nl g))) (aO (rtHeadS sig g cx h2 rt2) (aO sa (aO (lowerTySorted (clsList g) b (sTail sb)) (nl g))))))))
 tyS sig g cx (ELamR tm vis mp a e) (TyLamR dmp da db de) =
     let smp = hkS sig g cx mp dmp
         sa = hkS sig g cx a da
@@ -1200,7 +1296,7 @@ tyS sig g cx (EApp f e) (TyApp df de) = case tyS sig g cx f df of
     TyS sf tf ->
         TyS
             (sCon (aO sf (aO (sj (tyS sig g cx e de)) (nl g))))
-            (argOneInv (argsHead (argsTail (argsTail (argsTail (sConInv tf))))))
+            (argOneInv (argsHead (argsTail (argsTail (argsTail (argsTail (argsTail (sConInv tf))))))))
 tyS sig g cx (EApp f e) (TyAppR df de) = case typeOfD sig g f df of
     Is (TPi _ _ _ _ b) -> case tyS sig g cx f df of
         TyS sf tf -> case tyS sig g cx e de of
@@ -1364,18 +1460,10 @@ tyS sig g cx (ECoAppR f co) (TyCoAppR df dco) = case typeOfD sig g f df of
              in TyS
                     (sCon (aO sf (aO sco (nl g))))
                     (instRCoSorted (clsList g) b co (argUnderOneInv (argsHead (argsTail (argsTail (sConInv tf))))) sco)
-tyS sig g cx (ECast e co) (TyCastSolo de dco kf) = case coEnds sig g co dco of
-    Is2 _ (TSolo a) -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (soloTyS g (hkS sig g cx a kf))
-tyS sig g cx (ECastR e co) (TyCastRSolo de dco kf) = case rcoEnds sig g co dco of
-    Is2 _ (TSolo a) -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (rcoS sig g cx co dco) (nl g)))) (soloTyS g (hkS sig g cx a kf))
-tyS sig g cx (ECast e co) (TyCastPrim de dco) =
-    TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (k0 (clsList g))
-tyS sig g cx (ECast e co) (TyCast de dco dk) = case coEnds sig g co dco of
-    Is2 _ t2 -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (hkS sig g cx t2 dk)
-tyS sig g cx (ECastR e rco) (TyCastRPrim de dco) =
-    TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (rcoS sig g cx rco dco) (nl g)))) (k0 (clsList g))
-tyS sig g cx (ECastR e rco) (TyCastR de dco dk) = case rcoEnds sig g rco dco of
-    Is2 _ t2 -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (rcoS sig g cx rco dco) (nl g)))) (hkS sig g cx t2 dk)
+tyS sig g cx (ECast e co) (TyCast de dco rt) = case coEnds sig g co dco of
+    Is2 _ t2 -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (rtS sig g cx t2 rt)
+tyS sig g cx (ECastR e rco) (TyCastR de dco rt) = case rcoEnds sig g rco dco of
+    Is2 _ t2 -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (rcoS sig g cx rco dco) (nl g)))) (rtS sig g cx t2 rt)
 tyS sig g cx (ESubMult e sc) (TySubMult de dsc) = case tyS sig g cx e de of
     TyS se te -> case subMultS sig g cx sc te dsc of
         SubMultSorted s t2 -> TyS (sCon (aO se (aO s (nl g)))) t2
@@ -1389,10 +1477,24 @@ tyS sig g cx (ECaseMatch e r m u) (TyCaseMatch de rt dm du) =
 tyS sig g cx (ESolo e) (TySolo _ de) = case tyS sig g cx e de of
     TyS se sa -> TyS (sCon (aO se (nl g))) (soloTyS g sa)
 tyS sig g cx (ECaseSolo e arm) (TyCaseSolo _ de da kr) = case typeOfD sig g arm da of
-    Is (TArr _ _ _ _ r) ->
-        TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (sj (tyS sig g cx arm da)) (nl g)))) (hkS sig g cx r kr)
+    Is (TArr _ _ _ _ _ _ r) ->
+        TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (sj (tyS sig g cx arm da)) (nl g)))) (rtS sig g cx r kr)
 tyS sig g cx (EIntAdd _ a b) (TyIntAdd da db) =
     TyS (sCon (aO (sj (tyS sig g cx a da)) (aO (sj (tyS sig g cx b db)) (nl g)))) (k0 (clsList g))
+tyS sig g cx (EPrimOp1 _ _ a) (TyPrimOp1 da) =
+    TyS (sCon (aO (sj (tyS sig g cx a da)) (nl g))) (k0 (clsList g))
+tyS sig g cx (EPrimOp2 _ _ a b) (TyPrimOp2 da db) =
+    TyS (sCon (aO (sj (tyS sig g cx a da)) (aO (sj (tyS sig g cx b db)) (nl g)))) (k0 (clsList g))
+tyS sig g cx (EUTuple rs ts es) (TyUTuple d) = case utupleExprsS sig g cx rs ts es d of
+    (srs, sts, ses) -> TyS (sCon (aM srs (aM sts (aM ses (nl g))))) (sCon (aM srs (aM sts (nl g))))
+tyS sig g cx (ECaseUTuple e r arm) (TyCaseUTuple de _ rt darm) =
+    let sr = rtS sig g cx r rt
+     in TyS (sCon (aO (sj (tyS sig g cx e de)) (aO sr (aO (sj (tyS sig g cx arm darm)) (nl g))))) sr
+tyS sig g cx (EUSum rs ts _ e) (TyUSum kts _ de) = case kUTupleTysS sig g cx rs ts kts of
+    (srs, sts) -> TyS (sCon (aM srs (aM sts (aO (sj (tyS sig g cx e de)) (nl g))))) (sCon (aM srs (aM sts (nl g))))
+tyS sig g cx (ECaseUSum e r alts) (TyCaseUSum de _ rt dalts) =
+    let sr = rtS sig g cx r rt
+     in TyS (sCon (aO (sj (tyS sig g cx e de)) (aO sr (aM (usumAltsS sig g cx alts dalts) (nl g))))) sr
 tyS sig g cx (ECaseLit e r _ arms def) (TyCaseLit de rt _ lb df) = case typeOfD sig g e de of
     Is (TPrim p) ->
         let sr = rtS sig g cx r rt
@@ -1431,7 +1533,7 @@ tyS sig g cx (EFix a e) (TyFix da de) =
     let sa = hkS sig g cx a da
      in TyS (sCon (aO sa (aU (sTail (sj (tyS sig (ETerm a : g) (cTm sa cx) e de))) (nl g)))) sa
 tyS sig g cx (EAbsurd r co) (TyAbsurd dco _ dr) =
-    let sr = hkS sig g cx r dr
+    let sr = rtS sig g cx r dr
      in TyS (sCon (aO sr (aO (coS sig g cx co dco) (nl g)))) sr
 tyS sig g cx (ESizeOrdLam p e) (TySizeOrdLam _ dp (Is r) dr de) =
     let sp = hkS sig g cx p dp
@@ -1465,14 +1567,35 @@ tyS sig g cx (EForce j ev d) (TyForce dd dj dev) = case tyS sig g cx d dd of
 tyS sig g cx (ECoerceSize e sc) (TyCoerceSize de dsc) = case sizeSubS sig g cx sc dsc of
     SizeSubSorted s sb -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO s (nl g)))) sb
 tyS sig g cx (ECloseCo tgt body) (TyCloseCo dok db) =
-    let skd = sCon (aO (k0 (clsList g)) (nl g))
-        cx1 :: SortedCtx (EType (KTy TSize) : g)
+    let skd = sCon (aO (typeHeadLiftedS (clsList g)) (aO (k0 (clsList g)) (nl g)))
+        cx1 :: SortedCtx (EType (KVal TSize) : g)
         cx1 = cTy skd cx
      in case closeCoTargetS sig g cx tgt dok of
-            (stgt, sinf) -> TyS (sCon (aO stgt (aU (sTail (sj (tyS sig (EType (KTy TSize) : g) cx1 body db))) (nl g)))) sinf
+            (stgt, sinf) -> TyS (sCon (aO stgt (aU (sTail (sj (tyS sig (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) cx1 body db))) (nl g)))) sinf
 tyS sig g cx (ETy (TFam _ args)) (TyIdxFamily l ka kr) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) ->
         TyS (sCon (aO (sCon (aM (kargsS sig g cx args ka) (nl g))) (nl g))) (hkS sig g cx (substParams (revTys args) res) kr)
+
+-- | The element representations, types, and expressions of an unboxed tuple are sorted.
+utupleExprsS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (rs :: List Ty) (ts :: List Ty) (es :: List Expr) ->
+    UTupleExprsOkM em sig g rs ts es ->
+    Tuple3 (SortedTms Zero (clsList g) (toDescTys rs)) (SortedTms Zero (clsList g) (toDescTys ts)) (SortedTms Zero (clsList g) (toDescEs es))
+utupleExprsS _ g _ [] [] [] UTupleNil = (tmsNil (clsList g), tmsNil (clsList g), tmsNil (clsList g))
+utupleExprsS sig g cx (r : rs) (t : ts) (e : es) (UTupleCons dr dt de rest) = case utupleExprsS sig g cx rs ts es rest of
+    (srs, sts, ses) -> (tmsCons (hkS sig g cx r dr) srs, tmsCons (hkS sig g cx t dt) sts, tmsCons (sj (tyS sig g cx e de)) ses)
+
+-- | The alternatives of an unboxed sum case are sorted.
+usumAltsS ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    SortedCtx g ->
+    foreach (arms :: List Expr) ->
+    USumAltsOkM em sig g rs ts hr r arms ->
+    SortedTms Zero (clsList g) (toDescEs arms)
+usumAltsS _ g _ [] USumAltsNil = tmsNil (clsList g)
+usumAltsS sig g cx (arm : arms) (USumAltsCons da rest) = tmsCons (sj (tyS sig g cx arm da)) (usumAltsS sig g cx arms rest)
 
 -- | The fold gives the 'KernelSorted' record.
 kernelSorted :: KernelSorted

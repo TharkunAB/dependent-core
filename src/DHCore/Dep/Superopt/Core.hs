@@ -107,6 +107,7 @@ import DHCore.Dep.Context (
     RolesDeclAt (..),
     algKinds,
     applyArgsSplit,
+    kindOfD,
     lookupVal,
     rolesDeclAt,
     slotMultsPis,
@@ -119,6 +120,7 @@ import DHCore.Dep.EraseThm.Step (RTerm, eraseTerm (..))
 import DHCore.Dep.Eval (Picked (..), pickAlt, pickAltR)
 import DHCore.Dep.Fresh (FreshTy, letIndexDec)
 import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Logical.Fundamental (logicalNormalize)
 import DHCore.Dep.Logical.NbE (NormalizesTo (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalWfSig (..))
@@ -127,7 +129,7 @@ import DHCore.Dep.Params (shiftTyArgs)
 import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Regularity (lambdaResult, retainedResult)
 import DHCore.Dep.Rel (toIrrel)
-import DHCore.Dep.Retained (RetFunView (..), lowerFresh, retFunView)
+import DHCore.Dep.Retained (RetFunView (..), RetFunViewH (..), lowerFresh, retFunView, retFunViewH)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (
@@ -145,7 +147,9 @@ import DHCore.Dep.Sig (
     Sig,
     Slot (..),
     TypeRetKind (..),
-    galtTy (..),
+    galtTyH (..),
+    galtTyHead (..),
+    galtTyHeadLifted,
     lookupAlgInd,
     lookupAlgUnique,
     slotOrder (..),
@@ -162,6 +166,7 @@ import DHCore.Dep.Step (
  )
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftParamsKindU, shiftRevTys, shiftSlotMultsOk)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldsReady (..), LazySlot (..))
+import DHCore.Dep.Subst (HitM (..), SubstAtM (..), kindSubst)
 import DHCore.Dep.Superopt.Lower (HasApartEqSlot (..), apartBranchUnreachable, findApartEqSlot)
 import DHCore.Dep.Superopt.Syntax (
     countUseAlts (..),
@@ -182,15 +187,23 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    cohEvidence (..),
     lowerTy (..),
+    replCo (..),
     revTys (..),
     shiftArgs (..),
     shiftEs (..),
@@ -199,7 +212,9 @@ import DHCore.Dep.Syntax (
     substParamsD (..),
     tConApp (..),
     tConSpine (..),
+    termRepl (..),
     tyArgs (..),
+    typeHeadLifted,
  )
 import DHCore.Dep.Typing (
     AltsOk,
@@ -226,12 +241,15 @@ import DHCore.Dep.Typing (
     WfCons (..),
     WfDecls (..),
     WfKind (..),
+    WfKindValHead (..),
     WfKinds (..),
     WfResultKind (..),
     WfSig,
     WfSlots (..),
+    icrLifted,
+    liftedResult,
  )
-import DHCore.Dep.Weaken (algConsVal, apartShift, kindWk, shiftGAltTy, tyWk)
+import DHCore.Dep.Weaken (algConsVal, apartShift, kindWk, shiftGAltTyH, tyWk)
 import Data.Fin.Dependent (Fin (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -366,47 +384,47 @@ retFunSameKept ::
 retFunSameKept KeptRetained k = k Refl Refl Refl
 
 retFunSameUnused ::
-    forall tm mp a b mp' a' b' r.
-    RetFunView tm Required mp a b (TArr tm (TTm (EMatch Unmatchable)) mp' a' b') ->
+    forall tm mp a b mp' h1' h2' a' b' r.
+    RetFunView tm Required mp a b (TArr tm (TTm (EMatch Unmatchable)) mp' h1' h2' a' b') ->
     (mp :~: mp' -> a :~: a' -> FreshTy Zero b -> lowerTy b :~: b' -> r) ->
     r
 retFunSameUnused (RequiredUnused fr) k = k Refl Refl fr Refl
 
 -- | Build a canonical 'EAbsurd' body under the syntactic binders of an unreachable GADT alternative.
 pruneDeadAlt ::
-    foreach (sig :: Sig) (g :: List Entry) (alt :: Expr) (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (r :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (alt :: Expr) (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (hr :: Ty) (r :: Ty) ->
     HasApartEqSlot slots env ->
-    HasType sig g alt (galtTy slots pis env r) ->
-    SuperoptCoreResult sig g alt (galtTy slots pis env r)
-pruneDeadAlt sig g alt slots pis env r ap d = case ap of
+    HasType sig g alt (galtTyH slots pis env hr r) ->
+    SuperoptCoreResult sig g alt (galtTyH slots pis env hr r)
+pruneDeadAlt sig g alt slots pis env hr r ap d = case ap of
     ApartEqHere apEq -> case slots of
         SEq _ _ (MkEqn _ _) : restSlots -> case d of
             TyCoLam wrk1 wrk2 kl krt kb _ -> case alt of
                 ECoLam l' rt' _ ->
-                    let bodyTy = galtTy restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)
+                    let bodyTy = galtTyH restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)
                      in MkSuperoptCore
                             (ECoLam l' rt' (EAbsurd bodyTy (CoVar Zero)))
-                            (TyCoLam wrk1 wrk2 kl krt kb (TyAbsurd (CVar EHere) (apartShift @Zero apEq) kb))
+                            (TyCoLam wrk1 wrk2 kl krt kb (TyAbsurd (CVar EHere) (apartShift @Zero apEq) (liftedResult kb)))
             _ -> MkSuperoptCore alt d
     ApartEqSkipEx rest -> case slots of
         SEx _ : restSlots -> case d of
             TyTLam wk kb db -> case alt of
                 ETLam tm k body ->
-                    case pruneDeadAlt sig (EType k : g) body restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) rest db of
+                    case pruneDeadAlt sig (EType k : g) body restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r) rest db of
                         MkSuperoptCore body' db' -> MkSuperoptCore (ETLam tm k body') (TyTLam wk kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipEq rest -> case slots of
         SEq _ _ (MkEqn _ _) : restSlots -> case d of
             TyCoLam wrk1 wrk2 kl krt kb db -> case alt of
                 ECoLam l' rt' body ->
-                    case pruneDeadAlt sig (ECoer l' rt' : g) body restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) rest db of
+                    case pruneDeadAlt sig (ECoer l' rt' : g) body restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r) rest db of
                         MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l' rt' body') (TyCoLam wrk1 wrk2 kl krt kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipEqR rest -> case slots of
         SEqR (MkEqn _ _) : restSlots -> case d of
             TyCoLamR kl krt kb db -> case alt of
                 ECoLamR l' rt' body ->
-                    case pruneDeadAlt sig (ECoerR l' rt' : g) body restSlots pis (shiftArgs Zero env) (shiftTy Zero r) rest db of
+                    case pruneDeadAlt sig (ECoerR l' rt' : g) body restSlots pis (shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r) rest db of
                         MkSuperoptCore body' db' -> MkSuperoptCore (ECoLamR l' rt' body') (TyCoLamR kl krt kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipSizeOrd _ -> MkSuperoptCore alt d
@@ -415,62 +433,63 @@ pruneDeadAlt sig g alt slots pis env r ap d = case ap of
         SField _ f : restSlots ->
             let argTy = substParamsD Zero env f
                 env' = ArgTy (TVar Zero) : shiftArgs Zero env
+                h2 = galtTyHead restSlots hr
              in case pis of
                     altPi : restPis ->
-                        let bodyTy = galtTy restSlots restPis env' (shiftTy Zero r)
-                         in case retFunView ModeP Required altPi argTy bodyTy of
-                                KeptRetained -> case d of
+                        let bodyTy = galtTyH restSlots restPis env' (shiftTy Zero hr) (shiftTy Zero r)
+                         in case retFunViewH ModeP Required altPi h2 argTy bodyTy of
+                                KeptRetainedH -> case d of
                                     TyLamR kmp ka kb db -> case alt of
                                         ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
                                             Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
-                                                case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
+                                                case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
                                                     MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
-                                RequiredUnused frSlots -> case d of
-                                    TyLam kmp ka db frB -> case alt of
+                                RequiredUnusedH frSlots -> case d of
+                                    TyLam kmp icr ka db frB rtB -> case alt of
                                         ELam ModeP mp a body -> case typeOfD sig (ETerm a : g) body db of
                                             Is bTy -> case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyTy frSlots of
                                                     Refl ->
-                                                        case pruneDeadAlt sig (ETerm a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
-                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp ka db' frSlots)
+                                                        case pruneDeadAlt sig (ETerm a : g) body restSlots restPis env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
+                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp icr ka db' frSlots rtB)
                                     TyLamR kmp ka kb db -> case alt of
                                         ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
                                             Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                                 case lowerFresh bTy frB of
                                                     Refl -> case lowerFresh bodyTy frSlots of
                                                         Refl ->
-                                                            case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
+                                                            case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
                                                                 MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
                     [] ->
-                        let bodyTy = galtTy restSlots [] env' (shiftTy Zero r)
-                         in case retFunView ModeP Required TMultMany argTy bodyTy of
-                                KeptRetained -> case d of
+                        let bodyTy = galtTyH restSlots [] env' (shiftTy Zero hr) (shiftTy Zero r)
+                         in case retFunViewH ModeP Required TMultMany h2 argTy bodyTy of
+                                KeptRetainedH -> case d of
                                     TyLamR kmp ka kb db -> case alt of
                                         ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
                                             Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
-                                                case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero r) rest db of
+                                                case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
                                                     MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
-                                RequiredUnused frSlots -> case d of
-                                    TyLam kmp ka db frB -> case alt of
+                                RequiredUnusedH frSlots -> case d of
+                                    TyLam kmp icr ka db frB rtB -> case alt of
                                         ELam ModeP mp a body -> case typeOfD sig (ETerm a : g) body db of
                                             Is bTy -> case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyTy frSlots of
                                                     Refl ->
-                                                        case pruneDeadAlt sig (ETerm a : g) body restSlots [] env' (shiftTy Zero r) rest db of
-                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp ka db' frSlots)
+                                                        case pruneDeadAlt sig (ETerm a : g) body restSlots [] env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
+                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp icr ka db' frSlots rtB)
                                     TyLamR kmp ka kb db -> case alt of
                                         ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
                                             Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                                 case lowerFresh bTy frB of
                                                     Refl -> case lowerFresh bodyTy frSlots of
                                                         Refl ->
-                                                            case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero r) rest db of
+                                                            case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero hr) (shiftTy Zero r) rest db of
                                                                 MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
@@ -491,28 +510,28 @@ prunedAltsRelSym (PARSame rest) = PARSame (prunedAltsRelSym rest)
 prunedAltsRelSym (PARApart ap rest) = PARApart ap (prunedAltsRelSym rest)
 
 -- | Result of pruning unreachable GADT alternatives in an 'AltsOk' list.
-data PrunedAlts sig g q cs ts r where
-    MkPrunedAlts :: foreach (alts' :: List Expr) -> AltsOk sig g q alts' cs ts r -> PrunedAlts sig g q cs ts r
+data PrunedAlts sig g q cs ts hr r where
+    MkPrunedAlts :: foreach (alts' :: List Expr) -> AltsOk sig g q alts' cs ts hr r -> PrunedAlts sig g q cs ts hr r
 
 -- | Result of 'pruneDeadAlts' carrying 'PrunedAltsRel' for operational soundness.
-data PrunedAltsWithRel sig g q cs ts alts r where
+data PrunedAltsWithRel sig g q cs ts alts hr r where
     MkPrunedAltsWithRel ::
         foreach (alts' :: List Expr) ->
-        AltsOk sig g q alts' cs ts r ->
+        AltsOk sig g q alts' cs ts hr r ->
         PrunedAltsRel cs ts alts alts' ->
-        PrunedAltsWithRel sig g q cs ts alts r
+        PrunedAltsWithRel sig g q cs ts alts hr r
 
 -- | Prune every 'Apart'-unreachable GADT alternative in an ordinary case.
 pruneDeadAlts ::
-    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
-    AltsOk sig g q alts cs ts r ->
-    PrunedAltsWithRel sig g q cs ts alts r
-pruneDeadAlts _ _ _ [] [] _ _ AltsNil = MkPrunedAltsWithRel [] AltsNil PARNil
-pruneDeadAlts sig g q (alt : alts) (MkCon slots : cs) ts r (AltsCons sm da rest) =
-    case pruneDeadAlts sig g q alts cs ts r rest of
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    AltsOk sig g q alts cs ts hr r ->
+    PrunedAltsWithRel sig g q cs ts alts hr r
+pruneDeadAlts _ _ _ [] [] _ _ _ AltsNil = MkPrunedAltsWithRel [] AltsNil PARNil
+pruneDeadAlts sig g q (alt : alts) (MkCon slots : cs) ts hr r (AltsCons sm da rest) =
+    case pruneDeadAlts sig g q alts cs ts hr r rest of
         MkPrunedAltsWithRel alts' rest' rel -> case findApartEqSlot slots (tyArgs (revTys ts)) of
             Just ap -> case slotMultsPis q slots (tyArgs (revTys ts)) sm of
-                Is pis -> case pruneDeadAlt sig g alt slots pis (tyArgs (revTys ts)) r ap da of
+                Is pis -> case pruneDeadAlt sig g alt slots pis (tyArgs (revTys ts)) hr r ap da of
                     MkSuperoptCore alt' da' -> MkPrunedAltsWithRel (alt' : alts') (AltsCons sm da' rest') (PARApart ap rel)
             Nothing -> MkPrunedAltsWithRel (alt : alts') (AltsCons sm da rest') (PARSame rel)
 
@@ -522,12 +541,13 @@ pruneDeadCase ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     HasType sig g e r ->
     SuperoptCoreResult sig g e r
-pruneDeadCase sig g (ECase q scr rTy alts) (TyCase kq de ld ka kr altsOk) =
-    case algConsVal sig ld of
-        Is cs -> case applyArgsSplit (typeOfD sig g scr de) ka of
-            Is2 _ ts -> case pruneDeadAlts sig g q alts cs ts rTy altsOk of
-                MkPrunedAltsWithRel alts' altsOk' _ ->
-                    MkSuperoptCore (ECase q scr rTy alts') (TyCase kq de ld ka kr altsOk')
+pruneDeadCase sig g (ECase q scr rTy alts) (TyCase kq de ld ka kr@(RuntimeType _ kRet) altsOk) =
+    case kindOfD sig g rTy kRet of
+        Is (KTy KClassSort hr) -> case algConsVal sig ld of
+            Is cs -> case applyArgsSplit (typeOfD sig g scr de) ka of
+                Is2 _ ts -> case pruneDeadAlts sig g q alts cs ts hr rTy altsOk of
+                    MkPrunedAltsWithRel alts' altsOk' _ ->
+                        MkSuperoptCore (ECase q scr rTy alts') (TyCase kq de ld ka kr altsOk')
 pruneDeadCase _ _ e d = MkSuperoptCore e d
 
 lookupPrunedRel ::
@@ -811,16 +831,17 @@ elimPhantomRebox sig g rt rolesSig e@(ECase _ scr rTy (alt : [])) d@(TyCase _ de
                                                     Just Refl -> case eqTys (shiftTysN nFields tsOut) ts' of
                                                         Just Refl -> case isIdentityVarSpine nFields es of
                                                             True -> case kr of
-                                                                LiftedResult kRet -> case rolesDeclAt rolesSig ldInd of
-                                                                    RolesDeclAt lrt _ _ -> case lookupVal rt lrt of
-                                                                        Is rs -> case buildPhantomRCoArgs sig g rs tsScr tsOut ka of
-                                                                            Just (MkBuiltRCoArgs rargs okArgs) ->
-                                                                                let rco = RCoCon dScr rargs
-                                                                                 in case algKindsVal sig ld of
-                                                                                        Is ks -> MkSuperoptCore (ECastR scr rco) (TyCastR de (RCCon rolesSig lrt okArgs (kArgsToKind dScr tsScr ks Refl ldInd ka) kRet) kRet)
-                                                                            Nothing -> MkSuperoptCore e d
-                                                                SoloResult _ -> MkSuperoptCore e d
-                                                                PrimitiveResult -> MkSuperoptCore e d
+                                                                RuntimeType _ kRet -> case kindOfD sig g rTy kRet of
+                                                                    Is (KTy KClassSort hr) -> case eqTy hr typeHeadLifted of
+                                                                        Just Refl -> case rolesDeclAt rolesSig ldInd of
+                                                                            RolesDeclAt lrt _ _ -> case lookupVal rt lrt of
+                                                                                Is rs -> case buildPhantomRCoArgs sig g rs tsScr tsOut ka of
+                                                                                    Just (MkBuiltRCoArgs rargs okArgs) ->
+                                                                                        let rco = RCoCon dScr rargs
+                                                                                         in case algKindsVal sig ld of
+                                                                                                Is ks -> MkSuperoptCore (ECastR scr rco) (TyCastR de (RCCon rolesSig lrt okArgs (kArgsToKind dScr tsScr ks Refl ldInd ka) kRet) (liftedResult kRet))
+                                                                                    Nothing -> MkSuperoptCore e d
+                                                                        Nothing -> MkSuperoptCore e d
                                                             False -> MkSuperoptCore e d
                                                         Nothing -> MkSuperoptCore e d
                                                     Nothing -> MkSuperoptCore e d
@@ -883,17 +904,17 @@ kargsWk1 _ _ _ (_ : _) [] _ _ ka = case ka of {}
 -- | Weakening of an ordinary 'AltsOk' alternative list by one context entry.
 altsWk1 ::
     forall en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     Insert c en g g' ->
-    AltsOk sig g q alts cs ts r ->
-    AltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r)
-altsWk1 _ _ _ _ [] [] _ _ _ AltsNil = AltsNil
-altsWk1 sig c g q (alt : alts) (MkCon slots : cs) ts r ins (AltsCons sm d ds) =
+    AltsOk sig g q alts cs ts hr r ->
+    AltsOk sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c hr) (shiftTy c r)
+altsWk1 _ _ _ _ [] [] _ _ _ _ AltsNil = AltsNil
+altsWk1 sig c g q (alt : alts) (MkCon slots : cs) ts hr r ins (AltsCons sm d ds) =
     case slotMultsPis q slots (tyArgs (revTys ts)) sm of
         Is pis -> case shiftRevTys c ts of
             Refl -> case shiftTyArgs c (revTys ts) of
-                Refl -> case shiftGAltTy c slots pis (revTys ts) r of
-                    Refl -> AltsCons (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) sm) (tyWk sig c g alt ins d) (altsWk1 sig c g q alts cs ts r ins ds)
+                Refl -> case shiftGAltTyH c slots pis (revTys ts) hr r of
+                    Refl -> AltsCons (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) sm) (tyWk sig c g alt ins d) (altsWk1 sig c g q alts cs ts hr r ins ds)
 
 -- | Inspect whether every inner branch body targets a known outer constructor tag (or 'EAbsurd') without code blowup.
 collectBranchTargets :: List Con -> List Expr -> Maybe (List Nat)
@@ -931,26 +952,50 @@ fusionNoBlowup k targets (outAlt : outAlts) =
 data FusedAlt sig g ty where
     MkFusedAlt :: foreach (alt' :: Expr) -> HasType sig g alt' ty -> HasKind sig g ty KType -> FusedAlt sig g ty
 
+-- | Lower a lifted kind over an unused ordinary binder using a dummy fixpoint.
+lowerFreshLifted ::
+    foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) ->
+    HasKind sig g a KType ->
+    FreshTy Zero b ->
+    HasKind sig (ETerm a : g) b KType ->
+    HasKind sig g (lowerTy b) KType
+lowerFreshLifted sig g a b ka fr kb =
+    let e = EFix a (EVar Zero)
+        dummy = RANom (replCo (termRepl e))
+     in case lowerFresh b fr of
+            Refl -> case substShiftTy Zero (cohEvidence dummy e) (lowerTy b) of
+                Refl ->
+                    kindSubst
+                        sig
+                        Zero
+                        (ETerm a : g)
+                        g
+                        dummy
+                        e
+                        b
+                        (SZ (Is (ETerm a)) (HitTerm (Is e) (TyFix ka (TyVar EHere))))
+                        kb
+
 -- | Push outer 'ECase' into one inner alternative under its telescope binders, folding known 'ECon' immediately.
 fuseOneAlt ::
     forall csOut.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
     foreach (alt :: Expr) (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (qOut :: Ty) (dOut :: Nat) (ksOut :: List Kind) (tsOut :: List Ty) (rOut :: Ty) (outAlts :: List Expr) ->
-    HasType sig g alt (galtTy slots pis env (tConApp dOut tsOut)) ->
-    HasKind sig g qOut (KTy TMultiplicity) ->
+    HasType sig g alt (galtTyH slots pis env TypeHeadLifted (tConApp dOut tsOut)) ->
+    HasKind sig g qOut (KVal TMultiplicity) ->
     LookupAlg sig dOut ksOut csOut ->
     KArgs sig g tsOut ksOut [] ->
     HasKind sig g rOut KType ->
-    AltsOk sig g qOut outAlts csOut tsOut rOut ->
-    Maybe (FusedAlt sig g (galtTy slots pis env rOut))
+    AltsOk sig g qOut outAlts csOut tsOut TypeHeadLifted rOut ->
+    Maybe (FusedAlt sig g (galtTyH slots pis env TypeHeadLifted rOut))
 fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kqOut ldOut kaOut kRet outAltsOk = case slots of
     [] -> case alt of
         EAbsurd _ co -> case dAlt of
-            TyAbsurd dco ap _ -> Just (MkFusedAlt (EAbsurd rOut co) (TyAbsurd dco ap kRet) kRet)
+            TyAbsurd dco ap _ -> Just (MkFusedAlt (EAbsurd rOut co) (TyAbsurd dco ap (liftedResult kRet)) kRet)
         _ ->
             let wrapped = ECase qOut alt rOut outAlts
-             in case specKnownCase sig g ws wrapped (TyCase kqOut dAlt ldOut kaOut (LiftedResult kRet) outAltsOk) of
+             in case specKnownCase sig g ws wrapped (TyCase kqOut dAlt ldOut kaOut (liftedResult kRet) outAltsOk) of
                     MkSuperoptCore b' db' -> Just (MkFusedAlt b' db' kRet)
     SEx _ : restSlots -> case alt of
         ETLam ModeP k b -> case dAlt of
@@ -958,53 +1003,58 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                 let g' = EType k : g
                  in case shiftTConApp Zero dOut tsOut of
                         Refl -> case algConsVal sig ldOut of
-                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ETLam ModeP k b') (TyTLam wk kb' db') (KAll (KTm TyMatch Refl) wk kb'))
+                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
+                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ETLam ModeP k b') (TyTLam wk kb' db') (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wk kb'))
                                 Nothing -> Nothing
         _ -> Nothing
     SField _ f : restSlots ->
         let argTy = substParamsD Zero env f
             env' = ArgTy (TVar Zero) : shiftArgs Zero env
+            h2 = galtTyHead restSlots (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
          in case pis of
                 altPi : restPis ->
-                    let bodyInTy = galtTy restSlots restPis env' (shiftTy Zero (tConApp dOut tsOut))
-                        bodyOutTy = galtTy restSlots restPis env' (shiftTy Zero rOut)
-                     in case retFunView ModeP Required altPi argTy bodyInTy of
-                            KeptRetained -> case alt of
+                    let bodyInTy = galtTyH restSlots restPis env' (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (shiftTy Zero (tConApp dOut tsOut))
+                        bodyOutTy = galtTyH restSlots restPis env' (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (shiftTy Zero rOut)
+                     in case retFunViewH ModeP Required altPi h2 argTy bodyInTy of
+                            KeptRetainedH -> case alt of
                                 ELamR ModeP Required mp a b -> case dAlt of
                                     TyLamR kmp ka _ db -> case typeOfD sig (ERet a : g) b db of
                                         Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
-                                            case shiftTConApp Zero dOut tsOut of
-                                                Refl -> case algConsVal sig ldOut of
-                                                    Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                        Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
-                                                        Nothing -> Nothing
+                                            case galtTyHeadLifted restSlots of
+                                                Refl -> case shiftTConApp Zero dOut tsOut of
+                                                    Refl -> case algConsVal sig ldOut of
+                                                        Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
+                                                            Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
+                                                            Nothing -> Nothing
                                 _ -> Nothing
-                            RequiredUnused frSlots -> case alt of
+                            RequiredUnusedH frSlots -> case alt of
                                 ELam ModeP mp a b -> case dAlt of
-                                    TyLam kmp ka db frB -> case typeOfD sig (ETerm a : g) b db of
+                                    TyLam kmp icr ka db frB _ -> case typeOfD sig (ETerm a : g) b db of
                                         Is bTy -> case lowerFresh bTy frB of
                                             Refl -> case lowerFresh bodyInTy frSlots of
-                                                Refl ->
-                                                    let g' = ETerm a : g
-                                                     in case shiftTConApp Zero dOut tsOut of
-                                                            Refl -> case algConsVal sig ldOut of
-                                                                Is csOut -> case fuseOneAlt sig g' ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                                    Just (MkFusedAlt b' db' kb') -> case retFunView ModeP Required mp a bodyOutTy of
-                                                                        RequiredUnused frOut ->
-                                                                            Just (MkFusedAlt (ELam ModeP mp a b') (TyLam kmp ka db' frOut) (lambdaResult sig g ModeP mp a bodyOutTy kmp ka frOut (LiftedResult kb')))
-                                                                        KeptRetained -> Nothing
-                                                                    Nothing -> Nothing
+                                                Refl -> case galtTyHeadLifted restSlots of
+                                                    Refl ->
+                                                        let g' = ETerm a : g
+                                                         in case shiftTConApp Zero dOut tsOut of
+                                                                Refl -> case algConsVal sig ldOut of
+                                                                    Is csOut -> case fuseOneAlt sig g' ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
+                                                                        Just (MkFusedAlt b' db' kb') -> case retFunViewH ModeP Required mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a bodyOutTy of
+                                                                            RequiredUnusedH frOut ->
+                                                                                let kbLower = lowerFreshLifted sig g a bodyOutTy ka frOut kb'
+                                                                                 in Just (MkFusedAlt (ELam ModeP mp a b') (TyLam kmp icr ka db' frOut (liftedResult kbLower)) (lambdaResult sig g ModeP mp a bodyOutTy kmp icr ka (liftedResult kbLower)))
+                                                                            KeptRetainedH -> Nothing
+                                                                        Nothing -> Nothing
                                 ELamR ModeP Required mp a b -> case dAlt of
                                     TyLamR kmp ka _ db -> case typeOfD sig (ERet a : g) b db of
                                         Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                             case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyInTy frSlots of
-                                                    Refl -> case shiftTConApp Zero dOut tsOut of
-                                                        Refl -> case algConsVal sig ldOut of
-                                                            Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
-                                                                Nothing -> Nothing
+                                                    Refl -> case galtTyHeadLifted restSlots of
+                                                        Refl -> case shiftTConApp Zero dOut tsOut of
+                                                            Refl -> case algConsVal sig ldOut of
+                                                                Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
+                                                                    Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
+                                                                    Nothing -> Nothing
                                 _ -> Nothing
                 [] -> Nothing
     SEq _ _ (MkEqn _ _) : restSlots -> case alt of
@@ -1013,7 +1063,7 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                 let g' = ECoer l' rt' : g
                  in case shiftTConApp Zero dOut tsOut of
                         Refl -> case algConsVal sig ldOut of
-                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
+                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
                                 Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ECoLam l' rt' b') (TyCoLam wrk1 wrk2 kl krt kb' db') (KCoArr wrk1 wrk2 kl krt kb'))
                                 Nothing -> Nothing
         _ -> Nothing
@@ -1023,7 +1073,7 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                 let g' = ECoerR l' rt' : g
                  in case shiftTConApp Zero dOut tsOut of
                         Refl -> case algConsVal sig ldOut of
-                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
+                            Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) rOut InsZ outAltsOk) of
                                 Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ECoLamR l' rt' b') (TyCoLamR kl krt kb' db') (KCoArrR kl krt kb'))
                                 Nothing -> Nothing
         _ -> Nothing
@@ -1035,13 +1085,13 @@ fuseAlts ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
     foreach (qIn :: Ty) (inAlts :: List Expr) (csIn :: List Con) (tsIn :: List Ty) (qOut :: Ty) (dOut :: Nat) (ksOut :: List Kind) (tsOut :: List Ty) (rOut :: Ty) (outAlts :: List Expr) ->
-    AltsOk sig g qIn inAlts csIn tsIn (tConApp dOut tsOut) ->
-    HasKind sig g qOut (KTy TMultiplicity) ->
+    AltsOk sig g qIn inAlts csIn tsIn TypeHeadLifted (tConApp dOut tsOut) ->
+    HasKind sig g qOut (KVal TMultiplicity) ->
     LookupAlg sig dOut ksOut csOut ->
     KArgs sig g tsOut ksOut [] ->
     HasKind sig g rOut KType ->
-    AltsOk sig g qOut outAlts csOut tsOut rOut ->
-    Maybe (PrunedAlts sig g qIn csIn tsIn rOut)
+    AltsOk sig g qOut outAlts csOut tsOut TypeHeadLifted rOut ->
+    Maybe (PrunedAlts sig g qIn csIn tsIn TypeHeadLifted rOut)
 fuseAlts _ _ _ _ [] [] _ _ _ _ _ _ _ AltsNil _ _ _ _ _ = Just (MkPrunedAlts [] AltsNil)
 fuseAlts sig g ws qIn (alt : alts) (MkCon slots : csIn) tsIn qOut dOut ksOut tsOut rOut outAlts (AltsCons sm da rest) kqOut ldOut kaOut kRet outAltsOk =
     case slotMultsPis qIn slots (tyArgs (revTys tsIn)) sm of
@@ -1061,24 +1111,27 @@ fuseCaseOfCase ::
     SuperoptCoreResult sig g e rOut
 fuseCaseOfCase sig g ws e d = case e of
     ECase qOut inner rOut outAlts -> case d of
-        TyCase kqOut dInner ldOut kaOut krOut outAltsOk -> case krOut of
-            LiftedResult kRet -> case applyArgsSplit (typeOfD sig g inner dInner) kaOut of
-                Is2 (TCon dOut) tsOut -> case inner of
-                    ECase qIn scr rMid inAlts -> case dInner of
-                        TyCase kqIn dScr ldIn kaIn _ inAltsOk -> case algConsVal sig ldIn of
-                            Is csIn -> case collectBranchTargets csIn inAlts of
-                                Just targets -> case fusionNoBlowup Zero targets outAlts of
-                                    True -> case applyArgsSplit (typeOfD sig g scr dScr) kaIn of
-                                        Is2 _ tsIn -> case algKinds sig ldOut of
-                                            Is ksOut -> case fuseAlts sig g ws qIn inAlts csIn tsIn qOut dOut ksOut tsOut rOut outAlts inAltsOk kqOut ldOut kaOut kRet outAltsOk of
-                                                Just (MkPrunedAlts fusedAlts fusedOk) ->
-                                                    MkSuperoptCore (ECase qIn scr rOut fusedAlts) (TyCase kqIn dScr ldIn kaIn (LiftedResult kRet) fusedOk)
-                                                Nothing -> MkSuperoptCore (ECase qOut (ECase qIn scr rMid inAlts) rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
-                                    False -> MkSuperoptCore (ECase qOut (ECase qIn scr rMid inAlts) rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
-                                Nothing -> MkSuperoptCore (ECase qOut (ECase qIn scr rMid inAlts) rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
-                    _ -> MkSuperoptCore (ECase qOut inner rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
-            SoloResult _ -> MkSuperoptCore e d
-            PrimitiveResult -> MkSuperoptCore (ECase qOut inner rOut outAlts) (TyCase kqOut dInner ldOut kaOut PrimitiveResult outAltsOk)
+        TyCase kqOut dInner ldOut kaOut krOut@(RuntimeType _ kRet) outAltsOk -> case kindOfD sig g rOut kRet of
+            Is (KTy KClassSort hrOut) -> case eqTy hrOut typeHeadLifted of
+                Just Refl -> case applyArgsSplit (typeOfD sig g inner dInner) kaOut of
+                    Is2 (TCon dOut) tsOut -> case inner of
+                        ECase qIn scr rMid inAlts -> case dInner of
+                            TyCase kqIn dScr ldIn kaIn (RuntimeType _ kMid) inAltsOk -> case kindOfD sig g rMid kMid of
+                                Is (KTy KClassSort hrIn) -> case eqTy hrIn typeHeadLifted of
+                                    Just Refl -> case algConsVal sig ldIn of
+                                        Is csIn -> case collectBranchTargets csIn inAlts of
+                                            Just targets -> case fusionNoBlowup Zero targets outAlts of
+                                                True -> case applyArgsSplit (typeOfD sig g scr dScr) kaIn of
+                                                    Is2 _ tsIn -> case algKinds sig ldOut of
+                                                        Is ksOut -> case fuseAlts sig g ws qIn inAlts csIn tsIn qOut dOut ksOut tsOut rOut outAlts inAltsOk kqOut ldOut kaOut kRet outAltsOk of
+                                                            Just (MkPrunedAlts fusedAlts fusedOk) ->
+                                                                MkSuperoptCore (ECase qIn scr rOut fusedAlts) (TyCase kqIn dScr ldIn kaIn (liftedResult kRet) fusedOk)
+                                                            Nothing -> MkSuperoptCore e d
+                                                False -> MkSuperoptCore e d
+                                            Nothing -> MkSuperoptCore e d
+                                    Nothing -> MkSuperoptCore e d
+                        _ -> MkSuperoptCore e d
+                Nothing -> MkSuperoptCore e d
     _ -> MkSuperoptCore e d
 
 -- | Operational soundness of Pass B4: pushing an outer 'ECase' into inner branches is unconditionally WHNF-exact.
@@ -1247,23 +1300,23 @@ wfEfixReflSig =
         (WfConsCons (WfCon WfSlotsNil) (WfConsCons (WfCon WfSlotsNil) WfConsNil))
         ( WfDeclsCons
             ( WfKindsCons
-                (WfKTy (KCon LHere))
-                (scopedKind (I.KTy (I.TCon Zero)))
+                (WfKTy (KRepBoxed KLevVal) (KCon LHere))
+                (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero)))
                 ( WfKindsCons
-                    (WfKTy (KCon LHere))
-                    (scopedKind (I.KTy (I.TCon Zero)))
+                    (WfKTy (KRepBoxed KLevVal) (KCon LHere))
+                    (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero)))
                     WfKindsNil
                 )
             )
             ( WfConsCons
                 ( WfCon
                     ( WfSlotsEq
-                        (WRKBind (WfKTy (KCon LHere)))
-                        (WRKBind (WfKTy (KCon LHere)))
-                        (KVarT EHere)
-                        (KVarT (EThere EHere))
-                        (scopedKind (I.KTy (I.TCon Zero)))
-                        (scopedKind (I.KTy (I.TCon Zero)))
+                        (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere)))
+                        (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere)))
+                        (KVarT EHere (WKHeadVal (liftedResult (KCon LHere))))
+                        (KVarT (EThere EHere) (WKHeadVal (liftedResult (KCon LHere))))
+                        (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero)))
+                        (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero)))
                         (scopedTy (I.TVar FZ))
                         (scopedTy (I.TVar (FS FZ)))
                         WfSlotsNil
@@ -1292,13 +1345,13 @@ efixReflCaseTyped =
         ka = KArgsCons trueK (KArgsCons trueK KArgsNil)
         altD =
             TyCoLam
-                (WRKBind (WfKTy (KCon LHere)))
-                (WRKBind (WfKTy (KCon LHere)))
+                (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere)))
+                (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere)))
                 trueK
                 trueK
                 (KCon LHere)
                 (TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil SlotsNil)
-     in TyCase KMultMany efixReflLoopTyped (lookupAlgInd (LThere LHere)) ka (LiftedResult (KCon LHere)) (AltsCons (SlotMultsEq SlotMultsNil) altD AltsNil)
+     in TyCase KMultMany efixReflLoopTyped (lookupAlgInd (LThere LHere)) ka (liftedResult (KCon LHere)) (AltsCons (SlotMultsEq SlotMultsNil) altD AltsNil)
 
 -- | Proof that 'efixReflCaseExpr' diverges (never reaches any 'Value'), unlike dropping the 'case' to @True@.
 efixReflDiverges ::
@@ -1324,7 +1377,7 @@ wfKeepBotSig =
             WfKindsNil
             (WfConsCons (WfCon WfSlotsNil) (WfConsCons (WfCon WfSlotsNil) WfConsNil))
             ( WfDeclsCons
-                (WfKindsCons (WfKTy (KCon LHere)) (scopedKind (I.KTy (I.TCon Zero))) WfKindsNil)
+                (WfKindsCons (WfKTy (KRepBoxed KLevVal) (KCon LHere)) (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon Zero))) WfKindsNil)
                 (WfConsCons (WfCon (WfSlotsField KMultMany (scopedTy I.TMultMany) (KCon (LThere LHere)) (scopedTy (I.TCon (Succ Zero))) WfSlotsNil)) WfConsNil)
                 WfDeclsNil
             )
@@ -1340,12 +1393,12 @@ keepBotCaseTyped =
     let natK = KCon LHere
         boolK = KCon (LThere LHere)
         trueD = TyCon (lookupAlgInd (LThere LHere)) (LThere LHere) KArgsNil SlotsNil
-        loopK = KTm (toIrrel keepBotLoopTyped) Refl
+        loopK = KTm (toIrrel keepBotLoopTyped) (liftedResult natK) Refl
         zProK = KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil
-        sProK = KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)
-        natWrk = WRKBind (WfKTy natK)
+        sProK = KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons natK (KVarR EHere (liftedResult natK)) KFieldsNil)
+        natWrk = WRKBind (WfKTy (KRepBoxed KLevVal) natK)
         alt0 = TyCoLam natWrk natWrk loopK zProK boolK trueD
-        alt1 = TyLamR KMultMany natK (KCoArr natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK) (TyCoLam natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) Refl) sProK boolK trueD)
+        alt1 = TyLamR KMultMany natK (KCoArr natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) (liftedResult natK) Refl) sProK boolK) (TyCoLam natWrk natWrk (KTm (toIrrel (tyWk keepBotSig Zero [] keepBotLoop InsZ keepBotLoopTyped)) (liftedResult natK) Refl) sProK boolK trueD)
      in TyCaseR
             KMultMany
             keepBotLoopTyped
@@ -1407,8 +1460,8 @@ superoptCoreWithOpts ::
     SuperoptCoreResult sig g e ty
 superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
     ELam tm mp a body -> case d of
-        TyLam kmp ka db fr -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ELam tm mp a body') (TyLam kmp ka db' fr)
+        TyLam kmp icr ka db fr rt2 -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ELam tm mp a body') (TyLam kmp icr ka db' fr rt2)
     ELamR tm vis mp a body -> case d of
         TyLamR kmp ka kb db -> case superoptCoreWithOpts usePhantom sig (ERet a : g) rt ws rs body db of
             MkSuperoptCore body' db' -> MkSuperoptCore (ELamR tm vis mp a body') (TyLamR kmp ka kb db')
@@ -1439,17 +1492,9 @@ superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
     ECast x co -> case d of
         TyCast de dco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCast de' dco kt)
-        TyCastSolo de dco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastSolo de' dco kt)
-        TyCastPrim de dco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastPrim de' dco)
     ECastR x rco -> case d of
         TyCastR de drco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastR de' drco kt)
-        TyCastRSolo de drco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRSolo de' drco kt)
-        TyCastRPrim de drco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRPrim de' drco)
     ESubMult x smc -> case d of
         TySubMult de dsc -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ESubMult x' smc) (TySubMult de' dsc)
@@ -1461,20 +1506,21 @@ superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
                         case specKnownCase sig g ws (ECaseMatch scr' rTy mArm' uArm') (TyCaseMatch de' kr dm' du') of
                             MkSuperoptCore e2 d2 -> MkSuperoptCore e2 d2
     ECase q scr rTy alts -> case d of
-        TyCase kq de ld ka kr altsOk ->
-            case superoptCoreWithOpts usePhantom sig g rt ws rs scr de of
-                MkSuperoptCore scr' de' -> case algConsVal sig ld of
-                    Is cs -> case applyArgsSplit (typeOfD sig g scr' de') ka of
-                        Is2 _ ts -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts rTy altsOk of
-                            MkPrunedAlts alts' altsOk' ->
-                                let e1 = ECase q scr' rTy alts'
-                                    d1 = TyCase kq de' ld ka kr altsOk'
-                                 in case pruneDeadCase sig g e1 d1 of
-                                        MkSuperoptCore e2 d2 ->
-                                            case (if usePhantom then elimPhantomRebox sig g rt rs e2 d2 else MkSuperoptCore e2 d2) of
-                                                MkSuperoptCore e3 d3 -> case fuseCaseOfCase sig g ws e3 d3 of
-                                                    MkSuperoptCore e4 d4 -> case specKnownCase sig g ws e4 d4 of
-                                                        MkSuperoptCore e5 d5 -> MkSuperoptCore e5 d5
+        TyCase kq de ld ka kr@(RuntimeType _ kRet) altsOk ->
+            case kindOfD sig g rTy kRet of
+                Is (KTy KClassSort hr) -> case superoptCoreWithOpts usePhantom sig g rt ws rs scr de of
+                    MkSuperoptCore scr' de' -> case algConsVal sig ld of
+                        Is cs -> case applyArgsSplit (typeOfD sig g scr' de') ka of
+                            Is2 _ ts -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts hr rTy altsOk of
+                                MkPrunedAlts alts' altsOk' ->
+                                    let e1 = ECase q scr' rTy alts'
+                                        d1 = TyCase kq de' ld ka kr altsOk'
+                                     in case pruneDeadCase sig g e1 d1 of
+                                            MkSuperoptCore e2 d2 ->
+                                                case (if usePhantom then elimPhantomRebox sig g rt rs e2 d2 else MkSuperoptCore e2 d2) of
+                                                    MkSuperoptCore e3 d3 -> case fuseCaseOfCase sig g ws e3 d3 of
+                                                        MkSuperoptCore e4 d4 -> case specKnownCase sig g ws e4 d4 of
+                                                            MkSuperoptCore e5 d5 -> MkSuperoptCore e5 d5
     ECaseR q idx scr co rTy alts -> case d of
         TyCaseR kq de ki dco ld ka kr altsROk -> case algConsVal sig ld of
             Is cs -> case superoptRAltsWithOpts usePhantom sig g rt ws rs alts cs altsROk of
@@ -1510,13 +1556,13 @@ superoptAltsWithOpts ::
     foreach (sig :: Sig) (g :: List Entry) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
-    AltsOk sig g q alts cs ts r ->
-    PrunedAlts sig g q cs ts r
-superoptAltsWithOpts _ _ _ _ _ _ _ [] [] _ _ AltsNil = MkPrunedAlts [] AltsNil
-superoptAltsWithOpts usePhantom sig g rt ws rs q (alt : alts) (MkCon _ : cs) ts r (AltsCons sm da rest) =
+    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    AltsOk sig g q alts cs ts hr r ->
+    PrunedAlts sig g q cs ts hr r
+superoptAltsWithOpts _ _ _ _ _ _ _ [] [] _ _ _ AltsNil = MkPrunedAlts [] AltsNil
+superoptAltsWithOpts usePhantom sig g rt ws rs q (alt : alts) (MkCon _ : cs) ts hr r (AltsCons sm da rest) =
     case superoptCoreWithOpts usePhantom sig g rt ws rs alt da of
-        MkSuperoptCore alt' da' -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts r rest of
+        MkSuperoptCore alt' da' -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts hr r rest of
             MkPrunedAlts alts' rest' -> MkPrunedAlts (alt' : alts') (AltsCons sm da' rest')
 
 data SuperoptRAlts sig g q cs ts i d j r where

@@ -40,6 +40,8 @@ module DHCore.Dep.Surface.Parse (
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.Ops (ArithOp (..), BitOp (..), BitWidth (..), CmpOp (..), PrimOp1 (..), PrimOp2 (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Surface.AST
 import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth (..), MatchFlag (..), RetVis (..), SizeOrdRel (..), SizeSort (..), TermMode (..))
 import Data.Nat.Dependent (Nat (..))
@@ -159,13 +161,14 @@ bEq = B1 (B2 (B2 (B2 (B2 BZero))))
 bGt = B2 (B2 (B2 (B2 (B2 BZero))))
 bAt = B2 (B1 (B1 (B1 (B1 (B1 BZero)))))
 
-bA, bB, bC, bD, bE, bF, bI, bK, bL, bM, bN, bO, bP, bR, bS, bT, bU, bW, bZ :: Binary
+bA, bB, bC, bD, bE, bF, bH, bI, bK, bL, bM, bN, bO, bP, bR, bS, bT, bU, bW, bY, bZ :: Binary
 bA = B1 (B2 (B1 (B1 (B1 (B1 BZero)))))
 bB = B2 (B2 (B1 (B1 (B1 (B1 BZero)))))
 bC = B1 (B1 (B2 (B1 (B1 (B1 BZero)))))
 bD = B2 (B1 (B2 (B1 (B1 (B1 BZero)))))
 bE = B1 (B2 (B2 (B1 (B1 (B1 BZero)))))
 bF = B2 (B2 (B2 (B1 (B1 (B1 BZero)))))
+bH = B2 (B1 (B1 (B2 (B1 (B1 BZero)))))
 bI = B1 (B2 (B1 (B2 (B1 (B1 BZero)))))
 bK = B1 (B1 (B2 (B2 (B1 (B1 BZero)))))
 bL = B2 (B1 (B2 (B2 (B1 (B1 BZero)))))
@@ -178,6 +181,7 @@ bS = B1 (B1 (B2 (B1 (B2 (B1 BZero)))))
 bT = B2 (B1 (B2 (B1 (B2 (B1 BZero)))))
 bU = B1 (B2 (B2 (B1 (B2 (B1 BZero)))))
 bW = B1 (B1 (B1 (B2 (B2 (B1 BZero)))))
+bY = B1 (B2 (B1 (B2 (B2 (B1 BZero)))))
 bZ = B2 (B2 (B1 (B2 (B2 (B1 BZero)))))
 
 bLBrack, bBSlash, bRBrack, bUnder :: Binary
@@ -534,6 +538,15 @@ classifyUpper chars
     | sameBinList chars (bD : bo : bu : bb : bl : be : bHash : []) = TokPrimTy PDouble
     | sameBinList chars (bB : by : bt : be : bA : br : br : ba : by : bHash : []) = TokPrimTy PByteArray
     | sameBinList chars (bU : bn : bi : bt : bHash : []) = TokPrimTy PUnit
+    | sameBinList chars (bA : bd : bd : br : bHash : []) = TokPrimTy PAddr
+    | sameBinList chars (bI : bn : bt : b8 : bHash : []) = TokPrimTy PInt8
+    | sameBinList chars (bI : bn : bt : b1 : b6 : bHash : []) = TokPrimTy PInt16
+    | sameBinList chars (bI : bn : bt : b3 : b2 : bHash : []) = TokPrimTy PInt32
+    | sameBinList chars (bI : bn : bt : b6 : b4 : bHash : []) = TokPrimTy PInt64
+    | sameBinList chars (bW : bo : br : bd : b8 : bHash : []) = TokPrimTy PWord8
+    | sameBinList chars (bW : bo : br : bd : b1 : b6 : bHash : []) = TokPrimTy PWord16
+    | sameBinList chars (bW : bo : br : bd : b3 : b2 : bHash : []) = TokPrimTy PWord32
+    | sameBinList chars (bW : bo : br : bd : b6 : b4 : bHash : []) = TokPrimTy PWord64
     | otherwise = TokUpper (MkName chars)
 
 lexStep :: Nat -> List Binary -> ParseResult (List Token)
@@ -820,12 +833,161 @@ kwLitDouble = bd : bo : bu : bb : bl : be : []
 kwLitBigNat = bb : bi : bg : bn : ba : bt : []
 kwLitUnit = bu : bn : bi : bt : []
 
-kwIntRep, kwWordRep, kwFloatRep, kwDoubleRep, kwBoxedUnliftedRep :: List Binary
+kwLitAddr, kwLitInt8, kwLitNeg8, kwLitInt16, kwLitNeg16, kwLitInt32, kwLitNeg32, kwLitInt64, kwLitNeg64 :: List Binary
+kwLitAddr = ba : bd : bd : br : []
+kwLitInt8 = bi : bn : bt : b8 : []
+kwLitNeg8 = bn : be : bg : b8 : []
+kwLitInt16 = bi : bn : bt : b1 : b6 : []
+kwLitNeg16 = bn : be : bg : b1 : b6 : []
+kwLitInt32 = bi : bn : bt : b3 : b2 : []
+kwLitNeg32 = bn : be : bg : b3 : b2 : []
+kwLitInt64 = bi : bn : bt : b6 : b4 : []
+kwLitNeg64 = bn : be : bg : b6 : b4 : []
+
+kwLitWord8, kwLitWord16, kwLitWord32, kwLitWord64 :: List Binary
+kwLitWord8 = bw : bo : br : bd : b8 : []
+kwLitWord16 = bw : bo : br : bd : b1 : b6 : []
+kwLitWord32 = bw : bo : br : bd : b3 : b2 : []
+kwLitWord64 = bw : bo : br : bd : b6 : b4 : []
+
+kwIntRep, kwWordRep, kwFloatRep, kwDoubleRep, kwBoxedUnliftedRep, kwZeroBitRep, kwAddrRep :: List Binary
 kwIntRep = bI : bn : bt : bR : be : bp : []
 kwWordRep = bW : bo : br : bd : bR : be : bp : []
 kwFloatRep = bF : bl : bo : ba : bt : bR : be : bp : []
 kwDoubleRep = bD : bo : bu : bb : bl : be : bR : be : bp : []
 kwBoxedUnliftedRep = bB : bo : bx : be : bd : bU : bn : bl : bi : bf : bt : be : bd : bR : be : bp : []
+kwZeroBitRep = bZ : be : br : bo : bB : bi : bt : bR : be : bp : []
+kwAddrRep = bA : bd : bd : br : bR : be : bp : []
+
+kwInt8Rep, kwInt16Rep, kwInt32Rep, kwInt64Rep, kwWord8Rep, kwWord16Rep, kwWord32Rep, kwWord64Rep :: List Binary
+kwInt8Rep = bI : bn : bt : b8 : bR : be : bp : []
+kwInt16Rep = bI : bn : bt : b1 : b6 : bR : be : bp : []
+kwInt32Rep = bI : bn : bt : b3 : b2 : bR : be : bp : []
+kwInt64Rep = bI : bn : bt : b6 : b4 : bR : be : bp : []
+kwWord8Rep = bW : bo : br : bd : b8 : bR : be : bp : []
+kwWord16Rep = bW : bo : br : bd : b1 : b6 : bR : be : bp : []
+kwWord32Rep = bW : bo : br : bd : b3 : b2 : bR : be : bp : []
+kwWord64Rep = bW : bo : br : bd : b6 : b4 : bR : be : bp : []
+
+kwSORT, kwTYPE, kwCONSTRAINT, kwKSort, kwKTyHead, kwLevity, kwLifted, kwUnlifted :: List Binary
+kwSORT = bS : bO : bR : bT : []
+kwTYPE = bT : bY : bP : bE : []
+kwCONSTRAINT = bC : bO : bN : bS : bT : bR : bA : bI : bN : bT : []
+kwKSort = bK : bS : bo : br : bt : []
+kwKTyHead = bK : bT : by : bH : be : ba : bd : []
+kwLevity = bL : be : bv : bi : bt : by : []
+kwLifted = bL : bi : bf : bt : be : bd : []
+kwUnlifted = bU : bn : bl : bi : bf : bt : be : bd : []
+
+kwRuntimeRep, kwBoxedRep, kwTupleRep, kwSumRep, kwStateHash, kwUTupleHash, kwUSumHash, kwArrHead :: List Binary
+kwRuntimeRep = bR : bu : bn : bt : bi : bm : be : bR : be : bp : []
+kwBoxedRep = bB : bo : bx : be : bd : bR : be : bp : []
+kwTupleRep = bT : bu : bp : bl : be : bR : be : bp : []
+kwSumRep = bS : bu : bm : bR : be : bp : []
+kwStateHash = bS : bt : ba : bt : be : bHash : []
+kwUTupleHash = bU : bT : bu : bp : bl : be : bHash : []
+kwUSumHash = bU : bS : bu : bm : bHash : []
+kwArrHead = bA : br : br : bH : be : ba : bd : []
+
+kwTypeHeadCo, kwConstraintHeadCo, kwTypeHeadRepCo, kwRepBoxedCo, kwRepBoxedLevCo :: List Binary
+kwTypeHeadCo = bt : by : bp : be : bH : be : ba : bd : []
+kwConstraintHeadCo = bc : bo : bn : bs : bt : br : ba : bi : bn : bt : bH : be : ba : bd : []
+kwTypeHeadRepCo = bt : by : bp : be : bH : be : ba : bd : bR : be : bp : []
+kwRepBoxedCo = br : be : bp : bB : bo : bx : be : bd : []
+kwRepBoxedLevCo = br : be : bp : bB : bo : bx : be : bd : bL : be : bv : []
+
+kwRepTupleCo, kwRepTupleNthCo, kwRepSumCo, kwRepSumNthCo, kwStatePrimCo, kwStatePrimDomCo :: List Binary
+kwRepTupleCo = br : be : bp : bT : bu : bp : bl : be : []
+kwRepTupleNthCo = br : be : bp : bT : bu : bp : bl : be : bN : bt : bh : []
+kwRepSumCo = br : be : bp : bS : bu : bm : []
+kwRepSumNthCo = br : be : bp : bS : bu : bm : bN : bt : bh : []
+kwStatePrimCo = bs : bt : ba : bt : be : bP : br : bi : bm : []
+kwStatePrimDomCo = bs : bt : ba : bt : be : bP : br : bi : bm : bD : bo : bm : []
+
+kwUTupleCo, kwUTupleRepNthCo, kwUTupleElemNthCo, kwUSumCo, kwUSumRepNthCo, kwUSumElemNthCo :: List Binary
+kwUTupleCo = bu : bt : bu : bp : bl : be : bC : bo : []
+kwUTupleRepNthCo = bu : bt : bu : bp : bl : be : bR : be : bp : bN : bt : bh : []
+kwUTupleElemNthCo = bu : bt : bu : bp : bl : be : bE : bl : be : bm : bN : bt : bh : []
+kwUSumCo = bu : bs : bu : bm : bC : bo : []
+kwUSumRepNthCo = bu : bs : bu : bm : bR : be : bp : bN : bt : bh : []
+kwUSumElemNthCo = bu : bs : bu : bm : bE : bl : be : bm : bN : bt : bh : []
+
+kwUTupleRCo, kwUTupleElemRCo, kwUSumRCo, kwUSumElemRCo :: List Binary
+kwUTupleRCo = bu : bt : bu : bp : bl : be : bR : bC : bo : []
+kwUTupleElemRCo = bu : bt : bu : bp : bl : be : bE : bl : be : bm : bR : bC : bo : []
+kwUSumRCo = bu : bs : bu : bm : bR : bC : bo : []
+kwUSumElemRCo = bu : bs : bu : bm : bE : bl : be : bm : bR : bC : bo : []
+
+kwPrimOp1, kwPrimOp2, kwUTuple, kwCaseUTuple, kwUSum, kwCaseUSum :: List Binary
+kwPrimOp1 = bp : br : bi : bm : bo : bp : b1 : []
+kwPrimOp2 = bp : br : bi : bm : bo : bp : b2 : []
+kwUTuple = bu : bt : bu : bp : bl : be : []
+kwCaseUTuple = bc : ba : bs : be : bU : bT : bu : bp : bl : be : []
+kwUSum = bu : bs : bu : bm : []
+kwCaseUSum = bc : ba : bs : be : bU : bS : bu : bm : []
+
+kwOpAdd, kwOpSub, kwOpMul, kwOpAnd, kwOpOr, kwOpXor :: List Binary
+kwOpAdd = ba : bd : bd : []
+kwOpSub = bs : bu : bb : []
+kwOpMul = bm : bu : bl : []
+kwOpAnd = ba : bn : bd : []
+kwOpOr = bo : br : []
+kwOpXor = bx : bo : br : []
+
+kwOpEq, kwOpNe, kwOpLt, kwOpLe, kwOpGt, kwOpGe :: List Binary
+kwOpEq = be : bq : []
+kwOpNe = bn : be : []
+kwOpLt = bl : bt : []
+kwOpLe = bl : be : []
+kwOpGt = bg : bt : []
+kwOpGe = bg : be : []
+
+kwOpIntNeg, kwOpWordNot, kwOpInt2Word, kwOpWord2Int, kwOpOrd :: List Binary
+kwOpIntNeg = bi : bn : bt : bN : be : bg : []
+kwOpWordNot = bw : bo : br : bd : bN : bo : bt : []
+kwOpInt2Word = bi : bn : bt : b2 : bW : bo : br : bd : []
+kwOpWord2Int = bw : bo : br : bd : b2 : bI : bn : bt : []
+kwOpOrd = bo : br : bd : []
+
+kwOpIntSNeg, kwOpIntToIntS, kwOpIntSToInt, kwOpIntSToWordS :: List Binary
+kwOpIntSNeg = bi : bn : bt : bS : bN : be : bg : []
+kwOpIntToIntS = bi : bn : bt : bT : bo : bI : bn : bt : bS : []
+kwOpIntSToInt = bi : bn : bt : bS : bT : bo : bI : bn : bt : []
+kwOpIntSToWordS = bi : bn : bt : bS : bT : bo : bW : bo : br : bd : bS : []
+
+kwOpWordSNot, kwOpWordToWordS, kwOpWordSToWord, kwOpWordSToIntS :: List Binary
+kwOpWordSNot = bw : bo : br : bd : bS : bN : bo : bt : []
+kwOpWordToWordS = bw : bo : br : bd : bT : bo : bW : bo : br : bd : bS : []
+kwOpWordSToWord = bw : bo : br : bd : bS : bT : bo : bW : bo : br : bd : []
+kwOpWordSToIntS = bw : bo : br : bd : bS : bT : bo : bI : bn : bt : bS : []
+
+kwOpFloatToWord32, kwOpWord32ToFloat, kwOpDoubleToWord64, kwOpWord64ToDouble :: List Binary
+kwOpFloatToWord32 = bf : bl : bo : ba : bt : bT : bo : bW : bo : br : bd : b3 : b2 : []
+kwOpWord32ToFloat = bw : bo : br : bd : b3 : b2 : bT : bo : bF : bl : bo : ba : bt : []
+kwOpDoubleToWord64 = bd : bo : bu : bb : bl : be : bT : bo : bW : bo : br : bd : b6 : b4 : []
+kwOpWord64ToDouble = bw : bo : br : bd : b6 : b4 : bT : bo : bD : bo : bu : bb : bl : be : []
+
+kwOpIntArith, kwOpIntCmp, kwOpWordArith, kwOpWordBit, kwOpWordCmp :: List Binary
+kwOpIntArith = bi : bn : bt : bA : br : bi : bt : bh : []
+kwOpIntCmp = bi : bn : bt : bC : bm : bp : []
+kwOpWordArith = bw : bo : br : bd : bA : br : bi : bt : bh : []
+kwOpWordBit = bw : bo : br : bd : bB : bi : bt : []
+kwOpWordCmp = bw : bo : br : bd : bC : bm : bp : []
+
+kwOpIntSArith, kwOpIntSCmp, kwOpWordSArith, kwOpWordSBit, kwOpWordSCmp :: List Binary
+kwOpIntSArith = bi : bn : bt : bS : bA : br : bi : bt : bh : []
+kwOpIntSCmp = bi : bn : bt : bS : bC : bm : bp : []
+kwOpWordSArith = bw : bo : br : bd : bS : bA : br : bi : bt : bh : []
+kwOpWordSBit = bw : bo : br : bd : bS : bB : bi : bt : []
+kwOpWordSCmp = bw : bo : br : bd : bS : bC : bm : bp : []
+
+kwOpCharCmp, kwOpAddrPlus, kwOpAddrMinus, kwOpAddrCmp, kwOpFloatCmp, kwOpDoubleCmp :: List Binary
+kwOpCharCmp = bc : bh : ba : br : bC : bm : bp : []
+kwOpAddrPlus = ba : bd : bd : br : bP : bl : bu : bs : []
+kwOpAddrMinus = ba : bd : bd : br : bM : bi : bn : bu : bs : []
+kwOpAddrCmp = ba : bd : bd : br : bC : bm : bp : []
+kwOpFloatCmp = bf : bl : bo : ba : bt : bC : bm : bp : []
+kwOpDoubleCmp = bd : bo : bu : bb : bl : be : bC : bm : bp : []
 
 kwCodata :: List Binary
 kwCodata = bc : bo : bd : ba : bt : ba : []
@@ -1073,6 +1235,15 @@ samePrimTy PFloat PFloat = True
 samePrimTy PDouble PDouble = True
 samePrimTy PByteArray PByteArray = True
 samePrimTy PUnit PUnit = True
+samePrimTy PAddr PAddr = True
+samePrimTy PInt8 PInt8 = True
+samePrimTy PInt16 PInt16 = True
+samePrimTy PInt32 PInt32 = True
+samePrimTy PInt64 PInt64 = True
+samePrimTy PWord8 PWord8 = True
+samePrimTy PWord16 PWord16 = True
+samePrimTy PWord32 PWord32 = True
+samePrimTy PWord64 PWord64 = True
 samePrimTy _ _ = False
 
 eatOptionalSemi :: List Token -> List Token
@@ -1108,7 +1279,17 @@ parseUnliftedRep (TokUpper nm : ts)
     | isKw kwFloatRep nm = ParseOk (MkStep FloatRep ts)
     | isKw kwDoubleRep nm = ParseOk (MkStep DoubleRep ts)
     | isKw kwBoxedUnliftedRep nm = ParseOk (MkStep BoxedUnliftedRep ts)
+    | isKw kwZeroBitRep nm = ParseOk (MkStep ZeroBitRep ts)
     | isKw kwLiftedSoloRep nm = ParseOk (MkStep LiftedSoloRep ts)
+    | isKw kwAddrRep nm = ParseOk (MkStep AddrRep ts)
+    | isKw kwInt8Rep nm = ParseOk (MkStep Int8Rep ts)
+    | isKw kwInt16Rep nm = ParseOk (MkStep Int16Rep ts)
+    | isKw kwInt32Rep nm = ParseOk (MkStep Int32Rep ts)
+    | isKw kwInt64Rep nm = ParseOk (MkStep Int64Rep ts)
+    | isKw kwWord8Rep nm = ParseOk (MkStep Word8Rep ts)
+    | isKw kwWord16Rep nm = ParseOk (MkStep Word16Rep ts)
+    | isKw kwWord32Rep nm = ParseOk (MkStep Word32Rep ts)
+    | isKw kwWord64Rep nm = ParseOk (MkStep Word64Rep ts)
     | otherwise = ParseErr (ErrUnexpectedTok (TokUpper nm))
 parseUnliftedRep (t : _) = ParseErr (ErrUnexpectedTok t)
 parseUnliftedRep [] = ParseErr ErrUnexpectedEof
@@ -1149,6 +1330,146 @@ parseIntWidth (TokNum n : ts) = case n of
 parseIntWidth (t : _) = ParseErr (ErrUnexpectedTok t)
 parseIntWidth [] = ParseErr ErrUnexpectedEof
 
+-- | Read a fixed primitive bit width (8, 16, 32, or 64).
+parseBitWidth :: List Token -> ParseResult (Step BitWidth)
+parseBitWidth (TokNum n : ts) = case n of
+    B2 (B1 (B1 BZero)) -> ParseOk (MkStep W8 ts)
+    B2 (B1 (B1 (B1 BZero))) -> ParseOk (MkStep W16 ts)
+    B2 (B1 (B1 (B1 (B1 BZero)))) -> ParseOk (MkStep W32 ts)
+    B2 (B1 (B1 (B1 (B1 (B1 BZero))))) -> ParseOk (MkStep W64 ts)
+    _ -> ParseErr (ErrBadIntWidth n)
+parseBitWidth (t : _) = ParseErr (ErrUnexpectedTok t)
+parseBitWidth [] = ParseErr ErrUnexpectedEof
+
+parseArithOp :: List Token -> ParseResult (Step ArithOp)
+parseArithOp (TokLower nm : ts)
+    | isKw kwOpAdd nm = ParseOk (MkStep ArithAdd ts)
+    | isKw kwOpSub nm = ParseOk (MkStep ArithSub ts)
+    | isKw kwOpMul nm = ParseOk (MkStep ArithMul ts)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parseArithOp (t : _) = ParseErr (ErrUnexpectedTok t)
+parseArithOp [] = ParseErr ErrUnexpectedEof
+
+parseBitOp :: List Token -> ParseResult (Step BitOp)
+parseBitOp (TokLower nm : ts)
+    | isKw kwOpAnd nm = ParseOk (MkStep BitAnd ts)
+    | isKw kwOpOr nm = ParseOk (MkStep BitOr ts)
+    | isKw kwOpXor nm = ParseOk (MkStep BitXor ts)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parseBitOp (t : _) = ParseErr (ErrUnexpectedTok t)
+parseBitOp [] = ParseErr ErrUnexpectedEof
+
+parseCmpOp :: List Token -> ParseResult (Step CmpOp)
+parseCmpOp (TokLower nm : ts)
+    | isKw kwOpEq nm = ParseOk (MkStep CmpEq ts)
+    | isKw kwOpNe nm = ParseOk (MkStep CmpNe ts)
+    | isKw kwOpLt nm = ParseOk (MkStep CmpLt ts)
+    | isKw kwOpLe nm = ParseOk (MkStep CmpLe ts)
+    | isKw kwOpGt nm = ParseOk (MkStep CmpGt ts)
+    | isKw kwOpGe nm = ParseOk (MkStep CmpGe ts)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parseCmpOp (t : _) = ParseErr (ErrUnexpectedTok t)
+parseCmpOp [] = ParseErr ErrUnexpectedEof
+
+parsePrimOp1 :: List Token -> ParseResult (Step PrimOp1)
+parsePrimOp1 (TokLower nm : ts)
+    | isKw kwOpIntNeg nm = ParseOk (MkStep OpIntNeg ts)
+    | isKw kwOpWordNot nm = ParseOk (MkStep OpWordNot ts)
+    | isKw kwOpInt2Word nm = ParseOk (MkStep OpInt2Word ts)
+    | isKw kwOpWord2Int nm = ParseOk (MkStep OpWord2Int ts)
+    | isKw kwOpOrd nm = ParseOk (MkStep OpOrd ts)
+    | isKw kwOpIntSNeg nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpIntSNeg w) ts1)
+    | isKw kwOpIntToIntS nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpIntToIntS w) ts1)
+    | isKw kwOpIntSToInt nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpIntSToInt w) ts1)
+    | isKw kwOpIntSToWordS nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpIntSToWordS w) ts1)
+    | isKw kwOpWordSNot nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpWordSNot w) ts1)
+    | isKw kwOpWordToWordS nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpWordToWordS w) ts1)
+    | isKw kwOpWordSToWord nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpWordSToWord w) ts1)
+    | isKw kwOpWordSToIntS nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> ParseOk (MkStep (OpWordSToIntS w) ts1)
+    | isKw kwOpFloatToWord32 nm = ParseOk (MkStep OpFloatToWord32 ts)
+    | isKw kwOpWord32ToFloat nm = ParseOk (MkStep OpWord32ToFloat ts)
+    | isKw kwOpDoubleToWord64 nm = ParseOk (MkStep OpDoubleToWord64 ts)
+    | isKw kwOpWord64ToDouble nm = ParseOk (MkStep OpWord64ToDouble ts)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parsePrimOp1 (t : _) = ParseErr (ErrUnexpectedTok t)
+parsePrimOp1 [] = ParseErr ErrUnexpectedEof
+
+parsePrimOp2 :: List Token -> ParseResult (Step PrimOp2)
+parsePrimOp2 (TokLower nm : ts)
+    | isKw kwOpIntArith nm = case parseArithOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpIntArith o) ts1)
+    | isKw kwOpIntCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpIntCmp o) ts1)
+    | isKw kwOpWordArith nm = case parseArithOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpWordArith o) ts1)
+    | isKw kwOpWordBit nm = case parseBitOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpWordBit o) ts1)
+    | isKw kwOpWordCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpWordCmp o) ts1)
+    | isKw kwOpIntSArith nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> case parseArithOp ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep o ts2) -> ParseOk (MkStep (OpIntSArith w o) ts2)
+    | isKw kwOpIntSCmp nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> case parseCmpOp ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep o ts2) -> ParseOk (MkStep (OpIntSCmp w o) ts2)
+    | isKw kwOpWordSArith nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> case parseArithOp ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep o ts2) -> ParseOk (MkStep (OpWordSArith w o) ts2)
+    | isKw kwOpWordSBit nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> case parseBitOp ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep o ts2) -> ParseOk (MkStep (OpWordSBit w o) ts2)
+    | isKw kwOpWordSCmp nm = case parseBitWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep w ts1) -> case parseCmpOp ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep o ts2) -> ParseOk (MkStep (OpWordSCmp w o) ts2)
+    | isKw kwOpCharCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpCharCmp o) ts1)
+    | isKw kwOpAddrPlus nm = ParseOk (MkStep OpAddrPlus ts)
+    | isKw kwOpAddrMinus nm = ParseOk (MkStep OpAddrMinus ts)
+    | isKw kwOpAddrCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpAddrCmp o) ts1)
+    | isKw kwOpFloatCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpFloatCmp o) ts1)
+    | isKw kwOpDoubleCmp nm = case parseCmpOp ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep o ts1) -> ParseOk (MkStep (OpDoubleCmp o) ts1)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parsePrimOp2 (t : _) = ParseErr (ErrUnexpectedTok t)
+parsePrimOp2 [] = ParseErr ErrUnexpectedEof
+
 parsePrimLit :: List Token -> ParseResult (Step PrimLit)
 parsePrimLit (TokKwLit : TokLower nm : ts)
     | isKw kwLitUnit nm = ParseOk (MkStep LUnit ts)
@@ -1162,6 +1483,27 @@ parsePrimLit (TokKwLit : TokLower nm : TokNum n : ts)
     | isKw kwLitFloat nm = ParseOk (MkStep (LFloat (Bits32 n)) ts)
     | isKw kwLitDouble nm = ParseOk (MkStep (LDouble (Bits64 n)) ts)
     | isKw kwLitBigNat nm = ParseOk (MkStep (LBigNat n) ts)
+    | isKw kwLitAddr nm = ParseOk (MkStep (LAddr n) ts)
+    | isKw kwLitInt8 nm = ParseOk (MkStep (LInt8 (Nonnegative n)) ts)
+    | isKw kwLitNeg8 nm = case n of
+        BZero -> ParseErr (ErrUnexpectedTok (TokNum BZero))
+        _ -> ParseOk (MkStep (LInt8 (Negative (predBin n))) ts)
+    | isKw kwLitInt16 nm = ParseOk (MkStep (LInt16 (Nonnegative n)) ts)
+    | isKw kwLitNeg16 nm = case n of
+        BZero -> ParseErr (ErrUnexpectedTok (TokNum BZero))
+        _ -> ParseOk (MkStep (LInt16 (Negative (predBin n))) ts)
+    | isKw kwLitInt32 nm = ParseOk (MkStep (LInt32 (Nonnegative n)) ts)
+    | isKw kwLitNeg32 nm = case n of
+        BZero -> ParseErr (ErrUnexpectedTok (TokNum BZero))
+        _ -> ParseOk (MkStep (LInt32 (Negative (predBin n))) ts)
+    | isKw kwLitInt64 nm = ParseOk (MkStep (LInt64 (Nonnegative n)) ts)
+    | isKw kwLitNeg64 nm = case n of
+        BZero -> ParseErr (ErrUnexpectedTok (TokNum BZero))
+        _ -> ParseOk (MkStep (LInt64 (Negative (predBin n))) ts)
+    | isKw kwLitWord8 nm = ParseOk (MkStep (LWord8 n) ts)
+    | isKw kwLitWord16 nm = ParseOk (MkStep (LWord16 n) ts)
+    | isKw kwLitWord32 nm = ParseOk (MkStep (LWord32 n) ts)
+    | isKw kwLitWord64 nm = ParseOk (MkStep (LWord64 n) ts)
     | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
 parsePrimLit (t : _) = ParseErr (ErrUnexpectedTok t)
 parsePrimLit [] = ParseErr ErrUnexpectedEof
@@ -1179,6 +1521,12 @@ isKindParenPrefix (TokKwUnboxed : _) = True
 isKindParenPrefix (TokKwKTy : _) = True
 isKindParenPrefix (TokKwKCoFun : _) = True
 isKindParenPrefix (TokKwForeach : _) = True
+isKindParenPrefix (TokUpper nm : _)
+    | isKw kwTYPE nm = True
+    | isKw kwCONSTRAINT nm = True
+    | isKw kwKSort nm = True
+    | isKw kwKTyHead nm = True
+    | otherwise = False
 isKindParenPrefix (TokLParen : ts) = isKindParenPrefix ts
 isKindParenPrefix _ = False
 
@@ -1294,6 +1642,37 @@ parseKind (Succ f) (TokKwKTy : ts) = case parseTyAtom f ts of
             ParseErr err -> ParseErr err
             ParseOk (MkStep k2 ts3) -> ParseOk (MkStep (sKArr (SKTy t) k2) ts3)
         _ -> ParseOk (MkStep (SKTy t) ts1)
+parseKind (Succ f) (TokUpper nm : ts)
+    | isKw kwTYPE nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> case ts1 of
+            TokArrow : ts2 -> case parseKind f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep k2 ts3) -> ParseOk (MkStep (sKArr (SKTypeHead SortType r) k2) ts3)
+            _ -> ParseOk (MkStep (SKTypeHead SortType r) ts1)
+    | isKw kwCONSTRAINT nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> case ts1 of
+            TokArrow : ts2 -> case parseKind f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep k2 ts3) -> ParseOk (MkStep (sKArr (SKTypeHead SortConstraint r) k2) ts3)
+            _ -> ParseOk (MkStep (SKTypeHead SortConstraint r) ts1)
+    | isKw kwKSort nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep h ts1) -> case ts1 of
+            TokArrow : ts2 -> case parseKind f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep k2 ts3) -> ParseOk (MkStep (sKArr (SKSort h) k2) ts3)
+            _ -> ParseOk (MkStep (SKSort h) ts1)
+    | isKw kwKTyHead nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep h ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep a ts2) -> case ts2 of
+                TokArrow : ts3 -> case parseKind f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep k2 ts4) -> ParseOk (MkStep (sKArr (SKTyHead h a) k2) ts4)
+                _ -> ParseOk (MkStep (SKTyHead h a) ts2)
 parseKind (Succ f) (TokLParen : ts) = case isKindParenPrefix ts of
     True -> case parseKind f ts of
         ParseErr err -> ParseErr err
@@ -1327,6 +1706,21 @@ parseKindAtom _ (TokKwUnboxed : ts) = case parseUnliftedRep ts of
 parseKindAtom (Succ f) (TokKwKTy : ts) = case parseTyAtom f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep t ts1) -> ParseOk (MkStep (SKTy t) ts1)
+parseKindAtom (Succ f) (TokUpper nm : ts)
+    | isKw kwTYPE nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (SKTypeHead SortType r) ts1)
+    | isKw kwCONSTRAINT nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (SKTypeHead SortConstraint r) ts1)
+    | isKw kwKSort nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep h ts1) -> ParseOk (MkStep (SKSort h) ts1)
+    | isKw kwKTyHead nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep h ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep a ts2) -> ParseOk (MkStep (SKTyHead h a) ts2)
 parseKindAtom (Succ f) (TokLParen : ts) = case parseKind f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep k ts1) -> case expectTok TokRParen ts1 of
@@ -1819,6 +2213,48 @@ parseTyApp (Succ f) (TokUpper nm : ts)
             ParseOk (MkStep i ts1) -> case parseTyAtom f ts1 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep fn ts2) -> ParseOk (MkStep (STDelayed SortExtSize mf i fn) ts2)
+    | isKw kwTYPE nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (STTypeHead SortType r) ts1)
+    | isKw kwCONSTRAINT nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (STTypeHead SortConstraint r) ts1)
+    | isKw kwBoxedRep nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep l ts1) -> ParseOk (MkStep (STRepBoxed l) ts1)
+    | isKw kwTupleRep nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> ParseOk (MkStep (STRepTuple rs) ts1)
+    | isKw kwSumRep nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> ParseOk (MkStep (STRepSum rs) ts1)
+    | isKw kwStateHash nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep s ts1) -> ParseOk (MkStep (STStatePrim s) ts1)
+    | isKw kwUTupleHash nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceTys f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep as ts2) -> ParseOk (MkStep (STUnboxedTuple rs as) ts2)
+    | isKw kwUSumHash nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceTys f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep as ts2) -> ParseOk (MkStep (STUnboxedSum rs as) ts2)
+    | isKw kwArrHead nm = case parseModeDefaultP ts of
+        MkStep tm ts0 -> case parseTyAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mf ts1) -> case parseTyAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts2) -> case parseTyAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep h1 ts3) -> case parseTyAtom f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep h2 ts4) -> case parseTyAtom f ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep a ts5) -> case parseTyAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts6) -> ParseOk (MkStep (STArrHead tm mf mp h1 h2 a b) ts6)
 parseTyApp (Succ f) (TokQuote : TokUpper cname : ts) =
     case parseLeadingAtTys f ts of
         ParseErr err -> ParseErr err
@@ -1852,6 +2288,24 @@ parseTyAtom (Succ f) (TokUpper nm : ts)
     | isKw kwExtSize nm = ParseOk (MkStep STExtSize ts)
     | isKw kwSize0 nm = ParseOk (MkStep STSize0 ts)
     | isKw kwInfty nm = ParseOk (MkStep STSizeInfty ts)
+    | isKw kwSORT nm = ParseOk (MkStep STSort ts)
+    | isKw kwLevity nm = ParseOk (MkStep STLevity ts)
+    | isKw kwLifted nm = ParseOk (MkStep (STLevVal LevLifted) ts)
+    | isKw kwUnlifted nm = ParseOk (MkStep (STLevVal LevUnlifted) ts)
+    | isKw kwRuntimeRep nm = ParseOk (MkStep STRuntimeRep ts)
+    | isKw kwIntRep nm = ParseOk (MkStep (STRepScalar SIntRep) ts)
+    | isKw kwWordRep nm = ParseOk (MkStep (STRepScalar SWordRep) ts)
+    | isKw kwInt8Rep nm = ParseOk (MkStep (STRepScalar SInt8Rep) ts)
+    | isKw kwInt16Rep nm = ParseOk (MkStep (STRepScalar SInt16Rep) ts)
+    | isKw kwInt32Rep nm = ParseOk (MkStep (STRepScalar SInt32Rep) ts)
+    | isKw kwInt64Rep nm = ParseOk (MkStep (STRepScalar SInt64Rep) ts)
+    | isKw kwWord8Rep nm = ParseOk (MkStep (STRepScalar SWord8Rep) ts)
+    | isKw kwWord16Rep nm = ParseOk (MkStep (STRepScalar SWord16Rep) ts)
+    | isKw kwWord32Rep nm = ParseOk (MkStep (STRepScalar SWord32Rep) ts)
+    | isKw kwWord64Rep nm = ParseOk (MkStep (STRepScalar SWord64Rep) ts)
+    | isKw kwAddrRep nm = ParseOk (MkStep (STRepScalar SAddrRep) ts)
+    | isKw kwFloatRep nm = ParseOk (MkStep (STRepScalar SFloatRep) ts)
+    | isKw kwDoubleRep nm = ParseOk (MkStep (STRepScalar SDoubleRep) ts)
     | otherwise = ParseOk (MkStep (STCon nm) ts)
 parseTyAtom _ (TokPrimTy p : ts) = ParseOk (MkStep (STPrim p) ts)
 parseTyAtom _ (TokKwMatchability : ts) = ParseOk (MkStep STMatchability ts)
@@ -1938,6 +2392,24 @@ parseBraceCosBody (Succ f) ts = case parseCo f ts of
         TokSemi : ts2 -> case parseBraceCosBody f ts2 of
             ParseErr err -> ParseErr err
             ParseOk (MkStep more ts3) -> ParseOk (MkStep (c : more) ts3)
+        _ -> ParseErr (ErrExpectedTok TokSemi)
+
+parseBraceRCos :: Nat -> List Token -> ParseResult (Step (List SRCo))
+parseBraceRCos Zero _ = ParseErr ErrParseFuel
+parseBraceRCos (Succ f) (TokLBrace : ts) = parseBraceRCosBody f ts
+parseBraceRCos _ (t : _) = ParseErr (ErrUnexpectedTok t)
+parseBraceRCos _ [] = ParseErr ErrUnexpectedEof
+
+parseBraceRCosBody :: Nat -> List Token -> ParseResult (Step (List SRCo))
+parseBraceRCosBody Zero _ = ParseErr ErrParseFuel
+parseBraceRCosBody _ (TokRBrace : ts) = ParseOk (MkStep [] ts)
+parseBraceRCosBody (Succ f) ts = case parseRCo f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep r ts1) -> case ts1 of
+        TokRBrace : ts2 -> ParseOk (MkStep (r : []) ts2)
+        TokSemi : ts2 -> case parseBraceRCosBody f ts2 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep more ts3) -> ParseOk (MkStep (r : more) ts3)
         _ -> ParseErr (ErrExpectedTok TokSemi)
 
 parseOneRArg :: Nat -> List Token -> ParseResult (Step SRArg)
@@ -2764,6 +3236,79 @@ parseCo (Succ f) (TokLower nm : ts)
     | isKw kwSizeArrCodCo nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoSizeArrCod c) ts1)
+    | isKw kwTypeHeadCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoTypeHead SortType c) ts1)
+    | isKw kwConstraintHeadCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoTypeHead SortConstraint c) ts1)
+    | isKw kwTypeHeadRepCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoTypeHeadRep c) ts1)
+    | isKw kwRepBoxedCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoRepBoxed c) ts1)
+    | isKw kwRepBoxedLevCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoRepBoxedLev c) ts1)
+    | isKw kwRepTupleCo nm = case parseBraceCos f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep cs ts1) -> ParseOk (MkStep (SCoRepTuple cs) ts1)
+    | isKw kwRepTupleNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoRepTupleNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwRepSumCo nm = case parseBraceCos f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep cs ts1) -> ParseOk (MkStep (SCoRepSum cs) ts1)
+    | isKw kwRepSumNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoRepSumNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwStatePrimCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoStatePrim c) ts1)
+    | isKw kwStatePrimDomCo nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoStatePrimDom c) ts1)
+    | isKw kwUTupleCo nm = case parseBraceCos f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep crs ts1) -> case parseBraceCos f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep cas ts2) -> ParseOk (MkStep (SCoUTuple crs cas) ts2)
+    | isKw kwUTupleRepNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoUTupleRepNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwUTupleElemNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoUTupleElemNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwUSumCo nm = case parseBraceCos f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep crs ts1) -> case parseBraceCos f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep cas ts2) -> ParseOk (MkStep (SCoUSum crs cas) ts2)
+    | isKw kwUSumRepNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoUSumRepNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwUSumElemNthCo nm = case ts of
+        TokNum n : ts1 -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c ts2) -> ParseOk (MkStep (SCoUSumElemNth (binToNat n) c) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
     | otherwise = ParseOk (MkStep (SCoVar nm) ts)
 parseCo _ (t : _) = ParseErr (ErrUnexpectedTok t)
 parseCo _ [] = ParseErr ErrUnexpectedEof
@@ -3137,6 +3682,28 @@ parseRCo (Succ f) (TokLower nm : ts)
     | isKw kwSizeArrCod nm = case parseRCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep r ts1) -> ParseOk (MkStep (SRCoSizeArrCod r) ts1)
+    | isKw kwUTupleRCo nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceRCos f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep rcos ts2) -> ParseOk (MkStep (SRCoUTuple rs rcos) ts2)
+    | isKw kwUTupleElemRCo nm = case ts of
+        TokNum n : ts1 -> case parseRCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep r ts2) -> ParseOk (MkStep (SRCoUTupleElem (binToNat n) r) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
+    | isKw kwUSumRCo nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceRCos f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep rcos ts2) -> ParseOk (MkStep (SRCoUSum rs rcos) ts2)
+    | isKw kwUSumElemRCo nm = case ts of
+        TokNum n : ts1 -> case parseRCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep r ts2) -> ParseOk (MkStep (SRCoUSumElem (binToNat n) r) ts2)
+        t : _ -> ParseErr (ErrUnexpectedTok t)
+        [] -> ParseErr ErrUnexpectedEof
     | otherwise = ParseOk (MkStep (SRCoVar nm) ts)
 parseRCo _ (t : _) = ParseErr (ErrUnexpectedTok t)
 parseRCo _ [] = ParseErr ErrUnexpectedEof
@@ -4494,6 +5061,53 @@ parseExprAtom (Succ f) (TokAt : TokLower nm : ts)
             ParseOk (MkStep left ts2) -> case parseExprAtom f ts2 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep right ts3) -> ParseOk (MkStep (SEIntAdd width left right) ts3)
+    | isKw kwPrimOp1 nm = case parseIntWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep width ts1) -> case parsePrimOp1 ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep op ts2) -> case parseExprAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep a ts3) -> ParseOk (MkStep (SEPrimOp1 width op a) ts3)
+    | isKw kwPrimOp2 nm = case parseIntWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep width ts1) -> case parsePrimOp2 ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep op ts2) -> case parseExprAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep a ts3) -> case parseExprAtom f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep b ts4) -> ParseOk (MkStep (SEPrimOp2 width op a b) ts4)
+    | isKw kwUTuple nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceTys f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep as ts2) -> case parseBraceExprs f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep es ts3) -> ParseOk (MkStep (SEUTuple rs as es) ts3)
+    | isKw kwCaseUTuple nm = case parseExprAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep e ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep r ts2) -> case parseExprAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep arm ts3) -> ParseOk (MkStep (SECaseUTuple e r arm) ts3)
+    | isKw kwUSum nm = case parseBraceTys f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep rs ts1) -> case parseBraceTys f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep as ts2) -> case ts2 of
+                TokNum n : ts3 -> case parseExprAtom f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep e ts4) -> ParseOk (MkStep (SEUSum rs as (binToNat n) e) ts4)
+                t : _ -> ParseErr (ErrUnexpectedTok t)
+                [] -> ParseErr ErrUnexpectedEof
+    | isKw kwCaseUSum nm = case parseExprAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep e ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep r ts2) -> case parseBraceExprs f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep arms ts3) -> ParseOk (MkStep (SECaseUSum e r arms) ts3)
 parseExprAtom _ (TokLower nm : ts) = ParseOk (MkStep (SEVar nm) ts)
 parseExprAtom _ (TokUpper cname : ts)
     | isKw kwSize0 cname = ParseOk (MkStep SESize0 ts)

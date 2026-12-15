@@ -25,14 +25,14 @@ import GHC.List (List)
 
 -- | The argument of the identity replacement of an entry.
 idK :: Entry -> RArg
-idK (EType k) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-idK (ETerm a) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-idK (ERet a) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-idK (ETypeR a) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+idK (EType k) = RANom (CoRefl TMatchability)
+idK (ETerm a) = RANom (CoRefl TMatchability)
+idK (ERet a) = RANom (CoRefl TMatchability)
+idK (ETypeR a) = RANom (CoRefl TMatchability)
 idK (ECoer t1 t2) = RANom (CoVar Zero)
 idK (ECoerR t1 t2) = RARep (RCoVar Zero)
-idK (ESizeOrd p) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-idK (ESizeSub a b) = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+idK (ESizeOrd p) = RANom (CoRefl TMatchability)
+idK (ESizeSub a b) = RANom (CoRefl TMatchability)
 
 -- | The expression of the identity replacement of an entry.
 idE :: Entry -> Expr
@@ -40,10 +40,10 @@ idE (EType k) = EVar Zero
 idE (ETerm a) = EVar Zero
 idE (ERet a) = EVar Zero
 idE (ETypeR a) = EVar Zero
-idE (ECoer t1 t2) = ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-idE (ECoerR t1 t2) = ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-idE (ESizeOrd p) = ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-idE (ESizeSub a b) = ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+idE (ECoer t1 t2) = ETy TMatchability
+idE (ECoerR t1 t2) = ETy TMatchability
+idE (ESizeOrd p) = ETy TMatchability
+idE (ESizeSub a b) = ETy TMatchability
 
 -- | The identity list of a context. See Note [The identity typed list].
 idSL :: List Entry -> SubList

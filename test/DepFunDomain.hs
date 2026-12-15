@@ -22,13 +22,13 @@ domain :: Ty -> Ty
 domain m = TApp (TCon Zero) m
 
 witnessKind :: Ty -> Kind
-witnessKind m = KFun matchableTy (KTy (TApp (TCon Zero) m)) KType
+witnessKind m = KFun matchableTy (kVal (TApp (TCon Zero) m)) kType
 
 schema :: Ty -> Ty
-schema m = TExists ExplicitExists (KFun matchableTy (KTy (TApp (TCon Zero) m)) KType) TMatchability
+schema m = TExists ExplicitExists (KFun matchableTy (kVal (TApp (TCon Zero) m)) kType) TMatchability
 
 sig :: Sig
-sig = [MkDecl [KTy TMatchability] [MkCon []], MkDecl [KTy (TApp (TCon Zero) matchableTy)] [], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
+sig = [MkDecl [kVal TMatchability] [MkCon []], MkDecl [kVal (TApp (TCon Zero) matchableTy)] [], MkDecl [kVal TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
 
 witness :: Ty
 witness = TCon (Succ Zero)
@@ -46,7 +46,7 @@ recover s co w e = case wfSig s of
         let cr = checkRolesOf s ws
          in case rcoSynth s cr [] co of
                 Just (RCoSynth (TAll ModeP (TTm (EMatch Unmatchable)) k1 b1) (TAll ModeP (TTm (EMatch Unmatchable)) k2 b2) dg) ->
-                    case (checkKind s cr [] (TAll ModeP unmatchableTy k2 b2) KType, checkKind s cr [] w k1, check s cr [] e (instTy b1 w)) of
+                    case (checkKind s cr [] (TAll ModeP unmatchableTy k2 b2) kType, checkKind s cr [] w k1, check s cr [] e (instTy b1 w)) of
                         (Just target, Just kw, Just de) -> case transportScoped s k1 k2 b2 co w e ws dg target kw de of
                             PackageView (Is w2) (Is e2) kw2 de2 Refl -> kindSize kw2 > 0 && derivSize de2 > 0 && w2 == TCast w (KCoSym (KCoAllDom (RCoSym co))) && eraseTerm e2 == eraseTerm e && isJust (check s cr [] e2 (instTy b2 w2))
                         _ -> False
@@ -69,10 +69,10 @@ domainTests =
             _ -> False
         )
     , ("index-domain transport recovers the actual witness and suspended value", recover sig scoped witness (EMatch Unmatchable))
-    , ("non-index domain evidence is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoRefl (TTm (EMatch Matchable)))) (KCoRefl KType)) (CoRefl TMatchability))))))
-    , ("a nonlifted constant payload is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
+    , ("non-index domain evidence is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoRefl (TTm (EMatch Matchable)))) (KCoRefl kType)) (CoRefl TMatchability))))))
+    , ("a nonlifted constant payload is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl kType)) (CoRefl (TPrim PInt)))))))
     ]
   where
     domCo = CoCon Zero [flagCo]
-    scoped = RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl KType)) (CoRefl TMatchability))
+    scoped = RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl kType)) (CoRefl TMatchability))
     forallAt m = TAll ModeP unmatchableTy (witnessKind m) TMatchability

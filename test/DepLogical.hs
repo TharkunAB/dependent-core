@@ -29,7 +29,7 @@ import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedCompleteResult (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (derivSize)
-import DHCore.Dep.Fresh (FreshTy (..), FreshTyView (..), LetIndexOk (..), Neq (..), fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTPrim, fTyTTm, fTyVar, freshTyView)
+import DHCore.Dep.Fresh (FreshTy (..), FreshTyView (..), LetIndexOk (..), Neq (..), fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTPrim, fTyTTm, fTyTypeHeadLifted, fTyVar, freshTyView)
 import DHCore.Dep.Logical (
     CanonicalData (..),
     CanonicalMatch (..),
@@ -79,25 +79,35 @@ import DHCore.Dep.Logical (
     voidSig (..),
     wfVoidSig,
  )
+import DHCore.Dep.Logical.Typing (LogicalRuntimeTypeH (..))
 import DHCore.Dep.Logical.TypingBridge (
     logicalHasTypeToLogicalModeOkClosed,
     logicalModeOkToLogicalHasType,
  )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Found (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd, lookupAt)
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Found (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..), TypeRetKind (..), lookupAlgInd, lookupAt)
 import DHCore.Dep.Step (Star (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    kType,
+    kVal,
+    tArrLifted,
     tConApp (..),
  )
 import DHCore.Dep.Typing (
@@ -113,7 +123,9 @@ import DHCore.Dep.Typing (
     RCoHas (..),
     SlotMultsOk (..),
     WfKind (..),
+    WfKindValHead (..),
     WfResultKind (..),
+    liftedResult,
  )
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -168,25 +180,25 @@ type LogicalTestSig =
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl
-        [KType, KTy (TCon (Succ Zero))]
-        [ MkCon [SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
+        [KType, KVal (TCon (Succ Zero))]
+        [ MkCon [SEq (KVal (TCon (Succ Zero))) (KVal (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
         , MkCon
-            [ SEx (KTy (TCon (Succ Zero)))
-            , SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
+            [ SEx (KVal (TCon (Succ Zero)))
+            , SEq (KVal (TCon (Succ Zero))) (KVal (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
             , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
             , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
             ]
         ]
     , MkNewDecl [] (TCon (Succ Zero))
-    , MkNewDecl [KType] (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero))
+    , MkNewDecl [KType] (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
     , MkDecl [] [MkCon [SPrimField PInt]]
     , MkDecl
         [KType]
         [ MkCon [SField TMultMany (TVar Zero)]
-        , MkCon [SField TMultMany (TArr ModeP Unm TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
+        , MkCon [SField TMultMany (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
         ]
-    , MkDecl [KTy (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
-    , MkNewDecl [KTy (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
+    , MkDecl [KVal (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
+    , MkNewDecl [KVal (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
     , MkDecl [] [MkCon [SField TMultMany (TCon (Succ (Succ (Succ (Succ Zero)))))]]
     ]
 
@@ -202,9 +214,9 @@ sigPositiveExtra =
     [ MkDecl [] [MkCon []]
     , MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n2)]]
-    , MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0), SField TMultMany (tConApp n3 [TVar n1])]]
-    , MkDecl [KTy (TCon n2), KTy (TCon n2)] [MkCon [SEq (KTy (TCon n2)) (KTy (TCon n2)) (MkEqn (TVar n1) (TVar n0))]]
-    , MkDecl [KTy (TCon n2)] [MkCon [SField TMultMany (TCon n2), SEq (KTy (TCon n2)) (KTy (TCon n2)) (MkEqn (TVar n1) (TPro n2 n1 [] [TVar n0])), SField TMultMany (TCon n1)]]
+    , MkDecl [kType] [MkCon [], MkCon [SField TMultMany (TVar n0), SField TMultMany (tConApp n3 [TVar n1])]]
+    , MkDecl [kVal (TCon n2), kVal (TCon n2)] [MkCon [SEq (kVal (TCon n2)) (kVal (TCon n2)) (MkEqn (TVar n1) (TVar n0))]]
+    , MkDecl [kVal (TCon n2)] [MkCon [SField TMultMany (TCon n2), SEq (kVal (TCon n2)) (kVal (TCon n2)) (MkEqn (TVar n1) (TPro n2 n1 [] [TVar n0])), SField TMultMany (TCon n1)]]
     ]
 
 -- | Negative control: direct cyclic newtype @newtype Loop = MkLoop Loop@.
@@ -219,7 +231,7 @@ sigMutualCyclicNewtype = [MkNewDecl [] (TCon n1), MkNewDecl [] (TCon n0)]
 sigDoubleNegData :: Sig
 sigDoubleNegData =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP unm TMultMany (TArr ModeP unm TMultMany (TCon n1) (TCon n0)) (TCon n0))]]
+    , MkDecl [] [MkCon [SField TMultMany (tArrLifted ModeP unm TMultMany (tArrLifted ModeP unm TMultMany (TCon n1) (TCon n0)) (TCon n0))]]
     ]
 
 -- | Negative control: impredicative existential @data ExBad where MkExBad :: forall (b :: Type). (b ~ ExBad) => (b -> Void) -> ExBad@.
@@ -229,34 +241,34 @@ sigExKTypeBad =
     , MkDecl
         []
         [ MkCon
-            [ SEx KType
-            , SEq KType KType (MkEqn (TVar n0) (TCon n1))
-            , SField TMultMany (TArr ModeP unm TMultMany (TVar n1) (TCon n0))
+            [ SEx kType
+            , SEq kType kType (MkEqn (TVar n0) (TCon n1))
+            , SField TMultMany (tArrLifted ModeP unm TMultMany (TVar n1) (TCon n0))
             ]
         ]
     ]
 
 -- | Negative control: type family declaration @MkFamilyDecl@.
 sigFamilyDecl :: Sig
-sigFamilyDecl = [MkFamilyDecl [KType] ClosedEquations []]
+sigFamilyDecl = [MkFamilyDecl [kType] ClosedEquations []]
 
 -- | Negative control: GADT equality slot mentioning the datatype itself.
 sigSelfEqData :: Sig
 sigSelfEqData =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SEq KType KType (MkEqn (TCon n1) (TCon n0))]]
+    , MkDecl [] [MkCon [SEq kType kType (MkEqn (TCon n1) (TCon n0))]]
     ]
 
 -- | Negative control: higher-kinded parameter @data HK (f :: Type -> Type) = MkHK@.
 sigHigherKindParam :: Sig
-sigHigherKindParam = [MkDecl [KFun unm KType KType] [MkCon []]]
+sigHigherKindParam = [MkDecl [KFun unm kType kType] [MkCon []]]
 
 -- | Negative control: recursive newtype @Rec = MkRec (Rec -> Bool)@.
 sigWithRecNewtype :: Sig
 sigWithRecNewtype =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkNewDecl [] (TArr ModeP unm TMultMany (TCon n2) (TCon n1))
+    , MkNewDecl [] (tArrLifted ModeP unm TMultMany (TCon n2) (TCon n1))
     ]
 
 -- | Built test signature carrying its retained 'Sig', equality to 'LogicalTestSig', and 'LogicalWfSig'.
@@ -277,25 +289,25 @@ buildLogicalTestSig =
             , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
             , MkDecl [] [MkCon [], MkCon []]
             , MkDecl
-                [KType, KTy (TCon (Succ Zero))]
-                [ MkCon [SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
+                [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))]
+                [ MkCon [SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (MkEqn (TVar Zero) (TPro (Succ Zero) Zero [] []))]
                 , MkCon
-                    [ SEx (KTy (TCon (Succ Zero)))
-                    , SEq (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
+                    [ SEx (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero)))
+                    , SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (MkEqn (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]))
                     , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
                     , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
                     ]
                 ]
             , MkNewDecl [] (TCon (Succ Zero))
-            , MkNewDecl [KType] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+            , MkNewDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero))
             , MkDecl [] [MkCon [SPrimField PInt]]
             , MkDecl
-                [KType]
+                [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))]
                 [ MkCon [SField TMultMany (TVar Zero)]
-                , MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
+                , MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
                 ]
-            , MkDecl [KTy (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
-            , MkNewDecl [KTy (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
+            , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
+            , MkNewDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
             , MkDecl [] [MkCon [SField TMultMany (TCon (Succ (Succ (Succ (Succ Zero)))))]]
             ]
             Refl
@@ -341,11 +353,11 @@ lVec ::
         LogicalTestSig
         (Succ (Succ (Succ Zero)))
         ( MkDecl
-            [KType, KTy NatTy]
-            [ MkCon [SEq (KTy NatTy) (KTy NatTy) (MkEqn (TVar Zero) ProZ)]
+            [KType, KVal NatTy]
+            [ MkCon [SEq (KVal NatTy) (KVal NatTy) (MkEqn (TVar Zero) ProZ)]
             , MkCon
-                [ SEx (KTy NatTy)
-                , SEq (KTy NatTy) (KTy NatTy) (MkEqn (TVar (Succ Zero)) (ProS (TVar Zero)))
+                [ SEx (KVal NatTy)
+                , SEq (KVal NatTy) (KVal NatTy) (MkEqn (TVar (Succ Zero)) (ProS (TVar Zero)))
                 , SField TMultMany (TVar (Succ (Succ (Succ Zero))))
                 , SField TMultMany (tConApp (Succ (Succ (Succ Zero))) [TVar (Succ (Succ (Succ (Succ Zero)))), TVar (Succ (Succ Zero))])
                 ]
@@ -356,7 +368,7 @@ lVec = LThere (LThere (LThere LHere))
 lAge :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ Zero)))) (MkNewDecl [] NatTy)
 lAge = LThere (LThere (LThere (LThere LHere)))
 
-lEndo :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) (MkNewDecl [KType] (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero)))
+lEndo :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) (MkNewDecl [KType] (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero)))
 lEndo = LThere (LThere (LThere (LThere (LThere LHere))))
 
 lBoxInt :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (MkDecl [] [MkCon [SPrimField PInt]])
@@ -365,17 +377,18 @@ lBoxInt = LThere (LThere (LThere (LThere (LThere (LThere LHere)))))
 -- | Level-1 polymorphic identity: @/\(a :: Type). \(x :: a). x@.
 type IdPolyE = ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
 
-type IdPolyTy = TAll ModeP Unm KType (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero))
+type IdPolyTy = TAll ModeP Unm KType (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
 
 dIdPoly :: LogicalHasType LogicalTestSig g L1 IdPolyE IdPolyTy
 dIdPoly =
     LTyTLamType
-        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+        (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
         ( LTyLam
             KMultMany
             (LKVarT EHere)
             (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
             (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+            (LLiftedResultH (LK0To1 (LKVarT EHere)))
         )
 
 -- | Test 1: Level-1 polymorphic identity @(id \@Nat Z)@ normalizes at typed, erased, and call-by-need levels.
@@ -389,15 +402,15 @@ testPolyIdNorm = case buildLogicalTestSig of
                     (LTyTAppType dIdPoly (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil))
                     (LTyCon lNat LHere LKArgsNil LSlotsNil)
             okEmbed = derivSize (logicalToHasType sig dApp) /= 0
-            okNorm = case logicalNormalize sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okNorm = case logicalNormalize sig (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NormalizesTo v st _ -> v == ECon n1 n0 [] [] [] [] [] && stepLen st == n2
-            okRun = case logicalNormalizeRuntime sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okRun = case logicalNormalizeRuntime sig (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 RNormalizes rv rsteps _ -> rv == RCon n2 n0 [] [] && stepLen rsteps == n2
-            okNeed = case logicalNormalizeNeed sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okNeed = case logicalNormalizeNeed sig (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) _ _ _) -> flatten ans == RCon n2 n0 [] []
-            okCanon = case logicalCanonicalData sig (Succ Zero) [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]] [] (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) lws lNat dApp of
+            okCanon = case logicalCanonicalData sig (Succ Zero) [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]] [] (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) lws lNat dApp of
                 CanonicalData j _ _ _ _ _ _ -> j == n0
-            okReify = case reifyClosed sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okReify = case reifyClosed sig (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NFValue v _ _ dv -> v == ECon n1 n0 [] [] [] [] [] && derivSize dv /= 0
          in okEmbed && okNorm && okRun && okNeed && okCanon && okReify
 
@@ -410,14 +423,14 @@ testLetPolyNorm = case buildLogicalTestSig of
             dLet =
                 LTyLet
                     KMultMany
-                    (LKAllType (KTm TyMatch Refl) (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))
+                    (LKAllType (KTm TyMatch (liftedResult KMatchability) Refl) (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))
                     dIdPoly
                     ( LTyApp
                         ( LTyTAppType
-                            (LTyVar EHere (LLiftedResult (LKAllType (KTm TyMatch Refl) (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))))
+                            (LTyVar EHere (LLiftedResult (LKAllType (KTm TyMatch (liftedResult KMatchability) Refl) (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere))))))
                             (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil)
                         )
-                        (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (LTyCon lNat LHere LKArgsNil LSlotsNil) LSlotsNil))
+                        (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (KCon lNat) (LTyCon lNat LHere LKArgsNil LSlotsNil) LSlotsNil))
                     )
                     (fTyTCon (Succ Zero))
                     LetIndexMany
@@ -433,7 +446,7 @@ testLetPolyNorm = case buildLogicalTestSig of
                                 NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) _ _ _) ->
                                     flatten ans == RCon n2 n1 [TagTm] [RCon n2 n0 [] []]
          in go
-                (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) (TCon (Succ Zero))) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [ECon (Succ Zero) Zero [] [] [] [] []])))
+                (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero))) (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) (TCon (Succ Zero))) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [ECon (Succ Zero) Zero [] [] [] [] []])))
                 dLet
 
 -- | Test 3: Level-0 retained lambda 'ELamR' + retained case 'ECaseR' (@isZeroR (S Z) -> False@).
@@ -466,7 +479,7 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                             ]
                         )
                     )
-                    (TArr ModeP Unm TMultMany NatTy BoolTy)
+                    (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted NatTy BoolTy)
             dIsZero =
                 LTyLamR
                     KMultMany
@@ -475,29 +488,29 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                     ( LTyCaseR
                         KMultMany
                         (LTyVarR EHere kNat)
-                        (KVarR EHere)
-                        (CRefl (KVarR EHere))
+                        (KVarR EHere (liftedResult (KCon lNat)))
+                        (CRefl (KVarR EHere (liftedResult (KCon lNat))))
                         lNat
                         LKArgsNil
                         kBool
                         ( LAltsRCons
                             FieldsOfNil
                             FieldMultsNil
-                            (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR EHere) (KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
+                            (LTyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (KVarR EHere (liftedResult (KCon lNat))) (KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
                             ( LAltsRCons
                                 (FieldsOfCons FieldsOfNil)
                                 (FieldMultsCons MPManyL FieldMultsNil)
                                 ( LTyLamR
                                     KMultMany
                                     kNat
-                                    (LKCoArr (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool)
-                                    (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
+                                    (LKCoArr (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (KVarR (EThere EHere) (liftedResult (KCon lNat))) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) (KVarR EHere (liftedResult (KCon lNat))) KFieldsNil)) kBool)
+                                    (LTyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (KVarR (EThere EHere) (liftedResult (KCon lNat))) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) (KVarR EHere (liftedResult (KCon lNat))) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
                                 )
                                 LAltsRNil
                             )
                         )
                     )
-            dApp = LTyApp dIsZero (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (LTyCon lNat LHere LKArgsNil LSlotsNil) LSlotsNil))
+            dApp = LTyApp dIsZero (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (KCon lNat) (LTyCon lNat LHere LKArgsNil LSlotsNil) LSlotsNil))
          in case logicalCanonicalData
                 sig
                 (Succ (Succ Zero))
@@ -535,10 +548,10 @@ testGadtHeadVec = case buildLogicalTestSig of
     Just (BuiltTestSig sig Refl lws) ->
         let kBool :: LogicalKind LogicalTestSig g L0 BoolTy KType
             kBool = LKConApp (Is (Succ (Succ Zero))) (Is []) lBool LKArgsNil
-            kProZ :: HasKind LogicalTestSig g ProZ (KTy NatTy)
+            kProZ :: HasKind LogicalTestSig g ProZ (KVal NatTy)
             kProZ = KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil
-            kProS1 :: HasKind LogicalTestSig g (ProS ProZ) (KTy NatTy)
-            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
+            kProS1 :: HasKind LogicalTestSig g (ProS ProZ) (KVal NatTy)
+            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) kProZ KFieldsNil)
             dVNil :: LogicalHasType LogicalTestSig [] L0 (ECon (Succ (Succ (Succ Zero))) Zero [BoolTy, ProZ] [TagCo] [] [RANom (CoRefl ProZ)] []) (tConApp (Succ (Succ (Succ Zero))) [BoolTy, ProZ])
             dVNil = LTyCon lVec LHere (LKArgsType kBool (LKArgsIdx kProZ LKArgsNil)) (LSlotsEq (CRefl kProZ) LSlotsNil)
             dVCons ::
@@ -565,7 +578,7 @@ testGadtHeadVec = case buildLogicalTestSig of
                         kProZ
                         ( LSlotsEq
                             (CRefl kProS1)
-                            (LSlotsField (LTyCon lBool LHere LKArgsNil LSlotsNil) (LSlotsField dVNil LSlotsNil))
+                            (LSlotsField (KCon lBool) (LTyCon lBool LHere LKArgsNil LSlotsNil) (LSlotsField (KApp (KApp (KCon lVec) (KCon lBool) TRKFun) kProZ TRKType) dVNil LSlotsNil))
                         )
                     )
             dHead =
@@ -574,37 +587,39 @@ testGadtHeadVec = case buildLogicalTestSig of
                     dVCons
                     lVec
                     (LKArgsType kBool (LKArgsIdx kProS1 LKArgsNil))
-                    (LLiftedResult kBool)
+                    (LLiftedResultH kBool)
                     ( LAltsCons
                         (SlotMultsEq SlotMultsNil)
-                        (LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) kProS1 kProZ kBool (LTyAbsurd (CVar EHere) (ApartPro (NeqGt ltZeroSucc)) kBool))
+                        (LTyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) kProS1 kProZ kBool (LTyAbsurd (CVar EHere) (ApartPro (NeqGt ltZeroSucc)) kBool))
                         ( LAltsCons
                             (SlotMultsEx (SlotMultsEq (SlotMultsField MPManyL (SlotMultsField MPManyL SlotMultsNil))))
                             ( LTyTLamIdx
                                 (LWIKTy (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil))
                                 ( LKCoArr
-                                    (WRKBind (WfKTy (KCon lNat)))
-                                    (WRKBind (WfKTy (KCon lNat)))
+                                    (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat)))
+                                    (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat)))
                                     kProS1
-                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
-                                    (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
+                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) (KVarT EHere (WKHeadVal (liftedResult (KCon lNat)))) KFieldsNil))
+                                    (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany kBool (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere) (WKHeadVal (liftedResult (KCon lNat)))) LKArgsNil))) kBool))
                                 )
                                 ( LTyCoLam
-                                    (WRKBind (WfKTy (KCon lNat)))
-                                    (WRKBind (WfKTy (KCon lNat)))
+                                    (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat)))
+                                    (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat)))
                                     kProS1
-                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
-                                    (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
+                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) (KVarT EHere (WKHeadVal (liftedResult (KCon lNat)))) KFieldsNil))
+                                    (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany kBool (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere) (WKHeadVal (liftedResult (KCon lNat)))) LKArgsNil))) kBool))
                                     ( LTyLam
                                         KMultMany
                                         kBool
                                         ( LTyLam
                                             KMultMany
-                                            (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ (Succ Zero))]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere (EThere EHere))) LKArgsNil)))
+                                            (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ (Succ Zero))]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult (KCon lNat)))) LKArgsNil)))
                                             (LTyVar (EThere EHere) (LLiftedResult kBool))
                                             (fTyTCon (Succ (Succ Zero)))
+                                            (LLiftedResultH kBool)
                                         )
-                                        (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTApp (fTyTApp (fTyTCon (Succ (Succ (Succ Zero)))) (fTyTCon (Succ (Succ Zero)))) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc))) (fTyTCon (Succ (Succ Zero))))
+                                        (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTypeHeadLifted fTyTypeHeadLifted (fTyTApp (fTyTApp (fTyTCon (Succ (Succ (Succ Zero)))) (fTyTCon (Succ (Succ Zero)))) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc))) (fTyTCon (Succ (Succ Zero))))
+                                        (LLiftedResultH (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere) (WKHeadVal (liftedResult (KCon lNat)))) LKArgsNil))) kBool))
                                     )
                                 )
                             )
@@ -632,7 +647,7 @@ testGadtHeadVec = case buildLogicalTestSig of
                     [ ECoLam (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TPro (Succ Zero) Zero [] []) (EAbsurd (TCon (Succ (Succ Zero))) (CoVar Zero))
                     , ETLam
                         ModeP
-                        (KTy (TCon (Succ Zero)))
+                        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero)))
                         ( ECoLam
                             (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []])
                             (TPro (Succ Zero) (Succ Zero) [] [TVar Zero])
@@ -653,13 +668,13 @@ testVacuousCoLam = case buildLogicalTestSig of
         let kVoid :: LogicalKind LogicalTestSig g L0 VoidTy KType
             kVoid = LKConApp (Is Zero) (Is []) lVoid LKArgsNil
             kProZ = KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil
-            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
-            dVac :: LogicalHasType LogicalTestSig [] L0 (ECoLam ProZ (ProS ProZ) (EAbsurd VoidTy (CoVar Zero))) (TCoArr (KTy NatTy) (KTy NatTy) ProZ (ProS ProZ) VoidTy)
-            dVac = LTyCoLam (WRKBind (WfKTy (KCon lNat))) (WRKBind (WfKTy (KCon lNat))) kProZ kProS1 kVoid (LTyAbsurd (CVar EHere) (ApartPro (NeqLt ltZeroSucc)) kVoid)
+            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon lNat) kProZ KFieldsNil)
+            dVac :: LogicalHasType LogicalTestSig [] L0 (ECoLam ProZ (ProS ProZ) (EAbsurd VoidTy (CoVar Zero))) (TCoArr (KVal NatTy) (KVal NatTy) ProZ (ProS ProZ) VoidTy)
+            dVac = LTyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon lNat))) kProZ kProS1 kVoid (LTyAbsurd (CVar EHere) (ApartPro (NeqLt ltZeroSucc)) kVoid)
          in case logicalNormalize
                 sig
                 (ECoLam (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (EAbsurd (TCon Zero) (CoVar Zero)))
-                (TCoArr (KTy (TCon (Succ Zero))) (KTy (TCon (Succ Zero))) (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TCon Zero))
+                (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon (Succ Zero))) (TPro (Succ Zero) Zero [] []) (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TCon Zero))
                 lws
                 dVac of
                 NormalizesTo v st _ ->
@@ -706,15 +721,16 @@ testHigherOrderNewtypeEndo = case buildLogicalTestSig of
             kNat = LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil
             kEndoNat :: LogicalKind LogicalTestSig [] L0 EndoNatTy KType
             kEndoNat = LKConApp (Is (Succ (Succ (Succ (Succ (Succ Zero)))))) (Is [TCon (Succ Zero)]) lEndo (LKArgsType kNat LKArgsNil)
-            dSuccLam :: LogicalHasType LogicalTestSig [] L0 (ELam ModeP TMultMany NatTy (SuccE (EVar Zero))) (TArr ModeP Unm TMultMany NatTy NatTy)
+            dSuccLam :: LogicalHasType LogicalTestSig [] L0 (ELam ModeP TMultMany NatTy (SuccE (EVar Zero))) (TArr ModeP Unm TMultMany TypeHeadLifted TypeHeadLifted NatTy NatTy)
             dSuccLam =
                 LTyLam
                     KMultMany
                     kNat
-                    (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (LTyVar EHere (LLiftedResult kNat)) LSlotsNil))
+                    (LTyCon lNat (LThere LHere) LKArgsNil (LSlotsField (KCon lNat) (LTyVar EHere (LLiftedResult kNat)) LSlotsNil))
                     (fTyTCon (Succ Zero))
+                    (LLiftedResultH kNat)
             dWrap = LTyCastR dSuccLam (RCSym (RCNew lEndo (KArgsCons (KCon lNat) KArgsNil))) kEndoNat
-            dUnwrap = LTyCastR dWrap (RCNew lEndo (KArgsCons (KCon lNat) KArgsNil)) (LKArr (KTm TyMatch Refl) KMultMany kNat kNat)
+            dUnwrap = LTyCastR dWrap (RCNew lEndo (KArgsCons (KCon lNat) KArgsNil)) (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany kNat kNat)
             dApp = LTyApp dUnwrap (LTyCon lNat LHere LKArgsNil LSlotsNil)
          in case logicalCanonicalData
                 sig
@@ -765,7 +781,7 @@ testCaseLitCanon = case buildLogicalTestSig of
             dCase =
                 LTyCaseLit
                     LTyLit
-                    LPrimitiveResult
+                    (LPrimitiveResult (Is PInt))
                     Refl
                     (LLBCons LTyLit (LLBCons LTyLit LLBNil))
                     LTyLit
@@ -790,7 +806,7 @@ testStrictPrimFieldCon = case buildLogicalTestSig of
     Just (BuiltTestSig sig Refl lws) ->
         let dField =
                 LTyApp
-                    (LTyLam KMultMany LKMatchability LTyLit (fTyTPrim PInt))
+                    (LTyLam KMultMany LKMatchability LTyLit (fTyTPrim PInt) (LPrimitiveResultH (Is PInt)))
                     LTyMatch
             dCon ::
                 LogicalHasType

@@ -52,7 +52,7 @@ import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.AppendixC.Determinacy (CoEndsEq (CoEndsEq), coUnique, rcoUnique, subMultUnique, tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom), ScopedUs (SUsCons), tyTypeScopedU)
 import DHCore.Dep.Context (Insert (InsS, InsZ), kindOfD, lookupEntryUnique, tConSpineConApp, typeOfD)
-import DHCore.Dep.Eq (eqKind)
+import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.EraseThm.CallByNeed (NeedStep (NLiftApp, NLiftCase, NLiftCaseLit, NLiftCoApp, NLiftIntAddLeft, NLiftIntAddRight, NLiftUnbox))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseShiftEs, eraseTerm (..))
 import DHCore.Dep.Fresh (
@@ -151,8 +151,8 @@ import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfDisjointNonVanilla, lookupAlgUnique, lookupUnique, lookupVal)
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftWitnessInst)
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), appendTys (..), applyTyArgs (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tConSpineAcc (..), tyArgs (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs (KArgsCons, KArgsNil), LitBranches, LitBranchesM (..), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult (SoloMany, SoloOne), lenCtx (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), KTyClass (KClassSort), KType, KVal, Kind (KTy), LevityVal (LevLifted), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, SortTyCon (SortType), TermMode (ModeP), Ty (..), TypeHeadLifted, appendTys (..), applyTyArgs (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tConSpineAcc (..), tyArgs (..), unmatchableTy (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs (KArgsCons, KArgsNil), LitBranches, LitBranchesM (..), RCoHas, RuntimeType (RuntimeType), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult (SoloMany, SoloOne), SomeRuntimeType (SomeRuntimeType), lenCtx (..), liftedResult, primitiveResult)
 import DHCore.Dep.Weaken (algConsVal, coWk, kindWk, rcoWk, runtimeWk, sizeOrdWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -274,7 +274,7 @@ recoverMultSlotsFull sig g (SPrimField _ : slots) xs kos (e : es) env wf (SlotsP
     case (recoverFullMultAppTreeAligned sig g e wf eTy eUse, recoverMultSlotsFull sig g slots xs kos es env wf restTy restUse) of
         (Just (Refl, eTree), Just rest) -> Just (MultSlotsPrim eTree rest)
         _ -> Nothing
-recoverMultSlotsFull sig g (SField mp _ : slots) xs kos (e : es) env wf (SlotsField eTy restTy) (TSUField (Is grade) parsed eUse restUse) =
+recoverMultSlotsFull sig g (SField mp _ : slots) xs kos (e : es) env wf (SlotsField _ eTy restTy) (TSUField (Is grade) parsed eUse restUse) =
     case ( checkScopedMult (lenCtx g) (substParamsD Zero env mp) parsed
          , recoverFullMultAppTreeAligned sig g e wf eTy eUse
          , recoverMultSlotsFull sig g slots xs kos es (ArgTy (reflect e) : env) wf restTy restUse
@@ -314,19 +314,19 @@ recoverMultLitArmsFull sig g p (arm : arms) def wf (LBCons armTy armsTy) defTy (
 recoverMultOrdArms ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) ->
     WfCtx sig g ->
-    AltsOk sig g q alts cs ts r ->
-    TypedAltsUsageOk sig g q alts cs ts r d ->
-    Maybe (MultOrdArms sig g q alts cs ts r d)
+    AltsOk sig g q alts cs ts hrT r ->
+    TypedAltsUsageOk sig g q alts cs ts hrU r d ->
+    Maybe (MultOrdArms sig g q alts cs ts hrT r d)
 recoverMultOrdArms _ _ _ [] [] _ _ AltsNil (TAUEmpty bf len) = Just (MultOrdEmpty bf len)
-recoverMultOrdArms sig g _ [alt] [MkCon _] _ wf (AltsCons _ altTy AltsNil) (TAUOne grades2 altUse) =
+recoverMultOrdArms sig g _ [alt] [MkCon _] _ wf (AltsCons grades1 altTy AltsNil) (TAUOne _ altUse) =
     case recoverFullMultAppTreeAligned sig g alt wf altTy altUse of
-        Just (_, altTree) -> Just (MultOrdOne grades2 altTree)
+        Just (Refl, altTree) -> Just (MultOrdOne grades1 altTree)
         Nothing -> Nothing
-recoverMultOrdArms sig g q (alt : a2 : alts) (MkCon _ : c2 : cs) ts wf (AltsCons _ altTy restTy) (TAUCons grades2 altUse restUse) =
+recoverMultOrdArms sig g q (alt : a2 : alts) (MkCon _ : c2 : cs) ts wf (AltsCons grades1 altTy restTy) (TAUCons _ altUse restUse) =
     case ( recoverFullMultAppTreeAligned sig g alt wf altTy altUse
          , recoverMultOrdArms sig g q (a2 : alts) (c2 : cs) ts wf restTy restUse
          ) of
-        (Just (_, altTree), Just rest) -> Just (MultOrdCons grades2 altTree rest)
+        (Just (Refl, altTree), Just rest) -> Just (MultOrdCons grades1 altTree rest)
         _ -> Nothing
 recoverMultOrdArms _ _ _ [] (_ : _) _ _ altsOk _ = case altsOk of {}
 recoverMultOrdArms _ _ _ (_ : _) [] _ _ altsOk _ = case altsOk of {}
@@ -432,7 +432,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
             case (recoverFullMultAppTreeAligned sig g f wf fnTy fnUse, recoverFullMultAppTreeAligned sig g x wf argTy argUse) of
                 (Just (Refl, fn), Just (Refl, arg)) ->
                     case typeOfD sig g f fnTy of
-                        Is (TArr _ _ p _ _) -> case tyTypeScopedU sig g f wf fnTy of
+                        Is (TArr _ _ p _ _ _ _) -> case tyTypeScopedU sig g f wf fnTy of
                             SUNode (SUsCons _ (SUsCons _ (SUsCons (SUNom scope) _))) ->
                                 Just (Refl, MultAppNode p grade scope parsed fn arg)
                 _ -> Nothing
@@ -446,14 +446,20 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
                 _ -> Nothing
         _ -> Nothing
     ELam _ p dom body -> case (typing, use) of
-        (TyLam kp ka bodyTy _, TUOLam (Is grade) parsed bodyUse headBound) ->
-            case recoverFullMultAppTreeAligned sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
-                Just (Refl, tree) -> case typeOfD sig (ETerm dom : g) body bodyTy of
-                    Is r -> Just (Refl, MultAppLam p grade dom r kp parsed tree headBound)
-                Nothing -> Nothing
+        (TyLam kp _ ka bodyTy _ (RuntimeType _ kb), TUOLam (Is grade) parsed (Is h2) bodyUse headBound) ->
+            case kindOfD sig g dom ka of
+                Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+                    Just Refl -> case recoverFullMultAppTreeAligned sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse of
+                        Just (Refl, tree) -> case typeOfD sig (ETerm dom : g) body bodyTy of
+                            Is r -> case kindOfD sig g (lowerTy r) kb of
+                                Is (KTy KClassSort h2') -> case eqTy h2' h2 of
+                                    Just Refl -> Just (Refl, MultAppLam p grade h2 dom r kp parsed tree headBound)
+                                    Nothing -> Nothing
+                        Nothing -> Nothing
+                    Nothing -> Nothing
     ELamR _ _ p dom body -> case (typing, use) of
         (TyLamR kp ka _ bodyTy, TUOLamR (Is grade) parsed bodyUse headBound) ->
-            case recoverFullMultAppTreeAligned sig (ERet dom : g) body (ExtendCtx (RetEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+            case recoverFullMultAppTreeAligned sig (ERet dom : g) body (ExtendCtx (RetEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse of
                 Just (Refl, tree) -> case typeOfD sig (ERet dom : g) body bodyTy of
                     Is r -> Just (Refl, MultAppLamR p grade dom r kp parsed tree headBound)
                 Nothing -> Nothing
@@ -473,7 +479,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
                     _ -> Nothing
     ECoLamR l r body -> case (typing, use) of
         (TyCoLamR kl kr _ bodyTy, TUOCoLamR bodyUse headBound) ->
-            case recoverFullMultAppTreeAligned sig (ECoerR l r : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
+            case recoverFullMultAppTreeAligned sig (ECoerR l r : g) body (ExtendCtx (RepEntry (liftedResult kl) (liftedResult kr)) wf) bodyTy bodyUse of
                 Just (Refl, tree) -> Just (Refl, MultAppRepLam tree headBound)
                 Nothing -> Nothing
     ECaseMatch scrut _ matched unmatched -> case (typing, use) of
@@ -490,7 +496,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
             case recoverFullMultAppTreeAligned sig g scrut wf scrutTy scrutUse of
                 Just (Refl, scrutTree) -> case typeOfD sig g scrut scrutTy of
                     Is (TPrim p) ->
-                        case recoverMultLitArmsFull sig g p arms def (ExtendCtx (TermEntry PrimitiveResult) wf) armsTy defTy armsUse of
+                        case recoverMultLitArmsFull sig g p arms def (ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult p))) wf) armsTy defTy armsUse of
                             Just armsTree -> Just (Refl, MultAppLitCase p grade scrutTree armsTree)
                             Nothing -> Nothing
                 Nothing -> Nothing
@@ -513,7 +519,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
     ELet p dom rhs body -> case (typing, use) of
         (TyLet kp ka rhsTy bodyTy _ index, TUOLet (Is grade) parsed rhsUse bodyUse headBound _) ->
             case ( recoverFullMultAppTree sig g rhs wf rhsTy rhsUse
-                 , recoverFullMultAppTreeAligned sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse
+                 , recoverFullMultAppTreeAligned sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse
                  ) of
                 (Just rhsTree, Just (Refl, bodyTree)) -> case typeOfD sig (ETerm dom : g) body bodyTy of
                     Is r -> Just (Refl, MultAppLet p grade dom r kp parsed rhsTree bodyTree headBound index)
@@ -542,7 +548,7 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
                 _ -> Nothing
     EFix a body -> case (typing, use) of
         (TyFix ka bodyTy, TUOFix bodyUse) ->
-            case recoverFullMultAppTree sig (ETerm a : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+            case recoverFullMultAppTree sig (ETerm a : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse of
                 Just bodyTree -> Just (Refl, MultAppFix a bodyTree)
                 Nothing -> Nothing
     EAbsurd _ _ -> case (typing, use) of
@@ -550,13 +556,9 @@ recoverFullMultAppTreeAligned sig g e wf typing use = case e of
     ECast body _ -> case use of
         TUOCast co child -> case typing of
             TyCast bodyTy sourceCo _ -> recoverFullCast sig g body wf bodyTy sourceCo co child
-            TyCastSolo bodyTy sourceCo _ -> recoverFullCast sig g body wf bodyTy sourceCo co child
-            TyCastPrim bodyTy sourceCo -> recoverFullCast sig g body wf bodyTy sourceCo co child
     ECastR body _ -> case use of
         TUOCastR rco child -> case typing of
             TyCastR bodyTy sourceRCo _ -> recoverFullCastR sig g body wf bodyTy sourceRCo rco child
-            TyCastRSolo bodyTy sourceRCo _ -> recoverFullCastR sig g body wf bodyTy sourceRCo rco child
-            TyCastRPrim bodyTy sourceRCo -> recoverFullCastR sig g body wf bodyTy sourceRCo rco child
     ESubMult e0 _ -> case (typing, use) of
         (TySubMult innerTy sourceCo, TUOSubMult usageCo innerUse) ->
             case subMultUnique sourceCo usageCo of
@@ -634,11 +636,11 @@ matchNeedEvalType sig g e wf ty (NEULive u) = case e of
         Just (eq, _) -> Just eq
         Nothing -> Nothing
 matchNeedEvalType sig g (ELet _ dom _ body) wf (TyLet _ ka _ bodyTy _ _) (NEUSpent _ _ bodyUse) =
-    case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+    case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse of
         Just Refl -> Just Refl
         Nothing -> Nothing
 matchNeedEvalType sig g (ELet _ dom _ body) wf (TyLet _ ka _ bodyTy _ _) (NEULet _ _ _ bodyUse _ _) =
-    case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wf) bodyTy bodyUse of
+    case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wf) bodyTy bodyUse of
         Just Refl -> Just Refl
         Nothing -> Nothing
 matchNeedEvalType sig g (EApp f _) wf (TyApp fnTy _) (NEUApp _ _ fnUse _) =
@@ -718,13 +720,13 @@ tConAppInjKArgs d1 ts1 _ ka2 eq = case tConSpineConApp d1 ts1 of
 
 -- | Float a live let out of 'ECaseSolo' producer position with an arbitrary 'MultAppTree' arm.
 preserveNeedLiftCaseSoloTree ::
-    forall mp rhs prod a q da dp.
+    forall mp rhs prod a q hr da dp.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (arm :: Expr) (r :: Ty) (pm :: Mult) ->
     SoloArmMult q ->
     MultOfTy (lenCtx g) q pm ->
-    HasType sig g arm (TArr ModeP unmatchableTy q a r) ->
-    HasKind sig g r KType ->
-    MultAppTree sig g arm (TArr ModeP unmatchableTy q a r) da ->
+    HasType sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) ->
+    RuntimeType sig g hr r ->
+    MultAppTree sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) da ->
     LiveLet sig g mp dom rhs prod (TSolo a) dp ->
     Maybe
         ( LiveNeedStep
@@ -743,7 +745,7 @@ preserveNeedLiftCaseSoloTree sig g dom arm r pm solo grade armTy kr armTree (Liv
                 armUse' = multTreeUsage armTree'
                 lenA = typedUsageLen armUse
                 armTy' = tyWk @(ETerm dom) sig Zero g arm InsZ armTy
-                kr' = kindWk @(ETerm dom) sig Zero g r InsZ kr
+                kr' = runtimeWk sig Zero g r (InsZ @(ETerm dom)) kr
              in case (eraseShift Zero arm, liftAppLowerShift r, typedUsageLen prodUse, typedUsageBF prodUse) of
                     (Refl, Refl, SameLenCons _ headUse lenP, BFCCons _ headBF bfP) ->
                         case uAddZeroL (uScale pm headUse) of
@@ -778,7 +780,7 @@ preserveNeedLiftCaseSoloTree sig g dom arm r pm solo grade armTy kr armTree (Liv
 
 -- | Float a spent One let out of ordinary application function position.
 preserveNeedLiftSpentApp ::
-    forall mode flag appMp argTy df da val rTy.
+    forall mode flag appMp h1 h2 argTy df da val rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (f :: Expr) (arg :: Expr) (result :: Ty) (p :: Mult) ->
     MultOfTy (lenCtx g) appMp p ->
     HasKind sig g dom KType ->
@@ -787,7 +789,7 @@ preserveNeedLiftSpentApp ::
     HasType sig (ETerm dom : g) f rTy ->
     FreshTy Zero rTy ->
     LetIndexOk TMultOne f ->
-    lowerTy rTy :~: TArr mode flag appMp argTy result ->
+    lowerTy rTy :~: TArr mode flag appMp h1 h2 argTy result ->
     NeedEvalUse sig (ETerm dom : g) f rTy (UZero : df) ->
     HasType sig g arg argTy ->
     MultAppTree sig g arg argTy da ->
@@ -948,15 +950,15 @@ preserveNeedLiftSpentSizeOrdApp sig g dom f r ev proof kdom valTy rv fTy fresh (
 
 -- | Float a spent One let out of ordinary case scrutinee position.
 preserveNeedLiftSpentCase ::
-    forall ks cs da ds rTy.
+    forall ks cs hr da ds rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (val :: Expr) (scrut :: Expr) (q :: Ty) (m :: Mult) (d :: Nat) (ts :: List Ty) (r :: Ty) (alts :: List Expr) ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
-    RuntimeType sig g r ->
-    AltsOk sig g q alts cs ts r ->
-    MultOrdArms sig g q alts cs ts r da ->
+    RuntimeType sig g hr r ->
+    AltsOk sig g q alts cs ts hr r ->
+    MultOrdArms sig g q alts cs ts hr r da ->
     HasKind sig g dom KType ->
     HasType sig g val dom ->
     RValue (eraseTerm val) ->
@@ -966,7 +968,7 @@ preserveNeedLiftSpentCase ::
     lowerTy rTy :~: tConApp d ts ->
     NeedEvalUse sig (ETerm dom : g) scrut rTy (UZero : ds) ->
     Maybe (NeedEvalStep sig g (ECase q (ELet TMultOne dom val scrut) r alts) (ELet TMultOne dom val (ECase (shiftTy Zero q) scrut (shiftTy Zero r) (shiftEs Zero alts))) r (addCtx (scaleCtx m ds) da))
-preserveNeedLiftSpentCase sig g dom val scrut q m d ts r alts kq gq alg args kr arms armTrees kdom valTy rv scrutTy fresh (LetIndexFresh sIdx) eqLower scrutUse =
+preserveNeedLiftSpentCase sig g dom val scrut q m d ts r alts kq gq alg args kr@(RuntimeType _ kr') arms armTrees kdom valTy rv scrutTy fresh (LetIndexFresh sIdx) eqLower scrutUse =
     case typeOfD sig (ETerm dom : g) scrut scrutTy of
         Is rTyVal ->
             case (lowerFresh rTyVal fresh, eqLower) of
@@ -975,8 +977,8 @@ preserveNeedLiftSpentCase sig g dom val scrut q m d ts r alts kq gq alg args kr 
                         Is da -> case checkShiftUsageCtxId (lenCtx g) da of
                             Nothing -> Nothing
                             Just Refl ->
-                                case (liftAppLowerShift r, eraseShiftEs Zero alts, shiftApplyTyArgs Zero (TCon d) ts, uScaleZeroEq m, needEvalUseLen scrutUse) of
-                                    (Refl, Refl, Refl, Refl, SameLenCons _ _ lenS) ->
+                                case (liftAppLowerShift r, eraseShiftEs Zero alts, shiftApplyTyArgs Zero (TCon d) ts, uScaleZeroEq m, needEvalUseLen scrutUse, kindOfD sig g r kr') of
+                                    (Refl, Refl, Refl, Refl, SameLenCons _ _ lenS, Is (KTy KClassSort hr)) ->
                                         let letExpr = ELet TMultOne dom val scrut
                                             letTy = TyLet KMultOne kdom valTy scrutTy fresh (LetIndexFresh sIdx)
                                          in case tyWk @(ETerm dom) sig Zero g (ECase q letExpr r alts) InsZ (TyCase kq letTy alg args kr arms) of
@@ -985,7 +987,7 @@ preserveNeedLiftSpentCase sig g dom val scrut q m d ts r alts kq gq alg args kr 
                                                         Refl -> case tConAppInjKArgs d (shiftTys Zero ts) alg' args' Refl of
                                                             ConAppEq -> case (lookupAlgUnique alg alg', algConsVal sig alg) of
                                                                 (AlgEq Refl Refl, Is cs) ->
-                                                                    let armUse' = multOrdArmsUsage (weakenMultOrdArms @(ETerm dom) sig Zero g (ETerm dom : g) q cs ts r alts InsZ armTrees)
+                                                                    let armUse' = multOrdArmsUsage (weakenMultOrdArms @(ETerm dom) sig Zero g (ETerm dom : g) q cs ts hr r alts InsZ armTrees)
                                                                         target =
                                                                             TyLet
                                                                                 KMultOne
@@ -1000,9 +1002,9 @@ preserveNeedLiftSpentCase sig g dom val scrut q m d ts r alts kq gq alg args kr 
 
 -- | Float a spent One let out of matchability case scrutinee position.
 preserveNeedLiftSpentCaseMatch ::
-    forall dy dn ds val rTy.
+    forall hr dy dn ds val rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (scrut :: Expr) (r :: Ty) (yes :: Expr) (no :: Expr) (m :: Mult) ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     HasType sig g yes r ->
     HasType sig g no r ->
     MultAppTree sig g yes r dy ->
@@ -1042,9 +1044,9 @@ preserveNeedLiftSpentCaseMatch sig g dom scrut r yes no m kr yesTy noTy yesTree 
 
 -- | Float a spent One let out of literal case scrutinee position.
 preserveNeedLiftSpentCaseLit ::
-    forall ks da ds val rTy.
+    forall ks hr da ds val rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (scrut :: Expr) (p :: PrimTy) (r :: Ty) (arms :: List Expr) (def :: Expr) (m :: Mult) ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     validKeys p ks :~: True ->
     LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
     HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
@@ -1099,13 +1101,13 @@ preserveNeedLiftSpentCaseLit sig g dom scrut p r arms def m kr valid branches de
 
 -- | Float a spent One let out of 'ECaseSolo' producer position.
 preserveNeedLiftSpentCaseSolo ::
-    forall a q da dp val rTy.
+    forall a q hr da dp val rTy.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (prod :: Expr) (arm :: Expr) (r :: Ty) (pm :: Mult) ->
     SoloArmMult q ->
     MultOfTy (lenCtx g) q pm ->
-    HasType sig g arm (TArr ModeP unmatchableTy q a r) ->
-    HasKind sig g r KType ->
-    MultAppTree sig g arm (TArr ModeP unmatchableTy q a r) da ->
+    HasType sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) ->
+    RuntimeType sig g hr r ->
+    MultAppTree sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) da ->
     HasKind sig g dom KType ->
     HasType sig g val dom ->
     RValue (eraseTerm val) ->
@@ -1125,7 +1127,7 @@ preserveNeedLiftSpentCaseSolo sig g dom prod arm r pm solo grade armTy kr armTre
                         Just armTree' ->
                             let armUse' = multTreeUsage armTree'
                                 armTy' = tyWk @(ETerm dom) sig Zero g arm InsZ armTy
-                                kr' = kindWk @(ETerm dom) sig Zero g r InsZ kr
+                                kr' = runtimeWk sig Zero g r (InsZ @(ETerm dom)) kr
                              in case (eraseShift Zero arm, liftAppLowerShift r, needEvalUseLen prodUse) of
                                     (Refl, Refl, SameLenCons _ _ lenP) ->
                                         case solo of

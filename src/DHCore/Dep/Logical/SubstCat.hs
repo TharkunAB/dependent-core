@@ -169,10 +169,8 @@ import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     Kind (..),
-    MatchFlag (Unmatchable),
     RArg (..),
     RCo (..),
-    TermMode (ModeP),
     Ty (..),
     cohEvidence (..),
     shiftE (..),
@@ -403,21 +401,16 @@ actRArgAtConsRCoVarZero n rco e0 rest =
     case actRArgRep n Zero (SLCons (RARep rco) e0 rest) (RCoVar Zero) of
         Refl -> case actRCoAtPosVarZero n Zero rest of Refl -> Refl
 
--- | Closed dummy type @forall (a :: Type). a -> a@, matching "DHCore.Dep.Logical.SubstIdList".
-type UnitBody =
-    TAll
-        ModeP
-        (TTm (EMatch Unmatchable))
-        KType
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+-- | Closed dummy type 'TMatchability', matching "DHCore.Dep.Logical.SubstIdList".
+type UnitBody = TMatchability
 
 -- | Acting on the closed dummy evidence @RANom (CoRefl UnitBody)@ leaves it fixed.
 actRArgAtUnit ::
     foreach (n :: Nat) (c :: Nat) (sl :: SubList) ->
     actRArgAt n c sl (RANom (CoRefl UnitBody)) :~: RANom (CoRefl UnitBody)
 actRArgAtUnit n c sl =
-    case actRArgNom n c sl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) of
-        Refl -> case actCoRefl n c sl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) of
+    case actRArgNom n c sl (CoRefl TMatchability) of
+        Refl -> case actCoRefl n c sl TMatchability of
             Refl -> case actTyUnit n c sl of Refl -> Refl
 
 -- | Acting on the closed dummy expression @ETy UnitBody@ leaves it fixed.
@@ -425,7 +418,7 @@ actEAtUnit ::
     foreach (n :: Nat) (c :: Nat) (sl :: SubList) ->
     actEAt n c sl (ETy UnitBody) :~: ETy UnitBody
 actEAtUnit n c sl =
-    case actETy n c sl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) of
+    case actETy n c sl TMatchability of
         Refl -> case actTyUnit n c sl of Refl -> Refl
 
 -- | Left identity of substitution composition for every typed substitution.
@@ -774,7 +767,7 @@ idHitFix ::
 idHitFix _ (LWCType _) = HitTm
 idHitFix _ (LWCTypeIdx _ _) = HitTm
 idHitFix _ (LWCTerm _ _) = HitTm
-idHitFix _ (LWCTermPrim _) = HitTm
+idHitFix _ (LWCTermPrim _ _) = HitTm
 idHitFix _ (LWCRet _ _) = HitTm
 idHitFix _ (LWCTypeR _ _) = HitTm
 idHitFix _ (LWCCoer _ _ _) = HitCo
@@ -986,7 +979,7 @@ sortedHeadIdK ::
 sortedHeadIdK g (EType _) en' _ (LWCType _) = dummyRArgSorted (en' : g)
 sortedHeadIdK g (EType _) en' _ (LWCTypeIdx _ _) = dummyRArgSorted (en' : g)
 sortedHeadIdK g (ETerm _) en' _ (LWCTerm _ _) = dummyRArgSorted (en' : g)
-sortedHeadIdK g (ETerm _) en' _ (LWCTermPrim _) = dummyRArgSorted (en' : g)
+sortedHeadIdK g (ETerm _) en' _ (LWCTermPrim _ _) = dummyRArgSorted (en' : g)
 sortedHeadIdK g (ERet _) en' _ (LWCRet _ _) = dummyRArgSorted (en' : g)
 sortedHeadIdK g (ETypeR _) en' _ (LWCTypeR _ _) = dummyRArgSorted (en' : g)
 sortedHeadIdK g (ECoer _ _) en' eq (LWCCoer _ _ _) =
@@ -1012,7 +1005,7 @@ sortedHeadIdE ::
 sortedHeadIdE g (EType _) en' eq (LWCType _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
 sortedHeadIdE g (EType _) en' eq (LWCTypeIdx _ _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
 sortedHeadIdE g (ETerm _) en' eq (LWCTerm _ _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
-sortedHeadIdE g (ETerm _) en' eq (LWCTermPrim _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
+sortedHeadIdE g (ETerm _) en' eq (LWCTermPrim _ _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
 sortedHeadIdE g (ERet _) en' eq (LWCRet _ _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
 sortedHeadIdE g (ETypeR _) en' eq (LWCTypeR _ _) = case eq of Refl -> sVarAt @VEx (en' : g) Zero Zero AccEx
 sortedHeadIdE g (ECoer _ _) en' _ (LWCCoer _ _ _) = dummyExprSorted (en' : g)
@@ -1056,20 +1049,20 @@ actHeadIdK ::
 actHeadIdK n (EType k) rest (LWCType _) = actRArgAtUnit n Zero (SLCons (idK (EType k)) (idE (EType k)) rest)
 actHeadIdK n (EType k) rest (LWCTypeIdx _ _) = actRArgAtUnit n Zero (SLCons (idK (EType k)) (idE (EType k)) rest)
 actHeadIdK n (ETerm a) rest (LWCTerm _ _) = actRArgAtUnit n Zero (SLCons (idK (ETerm a)) (idE (ETerm a)) rest)
-actHeadIdK n (ETerm a) rest (LWCTermPrim _) = actRArgAtUnit n Zero (SLCons (idK (ETerm a)) (idE (ETerm a)) rest)
+actHeadIdK n (ETerm a) rest (LWCTermPrim _ _) = actRArgAtUnit n Zero (SLCons (idK (ETerm a)) (idE (ETerm a)) rest)
 actHeadIdK n (ERet a) rest (LWCRet _ _) = actRArgAtUnit n Zero (SLCons (idK (ERet a)) (idE (ERet a)) rest)
 actHeadIdK n (ETypeR a) rest (LWCTypeR _ _) = actRArgAtUnit n Zero (SLCons (idK (ETypeR a)) (idE (ETypeR a)) rest)
 actHeadIdK n (ECoer _ _) rest (LWCCoer _ _ _) =
     actRArgAtConsCoVarZero
         n
         (CoVar Zero)
-        (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        (ETy TMatchability)
         rest
 actHeadIdK n (ECoerR _ _) rest (LWCCoerR _ _ _) =
     actRArgAtConsRCoVarZero
         n
         (RCoVar Zero)
-        (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        (ETy TMatchability)
         rest
 
 -- | Acting on @idE en@ with a cons list whose head has @(idK en, idE en)@ returns @idE en@.
@@ -1081,19 +1074,19 @@ actHeadIdE ::
 actHeadIdE n (EType k) rest (LWCType _) = actEAtConsVarZero n (idK (EType k)) (EVar Zero) rest
 actHeadIdE n (EType k) rest (LWCTypeIdx _ _) = actEAtConsVarZero n (idK (EType k)) (EVar Zero) rest
 actHeadIdE n (ETerm a) rest (LWCTerm _ _) = actEAtConsVarZero n (idK (ETerm a)) (EVar Zero) rest
-actHeadIdE n (ETerm a) rest (LWCTermPrim _) = actEAtConsVarZero n (idK (ETerm a)) (EVar Zero) rest
+actHeadIdE n (ETerm a) rest (LWCTermPrim _ _) = actEAtConsVarZero n (idK (ETerm a)) (EVar Zero) rest
 actHeadIdE n (ERet a) rest (LWCRet _ _) = actEAtConsVarZero n (idK (ERet a)) (EVar Zero) rest
 actHeadIdE n (ETypeR a) rest (LWCTypeR _ _) = actEAtConsVarZero n (idK (ETypeR a)) (EVar Zero) rest
 actHeadIdE n (ECoer t1 t2) rest (LWCCoer _ _ _) =
     actEAtUnit
         n
         Zero
-        (SLCons (idK (ECoer t1 t2)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) rest)
+        (SLCons (idK (ECoer t1 t2)) (ETy TMatchability) rest)
 actHeadIdE n (ECoerR t1 t2) rest (LWCCoerR _ _ _) =
     actEAtUnit
         n
         Zero
-        (SLCons (idK (ECoerR t1 t2)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) rest)
+        (SLCons (idK (ECoerR t1 t2)) (ETy TMatchability) rest)
 
 -- | Left identity of 'compSL' on the substitution image of any typed weakening.
 compSLIdLWk ::

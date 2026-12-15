@@ -45,10 +45,12 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..))
 import DHCore.Dep.Syntax (
     Co,
     Expr (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg,
     Repl,
     RetVis,
+    SortTyCon (..),
     TermMode,
     Ty (..),
     instTm (..),
@@ -189,7 +191,15 @@ telLift k (MkLamB tm mp a : bs) = MkLamB tm (shiftTyN k mp) (shiftTyN k a) : tel
 -- | The non-dependent arrows over a list of binder types, ending in @r@.
 arrsTy :: List LamB -> Ty -> Ty
 arrsTy [] r = r
-arrsTy (MkLamB tm mp a : bs) r = TArr tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs r)
+arrsTy (MkLamB tm mp a : bs) r =
+    TArr
+        tm
+        (TTm (EMatch Unmatchable))
+        mp
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        a
+        (arrsTy bs r)
 
 -- | Push the binders of a telescope onto a context. The first binder is the deepest entry.
 telCtx :: List LamB -> List Entry -> List Entry

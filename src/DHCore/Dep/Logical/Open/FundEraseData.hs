@@ -112,9 +112,9 @@ type SlotsE :: Sig -> RoleTable -> List Entry -> List Slot -> List Ty -> List RA
 data SlotsE sig rt g slots xs kos es env rs where
     SENil :: SlotsE sig rt g [] [] [] [] env []
     SEExIdx ::
-        HasKind sig g x (substParamsKindD Zero env (KTy a)) ->
+        HasKind sig g x (substParamsKindD Zero env (KTy (KClassVal h) a)) ->
         SlotsE sig rt g slots xs kos es (ArgTy x : env) rs ->
-        SlotsE sig rt g (SEx (KTy a) : slots) (x : xs) kos es env rs
+        SlotsE sig rt g (SEx (KTy (KClassVal h) a) : slots) (x : xs) kos es env rs
     SEEq ::
         CoHas sig g ko (substParamsD Zero env lhs) (substParamsD Zero env rhs) ->
         SlotsE sig rt g slots xs kos es (ArgCo ko : env) rs ->
@@ -170,7 +170,7 @@ evalSlotsE _ _ _ _ sl _ _ _ [] [] [] [] [] _ _ _ SENil scm =
     case actEsAtNil Zero Zero sl of
         Refl -> case scm of
             SCMNil -> EvalSlotsE [] [] FSRefl ReadyEnd StarRefl ReadyEnd IFNilE
-evalSlotsE sig rt ws g sl rl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es rs env conCodes rsub (SEExIdx _ rest) scm =
+evalSlotsE sig rt ws g sl rl d keptArgs (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es rs env conCodes rsub (SEExIdx _ rest) scm =
     case actTysAtCons Zero Zero sl x xs of
         Refl -> case scm of
             SCMEx screst -> case actArgsAtConsTy Zero Zero sl x env of

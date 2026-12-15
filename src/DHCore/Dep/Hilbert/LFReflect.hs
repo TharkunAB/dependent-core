@@ -190,7 +190,11 @@ import DHCore.Dep.Hilbert.LFReflectMeta (reflectMetaRule, reflectSynRule)
 import DHCore.Dep.Hilbert.LFReflectSig (JudgeRule (..), judgeRuleFam (..))
 import DHCore.Dep.Hilbert.LFReflectSyntax (CoreFam (..), CoreJudgment (..), encodeDecl (..), encodeJudgment (..), encodeNat (..), famSigLookup (..))
 import DHCore.Dep.Hilbert.LFSyntax (lookupFam (..), sigObjDecls (..))
-import DHCore.Dep.Rel (toIrrel)
+import DHCore.Dep.Rel (
+    relWkKind,
+    relWkWfKind,
+    toIrrel,
+ )
 import DHCore.Dep.Sig (
     Con (..),
     Decl (..),
@@ -201,18 +205,22 @@ import DHCore.Dep.Sig (
     Sig,
     Slot (..),
     TypeRetKind (..),
+    galtTyHLifted,
     lookupAlgInd,
  )
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     Repl (..),
     RetVis (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
     shiftArgs (..),
@@ -239,7 +247,12 @@ import DHCore.Dep.Typing (
     SlotsOk,
     SlotsOkM (..),
     WfKind (..),
+    WfKindValHead (..),
     WfResultKind (..),
+    icrLifted,
+    liftedResult,
+    wfKTyLifted,
+    wfKType,
  )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -250,6 +263,12 @@ import GHC.List (List)
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
+
+wfKindToValHead :: WfKind sig g k -> WfKindValHead sig g k
+wfKindToValHead (WfKTypeHead _) = WKHeadSort
+wfKindToValHead (WfKTy kr ka) = WKHeadVal (RuntimeType kr ka)
+wfKindToValHead (WfKFun _ _ _ _) = WKHeadFun
+wfKindToValHead (WfKCoFun _ _ _ _) = WKHeadCoFun
 
 slotMultsMany :: foreach (slots :: List Slot) (env :: List Arg) -> SlotMultsOk TMultMany slots env (slotManyMults slots)
 slotMultsMany [] _ = SlotMultsNil
@@ -377,7 +396,7 @@ reflectJudgeRule _ _ _ JLTyThere _ _ _ cur0 =
                                         PopPremOk _ _ p0 cur5 ->
                                             finishCursor NPApp Refl cur5 (RV3 FLookupTy (RVLookupTy (x0 : x1) (Succ x2) x3 (LThere p0)))
 reflectJudgeRule _ _ _ JTRKType _ _ _ cur0 =
-    finishCursor NPApp Refl cur0 (RV1 FTypeRetKind (RVTypeRetKind KType (TRKType)))
+    finishCursor NPApp Refl cur0 (RV1 FTypeRetKind (RVTypeRetKind (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TRKType)))
 reflectJudgeRule _ _ _ JTRKFun _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -478,7 +497,7 @@ reflectJudgeRule _ _ _ JWfKType _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
         PopCtxOk x0 _ s0 _ cur1 ->
-            finishCursor NPApp Refl cur1 (RV2 FWfKind (RVWfKind x0 KType (WfKType)))
+            finishCursor NPApp Refl cur1 (RV2 FWfKind (RVWfKind x0 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) wfKType))
 reflectJudgeRule _ _ _ JWfKTy _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -486,10 +505,10 @@ reflectJudgeRule _ _ _ JWfKTy _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    case popHasKind x0 x1 KType Refl cur2 of
+                    case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur2 of
                         PopPremPi res -> res
                         PopPremOk _ _ p0 cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FWfKind (RVWfKind x0 (KTy x1) (WfKTy p0)))
+                            finishCursor NPApp Refl cur3 (RV2 FWfKind (RVWfKind x0 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x1) (wfKTyLifted p0)))
 reflectJudgeRule _ _ _ JWfKFun _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -503,7 +522,7 @@ reflectJudgeRule _ _ _ JWfKFun _ _ _ cur0 =
                             case popKind cur3 of
                                 PopKindPi res -> res
                                 PopKindOk x3 _ s3 _ cur4 ->
-                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur4 of
+                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
                                             case popWfKind x0 x2 s0 s2 Refl cur5 of
@@ -529,7 +548,10 @@ reflectJudgeRule _ _ _ JKVarT _ _ _ cur0 =
                             case popLookupEntry x0 x1 (EType x2) s0 (supEType s2) Refl cur3 of
                                 PopPremPi res -> res
                                 PopPremOk _ _ p0 cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FHasKind (RVHasKind x0 (TVar x1) x2 s0 (supTVar x1) s2 (KVarT p0)))
+                                    case popWfKind x0 x2 s0 s2 Refl cur4 of
+                                        PopPremPi res -> res
+                                        PopPremOk _ _ p1 cur5 ->
+                                            finishCursor NPApp Refl cur5 (RV3 FHasKind (RVHasKind x0 (TVar x1) x2 s0 (supTVar x1) s2 (KVarT p0 (wfKindToValHead (relWkWfKind x0 p1)))))
 reflectJudgeRule _ _ _ JKVarTR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -543,7 +565,10 @@ reflectJudgeRule _ _ _ JKVarTR _ _ _ cur0 =
                             case popLookupEntry x0 x1 (ETypeR x2) s0 (supETypeR s2) Refl cur3 of
                                 PopPremPi res -> res
                                 PopPremOk _ _ p0 cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy x2) s0 (supTVar x1) (supKTy s2) (KVarTR p0)))
+                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur4 of
+                                        PopPremPi res -> res
+                                        PopPremOk _ _ p1 cur5 ->
+                                            finishCursor NPApp Refl cur5 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x2) s0 (supTVar x1) (supKTy s2) (KVarTR p0 (liftedResult (relWkKind x0 p1)))))
 reflectJudgeRule _ _ _ JKVarR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -557,7 +582,10 @@ reflectJudgeRule _ _ _ JKVarR _ _ _ cur0 =
                             case popLookupEntry x0 x1 (ERet x2) s0 (supERet s2) Refl cur3 of
                                 PopPremPi res -> res
                                 PopPremOk _ _ p0 cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy x2) s0 (supTVar x1) (supKTy s2) (KVarR p0)))
+                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur4 of
+                                        PopPremPi res -> res
+                                        PopPremOk _ _ p1 cur5 ->
+                                            finishCursor NPApp Refl cur5 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x2) s0 (supTVar x1) (supKTy s2) (KVarR p0 (liftedResult (relWkKind x0 p1)))))
 reflectJudgeRule _ _ _ JKVarO _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -571,12 +599,15 @@ reflectJudgeRule _ _ _ JKVarO _ _ _ cur0 =
                             case popLookupEntry x0 x1 (ETerm x2) s0 (supETerm s2) Refl cur3 of
                                 PopPremPi res -> res
                                 PopPremOk _ _ p0 cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy x2) s0 (supTVar x1) (supKTy s2) (KVarO p0)))
+                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur4 of
+                                        PopPremPi res -> res
+                                        PopPremOk _ _ p1 cur5 ->
+                                            finishCursor NPApp Refl cur5 (RV3 FHasKind (RVHasKind x0 (TVar x1) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x2) s0 (supTVar x1) (supKTy s2) (KVarO p0 (liftedResult (relWkKind x0 p1)))))
 reflectJudgeRule _ _ _ JKMatchability _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
         PopCtxOk x0 _ s0 _ cur1 ->
-            finishCursor NPApp Refl cur1 (RV3 FHasKind (RVHasKind x0 TMatchability KType s0 supTMatchability supKType (KMatchability)))
+            finishCursor NPApp Refl cur1 (RV3 FHasKind (RVHasKind x0 TMatchability (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 supTMatchability supKType (KMatchability)))
 reflectJudgeRule _ _ _ JKArr _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -590,16 +621,16 @@ reflectJudgeRule _ _ _ JKArr _ _ _ cur0 =
                             case popTy cur3 of
                                 PopTyPi res -> res
                                 PopTyOk x3 _ s3 _ cur4 ->
-                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur4 of
+                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
-                                            case popHasKind x0 x2 KType Refl cur5 of
+                                            case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p1 cur6 ->
-                                                    case popHasKind x0 x3 KType Refl cur6 of
+                                                    case popHasKind x0 x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TArr ModeP x1 TMultMany x2 x3) KType s0 (supTArr s1 s2 s3) supKType (KArr p0 KMultMany p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TArr ModeP x1 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x2 x3) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 (supTArr s1 s2 s3) supKType (KArr p0 KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) p1 p2)))
 reflectJudgeRule _ _ _ JKAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -613,16 +644,16 @@ reflectJudgeRule _ _ _ JKAll _ _ _ cur0 =
                             case popTy cur3 of
                                 PopTyPi res -> res
                                 PopTyOk x3 _ s3 _ cur4 ->
-                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur4 of
+                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
                                             case popWfKind x0 x2 s0 s2 Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p1 cur6 ->
-                                                    case popHasKind ((EType x2) : x0) x3 KType Refl cur6 of
+                                                    case popHasKind ((EType x2) : x0) x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TAll ModeP x1 x2 x3) KType s0 (supTAll s1 s2 s3) supKType (KAll p0 p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TAll ModeP x1 x2 x3) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 (supTAll s1 s2 s3) supKType (KAll p0 p1 p2)))
 reflectJudgeRule _ _ _ JKPi _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -639,13 +670,13 @@ reflectJudgeRule _ _ _ JKPi _ _ _ cur0 =
                                     case popMkRetFun x1 x2 x3 (TPi ModeP x1 TMultMany x2 x3) s2 s3 (supTPi x1 s2 s3) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
-                                            case popHasKind x0 x2 KType Refl cur5 of
+                                            case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p1 cur6 ->
-                                                    case popHasKind ((ERet x2) : x0) x3 KType Refl cur6 of
+                                                    case popHasKind ((ERet x2) : x0) x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TPi ModeP x1 TMultMany x2 x3) KType s0 (supTPi x1 s2 s3) supKType (KPi p0 KMultMany p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TPi ModeP x1 TMultMany x2 x3) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 (supTPi x1 s2 s3) supKType (KPi p0 KMultMany p1 p2)))
 reflectJudgeRule _ _ _ JKCoArr _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -677,10 +708,10 @@ reflectJudgeRule _ _ _ JKCoArr _ _ _ cur0 =
                                                                             case popHasKind x0 x2 x5 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p1 cur10 ->
-                                                                                    case popHasKind ((ECoer x1 x2) : x0) x3 KType Refl cur10 of
+                                                                                    case popHasKind ((ECoer x1 x2) : x0) x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            finishCursor NPApp Refl cur11 (RV3 FHasKind (RVHasKind x0 (TCoArr x4 x5 x1 x2 x3) KType s0 (supTCoArr s4 s5 s1 s2 s3) supKType (KCoArr (WRKBind pw1) (WRKBind pw2) p0 p1 p2)))
+                                                                                            finishCursor NPApp Refl cur11 (RV3 FHasKind (RVHasKind x0 (TCoArr x4 x5 x1 x2 x3) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 (supTCoArr s4 s5 s1 s2 s3) supKType (KCoArr (WRKBind pw1) (WRKBind pw2) p0 p1 p2)))
 reflectJudgeRule _ _ _ JKCoArrR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -694,16 +725,16 @@ reflectJudgeRule _ _ _ JKCoArrR _ _ _ cur0 =
                             case popTy cur3 of
                                 PopTyPi res -> res
                                 PopTyOk x3 _ s3 _ cur4 ->
-                                    case popHasKind x0 x1 KType Refl cur4 of
+                                    case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
-                                            case popHasKind x0 x2 KType Refl cur5 of
+                                            case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p1 cur6 ->
-                                                    case popHasKind ((ECoerR x1 x2) : x0) x3 KType Refl cur6 of
+                                                    case popHasKind ((ECoerR x1 x2) : x0) x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TCoArrR x1 x2 x3) KType s0 (supTCoArrR s1 s2 s3) supKType (KCoArrR p0 p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TCoArrR x1 x2 x3) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) s0 (supTCoArrR s1 s2 s3) supKType (KCoArrR p0 p1 p2)))
 reflectJudgeRule _ _ _ JKConData _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -813,7 +844,7 @@ reflectJudgeRule _ _ _ JKApp _ _ _ cur0 =
                                                                                                             case popReflect x6 x7 s6 s7 Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p4 cur14 ->
-                                                                                                                    case popSubstKind Zero (Repl x7 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur14 of
+                                                                                                                    case popSubstKind Zero (Repl x7 (RANom (CoRefl TMatchability)) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur14 of
                                                                                                                         PopPremPi res -> res
                                                                                                                         PopPremOk _ _ p5 cur15 ->
                                                                                                                             case p3 of
@@ -890,7 +921,7 @@ reflectJudgeRule _ _ _ JKPro _ _ _ cur0 =
                                                                                                                                                                                 Refl ->
                                                                                                                                                                                     case p7 of
                                                                                                                                                                                         Refl ->
-                                                                                                                                                                                            finishCursor NPApp Refl cur20 (RV3 FHasKind (RVHasKind x0 (TPro x1 x2 x3 x4) (KTy x11) s0 (supTPro x1 x2 s3 s4) (supKTy s11) (KPro (lookupAlgInd p0) p1 p2 p3 p6)))
+                                                                                                                                                                                            finishCursor NPApp Refl cur20 (RV3 FHasKind (RVHasKind x0 (TPro x1 x2 x3 x4) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x11) s0 (supTPro x1 x2 s3 s4) (supKTy s11) (KPro (lookupAlgInd p0) p1 p2 p3 p6)))
 reflectJudgeRule _ _ _ JKTm _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -913,9 +944,12 @@ reflectJudgeRule _ _ _ JKTm _ _ _ cur0 =
                                                     case popReflect x2 (TTm x2) s2 (supTTm s2) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            case p0 of
-                                                                Refl ->
-                                                                    finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TTm x2) (KTy x3) s0 (supTTm s2) (supKTy s3) (KTm (toIrrel p1) p2)))
+                                                            case popHasKind x0 x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
+                                                                PopPremPi res -> res
+                                                                PopPremOk _ _ p3 cur8 ->
+                                                                    case p0 of
+                                                                        Refl ->
+                                                                            finishCursor NPApp Refl cur8 (RV3 FHasKind (RVHasKind x0 (TTm x2) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x3) s0 (supTTm s2) (supKTy s3) (KTm (toIrrel p1) (liftedResult (relWkKind x0 p3)) p2)))
 reflectJudgeRule _ _ _ JKArgsNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -996,18 +1030,29 @@ reflectJudgeRule _ _ _ JKFieldsCons _ _ _ cur0 =
                                                     case popTy cur6 of
                                                         PopTyPi res -> res
                                                         PopTyOk x6 _ s6 _ cur7 ->
-                                                            case popSubstParamsD Zero x5 x3 x6 s5 s3 s6 Refl cur7 of
-                                                                PopPremPi res -> res
-                                                                PopPremOk _ _ p0 cur8 ->
-                                                                    case popHasKind x0 x1 (KTy x6) Refl cur8 of
+                                                            case popCtx cur7 of
+                                                                PopCtxPi res -> res
+                                                                PopCtxOk x7 _ s7 _ cur8 ->
+                                                                    case popSubstParamsD Zero x5 x3 x6 s5 s3 s6 Refl cur8 of
                                                                         PopPremPi res -> res
-                                                                        PopPremOk _ _ p1 cur9 ->
-                                                                            case popKFields x0 x2 x4 ((ArgTy x1) : x5) s0 s2 s4 (supArgsCons (supArgTy s1) s5) Refl cur9 of
+                                                                        PopPremOk _ _ p0 cur9 ->
+                                                                            case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x6) Refl cur9 of
                                                                                 PopPremPi res -> res
-                                                                                PopPremOk _ _ p2 cur10 ->
-                                                                                    case p0 of
-                                                                                        Refl ->
-                                                                                            finishCursor NPApp Refl cur10 (RV4 FKFields (RVKFields x0 (x1 : x2) (x3 : x4) x5 (KFieldsCons p1 p2)))
+                                                                                PopPremOk _ _ p1 cur10 ->
+                                                                                    case popKFields x0 x2 x4 ((ArgTy x1) : x5) s0 s2 s4 (supArgsCons (supArgTy s1) s5) Refl cur10 of
+                                                                                        PopPremPi res -> res
+                                                                                        PopPremOk _ _ p2 cur11 ->
+                                                                                            case popRelCtx x0 x7 s0 s7 Refl cur11 of
+                                                                                                PopPremPi res -> res
+                                                                                                PopPremOk _ _ p3 cur12 ->
+                                                                                                    case popHasKind x7 x6 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur12 of
+                                                                                                        PopPremPi res -> res
+                                                                                                        PopPremOk _ _ p4 cur13 ->
+                                                                                                            case p0 of
+                                                                                                                Refl ->
+                                                                                                                    case p3 of
+                                                                                                                        Refl ->
+                                                                                                                            finishCursor NPApp Refl cur13 (RV4 FKFields (RVKFields x0 (x1 : x2) (x3 : x4) x5 (KFieldsCons p4 p1 p2)))
 reflectJudgeRule _ _ _ JCoArgsNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1318,28 +1363,28 @@ reflectJudgeRule _ _ _ JCArr _ _ _ cur0 =
                                                             case popTy cur7 of
                                                                 PopTyPi res -> res
                                                                 PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur8 of
+                                                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p0 cur9 ->
                                                                             case popCoHas x0 x2 x4 x5 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p1 cur10 ->
-                                                                                    case popHasKind x0 x4 KType Refl cur10 of
+                                                                                    case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            case popHasKind x0 x5 KType Refl cur11 of
+                                                                                            case popHasKind x0 x5 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur11 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p3 cur12 ->
                                                                                                     case popCoHas x0 x3 x6 x7 Refl cur12 of
                                                                                                         PopPremPi res -> res
                                                                                                         PopPremOk _ _ p4 cur13 ->
-                                                                                                            case popHasKind x0 x6 KType Refl cur13 of
+                                                                                                            case popHasKind x0 x6 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p5 cur14 ->
-                                                                                                                    case popHasKind x0 x7 KType Refl cur14 of
+                                                                                                                    case popHasKind x0 x7 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur14 of
                                                                                                                         PopPremPi res -> res
                                                                                                                         PopPremOk _ _ p6 cur15 ->
-                                                                                                                            finishCursor NPApp Refl cur15 (RV4 FCoHas (RVCoHas x0 (CoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 (CRefl KMultMany) KMultMany KMultMany p1 p2 p3 p4 (LiftedResult p5) (LiftedResult p6))))
+                                                                                                                            finishCursor NPApp Refl cur15 (RV4 FCoHas (RVCoHas x0 (CoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x4 x6) (TArr ModeP x1 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 (CRefl KMultMany) KMultMany KMultMany p1 (liftedResult p2) (liftedResult p3) p4 (liftedResult p5) (liftedResult p6))))
 reflectJudgeRule _ _ _ JCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1359,16 +1404,16 @@ reflectJudgeRule _ _ _ JCAll _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur6 of
+                                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
                                                             case popWfKind x0 x2 s0 s2 Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p1 cur8 ->
-                                                                    case popHasKind ((EType x2) : x0) x4 KType Refl cur8 of
+                                                                    case popHasKind ((EType x2) : x0) x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p2 cur9 ->
-                                                                            case popHasKind ((EType x2) : x0) x5 KType Refl cur9 of
+                                                                            case popHasKind ((EType x2) : x0) x5 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p3 cur10 ->
                                                                                     case popCoHas ((EType x2) : x0) x3 x4 x5 Refl cur10 of
@@ -1546,28 +1591,28 @@ reflectJudgeRule _ _ _ JRCArr _ _ _ cur0 =
                                                             case popTy cur7 of
                                                                 PopTyPi res -> res
                                                                 PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur8 of
+                                                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p0 cur9 ->
                                                                             case popRCoHas x0 x2 x4 x5 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p1 cur10 ->
-                                                                                    case popHasKind x0 x4 KType Refl cur10 of
+                                                                                    case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            case popHasKind x0 x5 KType Refl cur11 of
+                                                                                            case popHasKind x0 x5 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur11 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p3 cur12 ->
                                                                                                     case popRCoHas x0 x3 x6 x7 Refl cur12 of
                                                                                                         PopPremPi res -> res
                                                                                                         PopPremOk _ _ p4 cur13 ->
-                                                                                                            case popHasKind x0 x6 KType Refl cur13 of
+                                                                                                            case popHasKind x0 x6 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p5 cur14 ->
-                                                                                                                    case popHasKind x0 x7 KType Refl cur14 of
+                                                                                                                    case popHasKind x0 x7 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur14 of
                                                                                                                         PopPremPi res -> res
                                                                                                                         PopPremOk _ _ p6 cur15 ->
-                                                                                                                            finishCursor NPApp Refl cur15 (RV4 FRCoHas (RVRCoHas x0 (RCoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 (CRefl KMultMany) KMultMany KMultMany p1 p2 p3 p4 (LiftedResult p5) (LiftedResult p6))))
+                                                                                                                            finishCursor NPApp Refl cur15 (RV4 FRCoHas (RVRCoHas x0 (RCoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x4 x6) (TArr ModeP x1 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 (CRefl KMultMany) KMultMany KMultMany p1 (liftedResult p2) (liftedResult p3) p4 (liftedResult p5) (liftedResult p6))))
 reflectJudgeRule _ _ _ JRCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1587,16 +1632,16 @@ reflectJudgeRule _ _ _ JRCAll _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasKind x0 x1 (KTy TMatchability) Refl cur6 of
+                                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
                                                             case popWfKind x0 x2 s0 s2 Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p1 cur8 ->
-                                                                    case popHasKind ((EType x2) : x0) x4 KType Refl cur8 of
+                                                                    case popHasKind ((EType x2) : x0) x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p2 cur9 ->
-                                                                            case popHasKind ((EType x2) : x0) x5 KType Refl cur9 of
+                                                                            case popHasKind ((EType x2) : x0) x5 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p3 cur10 ->
                                                                                     case popRCoHas ((EType x2) : x0) x3 x4 x5 Refl cur10 of
@@ -1793,24 +1838,35 @@ reflectJudgeRule _ _ _ JSlotsField _ _ _ cur0 =
                                                                                     case popTy cur9 of
                                                                                         PopTyPi res -> res
                                                                                         PopTyOk x9 _ s9 _ cur10 ->
-                                                                                            case popSubstParamsD Zero x7 x1 x8 s7 s1 s8 Refl cur10 of
-                                                                                                PopPremPi res -> res
-                                                                                                PopPremOk _ _ p0 cur11 ->
-                                                                                                    case popHasType x0 x5 x8 Refl cur11 of
+                                                                                            case popCtx cur10 of
+                                                                                                PopCtxPi res -> res
+                                                                                                PopCtxOk x10 _ s10 _ cur11 ->
+                                                                                                    case popSubstParamsD Zero x7 x1 x8 s7 s1 s8 Refl cur11 of
                                                                                                         PopPremPi res -> res
-                                                                                                        PopPremOk _ _ p1 cur12 ->
-                                                                                                            case popReflect x5 x9 s5 s9 Refl cur12 of
+                                                                                                        PopPremOk _ _ p0 cur12 ->
+                                                                                                            case popHasType x0 x5 x8 Refl cur12 of
                                                                                                                 PopPremPi res -> res
-                                                                                                                PopPremOk _ _ p2 cur13 ->
-                                                                                                                    case popSlotsOk x0 x2 x3 x4 x6 ((ArgTy x9) : x7) s0 s2 s3 s4 s6 (supArgsCons (supArgTy s9) s7) Refl cur13 of
+                                                                                                                PopPremOk _ _ p1 cur13 ->
+                                                                                                                    case popReflect x5 x9 s5 s9 Refl cur13 of
                                                                                                                         PopPremPi res -> res
-                                                                                                                        PopPremOk _ _ p3 cur14 ->
-                                                                                                                            case p0 of
-                                                                                                                                Refl ->
-                                                                                                                                    case p2 of
-                                                                                                                                        Refl -> case reveal m of
-                                                                                                                                            Reveal False Refl -> finishCursor NPApp Refl cur14 (RV6 FSlotsOk (RVSlotsOk x0 ((SField TMultMany x1) : x2) x3 x4 (x5 : x6) x7 (SlotsField p1 p3)))
-                                                                                                                                            Reveal True Refl -> finishCursor NPApp Refl cur14 (RV6 FSlotsOk (RVSlotsOk x0 ((SField TMultOne x1) : x2) x3 x4 (x5 : x6) x7 (SlotsField p1 p3)))
+                                                                                                                        PopPremOk _ _ p2 cur14 ->
+                                                                                                                            case popSlotsOk x0 x2 x3 x4 x6 ((ArgTy x9) : x7) s0 s2 s3 s4 s6 (supArgsCons (supArgTy s9) s7) Refl cur14 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ p3 cur15 ->
+                                                                                                                                    case popRelCtx x0 x10 s0 s10 Refl cur15 of
+                                                                                                                                        PopPremPi res -> res
+                                                                                                                                        PopPremOk _ _ p4 cur16 ->
+                                                                                                                                            case popHasKind x10 x8 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur16 of
+                                                                                                                                                PopPremPi res -> res
+                                                                                                                                                PopPremOk _ _ p5 cur17 ->
+                                                                                                                                                    case p0 of
+                                                                                                                                                        Refl ->
+                                                                                                                                                            case p2 of
+                                                                                                                                                                Refl ->
+                                                                                                                                                                    case p4 of
+                                                                                                                                                                        Refl -> case reveal m of
+                                                                                                                                                                            Reveal False Refl -> finishCursor NPApp Refl cur17 (RV6 FSlotsOk (RVSlotsOk x0 ((SField TMultMany x1) : x2) x3 x4 (x5 : x6) x7 (SlotsField p5 p1 p3)))
+                                                                                                                                                                            Reveal True Refl -> finishCursor NPApp Refl cur17 (RV6 FSlotsOk (RVSlotsOk x0 ((SField TMultOne x1) : x2) x3 x4 (x5 : x6) x7 (SlotsField p5 p1 p3)))
 reflectJudgeRule _ _ _ JAltsNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1874,7 +1930,9 @@ reflectJudgeRule _ _ _ JAltsCons _ _ _ cur0 =
                                                                                                                                         Refl ->
                                                                                                                                             case p2 of
                                                                                                                                                 Refl ->
-                                                                                                                                                    finishCursor NPApp Refl cur15 (RV5 FAltsOk (RVAltsOk x0 (x1 : x2) ((MkCon x3) : x4) x5 x6 (AltsCons (slotMultsMany x3 x8) p3 p4)))
+                                                                                                                                                    case galtTyHLifted x3 (slotManyMults x3) x8 x6 of
+                                                                                                                                                        Refl ->
+                                                                                                                                                            finishCursor NPApp Refl cur15 (RV5 FAltsOk (RVAltsOk x0 (x1 : x2) ((MkCon x3) : x4) x5 x6 (AltsCons (slotMultsMany x3 x8) p3 p4)))
 reflectJudgeRule _ _ _ JAltsRNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2029,7 +2087,7 @@ reflectJudgeRule _ _ _ JTyLam _ _ _ cur0 =
                                     case popTy cur4 of
                                         PopTyPi res -> res
                                         PopTyOk x4 _ s4 _ cur5 ->
-                                            case popHasKind x0 x1 KType Refl cur5 of
+                                            case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p0 cur6 ->
                                                     case popHasType ((ETerm x1) : x0) x2 x3 Refl cur6 of
@@ -2038,12 +2096,15 @@ reflectJudgeRule _ _ _ JTyLam _ _ _ cur0 =
                                                             case popFreshFlagTy Zero x3 True s3 Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
-                                                                    case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x3 x4 supLowerRepl s3 s4 Refl cur8 of
+                                                                    case popSubstTy Zero (Repl TMatchability (RANom (CoRefl TMatchability)) (ETy TMatchability)) x3 x4 supLowerRepl s3 s4 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p3 cur9 ->
-                                                                            case p3 of
-                                                                                Refl ->
-                                                                                    finishCursor NPApp Refl cur9 (RV3 FHasType (RVHasType x0 (ELam ModeP TMultMany x1 x2) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany x1 x4) s0 (supELam s1 s2) (supTArr supUnmatchableTy s1 s4) (TyLam KMultMany p0 p1 (FreshTyFlag Zero x3 p2))))
+                                                                            case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur9 of
+                                                                                PopPremPi res -> res
+                                                                                PopPremOk _ _ p4 cur10 ->
+                                                                                    case p3 of
+                                                                                        Refl ->
+                                                                                            finishCursor NPApp Refl cur10 (RV3 FHasType (RVHasType x0 (ELam ModeP TMultMany x1 x2) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x1 x4) s0 (supELam s1 s2) (supTArr supUnmatchableTy s1 s4) (TyLam KMultMany icrLifted p0 p1 (FreshTyFlag Zero x3 p2) (liftedResult p4))))
 reflectJudgeRule _ _ _ JTyLamR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2063,10 +2124,10 @@ reflectJudgeRule _ _ _ JTyLamR _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasKind x0 x2 KType Refl cur6 of
+                                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
-                                                            case popHasKind ((ERet x2) : x0) x4 KType Refl cur7 of
+                                                            case popHasKind ((ERet x2) : x0) x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p1 cur8 ->
                                                                     case popHasType ((ERet x2) : x0) x3 x4 Refl cur8 of
@@ -2097,7 +2158,7 @@ reflectJudgeRule _ _ _ JTyApp _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasType x0 x1 (TArr ModeP x3 TMultMany x4 x5) Refl cur6 of
+                                                    case popHasType x0 x1 (TArr ModeP x3 TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) x4 x5) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
                                                             case popHasType x0 x2 x4 Refl cur7 of
@@ -2138,7 +2199,7 @@ reflectJudgeRule _ _ _ JTyAppR _ _ _ cur0 =
                                                                                     case popReflect x2 x6 s2 s6 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            case popSubstTy Zero (Repl x6 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x2) x5 x7 (supRepl s6 (supRANom (supCoRefl supUnitBody)) s2) s5 s7 Refl cur11 of
+                                                                                            case popSubstTy Zero (Repl x6 (RANom (CoRefl TMatchability)) x2) x5 x7 (supRepl s6 (supRANom (supCoRefl supUnitBody)) s2) s5 s7 Refl cur11 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p3 cur12 ->
                                                                                                     case p2 of
@@ -2162,7 +2223,7 @@ reflectJudgeRule _ _ _ JTyTLam _ _ _ cur0 =
                                     case popWfKind x0 x1 s0 s1 Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
-                                            case popHasKind ((EType x1) : x0) x3 KType Refl cur5 of
+                                            case popHasKind ((EType x1) : x0) x3 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p1 cur6 ->
                                                     case popHasType ((EType x1) : x0) x2 x3 Refl cur6 of
@@ -2209,7 +2270,7 @@ reflectJudgeRule _ _ _ JTyTApp _ _ _ cur0 =
                                                                                                     case popReflect x6 x7 s6 s7 Refl cur12 of
                                                                                                         PopPremPi res -> res
                                                                                                         PopPremOk _ _ p3 cur13 ->
-                                                                                                            case popSubstTy Zero (Repl x7 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur13 of
+                                                                                                            case popSubstTy Zero (Repl x7 (RANom (CoRefl TMatchability)) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p4 cur14 ->
                                                                                                                     case p2 of
@@ -2253,7 +2314,7 @@ reflectJudgeRule _ _ _ JTyCoLam _ _ _ cur0 =
                                                                                     case popHasKind x0 x2 x6 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p1 cur11 ->
-                                                                                            case popHasKind ((ECoer x1 x2) : x0) x4 KType Refl cur11 of
+                                                                                            case popHasKind ((ECoer x1 x2) : x0) x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur11 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p2 cur12 ->
                                                                                                     case popHasType ((ECoer x1 x2) : x0) x3 x4 Refl cur12 of
@@ -2276,13 +2337,13 @@ reflectJudgeRule _ _ _ JTyCoLamR _ _ _ cur0 =
                                     case popTy cur4 of
                                         PopTyPi res -> res
                                         PopTyOk x4 _ s4 _ cur5 ->
-                                            case popHasKind x0 x1 KType Refl cur5 of
+                                            case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p0 cur6 ->
-                                                    case popHasKind x0 x2 KType Refl cur6 of
+                                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p1 cur7 ->
-                                                            case popHasKind ((ECoerR x1 x2) : x0) x4 KType Refl cur7 of
+                                                            case popHasKind ((ECoerR x1 x2) : x0) x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
                                                                     case popHasType ((ECoerR x1 x2) : x0) x3 x4 Refl cur8 of
@@ -2323,7 +2384,7 @@ reflectJudgeRule _ _ _ JTyCoApp _ _ _ cur0 =
                                                                                     case popCoHas x0 x2 x3 x4 Refl cur8 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p1 cur9 ->
-                                                                                            case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom x2) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRANom s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
+                                                                                            case popSubstTy Zero (Repl TMatchability (RANom x2) (ETy TMatchability)) x5 x6 (supRepl supUnitBody (supRANom s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p2 cur10 ->
                                                                                                     case p2 of
@@ -2357,7 +2418,7 @@ reflectJudgeRule _ _ _ JTyCoAppR _ _ _ cur0 =
                                                                     case popRCoHas x0 x2 x3 x4 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p1 cur9 ->
-                                                                            case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep x2) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRARep s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
+                                                                            case popSubstTy Zero (Repl TMatchability (RARep x2) (ETy TMatchability)) x5 x6 (supRepl supUnitBody (supRARep s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p2 cur10 ->
                                                                                     case p2 of
@@ -2385,10 +2446,10 @@ reflectJudgeRule _ _ _ JTyCast _ _ _ cur0 =
                                                     case popCoHas x0 x2 x3 x4 Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p1 cur7 ->
-                                                            case popHasKind x0 x4 KType Refl cur7 of
+                                                            case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
-                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (ECast x1 x2) x4 s0 (supECast s1 s2) s4 (TyCast p0 p1 p2)))
+                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (ECast x1 x2) x4 s0 (supECast s1 s2) s4 (TyCast p0 p1 (liftedResult p2))))
 reflectJudgeRule _ _ _ JTyCastR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2411,10 +2472,10 @@ reflectJudgeRule _ _ _ JTyCastR _ _ _ cur0 =
                                                     case popRCoHas x0 x2 x3 x4 Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p1 cur7 ->
-                                                            case popHasKind x0 x4 KType Refl cur7 of
+                                                            case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
-                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (ECastR x1 x2) x4 s0 (supECastR s1 s2) s4 (TyCastR p0 p1 p2)))
+                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (ECastR x1 x2) x4 s0 (supECastR s1 s2) s4 (TyCastR p0 p1 (liftedResult p2))))
 reflectJudgeRule _ _ _ JTyCon _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2510,7 +2571,7 @@ reflectJudgeRule _ _ _ JTyCaseMatch _ _ _ cur0 =
                                             case popHasType x0 x1 TMatchability Refl cur5 of
                                                 PopPremPi res -> res
                                                 PopPremOk _ _ p0 cur6 ->
-                                                    case popHasKind x0 x2 KType Refl cur6 of
+                                                    case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p1 cur7 ->
                                                             case popHasType x0 x3 x2 Refl cur7 of
@@ -2519,7 +2580,7 @@ reflectJudgeRule _ _ _ JTyCaseMatch _ _ _ cur0 =
                                                                     case popHasType x0 x4 x2 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p3 cur9 ->
-                                                                            finishCursor NPApp Refl cur9 (RV3 FHasType (RVHasType x0 (ECaseMatch x1 x2 x3 x4) x2 s0 (supECaseMatch s1 s2 s3 s4) s2 (TyCaseMatch p0 (LiftedResult p1) p2 p3)))
+                                                                            finishCursor NPApp Refl cur9 (RV3 FHasType (RVHasType x0 (ECaseMatch x1 x2 x3 x4) x2 s0 (supECaseMatch s1 s2 s3 s4) s2 (TyCaseMatch p0 (liftedResult p1) p2 p3)))
 reflectJudgeRule _ _ _ JTyCase _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2560,7 +2621,7 @@ reflectJudgeRule _ _ _ JTyCase _ _ _ cur0 =
                                                                                                     case popKArgs x0 x5 x6 [] s0 s5 s6 supTysNil Refl cur12 of
                                                                                                         PopPremPi res -> res
                                                                                                         PopPremOk _ _ p3 cur13 ->
-                                                                                                            case popHasKind x0 x2 KType Refl cur13 of
+                                                                                                            case popHasKind x0 x2 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p4 cur14 ->
                                                                                                                     case popAltsOk x0 x3 x7 x5 x2 s0 s3 s7 s5 s2 Refl cur14 of
@@ -2568,7 +2629,7 @@ reflectJudgeRule _ _ _ JTyCase _ _ _ cur0 =
                                                                                                                         PopPremOk _ _ p5 cur15 ->
                                                                                                                             case p0 of
                                                                                                                                 Refl ->
-                                                                                                                                    finishCursor NPApp Refl cur15 (RV3 FHasType (RVHasType x0 (ECase TMultMany x1 x2 x3) x2 s0 (supECase s1 s2 s3) s2 (TyCase KMultMany p1 (lookupAlgInd p2) p3 (LiftedResult p4) p5)))
+                                                                                                                                    finishCursor NPApp Refl cur15 (RV3 FHasType (RVHasType x0 (ECase TMultMany x1 x2 x3) x2 s0 (supECase s1 s2 s3) s2 (TyCase KMultMany p1 (lookupAlgInd p2) p3 (liftedResult p4) p5)))
 reflectJudgeRule _ _ _ JTyCaseR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2612,7 +2673,7 @@ reflectJudgeRule _ _ _ JTyCaseR _ _ _ cur0 =
                                                                                                             case popHasType x0 x2 x10 Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p1 cur14 ->
-                                                                                                                    case popHasKind x0 x1 (KTy x10) Refl cur14 of
+                                                                                                                    case popHasKind x0 x1 (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) x10) Refl cur14 of
                                                                                                                         PopPremPi res -> res
                                                                                                                         PopPremOk _ _ p2 cur15 ->
                                                                                                                             case popReflect x2 x11 s2 s11 Refl cur15 of
@@ -2627,7 +2688,7 @@ reflectJudgeRule _ _ _ JTyCaseR _ _ _ cur0 =
                                                                                                                                                     case popKArgs x0 x7 x8 [] s0 s7 s8 supTysNil Refl cur18 of
                                                                                                                                                         PopPremPi res -> res
                                                                                                                                                         PopPremOk _ _ p6 cur19 ->
-                                                                                                                                                            case popHasKind x0 x4 KType Refl cur19 of
+                                                                                                                                                            case popHasKind x0 x4 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur19 of
                                                                                                                                                                 PopPremPi res -> res
                                                                                                                                                                 PopPremOk _ _ p7 cur20 ->
                                                                                                                                                                     case popAltsROk x0 x5 x9 x7 x1 x6 Zero x4 s0 s5 s9 s7 s1 s4 Refl cur20 of
@@ -2657,7 +2718,7 @@ reflectJudgeRule _ _ _ JTyLet _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasKind x0 x1 KType Refl cur6 of
+                                                    case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
                                                             case popHasType x0 x2 x1 Refl cur7 of
@@ -2669,7 +2730,7 @@ reflectJudgeRule _ _ _ JTyLet _ _ _ cur0 =
                                                                             case popFreshFlagTy Zero x4 True s4 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p3 cur10 ->
-                                                                                    case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x4 x5 supLowerRepl s4 s5 Refl cur10 of
+                                                                                    case popSubstTy Zero (Repl TMatchability (RANom (CoRefl TMatchability)) (ETy TMatchability)) x4 x5 supLowerRepl s4 s5 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p4 cur11 ->
                                                                                             case p4 of
@@ -2688,7 +2749,7 @@ reflectJudgeRule _ _ _ JTyFix _ _ _ cur0 =
                             case popTy cur3 of
                                 PopTyPi res -> res
                                 PopTyOk x3 _ s3 _ cur4 ->
-                                    case popHasKind x0 x1 KType Refl cur4 of
+                                    case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
                                             case popShiftTy Zero x1 x3 s1 s3 Refl cur5 of
@@ -2722,10 +2783,10 @@ reflectJudgeRule _ _ _ JTyAbsurd _ _ _ cur0 =
                                                     case popApart x3 x4 s3 s4 Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p1 cur7 ->
-                                                            case popHasKind x0 x1 KType Refl cur7 of
+                                                            case popHasKind x0 x1 (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
-                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (EAbsurd x1 x2) x1 s0 (supEAbsurd s1 s2) s1 (TyAbsurd p0 p1 p2)))
+                                                                    finishCursor NPApp Refl cur8 (RV3 FHasType (RVHasType x0 (EAbsurd x1 x2) x1 s0 (supEAbsurd s1 s2) s1 (TyAbsurd p0 p1 (liftedResult p2))))
 
 --------------------------------------------------------------------------------
 -- Part 2: Linear single-pass DAG reflection (reflectLFDag)
@@ -2919,7 +2980,7 @@ coreDagIdJudgment =
     CJHasType
         []
         (ELam ModeP TMultMany (TCon Zero) (EVar Zero))
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon Zero) (TCon Zero))
 
 addNat2 :: Nat -> Nat -> Nat
 addNat2 a b = plus a b
@@ -2934,7 +2995,7 @@ mulNat10 x =
 natDec :: Nat -> Nat -> Nat -> Nat
 natDec h t o = addNat2 (mulNat10 (addNat2 (mulNat10 h) t)) o
 
--- | Concrete 35-node flat DAG LF certificate for 'coreDagIdJudgment' in 'coreDagIdSig'.
+-- | Concrete 30-node flat DAG LF certificate for 'coreDagIdJudgment' in 'coreDagIdSig'.
 coreDagIdExample :: LFDag
 coreDagIdExample =
     let d0 = Zero
@@ -2966,11 +3027,6 @@ coreDagIdExample =
         d26 = Succ d25
         d27 = Succ d26
         d28 = Succ d27
-        d29 = Succ d28
-        d30 = Succ d29
-        d31 = Succ d30
-        d32 = Succ d31
-        d33 = Succ d32
      in [ DagApp (natDec d0 d0 d0) []
         , DagApp (natDec d0 d9 d7) []
         , DagApp (natDec d0 d3 d2) [d0]
@@ -2985,25 +3041,20 @@ coreDagIdExample =
         , DagApp (natDec d1 d0 d7) [d8, d10]
         , DagApp (natDec d0 d2 d0) []
         , DagApp (natDec d0 d8 d9) []
-        , DagApp (natDec d0 d0 d7) []
-        , DagApp (natDec d0 d6 d4) [d14]
-        , DagApp (natDec d0 d3 d5) [d15]
-        , DagApp (natDec d0 d2 d5) [d0]
-        , DagApp (natDec d0 d2 d7) [d16, d17, d17]
-        , DagApp (natDec d0 d2 d8) [d16, d12, d18]
-        , DagApp (natDec d0 d3 d9) [d19]
-        , DagApp (natDec d0 d5 d8) [d20]
-        , DagApp (natDec d0 d8 d2) [d19]
-        , DagApp (natDec d0 d8 d6) [d19, d21, d22]
+        , DagApp (natDec d0 d2 d6) []
+        , DagApp (natDec d0 d3 d9) [d14]
+        , DagApp (natDec d0 d5 d8) [d15]
+        , DagApp (natDec d0 d8 d2) [d14]
+        , DagApp (natDec d0 d8 d6) [d14, d16, d17]
         , DagApp (natDec d4 d6 d9) []
         , DagApp (natDec d3 d5 d4) []
         , DagApp (natDec d2 d4 d4) [d0, d13]
-        , DagApp (natDec d4 d0 d8) [d1, d0, d6, d11, d12, d12, d24, d25, d26]
+        , DagApp (natDec d4 d0 d8) [d1, d0, d6, d11, d12, d12, d19, d20, d21]
         , DagApp (natDec d1 d2 d8) [d0, d0]
-        , DagApp (natDec d1 d7 d3) [d0, d2, d2, d28]
-        , DagApp (natDec d3 d7 d8) [d4, d1, d4, d29]
-        , DagApp (natDec d4 d4 d6) [d5, d0, d2, d30]
+        , DagApp (natDec d1 d7 d3) [d0, d2, d2, d23]
+        , DagApp (natDec d3 d7 d8) [d4, d1, d4, d24]
+        , DagApp (natDec d4 d4 d6) [d5, d0, d2, d25]
         , DagApp (natDec d2 d8 d4) [d0, d0]
-        , DagApp (natDec d1 d9 d0) [d0, d23, d0]
-        , DagApp (natDec d4 d5 d0) [d1, d2, d3, d2, d2, d27, d31, d32, d33]
+        , DagApp (natDec d1 d9 d0) [d0, d18, d0]
+        , DagApp (natDec d4 d5 d0) [d1, d2, d3, d2, d2, d22, d26, d27, d28, d22]
         ]

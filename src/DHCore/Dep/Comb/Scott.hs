@@ -36,6 +36,7 @@ module DHCore.Dep.Comb.Scott (
 
     -- * Pure fragment predicates and Scott-encoding translation lemmas
     PureSlots (..),
+    PureConHead (..),
     PureRTerm (..),
     PureRTerms (..),
     pureRTermShift,
@@ -172,7 +173,13 @@ data PureSlots ord es where
     PSErased :: ErasedSlot t -> PureSlots ord es -> PureSlots (t : ord) es
     PSTm :: PureRTerm e -> PureSlots ord es -> PureSlots (TagTm : ord) (e : es)
 
--- | Pure literal-free runtime terms ('RLit', 'RCaseLit', and 'TagPrim' excluded).
+-- | Pure constructor heads that carry a fixed Scott arity in 'conCount'.
+type PureConHead :: Nat -> List SlotTag -> Type
+data PureConHead d ord where
+    PureDeclCon :: PureConHead (Succ d) ord
+    PureMatchCon :: PureConHead Zero []
+
+-- | Pure literal-free runtime terms ('RLit', 'RCaseLit', 'RPrimOp1', 'RPrimOp2', unboxed sums, and 'TagPrim' excluded).
 type PureRTerm :: RTerm -> Type
 data PureRTerm e where
     PRTVar :: PureRTerm (RVar x)
@@ -182,7 +189,7 @@ data PureRTerm e where
     PRTUnbox :: PureRTerm e -> PureRTerm (RUnbox e)
     PRTCoLam :: PureRTerm b -> PureRTerm (RCoLam b)
     PRTCoApp :: PureRTerm e -> PureRTerm (RCoApp e)
-    PRTCon :: PureSlots ord es -> PureRTerm (RCon d i ord es)
+    PRTCon :: PureConHead d ord -> PureSlots ord es -> PureRTerm (RCon d i ord es)
     PRTCase :: PureRTerm e -> PureRTerms alts -> PureRTerm (RCase e alts)
     PRTCaseR :: PureRTerm e -> PureRTerms alts -> PureRTerm (RCaseR e alts)
     PRTLet :: PureRTerm e -> PureRTerm b -> PureRTerm (RLet e b)
@@ -221,7 +228,7 @@ pureRTermShift c (RBox b) (PRTBox pb) = PRTBox (pureRTermShift (Succ c) b pb)
 pureRTermShift c (RUnbox e) (PRTUnbox pe) = PRTUnbox (pureRTermShift c e pe)
 pureRTermShift c (RCoLam b) (PRTCoLam pb) = PRTCoLam (pureRTermShift (Succ c) b pb)
 pureRTermShift c (RCoApp e) (PRTCoApp pe) = PRTCoApp (pureRTermShift c e pe)
-pureRTermShift c (RCon _ _ ord es) (PRTCon ps) = PRTCon (pureSlotsShift c ord es ps)
+pureRTermShift c (RCon _ _ ord es) (PRTCon pch ps) = PRTCon pch (pureSlotsShift c ord es ps)
 pureRTermShift c (RCase e alts) (PRTCase pe pas) = PRTCase (pureRTermShift c e pe) (pureRTermsShift c alts pas)
 pureRTermShift c (RCaseR e alts) (PRTCaseR pe pas) = PRTCaseR (pureRTermShift c e pe) (pureRTermsShift c alts pas)
 pureRTermShift c (RLet e b) (PRTLet pe pb) = PRTLet (pureRTermShift c e pe) (pureRTermShift (Succ c) b pb)
@@ -259,7 +266,7 @@ pureRTermSubst c s (RBox b) ps (PRTBox pb) = PRTBox (pureRTermSubst (Succ c) (sh
 pureRTermSubst c s (RUnbox e) ps (PRTUnbox pe) = PRTUnbox (pureRTermSubst c s e ps pe)
 pureRTermSubst c s (RCoLam b) ps (PRTCoLam pb) = PRTCoLam (pureRTermSubst (Succ c) (shiftRTerm Zero s) b (pureRTermShift Zero s ps) pb)
 pureRTermSubst c s (RCoApp e) ps (PRTCoApp pe) = PRTCoApp (pureRTermSubst c s e ps pe)
-pureRTermSubst c s (RCon _ _ ord es) ps (PRTCon pslots) = PRTCon (pureSlotsSubst c s ord es ps pslots)
+pureRTermSubst c s (RCon _ _ ord es) ps (PRTCon pch pslots) = PRTCon pch (pureSlotsSubst c s ord es ps pslots)
 pureRTermSubst c s (RCase e alts) ps (PRTCase pe pas) = PRTCase (pureRTermSubst c s e ps pe) (pureRTermsSubst c s alts ps pas)
 pureRTermSubst c s (RCaseR e alts) ps (PRTCaseR pe pas) = PRTCaseR (pureRTermSubst c s e ps pe) (pureRTermsSubst c s alts ps pas)
 pureRTermSubst c s (RLet e b) ps (PRTLet pe pb) =
@@ -299,7 +306,7 @@ pureRTermFromSubst c (RBox b) (PRTBox pb) = PRTBox (pureRTermFromSubst (Succ c) 
 pureRTermFromSubst c (RUnbox e) (PRTUnbox pe) = PRTUnbox (pureRTermFromSubst c e pe)
 pureRTermFromSubst c (RCoLam b) (PRTCoLam pb) = PRTCoLam (pureRTermFromSubst (Succ c) b pb)
 pureRTermFromSubst c (RCoApp e) (PRTCoApp pe) = PRTCoApp (pureRTermFromSubst c e pe)
-pureRTermFromSubst c (RCon _ _ ord es) (PRTCon ps) = PRTCon (pureSlotsFromSubst c ord es ps)
+pureRTermFromSubst c (RCon _ _ ord es) (PRTCon pch ps) = PRTCon pch (pureSlotsFromSubst c ord es ps)
 pureRTermFromSubst c (RCase e alts) (PRTCase pe pas) = PRTCase (pureRTermFromSubst c e pe) (pureRTermsFromSubst c alts pas)
 pureRTermFromSubst c (RCaseR e alts) (PRTCaseR pe pas) = PRTCaseR (pureRTermFromSubst c e pe) (pureRTermsFromSubst c alts pas)
 pureRTermFromSubst c (RLet e b) (PRTLet pe pb) = PRTLet (pureRTermFromSubst c e pe) (pureRTermFromSubst (Succ c) b pb)
@@ -307,6 +314,8 @@ pureRTermFromSubst c (RFix e) (PRTFix pe) = PRTFix (pureRTermFromSubst (Succ c) 
 pureRTermFromSubst _ RAbsurd _ = PRTAbsurd
 pureRTermFromSubst _ (RLit _) pe = case pe of {}
 pureRTermFromSubst _ (RIntAdd _ _ _) pe = case pe of {}
+pureRTermFromSubst _ (RPrimOp1 _ _ _) pe = case pe of {}
+pureRTermFromSubst _ (RPrimOp2 _ _ _ _) pe = case pe of {}
 pureRTermFromSubst _ (RCaseLit _ _ _ _) pe = case pe of {}
 
 pureRTermsFromSubst ::
@@ -362,7 +371,7 @@ rtermToLamShift sig c (RBox b) (PRTBox pb) = case rtermToLamShift sig (Succ c) b
 rtermToLamShift sig c (RUnbox e) (PRTUnbox pe) = case rtermToLamShift sig c e pe of Refl -> Refl
 rtermToLamShift sig c (RCoLam b) (PRTCoLam pb) = case rtermToLamShift sig (Succ c) b pb of Refl -> Refl
 rtermToLamShift sig c (RCoApp e) (PRTCoApp pe) = case rtermToLamShift sig c e pe of Refl -> Refl
-rtermToLamShift sig c (RCon d i ord es) (PRTCon ps) = case lowerArgsShift sig c ord es ps of
+rtermToLamShift sig c (RCon d i ord es) (PRTCon _ ps) = case lowerArgsShift sig c ord es ps of
     Refl -> case scottConShift (conCount sig d) i c (lowerArgs sig ord es) of Refl -> Refl
 rtermToLamShift sig c (RCase e alts) (PRTCase pe pas) = case rtermToLamShift sig c e pe of
     Refl -> case rtermsToLamShift sig c alts pas of
@@ -420,7 +429,7 @@ rtermToLamSubst sig c s (RUnbox e) ps (PRTUnbox pe) = case rtermToLamSubst sig c
 rtermToLamSubst sig c s (RCoLam b) ps (PRTCoLam pb) = case rtermToLamShift sig Zero s ps of
     Refl -> case rtermToLamSubst sig (Succ c) (shiftRTerm Zero s) b (pureRTermShift Zero s ps) pb of Refl -> Refl
 rtermToLamSubst sig c s (RCoApp e) ps (PRTCoApp pe) = case rtermToLamSubst sig c s e ps pe of Refl -> Refl
-rtermToLamSubst sig c s (RCon d i ord es) ps (PRTCon pslots) = case lowerArgsSubst sig c s ord es ps pslots of
+rtermToLamSubst sig c s (RCon d i ord es) ps (PRTCon _ pslots) = case lowerArgsSubst sig c s ord es ps pslots of
     Refl -> case scottConSubst (conCount sig d) i c (rtermToLam sig s) (lowerArgs sig ord es) of Refl -> Refl
 rtermToLamSubst sig c s (RCase e alts) ps (PRTCase pe pas) = case rtermToLamSubst sig c s e ps pe of
     Refl -> case rtermsToLamSubst sig c s alts ps pas of
@@ -512,10 +521,10 @@ aritySafeStepPure (RApp f _) (PRTApp pf pa) (ASAppL st) = PRTApp (aritySafeStepP
 aritySafeStepPure (RUnbox e) (PRTUnbox pe) (ASUnboxCong st) = PRTUnbox (aritySafeStepPure e pe st)
 aritySafeStepPure (RCoApp f) (PRTCoApp pf) (ASCoAppCong st) = PRTCoApp (aritySafeStepPure f pf st)
 aritySafeStepPure (RCase e _) (PRTCase pe pas) (ASCaseScrut st) = PRTCase (aritySafeStepPure e pe st) pas
-aritySafeStepPure (RCase (RCon _ _ _ _) _) (PRTCase (PRTCon pslots) pas) (ASCase hit _) =
+aritySafeStepPure (RCase (RCon _ _ _ _) _) (PRTCase (PRTCon _ pslots) pas) (ASCase hit _) =
     pureRTermApplyOrd (pureRTermLookup pas hit) pslots
 aritySafeStepPure (RCaseR e _) (PRTCaseR pe pas) (ASCaseRScrut st) = PRTCaseR (aritySafeStepPure e pe st) pas
-aritySafeStepPure (RCaseR (RCon _ _ _ _) _) (PRTCaseR (PRTCon pslots) pas) (ASCaseR hit _) =
+aritySafeStepPure (RCaseR (RCon _ _ _ _) _) (PRTCaseR (PRTCon _ pslots) pas) (ASCaseR hit _) =
     PRTCoApp (pureRTermApplyOrd (pureRTermLookup pas hit) pslots)
 aritySafeStepPure (RLet e b) (PRTLet pe pb) ASLet = pureRTermSubst Zero e b pe pb
 aritySafeStepPure (RFix e) (PRTFix pe) ASFix = pureRTermSubst Zero (RFix e) e (PRTFix pe) pe
@@ -620,7 +629,7 @@ scottStep sig a b pa st = case st of
                 PRTCase pe _ -> lamStepsAppList (rtermsToLam sig alts) (scottStep sig e e' pe stE)
     ASCase hit len -> case a of
         RCase (RCon d i ord es) alts -> case pa of
-            PRTCase (PRTCon pslots) _ -> case lookupAlt alts hit of
+            PRTCase (PRTCon _ pslots) _ -> case lookupAlt alts hit of
                 Is alt -> case rtermToLamApplyOrd sig ord alt es pslots of
                     Refl ->
                         scottCaseSim
@@ -637,7 +646,7 @@ scottStep sig a b pa st = case st of
                 PRTCaseR pe _ -> lamStepsAppL (lamStepsAppList (rtermsToLam sig alts) (scottStep sig e e' pe stE))
     ASCaseR hit len -> case a of
         RCaseR (RCon d i ord es) alts -> case pa of
-            PRTCaseR (PRTCon pslots) _ -> case lookupAlt alts hit of
+            PRTCaseR (PRTCon _ pslots) _ -> case lookupAlt alts hit of
                 Is alt -> case rtermToLamApplyOrd sig ord alt es pslots of
                     Refl ->
                         lamStepsAppL
@@ -707,10 +716,10 @@ pureSlotsReady (PSErased t rest) = ReadyErased t (pureSlotsReady rest)
 pureSlotsReady (PSTm _ rest) = ReadyLazy LazyTm (pureSlotsReady rest)
 
 irrelSubstAltsLocal ::
-    forall sig g q cs ts r.
+    forall sig g q cs ts hr r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAltsLocal _ _ [] _ AltsNil = Refl
 irrelSubstAltsLocal c s (a : as) ai (AltsCons _ da rest) =
@@ -718,9 +727,9 @@ irrelSubstAltsLocal c s (a : as) ai (AltsCons _ da rest) =
         Refl -> case irrelSubstAltsLocal c s as ai rest of Refl -> Refl
 
 eraseObservedArmsLocal ::
-    forall sig g q k a cs ts r.
+    forall sig g q k a cs ts hr r.
     foreach (w :: Ty) (suspended :: Expr) (arms :: List Expr) ->
-    AltsOk sig (ETerm a : EType k : g) q arms cs ts r ->
+    AltsOk sig (ETerm a : EType k : g) q arms cs ts hr r ->
     eraseTerms (substEs Zero (termRepl suspended) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
         :~: substRTerms Zero (eraseTerm suspended) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))
 eraseObservedArmsLocal _ _ [] AltsNil = Refl
@@ -741,7 +750,7 @@ lookupDeclConCount (_ : ds) (Succ d) (LookupAlg (LThere hit) alg) = lookupDeclCo
 
 altsOkLen ::
     foreach (alts :: List Expr) (cs :: List Con) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     Len (eraseTerms alts) (conListLen cs)
 altsOkLen [] [] AltsNil = LenNil
 altsOkLen (_ : alts) (MkCon _ : cs) (AltsCons _ _ rest) = LenCons (altsOkLen alts cs rest)
@@ -766,6 +775,11 @@ typedStepToAritySafe sig e d pe st = case st of
     SIntAddLeft _ -> case pe of {}
     SIntAddRight _ -> case pe of {}
     SIntAddValues -> case pe of {}
+    SPrimOp1Arg _ -> case pe of {}
+    SPrimOp1Val _ -> case pe of {}
+    SPrimOp2Left _ -> case pe of {}
+    SPrimOp2Right _ -> case pe of {}
+    SPrimOp2Val _ -> case pe of {}
     SCastSolo -> OptZero
     SCaseSoloScrut s -> case e of
         ECaseSolo producer _ -> case pe of
@@ -781,10 +795,36 @@ typedStepToAritySafe sig e d pe st = case st of
         OptZero -> OptZero
         OptOne RSBeta -> OptOne ASBeta
         OptOne (RSAppL stBad) -> case rValueNoStep RVLam stBad of {}
+    SCastUTuple -> OptZero
+    SCaseUTupleScrut s -> case e of
+        ECaseUTuple scrut _ _ -> case pe of
+            PRTApp ps _ -> case d of
+                TyCaseUTuple ds _ _ _ -> case typedStepToAritySafe sig scrut ds ps s of
+                    OptZero -> OptZero
+                    OptOne rs -> OptOne (ASAppL rs)
+    SCaseUTuple -> case er of
+        OptZero -> OptZero
+        OptOne RSBeta -> OptOne ASBeta
+        OptOne (RSAppL stBad) -> case rValueNoStep RVLam stBad of {}
+    SCaseUTupleCast _ _ -> case er of
+        OptZero -> OptZero
+        OptOne RSBeta -> OptOne ASBeta
+        OptOne (RSAppL stBad) -> case rValueNoStep RVLam stBad of {}
+    SCastUSum -> OptZero
+    SCaseUSumScrut s -> case e of
+        ECaseUSum scrut _ _ -> case pe of
+            PRTCase ps _ -> case d of
+                TyCaseUSum ds _ _ _ -> case typedStepToAritySafe sig scrut ds ps s of
+                    OptZero -> OptZero
+                    OptOne rs -> OptOne (ASCaseScrut rs)
+    SCaseUSum _ -> case pe of
+        PRTCase (PRTCon pch _) _ -> case pch of {}
+    SCaseUSumCast _ _ -> case pe of
+        PRTCase (PRTCon pch _) _ -> case pch of {}
     SConField _ -> case er of
         OptZero -> OptZero
         OptOne (RSConField fstep) -> case pe of
-            PRTCon pslots -> pureSlotsNoFieldStep pslots fstep
+            PRTCon _ pslots -> pureSlotsNoFieldStep pslots fstep
     SAppL st' -> case e of
         EApp f _ -> case pe of
             PRTApp pf _ -> case d of
@@ -815,13 +855,9 @@ typedStepToAritySafe sig e d pe st = case st of
     SCastCong _ st' -> case e of
         ECast e0 _ -> case d of
             TyCast de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
-            TyCastPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
-            TyCastSolo de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
     SCastRCong _ st' -> case e of
         ECastR e0 _ -> case d of
             TyCastR de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
-            TyCastRPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
-            TyCastRSolo de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
     SSubMultCong _ st' -> case e of
         ESubMult e0 _ -> case d of
             TySubMult de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
@@ -876,7 +912,7 @@ typedStepToAritySafe sig e d pe st = case st of
         OptOne rs -> case e of
             ECase _ scrut _ alts -> case scrut of
                 ECon d1 _ ts1 _ _ _ _ -> case pe of
-                    PRTCase (PRTCon pslots) _ -> case d of
+                    PRTCase (PRTCon _ pslots) _ -> case d of
                         TyCase _ (TyCon ld1@(LookupAlg ld1' alg1) _ _ _) ld2@(LookupAlg ld2' _) ka2 _ altsOk ->
                             case tConAppHeadEqKArgs d1 ts1 ld2' ka2 Refl of
                                 Refl -> case lookupAlgUnique ld1 ld2 of
@@ -981,15 +1017,15 @@ typedStepToAritySafe sig e d pe st = case st of
     SCoerceSizeCast -> OptZero
     SCoerceSizeAppFun _ -> OptZero
     SCoerceSizeConCov _ _ _ -> case pe of
-        PRTCon pslots -> case er of
+        PRTCon _ pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
     SCoerceSizeConContra _ _ _ -> case pe of
-        PRTCon pslots -> case er of
+        PRTCon _ pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
     SCloseCoCon _ _ _ -> case pe of
-        PRTCon pslots -> case er of
+        PRTCon _ pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
     SCloseCoCong st' -> case e of
@@ -1045,10 +1081,8 @@ typedStepToAritySafe sig e d pe st = case st of
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
     SPushRAppSM _ _ -> OptZero
-    SPushRTApp _ -> OptZero
     SPushRTAppK _ -> OptZero
     SPushRTAppArr _ _ -> OptZero
-    SPushRTAppSM _ _ -> OptZero
     SPushRTAppKSM _ _ -> OptZero
     SPushRTAppArrSM _ _ _ -> OptZero
     SPushRCoApp -> OptZero
@@ -1058,11 +1092,11 @@ typedStepToAritySafe sig e d pe st = case st of
     SSuspendPack _ _ -> OptZero
     SSuspendCast _ _ _ -> OptZero
     SPush _ _ _ _ _ -> case pe of
-        PRTCon pslots -> case er of
+        PRTCon _ pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
     SPushRCon _ _ _ -> case pe of
-        PRTCon pslots -> case er of
+        PRTCon _ pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
     SObservedPack _ -> case e of

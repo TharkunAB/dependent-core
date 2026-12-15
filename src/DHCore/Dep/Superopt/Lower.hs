@@ -1081,7 +1081,7 @@ apartBranchUnreachable sig ws (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) 
             Refl -> apartBranchUnreachable sig ws slots xs kos es env sub ok
 apartBranchUnreachable sig ws (SPrimField _ : slots) xs kos (_ : es) env (ApartEqSkipPrim rest) (SlotsPrim _ ok) =
     apartBranchUnreachable sig ws slots xs kos es env rest ok
-apartBranchUnreachable sig ws (SField _ _ : slots) xs kos (e : es) env (ApartEqSkipField rest) (SlotsField de ok) =
+apartBranchUnreachable sig ws (SField _ _ : slots) xs kos (e : es) env (ApartEqSkipField rest) (SlotsField _ de ok) =
     let ur = typedCanon sig e de
         sub = apartSlotSubstCoherent slots (ArgTy (TVar Zero) : shiftArgs Zero env) Zero (RANom (CoRefl (reflect e))) e ur rest
      in case substShiftArgs Zero (cohEvidence (RANom (CoRefl (reflect e))) e) env of
@@ -1154,7 +1154,7 @@ superLowerVerified ::
     LoweredTerm
 superLowerVerified sig g depth e d = case e of
     ELam _ _ a b -> case d of
-        TyLam _ _ db _ -> case superLowerVerified sig (ETerm a : g) (Succ depth) b db of
+        TyLam _ _ _ db _ _ -> case superLowerVerified sig (ETerm a : g) (Succ depth) b db of
             MkLoweredTerm (Is bL) nb -> MkLoweredTerm (Is (LLam bL)) (NPLLam nb)
     ELamR _ _ _ a b -> case d of
         TyLamR _ _ _ db -> case superLowerVerified sig (ERet a : g) (Succ depth) b db of
@@ -1262,14 +1262,14 @@ superLowerSlots sig g depth (e : es) (SlotsPrim de rest) = case superLowerVerifi
     MkLoweredTerm (Is eL) ne -> case superLowerSlots sig g depth es rest of
         MkLoweredTerms (Is rs) nrs ->
             MkLoweredTerms (Is (LLam (shiftL Zero eL) : rs)) (NPLCons (NPLLam (noProbeShiftLocal Zero eL ne)) nrs)
-superLowerSlots sig g depth (e : es) (SlotsField de rest) = case superLowerVerified sig g depth e de of
+superLowerSlots sig g depth (e : es) (SlotsField _ de rest) = case superLowerVerified sig g depth e de of
     MkLoweredTerm (Is eL) ne -> case superLowerSlots sig g depth es rest of
         MkLoweredTerms (Is rs) nrs -> MkLoweredTerms (Is (eL : rs)) (NPLCons ne nrs)
 
 superLowerAltsVerified ::
-    forall q r.
+    forall q hr r.
     foreach (sig :: Sig) (g :: List Entry) (depth :: Nat) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     LoweredTerms
 superLowerAltsVerified _ _ _ [] [] _ AltsNil = MkLoweredTerms (Is []) NPLNil
 superLowerAltsVerified sig g depth (alt : alts) (MkCon slots : cs) ts (AltsCons _ da rest) =
@@ -1305,9 +1305,9 @@ superLower sig g depth e d = case superLowerVerified sig g depth e d of
 
 -- | Lower ordinary case alternatives, collapsing 'Apart'-unreachable GADT branches to 'deadBranchTerm depth'.
 superLowerAlts ::
-    forall q r.
+    forall q hr r.
     foreach (sig :: Sig) (g :: List Entry) (depth :: Nat) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     List LTerm
 superLowerAlts sig g depth alts cs ts altsOk = case superLowerAltsVerified sig g depth alts cs ts altsOk of
     MkLoweredTerms (Is tsL) _ -> tsL

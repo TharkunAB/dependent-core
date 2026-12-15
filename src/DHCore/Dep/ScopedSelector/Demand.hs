@@ -20,10 +20,10 @@ module DHCore.Dep.ScopedSelector.Demand (
 ) where
 
 import DHCore.Dep.EraseThm.Step
+import DHCore.Dep.Prim (PrimLit (LInt))
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..), reflectClose)
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Prim (PrimLit (LInt))
 import DHCore.Dep.Syntax (Expr, SlotTag (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -45,6 +45,9 @@ data Path (body :: RTerm) (i :: Nat) where
     InCaseR :: Path f i -> Path (RCaseR f as) i
     InIntAddLeft :: Path a i -> Path (RIntAdd w a b) i
     InIntAddRight :: Path b i -> Path (RIntAdd w (RLit (LInt n)) b) i
+    InPrimOp1Arg :: Path a i -> Path (RPrimOp1 w op a) i
+    InPrimOp2Left :: Path a i -> Path (RPrimOp2 w op a b) i
+    InPrimOp2Right :: Path b i -> Path (RPrimOp2 w op (RLit l) b) i
     InCaseLit :: Path f i -> Path (RCaseLit f keys as def) i
     InConstructor :: InField ord es i -> Path (RCon d k ord es) i
 
@@ -97,6 +100,8 @@ data Shape (ps :: List Expr) (e :: RTerm) (z :: RTerm) where
     Let :: Shape ps (RLet a b) (RLet a' b')
     Fix :: Shape ps (RFix b) (RFix b')
     IntAdd :: Shape ps (RIntAdd w a b) (RIntAdd w (closeFrames ps a) (closeFrames ps b))
+    PrimOp1 :: Shape ps (RPrimOp1 w op a) (RPrimOp1 w op (closeFrames ps a))
+    PrimOp2 :: Shape ps (RPrimOp2 w op a b) (RPrimOp2 w op (closeFrames ps a) (closeFrames ps b))
     CaseLit :: Shape ps (RCaseLit f ks as d) (RCaseLit (closeFrames ps f) ks as' d')
     Lit :: Shape ps (RLit l) (RLit l)
     Absurd :: Shape ps RAbsurd RAbsurd
@@ -126,6 +131,8 @@ shape [] e = case e of
     RLet _ _ -> Let
     RFix _ -> Fix
     RIntAdd _ _ _ -> IntAdd
+    RPrimOp1 _ _ _ -> PrimOp1
+    RPrimOp2 _ _ _ _ -> PrimOp2
     RCaseLit _ _ _ _ -> CaseLit
     RLit _ -> Lit
     RAbsurd -> Absurd
@@ -151,6 +158,8 @@ extend p ps (RCaseR _ xs) (CaseR m) = CaseR (extendImages p ps xs m)
 extend _ _ (RLet _ _) Let = Let
 extend _ _ (RFix _) Fix = Fix
 extend _ _ (RIntAdd _ _ _) IntAdd = IntAdd
+extend _ _ (RPrimOp1 _ _ _) PrimOp1 = PrimOp1
+extend _ _ (RPrimOp2 _ _ _ _) PrimOp2 = PrimOp2
 extend _ _ (RCaseLit _ _ _ _) CaseLit = CaseLit
 extend _ _ (RLit _) Lit = Lit
 extend _ _ RAbsurd Absurd = Absurd
@@ -209,6 +218,21 @@ inspect ps (RIntAdd _ a b) IntAdd RSIntAddValues = case literal (shape ps a) of
     Local Refl -> case literal (shape ps b) of
         Demand path h -> Demand (InIntAddRight path) h
         Local Refl -> Local (Steps RSIntAddValues)
+inspect ps (RPrimOp1 _ _ a) PrimOp1 (RSPrimOp1Arg st) =
+    liftStep (Steps . RSPrimOp1Arg) InPrimOp1Arg (inspect ps a (shape ps a) st)
+inspect ps (RPrimOp1 _ _ a) PrimOp1 (RSPrimOp1Val eq) = case literal (shape ps a) of
+    Demand path h -> Demand (InPrimOp1Arg path) h
+    Local Refl -> Local (Steps (RSPrimOp1Val eq))
+inspect ps (RPrimOp2 _ _ a _) PrimOp2 (RSPrimOp2Left st) =
+    liftStep (Steps . RSPrimOp2Left) InPrimOp2Left (inspect ps a (shape ps a) st)
+inspect ps (RPrimOp2 _ _ a b) PrimOp2 (RSPrimOp2Right st) = case literal (shape ps a) of
+    Local Refl -> liftStep (Steps . RSPrimOp2Right) InPrimOp2Right (inspect ps b (shape ps b) st)
+    Demand path h -> Demand (InPrimOp2Left path) h
+inspect ps (RPrimOp2 _ _ a b) PrimOp2 (RSPrimOp2Val eq) = case literal (shape ps a) of
+    Demand path h -> Demand (InPrimOp2Left path) h
+    Local Refl -> case literal (shape ps b) of
+        Demand path h -> Demand (InPrimOp2Right path) h
+        Local Refl -> Local (Steps (RSPrimOp2Val eq))
 inspect ps (RCaseLit f _ _ _) CaseLit RSLitCase = case literal (shape ps f) of
     Local Refl -> Local (Steps RSLitCase)
     Demand path h -> Demand (InCaseLit path) h
@@ -259,6 +283,9 @@ pathNotValue (InCase _) v = case v of {}
 pathNotValue (InCaseR _) v = case v of {}
 pathNotValue (InIntAddLeft _) v = case v of {}
 pathNotValue (InIntAddRight _) v = case v of {}
+pathNotValue (InPrimOp1Arg _) v = case v of {}
+pathNotValue (InPrimOp2Left _) v = case v of {}
+pathNotValue (InPrimOp2Right _) v = case v of {}
 pathNotValue (InCaseLit _) v = case v of {}
 pathNotValue (InConstructor p) (RVCon r) = fieldNotReady p r
 
@@ -295,6 +322,14 @@ pathBlocked (InIntAddLeft p) RSIntAddValues = pathNotValue p RVLit
 pathBlocked (InIntAddRight _) (RSIntAddLeft st) = case st of {}
 pathBlocked (InIntAddRight p) (RSIntAddRight st) = pathBlocked p st
 pathBlocked (InIntAddRight p) RSIntAddValues = pathNotValue p RVLit
+pathBlocked (InPrimOp1Arg p) (RSPrimOp1Arg st) = pathBlocked p st
+pathBlocked (InPrimOp1Arg p) (RSPrimOp1Val _) = pathNotValue p RVLit
+pathBlocked (InPrimOp2Left p) (RSPrimOp2Left st) = pathBlocked p st
+pathBlocked (InPrimOp2Left p) (RSPrimOp2Right _) = pathNotValue p RVLit
+pathBlocked (InPrimOp2Left p) (RSPrimOp2Val _) = pathNotValue p RVLit
+pathBlocked (InPrimOp2Right _) (RSPrimOp2Left st) = case st of {}
+pathBlocked (InPrimOp2Right p) (RSPrimOp2Right st) = pathBlocked p st
+pathBlocked (InPrimOp2Right p) (RSPrimOp2Val _) = pathNotValue p RVLit
 pathBlocked (InCaseLit p) RSLitCase = pathNotValue p RVLit
 pathBlocked (InCaseLit p) (RSCaseLitScrut st) = pathBlocked p st
 pathBlocked (InConstructor p) (RSConField st) = fieldBlocked p st

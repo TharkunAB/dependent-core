@@ -469,7 +469,7 @@ coSkelO ::
     skel0 sig rt t1 :~: skel0 sig rt t2
 coSkelO sig rt ws ls lr gt co t1 t2 wd (LLiftedResult kt1) kt2 hco =
     coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hco
-coSkelO sig rt ws ls lr gt co t1 t2 wd LPrimitiveResult kt2 hco =
+coSkelO sig rt ws ls lr gt co t1 t2 wd (LPrimitiveResult _) kt2 hco =
     coPreservesSkelOpen sig rt gt co t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hco
 
 -- | A representational coercion from a runtime type keeps the skeleton, at the target of a world.
@@ -486,7 +486,7 @@ rcoSkelO ::
     skel0 sig rt t1 :~: skel0 sig rt t2
 rcoSkelO sig rt ws ls lr gt rco t1 t2 wd (LLiftedResult kt1) kt2 hrco =
     rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) kt1 kt2 hrco
-rcoSkelO sig rt ws ls lr gt rco t1 t2 wd LPrimitiveResult kt2 hrco =
+rcoSkelO sig rt ws ls lr gt rco t1 t2 wd (LPrimitiveResult _) kt2 hrco =
     rcoPreservesSkelOpen sig rt gt rco t1 t2 ws ls lr (worldWfCtx sig wd) (worldNoCoer wd) (worldNoTypeVar wd) LKPrim kt2 hrco
 
 {- | 'LTyCast' and 'LTyCastPrim'. The two rules differ only in the kinding

@@ -31,7 +31,7 @@ import Data.Type.Equality ((:~:) (Refl))
 retIhTy :: foreach (n :: Nat) (b :: Ty) -> Is (RetIhTy n b)
 retIhTy n b = Is (shiftTy Zero (instTm (shiftIhTy (Succ (Succ n)) b) (EVar Zero)))
 
-type CoDummy = ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+type CoDummy = ETy TMatchability
 
 -- | A prefix of arguments cancels the type shifts under the result binder.
 dropIhArgs ::
@@ -54,8 +54,8 @@ actRetIhTy ::
     actTyAt n Zero (SLCons (RANom co) CoDummy (SLCons DummyK p (appSL args (SLCons DummyK w sl)))) (RetIhTy (lenSL args) b)
         :~: instTm (actTyAt n (Succ Zero) sl b) p
 actRetIhTy n args w p co sl b =
-    case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
-        Is k -> case Is (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) of
+    case Is (RANom (CoRefl TMatchability)) of
+        Is k -> case Is (ETy TMatchability) of
             Is ce -> case Is (SLCons k p (appSL args (SLCons k w sl))) of
                 Is rest -> case actTyAtConsShift n (RANom co) ce rest (instTm (shiftIhTy (Succ (Succ (lenSL args))) b) (EVar Zero)) of
                     Refl -> case actTySubst Zero Zero n LEZero rest (termRepl (EVar Zero)) (shiftIhTy (Succ (Succ (lenSL args))) b) of

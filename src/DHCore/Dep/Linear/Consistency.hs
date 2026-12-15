@@ -757,7 +757,7 @@ polyAppOk ::
     UsageOk
         LinTestSig
         []
-        (ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero))))
+        (ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) TypeHeadLifted TypeHeadLifted natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero))))
         (LArr MOne (LArr (MVar Zero) (LCon dNat) (LCon dNat)) (LArr (MVar Zero) (LCon dNat) (LCon dNat)))
         []
 polyAppOk =

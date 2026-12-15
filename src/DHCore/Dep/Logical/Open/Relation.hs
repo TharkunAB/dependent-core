@@ -282,8 +282,8 @@ data RedArrO sig pa pb g e where
 -- | Value witness for 'SKBox' pointing to the underlying bare index-type lambda.
 type BoxValO :: Sig -> List Entry -> Expr -> Expr -> Type
 data BoxValO sig g e lam where
-    BVBare :: Is tm -> Is a -> Is b -> StepsTo sig g e (ETLam tm (KTy a) b) -> BoxValO sig g e (ETLam tm (KTy a) b)
-    BVCast :: Is tm -> Is a -> Is b -> Is r0 -> StepsTo sig g e (ECastR (ETLam tm (KTy a) b) r0) -> BoxValO sig g e (ETLam tm (KTy a) b)
+    BVBare :: Is tm -> Is h -> Is a -> Is b -> StepsTo sig g e (ETLam tm (KTy (KClassVal h) a) b) -> BoxValO sig g e (ETLam tm (KTy (KClassVal h) a) b)
+    BVCast :: Is tm -> Is h -> Is a -> Is b -> Is r0 -> StepsTo sig g e (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) -> BoxValO sig g e (ETLam tm (KTy (KClassVal h) a) b)
 
 -- | Level-0 semantic predicate for 'SKBox', with a Kripke field.
 type RedBoxO :: Sig -> (List Entry -> Expr -> Type) -> List Entry -> Expr -> Type
@@ -463,6 +463,12 @@ replaceNomStep _ _ _ _ _ SCastMultMul (StarStep sBad _) _ = valueNoStep (VCastR 
 replaceNomStep _ _ _ _ _ SCastSolo StarRefl (NCTBare ncb) = case ncb of {}
 replaceNomStep _ _ _ _ _ SCastSolo StarRefl (NCTCast _ ncb) = case ncb of {}
 replaceNomStep _ _ _ _ _ SCastSolo (StarStep sBad _) _ = valueNoStep (VCastR CRVSolo) sBad
+replaceNomStep _ _ _ _ _ SCastUTuple StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ _ SCastUTuple StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ _ SCastUTuple (StarStep sBad _) _ = valueNoStep (VCastR CRVUTuple) sBad
+replaceNomStep _ _ _ _ _ SCastUSum StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ _ SCastUSum StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ _ SCastUSum (StarStep sBad _) _ = valueNoStep (VCastR CRVUSum) sBad
 replaceNomStep _ _ _ _ _ SCastSize0 StarRefl (NCTBare ncb) = case ncb of {}
 replaceNomStep _ _ _ _ _ SCastSize0 StarRefl (NCTCast _ ncb) = case ncb of {}
 replaceNomStep _ _ _ _ _ SCastSize0 (StarStep sBad _) _ = valueNoStep (VCastR CRVSize0) sBad
@@ -653,10 +659,10 @@ castClosedBox sig g =
                 RedBoxO
                     lam
                     ( case bv of
-                        BVBare itm ia@(Is a) ib st -> case replaceCastStack sig g e CSNone (OCNom co) st (NCTBare (NCBTLam itm (Is (KTy a)) ib)) of
-                            CastToRep ir st' -> BVCast itm ia ib ir st'
-                        BVCast itm ia@(Is a) ib ir0 st -> case replaceCastStack sig g e CSNone (OCNom co) st (NCTCast ir0 (NCBTLam itm (Is (KTy a)) ib)) of
-                            CastToRep ir st' -> BVCast itm ia ib ir st'
+                        BVBare itm ih@(Is h) ia@(Is a) ib st -> case replaceCastStack sig g e CSNone (OCNom co) st (NCTBare (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+                            CastToRep ir st' -> BVCast itm ih ia ib ir st'
+                        BVCast itm ih@(Is h) ia@(Is a) ib ir0 st -> case replaceCastStack sig g e CSNone (OCNom co) st (NCTCast ir0 (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+                            CastToRep ir st' -> BVCast itm ih ia ib ir st'
                     )
                     fn
         )
@@ -666,10 +672,10 @@ castClosedBox sig g =
                 RedBoxO
                     lam
                     ( case bv of
-                        BVBare itm ia@(Is a) ib st -> case replaceCastStack sig g e CSNone (OCRep rco) st (NCTBare (NCBTLam itm (Is (KTy a)) ib)) of
-                            CastToRep ir st' -> BVCast itm ia ib ir st'
-                        BVCast itm ia@(Is a) ib ir0 st -> case replaceCastStack sig g e CSNone (OCRep rco) st (NCTCast ir0 (NCBTLam itm (Is (KTy a)) ib)) of
-                            CastToRep ir st' -> BVCast itm ia ib ir st'
+                        BVBare itm ih@(Is h) ia@(Is a) ib st -> case replaceCastStack sig g e CSNone (OCRep rco) st (NCTBare (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+                            CastToRep ir st' -> BVCast itm ih ia ib ir st'
+                        BVCast itm ih@(Is h) ia@(Is a) ib ir0 st -> case replaceCastStack sig g e CSNone (OCRep rco) st (NCTCast ir0 (NCBTLam itm (Is (KTy (KClassVal h) a)) ib)) of
+                            CastToRep ir st' -> BVCast itm ih ia ib ir st'
                     )
                     fn
         )
@@ -880,15 +886,15 @@ data Red1O sig rt t g e where
     R1AllIdx ::
         Is tm ->
         Is body ->
-        StepsTo sig g e (ETLam tm (KTy a) body) ->
+        StepsTo sig g e (ETLam tm (KTy (KClassVal h) a) body) ->
         ( forall (w :: Wk) (g' :: List Entry) (t :: Ty) (res :: Ty).
           World sig w g' g ->
           Is t ->
-          HasKind sig g' t (KTy (wkTyAt w Zero a)) ->
-          HasType sig g' (ETApp (wkEAt w Zero (ETLam tm (KTy a) body)) t) res ->
-          Red1O sig rt (instTy (wkTyAt w (Succ Zero) b) t) g' (ETApp (wkEAt w Zero (ETLam tm (KTy a) body)) t)
+          HasKind sig g' t (KTy (KClassVal (wkTyAt w Zero h)) (wkTyAt w Zero a)) ->
+          HasType sig g' (ETApp (wkEAt w Zero (ETLam tm (KTy (KClassVal h) a) body)) t) res ->
+          Red1O sig rt (instTy (wkTyAt w (Succ Zero) b) t) g' (ETApp (wkEAt w Zero (ETLam tm (KTy (KClassVal h) a) body)) t)
         ) ->
-        Red1O sig rt (TAll tm mf (KTy a) b) g e
+        Red1O sig rt (TAll tm mf (KTy (KClassVal h) a) b) g e
     R1Arr ::
         Is lam ->
         BareArrValO sig g e lam ->
@@ -900,7 +906,7 @@ data Red1O sig rt t g e where
           Red0O sig rt (skel0 sig rt a) g' u ->
           Red1O sig rt (wkTyAt w Zero b) g' (EApp (wkEAt w Zero lam) u)
         ) ->
-        Red1O sig rt (TArr tm mf mp a b) g e
+        Red1O sig rt (TArr tm mf mp h1 h2 a b) g e
     R1Pi ::
         Is tm ->
         Is body ->
@@ -1028,7 +1034,7 @@ red0Expand _ _ (SKPrim _) s (PVNe nv) = PVNe (expandNeVal s nv)
 red0Expand _ _ (SKArr _ _ _) s (RedArrO lam av fn) = RedArrO lam (expandArrVal (ncsToSteps s) av) fn
 red0Expand _ _ (SKArr _ _ _) s (RANe nv) = RANe (expandNeVal s nv)
 red0Expand _ _ (SKBox _) s (RedBoxO lam bv fn) =
-    RedBoxO lam (case bv of BVBare itm ia ib st -> BVBare itm ia ib (stepsTrans (ncsToSteps s) st); BVCast itm ia ib ir0 st -> BVCast itm ia ib ir0 (stepsTrans (ncsToSteps s) st)) fn
+    RedBoxO lam (case bv of BVBare itm ih ia ib st -> BVBare itm ih ia ib (stepsTrans (ncsToSteps s) st); BVCast itm ih ia ib ir0 st -> BVCast itm ih ia ib ir0 (stepsTrans (ncsToSteps s) st)) fn
 red0Expand _ _ (SKBox _) s (RBNe nv) = RBNe (expandNeVal s nv)
 red0Expand _ _ (SKCoArr _) s (RedCoArrO lam cv fn) =
     RedCoArrO lam (case cv of CAVBare it1 it2 ib st -> CAVBare it1 it2 ib (stepsTrans (ncsToSteps s) st); CAVCast it1 it2 ib ir0 st -> CAVCast it1 it2 ib ir0 (stepsTrans (ncsToSteps s) st)) fn

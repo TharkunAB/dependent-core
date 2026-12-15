@@ -269,15 +269,15 @@ type OpenBuildLeaf sig rt g ambient root a tm mp dom bs q r alts sks skB leaf =
 -- | Unfold at the current world, preserving the trailing lambdas.
 buildCurriedTrailO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (source :: List Entry) (ambient :: SubList) (domain :: Ty) (result :: Ty) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h1A :: Ty) (h2A :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
     WfSig sig ->
     RolesSig sig rt ->
     PairedTrail (shiftLamBs (Succ Zero) bs) sks ->
     SemSub sig rt g ambient source ->
-    HasType sig source (dataFix a dom tm mp bs q r alts) (TArr tmA mfA mpA domain result) ->
+    HasType sig source (dataFix a dom tm mp bs q r alts) (TArr tmA mfA mpA h1A h2A domain result) ->
     OpenBuildLeaf sig rt g ambient (actTyAt (lenEntries g) Zero ambient domain) a tm mp dom bs q r alts sks skB leaf ->
     BuildTrailCall sig g (actTyAt (lenEntries g) Zero ambient domain) leaf (OpenCallAt sig rt (skArrs sks skB) ambient a tm mp dom bs q r alts)
-buildCurriedTrailO sig rt g source ambient domain result a dom tm mp bs q r alts tmA mfA mpA sks skB ws rsig paired ss df build wd iv@(Is v) dv later =
+buildCurriedTrailO sig rt g source ambient domain result a dom tm mp bs q r alts tmA mfA mpA h1A h2A sks skB ws rsig paired ss df build wd iv@(Is v) dv later =
     case wd of
         World we _ _ _ -> case worldWk wd of
             Is w -> case worldTarget g wd of
@@ -293,7 +293,7 @@ buildCurriedTrailO sig rt g source ambient domain result a dom tm mp bs q r alts
                         step = unfoldTrailO @sig first ambient1 a tm mp dom body
                         df' = hasTypeSubstList sig first source ambient1 [] sourceTerm (semSubToSubOk (semSubWk sig rt rsig g source ambient wd ss)) df
                      in case wkActTy g Zero ambient domain we of
-                            Refl -> case actTyAtArr n Zero ambient1 tmA mfA mpA domain result of
+                            Refl -> case actTyAtArr n Zero ambient1 tmA mfA mpA h1A h2A domain result of
                                 Refl -> case activeFixNotCast n ambient1 a dom tm mp body of
                                     Refl -> case stepTarget sig first f step of
                                         Is lam ->

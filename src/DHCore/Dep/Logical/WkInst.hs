@@ -32,6 +32,7 @@ module DHCore.Dep.Logical.WkInst (
     wkSlotPisAt (..),
     wkFieldPisAt (..),
     wkGAltTy,
+    wkGAltTyH,
     wkAltTy,
     wkSubstParamsD,
     wkTyArgs,
@@ -67,12 +68,13 @@ import DHCore.Dep.Logical.WkTyping (logicalKindWkChain)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs)
 import DHCore.Dep.Reflect (shiftCohRepl, shiftReflect)
 import DHCore.Dep.Retained (mkRetFun (..), shiftRetFun)
-import DHCore.Dep.Sig (RoleTable, Sig, Slot, galtTy (..), shiftFieldPis (..), shiftSlotPis (..))
+import DHCore.Dep.Sig (RoleTable, Sig, Slot, galtTy (..), galtTyH (..), shiftFieldPis (..), shiftSlotPis (..))
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftRevTys, shiftWitnessInst)
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
     MatchFlag (..),
     RCo,
@@ -100,7 +102,7 @@ import DHCore.Dep.Syntax (
     unitBody (..),
  )
 import DHCore.Dep.Typing (Entry (..), RolesSig)
-import DHCore.Dep.Weaken (shiftAltTy, shiftGAltTy)
+import DHCore.Dep.Weaken (shiftAltTy, shiftGAltTy, shiftGAltTyH)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -160,7 +162,7 @@ shiftTyInstRCo c b rco = case shiftInstTy Zero c LEZero (repRepl rco) b of Refl 
 -- | 'shiftTy' moves into 'lowerTy'.
 shiftTyLower :: foreach (c :: Nat) (b :: Ty) -> shiftTy c (lowerTy b) :~: lowerTy (shiftTy (Succ c) b)
 shiftTyLower c b =
-    case shiftInstTy Zero c LEZero (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) b of
+    case shiftInstTy Zero c LEZero (coerRepl (CoRefl TMatchability)) b of
         Refl -> Refl
 
 -- ---------------------------------------------------------------------------
@@ -277,6 +279,16 @@ wkGAltTy (WkStep w) c slots pis env r = case wkGAltTy w c slots pis env r of
     Refl -> shiftGAltTy c slots (wkSlotPisAt w c slots pis) (wkTysAt w c env) (wkTyAt w c r)
 wkGAltTy (WkLift w) c slots pis env r = wkGAltTy w (Succ c) slots pis env r
 
+-- | 'wkTyAt' moves into 'galtTyH'.
+wkGAltTyH ::
+    foreach (w :: Wk) (c :: Nat) (slots :: List Slot) (pis :: List Ty) (env :: List Ty) (hr :: Ty) (r :: Ty) ->
+    wkTyAt w c (galtTyH slots pis (tyArgs env) hr r)
+        :~: galtTyH slots (wkSlotPisAt w c slots pis) (tyArgs (wkTysAt w c env)) (wkTyAt w c hr) (wkTyAt w c r)
+wkGAltTyH WkId _ _ _ _ _ _ = Refl
+wkGAltTyH (WkStep w) c slots pis env hr r = case wkGAltTyH w c slots pis env hr r of
+    Refl -> shiftGAltTyH c slots (wkSlotPisAt w c slots pis) (wkTysAt w c env) (wkTyAt w c hr) (wkTyAt w c r)
+wkGAltTyH (WkLift w) c slots pis env hr r = wkGAltTyH w (Succ c) slots pis env hr r
+
 -- | 'wkTyAt' moves into 'altTy'.
 wkAltTy ::
     forall d j.
@@ -351,9 +363,8 @@ noTypeVarUnInsert _ InsZ ntv = case ntv of
     NTVTypeR n -> n
     NTVCoer n -> n
     NTVCoerR n -> n
-noTypeVarUnInsert (EType (KTy _) : g1) (InsS ins) (NTVTypeIdx n) = NTVTypeIdx (noTypeVarUnInsert g1 ins n)
-noTypeVarUnInsert (EType KType : _) (InsS _) ntv = case ntv of {}
-noTypeVarUnInsert (EType (KUnboxed _) : _) (InsS _) ntv = case ntv of {}
+noTypeVarUnInsert (EType (KTy (KClassVal _) _) : g1) (InsS ins) (NTVTypeIdx n) = NTVTypeIdx (noTypeVarUnInsert g1 ins n)
+noTypeVarUnInsert (EType (KTy KClassSort _) : _) (InsS _) ntv = case ntv of {}
 noTypeVarUnInsert (EType (KFun _ _ _) : _) (InsS _) ntv = case ntv of {}
 noTypeVarUnInsert (EType (KCoFun _ _ _) : _) (InsS _) ntv = case ntv of {}
 noTypeVarUnInsert (ETerm _ : g1) (InsS ins) (NTVTerm n) = NTVTerm (noTypeVarUnInsert g1 ins n)

@@ -78,6 +78,8 @@ psubstR :: Nat -> List RTerm -> RTerm -> RTerm
 psubstR u es (RVar x) = lookupAtDepthR u x es u x
 psubstR u es (RLam b) = RLam (psubstR (Succ u) es b)
 psubstR u es (RIntAdd w f e) = RIntAdd w (psubstR u es f) (psubstR u es e)
+psubstR u es (RPrimOp1 w op e) = RPrimOp1 w op (psubstR u es e)
+psubstR u es (RPrimOp2 w op f e) = RPrimOp2 w op (psubstR u es f) (psubstR u es e)
 psubstR u es (RApp f e) = RApp (psubstR u es f) (psubstR u es e)
 psubstR u es (RBox b) = RBox (psubstR (Succ u) es b)
 psubstR u es (RUnbox e) = RUnbox (psubstR u es e)
@@ -146,6 +148,8 @@ psubstRNil u (RVar x) = case tri x u of
             Refl -> case lookupAtDepthRPlus u (Succ (plus u r)) [] u (Succ r) of Refl -> Refl
 psubstRNil u (RLam b) = case psubstRNil (Succ u) b of Refl -> Refl
 psubstRNil u (RIntAdd _ f e) = case psubstRNil u f of Refl -> case psubstRNil u e of Refl -> Refl
+psubstRNil u (RPrimOp1 _ _ e) = case psubstRNil u e of Refl -> Refl
+psubstRNil u (RPrimOp2 _ _ f e) = case psubstRNil u f of Refl -> case psubstRNil u e of Refl -> Refl
 psubstRNil u (RApp f e) = case psubstRNil u f of Refl -> case psubstRNil u e of Refl -> Refl
 psubstRNil u (RBox b) = case psubstRNil (Succ u) b of Refl -> Refl
 psubstRNil u (RUnbox e) = case psubstRNil u e of Refl -> Refl
@@ -198,6 +202,8 @@ psubstRCons u a es (RVar x) = case tri x u of
     substTail k s (_ : xs) (Succ j) = substTail k s xs j
 psubstRCons u a es (RLam b) = case psubstRCons (Succ u) a es b of Refl -> Refl
 psubstRCons u a es (RIntAdd _ f e) = case psubstRCons u a es f of Refl -> case psubstRCons u a es e of Refl -> Refl
+psubstRCons u a es (RPrimOp1 _ _ e) = case psubstRCons u a es e of Refl -> Refl
+psubstRCons u a es (RPrimOp2 _ _ f e) = case psubstRCons u a es f of Refl -> case psubstRCons u a es e of Refl -> Refl
 psubstRCons u a es (RApp f e) = case psubstRCons u a es f of Refl -> case psubstRCons u a es e of Refl -> Refl
 psubstRCons u a es (RBox b) = case psubstRCons (Succ u) a es b of Refl -> Refl
 psubstRCons u a es (RUnbox e) = case psubstRCons u a es e of Refl -> Refl

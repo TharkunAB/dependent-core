@@ -16,7 +16,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (..))
 
 type Flag = TMatchability
-type K = KTy Flag
+type K = KVal Flag
 type Schema = TExists ExplicitExists K Flag
 type Outer = EFix Schema (EVar Zero)
 type One = Succ Zero
@@ -30,8 +30,8 @@ type Local = [ETerm Flag, EType K, ETerm Flag, EType K]
 frames :: Frames sig [] Flag Packages Local Flag
 frames =
     Push
-        (TyPack (KExists (WfKTy KMatchability) KMatchability) (KVarT (EThere EHere)) (TyVar EHere))
-        (Push (TyFix (KExists (WfKTy KMatchability) KMatchability) (TyVar EHere)) Base)
+        (TyPack (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMatchability))) (TyVar EHere))
+        (Push (TyFix (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability) (TyVar EHere)) Base)
 
 type Body = ECaseMatch (EVar One) Flag (EVar One) (EVar Three)
 type Redex = EApp (ELam ModeP TMultMany Flag Body) (EVar Zero)
@@ -43,9 +43,9 @@ duplicate =
     observe
         []
         []
-        [EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)]
+        [EPack (TExists ExplicitExists (kVal TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (kVal TMatchability) TMatchability) (EVar Zero)]
         (EApp (ELam ModeP TMultMany TMatchability (ECaseMatch (EVar (Succ Zero)) TMatchability (EVar (Succ Zero)) (EVar (Succ (Succ (Succ Zero)))))) (EVar Zero))
-        (Nested frames (TyApp (TyLam KMultMany KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) fTyTMatchability) (TyVar EHere)))
+        (Nested frames (TyApp (TyLam KMultMany (ICRBoxed ICLev) KMatchability (TyCaseMatch (TyVar (EThere EHere)) (liftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) fTyTMatchability (liftedResult KMatchability)) (TyVar EHere)))
         Apply
 
 type Returned = EUnpackPack TMultMany Schema (TVar One) (EMatch Matchable) (EVar Zero)
@@ -56,7 +56,7 @@ returned =
     observe
         []
         []
-        [EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)]
-        (EUnpackPack TMultMany (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EMatch Matchable) (EVar Zero))
-        (Nested frames (TyUnpackPack KMultMany (Is TMatchability) (TyPack (KExists (WfKTy KMatchability) KMatchability) (KVarT (EThere EHere)) TyMatch) (TyVar EHere)))
+        [EPack (TExists ExplicitExists (kVal TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (kVal TMatchability) TMatchability) (EVar Zero)]
+        (EUnpackPack TMultMany (TExists ExplicitExists (kVal TMatchability) TMatchability) (TVar (Succ Zero)) (EMatch Matchable) (EVar Zero))
+        (Nested frames (TyUnpackPack KMultMany (Is TMatchability) (TyPack (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability) (KVarT (EThere EHere) (WKHeadVal (liftedResult KMatchability))) TyMatch) (TyVar EHere)))
         (OpenReturned VMatch)

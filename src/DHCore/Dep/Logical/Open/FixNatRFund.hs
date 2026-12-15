@@ -40,7 +40,7 @@ import DHCore.Dep.Logical.WkStep (stepsWkOk)
 import DHCore.Dep.Logical.WkTyping (hasTypeWkOk)
 import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
 import DHCore.Dep.Subst (Hit, HitM (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RetVis, SlotTag (..), TermMode (..), Ty (..), instTm (..), shiftTyN (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, Kind (..), MatchFlag (..), RArg (..), RetVis, SlotTag (..), TermMode (..), Ty (..), instTm (..), shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), HasType, RolesSig, StepsTo, WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -161,7 +161,7 @@ retBranchTelO sig rt ws rsig d _ lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 
                                                     Refl -> case run2 of
                                                         ROZero du st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
                                                             RetCaseProof zcase _ _ ->
-                                                                zeroLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u2 sl2)) d i (shiftTyN (lenSL ys) rB) z wd2 ss2 (\g3 sl3 wd3 ss3 -> iz g3 sl3 wd3 ss3) (zcase st)
+                                                                zeroLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl TMatchability)) u2 sl2)) d i (shiftTyN (lenSL ys) rB) z wd2 ss2 (\g3 sl3 wd3 ss3 -> iz g3 sl3 wd3 ss3) (zcase st)
                                                         ROSucc (Is p) du dp rp dh rh st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
                                                             RetCaseProof _ scase _ -> case skel0ConAppEq sig rt d [] lNat of
                                                                 Refl ->

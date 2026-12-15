@@ -15,13 +15,17 @@ module DHCore.Dep.Linear.LambdaStep (
     preserveLambdaSteps,
 ) where
 
-import DHCore.Dep.Context (lookupEntryUnique)
+import DHCore.Dep.Context (lookupEntryUnique, typeOfD)
+import DHCore.Dep.Desc (FreshArg4 (..), FreshArgs4 (..), FreshTm4 (..))
+import DHCore.Dep.Eq (eqTy)
+import DHCore.Dep.Fresh (FreshTy (..), FreshTyView (..), fTyTArr, fTyTypeHeadLifted, freshTyView)
 import DHCore.Dep.Linear.LambdaBeta (
     LambdaBetaResult (..),
     LambdaChain (..),
     LambdaChainCut (..),
     cutLambdaChain,
     lambdaChainTyped,
+    lambdaType,
     lambdaTypedUsage,
     preserveLambdaBeta,
  )
@@ -32,28 +36,68 @@ import DHCore.Dep.Linear.Usage (SubCtx, UsageCtx, scaleCtx, subCtxAdd, subCtxRef
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (Step (..), StepsTo, stepTarget)
-import DHCore.Dep.Syntax (Expr (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Ty (..), TypeHeadLifted, lowerTy (..))
 import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), WfSig)
 import Data.Kind (Type)
+import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
--- | In this fragment the usage derivation has the type of the typing derivation.
-lambdaTypeMatches ::
+-- | Agreement between a lifted 'LambdaUsage' type and a 'HasType' type up to ordinary arrow heads.
+type LambdaTyAgree :: Ty -> Ty -> Type
+data LambdaTyAgree a b where
+    LTARefl :: LambdaTyAgree a a
+    LTAArr ::
+        LambdaTyAgree a1 a2 ->
+        LambdaTyAgree b1 b2 ->
+        LambdaTyAgree (TArr tm mf mp TypeHeadLifted TypeHeadLifted a1 b1) (TArr tm mf mp h1 h2 a2 b2)
+
+-- | Lowering preserves agreement up to ordinary arrow heads.
+lowerLambdaTyAgree :: LambdaTyAgree a b -> LambdaTyAgree (lowerTy a) (lowerTy b)
+lowerLambdaTyAgree LTARefl = LTARefl
+lowerLambdaTyAgree (LTAArr eqA eqB) = LTAArr (lowerLambdaTyAgree eqA) (lowerLambdaTyAgree eqB)
+
+-- | Freshness transfers from a 'HasType' type to an agreeing lifted 'LambdaUsage' type.
+freshLambdaTyAgree :: foreach (c :: Nat) -> LambdaTyAgree a b -> FreshTy c b -> FreshTy c a
+freshLambdaTyAgree _ LTARefl fr = fr
+freshLambdaTyAgree c (LTAArr eqA eqB) fr = case freshTyView fr of
+    FreshTyView (TArr tm mf mp _ _ a2 b2) (FrCon4 (FrArgsCons4 (FrOne4 fmf) (FrArgsCons4 (FrOne4 fmp) (FrArgsCons4 (FrOne4 _) (FrArgsCons4 (FrOne4 _) (FrArgsCons4 (FrOne4 fa) (FrArgsCons4 (FrOne4 fb) FrArgsNil4))))))) ->
+        fTyTArr
+            tm
+            (FreshTy mf fmf)
+            (FreshTy mp fmp)
+            fTyTypeHeadLifted
+            fTyTypeHeadLifted
+            (freshLambdaTyAgree c eqA (FreshTy a2 fa))
+            (freshLambdaTyAgree c eqB (FreshTy b2 fb))
+
+-- | In this fragment the usage derivation agrees with typing up to ordinary arrow representation heads.
+lambdaTypeAgree ::
     foreach (g :: List Entry) (e :: Expr) ->
     LambdaUsage allowMany g e a d ->
     HasType sig g e b ->
-    a :~: b
-lambdaTypeMatches _ (EVar _) (LUVar l) (TyVar r) = case lookupEntryUnique l r of
-    Refl -> Refl
-lambdaTypeMatches _ (EVar _) (LUVar l) (TyVarR r) = case lookupEntryUnique l r of {}
-lambdaTypeMatches _ (EVar _) (LUVar l) (TyVarTR r) = case lookupEntryUnique l r of {}
-lambdaTypeMatches g (ELam _ _ a b) (LULam _ _ db _) (TyLam _ _ tb _) =
-    case lambdaTypeMatches (ETerm a : g) b db tb of Refl -> Refl
-lambdaTypeMatches g (EApp f _) (LUApp _ _ df _) (TyApp tf _) =
-    case lambdaTypeMatches g f df tf of Refl -> Refl
-lambdaTypeMatches g (EApp f _) (LUApp _ _ df _) (TyAppR tf _) = case lambdaTypeMatches g f df tf of {}
+    LambdaTyAgree a b
+lambdaTypeAgree _ (EVar _) (LUVar l) (TyVar r) = case lookupEntryUnique l r of
+    Refl -> LTARefl
+lambdaTypeAgree _ (EVar _) (LUVar l) (TyVarR r) = case lookupEntryUnique l r of {}
+lambdaTypeAgree _ (EVar _) (LUVar l) (TyVarTR r) = case lookupEntryUnique l r of {}
+lambdaTypeAgree g (ELam _ _ a b) (LULam _ _ db _) (TyLam _ _ _ tb _ _) =
+    LTAArr LTARefl (lowerLambdaTyAgree (lambdaTypeAgree (ETerm a : g) b db tb))
+lambdaTypeAgree g (EApp f _) (LUApp _ _ df _) (TyApp tf _) =
+    case lambdaTypeAgree g f df tf of
+        LTARefl -> LTARefl
+        LTAArr _ eqB -> eqB
+lambdaTypeAgree g (EApp f _) (LUApp _ _ df _) (TyAppR tf _) = case lambdaTypeAgree g f df tf of {}
+
+-- | Check exact type equality between a lifted usage derivation and a typing derivation.
+lambdaTypeMatches ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    LambdaUsage allowMany g e a d ->
+    HasType sig g e b ->
+    Maybe (a :~: b)
+lambdaTypeMatches sig g e lu ty = case (lambdaType g e lu, typeOfD sig g e ty) of
+    (Is a, Is b) -> eqTy a b
 
 -- | The closed arrow annotation determines its usage coefficient.
 sameLambdaMultiplicity ::
@@ -72,6 +116,15 @@ data LambdaStepResult allowMany sig g e a bound where
         SubCtx d bound ->
         LambdaStepResult allowMany sig g e a bound
 
+-- | Internal reduct keeping separate typing and lifted usage result types during 'SAppL' recursion.
+type LambdaStepAgreeResult :: Bool -> Sig -> List Entry -> Expr -> Ty -> Ty -> UsageCtx -> Type
+data LambdaStepAgreeResult allowMany sig g e a b bound where
+    LambdaStepAgreeResult ::
+        HasType sig g e b ->
+        LambdaUsage allowMany g e a d ->
+        SubCtx d bound ->
+        LambdaStepAgreeResult allowMany sig g e a b bound
+
 {- Note [Reduction in the ordinary lambda fragment]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 An ordinary lambda is a value. In an application the function can step,
@@ -81,6 +134,45 @@ or size coercion at the head. None of those heads has a LambdaUsage
 derivation. Match the impossible head directly in each of those rules.
 -}
 
+-- | Preserve the ordinary lambda derivation across a Core step with agreeing result types.
+preserveLambdaStepAgree ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    WfSig sig ->
+    HasType sig g e b ->
+    LambdaUsage allowMany g e a d ->
+    Step sig g e e' ->
+    LambdaStepAgreeResult allowMany sig g e' a b d
+preserveLambdaStepAgree _ _ (EVar _) _ _ _ step = case step of {}
+preserveLambdaStepAgree _ _ (ELam _ _ _ _) _ _ _ step = case step of {}
+preserveLambdaStepAgree sig g (EApp (ELam mode mult dom body) arg) wf typed (LUApp p grade df da) SBeta =
+    case (typed, df) of
+        (TyApp (TyLam _ _ _ tb fresh _) ta, LULam _ binderGrade db use) ->
+            case sameLambdaMultiplicity grade binderGrade of
+                Refl ->
+                    let freshUsage = freshLambdaTyAgree Zero (lambdaTypeAgree (ETerm dom : g) body db tb) fresh
+                     in case preserveLambdaBeta sig g dom body arg p freshUsage ta db use da of
+                            LambdaBetaResult certificate _ below ->
+                                let reduct = preserveOpen sig g wf (EApp (ELam mode mult dom body) arg) typed SBeta
+                                 in LambdaStepAgreeResult reduct certificate below
+        (TyAppR tf _, _) -> case lambdaTypeAgree g (ELam mode mult dom body) df tf of {}
+preserveLambdaStepAgree sig g (EApp f a) wf typed (LUApp p mult df da) (SAppL step) = case typed of
+    TyApp tf ta -> case preserveLambdaStepAgree sig g f wf tf df step of
+        LambdaStepAgreeResult tf' df' below -> case sameLenR (typedUsageLen (lambdaTypedUsage g a da)) of
+            Is grade ->
+                LambdaStepAgreeResult (TyApp tf' ta) (LUApp p mult df' da) (subCtxAdd below (subCtxRefl (scaleCtx p grade)))
+    TyAppR tf _ -> case lambdaTypeAgree g f df tf of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) SBetaR = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppOne _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppArr _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppPi _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) SPushRApp = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) SPushRAppR = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SPushRAppSM _ _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCS _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCloseCo _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SCoerceSizeAppFun _) = case f of {}
+preserveLambdaStepAgree _ _ _ _ _ (LUApp _ _ f _) (SAppCloseCo _) = case f of {}
+
 -- | Preserve the ordinary lambda derivation and its usage bound across a Core step.
 preserveLambdaStep ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -89,36 +181,9 @@ preserveLambdaStep ::
     LambdaUsage allowMany g e a d ->
     Step sig g e e' ->
     LambdaStepResult allowMany sig g e' a d
-preserveLambdaStep _ _ (EVar _) _ _ _ step = case step of {}
-preserveLambdaStep _ _ (ELam _ _ _ _) _ _ _ step = case step of {}
-preserveLambdaStep sig g (EApp (ELam mode mult dom body) arg) wf typed (LUApp p grade df da) SBeta =
-    case (typed, df) of
-        (TyApp (TyLam _ _ tb fresh) ta, LULam _ binderGrade db use) ->
-            case sameLambdaMultiplicity grade binderGrade of
-                Refl -> case lambdaTypeMatches (ETerm dom : g) body db tb of
-                    Refl -> case preserveLambdaBeta sig g dom body arg p fresh ta db use da of
-                        LambdaBetaResult certificate _ below ->
-                            let reduct = preserveOpen sig g wf (EApp (ELam mode mult dom body) arg) typed SBeta
-                             in LambdaStepResult reduct certificate below
-        (TyAppR tf _, _) -> case lambdaTypeMatches g (ELam mode mult dom body) df tf of {}
-preserveLambdaStep sig g (EApp f a) wf typed (LUApp p mult df da) (SAppL step) = case typed of
-    TyApp tf ta -> case lambdaTypeMatches g f df tf of
-        Refl -> case preserveLambdaStep sig g f wf tf df step of
-            LambdaStepResult tf' df' below -> case sameLenR (typedUsageLen (lambdaTypedUsage g a da)) of
-                Is grade ->
-                    LambdaStepResult (TyApp tf' ta) (LUApp p mult df' da) (subCtxAdd below (subCtxRefl (scaleCtx p grade)))
-    TyAppR tf _ -> case lambdaTypeMatches g f df tf of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) SBetaR = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppOne _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppArr _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SSubMultAppPi _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) SPushRApp = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) SPushRAppR = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppSM _ _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCS _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SPushRAppCloseCo _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SCoerceSizeAppFun _) = case f of {}
-preserveLambdaStep _ _ _ _ _ (LUApp _ _ f _) (SAppCloseCo _) = case f of {}
+preserveLambdaStep sig g e wf typed usage step =
+    case preserveLambdaStepAgree sig g e wf typed usage step of
+        LambdaStepAgreeResult typed' usage' below -> LambdaStepResult typed' usage' below
 
 -- | Preserve the ordinary lambda derivation and its usage bound through a Core trace.
 preserveLambdaSteps ::
@@ -138,15 +203,15 @@ preserveLambdaSteps sig g e wf typed certificate (StarStep step rest) =
                 LambdaStepResult typed'' certificate'' remaining ->
                     LambdaStepResult typed'' certificate'' (subCtxTrans remaining first)
 
--- | The usage and ordinary typing derivations agree on a batch's result type.
-lambdaChainTypeMatches ::
+-- | The usage and ordinary typing derivations agree on a batch's result type up to arrow heads.
+lambdaChainTypeAgree ::
     foreach (g :: List Entry) (e :: Expr) ->
     LambdaChain g e a d ->
     HasType sig g e b ->
-    a :~: b
-lambdaChainTypeMatches g e (LambdaEntry entry) typed = lambdaTypeMatches g e entry typed
-lambdaChainTypeMatches g (ELet TMultMany a _ body) (LambdaLet _ db _) (TyLet _ _ _ tb _ _) =
-    case lambdaChainTypeMatches (ETerm a : g) body db tb of Refl -> Refl
+    LambdaTyAgree a b
+lambdaChainTypeAgree g e (LambdaEntry entry) typed = lambdaTypeAgree g e entry typed
+lambdaChainTypeAgree g (ELet TMultMany a _ body) (LambdaLet _ db _) (TyLet _ _ _ tb _ _) =
+    lowerLambdaTyAgree (lambdaChainTypeAgree (ETerm a : g) body db tb)
 
 -- | The typed reduct of a batch, within the original typed usage budget.
 type LambdaChainResult :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
@@ -170,9 +235,9 @@ preserveLambdaChainStep sig g e wf typed (LambdaEntry entry) step =
         LambdaStepResult typed' entry' below -> LambdaChainResult typed' (LambdaEntry entry') below
 preserveLambdaChainStep sig g (ELet TMultMany a rhs body) wf typed (LambdaLet dr db use) SLet =
     case typed of
-        TyLet _ _ tr tb fresh _ -> case lambdaTypeMatches g rhs dr tr of
-            Refl -> case lambdaChainTypeMatches (ETerm a : g) body db tb of
-                Refl -> case cutLambdaChain sig g a body rhs fresh tr db use dr of
+        TyLet _ _ tr tb fresh _ ->
+            let freshUsage = freshLambdaTyAgree Zero (lambdaChainTypeAgree (ETerm a : g) body db tb) fresh
+             in case cutLambdaChain sig g a body rhs freshUsage tr db use dr of
                     LambdaChainCut _ reduct below ->
                         LambdaChainResult (preserveOpen sig g wf (ELet TMultMany a rhs body) typed SLet) reduct below
 

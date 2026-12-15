@@ -4,10 +4,10 @@
 module DepIndexedOperations (indexedOperations, main) where
 
 import Control.Monad (unless)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Operations qualified as O
 import DHCore.Dep.Sig (Is (..))
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -22,7 +22,7 @@ openTerm :: R.Expr
 openTerm =
     R.EUnpackPack
         R.TMultMany
-        (R.TExists R.ExplicitExists (R.KFun (R.TVar 1) R.KType (R.KTy (R.TVar 2))) (R.TVar 2))
+        (R.TExists R.ExplicitExists (R.KFun (R.TVar 1) R.kType (R.kVal (R.TVar 2))) (R.TVar 2))
         (R.TVar 2)
         (R.EVar 0)
         ( R.ECaseLit
@@ -40,7 +40,7 @@ openTerm =
             (R.ECoApp (R.EVar 2) (R.CoVar 4))
         )
   where
-    fieldCo = R.CoCaseR R.TMultMany (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.KCoAllDom (R.RCoVar 4)), R.CoKindDom (R.KCoTy (R.CoVar 4)), R.CoAllD R.ModeP (R.CoVar 4) (R.KCoFunK (R.CoVar 4) (R.KCoRefl R.KType) (R.KCoRefl R.KType)) (R.CoRefl (R.TApp (R.TVar 0) (R.TVar 6)))]
+    fieldCo = R.CoCaseR R.TMultMany (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.KCoAllDom (R.RCoVar 4)), R.CoKindDom (R.KCoTy (R.CoVar 4)), R.CoAllD R.ModeP (R.CoVar 4) (R.KCoFunK (R.CoVar 4) (R.KCoRefl R.kType) (R.KCoRefl R.kType)) (R.CoRefl (R.TApp (R.TVar 0) (R.TVar 6)))]
     fieldRCo = R.RCoCon 0 [R.RANom fieldCo, R.RARep (R.RCoSub fieldCo), R.RAPhant (R.TVar 4) (R.TVar 5)]
 
 -- | The cutoff has numerical index one in both finite spaces.

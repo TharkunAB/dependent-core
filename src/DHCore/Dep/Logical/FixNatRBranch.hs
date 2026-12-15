@@ -34,13 +34,13 @@ zeroLeaf ::
     RetNatBranch sig [] e (actTyAt Zero Zero sl i) (TPro d Zero [] []) (actEAt Zero (Succ Zero) sl z) ->
     Red0 sig rt (skel0 sig rt (actTyAt Zero Zero sl bz)) e
 zeroLeaf sig rt _ sl d i bz z ss iz (RetNatBranch co hco tr) =
-    case Is (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl) of
+    case Is (SLCons (RANom co) (ETy TMatchability) sl) of
         Is sc -> case closeEntryAtCoer Zero sl i (TPro d Zero [] []) of
             Refl -> case closeTAtEq Zero sl i of
                 Refl -> case closeTAtEq Zero sl (TPro d Zero [] []) of
                     Refl -> case actNatZeroIx Zero Zero sl d of
                         Refl -> case closeTAtEq Zero sc (shiftTy Zero bz) of
-                            Refl -> case actTyAtConsShift Zero (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl bz of
+                            Refl -> case actTyAtConsShift Zero (RANom co) (ETy TMatchability) sl bz of
                                 Refl -> case closeEAtEq Zero sc z of
                                     Refl -> case natZeroEqR Zero sl co z of
                                         Refl -> red0Expand sig rt (skel0 sig rt (actTyAt Zero Zero sl bz)) tr (iz (Is sc) (CSCons ss (SHCoer (Is co) hco)))
@@ -72,10 +72,10 @@ succLeaf ::
         ) ->
     Red0 sig rt (skel0 sig rt (actTyAt Zero Zero (appSL ys (SLCons DummyK w sl)) bz)) e
 succLeaf sig rt _ ys w f sl d i b bz s p ss dp rp dh rh istep (RetNatBranch co hco tr) =
-    case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+    case Is (RANom (CoRefl TMatchability)) of
         Is k -> case Is (appSL ys (SLCons k w sl)) of
             Is rest -> case Is (SLCons k p rest) of
-                Is sp -> case Is (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sp) of
+                Is sp -> case Is (SLCons (RANom co) (ETy TMatchability) sp) of
                     Is sc -> case Is (SLCons k (EApp f p) sc) of
                         Is sh -> case closeEntryAtRet Zero rest (TCon d) of
                             Refl -> case closeTAtTCon Zero rest d of
@@ -90,7 +90,7 @@ succLeaf sig rt _ ys w f sl d i b bz s p ss dp rp dh rh istep (RetNatBranch co h
                                                                 Refl -> case actRetIhTy Zero ys w p co sl b of
                                                                     Refl -> case closeTAtEq Zero sh (shiftTy Zero (shiftTy Zero (shiftTy Zero bz))) of
                                                                         Refl -> case actTyAtConsShift Zero k p rest bz of
-                                                                            Refl -> case actTyAtConsShift Zero (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sp (shiftTy Zero bz) of
+                                                                            Refl -> case actTyAtConsShift Zero (RANom co) (ETy TMatchability) sp (shiftTy Zero bz) of
                                                                                 Refl -> case actTyAtConsShift Zero k (EApp f p) sc (shiftTy Zero (shiftTy Zero bz)) of
                                                                                     Refl -> case closeEAtEq Zero sh s of
                                                                                         Refl -> case natSuccEqR Zero ys w f sl p co s of

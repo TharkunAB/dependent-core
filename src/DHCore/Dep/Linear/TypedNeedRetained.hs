@@ -43,7 +43,7 @@ module DHCore.Dep.Linear.TypedNeedRetained (
     preserveNeedCaseMatch,
 ) where
 
-import DHCore.Dep.Context (tConSpineConApp, typeOfD)
+import DHCore.Dep.Context (kindOfD, tConSpineConApp, typeOfD)
 import DHCore.Dep.Ends (applyOrd (..))
 import DHCore.Dep.EraseThm.CallByNeed (NeedStep (NBeta))
 import DHCore.Dep.Fresh (FreshDecision (ProvenFresh), FreshTy, LetIndexOk (LetIndexMany), freshDecisionTy)
@@ -68,7 +68,7 @@ import DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseMatchU,
     preserveNeedCaseRFields,
     preserveNeedCaseRGadt,
-    preserveNeedCaseSlots,
+    preserveNeedCaseSlotsH,
     preserveNeedFix,
  )
 import DHCore.Dep.Linear.TypedUsage (
@@ -96,7 +96,10 @@ import DHCore.Dep.StrictFields (FieldStep (..), FieldsReady)
 import DHCore.Dep.Syntax (
     Co,
     Expr (..),
-    Kind (KTy, KType),
+    KTyClass (KClassSort),
+    KType,
+    KVal,
+    Kind (KTy),
     MatchFlag (Matchable, Unmatchable),
     RArg,
     RetVis,
@@ -203,20 +206,46 @@ demoteSameLen (DRSame r) (SameLenCons e u rest) = SameLenCons e u (demoteSameLen
 
 -- | Transport kind well-formedness across 'DemoteRet'.
 demoteWfKind :: DemoteRet g g' -> WfKind sig g k -> WfKind sig g' k
-demoteWfKind _ WfKType = WfKType
-demoteWfKind _ WfKPrimIndex = WfKPrimIndex
-demoteWfKind r (WfKTy ka) = WfKTy (demoteKind r ka)
+demoteWfKind r (WfKTypeHead kr) = WfKTypeHead (demoteKind r kr)
+demoteWfKind r (WfKTy kr ka) = WfKTy (demoteKind r kr) (demoteKind r ka)
 demoteWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (demoteKind r km) (demoteWfKind r wk1) (demoteWfKind (DRSame r) wk2) trk
 demoteWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (demoteKind r k1) (demoteKind r k2) (demoteWfKind (DRSame r) wk2) trk
+
+-- | Transport value-head witnesses across 'DemoteRet'.
+demoteWfKindValHead :: DemoteRet g g' -> WfKindValHead sig g k -> WfKindValHead sig g' k
+demoteWfKindValHead _ WKHeadSort = WKHeadSort
+demoteWfKindValHead r (WKHeadVal rt) = WKHeadVal (demoteRuntime r rt)
+demoteWfKindValHead _ WKHeadFun = WKHeadFun
+demoteWfKindValHead _ WKHeadCoFun = WKHeadCoFun
 
 -- | Transport result-kind well-formedness across 'DemoteRet'.
 demoteWfResultKind :: DemoteRet g g' -> WfResultKind sig g k -> WfResultKind sig g' k
 demoteWfResultKind r (WRKBind wk) = WRKBind (demoteWfKind r wk)
-demoteWfResultKind _ WRKUnboxed = WRKUnboxed
-demoteWfResultKind r (WRKSoloIndex ka) = WRKSoloIndex (demoteKind r ka)
+demoteWfResultKind _ WRKSort = WRKSort
+
+-- | Transport representation-list kinding across 'DemoteRet'.
+demoteKRepTys :: DemoteRet g g' -> KRepTys sig g rs -> KRepTys sig g' rs
+demoteKRepTys _ KRepTysNil = KRepTysNil
+demoteKRepTys r (KRepTysCons kr rest) = KRepTysCons (demoteKind r kr) (demoteKRepTys r rest)
+
+-- | Transport unboxed tuple or sum element kinding across 'DemoteRet'.
+demoteKUTupleTys :: DemoteRet g g' -> KUTupleTys sig g rs ts -> KUTupleTys sig g' rs ts
+demoteKUTupleTys _ KUTupleTysNil = KUTupleTysNil
+demoteKUTupleTys r (KUTupleTysCons kr kt rest) = KUTupleTysCons (demoteKind r kr) (demoteKind r kt) (demoteKUTupleTys r rest)
 
 -- | Transport kinding across 'DemoteRet'.
 demoteKind :: DemoteRet g g' -> HasKind sig g t k -> HasKind sig g' t k
+demoteKind r (KTypeHead kr) = KTypeHead (demoteKind r kr)
+demoteKind _ KLevity = KLevity
+demoteKind _ KLevVal = KLevVal
+demoteKind _ KRuntimeRep = KRuntimeRep
+demoteKind r (KRepBoxed kl) = KRepBoxed (demoteKind r kl)
+demoteKind _ KRepScalar = KRepScalar
+demoteKind r (KRepTuple krs) = KRepTuple (demoteKRepTys r krs)
+demoteKind r (KRepSum krs) = KRepSum (demoteKRepTys r krs)
+demoteKind r (KStatePrim ks) = KStatePrim (demoteKind r ks)
+demoteKind r (KUTuple kts) = KUTuple (demoteKUTupleTys r kts)
+demoteKind r (KUSum kts) = KUSum (demoteKUTupleTys r kts)
 demoteKind _ KMatchability = KMatchability
 demoteKind _ KMultiplicity = KMultiplicity
 demoteKind _ KMultOne = KMultOne
@@ -234,20 +263,18 @@ demoteKind r (KSizeLe ki kj) = KSizeLe (demoteKind r ki) (demoteKind r kj)
 demoteKind r (KSizeSub ka kb) = KSizeSub (demoteKind r ka) (demoteKind r kb)
 demoteKind r (KDelayed kmf ki kf) = KDelayed (demoteKind r kmf) (demoteKind r ki) (demoteKind r kf)
 demoteKind r (KSizeArr kp kb) = KSizeArr (demoteKind r kp) (demoteKind r kb)
-demoteKind r (KVarT l) = case lookupDemote r l of
-    DLSame l' -> KVarT l'
-demoteKind r (KVarTR l) = case lookupDemote r l of
-    DLSame l' -> KVarTR l'
-demoteKind r (KVarR l) = case lookupDemote r l of
-    DLSame l' -> KVarR l'
-    DLTerm l' -> KVarO l'
-demoteKind r (KVarO l) = case lookupDemote r l of
-    DLSame l' -> KVarO l'
+demoteKind r (KVarT l wh) = case lookupDemote r l of
+    DLSame l' -> KVarT l' (demoteWfKindValHead (demoteRel r) wh)
+demoteKind r (KVarTR l rt) = case lookupDemote r l of
+    DLSame l' -> KVarTR l' (demoteRuntime (demoteRel r) rt)
+demoteKind r (KVarR l rt) = case lookupDemote r l of
+    DLSame l' -> KVarR l' (demoteRuntime (demoteRel r) rt)
+    DLTerm l' -> KVarO l' (demoteRuntime (demoteRel r) rt)
+demoteKind r (KVarO l rt) = case lookupDemote r l of
+    DLSame l' -> KVarO l' (demoteRuntime (demoteRel r) rt)
 demoteKind _ KPrim = KPrim
 demoteKind r (KSolo ka) = KSolo (demoteKind r ka)
-demoteKind r (KArrSolo km kp ka kb) = KArrSolo (demoteKind r km) (demoteKind r kp) (demoteKind r ka) (demoteKind r kb)
-demoteKind r (KArrPrim km kpi ka) = KArrPrim (demoteKind r km) (demoteKind r kpi) (demoteKind r ka)
-demoteKind r (KArr km kpi ka kb) = KArr (demoteKind r km) (demoteKind r kpi) (demoteKind r ka) (demoteKind r kb)
+demoteKind r (KArr km kpi kr1 kr2 ka kb) = KArr (demoteKind r km) (demoteKind r kpi) (demoteKind r kr1) (demoteKind r kr2) (demoteKind r ka) (demoteKind r kb)
 demoteKind r (KAll km wk kb) = KAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb)
 demoteKind r (KExists wk kb) = KExists (demoteWfKind r wk) (demoteKind (DRSame r) kb)
 demoteKind r (KPi canonical kpi ka kb) = KPi canonical (demoteKind r kpi) (demoteKind r ka) (demoteKind (DRSame r) kb)
@@ -261,7 +288,7 @@ demoteKind r (KApp hf ha trk) = KApp (demoteKind r hf) (demoteKind r ha) trk
 demoteKind r (KCApp hf dco trk) = KCApp (demoteKind r hf) (demoteCo (demoteRel r) dco) trk
 demoteKind r (KCast shk ht hkco) = KCast shk (demoteKind r ht) (demoteKCo r hkco)
 demoteKind r (KPro ld kts lc fo kfs) = KPro ld (demoteKArgs r kts) lc fo (demoteKFields r kfs)
-demoteKind r (KTm de eq) = KTm (demoteTy (demoteRel r) de) eq
+demoteKind r (KTm de rt eq) = KTm (demoteTy (demoteRel r) de) (demoteRuntime (demoteRel r) rt) eq
 
 -- | Transport datatype argument kinding across 'DemoteRet'.
 demoteKArgs :: DemoteRet g g' -> KArgs sig g ts ks env -> KArgs sig g' ts ks env
@@ -271,7 +298,7 @@ demoteKArgs r (KArgsCons k ks) = KArgsCons (demoteKind r k) (demoteKArgs r ks)
 -- | Transport promoted constructor field kinding across 'DemoteRet'.
 demoteKFields :: DemoteRet g g' -> KFields sig g ts fs env -> KFields sig g' ts fs env
 demoteKFields _ KFieldsNil = KFieldsNil
-demoteKFields r (KFieldsCons k ks) = KFieldsCons (demoteKind r k) (demoteKFields r ks)
+demoteKFields r (KFieldsCons kf k ks) = KFieldsCons (demoteKind (demoteRel r) kf) (demoteKind r k) (demoteKFields r ks)
 
 -- | Transport nominal head matchability across 'DemoteRet'.
 demoteMatchHeads :: DemoteRet g g' -> MatchHeads sig g f1 f2 -> MatchHeads sig g' f1 f2
@@ -284,6 +311,7 @@ demoteKCo r (KCRefl w) = KCRefl (demoteWfKind r w)
 demoteKCo r (KCSym d) = KCSym (demoteKCo r d)
 demoteKCo r (KCTrans d1 d2) = KCTrans (demoteKCo r d1) (demoteKCo r d2)
 demoteKCo r (KCTy w1 w2 d) = KCTy (demoteWfKind r w1) (demoteWfKind r w2) (demoteCo r d)
+demoteKCo r (KCTySort w1 w2 d) = KCTySort (demoteWfKind r w1) (demoteWfKind r w2) (demoteCo r d)
 demoteKCo r (KCFun skt dm km1 km2 dk1 wk1 wk2 wkb1 wkb2 t1 t2 dk2) =
     KCFun
         skt
@@ -344,7 +372,7 @@ demoteCo r (CCall cs d1 d2) = CCall (demoteCoArgs r cs) (demoteTy (demoteRel r) 
 demoteCo r (CMultMul c1 c2 kp1 kp2 kq1 kq2) = CMultMul (demoteCo r c1) (demoteCo r c2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kq1) (demoteKind r kq2)
 demoteCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (demoteCo r d)
 demoteCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (demoteRCo r d)
-demoteCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = CArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteCo r d1) (demoteKind r ka1) (demoteKind r ka2) (demoteCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
+demoteCo r (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = CArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteCo r d1) (demoteRuntime r ka1) (demoteRuntime r ka2) (demoteCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
 demoteCo r (CAll km wk kb1 kb2 d) = CAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb1) (demoteKind (DRSame r) kb2) (demoteCo (DRSame r) d)
 demoteCo r (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     CAllD
@@ -376,7 +404,7 @@ demoteCo r (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
         ad
 demoteCo r (CPiDom d) = CPiDom (demoteCo r d)
 demoteCo r (CDom v1 v2 d) = CDom v1 v2 (demoteCo r d)
-demoteCo r (CCod d kb1 kb2 skt) = CCod (demoteCo r d) (demoteKind r kb1) (demoteKind r kb2) skt
+demoteCo r (CCod d) = CCod (demoteCo r d)
 demoteCo r (CInst d darg kt1 kt2) = CInst (demoteCo r d) (demoteCo r darg) (demoteKind r kt1) (demoteKind r kt2)
 demoteCo r (CInstR d darg kt1 kt2) = CInstR (demoteCo r d) (demoteCo r darg) (demoteKind r kt1) (demoteKind r kt2)
 demoteCo r (CCoInst d d1 d2) = CCoInst (demoteCo r d) (demoteCo r d1) (demoteCo r d2)
@@ -386,17 +414,22 @@ demoteCo r (CFieldR d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = CFieldR (demote
 demoteCo r (CCoArrL d) = CCoArrL (demoteRCo r d)
 demoteCo r (CCoArrR d) = CCoArrR (demoteRCo r d)
 demoteCo r (CKindDom d) = CKindDom (demoteKCo r d)
-demoteCo r (CLam kpi da ka1 ka2 db du1 fr1 du2 fr2) =
+demoteCo r (CKindDomSort d) = CKindDomSort (demoteKCo r d)
+demoteCo r (CLam kpi da cr1 cr2 ka1 ka2 db du1 fr1 kb1 du2 fr2 kb2) =
     CLam
         (demoteKind r kpi)
         (demoteCo r da)
+        cr1
+        cr2
         (demoteKind r ka1)
         (demoteKind r ka2)
         (demoteCo (DRSame r) db)
         (demoteTy (DRSame (demoteRel r)) du1)
         fr1
+        (demoteRuntime r kb1)
         (demoteTy (DRSame (demoteRel r)) du2)
         fr2
+        (demoteRuntime r kb2)
 demoteCo r (CLamR v kpi da ka1 ka2 db kr1 du1 kr2 du2) =
     CLamR
         v
@@ -459,7 +492,23 @@ demoteCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) =
         fr2
         li2
 demoteCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
-    CAbsurd (demoteCo r dr) (demoteKind r kr1) (demoteKind r kr2) (demoteCo (demoteRel r) d1) ap1 (demoteCo (demoteRel r) d2) ap2
+    CAbsurd (demoteCo r dr) (demoteRuntime r kr1) (demoteRuntime r kr2) (demoteCo (demoteRel r) d1) ap1 (demoteCo (demoteRel r) d2) ap2
+demoteCo r (CTypeHead d kr1 kr2) = CTypeHead (demoteCo r d) (demoteKind r kr1) (demoteKind r kr2)
+demoteCo r (CTypeHeadRep d) = CTypeHeadRep (demoteCo r d)
+demoteCo r (CRepBoxed d kl1 kl2) = CRepBoxed (demoteCo r d) (demoteKind r kl1) (demoteKind r kl2)
+demoteCo r (CRepBoxedLev d) = CRepBoxedLev (demoteCo r d)
+demoteCo r (CRepTuple ds k1 k2) = CRepTuple (demoteCoArgs r ds) (demoteKRepTys r k1) (demoteKRepTys r k2)
+demoteCo r (CRepTupleNth d l1 l2) = CRepTupleNth (demoteCo r d) l1 l2
+demoteCo r (CRepSum ds k1 k2) = CRepSum (demoteCoArgs r ds) (demoteKRepTys r k1) (demoteKRepTys r k2)
+demoteCo r (CRepSumNth d l1 l2) = CRepSumNth (demoteCo r d) l1 l2
+demoteCo r (CStatePrim d ks1 ks2) = CStatePrim (demoteCo r d) (demoteKind r ks1) (demoteKind r ks2)
+demoteCo r (CStatePrimDom d) = CStatePrimDom (demoteCo r d)
+demoteCo r (CUTuple drs dts k1 k2) = CUTuple (demoteCoArgs r drs) (demoteCoArgs r dts) (demoteKUTupleTys r k1) (demoteKUTupleTys r k2)
+demoteCo r (CUTupleRepNth d l1 l2) = CUTupleRepNth (demoteCo r d) l1 l2
+demoteCo r (CUTupleElemNth d l1 l2) = CUTupleElemNth (demoteCo r d) l1 l2
+demoteCo r (CUSum drs dts k1 k2) = CUSum (demoteCoArgs r drs) (demoteCoArgs r dts) (demoteKUTupleTys r k1) (demoteKUTupleTys r k2)
+demoteCo r (CUSumRepNth d l1 l2) = CUSumRepNth (demoteCo r d) l1 l2
+demoteCo r (CUSumElemNth d l1 l2) = CUSumElemNth (demoteCo r d) l1 l2
 demoteCo r (CSizeUp d ki1 ki2) = CSizeUp (demoteCo r d) (demoteKind r ki1) (demoteKind r ki2)
 demoteCo r (CSizeUpDom d) = CSizeUpDom (demoteCo r d)
 demoteCo r (CSizeMax d1 d2 ki1 ki2 kj1 kj2) = CSizeMax (demoteCo r d1) (demoteCo r d2) (demoteKind r ki1) (demoteKind r ki2) (demoteKind r kj1) (demoteKind r kj2)
@@ -497,7 +546,7 @@ demoteRCo r (RCCoArrLR d) = RCCoArrLR (demoteRCo r d)
 demoteRCo r (RCVar l) = case lookupDemote r l of
     DLSame l' -> RCVar l'
 demoteRCo r (RCNew ld ka) = RCNew ld (demoteKArgs r ka)
-demoteRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = RCArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteRCo r d1) (demoteKind r ka1) (demoteKind r ka2) (demoteRCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
+demoteRCo r (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) = RCArr (demoteKind r km) (demoteCo r dpi) (demoteKind r kpi1) (demoteKind r kpi2) (demoteRCo r d1) (demoteRuntime r ka1) (demoteRuntime r ka2) (demoteRCo r d2) (demoteRuntime r rb1) (demoteRuntime r rb2)
 demoteRCo r (RCAll km wk kb1 kb2 d) = RCAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb1) (demoteKind (DRSame r) kb2) (demoteRCo (DRSame r) d)
 demoteRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     RCAllD
@@ -536,6 +585,15 @@ demoteRCo r (RCCoInstR d dco) = RCCoInstR (demoteRCo r d) (demoteRCo r dco)
 demoteRCo r (RCField d eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) = RCField (demoteRCo r d) eqSp1 eqSp2 ld lc sl1 sl2 sa (demoteSlotsOk r ok) eq1 eq2
 demoteRCo r (RCSizeArr d1 d2 kp1 kp2 kb1 kb2) = RCSizeArr (demoteCo r d1) (demoteRCo r d2) (demoteKind r kp1) (demoteKind r kp2) (demoteKind r kb1) (demoteKind r kb2)
 demoteRCo r (RCSizeArrCod d) = RCSizeArrCod (demoteRCo r d)
+demoteRCo r (RCUTuple drcos k1 k2) = RCUTuple (demoteRCoList r drcos) (demoteKUTupleTys r k1) (demoteKUTupleTys r k2)
+demoteRCo r (RCUTupleElem d l1 l2) = RCUTupleElem (demoteRCo r d) l1 l2
+demoteRCo r (RCUSum drcos k1 k2) = RCUSum (demoteRCoList r drcos) (demoteKUTupleTys r k1) (demoteKUTupleTys r k2)
+demoteRCo r (RCUSumElem d l1 l2) = RCUSumElem (demoteRCo r d) l1 l2
+
+-- | Transport a list of representational coercions across 'DemoteRet'.
+demoteRCoList :: DemoteRet g g' -> RCoList sig g rcos ts1 ts2 -> RCoList sig g' rcos ts1 ts2
+demoteRCoList _ RCoListNil = RCoListNil
+demoteRCoList r (RCoListCons d rest) = RCoListCons (demoteRCo r d) (demoteRCoList r rest)
 
 -- | Transport representational coercion arguments across 'DemoteRet'.
 demoteRCoArgs :: DemoteRet g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
@@ -550,16 +608,16 @@ demoteSlotsOk _ SlotsNil = SlotsNil
 demoteSlotsOk r (SlotsEx kx rest) = SlotsEx (demoteKind r kx) (demoteSlotsOk r rest)
 demoteSlotsOk r (SlotsEq dk rest) = SlotsEq (demoteCo r dk) (demoteSlotsOk r rest)
 demoteSlotsOk r (SlotsEqR dk rest) = SlotsEqR (demoteRCo r dk) (demoteSlotsOk r rest)
-demoteSlotsOk r (SlotsField de rest) = SlotsField (demoteTy r de) (demoteSlotsOk r rest)
+demoteSlotsOk r (SlotsField kf de rest) = SlotsField (demoteKind (demoteRel r) kf) (demoteTy r de) (demoteSlotsOk r rest)
 demoteSlotsOk r (SlotsPrim de rest) = SlotsPrim (demoteTy r de) (demoteSlotsOk r rest)
 demoteSlotsOk r (SlotsSizeOrd dev rest) = SlotsSizeOrd (demoteSizeOrd r dev) (demoteSlotsOk r rest)
 
 -- | Transport sub-multiplicity coercions across 'DemoteRet'.
 demoteSubMult :: DemoteRet g g' -> SubMultHas sig g sc t1 t2 -> SubMultHas sig g' sc t1 t2
 demoteSubMult _ SMRefl = SMRefl
-demoteSubMult r (SMOne km kw ka kb) = SMOne (demoteKind r km) (demoteKind r kw) (demoteKind r ka) (demoteRuntime r kb)
+demoteSubMult r (SMOne km kw ka kb) = SMOne (demoteKind r km) (demoteKind r kw) (demoteRuntime r ka) (demoteRuntime r kb)
 demoteSubMult r (SMArr km kpi ka1 ka2 kb1 kb2 sc1 sc2) =
-    SMArr (demoteKind r km) (demoteKind r kpi) (demoteKind r ka1) (demoteKind r ka2) (demoteRuntime r kb1) (demoteRuntime r kb2) (demoteSubMult r sc1) (demoteSubMult r sc2)
+    SMArr (demoteKind r km) (demoteKind r kpi) (demoteRuntime r ka1) (demoteRuntime r ka2) (demoteRuntime r kb1) (demoteRuntime r kb2) (demoteSubMult r sc1) (demoteSubMult r sc2)
 demoteSubMult r (SMAll km wk kb1 kb2 sc) =
     SMAll (demoteKind r km) (demoteWfKind r wk) (demoteKind (DRSame r) kb1) (demoteKind (DRSame r) kb2) (demoteSubMult (DRSame r) sc)
 demoteSubMult r (SMPi c1 c2 kpi ka kb1 kb2 sc) =
@@ -654,7 +712,7 @@ demoteTy r (TyVarR l) = case lookupDemote r l of
 demoteTy r (TyVarTR l) = case lookupDemote r l of
     DLSame l' -> TyVarTR l'
 demoteTy _ TyLit = TyLit
-demoteTy r (TyLam kpi ka de fr) = TyLam (demoteKind r kpi) (demoteKind r ka) (demoteTy (DRSame r) de) fr
+demoteTy r (TyLam kpi cr ka de fr kb) = TyLam (demoteKind r kpi) cr (demoteKind r ka) (demoteTy (DRSame r) de) fr (demoteRuntime r kb)
 demoteTy r (TyLamR kpi ka kb de) = TyLamR (demoteKind r kpi) (demoteKind r ka) (demoteKind (DRSame r) kb) (demoteTy (DRSame r) de)
 demoteTy r (TyApp df de) = TyApp (demoteTy r df) (demoteTy r de)
 demoteTy r (TyAppR df de) = TyAppR (demoteTy r df) (demoteTy r de)
@@ -675,24 +733,26 @@ demoteTy r (TyUnpackCase d ts k p l ka kr arms) =
 demoteTy r (TyUnpackPack kpi trk dp db) = TyUnpackPack (demoteKind r kpi) trk (demoteTy r dp) (demoteTy (DRSame (DRSame r)) db)
 demoteTy r (TyCoApp df dco) = TyCoApp (demoteTy r df) (demoteCo r dco)
 demoteTy r (TyCoAppR df dco) = TyCoAppR (demoteTy r df) (demoteRCo r dco)
-demoteTy r (TyCastPrim de d) = TyCastPrim (demoteTy r de) (demoteCo r d)
-demoteTy r (TyCast de c kt) = TyCast (demoteTy r de) (demoteCo r c) (demoteKind r kt)
-demoteTy r (TyCastSolo de d kf) = TyCastSolo (demoteTy r de) (demoteCo r d) (demoteKind r kf)
-demoteTy r (TyCastRSolo de d kf) = TyCastRSolo (demoteTy r de) (demoteRCo r d) (demoteKind r kf)
-demoteTy r (TyCastRPrim de d) = TyCastRPrim (demoteTy r de) (demoteRCo r d)
-demoteTy r (TyCastR de d kt) = TyCastR (demoteTy r de) (demoteRCo r d) (demoteKind r kt)
+demoteTy r (TyCast de c kt) = TyCast (demoteTy r de) (demoteCo r c) (demoteRuntime r kt)
+demoteTy r (TyCastR de d kt) = TyCastR (demoteTy r de) (demoteRCo r d) (demoteRuntime r kt)
 demoteTy r (TySubMult de sc) = TySubMult (demoteTy r de) (demoteSubMult r sc)
 demoteTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (demoteKArgs r kts) (demoteSlotsOk r slotsOk)
 demoteTy r (TyCaseMatch de kr dm du) = TyCaseMatch (demoteTy r de) (demoteRuntime r kr) (demoteTy r dm) (demoteTy r du)
 demoteTy r (TySolo ka de) = TySolo (demoteKind r ka) (demoteTy r de)
-demoteTy r (TyCaseSolo mult de da kr) = TyCaseSolo mult (demoteTy r de) (demoteTy r da) (demoteKind r kr)
+demoteTy r (TyCaseSolo mult de da kr) = TyCaseSolo mult (demoteTy r de) (demoteTy r da) (demoteRuntime r kr)
 demoteTy r (TyIntAdd da db) = TyIntAdd (demoteTy r da) (demoteTy r db)
+demoteTy r (TyPrimOp1 da) = TyPrimOp1 (demoteTy r da)
+demoteTy r (TyPrimOp2 da db) = TyPrimOp2 (demoteTy r da) (demoteTy r db)
+demoteTy r (TyUTuple us) = TyUTuple (demoteUTuple r us)
+demoteTy r (TyCaseUTuple de ku kr darm) = TyCaseUTuple (demoteTy r de) (demoteKUTupleTys r ku) (demoteRuntime r kr) (demoteTy r darm)
+demoteTy r (TyUSum ku li de) = TyUSum (demoteKUTupleTys r ku) li (demoteTy r de)
+demoteTy r (TyCaseUSum de ku kr arms) = TyCaseUSum (demoteTy r de) (demoteKUTupleTys r ku) (demoteRuntime r kr) (demoteUSumAlts r arms)
 demoteTy r (TyCaseLit de result valid ds df) = TyCaseLit (demoteTy r de) (demoteRuntime r result) valid (demoteLitBranches (DRSame r) ds) (demoteTy (DRSame r) df)
 demoteTy r (TyCase kq de ld kts kr alts) = TyCase (demoteKind r kq) (demoteTy r de) ld (demoteKArgs r kts) (demoteRuntime r kr) (demoteAlts r alts)
 demoteTy r (TyCaseR kq de ki co ld kts kr alts) = TyCaseR (demoteKind r kq) (demoteTy r de) (demoteKind r ki) (demoteCo r co) ld (demoteKArgs r kts) (demoteKind r kr) (demoteAltsR r alts)
 demoteTy r (TyLet kpi ka de db fr li) = TyLet (demoteKind r kpi) (demoteKind r ka) (demoteTy r de) (demoteTy (DRSame r) db) fr li
 demoteTy r (TyFix ka de) = TyFix (demoteKind r ka) (demoteTy (DRSame r) de)
-demoteTy r (TyAbsurd c ap kr) = TyAbsurd (demoteCo r c) ap (demoteKind r kr)
+demoteTy r (TyAbsurd c ap kr) = TyAbsurd (demoteCo r c) ap (demoteRuntime r kr)
 demoteTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (demoteKind r kp) ir (demoteKind r kr) (demoteTy (DRSame r) de)
 demoteTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (demoteKind r ka) (demoteKind r kb) ir (demoteKind r kr) (demoteTy (DRSame r) de)
 demoteTy r (TySizeOrdApp df dev) = TySizeOrdApp (demoteTy r df) (demoteSizeOrd r dev)
@@ -702,9 +762,10 @@ demoteTy r (TyForce dd kj dev) = TyForce (demoteTy r dd) (demoteKind r kj) (demo
 demoteTy r (TyCoerceSize de dsc) = TyCoerceSize (demoteTy r de) (demoteSizeSub r dsc)
 demoteTy r (TyCloseCo dok dbody) = TyCloseCo (demoteCloseCoTargetOk r dok) (demoteTy (DRSame r) dbody)
 demoteTy r (TyIdxFamily l ka kr) = TyIdxFamily l (demoteKArgs r ka) (demoteKind r kr)
+demoteTy r (TyRepIndex iri kt) = TyRepIndex iri (demoteKind r kt)
 
 -- | Transport ordinary case alternatives across 'DemoteRet'.
-demoteAlts :: DemoteRet g g' -> AltsOkM m sig g q alts cs ts res -> AltsOkM m sig g' q alts cs ts res
+demoteAlts :: DemoteRet g g' -> AltsOkM m sig g q alts cs ts hr res -> AltsOkM m sig g' q alts cs ts hr res
 demoteAlts _ AltsNil = AltsNil
 demoteAlts r (AltsCons sm dx dxs) = AltsCons sm (demoteTy r dx) (demoteAlts r dxs)
 
@@ -715,10 +776,18 @@ demoteAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (demoteTy r dx) (demote
 demoteAltsR r (AltsRConsGadt grs sm dx dxs) = AltsRConsGadt grs sm (demoteTy r dx) (demoteAltsR r dxs)
 
 -- | Transport runtime result types across 'DemoteRet'.
-demoteRuntime :: DemoteRet g g' -> RuntimeType sig g t -> RuntimeType sig g' t
-demoteRuntime r (LiftedResult d) = LiftedResult (demoteKind r d)
-demoteRuntime r (SoloResult ka) = SoloResult (demoteKind r ka)
-demoteRuntime _ PrimitiveResult = PrimitiveResult
+demoteRuntime :: DemoteRet g g' -> RuntimeType sig g h t -> RuntimeType sig g' h t
+demoteRuntime r (RuntimeType kr d) = RuntimeType (demoteKind r kr) (demoteKind r d)
+
+-- | Transport unboxed-tuple element typing across 'DemoteRet'.
+demoteUTuple :: DemoteRet g g' -> UTupleExprsOkM m sig g rs ts es -> UTupleExprsOkM m sig g' rs ts es
+demoteUTuple _ UTupleNil = UTupleNil
+demoteUTuple r (UTupleCons kr kt de rest) = UTupleCons (demoteKind r kr) (demoteKind r kt) (demoteTy r de) (demoteUTuple r rest)
+
+-- | Transport unboxed-sum alternatives across 'DemoteRet'.
+demoteUSumAlts :: DemoteRet g g' -> USumAltsOkM m sig g rs ts hr r arms -> USumAltsOkM m sig g' rs ts hr r arms
+demoteUSumAlts _ USumAltsNil = USumAltsNil
+demoteUSumAlts r (USumAltsCons da rest) = USumAltsCons (demoteTy r da) (demoteUSumAlts r rest)
 
 -- | Transport literal case branches across 'DemoteRet'.
 demoteLitBranches :: DemoteRet g g' -> LitBranchesM m sig g ks es t -> LitBranchesM m sig g' ks es t
@@ -738,6 +807,8 @@ demoteValue _ VDelay = VDelay
 demoteValue r (VCoerceSize eq v) = VCoerceSize eq (demoteValue r v)
 demoteValue r (VCloseCo icv v) = VCloseCo icv (demoteValue (DRSame r) v)
 demoteValue _ VSolo = VSolo
+demoteValue _ VUTuple = VUTuple
+demoteValue _ VUSum = VUSum
 demoteValue _ VLit = VLit
 demoteValue _ (VCon ready) = VCon ready
 demoteValue _ VMatch = VMatch
@@ -772,6 +843,8 @@ demoteCastRVal _ CRVSizeMax = CRVSizeMax
 demoteCastRVal _ CRVSizeFin = CRVSizeFin
 demoteCastRVal _ CRVSizeInfty = CRVSizeInfty
 demoteCastRVal _ CRVSolo = CRVSolo
+demoteCastRVal _ CRVUTuple = CRVUTuple
+demoteCastRVal _ CRVUSum = CRVUSum
 demoteCastRVal _ CRVLit = CRVLit
 demoteCastRVal r (CRVPack v) = CRVPack (demoteValue r v)
 demoteCastRVal r (CRVSubMult eq v) = CRVSubMult eq (demoteValue r v)
@@ -865,10 +938,8 @@ demoteStep _ SPushRAppR = SPushRAppR
 demoteStep r (SPushRAppSM fsm v) = SPushRAppSM fsm (demoteValue r v)
 demoteStep r (SPushRAppCS v) = SPushRAppCS (demoteValue r v)
 demoteStep r (SPushRAppCloseCo v) = SPushRAppCloseCo (demoteValue (DRSame r) v)
-demoteStep r (SPushRTApp d) = SPushRTApp (demoteRCo r d)
 demoteStep r (SPushRTAppK d) = SPushRTAppK (demoteRCo r d)
 demoteStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (demoteRCo r d)
-demoteStep r (SPushRTAppSM v d) = SPushRTAppSM (demoteValue r v) (demoteRCo r d)
 demoteStep r (SPushRTAppKSM v d) = SPushRTAppKSM (demoteValue r v) (demoteRCo r d)
 demoteStep r (SPushRTAppArrSM v shk d) = SPushRTAppArrSM (demoteValue r v) shk (demoteRCo r d)
 demoteStep _ SPushRCoApp = SPushRCoApp
@@ -883,9 +954,22 @@ demoteStep r (SCaseSoloScrut s) = SCaseSoloScrut (demoteStep r s)
 demoteStep _ SCaseSolo = SCaseSolo
 demoteStep r (SCaseSoloCast d) = SCaseSoloCast (demoteRCo r d)
 demoteStep _ SCastSolo = SCastSolo
+demoteStep _ SCastUTuple = SCastUTuple
+demoteStep _ SCastUSum = SCastUSum
 demoteStep r (SIntAddLeft s) = SIntAddLeft (demotePrimField r s)
 demoteStep r (SIntAddRight s) = SIntAddRight (demotePrimField r s)
 demoteStep _ SIntAddValues = SIntAddValues
+demoteStep r (SPrimOp1Arg s) = SPrimOp1Arg (demotePrimField r s)
+demoteStep _ (SPrimOp1Val eq) = SPrimOp1Val eq
+demoteStep r (SPrimOp2Left s) = SPrimOp2Left (demotePrimField r s)
+demoteStep r (SPrimOp2Right s) = SPrimOp2Right (demotePrimField r s)
+demoteStep _ (SPrimOp2Val eq) = SPrimOp2Val eq
+demoteStep r (SCaseUTupleScrut s) = SCaseUTupleScrut (demoteStep r s)
+demoteStep _ SCaseUTuple = SCaseUTuple
+demoteStep r (SCaseUTupleCast d sl) = SCaseUTupleCast (demoteRCo r d) sl
+demoteStep r (SCaseUSumScrut s) = SCaseUSumScrut (demoteStep r s)
+demoteStep _ (SCaseUSum l) = SCaseUSum l
+demoteStep r (SCaseUSumCast d l) = SCaseUSumCast (demoteRCo r d) l
 demoteStep r (SCaseLitScrut st) = SCaseLitScrut (demoteStep r st)
 demoteStep _ SLitCase = SLitCase
 demoteStep r (SLitCaseCast d) = SLitCaseCast (demoteRCo r d)
@@ -939,7 +1023,7 @@ demoteSlotsUsage r (TSUField pm grade e rest) = case demoteLen r of
     Refl -> TSUField pm grade (demoteUsage r e) (demoteSlotsUsage r rest)
 
 -- | Transport ordinary case alternative usage across 'DemoteRet'.
-demoteAltsUsage :: DemoteRet g g' -> TypedAltsUsageOk sig g q alts cs ts res delta -> TypedAltsUsageOk sig g' q alts cs ts res delta
+demoteAltsUsage :: DemoteRet g g' -> TypedAltsUsageOk sig g q alts cs ts hr res delta -> TypedAltsUsageOk sig g' q alts cs ts hr res delta
 demoteAltsUsage r (TAUEmpty bf sl) = TAUEmpty bf (demoteSameLen r sl)
 demoteAltsUsage r (TAUOne sm u) = TAUOne sm (demoteUsage r u)
 demoteAltsUsage r (TAUCons sm u rest) = TAUCons sm (demoteUsage r u) (demoteAltsUsage r rest)
@@ -976,8 +1060,8 @@ demoteUsage r (TUOMultMul p q) = TUOMultMul (demoteUsage r p) (demoteUsage r q)
 demoteUsage r (TUOIntAdd a b) = TUOIntAdd (demoteUsage r a) (demoteUsage r b)
 demoteUsage r (TUOLit (Is g)) = case (demoteTarget g r, demoteZeroCtx r) of
     (Is g', Refl) -> TUOLit (Is g')
-demoteUsage r (TUOLam pm grade body su) = case demoteLen r of
-    Refl -> TUOLam pm grade (demoteUsage (DRSame r) body) su
+demoteUsage r (TUOLam pm grade ih2 body su) = case demoteLen r of
+    Refl -> TUOLam pm grade ih2 (demoteUsage (DRSame r) body) su
 demoteUsage r (TUOLamR pm grade body su) = case demoteLen r of
     Refl -> TUOLamR pm grade (demoteUsage (DRSame r) body) su
 demoteUsage r (TUOApp pm grade f e) = case demoteLen r of
@@ -1039,7 +1123,7 @@ demoteMultLitArms r (MultLitDefault def su) = MultLitDefault (demoteMultAppTree 
 demoteMultLitArms r (MultLitArm arm su rest) = MultLitArm (demoteMultAppTree (DRSame r) arm) su (demoteMultLitArms r rest)
 
 -- | Transport 'MultOrdArms' across 'DemoteRet'.
-demoteMultOrdArms :: DemoteRet g g' -> MultOrdArms sig g q alts cs ts res delta -> MultOrdArms sig g' q alts cs ts res delta
+demoteMultOrdArms :: DemoteRet g g' -> MultOrdArms sig g q alts cs ts hr res delta -> MultOrdArms sig g' q alts cs ts hr res delta
 demoteMultOrdArms r (MultOrdEmpty bf sl) = MultOrdEmpty bf (demoteSameLen r sl)
 demoteMultOrdArms r (MultOrdOne sm arm) = MultOrdOne sm (demoteMultAppTree r arm)
 demoteMultOrdArms r (MultOrdCons sm arm rest) = MultOrdCons sm (demoteMultAppTree r arm) (demoteMultOrdArms r rest)
@@ -1071,8 +1155,8 @@ demoteMultAppTree r (MultAppType b f) = MultAppType b (demoteMultAppTree r f)
 demoteMultAppTree r (MultAppCo b f) = MultAppCo b (demoteMultAppTree r f)
 demoteMultAppTree r (MultAppRep b f) = MultAppRep b (demoteMultAppTree r f)
 demoteMultAppTree r (MultAppOrder f) = MultAppOrder (demoteMultAppTree r f)
-demoteMultAppTree r (MultAppLam p grade dom res kp mp body su) = case demoteLen r of
-    Refl -> MultAppLam p grade dom res (demoteKind r kp) mp (demoteMultAppTree (DRSame r) body) su
+demoteMultAppTree r (MultAppLam p grade h2 dom res kp mp body su) = case demoteLen r of
+    Refl -> MultAppLam p grade h2 dom res (demoteKind r kp) mp (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppLamR p grade dom res kp mp body su) = case demoteLen r of
     Refl -> MultAppLamR p grade dom res (demoteKind r kp) mp (demoteMultAppTree (DRSame r) body) su
 demoteMultAppTree r (MultAppTLam body su) = MultAppTLam (demoteMultAppTree (DRSame r) body) su
@@ -1085,8 +1169,8 @@ demoteMultAppTree r (MultAppCaseSolo q grade mult mp prod arm) = case demoteLen 
     Refl -> MultAppCaseSolo q grade mult mp (demoteMultAppTree r prod) (demoteMultAppTree r arm)
 demoteMultAppTree r (MultAppMatchCase grade scrut m u) = MultAppMatchCase grade (demoteMultAppTree r scrut) (demoteMultAppTree r m) (demoteMultAppTree r u)
 demoteMultAppTree r (MultAppLitCase p grade scrut arms) = MultAppLitCase p grade (demoteMultAppTree r scrut) (demoteMultLitArms r arms)
-demoteMultAppTree r (MultAppOrdCase q grade d cs ts kq mp ld scrut arms) = case demoteLen r of
-    Refl -> MultAppOrdCase q grade d cs ts (demoteKind r kq) mp ld (demoteMultAppTree r scrut) (demoteMultOrdArms r arms)
+demoteMultAppTree r (MultAppOrdCase q grade d cs ts hr kq mp ld scrut arms) = case demoteLen r of
+    Refl -> MultAppOrdCase q grade d cs ts hr (demoteKind r kq) mp ld (demoteMultAppTree r scrut) (demoteMultOrdArms r arms)
 demoteMultAppTree r (MultAppRetainedCase q grade d cs ts kq mp ld scrut arms) = case demoteLen r of
     Refl -> MultAppRetainedCase q grade d cs ts (demoteKind r kq) mp ld (demoteMultAppTree r scrut) (demoteMultRetainedArms r arms)
 demoteMultAppTree r (MultAppLet p grade dom res kp mp rhs body su ok) = case demoteLen r of
@@ -1120,7 +1204,7 @@ retained visibility whenever the codomain does not mention index zero.
 preserveNeedRetainedBeta ::
     forall sig g mode vis mp dom body u0 db da.
     foreach (pm :: Mult) (b :: Ty) (arg :: Expr) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig (ERet dom : g) body b ->
     HasType sig g arg dom ->
@@ -1201,7 +1285,7 @@ preserveNeedRetainedBetaPacked _ _ _ _ _ _ _ _ _ _ _ = Nothing
 preserveNeedRetainedBetaTree ::
     forall sig g mode vis mp dom b body arg pm u0 db da.
     foreach (mp :: Ty) (pm :: Mult) (dom :: Ty) (b :: Ty) (arg :: Expr) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig (ERet dom : g) body b ->
     HasType sig g arg dom ->
@@ -1225,7 +1309,7 @@ preserveNeedRetainedBetaTree mp pm dom b arg kmp kdom bodyTy argTy grade bodyTre
 preserveNeedBetaTree ::
     forall sig g mode mp dom b body arg pm u0 db da.
     foreach (mp :: Ty) (pm :: Mult) (dom :: Ty) (b :: Ty) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig (ETerm dom : g) body b ->
     HasType sig g arg dom ->
@@ -1297,7 +1381,7 @@ fieldsOfNoErased ::
     SlotsOk sig g slots xs kos es env ->
     Tuple2 (xs :~: []) (kos :~: [])
 fieldsOfNoErased FieldsOfNil SlotsNil = (Refl, Refl)
-fieldsOfNoErased (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfNoErased fo rest
+fieldsOfNoErased (FieldsOfCons fo) (SlotsField _ _ rest) = fieldsOfNoErased fo rest
 
 -- | Select the branch target of a matchability case.
 matchFlagTarget :: MatchFlag -> Expr -> Expr -> Expr
@@ -1359,17 +1443,17 @@ preserveNeedCase ::
     FieldsReady ELit ord es ->
     Lookup alts i arm ->
     LiveNeedStep sig g (ECase q (ECon d i ts ord xs kos es) r alts) (applyOrd ord arm xs kos es) r bound
-preserveNeedCase sig _ q d _ ts _ xs kos es r alts (TyCase _ (TyCon ldCon lcCon _ slotsTy) ldCase kaCase _ altsTy) (MultAppOrdCase _ m dUse _ tsUse _ grade ldUse (MultAppCon ldConUse lcConUse slotsTree) armsTree) ready arm =
-    case (tConAppInjKArgs d ts ldCase kaCase Refl, tConAppInj d ts dUse tsUse Refl) of
-        (ConAppEq, ConAppEq) ->
+preserveNeedCase sig g q d _ ts _ xs kos es r alts (TyCase _ (TyCon ldCon lcCon _ slotsTy) ldCase kaCase (RuntimeType _ kr) altsTy) (MultAppOrdCase _ m dUse _ tsUse hrU _ grade ldUse (MultAppCon ldConUse lcConUse slotsTree) armsTree) ready arm =
+    case (tConAppInjKArgs d ts ldCase kaCase Refl, tConAppInj d ts dUse tsUse Refl, kindOfD sig g r kr) of
+        (ConAppEq, ConAppEq, Is (KTy KClassSort hrT)) ->
             case (lookupAlgUnique ldCase ldCon, lookupAlgUnique ldCase ldUse, lookupAlgUnique ldCase ldConUse) of
                 (AlgEq Refl Refl, AlgEq Refl Refl, AlgEq Refl Refl) ->
                     case lookupUnique lcCon lcConUse of
                         Refl -> case algConsVal sig ldCase of
                             Is cs -> case lookupVal cs lcCon of
                                 Is (MkCon slots) ->
-                                    preserveNeedCaseSlots sig m q ts slots xs kos es r alts grade ldCase kaCase lcCon arm ready slotsTy (multSlotsUsage slotsTree) altsTy (multOrdArmsUsage armsTree)
-preserveNeedCase _ _ _ _ _ _ _ _ _ _ _ _ _ (MultAppOrdCase _ _ _ _ _ _ _ _ (MultAppLeaf (ErasedBetaBase b) _) _) _ _ = case b of {}
+                                    preserveNeedCaseSlotsH sig m q ts slots xs kos es hrT hrU r alts grade ldCase kaCase lcCon arm ready slotsTy (multSlotsUsage slotsTree) altsTy (multOrdArmsUsage armsTree)
+preserveNeedCase _ _ _ _ _ _ _ _ _ _ _ _ _ (MultAppOrdCase _ _ _ _ _ _ _ _ _ (MultAppLeaf (ErasedBetaBase b) _) _) _ _ = case b of {}
 preserveNeedCase _ _ _ _ _ _ _ _ _ _ _ _ _ (MultAppLeaf (ErasedBetaBase b) _) _ _ = case b of {}
 
 {- | Select and apply a retained constructor case arm directly from packed

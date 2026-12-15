@@ -164,6 +164,10 @@ exprHeadSubst EHOpen = EHOpen
 exprHeadSubst EHCon = EHCon
 exprHeadSubst EHCase = EHCase
 exprHeadSubst EHIntAdd = EHIntAdd
+exprHeadSubst EHPrimOp1 = EHPrimOp1
+exprHeadSubst EHPrimOp2 = EHPrimOp2
+exprHeadSubst EHUSum = EHUSum
+exprHeadSubst EHCaseUSum = EHCaseUSum
 exprHeadSubst EHCaseLit = EHCaseLit
 exprHeadSubst EHCaseR = EHCaseR
 exprHeadSubst EHFamily = EHFamily
@@ -373,6 +377,14 @@ substParamsLiftShift c us (UOpen p b) = case substParamsLiftShift c us p of
 substParamsLiftShift c us (UIntAdd _ f a) = case substParamsLiftShift c us f of
     Refl -> case substParamsLiftShift c us a of
         Refl -> Refl
+substParamsLiftShift c us (UPrimOp1 _ _ a) = case substParamsLiftShift c us a of Refl -> Refl
+substParamsLiftShift c us (UPrimOp2 _ _ f a) = case substParamsLiftShift c us f of
+    Refl -> case substParamsLiftShift c us a of
+        Refl -> Refl
+substParamsLiftShift c us (UUSum _ a) = case substParamsLiftShift c us a of Refl -> Refl
+substParamsLiftShift c us (UCaseUSum s alts) = case substParamsLiftShift c us s of
+    Refl -> case substParamsLiftShifts c us alts of
+        Refl -> Refl
 substParamsLiftShift c us (UApp f a) = case substParamsLiftShift c us f of
     Refl -> case substParamsLiftShift c us a of
         Refl -> Refl
@@ -461,6 +473,14 @@ substParamsSubstAtU c us a (UOpen p b) = case substParamsSubstAtU c us a p of
                 Refl -> Refl
 substParamsSubstAtU c us a (UIntAdd _ f x) = case substParamsSubstAtU c us a f of
     Refl -> case substParamsSubstAtU c us a x of
+        Refl -> Refl
+substParamsSubstAtU c us a (UPrimOp1 _ _ x) = case substParamsSubstAtU c us a x of Refl -> Refl
+substParamsSubstAtU c us a (UPrimOp2 _ _ f x) = case substParamsSubstAtU c us a f of
+    Refl -> case substParamsSubstAtU c us a x of
+        Refl -> Refl
+substParamsSubstAtU c us a (UUSum _ x) = case substParamsSubstAtU c us a x of Refl -> Refl
+substParamsSubstAtU c us a (UCaseUSum s alts) = case substParamsSubstAtU c us a s of
+    Refl -> case substParamsSubstAtUs c us a alts of
         Refl -> Refl
 substParamsSubstAtU c us a (UApp f x) = case substParamsSubstAtU c us a f of
     Refl -> case substParamsSubstAtU c us a x of
@@ -563,6 +583,14 @@ substParamsComposeU us vs (UOpen p b) = case substParamsComposeU us vs p of
                     Refl -> Refl
 substParamsComposeU us vs (UIntAdd _ f a) = case substParamsComposeU us vs f of
     Refl -> case substParamsComposeU us vs a of
+        Refl -> Refl
+substParamsComposeU us vs (UPrimOp1 _ _ a) = case substParamsComposeU us vs a of Refl -> Refl
+substParamsComposeU us vs (UPrimOp2 _ _ f a) = case substParamsComposeU us vs f of
+    Refl -> case substParamsComposeU us vs a of
+        Refl -> Refl
+substParamsComposeU us vs (UUSum _ a) = case substParamsComposeU us vs a of Refl -> Refl
+substParamsComposeU us vs (UCaseUSum s alts) = case substParamsComposeU us vs s of
+    Refl -> case substParamsComposeUs us vs alts of
         Refl -> Refl
 substParamsComposeU us vs (UApp f a) = case substParamsComposeU us vs f of
     Refl -> case substParamsComposeU us vs a of
@@ -734,6 +762,16 @@ parNomShiftExt c a p = case p of
     PNCase ps palts -> case a of UCase s alts -> PNCase (parNomShiftExt c s ps) (parNomShiftsExt c alts palts)
     PNIntAdd pl pr -> case a of UIntAdd _ l r -> PNIntAdd (parNomShiftExt c l pl) (parNomShiftExt c r pr)
     PNIntAddValues -> case a of UIntAdd _ (ULit (LInt _)) (ULit (LInt _)) -> PNIntAddValues
+    PNPrimOp1 pl -> case a of UPrimOp1 _ _ l -> PNPrimOp1 (parNomShiftExt c l pl)
+    PNPrimOp1Val eq -> case a of UPrimOp1 _ _ (ULit _) -> PNPrimOp1Val eq
+    PNPrimOp2 pl pr -> case a of UPrimOp2 _ _ l r -> PNPrimOp2 (parNomShiftExt c l pl) (parNomShiftExt c r pr)
+    PNPrimOp2Val eq -> case a of UPrimOp2 _ _ (ULit _) (ULit _) -> PNPrimOp2Val eq
+    PNUSum pl -> case a of UUSum _ l -> PNUSum (parNomShiftExt c l pl)
+    PNCaseUSum ps palts -> case a of UCaseUSum s alts -> PNCaseUSum (parNomShiftExt c s ps) (parNomShiftsExt c alts palts)
+    PNMatchUSum pa palts -> case a of
+        UCaseUSum (UUSum tag x) alts -> case parNomTargets alts palts of
+            Is alts' -> case shiftNthU c alts' tag of
+                Refl -> PNMatchUSum (parNomShiftExt c x pa) (parNomShiftsExt c alts palts)
     PNCaseLit ps pa pd -> case a of
         UCaseLit e _ arms def ->
             PNCaseLit (parNomShiftExt c e ps) (parNomShiftsExt (Succ c) arms pa) (parNomShiftExt (Succ c) def pd)
@@ -841,6 +879,21 @@ parNomSubstParams2 as u pas pu = case pu of
     PNIntAdd pl pr -> case u of
         UIntAdd _ l r -> PNIntAdd (parNomSubstParams2 as l pas pl) (parNomSubstParams2 as r pas pr)
     PNIntAddValues -> case u of UIntAdd _ (ULit (LInt _)) (ULit (LInt _)) -> PNIntAddValues
+    PNPrimOp1 pl -> case u of
+        UPrimOp1 _ _ l -> PNPrimOp1 (parNomSubstParams2 as l pas pl)
+    PNPrimOp1Val eq -> case u of UPrimOp1 _ _ (ULit _) -> PNPrimOp1Val eq
+    PNPrimOp2 pl pr -> case u of
+        UPrimOp2 _ _ l r -> PNPrimOp2 (parNomSubstParams2 as l pas pl) (parNomSubstParams2 as r pas pr)
+    PNPrimOp2Val eq -> case u of UPrimOp2 _ _ (ULit _) (ULit _) -> PNPrimOp2Val eq
+    PNUSum pl -> case u of
+        UUSum _ l -> PNUSum (parNomSubstParams2 as l pas pl)
+    PNCaseUSum ps palts -> case u of
+        UCaseUSum s alts -> PNCaseUSum (parNomSubstParams2 as s pas ps) (parNomSubstParamsUs2 as alts pas palts)
+    PNMatchUSum pa palts -> case u of
+        UCaseUSum (UUSum tag x) alts -> case parNomTargets as pas of
+            Is bs -> case parNomTargets alts palts of
+                Is alts' -> case substParamsNthU bs alts' tag of
+                    Refl -> PNMatchUSum (parNomSubstParams2 as x pas pa) (parNomSubstParamsUs2 as alts pas palts)
     PNCaseLit ps pa pd -> case u of
         UCaseLit e _ arms def ->
             let as1 = UVar Zero : shiftUs Zero as

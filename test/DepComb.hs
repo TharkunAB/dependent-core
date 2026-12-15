@@ -143,14 +143,14 @@ import DHCore.Dep.EraseThm.CallByNeed (
  )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), tArrLifted)
 import Data.Decision (Iff (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..))
@@ -251,7 +251,7 @@ notE = ELam ModeP TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, f
 plusE :: Expr
 plusE =
     EFix
-        (TArr ModeP unmatchTy TMultMany natTy (TArr ModeP unmatchTy TMultMany natTy natTy))
+        (tArrLifted ModeP unmatchTy TMultMany natTy (tArrLifted ModeP unmatchTy TMultMany natTy natTy))
         ( ELam
             ModeP
             TMultMany
@@ -816,7 +816,7 @@ testDecidePureRTerm =
     let okPure = case decidePureRTerm (eraseTerm (EApp notE trueE)) of
             Just _ -> True
             Nothing -> False
-        okErasedSlots = case decidePureRTerm (RCon Zero Zero [TagTy, TagTyK, TagTyArr, TagCo, TagTm, TagTm] [RVar Zero, RVar Zero]) of
+        okErasedSlots = case decidePureRTerm (RCon (Succ Zero) Zero [TagTy, TagTyK, TagTyArr, TagCo, TagTm, TagTm] [RVar Zero, RVar Zero]) of
             Just _ -> True
             Nothing -> False
         rejLit = case decidePureRTerm (RLit (LInt (Nonnegative BZero))) of
@@ -841,7 +841,7 @@ testCheckedDefsVerifiedBridge =
             Nothing -> False
             Just ws ->
                 let cr = checkedRolesOf sig ws
-                    notTy = TArr ModeP unmatchTy TMultMany boolTy boolTy
+                    notTy = tArrLifted ModeP unmatchTy TMultMany boolTy boolTy
                     bodyTrue = EApp (EVar (Succ Zero)) falseE
                     bodyFalse = EApp (EVar (Succ (Succ Zero))) (EVar Zero)
                  in case (I.elaborateTy Zero Zero notTy, I.elaborateE Zero Zero notE) of

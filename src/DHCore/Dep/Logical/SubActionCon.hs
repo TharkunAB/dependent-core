@@ -26,6 +26,7 @@ shift lemma for the helper.
 module DHCore.Dep.Logical.SubActionCon (
     actKindAtType (..),
     actKindAtTy (..),
+    actKindAtVal (..),
     actTyAtMatch (..),
     actTyAtMultiplicity (..),
     actTyAtPrim (..),
@@ -95,10 +96,15 @@ actKindAtType Zero _ SLNil = Refl
 actKindAtType (Succ n) c SLNil = case actKindAtType n c SLNil of Refl -> Refl
 actKindAtType n c (SLCons _ _ rest) = case actKindAtType n (Succ c) rest of Refl -> Refl
 
-actKindAtTy :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (a :: Ty) -> actKindAt n c sl (KTy a) :~: KTy (actTyAt n c sl a)
+actKindAtTy :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (a :: Ty) -> actKindAt n c sl (KVal a) :~: KVal (actTyAt n c sl a)
 actKindAtTy Zero _ SLNil _ = Refl
 actKindAtTy (Succ n) c SLNil v0 = case actKindAtTy n c SLNil v0 of Refl -> Refl
 actKindAtTy n c (SLCons _ _ rest) a = case actKindAtTy n (Succ c) rest a of Refl -> Refl
+
+actKindAtVal :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (h :: Ty) (a :: Ty) -> actKindAt n c sl (KTy (KClassVal h) a) :~: KTy (KClassVal (actTyAt n c sl h)) (actTyAt n c sl a)
+actKindAtVal Zero _ SLNil _ _ = Refl
+actKindAtVal (Succ n) c SLNil v0 v1 = case actKindAtVal n c SLNil v0 v1 of Refl -> Refl
+actKindAtVal n c (SLCons _ _ rest) h a = case actKindAtVal n (Succ c) rest h a of Refl -> Refl
 
 actTyAtMatch :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actTyAt n c sl TMatchability :~: TMatchability
 actTyAtMatch Zero _ SLNil = Refl
@@ -115,10 +121,10 @@ actTyAtPrim Zero _ SLNil _ = Refl
 actTyAtPrim (Succ n) c SLNil v0 = case actTyAtPrim n c SLNil v0 of Refl -> Refl
 actTyAtPrim n c (SLCons _ _ rest) p = case actTyAtPrim n (Succ c) rest p of Refl -> Refl
 
-actTyAtArr :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> actTyAt n c sl (TArr tm mf mp a b) :~: TArr tm (actTyAt n c sl mf) (actTyAt n c sl mp) (actTyAt n c sl a) (actTyAt n c sl b)
-actTyAtArr Zero _ SLNil _ _ _ _ _ = Refl
-actTyAtArr (Succ n) c SLNil v0 v1 v2 v3 v4 = case actTyAtArr n c SLNil v0 v1 v2 v3 v4 of Refl -> Refl
-actTyAtArr n c (SLCons _ _ rest) tm mf mp a b = case actTyAtArr n (Succ c) rest tm mf mp a b of Refl -> Refl
+actTyAtArr :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) -> actTyAt n c sl (TArr tm mf mp h1 h2 a b) :~: TArr tm (actTyAt n c sl mf) (actTyAt n c sl mp) (actTyAt n c sl h1) (actTyAt n c sl h2) (actTyAt n c sl a) (actTyAt n c sl b)
+actTyAtArr Zero _ SLNil _ _ _ _ _ _ _ = Refl
+actTyAtArr (Succ n) c SLNil v0 v1 v2 v3 v4 v5 v6 = case actTyAtArr n c SLNil v0 v1 v2 v3 v4 v5 v6 of Refl -> Refl
+actTyAtArr n c (SLCons _ _ rest) tm mf mp h1 h2 a b = case actTyAtArr n (Succ c) rest tm mf mp h1 h2 a b of Refl -> Refl
 
 actTyAtPi :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) -> actTyAt n c sl (TPi tm vis mp a b) :~: TPi tm vis (actTyAt n c sl mp) (actTyAt n c sl a) (actTyAt n (Succ c) sl b)
 actTyAtPi Zero _ SLNil _ _ _ _ _ = Refl

@@ -54,7 +54,7 @@ import DHCore.Dep.Logical.NbE (
     sameLenFieldMults,
     sameLenSubstFieldPis,
     skel0ConAppEq,
-    substGAltTyEnv',
+    substGAltTyHEnv',
     tConAppAbsurd (..),
     tConAppInj,
     validUNotConApp,
@@ -91,8 +91,8 @@ import DHCore.Dep.Logical.Skeleton (
     validUSubst,
  )
 import DHCore.Dep.Logical.SubAction (actArgsAt (..), actCoAt (..), actEAt (..), actEsAt (..), actRArgsAt (..), actTyAt (..), actTysAt (..))
-import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actFieldPisAt (..), actSlotPisAt (..), actTyAtAltTy, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
-import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtCaseR, actEAtCon, actEsAtCons, actEsAtNil, actKindAtTy, actKindAtType, actRArgsAtConsNom, actRArgsAtConsRep, actTyAtPrim, actTysAtCons, actTysAtNil)
+import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actFieldPisAt (..), actSlotPisAt (..), actTyAtAltTy, actTyAtGAltTyH, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
+import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtCaseR, actEAtCon, actEsAtCons, actEsAtNil, actKindAtType, actKindAtVal, actRArgsAtConsNom, actRArgsAtConsRep, actTyAtPrim, actTysAtCons, actTysAtNil)
 import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp)
 import DHCore.Dep.Logical.Subst (SubOk (..))
 import DHCore.Dep.Logical.SubstCompose (actTyReflect, coHasSubstList, hasKindSubstList, hasTypeSubstList, logicalKindSubstList)
@@ -103,7 +103,7 @@ import DHCore.Dep.Logical.WkCommute (wkEAtLam, wkEAtLit)
 import DHCore.Dep.Meta (applyFunction, kindedCanon, substAltTy, typedCanon)
 import DHCore.Dep.Params (substShiftArgs)
 import DHCore.Dep.Prim (PrimLit, litType (..))
-import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView, retFunction)
+import DHCore.Dep.Retained (RetFunView (..), RetFunViewH (..), lowerFresh, mkRetFun (..), mkRetFunH (..), retFunView, retFunViewH, retFunction, retFunctionH)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Eq2 (..), applySlots (..), rcoUnique)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldsReady (..), LazySlot (..))
@@ -142,18 +142,19 @@ logicalKArgsSubstList ::
     LogicalKArgs sig g ts ks env ->
     LogicalKArgs sig gt (actTysAt (lenEntries gt) Zero sl ts) ks (actTysAt (lenEntries gt) Zero sl env)
 logicalKArgsSubstList _ gt _ sl [] [] _ _ LKArgsNil = case actTysAtNil (lenEntries gt) Zero sl of Refl -> LKArgsNil
-logicalKArgsSubstList sig gt g sl (t : ts) (KType : ks) env so (LKArgsType kt rest) =
+logicalKArgsSubstList sig gt g sl (t : ts) (KTy KClassSort _ : ks) env so (LKArgsType kt rest) =
     case actTysAtCons (lenEntries gt) Zero sl t ts of
         Refl -> case actTysAtCons (lenEntries gt) Zero sl t env of
             Refl -> case actKindAtType (lenEntries gt) Zero sl of
                 Refl -> LKArgsType (logicalKindSubstList sig gt g sl [] t so kt) (logicalKArgsSubstList sig gt g sl ts ks (t : env) so rest)
-logicalKArgsSubstList sig gt g sl (t : ts) (KTy a : ks) env so (LKArgsIdx ki rest) =
+logicalKArgsSubstList sig gt g sl (t : ts) (KTy (KClassVal h) a : ks) env so (LKArgsIdx ki rest) =
     case actTysAtCons (lenEntries gt) Zero sl t ts of
         Refl -> case actTysAtCons (lenEntries gt) Zero sl t env of
-            Refl -> case actKindAtTy (lenEntries gt) Zero sl (substParamsD Zero (tyArgs env) a) of
-                Refl -> case actTyAtSubstParamsD sig gt g Zero sl (tyArgs env) a so of
-                    Refl -> case actArgsAtTyArgs (lenEntries gt) Zero sl env of
-                        Refl -> LKArgsIdx (hasKindSubstList sig gt g sl [] t so ki) (logicalKArgsSubstList sig gt g sl ts ks (t : env) so rest)
+            Refl -> case actKindAtVal (lenEntries gt) Zero sl (substParamsD Zero (tyArgs env) h) (substParamsD Zero (tyArgs env) a) of
+                Refl -> case actTyAtSubstParamsD sig gt g Zero sl (tyArgs env) h so of
+                    Refl -> case actTyAtSubstParamsD sig gt g Zero sl (tyArgs env) a so of
+                        Refl -> case actArgsAtTyArgs (lenEntries gt) Zero sl env of
+                            Refl -> LKArgsIdx (hasKindSubstList sig gt g sl [] t so ki) (logicalKArgsSubstList sig gt g sl ts ks (t : env) so rest)
 
 -- | The fields of a constructor after evaluation. See Note [Open constructors].
 type EvalSlotsO :: Sig -> RoleTable -> List Entry -> Nat -> List SkelTy -> List Slot -> List Expr -> List PosCode -> Type
@@ -181,7 +182,6 @@ castLitSteps ::
 castLitSteps sig g ws e l r0 de st =
     case preserveSteps sig g ws e (ECastR (ELit l) r0) de st of
         TyCastR TyLit h _ -> fieldStepsTrans (fieldStepsHere st) (fieldStepsDropCast h)
-        TyCastRPrim TyLit h -> fieldStepsTrans (fieldStepsHere st) (fieldStepsDropCast h)
 
 -- | Evaluate the fields of 'LTyCon' from their results. See Note [Open constructors].
 evalSlotsO ::
@@ -196,7 +196,7 @@ evalSlotsO _ _ _ gt _ sl _ _ [] [] [] [] _ _ _ SIHNil scm =
     case actEsAtNil (lenEntries gt) Zero sl of
         Refl -> case scm of
             SCMNil -> SlotsReadyO [] FSRefl ReadyEnd IFNil
-evalSlotsO sig rt ws gt g sl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es env conCodes so (SIHExIdx _ rest) scm =
+evalSlotsO sig rt ws gt g sl d keptArgs (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es env conCodes so (SIHExIdx _ rest) scm =
     case actTysAtCons (lenEntries gt) Zero sl x xs of
         Refl -> case scm of
             SCMEx screst -> case actArgsAtConsTy (lenEntries gt) Zero sl x env of
@@ -381,7 +381,7 @@ Their proofs are the same.
 -- | The thunk of a literal field. See Note [Open case alternatives].
 litThunkO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (l :: PrimLit) ->
-    Red0O sig rt (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim (litType l)))) g (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
+    Red0O sig rt (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted (TTypeHead SortType (primRepTy (litType l))) TMatchability (TPrim (litType l)))) g (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
 litThunkO sig rt _ l =
     case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (TPrim (litType l))) of
         Refl -> case primFromTagTag (litType l) of
@@ -433,34 +433,32 @@ muDataBareAtConAppO sig _ g d ts e ws wg nc acc de md =
                         CRVCast _ hrco' eqSp -> case rcoUnique hrco hrco' of
                             Eq2 Refl Refl -> case tConSpineConApp d ts of
                                 Refl -> case eqSp of {}
-                    TyCastRPrim _ _ -> tConAppAbsurd d ts Refl
-                    TyCastRSolo _ _ _ -> tConAppAbsurd d ts Refl
 
 -- | The alternative of 'LTyCase' for constructor @j@.
-type EvalAltO :: Sig -> RoleTable -> List Entry -> List Expr -> Nat -> List Slot -> List Ty -> Ty -> Type
-data EvalAltO sig rt g alts j slots ts r where
+type EvalAltO :: Sig -> RoleTable -> List Entry -> List Expr -> Nat -> List Slot -> List Ty -> Ty -> Ty -> Type
+data EvalAltO sig rt g alts j slots ts hr r where
     EvalAltO ::
         foreach (pis :: List Ty) (alt :: Expr) ->
         Lookup alts j alt ->
-        HasType sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        ValidU sig rt (eraseTy (galtTy slots pis (tyArgs (revTys ts)) r)) ->
-        Red0O sig rt (skel0 sig rt (galtTy slots pis (tyArgs (revTys ts)) r)) g alt ->
-        EvalAltO sig rt g alts j slots ts r
+        HasType sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        ValidU sig rt (eraseTy (galtTyH slots pis (tyArgs (revTys ts)) hr r)) ->
+        Red0O sig rt (skel0 sig rt (galtTyH slots pis (tyArgs (revTys ts)) hr r)) g alt ->
+        EvalAltO sig rt g alts j slots ts hr r
 
 -- | Select the alternative of 'LTyCase' for constructor @j@ and its result.
 selectAltO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (q :: Ty) (j :: Nat) (alts :: List Expr) (cs :: List Con) (slots :: List Slot) (ts :: List Ty) (r :: Ty) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (q :: Ty) (j :: Nat) (alts :: List Expr) (cs :: List Con) (slots :: List Slot) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     NoTypeVarCtx gt ->
     SubOk sig gt sl g ->
     Lookup cs j (MkCon slots) ->
-    AltsIH sig rt gt sl g q alts cs ts r ->
-    EvalAltO sig rt gt (actEsAt (lenEntries gt) Zero sl alts) j slots (actTysAt (lenEntries gt) Zero sl ts) (actTyAt (lenEntries gt) Zero sl r)
-selectAltO sig rt rsig gt g sl q Zero (alt : alts) (MkCon slots : _) _ ts r ntv so LHere (AIHCons sm dalt ralt _) =
+    AltsIH sig rt gt sl g q alts cs ts hr r ->
+    EvalAltO sig rt gt (actEsAt (lenEntries gt) Zero sl alts) j slots (actTysAt (lenEntries gt) Zero sl ts) (actTyAt (lenEntries gt) Zero sl hr) (actTyAt (lenEntries gt) Zero sl r)
+selectAltO sig rt rsig gt g sl q Zero (alt : alts) (MkCon slots : _) _ ts hr r ntv so LHere (AIHCons sm dalt ralt _) =
     case slotMultsPis q slots (tyArgs (revTys ts)) sm of
         Is pis -> case actEsAtCons (lenEntries gt) Zero sl alt alts of
-            Refl -> case actTyAtGAltTy sig gt g Zero sl slots pis ts r so of
+            Refl -> case actTyAtGAltTyH sig gt g Zero sl slots pis ts hr r so of
                 Refl ->
                     EvalAltO
                         (actSlotPisAt (lenEntries gt) Zero sl slots pis)
@@ -471,14 +469,14 @@ selectAltO sig rt rsig gt g sl q Zero (alt : alts) (MkCon slots : _) _ ts r ntv 
                             sig
                             rt
                             rsig
-                            (galtTy slots (actSlotPisAt (lenEntries gt) Zero sl slots pis) (tyArgs (revTys (actTysAt (lenEntries gt) Zero sl ts))) (actTyAt (lenEntries gt) Zero sl r))
+                            (galtTyH slots (actSlotPisAt (lenEntries gt) Zero sl slots pis) (tyArgs (revTys (actTysAt (lenEntries gt) Zero sl ts))) (actTyAt (lenEntries gt) Zero sl hr) (actTyAt (lenEntries gt) Zero sl r))
                             ntv
-                            (logicalRuntimeSubstList sig gt g sl [] (galtTy slots pis (tyArgs (revTys ts)) r) so (logicalRegularity0 sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) dalt))
+                            (logicalRuntimeSubstList sig gt g sl [] (galtTyH slots pis (tyArgs (revTys ts)) hr r) so (logicalRegularity0 sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) dalt))
                         )
                         ralt
-selectAltO sig rt rsig gt g sl q (Succ j) (alt : alts) (_ : cs) slots ts r ntv so (LThere lcon) (AIHCons _ _ _ rest) =
+selectAltO sig rt rsig gt g sl q (Succ j) (alt : alts) (_ : cs) slots ts hr r ntv so (LThere lcon) (AIHCons _ _ _ rest) =
     case actEsAtCons (lenEntries gt) Zero sl alt alts of
-        Refl -> case selectAltO sig rt rsig gt g sl q j alts cs slots ts r ntv so lcon rest of
+        Refl -> case selectAltO sig rt rsig gt g sl q j alts cs slots ts hr r ntv so lcon rest of
             EvalAltO pis alt' lalt dalt' vAlt rAlt -> EvalAltO pis alt' (LThere lalt) dalt' vAlt rAlt
 
 -- | The alternative of 'LTyCaseR' for constructor @j@.
@@ -537,23 +535,23 @@ selectAltRO sig rt rsig gt g sl q (Succ j) (alt : alts) (_ : cs) slots ts i d k 
             EvalAltRO mpis fs pis alt' slen fo lalt dalt' vAlt rAlt -> case plusSuccR' j k of
                 Refl -> EvalAltRO mpis fs pis alt' slen fo (LThere lalt) dalt' vAlt rAlt
 
--- | Eliminate a 'Red0O' witness of an ordinary case alternative @galtTy slots pis env r@ across all constructor arguments.
+-- | Eliminate a 'Red0O' witness of an ordinary case alternative @galtTyH slots pis env hr r@ across all constructor arguments.
 applyRedGAltO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     foreach (g :: List Entry) ->
     World sig WkId g g ->
-    foreach (d :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) (conCodes :: List PosCode) ->
-    HasType sig g acc (galtTy slots pis env r) ->
-    ValidU sig rt (eraseTy (galtTy slots pis env r)) ->
+    foreach (d :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (hr :: Ty) (r :: Ty) (conCodes :: List PosCode) ->
+    HasType sig g acc (galtTyH slots pis env hr r) ->
+    ValidU sig rt (eraseTy (galtTyH slots pis env hr r)) ->
     SlotsOk sig g slots xs kos es env ->
     FieldsReady ELit (slotOrder slots) es ->
     SlotsCodeMatch sig rt d keptArgs slots xs kos es env conCodes ->
     InterpFieldsO sig (Red0ListO sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0O sig rt (SKCon d keptArgs)) conCodes g es ->
-    Red0O sig rt (skel0 sig rt (galtTy slots pis env r)) g acc ->
+    Red0O sig rt (skel0 sig rt (galtTyH slots pis env hr r)) g acc ->
     Red0O sig rt (skel0 sig rt r) g (applySlots slots acc xs kos es)
-applyRedGAltO _ _ _ _ _ _ _ [] _ _ [] [] [] _ _ [] _ _ SlotsNil ReadyEnd SCMNil IFNil rAcc = rAcc
-applyRedGAltO sig rt ws g wd d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env r conCodes dAcc vAcc (SlotsEx kx restOk) rdy (SCMEx restScm) ifields rAcc =
+applyRedGAltO _ _ _ _ _ _ _ [] _ _ [] [] [] _ _ _ [] _ _ SlotsNil ReadyEnd SCMNil IFNil rAcc = rAcc
+applyRedGAltO sig rt ws g wd d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env hr r conCodes dAcc vAcc (SlotsEx kx restOk) rdy (SCMEx restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -567,14 +565,14 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEx _ : slots) pis acc (x : xs) kos es 
                             g
                             ws
                             wd
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))))
                             acc
                             x
                             (TyTApp dAcc kx)
                             rAcc
                  in case kindedCanon x kx of
                         Refl ->
-                            case substGAltTyEnv'
+                            case substGAltTyHEnv'
                                 Zero
                                 (RANom (CoRefl unitBody))
                                 (unreflect x)
@@ -582,38 +580,41 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEx _ : slots) pis acc (x : xs) kos es 
                                 slots
                                 pis
                                 (ArgTy (TVar Zero) : shiftArgs Zero env)
+                                (shiftTy Zero hr)
                                 (shiftTy Zero r) of
                                 Refl -> case substShiftArgs Zero (typeRepl x) env of
-                                    Refl -> case substShiftTy Zero (typeRepl x) r of
-                                        Refl -> case eraseInstTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) x of
-                                            Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
-                                                Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy x) [] vBody of
-                                                    Refl ->
-                                                        applyRedGAltO
-                                                            sig
-                                                            rt
-                                                            ws
-                                                            g
-                                                            wd
-                                                            d
-                                                            keptArgs
-                                                            slots
-                                                            (substSlotPis Zero (typeRepl x) slots pis)
-                                                            (ETApp acc x)
-                                                            xs
-                                                            kos
-                                                            es
-                                                            (ArgTy x : env)
-                                                            r
-                                                            conCodes
-                                                            (TyTApp dAcc kx)
-                                                            (validUSubst Zero (eraseTy x) vBody)
-                                                            restOk
-                                                            rdy'
-                                                            restScm
-                                                            ifields
-                                                            rStep
-applyRedGAltO sig rt ws g wd d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+                                    Refl -> case substShiftTy Zero (typeRepl x) hr of
+                                        Refl -> case substShiftTy Zero (typeRepl x) r of
+                                            Refl -> case eraseInstTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) x of
+                                                Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
+                                                    Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy x) [] vBody of
+                                                        Refl ->
+                                                            applyRedGAltO
+                                                                sig
+                                                                rt
+                                                                ws
+                                                                g
+                                                                wd
+                                                                d
+                                                                keptArgs
+                                                                slots
+                                                                (substSlotPis Zero (typeRepl x) slots pis)
+                                                                (ETApp acc x)
+                                                                xs
+                                                                kos
+                                                                es
+                                                                (ArgTy x : env)
+                                                                hr
+                                                                r
+                                                                conCodes
+                                                                (TyTApp dAcc kx)
+                                                                (validUSubst Zero (eraseTy x) vBody)
+                                                                restOk
+                                                                rdy'
+                                                                restScm
+                                                                ifields
+                                                                rStep
+applyRedGAltO sig rt ws g wd d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k : kos) es env hr r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -627,12 +628,12 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k 
                             g
                             ws
                             wd
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTyH slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))))
                             acc
                             k
                             (TyCoApp dAcc dk)
                             rAcc
-                 in case substGAltTyEnv'
+                 in case substGAltTyHEnv'
                         Zero
                         (RANom k)
                         (ETy unitBody)
@@ -640,38 +641,41 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEq _ _ _ : slots) pis acc xs (RANom k 
                         slots
                         pis
                         (ArgCo (CoVar Zero) : shiftArgs Zero env)
+                        (shiftTy Zero hr)
                         (shiftTy Zero r) of
                         Refl -> case substShiftArgs Zero (coerRepl k) env of
-                            Refl -> case substShiftTy Zero (coerRepl k) r of
-                                Refl -> case eraseInstCo (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) k of
-                                    Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
-                                        Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy unitBody) [] vBody of
-                                            Refl ->
-                                                applyRedGAltO
-                                                    sig
-                                                    rt
-                                                    ws
-                                                    g
-                                                    wd
-                                                    d
-                                                    keptArgs
-                                                    slots
-                                                    (substSlotPis Zero (coerRepl k) slots pis)
-                                                    (ECoApp acc k)
-                                                    xs
-                                                    kos
-                                                    es
-                                                    (ArgCo k : env)
-                                                    r
-                                                    conCodes
-                                                    (TyCoApp dAcc dk)
-                                                    (validUSubst Zero (eraseTy unitBody) vBody)
-                                                    restOk
-                                                    rdy'
-                                                    restScm
-                                                    ifields
-                                                    rStep
-applyRedGAltO sig rt ws g wd d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
+                            Refl -> case substShiftTy Zero (coerRepl k) hr of
+                                Refl -> case substShiftTy Zero (coerRepl k) r of
+                                    Refl -> case eraseInstCo (galtTyH slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) k of
+                                        Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
+                                            Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy unitBody) [] vBody of
+                                                Refl ->
+                                                    applyRedGAltO
+                                                        sig
+                                                        rt
+                                                        ws
+                                                        g
+                                                        wd
+                                                        d
+                                                        keptArgs
+                                                        slots
+                                                        (substSlotPis Zero (coerRepl k) slots pis)
+                                                        (ECoApp acc k)
+                                                        xs
+                                                        kos
+                                                        es
+                                                        (ArgCo k : env)
+                                                        hr
+                                                        r
+                                                        conCodes
+                                                        (TyCoApp dAcc dk)
+                                                        (validUSubst Zero (eraseTy unitBody) vBody)
+                                                        restOk
+                                                        rdy'
+                                                        restScm
+                                                        ifields
+                                                        rStep
+applyRedGAltO sig rt ws g wd d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env hr r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -685,12 +689,12 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEqR _ : slots) pis acc xs (RARep k : k
                             g
                             ws
                             wd
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))))
+                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTyH slots pis (shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))))
                             acc
                             k
                             (TyCoAppR dAcc dk)
                             rAcc
-                 in case substGAltTyEnv'
+                 in case substGAltTyHEnv'
                         Zero
                         (RARep k)
                         (ETy unitBody)
@@ -698,38 +702,41 @@ applyRedGAltO sig rt ws g wd d keptArgs (SEqR _ : slots) pis acc xs (RARep k : k
                         slots
                         pis
                         (shiftArgs Zero env)
+                        (shiftTy Zero hr)
                         (shiftTy Zero r) of
                         Refl -> case substShiftArgs Zero (repRepl k) env of
-                            Refl -> case substShiftTy Zero (repRepl k) r of
-                                Refl -> case eraseInstRCo (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r)) k of
-                                    Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
-                                        Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy unitBody) [] vBody of
-                                            Refl ->
-                                                applyRedGAltO
-                                                    sig
-                                                    rt
-                                                    ws
-                                                    g
-                                                    wd
-                                                    d
-                                                    keptArgs
-                                                    slots
-                                                    (substSlotPis Zero (repRepl k) slots pis)
-                                                    (ECoAppR acc k)
-                                                    xs
-                                                    kos
-                                                    es
-                                                    env
-                                                    r
-                                                    conCodes
-                                                    (TyCoAppR dAcc dk)
-                                                    (validUSubst Zero (eraseTy unitBody) vBody)
-                                                    restOk
-                                                    rdy'
-                                                    restScm
-                                                    ifields
-                                                    rStep
-applyRedGAltO sig rt ws g wd d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
+                            Refl -> case substShiftTy Zero (repRepl k) hr of
+                                Refl -> case substShiftTy Zero (repRepl k) r of
+                                    Refl -> case eraseInstRCo (galtTyH slots pis (shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) k of
+                                        Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
+                                            Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy unitBody) [] vBody of
+                                                Refl ->
+                                                    applyRedGAltO
+                                                        sig
+                                                        rt
+                                                        ws
+                                                        g
+                                                        wd
+                                                        d
+                                                        keptArgs
+                                                        slots
+                                                        (substSlotPis Zero (repRepl k) slots pis)
+                                                        (ECoAppR acc k)
+                                                        xs
+                                                        kos
+                                                        es
+                                                        env
+                                                        hr
+                                                        r
+                                                        conCodes
+                                                        (TyCoAppR dAcc dk)
+                                                        (validUSubst Zero (eraseTy unitBody) vBody)
+                                                        restOk
+                                                        rdy'
+                                                        restScm
+                                                        ifields
+                                                        rStep
+applyRedGAltO sig rt ws g wd d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env hr r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
     case rdy of
         ReadyErased er _ -> case er of {}
         ReadyLazy lz _ -> case lz of {}
@@ -739,9 +746,9 @@ applyRedGAltO sig rt ws g wd d keptArgs (SPrimField p : slots) pis acc xs kos (e
                     VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
                     VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
                     VUArr _ _ _ vBodyShift ->
-                        let dThunk = TyLam KMultMany KMatchability (tyWk sig Zero g (ELit l) InsZ de) (fTyTPrim p)
-                         in case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (galtTy slots pis env r)) of
-                                Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (galtTy slots pis env r)) of
+                        let dThunk = TyLam KMultMany icrLifted KMatchability (tyWk sig Zero g (ELit l) InsZ de) (fTyTPrim p) (primitiveResult p)
+                         in case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (galtTyH slots pis env hr r)) of
+                                Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (galtTyH slots pis env hr r)) of
                                     Refl ->
                                         applyRedGAltO
                                             sig
@@ -758,6 +765,7 @@ applyRedGAltO sig rt ws g wd d keptArgs (SPrimField p : slots) pis acc xs kos (e
                                             kos
                                             es
                                             env
+                                            hr
                                             r
                                             conCodes
                                             (TyApp dAcc dThunk)
@@ -772,18 +780,18 @@ applyRedGAltO sig rt ws g wd d keptArgs (SPrimField p : slots) pis acc xs kos (e
                                                 g
                                                 ws
                                                 wd
-                                                (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)))
-                                                (skel0 sig rt (galtTy slots pis env r))
+                                                (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p)))
+                                                (skel0 sig rt (galtTyH slots pis env hr r))
                                                 acc
                                                 (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
                                                 (TyApp dAcc dThunk)
                                                 rAcc
                                                 (litThunkO sig rt g l)
                                             )
-applyRedGAltO sig rt ws g wd d keptArgs (SField _ f : slots) (altPi : pis) acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
-    applyRedGAltFieldO sig rt ws g wd d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
-applyRedGAltO sig rt ws g wd d keptArgs (SField _ f : slots) [] acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
-    applyRedGAltFieldO sig rt ws g wd d keptArgs f slots TMultMany [] acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
+applyRedGAltO sig rt ws g wd d keptArgs (SField _ f : slots) (altPi : pis) acc xs kos (e : es) env hr r (_ : conCodes) dAcc vAcc (SlotsField _ de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+    applyRedGAltFieldO sig rt ws g wd d keptArgs f slots altPi pis acc xs kos e es env hr r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
+applyRedGAltO sig rt ws g wd d keptArgs (SField _ f : slots) [] acc xs kos (e : es) env hr r (_ : conCodes) dAcc vAcc (SlotsField _ de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+    applyRedGAltFieldO sig rt ws g wd d keptArgs f slots TMultMany [] acc xs kos e es env hr r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
 
 -- | Shared field step for 'applyRedGAlt' handling both non-empty and empty multiplicity lists.
 applyRedGAltFieldO ::
@@ -791,9 +799,9 @@ applyRedGAltFieldO ::
     WfSig sig ->
     foreach (g :: List Entry) ->
     World sig WkId g g ->
-    foreach (d :: Nat) (keptArgs :: List SkelTy) (f :: Ty) (slots :: List Slot) (altPi :: Ty) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (e :: Expr) (es :: List Expr) (env :: List Arg) (r :: Ty) (conCodes :: List PosCode) ->
-    HasType sig g acc (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) ->
-    ValidU sig rt (eraseTy (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) ->
+    foreach (d :: Nat) (keptArgs :: List SkelTy) (f :: Ty) (slots :: List Slot) (altPi :: Ty) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (e :: Expr) (es :: List Expr) (env :: List Arg) (hr :: Ty) (r :: Ty) (conCodes :: List PosCode) ->
+    HasType sig g acc (mkRetFunH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))) ->
+    ValidU sig rt (eraseTy (mkRetFunH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)))) ->
     HasType sig g e (substParamsD Zero env f) ->
     SlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
     FieldsReady ELit (TagTm : slotOrder slots) (e : es) ->
@@ -802,17 +810,17 @@ applyRedGAltFieldO ::
     SlotsCodeMatch sig rt d keptArgs slots xs kos es (ArgTy (reflect e) : env) conCodes ->
     InterpPosO sig (Red0ListO sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0O sig rt (SKCon d keptArgs)) code g e ->
     InterpFieldsO sig (Red0ListO sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0O sig rt (SKCon d keptArgs)) conCodes g es ->
-    Red0O sig rt (skel0 sig rt (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) g acc ->
+    Red0O sig rt (skel0 sig rt (mkRetFunH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)))) g acc ->
     Red0O sig rt (skel0 sig rt r) g (applySlots slots (EApp acc e) xs kos es)
-applyRedGAltFieldO sig rt ws g wd d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc =
+applyRedGAltFieldO sig rt ws g wd d keptArgs f slots altPi pis acc xs kos e es env hr r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc =
     case rdy of
         ReadyErased er _ -> case er of {}
         ReadyLazy _ rdy' ->
             let re :: Red0O sig rt (skel0 sig rt (substParamsD Zero env f)) g e
                 re = case eqCode of
                     Refl -> fromInterpPos sig rt d keptArgs dbpc ip
-                dApp = applyFunction (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dAcc de
-             in case substGAltTyEnv'
+                dApp = applyFunction (mkRetFunH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))) e (retFunctionH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))) dAcc de
+             in case substGAltTyHEnv'
                     Zero
                     (RANom (CoRefl unitBody))
                     e
@@ -820,104 +828,108 @@ applyRedGAltFieldO sig rt ws g wd d keptArgs f slots altPi pis acc xs kos e es e
                     slots
                     pis
                     (ArgTy (TVar Zero) : shiftArgs Zero env)
+                    (shiftTy Zero hr)
                     (shiftTy Zero r) of
                     Refl -> case substShiftArgs Zero (termRepl e) env of
-                        Refl -> case substShiftTy Zero (termRepl e) r of
-                            Refl -> case retFunView ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
-                                RequiredUnused fr ->
-                                    case vAcc of
-                                        VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
-                                        VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
-                                        VUArr _ _ _ vLowerShift ->
-                                            case lowerFresh (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) fr of
-                                                Refl -> case substShiftTy Zero (termRepl e) (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) of
-                                                    Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) of
-                                                        Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) of
-                                                            Refl ->
-                                                                applyRedGAltO
-                                                                    sig
-                                                                    rt
-                                                                    ws
-                                                                    g
-                                                                    wd
-                                                                    d
-                                                                    keptArgs
-                                                                    slots
-                                                                    (substSlotPis Zero (termRepl e) slots pis)
-                                                                    (EApp acc e)
-                                                                    xs
-                                                                    kos
-                                                                    es
-                                                                    (ArgTy (reflect e) : env)
-                                                                    r
-                                                                    conCodes
-                                                                    dApp
-                                                                    (validUSubst Zero (eraseTy TMatchability) vLowerShift)
-                                                                    restOk
-                                                                    rdy'
-                                                                    restScm
-                                                                    irest
-                                                                    ( elimRedArr
+                        Refl -> case substShiftTy Zero (termRepl e) hr of
+                            Refl -> case substShiftTy Zero (termRepl e) r of
+                                Refl -> case retFunViewH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) of
+                                    RequiredUnusedH fr ->
+                                        case vAcc of
+                                            VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
+                                            VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
+                                            VUArr _ _ _ vLowerShift ->
+                                                case lowerFresh (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) fr of
+                                                    Refl -> case substShiftTy Zero (termRepl e) (lowerTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))) of
+                                                        Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (lowerTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)))) of
+                                                            Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (lowerTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)))) of
+                                                                Refl ->
+                                                                    applyRedGAltO
                                                                         sig
                                                                         rt
-                                                                        g
                                                                         ws
+                                                                        g
                                                                         wd
-                                                                        (skel0 sig rt (substParamsD Zero env f))
-                                                                        (skel0 sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
-                                                                        acc
-                                                                        e
+                                                                        d
+                                                                        keptArgs
+                                                                        slots
+                                                                        (substSlotPis Zero (termRepl e) slots pis)
+                                                                        (EApp acc e)
+                                                                        xs
+                                                                        kos
+                                                                        es
+                                                                        (ArgTy (reflect e) : env)
+                                                                        hr
+                                                                        r
+                                                                        conCodes
                                                                         dApp
-                                                                        rAcc
-                                                                        re
-                                                                    )
-                                KeptRetained ->
-                                    case vAcc of
-                                        VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
-                                        VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
-                                        VUArr _ _ _ vBody ->
-                                            let rStep =
-                                                    elimRedArr
-                                                        sig
-                                                        rt
-                                                        g
-                                                        ws
-                                                        wd
-                                                        (skel0 sig rt (substParamsD Zero env f))
-                                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
-                                                        acc
-                                                        e
-                                                        dApp
-                                                        rAcc
-                                                        re
-                                             in case eraseInstTm (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) e of
-                                                    Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
-                                                        Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TTm e)) [] vBody of
-                                                            Refl ->
-                                                                applyRedGAltO
-                                                                    sig
-                                                                    rt
-                                                                    ws
-                                                                    g
-                                                                    wd
-                                                                    d
-                                                                    keptArgs
-                                                                    slots
-                                                                    (substSlotPis Zero (termRepl e) slots pis)
-                                                                    (EApp acc e)
-                                                                    xs
-                                                                    kos
-                                                                    es
-                                                                    (ArgTy (reflect e) : env)
-                                                                    r
-                                                                    conCodes
-                                                                    dApp
-                                                                    (validUSubst Zero (eraseTy (TTm e)) vBody)
-                                                                    restOk
-                                                                    rdy'
-                                                                    restScm
-                                                                    irest
-                                                                    rStep
+                                                                        (validUSubst Zero (eraseTy TMatchability) vLowerShift)
+                                                                        restOk
+                                                                        rdy'
+                                                                        restScm
+                                                                        irest
+                                                                        ( elimRedArr
+                                                                            sig
+                                                                            rt
+                                                                            g
+                                                                            ws
+                                                                            wd
+                                                                            (skel0 sig rt (substParamsD Zero env f))
+                                                                            (skel0 sig rt (lowerTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))))
+                                                                            acc
+                                                                            e
+                                                                            dApp
+                                                                            rAcc
+                                                                            re
+                                                                        )
+                                    KeptRetainedH ->
+                                        case vAcc of
+                                            VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
+                                            VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
+                                            VUArr _ _ _ vBody ->
+                                                let rStep =
+                                                        elimRedArr
+                                                            sig
+                                                            rt
+                                                            g
+                                                            ws
+                                                            wd
+                                                            (skel0 sig rt (substParamsD Zero env f))
+                                                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))))
+                                                            acc
+                                                            e
+                                                            dApp
+                                                            rAcc
+                                                            re
+                                                 in case eraseInstTm (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r)) e of
+                                                        Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
+                                                            Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TTm e)) [] vBody of
+                                                                Refl ->
+                                                                    applyRedGAltO
+                                                                        sig
+                                                                        rt
+                                                                        ws
+                                                                        g
+                                                                        wd
+                                                                        d
+                                                                        keptArgs
+                                                                        slots
+                                                                        (substSlotPis Zero (termRepl e) slots pis)
+                                                                        (EApp acc e)
+                                                                        xs
+                                                                        kos
+                                                                        es
+                                                                        (ArgTy (reflect e) : env)
+                                                                        hr
+                                                                        r
+                                                                        conCodes
+                                                                        dApp
+                                                                        (validUSubst Zero (eraseTy (TTm e)) vBody)
+                                                                        restOk
+                                                                        rdy'
+                                                                        restScm
+                                                                        irest
+                                                                        rStep
 
 -- | Eliminate a 'Red0O' witness of a retained case alternative @altTy pis fs env i d j ts r accTys@ across all fields.
 applyRedAltO ::
@@ -939,7 +951,7 @@ applyRedAltO sig rt _ _ _ _ _ _ [] [] [] _ _ _ _ r _ [] [] SLTyNil FieldsOfNil _
     case eraseShiftTy Zero r of
         Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy r) of
             Refl -> rAcc
-applyRedAltO sig rt ws g wd d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) env acc i ts r accTys (e : es) (_ : conCodes) (SLTyCons slen) (FieldsOfCons fo) dAcc vAcc (SlotsField de restOk) (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+applyRedAltO sig rt ws g wd d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) env acc i ts r accTys (e : es) (_ : conCodes) (SLTyCons slen) (FieldsOfCons fo) dAcc vAcc (SlotsField _ de restOk) (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
     case vAcc of
         VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
         VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
@@ -1016,16 +1028,16 @@ fundCaseO ::
     WfSig sig ->
     LogicalSig sig ->
     RolesSig sig rt ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (q :: Ty) (e :: Expr) (r :: Ty) (alts :: List Expr) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (q :: Ty) (e :: Expr) (hr :: Ty) (r :: Ty) (alts :: List Expr) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalHasType sig g L0 e (tConApp d ts) ->
     Lookup sig d (MkDecl ks cs) ->
     LogicalKArgs sig g ts ks [] ->
     FundRes sig rt gt sl L0 e (tConApp d ts) ->
-    AltsIH sig rt gt sl g q alts cs ts r ->
+    AltsIH sig rt gt sl g q alts cs ts hr r ->
     FundRes sig rt gt sl L0 (ECase q e r alts) r
-fundCaseO sig rt ws ls rsig gt g sl q e r alts wd ss de ld lka re aih =
+fundCaseO sig rt ws ls rsig gt g sl q e hr r alts wd ss de ld lka re aih =
     case applyArgsSplit (typeOfD sig g e (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
         Is2 (TCon d) ts -> case lookupVal sig ld of
             Is (MkDecl ks csCons) -> case actEAtCase (lenEntries gt) Zero sl q e r alts of
@@ -1060,7 +1072,7 @@ fundCaseO sig rt ws ls rsig gt g sl q e r alts wd ss de ld lka re aih =
                                                         Is (MkCon slots) ->
                                                             case evalCompiledSlotsOpen sig rt d j ks ts2 slots xs kos es ws ls rsig (worldNoTypeVar wd) ld lcon (logicalKArgsSubstList sig gt g sl ts ks [] (semSubToSubOk ss) lka) okCon of
                                                                 CompiledSlotsRes _ lcode' scm -> case lookupUnique lcode lcode' of
-                                                                    Refl -> case selectAltO sig rt rsig gt g sl q j alts csCons slots ts r (worldNoTypeVar wd) (semSubToSubOk ss) lcon aih of
+                                                                    Refl -> case selectAltO sig rt rsig gt g sl q j alts csCons slots ts hr r (worldNoTypeVar wd) (semSubToSubOk ss) lcon aih of
                                                                         EvalAltO pis alt' lalt dalt' vAlt rAlt -> case applyOrdSlotOrder slots alt' xs kos es of
                                                                             Refl ->
                                                                                 red0Expand
@@ -1083,6 +1095,7 @@ fundCaseO sig rt ws ls rsig gt g sl q e r alts wd ss de ld lka re aih =
                                                                                         kos
                                                                                         es
                                                                                         (tyArgs (revTys ts2))
+                                                                                        (actTyAt (lenEntries gt) Zero sl hr)
                                                                                         (actTyAt (lenEntries gt) Zero sl r)
                                                                                         conCodes
                                                                                         dalt'

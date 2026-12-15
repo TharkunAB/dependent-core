@@ -6,26 +6,23 @@
 module DHCore.Dep.LocalContext where
 
 import DHCore.Dep.Context
-import DHCore.Dep.Prim (UnliftedRep (ZeroBitRep))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:))
 import GHC.List (List)
 
 -- | Evidence for an entry in the context preceding it.
 type WfEntry :: Sig -> List Entry -> Entry -> Type
 data WfEntry sig g en where
     TypeEntry :: WfKind sig g k -> WfEntry sig g (EType k)
-    TermEntry :: RuntimeType sig g a -> WfEntry sig g (ETerm a)
-    RetEntry :: RuntimeType sig g a -> WfEntry sig g (ERet a)
-    RelevantEntry :: RuntimeType sig g a -> WfEntry sig g (ETypeR a)
+    TermEntry :: SomeRuntimeType sig g a -> WfEntry sig g (ETerm a)
+    RetEntry :: SomeRuntimeType sig g a -> WfEntry sig g (ERet a)
+    RelevantEntry :: SomeRuntimeType sig g a -> WfEntry sig g (ETypeR a)
     NomEntry :: HasKind sig g a k1 -> HasKind sig g b k2 -> WfEntry sig g (ECoer a b)
-    RepEntry :: HasKind sig g a KType -> HasKind sig g b KType -> WfEntry sig g (ECoerR a b)
-    RepPrimEntry :: primRep p :~: primRep q -> WfEntry sig g (ECoerR (TPrim p) (TPrim q))
-    SizeOrdEntry :: IsSizeOrdPred p -> HasKind sig g p (KUnboxed ZeroBitRep) -> WfEntry sig g (ESizeOrd p)
+    RepEntry :: RuntimeType sig g h a -> RuntimeType sig g h b -> WfEntry sig g (ECoerR a b)
+    SizeOrdEntry :: IsSizeOrdPred p -> HasKind sig g p KZeroBitConstraint -> WfEntry sig g (ESizeOrd p)
     SizeSubEntry :: HasKind sig g a KType -> HasKind sig g b KType -> WfEntry sig g (ESizeSub a b)
 
 -- | Each entry is checked against its tail.
@@ -34,17 +31,24 @@ data WfCtx sig g where
     EmptyCtx :: WfCtx sig []
     ExtendCtx :: WfEntry sig g en -> WfCtx sig g -> WfCtx sig (en : g)
 
+-- | Insert one binder in the scope of a wrapped runtime type witness.
+someRuntimeWk ::
+    forall b.
+    foreach (sig :: Sig) (g :: List Entry) (a :: Ty) ->
+    SomeRuntimeType sig g a ->
+    SomeRuntimeType sig (b : g) (shiftTy Zero a)
+someRuntimeWk sig g a (SomeRuntimeType r) = SomeRuntimeType (runtimeWk sig Zero g a InsZ r)
+
 -- | Insert one binder in the scope of a checked entry.
 weakenWfEntry ::
     foreach (sig :: Sig) (g :: List Entry) (en :: Entry) ->
     WfEntry sig g en -> WfEntry sig (b : g) (shiftEntry Zero en)
 weakenWfEntry sig g (EType k) (TypeEntry wk) = TypeEntry (wfKindWk sig Zero g k InsZ wk)
-weakenWfEntry sig g (ETerm a) (TermEntry ka) = TermEntry (runtimeWk sig Zero g a InsZ ka)
-weakenWfEntry sig g (ERet a) (RetEntry ka) = RetEntry (runtimeWk sig Zero g a InsZ ka)
-weakenWfEntry sig g (ETypeR a) (RelevantEntry ka) = RelevantEntry (runtimeWk sig Zero g a InsZ ka)
+weakenWfEntry sig g (ETerm a) (TermEntry ka) = TermEntry (someRuntimeWk sig g a ka)
+weakenWfEntry sig g (ERet a) (RetEntry ka) = RetEntry (someRuntimeWk sig g a ka)
+weakenWfEntry sig g (ETypeR a) (RelevantEntry ka) = RelevantEntry (someRuntimeWk sig g a ka)
 weakenWfEntry sig g (ECoer a b) (NomEntry ka kb) = NomEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
-weakenWfEntry sig g (ECoerR a b) (RepEntry ka kb) = RepEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
-weakenWfEntry _ _ (ECoerR (TPrim _) (TPrim _)) (RepPrimEntry eq) = RepPrimEntry eq
+weakenWfEntry sig g (ECoerR a b) (RepEntry ka kb) = RepEntry (runtimeWk sig Zero g a InsZ ka) (runtimeWk sig Zero g b InsZ kb)
 weakenWfEntry sig g (ESizeOrd p) (SizeOrdEntry isp kp) = SizeOrdEntry (isSizeOrdPredShift @Zero isp) (kindWk sig Zero g p InsZ kp)
 weakenWfEntry sig g (ESizeSub a b) (SizeSubEntry ka kb) = SizeSubEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
 
@@ -93,7 +97,7 @@ lookupTermRuntime ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfCtx sig g ->
     LookupEntry g x (ETerm a) ->
-    RuntimeType sig g a
+    SomeRuntimeType sig g a
 lookupTermRuntime sig g wg l = case lookupEntryWf sig g wg l of
     TermEntry r -> r
 
@@ -102,7 +106,7 @@ lookupRetRuntime ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfCtx sig g ->
     LookupEntry g x (ERet a) ->
-    RuntimeType sig g a
+    SomeRuntimeType sig g a
 lookupRetRuntime sig g wg l = case lookupEntryWf sig g wg l of
     RetEntry r -> r
 
@@ -111,16 +115,15 @@ lookupRelRuntime ::
     foreach (sig :: Sig) (g :: List Entry) ->
     WfCtx sig g ->
     LookupEntry g x (ETypeR a) ->
-    RuntimeType sig g a
+    SomeRuntimeType sig g a
 lookupRelRuntime sig g wg l = case lookupEntryWf sig g wg l of
     RelevantEntry r -> r
 
 -- | The runtime sort carried by a well-formed index kind.
-indexRuntime :: WfKind sig g (KTy a) -> RuntimeType sig g a
-indexRuntime WfKPrimIndex = PrimitiveResult
-indexRuntime (WfKTy ka) = LiftedResult ka
+indexRuntime :: WfKind sig g (KTy (KClassVal h) a) -> SomeRuntimeType sig g a
+indexRuntime (WfKTy kr ka) = SomeRuntimeType (RuntimeType kr ka)
 
 -- | Every size-only context is well-formed.
 sizeOnlyWfCtx :: SizeOnlyCtx g -> WfCtx sig g
 sizeOnlyWfCtx SCNil = EmptyCtx
-sizeOnlyWfCtx (SCCons sc) = ExtendCtx (TypeEntry (WfKTy KSize)) (sizeOnlyWfCtx sc)
+sizeOnlyWfCtx (SCCons sc) = ExtendCtx (TypeEntry (wfKTyLifted KSize)) (sizeOnlyWfCtx sc)

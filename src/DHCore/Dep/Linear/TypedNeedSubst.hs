@@ -130,7 +130,7 @@ import DHCore.Dep.Linear.Usage (
     supCtxLen,
     zeroCtx (..),
  )
-import DHCore.Dep.Meta (kindedCanon, substAltTy, substGAltRTy, substGAltTy)
+import DHCore.Dep.Meta (kindedCanon, substAltTy, substGAltRTy, substGAltTyH)
 import DHCore.Dep.Params (substParamsDUTy, substTyArgs, substUnreflect)
 import DHCore.Dep.Prim (PrimLit, PrimTy, litType (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -154,7 +154,7 @@ import DHCore.Dep.Subst (
     under,
  )
 import DHCore.Dep.Subst qualified as DepSubst
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substKind (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoRefl), Expr (..), KType, Kind, MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), instRCo (..), instTy (..), reflect (..), repRepl (..), replE (..), revTys (..), shiftE (..), shiftRArg (..), shiftRepl (..), shiftTy (..), sizeOrdRepl (..), substArgs (..), substE (..), substEs (..), substKind (..), substParamsD (..), substRArgs (..), substTy (..), substTys (..), termRepl (..), tyArgs (..), typeRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (CoHas, Entry (..), HasKind, HasType, HasTypeM (TyLit), LitBranches, LitBranchesM (LBCons, LBNil), LookupEntry (EHere), RCoHas, SizeOrdHas, SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (algConsVal)
 import Data.Kind (Type)
@@ -799,7 +799,7 @@ substErasedMultAppTree sig c g g' k0 e0 e esh sub tree =
                 ESizeOrdApp f _ -> case substErasedMultAppTree sig c g g' k0 e0 f esh sub tf of
                     Just tf' -> Just (MultAppOrder tf')
                     Nothing -> Nothing
-            MultAppLam p grade dom r kp mp child headBound -> case e of
+            MultAppLam p grade h2 dom r kp mp child headBound -> case e of
                 ELam _ _ _ body -> case substLenEq sl of
                     Refl -> case substNonMultGrade @(cohEvidence k0 e0) (lenCtx g') c p grade (substLenLe sl) mp of
                         Just mp' ->
@@ -811,6 +811,7 @@ substErasedMultAppTree sig c g g' k0 e0 e esh sub tree =
                                                 ( MultAppLam
                                                     (substTy c (cohEvidence k0 e0) p)
                                                     (unshiftMult level grade)
+                                                    (substTy c (cohEvidence k0 e0) h2)
                                                     (substTy c (cohEvidence k0 e0) dom)
                                                     (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) r)
                                                     (DepSubst.kindSubst sig c g g' k0 e0 p sub kp)
@@ -921,13 +922,13 @@ substErasedMultAppTree sig c g g' k0 e0 e esh sub tree =
                             case unshiftRemoveScaleAdd level c grade (typedUsageLen (multTreeUsage scrutTree)) (typedLitAltsUsageLen (multLitArmsUsage armsTree)) of
                                 Refl -> Just (MultAppLitCase p (unshiftMult level grade) scrut' arms')
                         _ -> Nothing
-            MultAppOrdCase q grade dc cs ts kp parsed decl scrutTree armsTree -> case e of
+            MultAppOrdCase q grade dc cs ts hr kp parsed decl scrutTree armsTree -> case e of
                 ECase _ scrut r alts -> case substLenEq sl of
                     Refl -> case substNonMultGrade @(cohEvidence k0 e0) (lenCtx g') c q grade (substLenLe sl) parsed of
                         Just parsed' -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon dc) ts of
                             Refl ->
                                 case ( substErasedMultAppTree sig c g g' k0 e0 scrut esh sub scrutTree
-                                     , substErasedMultOrdArms sig c g g' k0 e0 q cs ts r alts esh sub armsTree
+                                     , substErasedMultOrdArms sig c g g' k0 e0 q cs ts hr r alts esh sub armsTree
                                      ) of
                                     (Just scrut', Just arms') ->
                                         case unshiftRemoveScaleAdd (subLevel (Succ (lenCtx g')) c) c grade (typedUsageLen (multTreeUsage scrutTree)) (typedAltsUsageLen (multOrdArmsUsage armsTree)) of
@@ -939,6 +940,7 @@ substErasedMultAppTree sig c g g' k0 e0 e esh sub tree =
                                                         dc
                                                         cs
                                                         (substTys c (cohEvidence k0 e0) ts)
+                                                        (substTy c (cohEvidence k0 e0) hr)
                                                         (DepSubst.kindSubst sig c g g' k0 e0 q sub kp)
                                                         parsed'
                                                         decl
@@ -1145,12 +1147,12 @@ substErasedMultLitArms sig c g g' k0 e0 p r arms def esh sub litTree =
 -- | Substitute a zero-usage head through ordinary case arms 'MultOrdArms'.
 substErasedMultOrdArms ::
     forall d h.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (q :: Ty) (cs :: List Con) (ts :: List Ty) (r :: Ty) (alts :: List Expr) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (q :: Ty) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) (alts :: List Expr) ->
     ErasedSubstHead k0 e0 h ->
     SubstAt sig c g g' k0 e0 h ->
-    MultOrdArms sig g q alts cs ts r d ->
-    Maybe (MultOrdArms sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) (removeAt c (unshiftUsageCtx (subLevel (lenCtx g) c) d)))
-substErasedMultOrdArms sig c g g' k0 e0 q cs ts r alts esh sub armsTree =
+    MultOrdArms sig g q alts cs ts hr r d ->
+    Maybe (MultOrdArms sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) hr) (substTy c (cohEvidence k0 e0) r) (removeAt c (unshiftUsageCtx (subLevel (lenCtx g) c) d)))
+substErasedMultOrdArms sig c g g' k0 e0 q cs ts hr r alts esh sub armsTree =
     let sl = substLen sub
         level = subLevel (lenCtx g) c
         canon = erasedHitCanon esh (hitOf sub)
@@ -1163,7 +1165,7 @@ substErasedMultOrdArms sig c g g' k0 e0 q cs ts r alts esh sub armsTree =
                         Is pis ->
                             case ( substRevTys c (cohEvidence k0 e0) ts
                                  , substTyArgs c (cohEvidence k0 e0) (revTys ts)
-                                 , substGAltTy c k0 e0 canon slots pis (revTys ts) r
+                                 , substGAltTyH c k0 e0 canon slots pis (revTys ts) hr r
                                  ) of
                                 (Refl, Refl, Refl) ->
                                     case substErasedMultAppTree sig c g g' k0 e0 alt esh sub armTree of
@@ -1176,11 +1178,11 @@ substErasedMultOrdArms sig c g g' k0 e0 q cs ts r alts esh sub armsTree =
                         Is pis ->
                             case ( substRevTys c (cohEvidence k0 e0) ts
                                  , substTyArgs c (cohEvidence k0 e0) (revTys ts)
-                                 , substGAltTy c k0 e0 canon slots pis (revTys ts) r
+                                 , substGAltTyH c k0 e0 canon slots pis (revTys ts) hr r
                                  ) of
                                 (Refl, Refl, Refl) ->
                                     case ( substErasedMultAppTree sig c g g' k0 e0 alt esh sub armTree
-                                         , substErasedMultOrdArms sig c g g' k0 e0 q cs' ts r alts' esh sub rest
+                                         , substErasedMultOrdArms sig c g g' k0 e0 q cs' ts hr r alts' esh sub rest
                                          ) of
                                         (Just arm', Just rest') ->
                                             let lenA = typedUsageLen (multTreeUsage armTree)

@@ -69,7 +69,7 @@ module DHCore.Dep.Linear.TypedNeedWeaken (
 import DHCore.Arith (LE (LESucc, LEZero), LTNat, leRefl, leSuccR)
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
 import DHCore.Dep.AppendixC.Scoping (ScopedU (SUNode, SUNom, SUVar), ScopedUs (SUsCons, SUsNil), kindTyScopedU)
-import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, lookupWk, slotMultsPis)
+import DHCore.Dep.Context (Insert (InsS, InsZ), fieldMultsPis, fieldsMultsVal, kindOfD, lookupWk, slotMultsPis)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.CallByNeed (LiftField (..), NeedCtx (NCApp, NCCase, NCCaseLit, NCCoApp, NCHole, NCIntAddLeft, NCIntAddRight, NCUnbox), NeedCtxReady, NeedStep (NBeta, NDeref, NForce, NLiftApp, NLiftCase, NLiftCaseLit, NLiftCaseR, NLiftConField, NLiftIntAddLeft, NLiftLet), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RVar))
@@ -192,9 +192,9 @@ import DHCore.Dep.Retained (lowerFresh, shiftRetFun)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is2), Lookup, LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoTrans), Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), TermMode (ModeP), Ty (..), instTm (..), lowerTy (..), reflect (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftKind (..), shiftRArgs (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tyArgs (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas (CTrans), Entry (..), HasKind (KArr, KMultMany, KMultOne, KTm), HasType, HasTypeM (..), KArgs, LitBranches, LitBranchesM (..), LookupEntry (EHere, EThere), RuntimeType, SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), shiftEntry (..))
-import DHCore.Dep.Weaken (algConsVal, apartShift, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltRTy, shiftGAltTy, subMultWk, tyWk)
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co (CoTrans), Expr (..), KTyClass (KClassSort, KClassVal), KType, KVal, Kind (KCoFun, KFun, KTy), LevityVal (LevLifted), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), SortTyCon (SortType), TermMode (ModeP), Ty (..), TypeHeadLifted, instTm (..), isLiftedTypeHead (..), lowerTy (..), reflect (..), revTys (..), shiftArgs (..), shiftCo (..), shiftE (..), shiftEs (..), shiftKind (..), shiftRArgs (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tyArgs (..), unmatchableTy (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (..), AltsROk, AltsROkM (..), CoHas (CTrans), Entry (..), HasKind (KArr, KLevVal, KMatchability, KMultMany, KMultOne, KRepBoxed, KTm), HasType, HasTypeM (..), KArgs, LitBranches, LitBranchesM (..), LookupEntry (EHere, EThere), RuntimeType (RuntimeType), SlotsOk, SlotsOkM (SlotsEq, SlotsEqR, SlotsEx, SlotsField, SlotsPrim, SlotsSizeOrd), SoloArmMult (SoloMany, SoloOne), lenCtx (..), liftedResult, shiftEntry (..))
+import DHCore.Dep.Weaken (algConsVal, apartShift, coWk, kindWk, rcoWk, runtimeWk, shiftAltTy, shiftGAltRTy, shiftGAltTyH, subMultWk, tyWk)
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -714,12 +714,13 @@ weakenMultAppTree sig c g g' e ins tree =
                     Refl -> MultAppRep (shiftTy (Succ c) b) (weakenMultAppTree sig c g g' f ins child)
             MultAppOrder child -> case e of
                 ESizeOrdApp f _ -> MultAppOrder (weakenMultAppTree sig c g g' f ins child)
-            MultAppLam p grade dom r kp parsed body headBound -> case e of
+            MultAppLam p grade h2 dom r kp parsed body headBound -> case e of
                 ELam _ _ _ b -> case shiftTyLower c r of
                     Refl ->
                         MultAppLam
                             (shiftTy c p)
                             (shiftMult level grade)
+                            (shiftTy c h2)
                             (shiftTy c dom)
                             (shiftTy (Succ c) r)
                             (kindWk sig c g p ins kp)
@@ -844,7 +845,7 @@ weakenMultAppTree sig c g g' e ins tree =
                                                 newGrade
                                                 (weakenMultAppTree sig c g g' scrut ins scrutTree)
                                                 (weakenMultLitArms sig c g g' p r arms def ins armsTree)
-            MultAppOrdCase q grade d cs ts kp parsed decl scrutTree armsTree -> case e of
+            MultAppOrdCase q grade d cs ts hr kp parsed decl scrutTree armsTree -> case e of
                 ECase _ scrut r arms ->
                     let lenS = shiftUsageCtxLen level (typedUsageLen (multTreeUsage scrutTree))
                         lenA = shiftUsageCtxLen level (typedAltsUsageLen (multOrdArmsUsage armsTree))
@@ -866,11 +867,12 @@ weakenMultAppTree sig c g g' e ins tree =
                                                 d
                                                 cs
                                                 (shiftTys c ts)
+                                                (shiftTy c hr)
                                                 (kindWk sig c g q ins kp)
                                                 (weakenScopedGrade c g g' q ins (kindTyScopedU sig g q kp) parsed)
                                                 decl
                                                 (weakenMultAppTree sig c g g' scrut ins scrutTree)
-                                                (weakenMultOrdArms sig c g g' q cs ts r arms ins armsTree)
+                                                (weakenMultOrdArms sig c g g' q cs ts hr r arms ins armsTree)
             MultAppRetainedCase q grade d cs ts kp parsed decl scrutTree armsTree -> case e of
                 ECaseR _ idx scrut _ r arms ->
                     let lenS = shiftUsageCtxLen level (typedUsageLen (multTreeUsage scrutTree))
@@ -1052,11 +1054,11 @@ weakenMultLitArms sig c g g' p r arms def ins tree =
 -- | Exact level-aware weakening for ordinary constructor case arms.
 weakenMultOrdArms ::
     forall h d.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (q :: Ty) (cs :: List Con) (ts :: List Ty) (r :: Ty) (arms :: List Expr) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (q :: Ty) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) (arms :: List Expr) ->
     Insert c h g g' ->
-    MultOrdArms sig g q arms cs ts r d ->
-    MultOrdArms sig g' (shiftTy c q) (shiftEs c arms) cs (shiftTys c ts) (shiftTy c r) (insertAt c UZero (shiftUsageCtx (subLevel (Succ (lenCtx g)) c) d))
-weakenMultOrdArms sig c g g' q cs ts r arms ins tree =
+    MultOrdArms sig g q arms cs ts hr r d ->
+    MultOrdArms sig g' (shiftTy c q) (shiftEs c arms) cs (shiftTys c ts) (shiftTy c hr) (shiftTy c r) (insertAt c UZero (shiftUsageCtx (subLevel (Succ (lenCtx g)) c) d))
+weakenMultOrdArms sig c g g' q cs ts hr r arms ins tree =
     let level = subLevel (Succ (lenCtx g)) c
      in case tree of
             MultOrdEmpty bf len ->
@@ -1064,7 +1066,7 @@ weakenMultOrdArms sig c g g' q cs ts r arms ins tree =
             MultOrdOne grades armTree -> case cs of
                 [MkCon slots] -> case arms of
                     [arm] -> case slotMultsPis q slots (tyArgs (revTys ts)) grades of
-                        Is pis -> case (shiftRevTys c ts, shiftTyArgs c (revTys ts), shiftGAltTy c slots pis (revTys ts) r) of
+                        Is pis -> case (shiftRevTys c ts, shiftTyArgs c (revTys ts), shiftGAltTyH c slots pis (revTys ts) hr r) of
                             (Refl, Refl, Refl) ->
                                 MultOrdOne
                                     (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) grades)
@@ -1079,7 +1081,7 @@ weakenMultOrdArms sig c g g' q cs ts r arms ins tree =
                                     (Is da, Is dr) ->
                                         case ( shiftRevTys c ts
                                              , shiftTyArgs c (revTys ts)
-                                             , shiftGAltTy c slots pis (revTys ts) r
+                                             , shiftGAltTyH c slots pis (revTys ts) hr r
                                              , shiftUsageCtxSup level da dr
                                              , insertAtSupCtx c UZero UZero (sameLenTrans (sameLenSym lenA) lenR)
                                              ) of
@@ -1087,7 +1089,7 @@ weakenMultOrdArms sig c g g' q cs ts r arms ins tree =
                                                 MultOrdCons
                                                     (shiftSlotMultsOk c q slots (tyArgs (revTys ts)) grades)
                                                     (weakenMultAppTree sig c g g' arm ins armTree)
-                                                    (weakenMultOrdArms sig c g g' q more ts r rest ins restTree)
+                                                    (weakenMultOrdArms sig c g g' q more ts hr r rest ins restTree)
 
 -- | Exact level-aware weakening for retained constructor case arms.
 weakenMultRetainedArms ::
@@ -1194,7 +1196,7 @@ weakenMultAppTreeOne sig h b g e tree =
 -- | Build a 'LiveLet' from aligned typing and usage derivations of a let expression.
 mkLiveLet ::
     foreach (r :: Ty) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig g rhs dom ->
     HasType sig (ETerm dom : g) body r ->
@@ -1212,12 +1214,12 @@ mkLiveLet r kmp kdom rhs body fresh index q grade rhsUse bodyUse binderUse =
 
 -- | Float a live let out of an ordinary application for any 'MultAppTree' argument.
 preserveNeedLiftAppTree ::
-    forall mode flag mp appMp rhs f argTy df da.
+    forall mode flag appMp h1 h2 mp rhs f argTy df da.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (arg :: Expr) (result :: Ty) (p :: Mult) ->
     MultOfTy (lenCtx g) appMp p ->
     HasType sig g arg argTy ->
     MultAppTree sig g arg argTy da ->
-    LiveLet sig g mp dom rhs f (TArr mode flag appMp argTy result) df ->
+    LiveLet sig g mp dom rhs f (TArr mode flag appMp h1 h2 argTy result) df ->
     Maybe
         ( LiveNeedStep
             sig
@@ -1298,7 +1300,7 @@ preserveNeedLiftRetainedAppTree sig g dom arg body p grade typedArg argTree (Liv
 preserveNeedLiftTree ::
     forall mq arg value u0 db ds.
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (p :: Mult) (dom :: Ty) (argTy :: Ty) (body :: Expr) (r :: Ty) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) mp p ->
     HasKind sig g dom KType ->
     HasType sig (ETerm dom : g) body r ->
@@ -1362,15 +1364,15 @@ preserveNeedLiftTree sig g mp p dom argTy body r kmp grade kdom typedBody outerF
 
 -- | Float a live let out of an ordinary constructor case with arbitrary 'MultOrdArms'.
 preserveNeedLiftCaseTree ::
-    forall ks cs da ds.
+    forall ks cs hr da ds.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (mp :: Ty) (rhs :: Expr) (scrut :: Expr) (q :: Ty) (m :: Mult) (d :: Nat) (ts :: List Ty) (r :: Ty) (alts :: List Expr) ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
-    RuntimeType sig g r ->
-    AltsOk sig g q alts cs ts r ->
-    MultOrdArms sig g q alts cs ts r da ->
+    RuntimeType sig g hr r ->
+    AltsOk sig g q alts cs ts hr r ->
+    MultOrdArms sig g q alts cs ts hr r da ->
     LiveLet sig g mp dom rhs scrut (tConApp d ts) ds ->
     Maybe
         ( LiveNeedStep
@@ -1381,13 +1383,13 @@ preserveNeedLiftCaseTree ::
             r
             (addCtx (scaleCtx m ds) da)
         )
-preserveNeedLiftCaseTree sig g dom mp rhs scrut q m d ts r alts kq gq alg args kr types armsTree (LiveLet kmp kdom rhsType body (Is p) gp rhsUse bodyUse binderUse index) =
+preserveNeedLiftCaseTree sig g dom mp rhs scrut q m d ts r alts kq gq alg args kr@(RuntimeType _ kr') types armsTree (LiveLet kmp kdom rhsType body (Is p) gp rhsUse bodyUse binderUse index) =
     let uses = multOrdArmsUsage armsTree
      in case sameLenR (typedAltsUsageLen uses) of
             Is da -> case checkShiftUsageCtxId (lenCtx g) da of
                 Just Refl ->
-                    case (liftAppLowerShift (tConApp d ts), liftAppLowerShift r, eraseShiftEs Zero alts, shiftApplyTyArgs Zero (TCon d) ts) of
-                        (Refl, Refl, Refl, Refl) ->
+                    case (liftAppLowerShift (tConApp d ts), liftAppLowerShift r, eraseShiftEs Zero alts, shiftApplyTyArgs Zero (TCon d) ts, kindOfD sig g r kr') of
+                        (Refl, Refl, Refl, Refl, Is (KTy KClassSort hr)) ->
                             let letExpr = ELet mp dom rhs scrut
                                 letType = TyLet kmp kdom rhsType body (freshShiftedTy Zero (tConApp d ts)) index
                              in case tyWk @(ETerm dom) sig Zero g (ECase q letExpr r alts) InsZ (TyCase kq letType alg args kr types) of
@@ -1399,7 +1401,7 @@ preserveNeedLiftCaseTree sig g dom mp rhs scrut q m d ts r alts kq gq alg args k
                                                         Refl -> case algConsVal sig alg of
                                                             Is cs ->
                                                                 let newIndex = liftOrdCaseIndex q r alts index grade
-                                                                    arms' = multOrdArmsUsage (weakenMultOrdArms @(ETerm dom) sig Zero g (ETerm dom : g) q cs ts r alts InsZ armsTree)
+                                                                    arms' = multOrdArmsUsage (weakenMultOrdArms @(ETerm dom) sig Zero g (ETerm dom : g) q cs ts hr r alts InsZ armsTree)
                                                                  in Just
                                                                         ( LiveNeedStep
                                                                             (TyLet gradeKind kdom rhsType (TyCase kind' body alg' args' result' types') (freshShiftedTy Zero r) newIndex)
@@ -1413,12 +1415,12 @@ preserveNeedLiftCaseTree sig g dom mp rhs scrut q m d ts r alts kq gq alg args k
 preserveNeedLiftCaseRTree ::
     forall ks cs da ds link.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (mp :: Ty) (rhs :: Expr) (scrut :: Expr) (q :: Ty) (m :: Mult) (d :: Nat) (ts :: List Ty) (idx :: Ty) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
     HasKind sig g r KType ->
-    HasKind sig g idx (KTy (tConApp d ts)) ->
+    HasKind sig g idx (KVal (tConApp d ts)) ->
     CoHas sig g co idx (reflect (ELet mp dom rhs scrut)) ->
     CoHas sig (ETerm dom : g) link (reflect (shiftE Zero (ELet mp dom rhs scrut))) (reflect scrut) ->
     LetIndexOk (floatedLetGrade q mp) (ECaseR (shiftTy Zero q) (shiftTy Zero idx) scrut (CoTrans (shiftCo Zero co) link) (shiftTy Zero r) (shiftEs Zero alts)) ->
@@ -1463,11 +1465,11 @@ preserveNeedLiftCaseRTree sig g dom mp rhs scrut q m d ts idx co r alts kq gq al
 
 -- | Float a live let out of a matchability case with arbitrary 'MultAppTree' branches.
 preserveNeedLiftCaseMatchTree ::
-    forall mq mp rhs scrut dy dn ds.
+    forall mq mp hr rhs scrut dy dn ds.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (r :: Ty) (yes :: Expr) (no :: Expr) (m :: Mult) ->
-    HasKind sig g mq (KTy TMultiplicity) ->
+    HasKind sig g mq (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) mq m ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     HasType sig g yes r ->
     HasType sig g no r ->
     MultAppTree sig g yes r dy ->
@@ -1528,11 +1530,11 @@ weakenLitBranchesTyping sig g dom p r (arm : arms) (LBCons typing rest) =
 
 -- | Float a live let out of a literal case with arbitrary 'MultLitArms'.
 preserveNeedLiftCaseLitTree ::
-    forall mq mp rhs scrut ks da ds.
+    forall mq mp hr rhs scrut ks da ds.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (p :: PrimTy) (r :: Ty) (arms :: List Expr) (def :: Expr) (m :: Mult) ->
-    HasKind sig g mq (KTy TMultiplicity) ->
+    HasKind sig g mq (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) mq m ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     validKeys p ks :~: True ->
     LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
     HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
@@ -1705,7 +1707,7 @@ slotFloatTreeTarget sig g dom (SPrimField _ : slots) env xs kos (FloatTreePastPr
                         (LFAfterPrim lf)
                     )
         Nothing -> Nothing
-slotFloatTreeTarget sig g dom (SField fieldMp fieldTy : slots) env xs kos (FloatTreePastField e (Is m) grade eTree step) (SlotsField typing weakened) =
+slotFloatTreeTarget sig g dom (SField fieldMp fieldTy : slots) env xs kos (FloatTreePastField e (Is m) grade eTree step) (SlotsField kf typing weakened) =
     case weakenMultAppTreeZero sig (ETerm dom) g e eTree of
         Just eTree' ->
             case (shiftParamsDTy Zero Zero env fieldMp, shiftParamsDTy Zero Zero env fieldTy, shiftReflect Zero e, eraseShift Zero e) of
@@ -1718,7 +1720,7 @@ slotFloatTreeTarget sig g dom (SField fieldMp fieldTy : slots) env xs kos (Float
                                         kind
                                         rhs
                                         rhsUse
-                                        (SlotsField typing types)
+                                        (SlotsField kf typing types)
                                         (TSUField (Is m) (weakenGrade grade) (multTreeUsage eTree') uses)
                                         (prependFloatBudget (scaleCtxLen m (typedUsageLen (multTreeUsage eTree))) tailLen (typedUsageLen rhsUse) bound)
                                         (LFAfterLazy LazyTm lf)
@@ -1728,9 +1730,10 @@ slotFloatTreeTarget sig g dom (SField fieldMp fieldTy : slots) env xs kos (Float
 slotFloatTreeTarget sig g dom (SEx k : slots) env (_ : xs) kos (FloatTreePastEx x step) (SlotsEx typing weakened) =
     case slotFloatTreeTarget sig g dom slots (ArgTy x : env) xs kos step weakened of
         Just (SlotFloatTreeResult kind rhs rhsUse types uses bound lf) -> case k of
-            KType -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTy lf))
-            KUnboxed _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTy lf))
-            KTy _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyK lf))
+            KTy KClassSort h -> case isLiftedTypeHead h of
+                True -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTy lf))
+                False -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf))
+            KTy (KClassVal _) _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyK lf))
             KFun _ _ _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf))
             KCoFun _ _ _ -> Just (SlotFloatTreeResult kind rhs rhsUse (SlotsEx typing types) (TSUEx uses) bound (LFAfterErased EraseTyArr lf))
         Nothing -> Nothing
@@ -1789,66 +1792,69 @@ preserveNeedLiftConFieldTree sig g dom d i slots ts xs kos es alg con args types
 
 -- | Open a Solo value by sharing its arm in a One let for any 'MultAppTree' payload.
 preserveNeedCaseSoloValueTree ::
+    forall hr df da arm.
     foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (m :: Mult) (a :: Ty) (r :: Ty) (field :: Expr) ->
     SoloArmMult q ->
     MultOfTy (lenCtx g) q m ->
     HasKind sig g a KType ->
-    HasKind sig g r KType ->
+    RuntimeType sig g hr r ->
     HasType sig g field a ->
     MultAppTree sig g field a df ->
-    HasType sig g arm (TArr ModeP unmatchableTy q a r) ->
-    TypedUsageOk sig g arm (TArr ModeP unmatchableTy q a r) da ->
+    HasType sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) ->
+    TypedUsageOk sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) da ->
     Maybe
         ( LiveNeedStep
             sig
             g
             (ECaseSolo (ESolo field) arm)
-            (ELet TMultOne (TArr ModeP unmatchableTy q a r) arm (EApp (EVar Zero) (shiftE Zero field)))
+            (ELet TMultOne (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) arm (EApp (EVar Zero) (shiftE Zero field)))
             r
             (addCtx da (scaleCtx m df))
         )
-preserveNeedCaseSoloValueTree sig g q m a r field solo grade fieldKind resultKind fieldType fieldTree armType armUse =
-    case Is (TArr ModeP unmatchableTy q a r) of
-        Is arrow -> case weakenMultAppTreeZero sig (ETerm arrow) g field fieldTree of
-            Just fieldTree' ->
-                let lenA = typedUsageLen armUse
-                    lenF = scaleCtxLen m (typedUsageLen (multTreeUsage fieldTree))
-                    index = LetIndexFresh (TUApp TUVar (freshToTypeUnusedE (freshShiftedE Zero field)))
-                 in case uScaleZeroEq m of
-                        Refl -> case addCtxZeroL lenF of
-                            Refl -> case scaleOneBudget lenA of
-                                Refl -> case addCtxComm (sameLenTrans (sameLenSym lenA) lenF) of
-                                    Refl -> case liftAppLowerShift r of
-                                        Refl -> case eraseShift Zero field of
-                                            Refl -> case sameLenR (addCtxLen lenA lenF) of
-                                                Is budget ->
-                                                    Just
-                                                        ( LiveNeedStep
-                                                            ( TyLet
-                                                                KMultOne
-                                                                (KArr (KTm TyMatch Refl) (soloArmGradeKind solo) fieldKind resultKind)
-                                                                armType
-                                                                (TyApp (TyVar EHere) (tyWk @(ETerm arrow) sig Zero g field InsZ fieldType))
-                                                                (freshShiftedTy Zero r)
-                                                                index
-                                                            )
-                                                            ( TUOLet
-                                                                (Is MOne)
-                                                                MOOne
-                                                                armUse
-                                                                ( TUOApp
-                                                                    (Is m)
-                                                                    (weakenGrade grade)
-                                                                    (TUOVar (Is (ETerm arrow : g)) (Is Zero) EHere)
-                                                                    (multTreeUsage fieldTree')
+preserveNeedCaseSoloValueTree sig g q m a r field solo grade fieldKind (RuntimeType krRep krTy) fieldType fieldTree armType armUse =
+    case kindOfD sig g r krTy of
+        Is (KTy KClassSort hr) ->
+            case Is (TArr ModeP unmatchableTy q (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) hr a r) of
+                Is arrow -> case weakenMultAppTreeZero sig (ETerm arrow) g field fieldTree of
+                    Just fieldTree' ->
+                        let lenA = typedUsageLen armUse
+                            lenF = scaleCtxLen m (typedUsageLen (multTreeUsage fieldTree))
+                            index = LetIndexFresh (TUApp TUVar (freshToTypeUnusedE (freshShiftedE Zero field)))
+                         in case uScaleZeroEq m of
+                                Refl -> case addCtxZeroL lenF of
+                                    Refl -> case scaleOneBudget lenA of
+                                        Refl -> case addCtxComm (sameLenTrans (sameLenSym lenA) lenF) of
+                                            Refl -> case liftAppLowerShift r of
+                                                Refl -> case eraseShift Zero field of
+                                                    Refl -> case sameLenR (addCtxLen lenA lenF) of
+                                                        Is budget ->
+                                                            Just
+                                                                ( LiveNeedStep
+                                                                    ( TyLet
+                                                                        KMultOne
+                                                                        (KArr (KTm TyMatch (liftedResult KMatchability) Refl) (soloArmGradeKind solo) (KRepBoxed KLevVal) krRep fieldKind krTy)
+                                                                        armType
+                                                                        (TyApp (TyVar EHere) (tyWk @(ETerm arrow) sig Zero g field InsZ fieldType))
+                                                                        (freshShiftedTy Zero r)
+                                                                        index
+                                                                    )
+                                                                    ( TUOLet
+                                                                        (Is MOne)
+                                                                        MOOne
+                                                                        armUse
+                                                                        ( TUOApp
+                                                                            (Is m)
+                                                                            (weakenGrade grade)
+                                                                            (TUOVar (Is (ETerm arrow : g)) (Is Zero) EHere)
+                                                                            (multTreeUsage fieldTree')
+                                                                        )
+                                                                        (SUMult SMRefl)
+                                                                        (letIndexToTermVarOk MOOne index)
+                                                                    )
+                                                                    (subCtxRefl budget)
+                                                                    NBeta
                                                                 )
-                                                                (SUMult SMRefl)
-                                                                (letIndexToTermVarOk MOOne index)
-                                                            )
-                                                            (subCtxRefl budget)
-                                                            NBeta
-                                                        )
-            Nothing -> Nothing
+                    Nothing -> Nothing
 
 {- | Force the RHS of a live let at any ready 'LetBodySpine' demand position.
 This covers applications, integer addition operands, all four erased

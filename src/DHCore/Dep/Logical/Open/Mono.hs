@@ -71,6 +71,7 @@ import DHCore.Dep.Logical.WkCommute (
     wkEsAtNil,
     wkKindAtTy,
     wkKindAtType,
+    wkKindAtVal,
     wkTyAtAll,
     wkTyAtArr,
     wkTyAtCoArr,
@@ -233,13 +234,13 @@ monoBoxVal ::
     World sig w g' g ->
     BoxValO sig g e lam ->
     BoxValO sig g' (wkEAt w Zero e) (wkEAt w Zero lam)
-monoBoxVal sig w g e wd (BVBare itm@(Is tm) (Is a) (Is b) st) = case wkEAtTLam @Zero @tm @(KTy a) @b w of
-    Refl -> case wkKindAtTy @Zero @a w of
-        Refl -> BVBare itm (Is (wkTyAt w Zero a)) (Is (wkEAt w (Succ Zero) b)) (stepsWkOk sig w g e (worldOk wd) st)
-monoBoxVal sig w g e wd (BVCast itm@(Is tm) (Is a) (Is b) (Is r0) st) = case wkEAtCastR @Zero @(ETLam tm (KTy a) b) @r0 w of
-    Refl -> case wkEAtTLam @Zero @tm @(KTy a) @b w of
-        Refl -> case wkKindAtTy @Zero @a w of
-            Refl -> BVCast itm (Is (wkTyAt w Zero a)) (Is (wkEAt w (Succ Zero) b)) (Is (wkRCoAt w Zero r0)) (stepsWkOk sig w g e (worldOk wd) st)
+monoBoxVal sig w g e wd (BVBare itm@(Is tm) ih@(Is h) (Is a) (Is b) st) = case wkEAtTLam @Zero @tm @(KTy (KClassVal h) a) @b w of
+    Refl -> case wkKindAtVal @Zero @h @a w of
+        Refl -> BVBare itm (Is (wkTyAt w Zero h)) (Is (wkTyAt w Zero a)) (Is (wkEAt w (Succ Zero) b)) (stepsWkOk sig w g e (worldOk wd) st)
+monoBoxVal sig w g e wd (BVCast itm@(Is tm) ih@(Is h) (Is a) (Is b) (Is r0) st) = case wkEAtCastR @Zero @(ETLam tm (KTy (KClassVal h) a) b) @r0 w of
+    Refl -> case wkEAtTLam @Zero @tm @(KTy (KClassVal h) a) @b w of
+        Refl -> case wkKindAtVal @Zero @h @a w of
+            Refl -> BVCast itm (Is (wkTyAt w Zero h)) (Is (wkTyAt w Zero a)) (Is (wkEAt w (Succ Zero) b)) (Is (wkRCoAt w Zero r0)) (stepsWkOk sig w g e (worldOk wd) st)
 
 -- | Monotonicity of 'RedBoxO'.
 monoRedBox ::
@@ -458,7 +459,7 @@ skelWkRuntime ::
     LogicalRuntimeType sig g L0 t ->
     skel0 sig rt (wkTyAt w Zero t) :~: skel0 sig rt t
 skelWkRuntime sig rt rsig w g t wd (LLiftedResult kt) = skelWkOk sig rt rsig w g t (worldOk wd) (worldNoTypeVar wd) kt
-skelWkRuntime _ _ _ w _ (TPrim p) _ LPrimitiveResult = case wkTyAtPrim @Zero @p w of Refl -> Refl
+skelWkRuntime _ _ _ w _ (TPrim p) _ (LPrimitiveResult _) = case wkTyAtPrim @Zero @p w of Refl -> Refl
 
 -- | The skeleton of a weakened type of kind 'KType' is the skeleton of the type.
 skelWkKind ::
@@ -484,7 +485,7 @@ monoRed1 ::
     Red1O sig rt (wkTyAt w2 Zero t) g1 (wkEAt w2 Zero e)
 monoRed1 sig rt rsig t w2 g e wd2 (R1Base lrt r0) = case skelWkRuntime sig rt rsig w2 g t wd2 lrt of
     Refl -> R1Base (logicalRuntimeWkOk sig w2 g t (worldOk wd2) lrt) (monoRed0 sig rt (skel0 sig rt t) w2 g e wd2 r0)
-monoRed1 sig rt _ (TAll tm mf KType b) w2 g e wd2 (R1AllType itm (Is body) st fn) =
+monoRed1 sig rt _ (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) w2 g e wd2 (R1AllType itm (Is body) st fn) =
     case wkTyAtAll @Zero @tm @mf @KType @b w2 of
         Refl -> case wkKindAtType @Zero w2 of
             Refl -> case wkEAtTLam @Zero @tm @KType @body w2 of
@@ -494,27 +495,28 @@ monoRed1 sig rt _ (TAll tm mf KType b) w2 g e wd2 (R1AllType itm (Is body) st fn
                         (Is (wkEAt w2 (Succ Zero) body))
                         (stepsWkOk sig w2 g e (worldOk wd2) st)
                         ( \wd1 iu ku d -> case worldWk wd1 of
-                            Is w1 -> case wkCompE w1 w2 Zero (ETLam tm KType body) of
+                            Is w1 -> case wkCompE w1 w2 Zero (ETLam tm kType body) of
                                 Refl -> case wkCompTy w1 w2 (Succ Zero) b of
                                     Refl -> fn (worldComp wd1 wd2) iu ku d
                         )
-monoRed1 sig rt _ (TAll tm mf (KTy a) b) w2 g e wd2 (R1AllIdx itm (Is body) st fn) =
-    case wkTyAtAll @Zero @tm @mf @(KTy a) @b w2 of
-        Refl -> case wkKindAtTy @Zero @a w2 of
-            Refl -> case wkEAtTLam @Zero @tm @(KTy a) @body w2 of
+monoRed1 sig rt _ (TAll tm mf (KTy (KClassVal h) a) b) w2 g e wd2 (R1AllIdx itm (Is body) st fn) =
+    case wkTyAtAll @Zero @tm @mf @(KTy (KClassVal h) a) @b w2 of
+        Refl -> case wkKindAtVal @Zero @h @a w2 of
+            Refl -> case wkEAtTLam @Zero @tm @(KTy (KClassVal h) a) @body w2 of
                 Refl ->
                     R1AllIdx
                         itm
                         (Is (wkEAt w2 (Succ Zero) body))
                         (stepsWkOk sig w2 g e (worldOk wd2) st)
                         ( \wd1 it kt d -> case worldWk wd1 of
-                            Is w1 -> case wkCompE w1 w2 Zero (ETLam tm (KTy a) body) of
+                            Is w1 -> case wkCompE w1 w2 Zero (ETLam tm (KTy (KClassVal h) a) body) of
                                 Refl -> case wkCompTy w1 w2 (Succ Zero) b of
-                                    Refl -> case wkCompTy w1 w2 Zero a of
-                                        Refl -> fn (worldComp wd1 wd2) it kt d
+                                    Refl -> case wkCompTy w1 w2 Zero h of
+                                        Refl -> case wkCompTy w1 w2 Zero a of
+                                            Refl -> fn (worldComp wd1 wd2) it kt d
                         )
-monoRed1 sig rt rsig (TArr tm mf mp a b) w2 g e wd2 (R1Arr (Is lam) bav ka fn) =
-    case wkTyAtArr @Zero @tm @mf @mp @a @b w2 of
+monoRed1 sig rt rsig (TArr tm mf mp h1 h2 a b) w2 g e wd2 (R1Arr (Is lam) bav ka fn) =
+    case wkTyAtArr @Zero @tm @mf @mp @h1 @h2 @a @b w2 of
         Refl -> case skelWkKind sig rt rsig w2 g a wd2 ka of
             Refl -> case wkKindAtType @Zero w2 of
                 Refl ->

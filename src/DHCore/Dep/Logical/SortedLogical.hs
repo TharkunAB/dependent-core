@@ -22,13 +22,13 @@ module DHCore.Dep.Logical.SortedLogical (
     sortedLogicalWfCtx (..),
 ) where
 
-import DHCore.Dep.Logical.SortedComb (SortedIn, argsNil (..), sCon (..))
+import DHCore.Dep.Logical.SortedComb (SortedIn, argOne (..), argsCons (..), argsNil (..), sCon (..))
 import DHCore.Dep.Logical.SortedIdEntry (SortedCtx (..), SortedEntry (..))
 import DHCore.Dep.Logical.SortedIdKernel (clsList (..))
 import DHCore.Dep.Logical.SortedKernelSpec
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Sig (Sig)
-import DHCore.Dep.Syntax (Expr, Kind (..), Ty)
+import DHCore.Dep.Syntax (Expr, KTyClass (..), Kind (..), LevityVal (..), SortTyCon (..), Ty (..))
 import DHCore.Dep.Syntax.Desc (toDescE (..), toDescK (..), toDescTy (..))
 import DHCore.Dep.Typing (Entry (..))
 import GHC.List (List)
@@ -52,15 +52,16 @@ sortedLogicalIdxKind (KernelSorted _ _ wk _) sig g cx k w = wk sig g cx k (logic
 -- | A logical context is sorted.
 sortedLogicalWfCtx :: KernelSorted -> foreach (sig :: Sig) (g :: List Entry) -> LogicalWfCtx sig g -> SortedCtx g
 sortedLogicalWfCtx _ _ [] LWCNil = SCNil
-sortedLogicalWfCtx ks sig (EType KType : g) (LWCType w) =
-    SCCons (SEType (sCon (argsNil (clsList g)))) (sortedLogicalWfCtx ks sig g w)
+sortedLogicalWfCtx ks sig (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) (LWCType w) =
+    let cs = clsList g
+     in SCCons (SEType (sCon (argsCons (argOne (sCon (argsCons (argOne (sCon (argsCons (argOne (sCon (argsNil cs))) (argsNil cs)))) (argsNil cs)))) (argsNil cs)))) (sortedLogicalWfCtx ks sig g w)
 sortedLogicalWfCtx ks sig (EType k : g) (LWCTypeIdx wk w) =
     let cx = sortedLogicalWfCtx ks sig g w
      in SCCons (SEType (sortedLogicalIdxKind ks sig g cx k wk)) cx
 sortedLogicalWfCtx ks sig (ETerm a : g) (LWCTerm kt w) =
     let cx = sortedLogicalWfCtx ks sig g w
      in SCCons (SETerm (sortedLogicalKind ks sig g cx a kt)) cx
-sortedLogicalWfCtx ks sig (ETerm _ : g) (LWCTermPrim w) =
+sortedLogicalWfCtx ks sig (ETerm _ : g) (LWCTermPrim _ w) =
     SCCons (SETerm (sCon (argsNil (clsList g)))) (sortedLogicalWfCtx ks sig g w)
 sortedLogicalWfCtx ks sig (ERet a : g) (LWCRet kt w) =
     let cx = sortedLogicalWfCtx ks sig g w

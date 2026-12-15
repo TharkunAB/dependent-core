@@ -67,10 +67,10 @@ redAtExpandO sig rt L0 t s r = red0Expand sig rt (skel0 sig rt t) s r
 redAtExpandO sig rt L1 t s r = red1Expand sig rt t s r
 
 -- | The codomain of a function type of Level 0 is a runtime type.
-arrCodRuntime :: LogicalRuntimeType sig g L0 (TArr tm mf mp a b) -> LogicalRuntimeType sig g L0 b
+arrCodRuntime :: LogicalRuntimeType sig g L0 (TArr tm mf mp h1 h2 a b) -> LogicalRuntimeType sig g L0 b
 arrCodRuntime (LLiftedResult k) = case k of
     LKArr _ _ _ kb -> LLiftedResult kb
-    LKArrPrim _ _ _ -> LPrimitiveResult
+    LKArrPrim _ _ _ ip -> LPrimitiveResult ip
     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 
 {- | The Kripke field of 'fundLamO': the body at the extended semantic
@@ -101,7 +101,7 @@ lamKripkeO sig rt rsig gt g sl lvl tm mp a body b u ss ka' fr ih wd dApp ru = ca
             Is g1 -> case wkEAtLam @Zero @tm @(actTyAt (lenEntries gt) Zero sl mp) @(actTyAt (lenEntries gt) Zero sl a) @(actEAt (lenEntries gt) (Succ Zero) sl body) w of
                 Refl -> case dApp of
                     TyAppR dLam _ -> case dLam of {}
-                    TyApp (TyLam _ _ _ _) du ->
+                    TyApp (TyLam _ _ _ _ _ _) du ->
                         case wkEntryAtTerm @Zero @(actTyAt (lenEntries gt) Zero sl a) w of
                             Refl -> case wkKindAtType @Zero w of
                                 Refl -> case skelWkRuntime sig rt rsig w gt (actTyAt (lenEntries gt) Zero sl a) wd (LLiftedResult ka') of
@@ -143,16 +143,16 @@ lamKripkeO sig rt rsig gt g sl lvl tm mp a body b u ss ka' fr ih wd dApp ru = ca
 fundLamO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (tm :: TermMode) (mp :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (tm :: TermMode) (mp :: Ty) (h2 :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) ->
     SemSub sig rt gt sl g ->
     LogicalKind sig g L0 a KType ->
     FreshTy Zero b ->
-    LogicalHasType sig g lvl (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) ->
+    LogicalHasType sig g lvl (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b)) ->
     FundIH sig rt (ETerm a : g) lvl body b ->
-    RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))) gt (actEAt (lenEntries gt) Zero sl (ELam tm mp a body))
-fundLamO sig rt rsig gt g sl lvl tm mp a body b ss ka fr der ih =
+    RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))) gt (actEAt (lenEntries gt) Zero sl (ELam tm mp a body))
+fundLamO sig rt rsig gt g sl lvl tm mp h2 a body b ss ka fr der ih =
     case actEAtLam (lenEntries gt) Zero sl tm mp a body of
-        Refl -> case actTyAtArr (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+        Refl -> case actTyAtArr (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b) of
             Refl -> case actTyAtLower (lenEntries gt) Zero sl b of
                 Refl -> case actKindType (lenEntries gt) Zero sl of
                     Refl -> case lvl of
@@ -177,9 +177,9 @@ fundLamO sig rt rsig gt g sl lvl tm mp a body b ss ka fr der ih =
                                                     g
                                                     sl
                                                     []
-                                                    (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+                                                    (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b))
                                                     (semSubToSubOk ss)
-                                                    (logicalRegularity0 sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) der)
+                                                    (logicalRegularity0 sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b)) der)
                                                 )
                                             ) of
                                             Refl ->
@@ -238,16 +238,16 @@ fundLamO sig rt rsig gt g sl lvl tm mp a body b ss ka fr der ih =
 fundAppO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (f :: Expr) (u :: Expr) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (f :: Expr) (u :: Expr) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalHasType sig g lvl (EApp f u) b ->
-    RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl (TArr tm mf mp a b)) gt (actEAt (lenEntries gt) Zero sl f) ->
+    RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl (TArr tm mf mp h1 h2 a b)) gt (actEAt (lenEntries gt) Zero sl f) ->
     Red0O sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero sl a)) gt (actEAt (lenEntries gt) Zero sl u) ->
     RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl b) gt (actEAt (lenEntries gt) Zero sl (EApp f u))
-fundAppO sig rt ws gt g sl lvl f u tm mf mp a b wd ss der rf ru =
+fundAppO sig rt ws gt g sl lvl f u tm mf mp h1 h2 a b wd ss der rf ru =
     case actEAtApp (lenEntries gt) Zero sl f u of
-        Refl -> case actTyAtArr (lenEntries gt) Zero sl tm mf mp a b of
+        Refl -> case actTyAtArr (lenEntries gt) Zero sl tm mf mp h1 h2 a b of
             Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (actTyAt (lenEntries gt) Zero sl b)) of
                 Refl -> case lvl of
                     L0 ->

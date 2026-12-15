@@ -19,7 +19,7 @@ module DHCore.Dep.Logical.Open.Inhabited (
 ) where
 
 import DHCore.Dep.Logical.Skeleton (lenSig (..), lookupDeclAt (..))
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalSlotsOk (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalSlotsOk (..), logicalToHasKind)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax hiding (shiftEN)
@@ -172,6 +172,15 @@ primAns PUnit = AIn (Just SkLeaf)
 primAns PChar = AIn Nothing
 primAns PFloat = AIn Nothing
 primAns PDouble = AIn Nothing
+primAns PAddr = AIn Nothing
+primAns PInt8 = AIn Nothing
+primAns PInt16 = AIn Nothing
+primAns PInt32 = AIn Nothing
+primAns PInt64 = AIn Nothing
+primAns PWord8 = AIn Nothing
+primAns PWord16 = AIn Nothing
+primAns PWord32 = AIn Nothing
+primAns PWord64 = AIn Nothing
 
 -- | The answer at position @i@, or outside the universe past the end.
 nthAns :: List Ans -> Nat -> Ans
@@ -198,7 +207,7 @@ isSelf Nothing _ = False
 -- | Test if each kind is 'KType' and the two lists have the same length.
 typeParams :: List Kind -> List Ans -> Bool
 typeParams [] [] = True
-typeParams (KType : ks) (_ : as) = typeParams ks as
+typeParams (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (_ : as) = typeParams ks as
 typeParams _ _ = False
 
 {- | The answer at a type inside a field type of declaration @self@, under
@@ -304,6 +313,15 @@ primWitness PUnit = Just (Witness (ELit LUnit) LTyLit)
 primWitness PChar = Nothing
 primWitness PFloat = Nothing
 primWitness PDouble = Nothing
+primWitness PAddr = Nothing
+primWitness PInt8 = Nothing
+primWitness PInt16 = Nothing
+primWitness PInt32 = Nothing
+primWitness PInt64 = Nothing
+primWitness PWord8 = Nothing
+primWitness PWord16 = Nothing
+primWitness PWord32 = Nothing
+primWitness PWord64 = Nothing
 
 -- | Split a type application spine at a type constructor, and kind each argument.
 spineKinds :: foreach (sig :: Sig) (t :: Ty) (acc :: List Ty) -> KindsOf sig acc -> Maybe (ConSpine0 sig (applyTyArgs t acc))
@@ -316,7 +334,7 @@ spineKinds _ _ _ _ = Nothing
 -- | The arguments of a declaration with 'KType' parameters only.
 kargsOf :: foreach (ks :: List Kind) -> KindsOf sig ts -> Maybe (LogicalKArgs sig [] ts ks env)
 kargsOf [] KONil = Just LKArgsNil
-kargsOf (KType : ks) (KOCons k kos) = case kargsOf ks kos of
+kargsOf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) (KOCons k kos) = case kargsOf ks kos of
     Just r -> Just (LKArgsType k r)
     Nothing -> Nothing
 kargsOf _ _ = Nothing
@@ -352,9 +370,11 @@ slotsWit sig (_ : trs) (SPrimField p : slots) env = case primWitness p of
         Just (SlotsWit es r) -> Just (SlotsWit (e : es) (LSlotsPrim de r))
         Nothing -> Nothing
     Nothing -> Nothing
-slotsWit sig (tr : trs) (SField _ f : slots) env = case buildWit sig tr (substParamsD Zero env f) of
-    Just (Witness e de) -> case slotsWit sig trs slots (ArgTy (reflect e) : env) of
-        Just (SlotsWit es r) -> Just (SlotsWit (e : es) (LSlotsField de r))
+slotsWit sig (tr : trs) (SField _ f : slots) env = case kindClosed sig (substParamsD Zero env f) of
+    Just kf -> case buildWit sig tr (substParamsD Zero env f) of
+        Just (Witness e de) -> case slotsWit sig trs slots (ArgTy (reflect e) : env) of
+            Just (SlotsWit es r) -> Just (SlotsWit (e : es) (LSlotsField (logicalToHasKind sig kf) de r))
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 slotsWit _ _ _ _ = Nothing

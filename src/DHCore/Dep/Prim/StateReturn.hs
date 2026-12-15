@@ -17,8 +17,8 @@ module DHCore.Dep.Prim.StateReturn (
 import DHCore.Dep.EraseThm.Step (RStepsTo, RTerm (RApp), eraseTerm (..))
 import DHCore.Dep.Logical.SoloWorker (selectNativeSolo)
 import DHCore.Dep.Step (Star (StarRefl))
-import DHCore.Dep.Syntax (Expr (..), Kind (KType), Ty (..), substE (..), termRepl (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), Value (..))
+import DHCore.Dep.Syntax (Expr (..), KType, Ty (..), substE (..), termRepl (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), Value (..), WfKindValHead (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -55,7 +55,7 @@ data StateReturn pair where
 -- | Check both lanes against the native binder order.
 checkStateReturn :: foreach (pair :: ReturnPair) -> Maybe (StateReturn pair)
 checkStateReturn (ReturnPair (StateSlot Zero) (LiftedSlot (Succ Zero))) =
-    Just (CheckedStateReturn (TySolo (KVarT (EThere EHere)) (TyVar EHere)))
+    Just (CheckedStateReturn (TySolo (KVarT (EThere EHere) WKHeadSort) (TyVar EHere)))
 checkStateReturn _ = Nothing
 
 -- | The successful return keeps the state and substitutes the lifted argument.

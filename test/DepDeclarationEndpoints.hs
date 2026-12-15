@@ -30,7 +30,7 @@ box = Succ tag
 
 -- | Returning to the family head avoids a demand for its equation body.
 projected :: (Co -> Co) -> Decl -> Bool -> [Decl]
-projected select parent cyclic = [family [] rhs, MkDecl [KTy domain] [], parent]
+projected select parent cyclic = [family [] rhs, MkDecl [kVal domain] [], parent]
   where
     f = TFam Zero []
     ax = CoFamily Zero Zero [] []
@@ -44,7 +44,7 @@ term that uses the family axiom, and it has the family type only when the
 axiom is used as a round trip.
 -}
 promotedField :: Bool -> [Decl]
-promotedField cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], promoted, MkDecl [KType, KTy TMatchability] []]
+promotedField cyclic = [family [] rhs, MkDecl [kVal TMatchability] [], promoted, MkDecl [kType, kVal TMatchability] []]
   where
     f = TFam Zero []
     ax = CoFamily Zero Zero [] []
@@ -62,9 +62,9 @@ The term inside the application sits outside the selected part, so the
 derivation of the projection does not need itself.
 -}
 projectArgument :: Bool -> [Decl]
-projectArgument cyclic = [family [fn] rhs, MkDecl [KTy TMatchability, KType] [], MkDecl [KType, KType] []]
+projectArgument cyclic = [family [fn] rhs, MkDecl [kVal TMatchability, kType] [], MkDecl [kType, kType] []]
   where
-    fn = KFun matchableTy (KTy TMatchability) (KFun matchableTy KType KType)
+    fn = KFun matchableTy (kVal TMatchability) (KFun matchableTy kType kType)
     h = if cyclic then TVar Zero else TCon tag
     ax = CoFamily Zero Zero [TVar Zero] [TVar Zero]
     keep = CoNth Zero (CoCon box [CoRefl TMatchability, CoAppR (CoTrans (CoSym ax) ax)])
@@ -72,16 +72,16 @@ projectArgument cyclic = [family [fn] rhs, MkDecl [KTy TMatchability, KType] [],
 
 -- | The function part of the application holds no term, so it is selected independently.
 projectFunction :: Bool -> [Decl]
-projectFunction cyclic = [family [fn] rhs, MkDecl [KType, KTy TMatchability] [], MkDecl [KType, KFun matchableTy (KTy TMatchability) KType] []]
+projectFunction cyclic = [family [fn] rhs, MkDecl [kType, kVal TMatchability] [], MkDecl [kType, KFun matchableTy (kVal TMatchability) kType] []]
   where
-    fn = KFun matchableTy KType (KFun matchableTy (KTy TMatchability) KType)
+    fn = KFun matchableTy kType (KFun matchableTy (kVal TMatchability) kType)
     h = if cyclic then TVar Zero else TCon tag
     ax = CoFamily Zero Zero [TVar Zero] [TVar Zero]
     keep = CoNth Zero (CoCon box [CoRefl TMatchability, CoAppL (CoTrans (CoSym ax) ax)])
     rhs = TApp (TApp h TMatchability) (TTm (ECast (EMatch Matchable) keep))
 
 caseResult :: Bool -> [Decl]
-caseResult cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], MkDecl [] [], MkDecl [KType, KTy (TFam Zero [])] []]
+caseResult cyclic = [family [] rhs, MkDecl [kVal TMatchability] [], MkDecl [] [], MkDecl [kType, kVal (TFam Zero [])] []]
   where
     ax = CoFamily Zero Zero [] []
     r = if cyclic then ax else CoTrans ax (CoSym ax)
@@ -90,24 +90,24 @@ caseResult cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], MkDecl [] [],
     rhs = con tag [TTm (ECast (EMatch Matchable) select)]
 
 newtypeResult :: Bool -> [Decl]
-newtypeResult cyclic = [MkNewDecl [] rep, MkDecl [KTy TMatchability] []]
+newtypeResult cyclic = [MkNewDecl [] rep, MkDecl [kVal TMatchability] []]
   where
     ax = RCoNew Zero []
     roundTrip = RCoTrans (RCoSym ax) ax
     sel = if cyclic then RCoApp (RCoCod roundTrip) (CoRefl TMatchability) else RCoDom roundTrip
-    rep = TArr ModeP unmatchableTy TMultMany TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
+    rep = tArrLifted ModeP unmatchableTy TMultMany TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
 
 -- | Each equation use replaces a variable head by the next rigid argument.
 specialized :: Int -> Int -> [Decl]
 specialized arity padding =
     [ family kinds (rhs formals)
-    , MkDecl [KTy TMatchability] []
-    , MkDecl (kinds ++ [KTy (rhs (next formals))]) []
-    , MkDecl (replicate (2 + padding) KType) []
+    , MkDecl [kVal TMatchability] []
+    , MkDecl (kinds ++ [kVal (rhs (next formals))]) []
+    , MkDecl (replicate (2 + padding) kType) []
     ]
   where
     rigid = con (Succ box) (replicate padding TMatchability)
-    kinds = replicate arity (KFun matchableTy KType (KFun matchableTy KType KType))
+    kinds = replicate arity (KFun matchableTy kType (KFun matchableTy kType kType))
     formals = map (TVar . fromIntegral) (reverse [0 .. arity - 1])
     next fs = drop 1 fs ++ [rigid]
     rhs [] = TMatchability
@@ -124,13 +124,13 @@ closedArgument wrap arg =
     let f = TFam Zero [arg]
         ax = CoFamily Zero Zero [arg] [arg]
         e = ECast (fixAt f) (wrap (CoTrans ax (CoSym ax)))
-        sig = [family [KTy TMatchability] (con tag [TTm e]), MkDecl [KTy f] [], MkDecl [KType] []]
+        sig = [family [kVal TMatchability] (con tag [TTm e]), MkDecl [kVal f] [], MkDecl [kType] []]
      in isJust (checkClosed sig e)
 
 -- | Exercise terminating and self-dependent uses of each selector during declaration formation.
 declarationEndpointTests :: [(String, Bool)]
 declarationEndpointTests =
-    let tc = MkDecl [KType] []
+    let tc = MkDecl [kType] []
         cases =
             [ ("nominal constructor argument", projected (\c -> CoNth Zero (CoCon box [c])) tc)
             , ("promoted constructor field", promotedField)
@@ -151,5 +151,5 @@ declarationEndpointTests =
             ++ [ ("closed checking validates a family argument containing a let", closedArgument id (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
                , ("a projected family application retains its computed argument", closedArgument (\c -> CoNth Zero (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
                , ("the last constructor argument retains its computed family input", closedArgument (\c -> CoAppR (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
-               , ("closed checking rejects a family argument with the wrong sort", not (closedArgument id (TTm (ETLam ModeP KType (EMatch Matchable)))))
+               , ("closed checking rejects a family argument with the wrong sort", not (closedArgument id (TTm (ETLam ModeP kType (EMatch Matchable)))))
                ]

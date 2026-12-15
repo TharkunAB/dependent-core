@@ -365,6 +365,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     allTagTmLen (..),
     altTy (..),
     applyTyArgs (..),
@@ -920,7 +921,7 @@ data RVApp4 sig f x1 x2 x3 x4 where
 
 type RVApp5 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp5 sig f x1 x2 x3 x4 x5 where
-    RVAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> AltsOk sig g TMultMany alts cs ts r -> RVApp5 sig FAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r)
+    RVAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> AltsOk sig g TMultMany alts cs ts TypeHeadLifted r -> RVApp5 sig FAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r)
 
 type RVApp6 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp6 sig f x1 x2 x3 x4 x5 x6 where
@@ -1918,7 +1919,7 @@ popSlotsOk g slots xs kos es env s_g s_slots s_xs s_kos s_es s_env eqDom cur = c
                                                                     Refl ->
                                                                         PopPremOk u sp1 pf cur1
 
-popAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsOk sig g TMultMany alts cs ts r) sig cn ctape ccod lfEnv csp cfsp cout
+popAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsOk sig g TMultMany alts cs ts TypeHeadLifted r) sig cn ctape ccod lfEnv csp cfsp cout
 popAltsOk g alts cs ts r s_g s_alts s_cs s_ts s_r eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of

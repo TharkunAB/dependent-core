@@ -26,7 +26,7 @@ checkFamilyKernel = do
     let bool = TCon 0
         other = TCon 1
         family = 2
-        args = [KType]
+        args = [kType]
         first = MkFamilyRule [] [Constructor 0 []] bool
         later = MkFamilyRule args [Capture] (TVar 0)
         dataDecl = MkDecl [] [MkCon []]
@@ -48,7 +48,7 @@ checkFamilyKernel = do
     no "accepted invalid branch index" (CoFamily family 2 [] [bool])
     no "accepted wrong argument count" (CoFamily family 1 [] [other])
     no "accepted family-based apartness" (CoFamily family 1 [TFam family [bool]] [TFam family [bool]])
-    unless (isNothing (checkKind sig NoRoles [] (TCon family) KType)) (fail "family accepted as rigid constructor")
+    unless (isNothing (checkKind sig NoRoles [] (TCon family) kType)) (fail "family accepted as rigid constructor")
     unless (isNothing (wfSig [dataDecl, MkFamilyDecl args OpenEquations [first, later]])) (fail "overlapping open rules accepted")
     unless (isNothing (wfSig [dataDecl, MkFamilyDecl args ClosedEquations [MkFamilyRule [] [Capture] bool]])) (fail "wrong family capture count accepted")
     let withNew = sig ++ [MkNewDecl [] bool]
@@ -77,10 +77,10 @@ checkFamilyCaptureOrder = do
         char = TCon 1
         dataDecl = MkDecl [] [MkCon []]
         captures = [Capture, Capture]
-        kindArgs = [KType, KTy (TVar 0)]
+        kindArgs = [kType, kVal (TVar 0)]
         dependent = MkFamilyDecl kindArgs OpenEquations [MkFamilyRule kindArgs captures TMatchability]
         escaped = MkFamilyDecl kindArgs OpenEquations [MkFamilyRule (reverse kindArgs) captures TMatchability]
-        firstArgs = [KType, KType]
+        firstArgs = [kType, kType]
         first = MkFamilyDecl firstArgs ClosedEquations [MkFamilyRule firstArgs captures (TVar 1)]
         signature = [dataDecl, dataDecl, dependent, first]
         actual = [TMatchability, TTm (EMatch Matchable)]
@@ -115,8 +115,8 @@ checkPromotedFamilyPatterns = do
         flag = unmatchableTy
         holds m x = TFam 7 [m, x]
         formSlot = SField TMultMany form
-        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1), SField TMultMany (TVar 1)]]
-        eitherDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1)], MkCon [SField TMultMany (TVar 0)]]
+        pairDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar 1), SField TMultMany (TVar 1)]]
+        eitherDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar 1)], MkCon [SField TMultMany (TVar 0)]]
         decls =
             [ MkDecl [] [MkCon [], MkCon []]
             , MkDecl [] [MkCon [SField TMultMany bit], MkCon [formSlot, formSlot], MkCon [formSlot, formSlot], MkCon [formSlot, formSlot]]
@@ -124,10 +124,10 @@ checkPromotedFamilyPatterns = do
             , MkDecl [] []
             , pairDecl
             , eitherDecl
-            , MkDecl [KType] [MkCon []]
+            , MkDecl [kType] [MkCon []]
             ]
-        matchKind = KTy TMatchability
-        formKind = KTy form
+        matchKind = kVal TMatchability
+        formKind = kVal form
         args = [matchKind, formKind]
         branch pat rhs = MkFamilyRule [matchKind] [Capture, pat] rhs
         branch2 tag rhs = MkFamilyRule [matchKind, formKind, formKind] [Capture, Promoted 1 tag [] [Capture, Capture]] rhs
@@ -137,7 +137,7 @@ checkPromotedFamilyPatterns = do
         second = branch noPattern void
         both = branch2 1 (pair (holds flag (TVar 1)) (holds flag (TVar 0)))
         one = branch2 2 (either (holds flag (TVar 1)) (holds flag (TVar 0)))
-        implies = branch2 3 (TArr ModeP (TVar 2) TMultMany (holds (TVar 2) (TVar 1)) (holds (TVar 2) (TVar 0)))
+        implies = branch2 3 (tArrLifted ModeP (TVar 2) TMultMany (holds (TVar 2) (TVar 1)) (holds (TVar 2) (TVar 0)))
         rules = [first, second, both, one, implies]
         sig = decls ++ [MkFamilyDecl args ClosedEquations rules]
         openSig = decls ++ [MkFamilyDecl args OpenEquations rules]
@@ -161,18 +161,18 @@ checkPromotedFamilyPatterns = do
     witness sig [] "nested False branch" (CoFamily 7 1 [flag] (argsOf noForm)) (rightOf noForm) void
     witness sig [] "BAnd captures" (CoFamily 7 2 [flag, yesForm, noForm] (argsOf (binary 1))) (rightOf (binary 1)) (pair (rightOf yesForm) (rightOf noForm))
     witness sig [] "BOr captures" (CoFamily 7 3 [flag, yesForm, noForm] (argsOf (binary 2))) (rightOf (binary 2)) (either (rightOf yesForm) (rightOf noForm))
-    witness sig [] "BImp captures" (CoFamily 7 4 [flag, yesForm, noForm] (argsOf (binary 3))) (rightOf (binary 3)) (TArr ModeP flag TMultMany (rightOf yesForm) (rightOf noForm))
+    witness sig [] "BImp captures" (CoFamily 7 4 [flag, yesForm, noForm] (argsOf (binary 3))) (rightOf (binary 3)) (tArrLifted ModeP flag TMultMany (rightOf yesForm) (rightOf noForm))
     witness openSig [] "disjoint open promoted equation" (CoFamily 7 1 [flag] (argsOf noForm)) (rightOf noForm) void
     witness prioritySig [] "known nested mismatch enables fallback" (CoFamily 7 1 (argsOf noForm) (argsOf noForm)) (rightOf noForm) void
     let unknown = ctor 1 0 [TVar 0]
-    reject prioritySig [EType (KTy bit)] "unknown earlier branch enabled fallback" (CoFamily 7 1 (argsOf unknown) (argsOf unknown))
+    reject prioritySig [EType (kVal bit)] "unknown earlier branch enabled fallback" (CoFamily 7 1 (argsOf unknown) (argsOf unknown))
     reject prioritySig [] "matching earlier branch enabled fallback" (CoFamily 7 1 (argsOf yesForm) (argsOf yesForm))
     reject sig [] "wrong promoted constructor tag selected" (CoFamily 7 0 [flag] (argsOf noForm))
     reject sig [] "wrong promoted declaration selected" (CoFamily 7 0 [flag] (argsOf (ctor 0 0 [])))
     reject sig [] "wrong promoted constructor arity accepted" (CoFamily 7 0 [flag] (argsOf (ctor 1 0 [])))
     reject sig [] "captures were accepted in reverse order" (CoFamily 7 2 [flag, noForm, yesForm] (argsOf (binary 1)))
     noWf (decls ++ [MkFamilyDecl args OpenEquations [first, first]]) "overlapping promoted equations accepted"
-    noWf (decls ++ [MkFamilyDecl [KTy (tConApp 6 [bit])] ClosedEquations [MkFamilyRule [] [Promoted 6 0 [] []] unit]]) "parameterized promotion accepted without parameters"
+    noWf (decls ++ [MkFamilyDecl [kVal (tConApp 6 [bit])] ClosedEquations [MkFamilyRule [] [Promoted 6 0 [] []] unit]]) "parameterized promotion accepted without parameters"
     let rawArgs = [eraseTy flag, eraseTy (ctor 2 0 [])]
     unless (isNothing (findBranch [first] rawArgs)) (fail "same constructor tag matched a different declaration")
     case findBranch [first, fallback] rawArgs of
@@ -192,10 +192,10 @@ checkRegisteredNeutralFamily = do
     let unitDecl = MkDecl [] [MkCon []]
         unit = TCon 0
         unitVal = TPro 0 0 [] []
-        params = [KType, KTy (TVar 0)]
+        params = [kType, kVal (TVar 0)]
         rawToken = RegistryToken [1, 2, 3] params
         otherCode = RegistryToken [1, 2, 4] params
-        otherHeader = RegistryToken [1, 2, 3] [KType]
+        otherHeader = RegistryToken [1, 2, 3] [kType]
     unless (isNothing (linkRegistryToken (RegistryToken [] params) (RegistryToken [] params))) $
         fail "empty registry token accepted"
     unless (isNothing (linkRegistryToken rawToken otherCode)) $
@@ -216,9 +216,9 @@ checkRegisteredNeutralFamily = do
         _ -> fail "well-formed RegisteredNeutral family and newtype rejected"
     unless (isNothing (wfSig [unitDecl, MkFamilyDecl params (RegisteredNeutral token) [dummyRule]])) $
         fail "RegisteredNeutral with executable rules accepted by wfSig"
-    unless (isNothing (wfSig [unitDecl, MkFamilyDecl [KType] (RegisteredNeutral token) []])) $
+    unless (isNothing (wfSig [unitDecl, MkFamilyDecl [kType] (RegisteredNeutral token) []])) $
         fail "RegisteredNeutral with mismatched parameter header accepted by wfSig"
-    case checkKind sig NoRoles [] (TFam 1 [unit, unitVal]) KType of
+    case checkKind sig NoRoles [] (TFam 1 [unit, unitVal]) kType of
         Just _ -> pure ()
         Nothing -> fail "KFamily failed on RegisteredNeutral"
     case coSynth sig NoRoles [] (CoFamilyCong 1 [CoRefl unit, CoRefl unitVal]) of
@@ -229,7 +229,7 @@ checkRegisteredNeutralFamily = do
         Nothing -> fail "RCNew over RegisteredNeutral newtype failed"
     unless (isNothing (coSynth sig NoRoles [] (CoFamily 1 0 [unit, unitVal] [unit, unitVal]))) $
         fail "CFamily reduced a RegisteredNeutral family"
-    unless (isNothing (checkKind sig NoRoles [] (TCon 1) KType)) $
+    unless (isNothing (checkKind sig NoRoles [] (TCon 1) kType)) $
         fail "RegisteredNeutral accepted as rigid constructor"
     unless (isNothing (checkRCoClosed sig (RCoCon 1 [RANom (CoRefl unit), RANom (CoRefl unitVal)]))) $
         fail "RegisteredNeutral accepted representational constructor congruence"
@@ -241,22 +241,22 @@ checkRegisteredNeutralFamily = do
 -- | Check index-valued type families ('MkIdxFamilyDecl'), irrelevant-mode 'ETy', and rejection controls.
 checkIdxFamily :: IO ()
 checkIdxFamily = do
-    let kF = KFun (TTm (EMatch Matchable)) KType KType
+    let kF = KFun (TTm (EMatch Matchable)) kType kType
         -- 0: newtype IdentityT (m :: Type -> Type) (a :: Type) = MkIdentityT (m a)
-        identityTDecl = MkNewDecl [kF, KType] (TApp (TVar 1) (TVar 0))
+        identityTDecl = MkNewDecl [kF, kType] (TApp (TVar 1) (TVar 0))
         -- 1: type family MonadSpec (m :: Type -> Type) (a :: Type) :: Type
         --    MonadSpec (IdentityT m) a = IdentityTSpec m a
         monadSpecDecl =
             MkFamilyDecl
-                [kF, KType]
+                [kF, kType]
                 OpenEquations
-                [MkFamilyRule [kF, KType] [Constructor 0 [Capture], Capture] (tConApp 2 [TVar 1, TVar 0])]
+                [MkFamilyRule [kF, kType] [Constructor 0 [Capture], Capture] (tConApp 2 [TVar 1, TVar 0])]
         -- 2: data IdentityTSpec (m :: Type -> Type) (a :: Type) = MkIdentityTSpec (MonadSpec m a)
         identityTSpecDecl =
-            MkDecl [kF, KType] [MkCon [SField TMultMany (TFam 1 [TVar 1, TVar 0])]]
+            MkDecl [kF, kType] [MkCon [SField TMultMany (TFam 1 [TVar 1, TVar 0])]]
         -- 3: type family PureOp (m :: Type -> Type) (a :: Type) (x :: a) :: MonadSpec m a
         --    PureOp (IdentityT m) a x = MkIdentityTSpec (PureOp m a x) |> sym (MonadSpec (IdentityT m) a)
-        pureOpParams = [kF, KType, KTy (TVar 0)]
+        pureOpParams = [kF, kType, kVal (TVar 0)]
         pureOpRes = TFam 1 [TVar 2, TVar 1]
         pureOpRhs =
             TTm
@@ -270,25 +270,25 @@ checkIdxFamily = do
         --      IdentityTW :: forall (inner :: MonadSpec m a). (mx ~ MkIdentityTSpec inner) => MonadWitness m a inner -> IdentityTWitness m a mx
         identityTWitDecl =
             MkDecl
-                [kF, KType, KTy (tConApp 2 [TVar 1, TVar 0])]
+                [kF, kType, kVal (tConApp 2 [TVar 1, TVar 0])]
                 [ MkCon
-                    [ SEx (KTy (TFam 1 [TVar 2, TVar 1]))
-                    , SEq (KTy (tConApp 2 [TVar 3, TVar 2])) (KTy (tConApp 2 [TVar 3, TVar 2])) (MkEqn (TVar 1) (TPro 2 0 [TVar 3, TVar 2] [TVar 0]))
+                    [ SEx (kVal (TFam 1 [TVar 2, TVar 1]))
+                    , SEq (kVal (tConApp 2 [TVar 3, TVar 2])) (kVal (tConApp 2 [TVar 3, TVar 2])) (MkEqn (TVar 1) (TPro 2 0 [TVar 3, TVar 2] [TVar 0]))
                     , SField TMultMany (TFam 5 [TVar 4, TVar 3, TVar 1])
                     ]
                 ]
         -- 5: type family MonadWitness (m :: Type -> Type) (a :: Type) (mx :: MonadSpec m a) :: Type
-        monadWitDecl = MkFamilyDecl [kF, KType, KTy (TFam 1 [TVar 1, TVar 0])] OpenEquations []
+        monadWitDecl = MkFamilyDecl [kF, kType, kVal (TFam 1 [TVar 1, TVar 0])] OpenEquations []
         -- 6: data LawfulMonad (m :: Type -> Type) = C:LawfulMonad (forall a. foreach (x :: a) -> MonadWitness m a (PureOp m a x))
         mPureWMethodTy =
             TAll
                 ModeP
                 unmatchableTy
-                KType
+                kType
                 (TPi ModeP Required TMultMany (TVar 0) (TFam 5 [TVar 2, TVar 1, TFam 3 [TVar 2, TVar 1, TVar 0]]))
         lawfulMonadDecl = MkDecl [kF] [MkCon [SField TMultMany mPureWMethodTy]]
         sig = [identityTDecl, monadSpecDecl, identityTSpecDecl, pureOpDecl, identityTWitDecl, monadWitDecl, lawfulMonadDecl]
-        ctx = [EType (KTy (TVar 0)), EType KType, EType kF]
+        ctx = [EType (kVal (TVar 0)), EType kType, EType kF]
         mVar = TVar 2
         aVar = TVar 1
         xVar = TVar 0
@@ -297,7 +297,7 @@ checkIdxFamily = do
         Just wf | wfSigSize wf > 0 -> pure ()
         _ -> fail "well-formed self-recursive MkIdxFamilyDecl signature rejected"
     -- 2. KIdxFamily kinding in open context.
-    case checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) (KTy (TFam 1 [mVar, aVar])) of
+    case checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) (kVal (TFam 1 [mVar, aVar])) of
         Just _ -> pure ()
         Nothing -> fail "KIdxFamily failed on PureOp m a x"
     -- 3. CFamilyIdx reduction axiom and CFamilyIdxCong congruence.
@@ -324,7 +324,7 @@ checkIdxFamily = do
                     (tConApp 6 [TVar 0])
                     ( ETLam
                         ModeP
-                        KType
+                        kType
                         ( ELamR
                             ModeP
                             Required
@@ -340,7 +340,7 @@ checkIdxFamily = do
                                     ( TAll
                                         ModeP
                                         unmatchableTy
-                                        KType
+                                        kType
                                         (TPi ModeP Required TMultMany (TVar 0) (TFam 5 [TVar 5, TVar 1, TFam 3 [TVar 5, TVar 1, TVar 0]]))
                                     )
                                     ( ECon
@@ -362,7 +362,7 @@ checkIdxFamily = do
                 ModeP
                 unmatchableTy
                 kF
-                ( TArr
+                ( tArrLifted
                     ModeP
                     unmatchableTy
                     TMultMany
@@ -370,7 +370,7 @@ checkIdxFamily = do
                     ( TAll
                         ModeP
                         unmatchableTy
-                        KType
+                        kType
                         ( TPi
                             ModeP
                             Required
@@ -387,7 +387,7 @@ checkIdxFamily = do
     let pureFun = ELam ModeP TMultMany aVar (ETy (TFam 3 [TVar 3, TVar 2, TVar 0]))
         appRedex = EApp pureFun (EVar 0)
         appReduct = ETy (TFam 3 [mVar, aVar, xVar])
-    case checkKind sig NoRoles ctx (TTm pureFun) (KTy (TArr ModeP unmatchableTy TMultMany aVar (TFam 1 [mVar, aVar]))) of
+    case checkKind sig NoRoles ctx (TTm pureFun) (kVal (tArrLifted ModeP unmatchableTy TMultMany aVar (TFam 1 [mVar, aVar]))) of
         Just _ -> pure ()
         Nothing -> fail "KTm failed on type-level lambda returning ETy (TFam PureOp ...)"
     case coSynth sig NoRoles ctx (CoStep appRedex appReduct) of
@@ -399,9 +399,9 @@ checkIdxFamily = do
     -- Extend with b :: Type, k :: a -> MonadSpec (IdentityT m) b, x :: a.
     let appECtx =
             [ ERet (TVar 2) -- x :: a
-            , ERet (TArr ModeP unmatchableTy TMultMany (TVar 1) (TFam 1 [tConApp 0 [TVar 2], TVar 0])) -- k :: a -> MonadSpec (IdentityT m) b
-            , EType KType -- b :: Type
-            , EType KType -- a :: Type
+            , ERet (tArrLifted ModeP unmatchableTy TMultMany (TVar 1) (TFam 1 [tConApp 0 [TVar 2], TVar 0])) -- k :: a -> MonadSpec (IdentityT m) b
+            , EType kType -- b :: Type
+            , EType kType -- a :: Type
             , EType kF -- m :: Type -> Type
             ]
         mE = TVar 4
@@ -422,10 +422,10 @@ checkIdxFamily = do
     unless (isNothing (coSynth sig NoRoles appECtx badCoAppE)) $
         fail "CoAppE accepted non-function head application"
     -- 6. Negative controls (9 rejections).
-    let badRuntimeETy = ETLam ModeP kF (ETLam ModeP KType (ELam ModeP TMultMany (TVar 0) (ETy (TFam 3 [TVar 2, TVar 1, TVar 0]))))
+    let badRuntimeETy = ETLam ModeP kF (ETLam ModeP kType (ELam ModeP TMultMany (TVar 0) (ETy (TFam 3 [TVar 2, TVar 1, TVar 0]))))
     unless (isNothing (checkClosed sig badRuntimeETy)) $
         fail "Runtime checkClosed accepted ETy (TFam ...)"
-    unless (isNothing (checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) KType)) $
+    unless (isNothing (checkKind sig NoRoles ctx (TFam 3 [mVar, aVar, xVar]) kType)) $
         fail "KFamily accepted MkIdxFamilyDecl at KType"
     let badResSig = [identityTDecl, monadSpecDecl, identityTSpecDecl, MkIdxFamilyDecl pureOpParams (TCon 0) OpenEquations []]
     unless (isNothing (wfSig badResSig)) $
@@ -448,7 +448,7 @@ checkIdxFamily = do
     -- 7. DuringValidation (wfSig) CFamilyIdx RHS synthesis (positive + negative controls).
     let tagDecl =
             MkDecl
-                [kF, KType, KTy (TFam 1 [tConApp 0 [TVar 1], TVar 0])]
+                [kF, kType, kVal (TFam 1 [tConApp 0 [TVar 1], TVar 0])]
                 [MkCon []]
         pureOpCo = CoFamily 3 0 [TVar 2, TVar 1, TVar 0] [tConApp 0 [TVar 2], TVar 1, TVar 0]
         -- Positive 1: MkIdxFamilyDecl rule using CoCon over CFamilyIdx (RightEnd).
@@ -484,7 +484,7 @@ checkIdxFamily = do
         Just wf | wfSigSize wf > 0 -> pure ()
         _ -> fail "wfSig rejected valid CFamilyIdx (CoCon / CoApp / CoSym) inside signature declarations"
     -- Negative 1: mismatched target kind on CFamilyIdx inside CoApp during wfSig.
-    let badTagDecl = MkDecl [kF, KType, KTy TMatchability] [MkCon []]
+    let badTagDecl = MkDecl [kF, kType, kVal TMatchability] [MkCon []]
         badKindOpDecl =
             MkIdxFamilyDecl
                 pureOpParams
@@ -541,7 +541,7 @@ checkIdxFamily = do
     unless (isNothing (wfSig (sig ++ [tagDecl, oobOpDecl]))) $
         fail "wfSig accepted out-of-range CFamilyIdx branch inside declaration"
     -- Negative 4: unguarded self-cyclic CFamilyIdx at the same argument mask must fail closed.
-    let selfTagDecl = MkDecl [kF, KType, KTy (TFam 1 [TVar 1, TVar 0])] [MkCon []]
+    let selfTagDecl = MkDecl [kF, kType, kVal (TFam 1 [TVar 1, TVar 0])] [MkCon []]
         selfCycCo = CoFamily 8 0 [TVar 2, TVar 1, TVar 0] [TVar 2, TVar 1, TVar 0]
         selfCycDecl =
             MkIdxFamilyDecl
@@ -571,23 +571,23 @@ checkParamPatAndRepeatFamily = do
         trueVal = TPro 1 0 [] []
         pair a b = tConApp 2 [a, b]
         eitherTy a b = tConApp 3 [a, b]
-        funU a b = TArr ModeP unmatchableTy TMultMany a b
-        kF = KFun matchableTy KType KType
+        funU a b = tArrLifted ModeP unmatchableTy TMultMany a b
+        kF = KFun matchableTy kType kType
         unitDecl = MkDecl [] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
-        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1), SField TMultMany (TVar 1)]]
-        eitherDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar 1)], MkCon [SField TMultMany (TVar 0)]]
+        pairDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar 1), SField TMultMany (TVar 1)]]
+        eitherDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar 1)], MkCon [SField TMultMany (TVar 0)]]
         passAccParams =
-            [ KType
-            , KType
-            , KTy (pair (pair (TVar 1) (funU (TVar 0) (TVar 0))) (TVar 0))
+            [ kType
+            , kType
+            , kVal (pair (pair (TVar 1) (funU (TVar 0) (TVar 0))) (TVar 0))
             ]
         passAccBinds =
-            [ KType
-            , KType
-            , KTy (TVar 1)
-            , KTy (funU (TVar 1) (TVar 1))
-            , KTy (TVar 2)
+            [ kType
+            , kType
+            , kVal (TVar 1)
+            , kVal (funU (TVar 1) (TVar 1))
+            , kVal (TVar 2)
             ]
         arrWW = PArr ModeP (PMatch Unmatchable) PMultMany (PVar 3) (PVar 3)
         passAccPat =
@@ -605,17 +605,17 @@ checkParamPatAndRepeatFamily = do
                 [MkFamilyRule passAccBinds [Capture, Capture, passAccPat] (TVar 4)]
         throwOpDecl =
             MkFamilyDecl
-                [KType, kF]
+                [kType, kF]
                 OpenEquations
-                [ MkFamilyRule [KType] [Capture, Constructor 3 [Repeat 0]] (TVar 0)
-                , MkFamilyRule [KType] [Capture, Constructor 2 [Repeat 0]] (TVar 0)
+                [ MkFamilyRule [kType] [Capture, Constructor 3 [Repeat 0]] (TVar 0)
+                , MkFamilyRule [kType] [Capture, Constructor 2 [Repeat 0]] (TVar 0)
                 ]
         sameDecl =
             MkFamilyDecl
-                [KType, KType]
+                [kType, kType]
                 ClosedEquations
-                [ MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)
-                , MkFamilyRule [KType, KType] [Capture, Capture] unit
+                [ MkFamilyRule [kType] [Capture, Repeat 0] (TVar 0)
+                , MkFamilyRule [kType, kType] [Capture, Capture] unit
                 ]
         baseDecls = [unitDecl, boolDecl, pairDecl, eitherDecl]
         sig = baseDecls ++ [passAccDecl, throwOpDecl, sameDecl]
@@ -653,9 +653,9 @@ checkParamPatAndRepeatFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType]
+                    [kType, kType]
                     OpenEquations
-                    [ MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)
+                    [ MkFamilyRule [kType] [Capture, Repeat 0] (TVar 0)
                     , MkFamilyRule [] [Constructor 0 [], Constructor 1 []] unit
                     ]
                ]
@@ -664,33 +664,33 @@ checkParamPatAndRepeatFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType]
+                    [kType, kType]
                     ClosedEquations
-                    [MkFamilyRule [KType] [Capture, Repeat 1] (TVar 0)]
+                    [MkFamilyRule [kType] [Capture, Repeat 1] (TVar 0)]
                ]
         )
         "out-of-scope Repeat accepted"
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KTy (pair unit unit)]
+                    [kType, kVal (pair unit unit)]
                     ClosedEquations
-                    [MkFamilyRule [KType, KTy unit, KTy unit] [Capture, Promoted 2 0 [PVar 9, PVar 0] [Capture, Capture]] unit]
+                    [MkFamilyRule [kType, kVal unit, kVal unit] [Capture, Promoted 2 0 [PVar 9, PVar 0] [Capture, Capture]] unit]
                ]
         )
         "out-of-scope ParamPat PVar accepted"
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KTy unit]
+                    [kType, kVal unit]
                     ClosedEquations
-                    [MkFamilyRule [KType] [Capture, Repeat 0] (TVar 0)]
+                    [MkFamilyRule [kType] [Capture, Repeat 0] (TVar 0)]
                ]
         )
         "ill-kinded Repeat accepted"
     -- 5. RCoCod / RCoDom representational endpoint kinding through RCoTrans + RCoAll + RCoInst.
-    let allArr = TAll ModeP unmatchableTy KType (funU (TVar 0) (TVar 0))
-        rcoAllArr = RCoAll ModeP unmatchableTy KType (RCoArr ModeP unmatchableTy (CoRefl TMultMany) (RCoRefl (TVar 0)) (RCoRefl (TVar 0)))
+    let allArr = TAll ModeP unmatchableTy kType (funU (TVar 0) (TVar 0))
+        rcoAllArr = RCoAll ModeP unmatchableTy kType (RCoArr ModeP unmatchableTy (CoRefl TMultMany) (RCoRefl (TVar 0)) (RCoRefl (TVar 0)))
         rcoTrans = RCoTrans rcoAllArr (RCoRefl allArr)
         rcoInst = RCoInst rcoTrans unit
         unitCon = ECon 0 0 [] [] [] [] []
@@ -716,7 +716,7 @@ checkPromotedGadtFamily = do
         homTy a b = tConApp 3 [a, b]
         unitDecl = MkDecl [] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
-        maybeDecl = MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar 0)]]
+        maybeDecl = MkDecl [kType] [MkCon [], MkCon [SField TMultMany (TVar 0)]]
         -- Hom a b:
         --   0: HomId :: Hom a a
         --   1: HomComp :: forall c. Hom c b -> Hom a c -> Hom a b
@@ -724,29 +724,29 @@ checkPromotedGadtFamily = do
         --   3: HomConst :: b -> Hom a b (vanilla constructor in the same datatype)
         homDecl =
             MkDecl
-                [KType, KType]
-                [ MkCon [SEq KType KType (MkEqn (TVar 0) (TVar 1))]
+                [kType, kType]
+                [ MkCon [SEq kType kType (MkEqn (TVar 0) (TVar 1))]
                 , MkCon
-                    [ SEx KType
+                    [ SEx kType
                     , SField TMultMany (homTy (TVar 0) (TVar 1))
                     , SField TMultMany (homTy (TVar 3) (TVar 1))
                     ]
                 , MkCon
-                    [ SEx KType
-                    , SEx KType
-                    , SEq KType KType (MkEqn (TVar 3) (maybeTy (TVar 1)))
-                    , SEq KType KType (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    [ SEx kType
+                    , SEx kType
+                    , SEq kType kType (MkEqn (TVar 3) (maybeTy (TVar 1)))
+                    , SEq kType kType (MkEqn (TVar 3) (maybeTy (TVar 1)))
                     , SField TMultMany (homTy (TVar 3) (TVar 2))
                     ]
                 , MkCon [SField TMultMany (TVar 0)]
                 ]
-        evalParams = [KType, KType, KTy (homTy (TVar 1) (TVar 0)), KTy (TVar 2)]
+        evalParams = [kType, kType, kVal (homTy (TVar 1) (TVar 0)), kVal (TVar 2)]
         evalRes = TVar 2
         -- Branch 0: EvalHom a a HomId x = x
         -- Captures: [a (1), x (0)]
         rId =
             MkFamilyRule
-                [KType, KTy (TVar 0)]
+                [kType, kVal (TVar 0)]
                 [ Capture
                 , Repeat 1
                 , PromotedGadt 3 0 [PVar 1, PVar 1] [GSlotEq (PVar 1)]
@@ -757,12 +757,12 @@ checkPromotedGadtFamily = do
         -- Captures: [a (5), b (4), c (3), g (2), f (1), x (0)]
         rComp =
             MkFamilyRule
-                [ KType
-                , KType
-                , KType
-                , KTy (homTy (TVar 0) (TVar 1))
-                , KTy (homTy (TVar 3) (TVar 1))
-                , KTy (TVar 4)
+                [ kType
+                , kType
+                , kType
+                , kVal (homTy (TVar 0) (TVar 1))
+                , kVal (homTy (TVar 3) (TVar 1))
+                , kVal (TVar 4)
                 ]
                 [ Capture
                 , Capture
@@ -774,7 +774,7 @@ checkPromotedGadtFamily = do
         -- Captures: [x (2), y (1), m (0)]
         rMapNothing =
             MkFamilyRule
-                [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                 [ Constructor 2 [Capture]
                 , Constructor 2 [Capture]
                 , PromotedGadt
@@ -794,7 +794,7 @@ checkPromotedGadtFamily = do
         -- Captures: [a (3), b (2), y (1), x (0)]
         rConst =
             MkFamilyRule
-                [KType, KType, KTy (TVar 0), KTy (TVar 2)]
+                [kType, kType, kVal (TVar 0), kVal (TVar 2)]
                 [ Capture
                 , Capture
                 , Promoted 3 3 [PVar 3, PVar 2] [Capture]
@@ -805,14 +805,14 @@ checkPromotedGadtFamily = do
         -- Open family mixing PromotedGadt (tag 0) and vanilla Promoted (tag 3) on Hom.
         openMixedDecl =
             MkFamilyDecl
-                [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                 OpenEquations
                 [ MkFamilyRule
-                    [KType]
+                    [kType]
                     [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]]
                     unit
                 , MkFamilyRule
-                    [KType, KType, KTy (TVar 0)]
+                    [kType, kType, kVal (TVar 0)]
                     [Capture, Capture, Promoted 3 3 [PVar 2, PVar 1] [Capture]]
                     bool
                 ]
@@ -884,9 +884,9 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     ClosedEquations
-                    [MkFamilyRule [KType, KType, KTy (TVar 0)] [Capture, Capture, PromotedGadt 3 3 [PVar 2, PVar 1] [GSlotField Capture]] unit]
+                    [MkFamilyRule [kType, kType, kVal (TVar 0)] [Capture, Capture, PromotedGadt 3 3 [PVar 2, PVar 1] [GSlotField Capture]] unit]
                ]
         )
         "vanilla constructor encoded via PromotedGadt accepted"
@@ -894,10 +894,10 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     ClosedEquations
                     [ MkFamilyRule
-                        [KType, KType, KType, KTy (homTy (TVar 0) (TVar 1)), KTy (homTy (TVar 3) (TVar 1))]
+                        [kType, kType, kType, kVal (homTy (TVar 0) (TVar 1)), kVal (homTy (TVar 3) (TVar 1))]
                         [Capture, Capture, PromotedGadt 3 1 [PVar 4, PVar 3] [GSlotEx ExTagTyK Capture, GSlotField Capture, GSlotField Capture]]
                         unit
                     ]
@@ -908,9 +908,9 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     ClosedEquations
-                    [MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PCon 0 [])]] unit]
+                    [MkFamilyRule [kType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PCon 0 [])]] unit]
                ]
         )
         "PromotedGadt with wrong GSlotEq type accepted"
@@ -918,9 +918,9 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     ClosedEquations
-                    [MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] []] unit]
+                    [MkFamilyRule [kType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] []] unit]
                ]
         )
         "PromotedGadt with missing GSlotEq accepted"
@@ -928,10 +928,10 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     OpenEquations
-                    [ MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] unit
-                    , MkFamilyRule [KType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] bool
+                    [ MkFamilyRule [kType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] unit
+                    , MkFamilyRule [kType] [Capture, Repeat 0, PromotedGadt 3 0 [PVar 0, PVar 0] [GSlotEq (PVar 0)]] bool
                     ]
                ]
         )
@@ -940,10 +940,10 @@ checkPromotedGadtFamily = do
     noWf
         ( baseDecls
             ++ [ MkFamilyDecl
-                    [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                    [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                     ClosedEquations
                     [ MkFamilyRule
-                        [KType, KType, KTy (homTy (TVar 1) (TVar 0))]
+                        [kType, kType, kVal (homTy (TVar 1) (TVar 0))]
                         [ Constructor 2 [Capture]
                         , Constructor 2 [Capture]
                         , PromotedGadt

@@ -137,12 +137,15 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     Repl (..),
     SizeSort (..),
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -561,7 +564,7 @@ instSlotAtShiftInv c slots k env xs kos es eq =
 
 -- | 'TypeRetKind' strengthens past a shift.
 typeRetKindUnshift :: foreach (c :: Nat) (k :: Kind) -> TypeRetKind (shiftKind c k) -> TypeRetKind k
-typeRetKindUnshift _ KType TRKType = TRKType
+typeRetKindUnshift _ (KTy KClassSort _) TRKType = TRKType
 typeRetKindUnshift _ (KFun _ _ _) TRKFun = TRKFun
 typeRetKindUnshift _ (KCoFun _ _ _) TRKCoFun = TRKCoFun
 
@@ -570,8 +573,15 @@ sameHigherKindUnshift ::
     foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) ->
     SameHigherKind (shiftKind c k1) (shiftKind c k2) ->
     SameHigherKind k1 k2
+sameHigherKindUnshift _ (KTy KClassSort _) (KTy KClassSort _) SHKType = SHKType
 sameHigherKindUnshift _ (KFun _ _ _) (KFun _ _ _) SHKFun = SHKFun
 sameHigherKindUnshift _ (KCoFun _ _ _) (KCoFun _ _ _) SHKCoFun = SHKCoFun
+sameHigherKindUnshift _ (KTy (KClassVal _) _) _ sh = case sh of {}
+sameHigherKindUnshift _ (KTy KClassSort _) (KTy (KClassVal _) _) sh = case sh of {}
+sameHigherKindUnshift _ (KFun _ _ _) (KTy KClassSort _) sh = case sh of {}
+sameHigherKindUnshift _ (KFun _ _ _) (KTy (KClassVal _) _) sh = case sh of {}
+sameHigherKindUnshift _ (KCoFun _ _ _) (KTy KClassSort _) sh = case sh of {}
+sameHigherKindUnshift _ (KCoFun _ _ _) (KTy (KClassVal _) _) sh = case sh of {}
 
 -- | 'RigidHead' strengthens past a shift.
 rigidHeadUnshift :: foreach (c :: Nat) (f :: Ty) -> RigidHead (shiftTy c f) -> RigidHead f
@@ -580,7 +590,7 @@ rigidHeadUnshift c (TApp f _) (RigidApp h) = RigidApp (rigidHeadUnshift c f h)
 
 -- | 'TyHead' strengthens past a shift.
 tyHeadUnshift :: foreach (c :: Nat) (t :: Ty) -> TyHead (shiftTy c t) h -> TyHead t h
-tyHeadUnshift _ (TArr _ _ _ _ _) THArr = THArr
+tyHeadUnshift _ (TArr _ _ _ _ _ _ _) THArr = THArr
 tyHeadUnshift _ (TAll _ _ _ _) THAll = THAll
 tyHeadUnshift _ (TPi _ _ _ _ _) THPi = THPi
 tyHeadUnshift _ (TCoArr _ _ _ _ _) THCoArr = THCoArr
@@ -609,13 +619,28 @@ tyHeadUnshift _ (TSizeSub _ _) THSizeSub = THSizeSub
 tyHeadUnshift _ (TDelayed SortSize _ _ _) THDelayedFin = THDelayedFin
 tyHeadUnshift _ (TDelayed SortExtSize _ _ _) THDelayedExt = THDelayedExt
 tyHeadUnshift _ (TSizeArr _ _) THSizeArr = THSizeArr
+tyHeadUnshift _ TSort THSort = THSort
+tyHeadUnshift _ (TTypeHead SortType _) THTypeHeadType = THTypeHeadType
+tyHeadUnshift _ (TTypeHead SortConstraint _) THTypeHeadConstraint = THTypeHeadConstraint
+tyHeadUnshift _ TLevity THLevity = THLevity
+tyHeadUnshift _ (TLevVal LevLifted) THLevLifted = THLevLifted
+tyHeadUnshift _ (TLevVal LevUnlifted) THLevUnlifted = THLevUnlifted
+tyHeadUnshift _ TRuntimeRep THRuntimeRep = THRuntimeRep
+tyHeadUnshift _ (TRepBoxed _) THRepBoxed = THRepBoxed
+tyHeadUnshift _ (TRepScalar _) THRepScalar = THRepScalar
+tyHeadUnshift _ (TRepTuple _) THRepTuple = THRepTuple
+tyHeadUnshift _ (TRepSum _) THRepSum = THRepSum
+tyHeadUnshift _ (TStatePrim _) THStatePrim = THStatePrim
+tyHeadUnshift _ (TUnboxedTuple _ _) THUTuple = THUTuple
+tyHeadUnshift _ (TUnboxedSum _ _) THUSum = THUSum
 
 -- | 'Apart' strengthens past a shift.
 apartStrengthen :: foreach (c :: Nat) (t1 :: Ty) (t2 :: Ty) -> Apart (shiftTy c t1) (shiftTy c t2) -> Apart t1 t2
 apartStrengthen _ (TTm (ELit _)) (TTm (ELit _)) (ApartLit same order) = ApartLit same order
 apartStrengthen _ (TTm (EMatch _)) (TTm (EMatch _)) (ApartMatch n) = ApartMatch n
-apartStrengthen _ (TArr _ (TTm (EMatch _)) _ _ _) (TArr _ (TTm (EMatch _)) _ _ _) (ApartArrMatch n) = ApartArrMatch n
-apartStrengthen _ (TArr _ _ _ _ _) (TArr _ _ _ _ _) (ApartArrMode n) = ApartArrMode n
+apartStrengthen _ (TRepScalar _) (TRepScalar _) (ApartScalarRep n) = ApartScalarRep n
+apartStrengthen _ (TArr _ (TTm (EMatch _)) _ _ _ _ _) (TArr _ (TTm (EMatch _)) _ _ _ _ _) (ApartArrMatch n) = ApartArrMatch n
+apartStrengthen _ (TArr _ _ _ _ _ _ _) (TArr _ _ _ _ _ _ _) (ApartArrMode n) = ApartArrMode n
 apartStrengthen _ (TAll _ _ _ _) (TAll _ _ _ _) (ApartAllMode n) = ApartAllMode n
 apartStrengthen _ (TPi _ _ _ _ _) (TPi _ _ _ _ _) (ApartPiMode n) = ApartPiMode n
 apartStrengthen _ (TPro _ _ _ _) (TPro _ _ _ _) (ApartPro n) = ApartPro n
@@ -637,7 +662,7 @@ data FunViewUnshift c t tm mp' a' b' where
 
 -- | Invert @FunView (shiftTy c t) mp' a' b'@.
 funViewUnshift :: foreach (c :: Nat) (t :: Ty) -> FunView (shiftTy c t) tm mp' a' b' -> FunViewUnshift c t tm mp' a' b'
-funViewUnshift c (TArr _ _ mp a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
+funViewUnshift c (TArr _ _ mp _ _ a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
     Refl -> FunViewUnshift (Is mp) (Is a) (Is (shiftTy Zero b)) Refl Refl Refl OrdinaryFun
 funViewUnshift _ (TPi _ _ mp a b) RetainedFun = FunViewUnshift (Is mp) (Is a) (Is b) Refl Refl Refl RetainedFun
 

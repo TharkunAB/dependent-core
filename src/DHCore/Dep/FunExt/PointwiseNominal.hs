@@ -25,8 +25,8 @@ import DHCore.Dep.Logical.NbE (CanonicalData (..), ClosedSteps, ncsToSteps, pres
 import DHCore.Dep.Logical.Typing (Level (L0), LogicalHasType (LTyAppR), LogicalWfSig (..), logicalToHasType)
 import DHCore.Dep.Par (joinNomSym)
 import DHCore.Dep.Sig (AlgEq (..), Con (MkCon), Decl (MkDecl), Eqn (MkEqn), Lookup (..), Sig, Slot (SEq), lookupAlgInd, lookupAlgUnique)
-import DHCore.Dep.Syntax (Co (CoCon, CoSym), Expr (..), Kind (..), RArg (RANom), RCo (RCoSub), SlotTag (TagCo), TermMode (ModeL), Ty (..), coerRepl (..), instTm (..), substE (..), tConApp (..))
-import DHCore.Dep.Typing (CoArgs (..), CoHas (CCon, CSym), HasKind, HasType, HasTypeM (TyCastR, TyCon), RCoHas (RCSub), SlotsOk, SlotsOkM (SlotsEq, SlotsNil), Step (SCase, SCoBeta))
+import DHCore.Dep.Syntax (Co (CoCon, CoSym), Expr (..), KTyClass (..), KType, KVal, Kind (..), LevityVal (..), RArg (RANom), RCo (RCoSub), SlotTag (TagCo), SortTyCon (..), TermMode (ModeL), Ty (..), coerRepl (..), instTm (..), substE (..), tConApp (..))
+import DHCore.Dep.Typing (CoArgs (..), CoHas (CCon, CSym), HasKind, HasType, HasTypeM (TyCastR, TyCon), RCoHas (RCSub), SlotsOk, SlotsOkM (SlotsEq, SlotsNil), Step (SCase, SCoBeta), liftedResult)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), starTrans)
@@ -35,8 +35,8 @@ import Data.Type.Equality ((:~:) (Refl))
 -- | The kernel declaration imported for @(:~:)@. Its evidence is right to left.
 type NominalEqualityDecl =
     MkDecl
-        [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))]
-        [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [KType, KVal (TVar Zero), KVal (TVar (Succ Zero))]
+        [MkCon [SEq (KVal (TVar (Succ (Succ Zero)))) (KVal (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
 
 -- | The case obtains the pointwise coercion and enters its typed arm with it.
 type PointwiseMatch :: Sig -> Ty -> Expr -> Expr -> Ty -> Ty -> Ty -> Expr -> Type
@@ -67,8 +67,17 @@ logicalPointwiseMatch sig d q proof arg out a lhs rhs arm wf@(MkLogicalWfSig _ w
     case logicalCanonicalData
         sig
         d
-        [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))]
-        [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [ KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))
+        ]
+        [ MkCon
+            [ SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                (MkEqn (TVar Zero) (TVar (Succ Zero)))
+            ]
+        ]
         [a, lhs, rhs]
         (EApp proof arg)
         wf
@@ -108,4 +117,4 @@ pointwisePairCast ::
     CoHas sig g co2 rhs2 lhs2 ->
     HasType sig g (ECastR pair (RCoSub (CoCon d [CoSym co1, CoSym co2]))) (tConApp d [rhs1, rhs2])
 pointwisePairCast pair from to first second =
-    TyCastR pair (RCSub (CCon (CoArgsCons (CSym first) (CoArgsCons (CSym second) CoArgsNil)) from to)) to
+    TyCastR pair (RCSub (CCon (CoArgsCons (CSym first) (CoArgsCons (CSym second) CoArgsNil)) from to)) (liftedResult to)

@@ -48,6 +48,8 @@ module DHCore.Dep.Logical.SubActionAlt (
     sameLenActFieldPis (..),
     shiftTyAtNGAltTy (..),
     actTyAtGAltTy (..),
+    shiftTyAtNGAltTyH (..),
+    actTyAtGAltTyH (..),
     shiftTyAtNAltTy (..),
     actTyAtAltTy (..),
     shiftTyAtNSubstParamsD (..),
@@ -69,15 +71,15 @@ import DHCore.Dep.Logical.SubAction
 import DHCore.Dep.Logical.SubActionCon (actEsAtCons (..), actEsAtNil (..))
 import DHCore.Dep.Logical.Subst (SubOk (..))
 import DHCore.Dep.Logical.SubstCompose (hitCanonC (..), shiftCanonN (..))
-import DHCore.Dep.Meta (substAltTy (..), substGAltTy (..))
+import DHCore.Dep.Meta (substAltTy (..), substGAltTy (..), substGAltTyH (..))
 import DHCore.Dep.Params (shiftParamsDTy (..), shiftTyArgs (..), substParamsDUTy (..), substTyArgs (..))
 import DHCore.Dep.PrimCase (branchAt (..))
 import DHCore.Dep.Reflect (shiftCohEvidence (..))
-import DHCore.Dep.Sig (Sig, Slot, galtTy (..), shiftFieldPis (..), shiftSlotPis (..), substFieldPis (..), substSlotPis (..))
+import DHCore.Dep.Sig (Sig, Slot, galtTy (..), galtTyH (..), shiftFieldPis (..), shiftSlotPis (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.StepLemmas (shiftRevTys (..), substRevTys (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing (Entry (..))
-import DHCore.Dep.Weaken (shiftAltTy (..), shiftGAltTy (..))
+import DHCore.Dep.Weaken (shiftAltTy (..), shiftGAltTy (..), shiftGAltTyH (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
@@ -160,6 +162,40 @@ actTyAtGAltTy sig gt (_ : g) c (SLCons k0 e0 rest) slots pis ts r (SOCons so hit
                 slots
                 (actSlotPisAt (lenEntries gt) (Succ c) rest slots pis)
                 (revTys (actTysAt (lenEntries gt) (Succ c) rest ts))
+                (actTyAt (lenEntries gt) (Succ c) rest r) of
+                Refl -> case substRevTys c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actTysAt (lenEntries gt) (Succ c) rest ts) of
+                    Refl -> Refl
+
+-- | @n@ shifts commute with 'galtTyH' at a reversed environment of types.
+shiftTyAtNGAltTyH ::
+    foreach (n :: Nat) (c :: Nat) (slots :: List Slot) (pis :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    shiftTyAtN n c (galtTyH slots pis (tyArgs (revTys ts)) hr r)
+        :~: galtTyH slots (shiftSlotPisAtN n c slots pis) (tyArgs (revTys (shiftTysAtN n c ts))) (shiftTyAtN n c hr) (shiftTyAtN n c r)
+shiftTyAtNGAltTyH Zero _ _ _ _ _ _ = Refl
+shiftTyAtNGAltTyH (Succ n) c slots pis ts hr r = case shiftTyAtNGAltTyH n c slots pis ts hr r of
+    Refl -> case shiftGAltTyH c slots (shiftSlotPisAtN n c slots pis) (revTys (shiftTysAtN n c ts)) (shiftTyAtN n c hr) (shiftTyAtN n c r) of
+        Refl -> case shiftRevTys c (shiftTysAtN n c ts) of
+            Refl -> Refl
+
+-- | The list action commutes with 'galtTyH' at a reversed environment of types, for a typed list.
+actTyAtGAltTyH ::
+    foreach (sig :: Sig) (gt :: List Entry) (g :: List Entry) (c :: Nat) (sl :: SubList) (slots :: List Slot) (pis :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    SubOk sig gt sl g ->
+    actTyAt (lenEntries gt) c sl (galtTyH slots pis (tyArgs (revTys ts)) hr r)
+        :~: galtTyH slots (actSlotPisAt (lenEntries gt) c sl slots pis) (tyArgs (revTys (actTysAt (lenEntries gt) c sl ts))) (actTyAt (lenEntries gt) c sl hr) (actTyAt (lenEntries gt) c sl r)
+actTyAtGAltTyH _ gt [] c SLNil slots pis ts hr r SONil = shiftTyAtNGAltTyH (lenEntries gt) c slots pis ts hr r
+actTyAtGAltTyH sig gt (_ : g) c (SLCons k0 e0 rest) slots pis ts hr r (SOCons so hit _) =
+    case actTyAtGAltTyH sig gt g (Succ c) rest slots pis ts hr r so of
+        Refl ->
+            case substGAltTyH
+                c
+                (shiftRArgN c k0)
+                (shiftEN c e0)
+                (shiftCanonN c e0 (hitCanonC sig hit))
+                slots
+                (actSlotPisAt (lenEntries gt) (Succ c) rest slots pis)
+                (revTys (actTysAt (lenEntries gt) (Succ c) rest ts))
+                (actTyAt (lenEntries gt) (Succ c) rest hr)
                 (actTyAt (lenEntries gt) (Succ c) rest r) of
                 Refl -> case substRevTys c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actTysAt (lenEntries gt) (Succ c) rest ts) of
                     Refl -> Refl

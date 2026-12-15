@@ -12,6 +12,7 @@ module DHCore.Dep.Linear.LambdaBeta (
     checkLambdaChain,
     lambdaChainTyped,
     cutLambdaChain,
+    lambdaType,
     lambdaTypedUsage,
     preserveLambdaBeta,
     weakenLambda,
@@ -43,7 +44,7 @@ import GHC.Tuple (Tuple2)
 lambdaTypedUsage :: foreach (g :: List Entry) (e :: Expr) -> LambdaUsage allowMany g e a d -> TypedUsageOk sig g e a d
 lambdaTypedUsage g (EVar x) (LUVar l) = TUOVar (Is g) (Is x) l
 lambdaTypedUsage g (ELam _ _ a b) (LULam p mult db use) =
-    TUOLam (Is p) (lambdaMultOfTy mult) (lambdaTypedUsage (ETerm a : g) b db) use
+    TUOLam (Is p) (lambdaMultOfTy mult) (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage (ETerm a : g) b db) use
 lambdaTypedUsage g (EApp f a) (LUApp p mult df da) =
     TUOApp (Is p) (lambdaMultOfTy mult) (lambdaTypedUsage g f df) (lambdaTypedUsage g a da)
 
@@ -73,9 +74,9 @@ lambdaType :: foreach (g :: List Entry) (e :: Expr) -> LambdaUsage allowMany g e
 lambdaType g (EVar _) (LUVar l) = case entryAt g l of
     Is (ETerm a) -> Is a
 lambdaType g (ELam mode mp a b) (LULam _ _ db _) = case lambdaType (ETerm a : g) b db of
-    Is r -> Is (TArr mode (TTm (EMatch Unmatchable)) mp a (lowerTy r))
+    Is r -> Is (TArr mode (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (lowerTy r))
 lambdaType g (EApp f _) (LUApp _ _ df _) = case lambdaType g f df of
-    Is (TArr _ _ _ _ b) -> Is b
+    Is (TArr _ _ _ _ _ _ b) -> Is b
 
 -- | An inserted entry gets zero usage in a weakened term.
 weakenZero ::

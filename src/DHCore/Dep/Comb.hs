@@ -198,6 +198,7 @@ import DHCore.Dep.Comb.Lambda (
  )
 import DHCore.Dep.Comb.Scott (
     LamStepsTo,
+    PureConHead (..),
     PureRTerm (..),
     PureRTerms (..),
     PureSlots (..),
@@ -915,6 +916,8 @@ rtermToLamNoProbes sig (RCaseR e alts) =
 rtermToLamNoProbes sig (RLet e b) = NPLApp (NPLLam (rtermToLamNoProbes sig b)) (rtermToLamNoProbes sig e)
 rtermToLamNoProbes sig (RFix b) = NPLApp NPLY (NPLLam (rtermToLamNoProbes sig b))
 rtermToLamNoProbes _ (RIntAdd _ _ _) = NPLLam NPLVar
+rtermToLamNoProbes _ (RPrimOp1 _ _ _) = NPLLam NPLVar
+rtermToLamNoProbes _ (RPrimOp2 _ _ _ _) = NPLLam NPLVar
 rtermToLamNoProbes _ (RCaseLit _ _ _ _) = NPLLam NPLVar
 rtermToLamNoProbes _ (RLit _) = NPLLam NPLVar
 rtermToLamNoProbes _ RAbsurd = NPLLam NPLVar
@@ -1306,9 +1309,11 @@ decidePureRTerm (RCoLam b) = case decidePureRTerm b of
 decidePureRTerm (RCoApp e) = case decidePureRTerm e of
     Just pe -> Just (PRTCoApp pe)
     Nothing -> Nothing
-decidePureRTerm (RCon _ _ ord es) = case decidePureSlots ord es of
-    Just ps -> Just (PRTCon ps)
+decidePureRTerm (RCon (Succ _) _ ord es) = case decidePureSlots ord es of
+    Just ps -> Just (PRTCon PureDeclCon ps)
     Nothing -> Nothing
+decidePureRTerm (RCon Zero _ [] []) = Just (PRTCon PureMatchCon PSEnd)
+decidePureRTerm (RCon Zero _ _ _) = Nothing
 decidePureRTerm (RCase e alts) = case decidePureRTerm e of
     Just pe -> case decidePureRTerms alts of
         Just pa -> Just (PRTCase pe pa)
@@ -1330,6 +1335,8 @@ decidePureRTerm (RFix e) = case decidePureRTerm e of
 decidePureRTerm RAbsurd = Just PRTAbsurd
 decidePureRTerm (RLit _) = Nothing
 decidePureRTerm (RIntAdd _ _ _) = Nothing
+decidePureRTerm (RPrimOp1 _ _ _) = Nothing
+decidePureRTerm (RPrimOp2 _ _ _ _) = Nothing
 decidePureRTerm (RCaseLit _ _ _ _) = Nothing
 
 decidePureRTerms :: foreach (es :: List RTerm) -> Maybe (PureRTerms es)

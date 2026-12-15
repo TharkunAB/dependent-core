@@ -6,13 +6,13 @@
 module DHCore.Dep.Indexed.Reduce.Package (openCase, openNested, releaseField, observedCase, observedField) where
 
 import DHCore.Dep.Indexed
-import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed.Operations qualified as O
 import DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), ReplacementAt (..), termAt, typeAt)
 import DHCore.Dep.Indexed.Reduce.Value (value)
 import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
 import DHCore.Dep.Sig (Is (..), Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..), sameKindTagDec)
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Typing (Entry)
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
@@ -21,11 +21,10 @@ import GHC.List (List)
 
 -- | Adapt the known witness to the target binder kind.
 adjust :: forall {d :: Nat} {n :: Nat}. foreach (k :: Kind (Bounds d n)) (w :: Ty (Bounds d n)) (marker :: RCo (Bounds d n)) -> ImageTy (Bounds d n) (R.adjustPackWitness (forgetK k) (forgetTy w) (forgetRCo marker))
-adjust KType w _ = ImageTy (Is w) Refl
-adjust (KUnboxed _) w _ = ImageTy (Is w) Refl
+adjust (KTy IKClassSort _) w marker = ImageTy (Is (TCast w (KCoAllDom marker))) Refl
 adjust (KFun _ _ _) w marker = ImageTy (Is (TCast w (KCoAllDom marker))) Refl
 adjust (KCoFun _ _ _) w marker = ImageTy (Is (TCast w (KCoAllDom marker))) Refl
-adjust (KTy _) w marker = case forgetUnreflect w of Refl -> ImageTy (Is (TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker))))) Refl
+adjust (KTy (IKClassVal _) _) w marker = case forgetUnreflect w of Refl -> ImageTy (Is (TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker))))) Refl
 
 -- | Instantiate a schema at a finite witness.
 instantiateType :: forall {d :: Nat} {n :: Nat}. foreach (b :: Ty (Bounds (Succ d) (Succ n))) (w :: Ty (Bounds d n)) -> ImageTy (Bounds d n) (R.instTy (forgetTy b) (forgetTy w))

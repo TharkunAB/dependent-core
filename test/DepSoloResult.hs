@@ -22,7 +22,7 @@ sig = [MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]], MkDecl [] [MkCon []
 natTy, boolTy, workerTy :: Ty
 natTy = TCon Zero
 boolTy = TCon (Succ Zero)
-workerTy = TArr ModeP unmatchableTy TMultMany natTy (TSolo boolTy)
+workerTy = TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (TRepTuple [liftedRepTy])) natTy (TSolo boolTy)
 
 zero, false, true :: Expr
 zero = ECon Zero Zero [] [] [] [] []

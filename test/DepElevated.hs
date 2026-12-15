@@ -56,20 +56,28 @@ import DHCore.Dep.Syntax (
     CloseCoTarget (..),
     Co (..),
     Expr (..),
+    KType,
     Kind (..),
     MatchFlag (..),
     RArg (..),
     RetVis (..),
+    ScalarRep (..),
     SizeOrdEv (..),
     SizeOrdRel (..),
     SizeSort (..),
     SizeSubEv (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
+    kType,
+    kVal,
     shiftE,
+    tArrLifted,
+    typeHeadLifted,
  )
-import DHCore.Dep.Typing (Apart (..), CoHas, Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), SizeOrdHas (..), WfSig)
+import DHCore.Dep.Typing (Apart (..), CoHas, Entry (..), HasKind (..), HasType, HasTypeM (..), IsConcreteLev (..), IsConcreteRep (..), LookupEntry (..), SizeOrdHas (..), WfSig, liftedResult)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (NatInf (..), ltZeroSucc)
 import Data.Relation.Rewriting.Dependent (OptStep (..))
@@ -102,11 +110,11 @@ natSig =
 sizedCoreSig :: Sig
 sizedCoreSig =
     MkDecl
-        [KTy TSize]
+        [kVal TSize]
         [ MkCon []
-        , MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n0))]
+        , MkCon [SEx (kVal TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n0))]
         ]
-        : MkCoDecl [KTy TSize, KType] [MkCon [SField TMultMany (TVar n0)]]
+        : MkCoDecl [kVal TSize, kType] [MkCon [SField TMultMany (TVar n0)]]
         : []
 
 {- | Phase-2 signature exercising covariant inductive datatypes, contravariant
@@ -127,54 +135,54 @@ ill-polarized negative controls:
 sizedPhase2Sig :: Sig
 sizedPhase2Sig =
     [ MkDecl
-        [KTy TSize]
+        [kVal TSize]
         [ MkCon []
-        , MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n0))]
+        , MkCon [SEx (kVal TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n0))]
         ]
     , MkDecl
-        [KTy TSize, KType]
+        [kVal TSize, kType]
         [ MkCon []
         , MkCon
-            [ SEx (KTy TSize)
+            [ SEx (kVal TSize)
             , SSizeOrd SizeLt SortSize (TVar n0) (TVar n2)
             , SField TMultMany (TVar n1)
             , SField TMultMany (TApp (TApp (TCon n1) (TVar n1)) (TVar n2))
             ]
         ]
     , MkDecl
-        [KTy TExtSize, KType]
+        [kVal TExtSize, kType]
         [ MkCon []
         , MkCon
-            [ SEx (KTy TSize)
+            [ SEx (kVal TSize)
             , SSizeOrd SizeLt SortExtSize (TVar n0) (TVar n2)
             , SField TMultMany (TVar n1)
             , SField TMultMany (TApp (TApp (TCon n2) (TSizeFin (TVar n1))) (TVar n2))
             ]
         ]
     , MkDecl
-        [KTy TSize, KType]
+        [kVal TSize, kType]
         [MkCon [SField TMultMany (TApp (TApp (TCon n1) (TVar n1)) (TVar n0))]]
     , MkCoDecl
-        [KTy TSize, KType]
+        [kVal TSize, kType]
         [MkCon [SField TMultMany (TVar n0)]]
     , MkCoDecl
-        [KTy TSize]
+        [kVal TSize]
         [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkCoDecl
-        [KTy TExtSize]
+        [kVal TExtSize]
         [MkCon [SField TMultMany TMatchability, SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkDecl
-        [KTy TSize]
-        [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TApp (TCon n0) (TVar n0)) TMatchability)]]
+        [kVal TSize]
+        [MkCon [SField TMultMany (tArrLifted ModeP uFlag TMultMany (TApp (TCon n0) (TVar n0)) TMatchability)]]
     , MkCoDecl
-        [KTy TExtSize]
+        [kVal TExtSize]
         [MkCon [SField TMultMany (TApp (TApp (TCon n2) (TVar n0)) TMatchability)]]
     , MkCoDecl
-        [KTy TExtSize]
-        [MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortExtSize (TVar n0) (TVar n1), SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
+        [kVal TExtSize]
+        [MkCon [SEx (kVal TSize), SSizeOrd SizeLt SortExtSize (TVar n0) (TVar n1), SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n1) (TCon n5))]]
     , MkDecl
-        [KTy TSize]
-        [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TApp (TCon n0) (TVar n0)) (TPrim PInt))]]
+        [kVal TSize]
+        [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany typeHeadLifted (TTypeHead SortType (TRepScalar SIntRep)) (TApp (TCon n0) (TVar n0)) (TPrim PInt))]]
     ]
 
 -- | Fuel-bounded typed evaluator verifying preservation and forward erasure at every step.
@@ -207,7 +215,7 @@ noModeEqArr ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (co :: Co) ->
-    CoHas sig [] co (TArr ModeL uFlag TMultMany TMatchability TMatchability) (TArr ModeP uFlag TMultMany TMatchability TMatchability) ->
+    CoHas sig [] co (TArr ModeL uFlag TMultMany TypeHeadLifted TypeHeadLifted TMatchability TMatchability) (TArr ModeP uFlag TMultMany TypeHeadLifted TypeHeadLifted TMatchability TMatchability) ->
     Void
 noModeEqArr sig ws co dco = absurdClosed sig ws co dco (ApartArrMode (NeqGt ltZeroSucc))
 
@@ -250,12 +258,12 @@ elevatedTests =
         , case (wfSig natSig, checkLogicalSig natSig) of
             (Just ws, Just lsig) ->
                 let lws = mkLogicalWfSig natSig ws lsig
-                    dm :: ModeOk natSig [] [] ModeL (ELam ModeL TMultMany (TCon n0) (EVar n0)) (TArr ModeL uFlag TMultMany (TCon n0) (TCon n0))
+                    dm :: ModeOk natSig [] [] ModeL (ELam ModeL TMultMany (TCon n0) (EVar n0)) (TArr ModeL uFlag TMultMany TypeHeadLifted TypeHeadLifted (TCon n0) (TCon n0))
                     dm =
                         MkModeOk
-                            (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon n0))
+                            (TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyVar EHere) (fTyTCon n0) (liftedResult (KCon LHere)))
                             (MSLam (MSVar EHere LMHere TMGeRefl :: ModeSideOk natSig (ETerm (TCon n0) : []) (ModeL : []) ModeL (EVar n0) (TCon n0)))
-                 in case logicalModeToSystemTSN natSig (ELam ModeL TMultMany (TCon n0) (EVar n0)) (TArr ModeL uFlag TMultMany (TCon n0) (TCon n0)) lws dm of
+                 in case logicalModeToSystemTSN natSig (ELam ModeL TMultMany (TCon n0) (EVar n0)) (tArrLifted ModeL uFlag TMultMany (TCon n0) (TCon n0)) lws dm of
                         Just (MkCompiledSN _ _ tt _ hSys _ sn) -> hSys `seq` sn `seq` (tt == tt)
                         Nothing -> False
             _ -> False
@@ -283,7 +291,7 @@ elevatedTests =
         )
     ,
         ( "elevated in-kernel declSizeVariances infers covariant SNat, contravariant Stream, and irrelevant CoBox"
-        , let streamDecl = MkCoDecl [KTy TSize] [MkCon [SField TMultMany (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n0) (TCon n0))]]
+        , let streamDecl = MkCoDecl [kVal TSize] [MkCon [SField TMultMany (TDelayed SortSize (TTm (EMatch Matchable)) (TVar n0) (TCon n0))]]
            in case sizedCoreSig of
                 (snatDecl : coboxDecl : []) ->
                     declSizeVariances snatDecl == [Pos]
@@ -297,20 +305,20 @@ elevatedTests =
               mkDelay =
                 ETLam
                     ModeP
-                    (KTy TSize)
+                    (kVal TSize)
                     ( EDelay
                         SortSize
                         (TVar n0)
                         (TCon n0)
-                        (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (ECon n0 n0 [TVar n1] [] [] [] [])))
+                        (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (ECon n0 n0 [TVar n1] [] [] [] [])))
                     )
               subDelay =
                 ETLam
                     ModeP
-                    (KTy TSize)
+                    (kVal TSize)
                     ( ETLam
                         ModeP
-                        (KTy TSize)
+                        (kVal TSize)
                         ( ESizeOrdLam
                             (TSizeLe SortSize (TVar n0) (TVar n1))
                             ( ELam
@@ -341,7 +349,7 @@ elevatedTests =
             ( ELam
                 ModeP
                 TMultMany
-                (TArr ModeL uFlag TMultMany TMatchability TMatchability)
+                (tArrLifted ModeL uFlag TMultMany TMatchability TMatchability)
                 (ECast (EVar n0) (CoArr ModeP uFlag (CoRefl TMultMany) (CoRefl TMatchability) (CoRefl TMatchability)))
             )
         )
@@ -402,10 +410,10 @@ elevatedTests =
               -- Constant finite Stream at any size i: MkStream @i Matchable (delay @i (\@j ev -> MkStream @j ...))
               mkStreamAt =
                 EFix
-                    (TAll ModeP uFlag (KTy TSize) (TApp (TCon n5) (TVar n0)))
+                    (TAll ModeP uFlag (kVal TSize) (TApp (TCon n5) (TVar n0)))
                     ( ETLam
                         ModeP
-                        (KTy TSize)
+                        (kVal TSize)
                         ( ECon
                             n5
                             n0
@@ -420,7 +428,7 @@ elevatedTests =
                                 (TCon n5)
                                 ( ETLam
                                     ModeP
-                                    (KTy TSize)
+                                    (kVal TSize)
                                     ( ESizeOrdLam
                                         (TSizeLt SortSize (TVar n0) (TVar n1))
                                         (ETApp (EVar n3) (TVar n1))
@@ -457,10 +465,10 @@ elevatedTests =
         , let s0 = TSize0
               mkStreamAt =
                 EFix
-                    (TAll ModeP uFlag (KTy TSize) (TApp (TCon n5) (TVar n0)))
+                    (TAll ModeP uFlag (kVal TSize) (TApp (TCon n5) (TVar n0)))
                     ( ETLam
                         ModeP
-                        (KTy TSize)
+                        (kVal TSize)
                         ( ECon
                             n5
                             n0
@@ -475,7 +483,7 @@ elevatedTests =
                                 (TCon n5)
                                 ( ETLam
                                     ModeP
-                                    (KTy TSize)
+                                    (kVal TSize)
                                     ( ESizeOrdLam
                                         (TSizeLt SortSize (TVar n0) (TVar n1))
                                         (ETApp (EVar n3) (TVar n1))
@@ -500,7 +508,7 @@ elevatedTests =
                         (TCon n5)
                         ( ETLam
                             ModeP
-                            (KTy TSize)
+                            (kVal TSize)
                             ( ESizeOrdLam
                                 (TSizeLt SortExtSize (TVar n0) (TSizeFin (TVar n1)))
                                 (ETApp mkStreamAt (TVar n1))
@@ -562,7 +570,7 @@ elevatedTests =
                     [TagTyK, TagCo, TagTm]
                     [TSize0]
                     [RASizeOrd (SOrdFinLt (SOrdUpLt TSize0))]
-                    [EDelay SortExtSize (TSizeFin (TVar n0)) (TCon n5) (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortExtSize (TVar n0) (TSizeFin (TVar n1))) (ECon n5 n0 [TVar n1] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n1) (TCon n5) (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))])))]
+                    [EDelay SortExtSize (TSizeFin (TVar n0)) (TCon n5) (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortExtSize (TVar n0) (TSizeFin (TVar n1))) (ECon n5 n0 [TVar n1] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n1) (TCon n5) (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))])))]
               -- 1. SubCov on MkCoDecl (CoBox) must fail
               r1 = rejects sizedPhase2Sig (ECoerceSize cobox1 (SubCov SortSize n4 [] [TMatchability] s1 (TSizeUp s1) (SOrdLtToLe (SOrdUpLt s1))))
               -- 2. SubContra on MkDecl (SNat) must fail
@@ -582,11 +590,11 @@ elevatedTests =
               -- 9. ECloseCo on covariant coinductive BadCoPos must fail
               r9 = rejects sizedPhase2Sig (ECloseCo extTgtOnBadCoPos badCoPosBody)
               -- 10. ECloseCo with CCSlotFresh on field mentioning s (ExtStream tail) must fail
-              r10 = rejects sizedPhase2Sig (ECloseCo extTgtBadPlan (ECon n6 n0 [TSizeFin (TVar n0)] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortExtSize (TSizeFin (TVar n0)) (TCon n5) (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortExtSize (TVar n0) (TSizeFin (TVar n1))) (ECon n5 n0 [TVar n1] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n1) (TCon n5) (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))])))]))
+              r10 = rejects sizedPhase2Sig (ECloseCo extTgtBadPlan (ECon n6 n0 [TSizeFin (TVar n0)] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortExtSize (TSizeFin (TVar n0)) (TCon n5) (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortExtSize (TVar n0) (TSizeFin (TVar n1))) (ECon n5 n0 [TVar n1] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n1) (TCon n5) (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))])))]))
               -- 11. ECloseCo on BadCoEx (existential size bound mentioning s) must fail
               r11 = rejects sizedPhase2Sig (ECloseCo extTgtOnBadCoEx badCoExBody)
               -- 12. ECloseCo on non-ExtSize parameter (Stream :: Size -> Type) must fail
-              r12 = rejects sizedPhase2Sig (ECloseCo extTgtOnSizeParam (ECon n5 n0 [TVar n0] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n0) (TCon n5) (ETLam ModeP (KTy TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))]))
+              r12 = rejects sizedPhase2Sig (ECloseCo extTgtOnSizeParam (ECon n5 n0 [TVar n0] [TagTm, TagTm] [] [] [EMatch Matchable, EDelay SortSize (TVar n0) (TCon n5) (ETLam ModeP (kVal TSize) (ESizeOrdLam (TSizeLt SortSize (TVar n0) (TVar n1)) (EVar n0)))]))
            in r1 && r2 && r3 && r4 && r5 && r6 && r7 && r8 && r9 && r10 && r11 && r12
         )
     ]

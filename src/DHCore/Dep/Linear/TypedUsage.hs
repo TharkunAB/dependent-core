@@ -68,6 +68,7 @@ import DHCore.Dep.Context (
     subMultEnds,
     typeOfD,
  )
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Fresh (LetIndexOk (..))
 import DHCore.Dep.Linear.Bridge (subLevel (..))
 import DHCore.Dep.Linear.Mult
@@ -98,15 +99,20 @@ import DHCore.Dep.Linear.Usage (
     zeroCtxLen,
  )
 import DHCore.Dep.Prim (PrimLit, PrimTy (PInt), litType)
-import DHCore.Dep.Retained (mkRetFun)
-import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), NonVanillaRetSlots (..), Sig, Slot (..), galtRTy, galtTy, slotOrder)
+import DHCore.Dep.Retained (mkRetFun (..))
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), NonVanillaRetSlots (..), Sig, Slot (..), galtRTy, galtTyH (..), slotOrder)
 import DHCore.Dep.Syntax (
     Arg (..),
     Expr (..),
+    KTyClass (..),
+    Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     altTy,
     instCo (..),
     instRCo (..),
@@ -138,6 +144,7 @@ import DHCore.Dep.Typing (
     LookupEntry,
     PackedWitness,
     RCoHas,
+    RuntimeType (..),
     SlotMultsOk,
     SlotsOk,
     SlotsOkM (..),
@@ -147,6 +154,7 @@ import DHCore.Dep.Typing (
  )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 {- Note [HasType-layered graded usage checking]
@@ -252,21 +260,21 @@ data TypedSlotsUsageOk sig g slots xs kos es env delta where
 
 -- | Graded usage checking for ordinary case alternatives matching 'AltsOk'.
 type TypedAltsUsageOk ::
-    Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> UsageCtx -> Type
-data TypedAltsUsageOk sig g q alts cs ts r delta where
+    Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Ty -> UsageCtx -> Type
+data TypedAltsUsageOk sig g q alts cs ts hr r delta where
     TAUEmpty ::
         BotFreeCtx delta ->
         SameLen g delta ->
-        TypedAltsUsageOk sig g q [] [] ts r delta
+        TypedAltsUsageOk sig g q [] [] ts hr r delta
     TAUOne ::
         SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
-        TypedUsageOk sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) delta ->
-        TypedAltsUsageOk sig g q [alt] [MkCon slots] ts r delta
+        TypedUsageOk sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) delta ->
+        TypedAltsUsageOk sig g q [alt] [MkCon slots] ts hr r delta
     TAUCons ::
         SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
-        TypedUsageOk sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) deltaAlt ->
-        TypedAltsUsageOk sig g q (a2 : alts) (c2 : cs) ts r deltaRest ->
-        TypedAltsUsageOk sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts r (supCtx deltaAlt deltaRest)
+        TypedUsageOk sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) deltaAlt ->
+        TypedAltsUsageOk sig g q (a2 : alts) (c2 : cs) ts hr r deltaRest ->
+        TypedAltsUsageOk sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts hr r (supCtx deltaAlt deltaRest)
 
 -- | Graded usage checking for retained case alternatives matching 'AltsROk'.
 type TypedAltsRUsageOk ::
@@ -355,9 +363,10 @@ data TypedUsageOk sig g e a delta where
     TUOLam ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
+        Is h2 ->
         TypedUsageOk sig (ETerm a : g) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        TypedUsageOk sig g (ELam tm mp a b) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r)) delta
+        TypedUsageOk sig g (ELam tm mp a b) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy r)) delta
     TUOLamR ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
@@ -367,7 +376,7 @@ data TypedUsageOk sig g e a delta where
     TUOApp ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
-        TypedUsageOk sig g f (TArr tm mf mp a b) df ->
+        TypedUsageOk sig g f (TArr tm mf mp h1 h2 a b) df ->
         TypedUsageOk sig g e a de ->
         TypedUsageOk sig g (EApp f e) b (addCtx df (scaleCtx pm de))
     TUOAppR ::
@@ -430,7 +439,7 @@ data TypedUsageOk sig g e a delta where
         Is pm ->
         MultOfTy (lenCtx g) q pm ->
         TypedUsageOk sig g producer (TSolo a) dp ->
-        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted h2 a r) da ->
         TypedUsageOk sig g (ECaseSolo producer arm) r (addCtx da (scaleCtx pm dp))
     TUOCaseMatch ::
         Is q ->
@@ -448,7 +457,7 @@ data TypedUsageOk sig g e a delta where
         MultOfTy (lenCtx g) q qm ->
         LookupAlg sig d ks cs ->
         TypedUsageOk sig g scrut (tConApp d ts) ds ->
-        TypedAltsUsageOk sig g q alts cs ts r da ->
+        TypedAltsUsageOk sig g q alts cs ts hr r da ->
         TypedUsageOk sig g (ECase q scrut r alts) r (addCtx (scaleCtx qm ds) da)
     TUOCaseR ::
         Is qm ->
@@ -490,13 +499,13 @@ data TypedUsageOk sig g e a delta where
     TUOUnpackCase ::
         LookupAlg sig d ks cs ->
         TypedUsageOk sig g pkg (TExists f k (tConApp d ts)) dp ->
-        TypedAltsUsageOk sig (EType k : g) TMultMany arms cs ts (shiftTy Zero r) (d0 : da) ->
+        TypedAltsUsageOk sig (EType k : g) TMultMany arms cs ts hr (shiftTy Zero r) (d0 : da) ->
         SubUsage d0 UZero ->
         TypedUsageOk sig g (EUnpackCase (TExists f k (tConApp d ts)) pkg r arms) r (addCtx (scaleCtx MMany dp) da)
     TUOUnpackNested ::
         LookupAlg sig d ks cs ->
         TypedUsageOk sig g pkg (TExists f k1 (TExists h k2 (tConApp d ts))) dp ->
-        TypedAltsUsageOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
+        TypedAltsUsageOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts hr (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
         SubUsage d0 UZero ->
         SubUsage d1 UZero ->
         TypedUsageOk sig g (EUnpackNested (TExists f k1 (TExists h k2 (tConApp d ts))) pkg r arms) r (addCtx (scaleCtx MMany dp) da)
@@ -513,7 +522,7 @@ data TypedUsageOk sig g e a delta where
         LookupAlg sig d ks cs ->
         TypedUsageOk sig g orig (TExists f k (tConApp d ts)) dorig ->
         TypedUsageOk sig g cur (TExists f k (tConApp d ts)) dp ->
-        TypedAltsUsageOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
+        TypedAltsUsageOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) hr (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
         SubUsage d1 UZero ->
         TypedUsageOk sig g (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r (addCtx (scaleCtx MMany dp) (addCtx da (scaleUCtx d0 dorig)))
     TUOAbsurd ::
@@ -556,13 +565,13 @@ typedSlotsUsageBF (TSUField (Is m) _ de dr) =
         (typedSlotsUsageBF dr)
 
 -- | Length invariant of 'TypedAltsUsageOk'.
-typedAltsUsageLen :: TypedAltsUsageOk sig g q alts cs ts r delta -> SameLen g delta
+typedAltsUsageLen :: TypedAltsUsageOk sig g q alts cs ts hr r delta -> SameLen g delta
 typedAltsUsageLen (TAUEmpty _ sl) = sl
 typedAltsUsageLen (TAUOne _ d) = typedUsageLen d
 typedAltsUsageLen (TAUCons _ d dr) = supCtxLen (typedUsageLen d) (typedAltsUsageLen dr)
 
 -- | 'BotFreeCtx' invariant of 'TypedAltsUsageOk'.
-typedAltsUsageBF :: TypedAltsUsageOk sig g q alts cs ts r delta -> BotFreeCtx delta
+typedAltsUsageBF :: TypedAltsUsageOk sig g q alts cs ts hr r delta -> BotFreeCtx delta
 typedAltsUsageBF (TAUEmpty bf _) = bf
 typedAltsUsageBF (TAUOne _ d) = typedUsageBF d
 typedAltsUsageBF (TAUCons _ d dr) =
@@ -628,7 +637,7 @@ typedUsageLen (TUOMultMul dp dq) = addCtxLen (typedUsageLen dp) (typedUsageLen d
 typedUsageLen (TUOLit (Is g)) = zeroCtxLen g
 typedUsageLen (TUOIntAdd left right) =
     addCtxLen (scaleCtxLen MMany (typedUsageLen left)) (scaleCtxLen MMany (typedUsageLen right))
-typedUsageLen (TUOLam _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
+typedUsageLen (TUOLam _ _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOLamR _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOApp (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
 typedUsageLen (TUOAppR (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
@@ -690,7 +699,7 @@ typedUsageBF (TUOIntAdd left right) =
         (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen left))) (scaleCtxLen MMany (typedUsageLen right)))
         (scaleCtxBF MMany (typedUsageBF left))
         (scaleCtxBF MMany (typedUsageBF right))
-typedUsageBF (TUOLam _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
+typedUsageBF (TUOLam _ _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOLamR _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOApp (Is pm) _ df de) =
     addCtxBF
@@ -794,8 +803,9 @@ data IsAbsurdBranch (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) where
     ABLams ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
+        Is h2 ->
         IsAbsurdBranch sig (ETerm a : g) body b ->
-        IsAbsurdBranch sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        IsAbsurdBranch sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))
     ABLamR ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
@@ -836,10 +846,11 @@ instantiateAbsurd ::
     SameLen g delta ->
     TypedUsageOk sig g e a delta
 instantiateAbsurd _ _ _ (ABAbsurd c ap) bf sl = TUOAbsurd c ap bf sl
-instantiateAbsurd g (ELam _ _ a body) delta (ABLams (Is pm) eq ab) bf sl =
+instantiateAbsurd g (ELam _ _ a body) delta (ABLams (Is pm) eq ih2 ab) bf sl =
     TUOLam
         (Is pm)
         eq
+        ih2
         (instantiateAbsurd (ETerm a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SameLenCons (ETerm a) (UMult pm) sl))
         (SUMult SMRefl)
 instantiateAbsurd g (ELamR _ _ _ a body) delta (ABLamR (Is pm) eq ab) bf sl =
@@ -874,32 +885,32 @@ instantiateAbsurd g (ESubMult e0 _) delta (ABSubMult s ab) bf sl =
     TUOSubMult s (instantiateAbsurd g e0 delta ab bf sl)
 
 -- | First-order witness that all ordinary case alternatives are absurd.
-data AllAbsurdAlts (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) where
-    AAEmpty :: AllAbsurdAlts sig g q [] [] ts r
+data AllAbsurdAlts (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) where
+    AAEmpty :: AllAbsurdAlts sig g q [] [] ts hr r
     AAOne ::
         SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
-        IsAbsurdBranch sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        AllAbsurdAlts sig g q [alt] [MkCon slots] ts r
+        IsAbsurdBranch sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        AllAbsurdAlts sig g q [alt] [MkCon slots] ts hr r
     AACons ::
         SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
-        IsAbsurdBranch sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        AllAbsurdAlts sig g q (a2 : alts) (c2 : cs) ts r ->
-        AllAbsurdAlts sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts r
+        IsAbsurdBranch sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        AllAbsurdAlts sig g q (a2 : alts) (c2 : cs) ts hr r ->
+        AllAbsurdAlts sig g q (alt : a2 : alts) (MkCon slots : c2 : cs) ts hr r
 
 -- | Checked output of ordinary case alternatives.
-data CheckedTypedAlts (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) where
+data CheckedTypedAlts (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) where
     CheckedTypedAlts ::
         foreach (delta :: UsageCtx) ->
-        TypedAltsUsageOk sig g q alts cs ts r delta ->
-        CheckedTypedAlts sig g q alts cs ts r
+        TypedAltsUsageOk sig g q alts cs ts hr r delta ->
+        CheckedTypedAlts sig g q alts cs ts hr r
 
 -- | Instantiate all-absurd ordinary alternatives at a target 'BotFreeCtx' usage.
 instantiateAbsurdAlts ::
     foreach (g :: List Entry) (alts :: List Expr) (delta :: UsageCtx) ->
-    AllAbsurdAlts sig g q alts cs ts r ->
+    AllAbsurdAlts sig g q alts cs ts hr r ->
     BotFreeCtx delta ->
     SameLen g delta ->
-    CheckedTypedAlts sig g q alts cs ts r
+    CheckedTypedAlts sig g q alts cs ts hr r
 instantiateAbsurdAlts _ [] delta AAEmpty bf sl = CheckedTypedAlts delta (TAUEmpty bf sl)
 instantiateAbsurdAlts g [alt] delta (AAOne sm ab) bf sl =
     CheckedTypedAlts delta (TAUOne sm (instantiateAbsurd g alt delta ab bf sl))
@@ -992,20 +1003,20 @@ toConcreteUsage g e (URAbsurd ia ab) =
     ConcreteUsage ia (zeroCtx g) (instantiateAbsurd g e (zeroCtx g) ab (zeroCtxBF g) (zeroCtxLen g))
 
 -- | Intermediate result of checking ordinary alternatives.
-data AltsRes (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) where
+data AltsRes (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) where
     ARConcrete ::
         foreach (delta :: UsageCtx) ->
-        TypedAltsUsageOk sig g q alts cs ts r delta ->
-        AltsRes sig g q alts cs ts r
+        TypedAltsUsageOk sig g q alts cs ts hr r delta ->
+        AltsRes sig g q alts cs ts hr r
     ARAllAbsurd ::
-        AllAbsurdAlts sig g q alts cs ts r ->
-        AltsRes sig g q alts cs ts r
+        AllAbsurdAlts sig g q alts cs ts hr r ->
+        AltsRes sig g q alts cs ts hr r
 
 -- | Realize an 'AltsRes' at 'zeroCtx' when every branch is absurd.
 toConcreteAlts ::
     foreach (g :: List Entry) (alts :: List Expr) ->
-    AltsRes sig g q alts cs ts r ->
-    CheckedTypedAlts sig g q alts cs ts r
+    AltsRes sig g q alts cs ts hr r ->
+    CheckedTypedAlts sig g q alts cs ts hr r
 toConcreteAlts _ _ (ARConcrete delta u) = CheckedTypedAlts delta u
 toConcreteAlts g alts (ARAllAbsurd aa) = instantiateAbsurdAlts g alts (zeroCtx g) aa (zeroCtxBF g) (zeroCtxLen g)
 
@@ -1049,23 +1060,23 @@ data CheckedTypedUsage (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) wher
         CheckedTypedUsage sig g e a
 
 -- | The checked scrutinee and alternatives at the same constructor arguments.
-type CheckedOrdinaryCaseUsage :: Sig -> List Entry -> Ty -> Expr -> Nat -> List Ty -> List Expr -> List Con -> Ty -> Type
-data CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r where
+type CheckedOrdinaryCaseUsage :: Sig -> List Entry -> Ty -> Expr -> Nat -> List Ty -> List Expr -> List Con -> Ty -> Ty -> Type
+data CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs hr r where
     CheckedOrdinaryCaseUsage ::
-        forall {sig} {g} {q} {scrut} {d} {ts} {alts} {cs} {r}.
+        forall {sig} {g} {q} {scrut} {d} {ts} {alts} {cs} {hr} {r}.
         foreach (grade :: Mult) (ds :: UsageCtx) (da :: UsageCtx) ->
         MultOfTy (lenCtx g) q grade ->
         TypedUsageOk sig g scrut (tConApp d ts) ds ->
-        TypedAltsUsageOk sig g q alts cs ts r da ->
-        CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r
+        TypedAltsUsageOk sig g q alts cs ts hr r da ->
+        CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs hr r
 
 -- | Check a case's grade, scrutinee, and alternatives at the typed parameters.
 checkOrdinaryCaseUsage ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (scrut :: Expr) (alts :: List Expr) ->
     LookupAlg sig d ks cs ->
     HasType sig g scrut (tConApp d ts) ->
-    AltsOk sig g q alts cs ts r ->
-    Maybe (CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs r)
+    AltsOk sig g q alts cs ts hr r ->
+    Maybe (CheckedOrdinaryCaseUsage sig g q scrut d ts alts cs hr r)
 checkOrdinaryCaseUsage sig g q scrut alts _ scrutTy altsTy = case parseMultAt (lenCtx g) q of
     Just (ParsedMult grade parsed) -> case checkTypedUsageRes sig g scrut scrutTy of
         Just result -> case toConcreteUsage g scrut result of
@@ -1133,7 +1144,7 @@ checkTypedSlots sig g (SPrimField _ : slots) xs kos (e : es) env (SlotsPrim de r
                 Just (CheckedTypedSlots dR uR) -> Just (CheckedTypedSlots (addCtx (scaleCtx MMany dE) dR) (TSUPrim uE uR))
                 Nothing -> Nothing
         Nothing -> Nothing
-checkTypedSlots sig g (SField mp _ : slots) xs kos (e : es) env (SlotsField de rest) =
+checkTypedSlots sig g (SField mp _ : slots) xs kos (e : es) env (SlotsField _ de rest) =
     case parseMultAt (lenCtx g) (substParamsD Zero env mp) of
         Just (ParsedMult m eq) -> case checkTypedUsageRes sig g e de of
             Just ur -> case toConcreteUsage g e ur of
@@ -1147,8 +1158,8 @@ checkTypedSlots sig g (SField mp _ : slots) xs kos (e : es) env (SlotsField de r
 -- | Check ordinary case alternatives structurally along 'AltsOk', aligning absurd branches.
 checkTypedAlts ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsOk sig g q alts cs ts r ->
-    Maybe (AltsRes sig g q alts cs ts r)
+    AltsOk sig g q alts cs ts hr r ->
+    Maybe (AltsRes sig g q alts cs ts hr r)
 checkTypedAlts _ _ [] AltsNil = Just (ARAllAbsurd AAEmpty)
 checkTypedAlts sig g (alt : restAlts) (AltsCons sm dAlt restOk) = case restOk of
     AltsNil -> case restAlts of
@@ -1296,22 +1307,27 @@ checkTypedUsageRes sig g e d = case e of
     ELit l -> case d of
         TyLit -> Just (URConcrete (Is (TPrim (litType l))) (zeroCtx g) (TUOLit (Is g)))
     ELam tm mp a body -> case d of
-        TyLam _ _ db _ -> case parseMultAt (lenCtx g) mp of
-            Just (ParsedMult pm eq) -> case checkTypedUsageRes sig (ETerm a : g) body db of
-                Just (URAbsurd (Is b) ab) ->
-                    Just (URAbsurd (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))) (ABLams (Is pm) eq ab))
-                Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 (UMult pm) of
-                    Just sub ->
-                        Just
-                            ( URConcrete
-                                (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)))
-                                db'
-                                (TUOLam (Is pm) eq uB sub)
-                            )
+        TyLam _ _ ka db _ (RuntimeType _ kb) -> case kindOfD sig g a ka of
+            Is (KTy KClassSort h1) -> case eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+                Just Refl -> case parseMultAt (lenCtx g) mp of
+                    Just (ParsedMult pm eq) -> case checkTypedUsageRes sig (ETerm a : g) body db of
+                        Just (URAbsurd (Is b) ab) -> case kindOfD sig g (lowerTy b) kb of
+                            Is (KTy KClassSort h2) ->
+                                Just (URAbsurd (Is (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b))) (ABLams (Is pm) eq (Is h2) ab))
+                        Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 (UMult pm) of
+                            Just sub -> case kindOfD sig g (lowerTy b) kb of
+                                Is (KTy KClassSort h2) ->
+                                    Just
+                                        ( URConcrete
+                                            (Is (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b)))
+                                            db'
+                                            (TUOLam (Is pm) eq (Is h2) uB sub)
+                                        )
+                            Nothing -> Nothing
+                        Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
+                        Nothing -> Nothing
                     Nothing -> Nothing
-                Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
                 Nothing -> Nothing
-            Nothing -> Nothing
     ELamR tm vis mp a body -> case d of
         TyLamR _ _ _ db -> case parseMultAt (lenCtx g) mp of
             Just (ParsedMult pm eq) -> case checkTypedUsageRes sig (ERet a : g) body db of
@@ -1396,28 +1412,8 @@ checkTypedUsageRes sig g e d = case e of
                 Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
                 Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCast c uE))
                 Nothing -> Nothing
-        TyCastSolo dE c _ -> case coEnds sig g co c of
-            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
-                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
-                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCast c uE))
-                Nothing -> Nothing
-        TyCastPrim dE c -> case coEnds sig g co c of
-            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
-                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
-                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCast c uE))
-                Nothing -> Nothing
     ECastR e0 rco -> case d of
         TyCastR dE r _ -> case rcoEnds sig g rco r of
-            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
-                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCastR r ab))
-                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCastR r uE))
-                Nothing -> Nothing
-        TyCastRSolo dE r _ -> case rcoEnds sig g rco r of
-            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
-                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCastR r ab))
-                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCastR r uE))
-                Nothing -> Nothing
-        TyCastRPrim dE r -> case rcoEnds sig g rco r of
             Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
                 Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCastR r ab))
                 Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCastR r uE))
@@ -1647,6 +1643,12 @@ checkTypedUsageRes sig g e d = case e of
     EForce _ _ _ -> Nothing
     ECoerceSize _ _ -> Nothing
     ECloseCo _ _ -> Nothing
+    EPrimOp1 _ _ _ -> Nothing
+    EPrimOp2 _ _ _ _ -> Nothing
+    EUTuple _ _ _ -> Nothing
+    ECaseUTuple _ _ _ -> Nothing
+    EUSum _ _ _ _ -> Nothing
+    ECaseUSum _ _ _ -> Nothing
     ETy _ -> case d of {}
 
 -- | Check graded usage over a verified 'HasType' derivation in context @g@.

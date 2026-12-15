@@ -12,7 +12,7 @@ import Data.Nat.Dependent (Nat (..))
 
 -- | Check the supplied vector signature, with or without a fixed element parameter.
 selectorTests :: Sig -> Ty -> Ty -> [(String, Bool)]
-selectorTests sig bool@(TCon bt) hidden@(TExists _ ki@(KTy (TCon nt)) (TApp vecAt (TVar Zero))) = case (tConSpine vecAt, wfSig sig) of
+selectorTests sig bool@(TCon bt) hidden@(TExists _ ki@(KTy (KClassVal _) (TCon nt)) (TApp vecAt (TVar Zero))) = case (tConSpine vecAt, wfSig sig) of
     (IsConSpine vec params, Just ws) ->
         let one = Succ Zero
             ix = TVar one

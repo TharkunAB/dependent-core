@@ -64,7 +64,10 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..
 import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
+    SortTyCon (..),
     Ty (..),
     shiftE (..),
     tConSpine (..),
@@ -146,7 +149,7 @@ type ParamEnv = List (Maybe Nat)
 -- | Build 'ParamEnv' in de Bruijn telescope order alongside a 'KType' counter.
 paramEnvAcc :: ParamEnv -> Nat -> List Kind -> ParamEnv
 paramEnvAcc acc _ [] = acc
-paramEnvAcc acc k (KType : ks) = paramEnvAcc (Just k : acc) (Succ k) ks
+paramEnvAcc acc k (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) = paramEnvAcc (Just k : acc) (Succ k) ks
 paramEnvAcc acc k (_ : ks) = paramEnvAcc (Nothing : acc) k ks
 
 -- | The de Bruijn 'ParamEnv' of a declaration's parameter kinds.
@@ -156,7 +159,7 @@ paramEnv ks = paramEnvAcc [] Zero ks
 -- | Count the 'KType' parameters of a declaration.
 countTypeParams :: List Kind -> Nat
 countTypeParams [] = Zero
-countTypeParams (KType : ks) = Succ (countTypeParams ks)
+countTypeParams (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) = Succ (countTypeParams ks)
 countTypeParams (_ : ks) = countTypeParams ks
 
 {- | Reject synthetic 'ETy' heads (including under 'ECast'/'ECastR') inside
@@ -189,6 +192,12 @@ noTopETy (EMultMul _ _) = True
 noTopETy (ELam _ _ _ _) = True
 noTopETy (ELamR _ _ _ _ _) = True
 noTopETy (EIntAdd _ _ _) = True
+noTopETy (EPrimOp1 _ _ _) = True
+noTopETy (EPrimOp2 _ _ _ _) = True
+noTopETy (EUTuple _ _ _) = True
+noTopETy (ECaseUTuple _ _ _) = True
+noTopETy (EUSum _ _ _ _) = True
+noTopETy (ECaseUSum _ _ _) = True
 noTopETy (EApp _ _) = True
 noTopETy (ETLam _ _ _) = True
 noTopETy (ETApp _ _) = True
@@ -243,6 +252,12 @@ checkNoTopETy (EMultMul _ _) = Just Refl
 checkNoTopETy (ELam _ _ _ _) = Just Refl
 checkNoTopETy (ELamR _ _ _ _ _) = Just Refl
 checkNoTopETy (EIntAdd _ _ _) = Just Refl
+checkNoTopETy (EPrimOp1 _ _ _) = Just Refl
+checkNoTopETy (EPrimOp2 _ _ _ _) = Just Refl
+checkNoTopETy (EUTuple _ _ _) = Just Refl
+checkNoTopETy (ECaseUTuple _ _ _) = Just Refl
+checkNoTopETy (EUSum _ _ _ _) = Just Refl
+checkNoTopETy (ECaseUSum _ _ _) = Just Refl
 checkNoTopETy (EApp _ _) = Just Refl
 checkNoTopETy (ETLam _ _ _) = Just Refl
 checkNoTopETy (ETApp _ _) = Just Refl
@@ -297,6 +312,12 @@ noTopETyShift _ (EMultMul _ _) _ = Refl
 noTopETyShift _ (ELam _ _ _ _) _ = Refl
 noTopETyShift _ (ELamR _ _ _ _ _) _ = Refl
 noTopETyShift _ (EIntAdd _ _ _) _ = Refl
+noTopETyShift _ (EPrimOp1 _ _ _) _ = Refl
+noTopETyShift _ (EPrimOp2 _ _ _ _) _ = Refl
+noTopETyShift _ (EUTuple _ _ _) _ = Refl
+noTopETyShift _ (ECaseUTuple _ _ _) _ = Refl
+noTopETyShift _ (EUSum _ _ _ _) _ = Refl
+noTopETyShift _ (ECaseUSum _ _ _) _ = Refl
 noTopETyShift _ (EApp _ _) _ = Refl
 noTopETyShift _ (ETLam _ _ _) _ = Refl
 noTopETyShift _ (ETApp _ _) _ = Refl
@@ -344,7 +365,7 @@ data DeclBoundTy bound t where
         DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TArr tm mf mp a b)
+        DeclBoundTy bound (TArr tm mf mp h1 h2 a b)
     DBPi ::
         DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
@@ -354,7 +375,7 @@ data DeclBoundTy bound t where
         DeclBoundTy bound mf ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TAll tm mf (KTy a) b)
+        DeclBoundTy bound (TAll tm mf (KTy (KClassVal h) a) b)
     DBCoArr ::
         DeclBoundTy bound t1 ->
         DeclBoundTy bound t2 ->
@@ -391,8 +412,8 @@ data DeclBoundTys bound ts where
 -- | Witness that a kind belongs to the Slice 10a-1 declaration grammar below @bound@.
 type DeclBoundKind :: Nat -> Kind -> Type
 data DeclBoundKind bound k where
-    DBKType :: DeclBoundKind bound KType
-    DBKTy :: DeclBoundTy bound a -> DeclBoundKind bound (KTy a)
+    DBKType :: DeclBoundKind bound (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+    DBKTy :: DeclBoundTy bound a -> DeclBoundKind bound (KTy (KClassVal h) a)
 
 -- | Every parameter kind of a declaration satisfies 'DeclBoundKind' below @bound@.
 type LogicalParamKinds :: Nat -> List Kind -> Type
@@ -423,8 +444,20 @@ checkDeclBoundTy bound (TMultMul p q) = case checkDeclBoundTy bound p of
         Nothing -> Nothing
         Just dq -> Just (DBMultMul dp dq)
 checkDeclBoundTy _ (TPrim _) = Just DBPrim
+checkDeclBoundTy _ TSort = Nothing
+checkDeclBoundTy _ (TTypeHead _ _) = Nothing
+checkDeclBoundTy _ TRuntimeRep = Nothing
+checkDeclBoundTy _ TLevity = Nothing
+checkDeclBoundTy _ (TLevVal _) = Nothing
+checkDeclBoundTy _ (TRepBoxed _) = Nothing
+checkDeclBoundTy _ (TRepScalar _) = Nothing
+checkDeclBoundTy _ (TRepTuple _) = Nothing
+checkDeclBoundTy _ (TRepSum _) = Nothing
+checkDeclBoundTy _ (TStatePrim _) = Nothing
+checkDeclBoundTy _ (TUnboxedTuple _ _) = Nothing
+checkDeclBoundTy _ (TUnboxedSum _ _) = Nothing
 checkDeclBoundTy _ (TSolo _) = Nothing
-checkDeclBoundTy bound (TArr _ mf mp a b) = case checkDeclBoundTy bound mf of
+checkDeclBoundTy bound (TArr _ mf mp _ _ a b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound mp of
         Nothing -> Nothing
@@ -440,15 +473,14 @@ checkDeclBoundTy bound (TPi _ _ mp a b) = case checkDeclBoundTy bound mp of
         Just da -> case checkDeclBoundTy bound b of
             Nothing -> Nothing
             Just db -> Just (DBPi dmp da db)
-checkDeclBoundTy bound (TAll _ mf (KTy a) b) = case checkDeclBoundTy bound mf of
+checkDeclBoundTy bound (TAll _ mf (KTy (KClassVal _) a) b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound a of
         Nothing -> Nothing
         Just da -> case checkDeclBoundTy bound b of
             Nothing -> Nothing
             Just db -> Just (DBAllIdx dmf da db)
-checkDeclBoundTy _ (TAll _ _ KType _) = Nothing
-checkDeclBoundTy _ (TAll _ _ (KUnboxed _) _) = Nothing
+checkDeclBoundTy _ (TAll _ _ (KTy KClassSort _) _) = Nothing
 checkDeclBoundTy _ (TAll _ _ (KFun _ _ _) _) = Nothing
 checkDeclBoundTy _ (TAll _ _ (KCoFun _ _ _) _) = Nothing
 checkDeclBoundTy bound (TCoArr _ _ t1 t2 b) = case checkDeclBoundTy bound t1 of
@@ -512,11 +544,11 @@ checkDeclBoundTys bound (t : ts) = case checkDeclBoundTy bound t of
 
 -- | Decide 'DeclBoundKind'.
 checkDeclBoundKind :: foreach (bound :: Nat) (k :: Kind) -> Maybe (DeclBoundKind bound k)
-checkDeclBoundKind _ KType = Just DBKType
-checkDeclBoundKind bound (KTy a) = case checkDeclBoundTy bound a of
+checkDeclBoundKind _ (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = Just DBKType
+checkDeclBoundKind _ (KTy KClassSort _) = Nothing
+checkDeclBoundKind bound (KTy (KClassVal _) a) = case checkDeclBoundTy bound a of
     Nothing -> Nothing
     Just da -> Just (DBKTy da)
-checkDeclBoundKind _ (KUnboxed _) = Nothing
 checkDeclBoundKind _ (KFun _ _ _) = Nothing
 checkDeclBoundKind _ (KCoFun _ _ _) = Nothing
 
@@ -539,11 +571,11 @@ data UniformSelfArgs d penv ks k ts where
     USAType ::
         Lookup penv x (Just k) ->
         UniformSelfArgs d penv ks (Succ k) ts ->
-        UniformSelfArgs d penv (KType : ks) k (TVar x : ts)
+        UniformSelfArgs d penv (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) k (TVar x : ts)
     USAIdx ::
         DeclBoundTy d arg ->
         UniformSelfArgs d penv ks k ts ->
-        UniformSelfArgs d penv (KTy a : ks) k (arg : ts)
+        UniformSelfArgs d penv (KTy (KClassVal h) a : ks) k (arg : ts)
 
 -- | Witness that datatype @d@ occurs only strictly positively in field type @t@.
 type StrictPosTy :: Nat -> List Kind -> ParamEnv -> Ty -> Type
@@ -560,7 +592,7 @@ data StrictPosTy d ks penv t where
         DeclBoundTy d mp ->
         DeclBoundTy d a ->
         StrictPosTy d ks penv b ->
-        StrictPosTy d ks penv (TArr tm mf mp a b)
+        StrictPosTy d ks penv (TArr tm mf mp h1 h2 a b)
     SPPi ::
         DeclBoundTy d mp ->
         DeclBoundTy d a ->
@@ -570,7 +602,7 @@ data StrictPosTy d ks penv t where
         DeclBoundTy d mf ->
         DeclBoundTy d a ->
         StrictPosTy d ks (Nothing : penv) b ->
-        StrictPosTy d ks penv (TAll tm mf (KTy a) b)
+        StrictPosTy d ks penv (TAll tm mf (KTy (KClassVal h) a) b)
     SPCoArr ::
         DeclBoundTy d t1 ->
         DeclBoundTy d t2 ->
@@ -593,7 +625,7 @@ data StrictPosSlots d ks penv slots where
     SPSExIdx ::
         DeclBoundTy d a ->
         StrictPosSlots d ks (Nothing : penv) slots ->
-        StrictPosSlots d ks penv (SEx (KTy a) : slots)
+        StrictPosSlots d ks penv (SEx (KTy (KClassVal h) a) : slots)
     SPSEq ::
         DeclBoundTy d l ->
         DeclBoundTy d r ->
@@ -680,12 +712,12 @@ checkUniformSelfArgs ::
     foreach (d :: Nat) (penv :: ParamEnv) (ks :: List Kind) (k :: Nat) (ts :: List Ty) ->
     Maybe (UniformSelfArgs d penv ks k ts)
 checkUniformSelfArgs _ _ [] _ [] = Just USANil
-checkUniformSelfArgs d penv (KType : ks) k (TVar x : ts) = case checkParamLookup penv x k of
+checkUniformSelfArgs d penv (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : ks) k (TVar x : ts) = case checkParamLookup penv x k of
     Nothing -> Nothing
     Just l -> case checkUniformSelfArgs d penv ks (Succ k) ts of
         Nothing -> Nothing
         Just rest -> Just (USAType l rest)
-checkUniformSelfArgs d penv (KTy _ : ks) k (arg : ts) = case checkDeclBoundTy d arg of
+checkUniformSelfArgs d penv (KTy (KClassVal _) _ : ks) k (arg : ts) = case checkDeclBoundTy d arg of
     Nothing -> Nothing
     Just da -> case checkUniformSelfArgs d penv ks k ts of
         Nothing -> Nothing
@@ -714,7 +746,7 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
     Nothing -> case checkSelfSpine d ks penv t (tConSpine t) Refl of
         Just sp -> Just sp
         Nothing -> case t of
-            TArr _ mf mp a b -> case checkDeclBoundTy d mf of
+            TArr _ mf mp _ _ a b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
                 Just dmf -> case checkDeclBoundTy d mp of
                     Nothing -> Nothing
@@ -730,7 +762,7 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
                     Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
                         Nothing -> Nothing
                         Just spb -> Just (SPPi dmp da spb)
-            TAll _ mf (KTy a) b -> case checkDeclBoundTy d mf of
+            TAll _ mf (KTy (KClassVal _) a) b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
                 Just dmf -> case checkDeclBoundTy d a of
                     Nothing -> Nothing
@@ -758,13 +790,12 @@ checkStrictPosSlots ::
     foreach (d :: Nat) (ks :: List Kind) (penv :: ParamEnv) (slots :: List Slot) ->
     Maybe (StrictPosSlots d ks penv slots)
 checkStrictPosSlots _ _ _ [] = Just SPSNil
-checkStrictPosSlots d ks penv (SEx (KTy a) : slots) = case checkDeclBoundTy d a of
+checkStrictPosSlots d ks penv (SEx (KTy (KClassVal _) a) : slots) = case checkDeclBoundTy d a of
     Nothing -> Nothing
     Just da -> case checkStrictPosSlots d ks (Nothing : penv) slots of
         Nothing -> Nothing
         Just rest -> Just (SPSExIdx da rest)
-checkStrictPosSlots _ _ _ (SEx KType : _) = Nothing
-checkStrictPosSlots _ _ _ (SEx (KUnboxed _) : _) = Nothing
+checkStrictPosSlots _ _ _ (SEx (KTy KClassSort _) : _) = Nothing
 checkStrictPosSlots _ _ _ (SEx (KFun _ _ _) : _) = Nothing
 checkStrictPosSlots _ _ _ (SEx (KCoFun _ _ _) : _) = Nothing
 checkStrictPosSlots d ks penv (SEq _ _ (MkEqn l r) : slots) = case checkDeclBoundTy d l of

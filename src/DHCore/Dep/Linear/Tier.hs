@@ -19,6 +19,7 @@ module DHCore.Dep.Linear.Tier (
 ) where
 
 import DHCore.Dep.Comb.Lambda (rtermToLam (..))
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Hilbert.Substructural (BinderOk (..), InTier (..))
 import DHCore.Dep.Hilbert.SubstructuralSyntax (boolToNatP (..), countFreeP (..), ltermToPTerm (..))
@@ -48,7 +49,7 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
  )
 import DHCore.Dep.Sig (Is (..), Sig)
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Expr (..), LevityVal (..), MatchFlag (..), SortTyCon (..), Ty (..), TypeHeadLifted, lowerTy (..))
 import DHCore.Dep.Typing (Entry (..), LookupEntry (..))
 import Data.Kind (Type)
 import Data.Logic.Hilbert.Dependent (PTerm, Tier (..))
@@ -69,17 +70,17 @@ data LambdaUsage allowMany g e t d where
     LULam ::
         forall allowMany g e t d mode mp a body r use.
         foreach (p :: Mult) ->
-        (e ~ ELam mode mp a body, t ~ TArr mode (TTm (EMatch Unmatchable)) mp a (lowerTy r)) =>
+        (e ~ ELam mode mp a body, t ~ TArr mode (TTm (EMatch Unmatchable)) mp TypeHeadLifted TypeHeadLifted a (lowerTy r)) =>
         LambdaMultiplicity allowMany mp p ->
         LambdaUsage allowMany (ETerm a : g) body r (use : d) ->
         SubUsage use (UMult p) ->
         LambdaUsage allowMany g e t d
     LUApp ::
-        forall allowMany g e t d f mode mf mp a arg df da.
+        forall allowMany g e t d f mode mf mp h1 h2 a arg df da.
         foreach (p :: Mult) ->
         (e ~ EApp f arg, d ~ addCtx df (scaleCtx p da)) =>
         LambdaMultiplicity allowMany mp p ->
-        LambdaUsage allowMany g f (TArr mode mf mp a t) df ->
+        LambdaUsage allowMany g f (TArr mode mf mp h1 h2 a t) df ->
         LambdaUsage allowMany g arg a da ->
         LambdaUsage allowMany g e t d
 
@@ -102,12 +103,14 @@ checkLambdaUsage ::
     TypedUsageOk sig g e a d ->
     Maybe (LambdaUsage allowMany g e a d)
 checkLambdaUsage _ (TUOVar _ _ at) = Just (LUVar at)
-checkLambdaUsage allowMany (TUOLam (Is p) mult body use) =
-    case selectLambdaMultiplicity allowMany mult of
+checkLambdaUsage allowMany (TUOLam (Is p) mult (Is h2) body use) =
+    case eqTy h2 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
         Nothing -> Nothing
-        Just allowed -> case checkLambdaUsage allowMany body of
-            Just checked -> Just (LULam p allowed checked use)
+        Just Refl -> case selectLambdaMultiplicity allowMany mult of
             Nothing -> Nothing
+            Just allowed -> case checkLambdaUsage allowMany body of
+                Just checked -> Just (LULam p allowed checked use)
+                Nothing -> Nothing
 checkLambdaUsage allowMany (TUOApp (Is p) mult f a) =
     case selectLambdaMultiplicity allowMany mult of
         Nothing -> Nothing
@@ -245,7 +248,7 @@ checkLambdaPort ::
     TypedUsageOk sig g e t d ->
     Maybe (usageAt x d :~: countUsage (countFreeP x (LambdaProjection sig e)))
 checkLambdaPort _ g x (EVar v) (TUOVar _ _ at) = Just (usageAtSingle g x v at)
-checkLambdaPort sig g x (ELam _ _ a b) (TUOLam _ _ body _) = case typedUsageLen body of
+checkLambdaPort sig g x (ELam _ _ a b) (TUOLam _ _ _ body _) = case typedUsageLen body of
     SameLenCons _ _ _ -> checkLambdaPort sig (ETerm a : g) (Succ x) b body
 checkLambdaPort sig g x (EApp f a) (TUOApp (Is m) _ df da) =
     let lf = typedUsageLen df

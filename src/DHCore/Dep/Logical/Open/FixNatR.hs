@@ -122,7 +122,7 @@ retLamsRedO sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB g sl body _ 
                                         Refl -> case dApp of
                                             TyAppR dLam _ -> case dLam of {}
                                             TyApp dLam du -> case dLam of
-                                                TyLam _ _ _ _ ->
+                                                TyLam _ _ _ _ _ _ ->
                                                     red0Expand
                                                         sig
                                                         rt
@@ -136,7 +136,7 @@ retLamsRedO sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB g sl body _ 
                                                             sks
                                                             skB
                                                             g'
-                                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u (wkSL w sl))
+                                                            (SLCons (RANom (CoRefl TMatchability)) u (wkSL w sl))
                                                             body
                                                             (preserveOpen sig g' ws (EApp (actEAt (lenEntries g') Zero (wkSL w sl) (ELam tm mp a (lamsE bs body))) u) dApp SBeta)
                                                             (h wd (Is u) du ru)
@@ -166,10 +166,10 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                 Is lbs -> case Is (ELamR tm vis mp (TCon d) (lamsE lbs cas)) of
                     Is rawLam -> case actEAtFix (lenEntries g) Zero sl a rawLam of
                         Refl -> case Is (actEAt (lenEntries g) Zero sl f) of
-                            Is fix -> case actEAtLamR (lenEntries g) Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix sl) tm vis mp (TCon d) (lamsE lbs cas) of
-                                Refl -> case actTyAtTCon (lenEntries g) Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix sl) d of
-                                    Refl -> case Is (actTyAt (lenEntries g) Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix sl) mp) of
-                                        Is unfoldMult -> case Is (actEAt (lenEntries g) (Succ Zero) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix sl) (lamsE lbs cas)) of
+                            Is fix -> case actEAtLamR (lenEntries g) Zero (SLCons (RANom (CoRefl TMatchability)) fix sl) tm vis mp (TCon d) (lamsE lbs cas) of
+                                Refl -> case actTyAtTCon (lenEntries g) Zero (SLCons (RANom (CoRefl TMatchability)) fix sl) d of
+                                    Refl -> case Is (actTyAt (lenEntries g) Zero (SLCons (RANom (CoRefl TMatchability)) fix sl) mp) of
+                                        Is unfoldMult -> case Is (actEAt (lenEntries g) (Succ Zero) (SLCons (RANom (CoRefl TMatchability)) fix sl) (lamsE lbs cas)) of
                                             Is body ->
                                                 RedArrO
                                                     (Is (ELamR tm vis unfoldMult (TCon d) body))
@@ -177,13 +177,13 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                                                     ( \wd (Is u) dApp ru -> case wd of
                                                         World we _ _ _ -> case worldWk wd of
                                                             Is w -> case worldTarget g wd of
-                                                                Is g' -> case wkActE g Zero (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix sl) rawLam we of
+                                                                Is g' -> case wkActE g Zero (SLCons (RANom (CoRefl TMatchability)) fix sl) rawLam we of
                                                                     Refl -> case wkActE g Zero sl f we of
                                                                         Refl -> case wkRArgAtK w Zero of
                                                                             Refl -> case Is (wkSL w sl) of
                                                                                 Is sl' -> case Is (actEAt (lenEntries g') Zero sl' f) of
                                                                                     Is fix' -> case actEAtFix (lenEntries g') Zero sl' a rawLam of
-                                                                                        Refl -> case Is (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) fix' sl') of
+                                                                                        Refl -> case Is (SLCons (RANom (CoRefl TMatchability)) fix' sl') of
                                                                                             Is unrolling -> case actEAtLamR (lenEntries g') Zero unrolling tm vis mp (TCon d) (lamsE lbs cas) of
                                                                                                 Refl -> case actTyAtTCon (lenEntries g') Zero unrolling d of
                                                                                                     Refl -> case wkActTy g Zero sl (TPi tmA visA mpA (TCon d) b) we of
@@ -222,7 +222,7 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                                                                                                                                                     sks
                                                                                                                                                     skB
                                                                                                                                                     g'
-                                                                                                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u' unrolling)
+                                                                                                                                                    (SLCons (RANom (CoRefl TMatchability)) u' unrolling)
                                                                                                                                                     cas
                                                                                                                                                     (preserveOpen sig g' ws (EApp lam' u') (TyAppR dLam du) SBetaR)
                                                                                                                                                     (hZ wd (Is u') du ru' tr)
@@ -242,7 +242,7 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                                                                                                                                                     sks
                                                                                                                                                     skB
                                                                                                                                                     g'
-                                                                                                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u' unrolling)
+                                                                                                                                                    (SLCons (RANom (CoRefl TMatchability)) u' unrolling)
                                                                                                                                                     cas
                                                                                                                                                     (preserveOpen sig g' ws (EApp lam' u') (TyAppR dLam du) SBetaR)
                                                                                                                                                     (hS wd (Is u') du ru' (Is p) dp rp (TyAppR dF' dp) (red0Expand sig rt (skArrs sks skB) (ncsSingle Refl (SAppL SFix)) ih) tr)
@@ -262,7 +262,7 @@ fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s 
                                                                                                                                                     sks
                                                                                                                                                     skB
                                                                                                                                                     g'
-                                                                                                                                                    (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u' unrolling)
+                                                                                                                                                    (SLCons (RANom (CoRefl TMatchability)) u' unrolling)
                                                                                                                                                     cas
                                                                                                                                                     (preserveOpen sig g' ws (EApp lam' u') (TyAppR dLam du) SBetaR)
                                                                                                                                                     (hN wd (Is u') du ru' ne)

@@ -27,6 +27,8 @@ module DHCore.Dep.Logical.WkTyping (
     logicalKArgsWkOk,
     logicalRuntimeWkChain,
     logicalRuntimeWkOk,
+    logicalRuntimeHWkChain,
+    logicalRuntimeHWkOk,
     logicalHasTypeWkChain,
     logicalHasTypeWkOk,
     hasTypeWkChain,
@@ -42,7 +44,7 @@ module DHCore.Dep.Logical.WkTyping (
 ) where
 
 import DHCore.Dep.Context (lookupWk)
-import DHCore.Dep.Logical.NbE (logicalKArgsWk, logicalKindWk, logicalRuntimeWk, logicalWfIdxWk)
+import DHCore.Dep.Logical.NbE (logicalKArgsWk, logicalKindWk, logicalRuntimeHWk, logicalRuntimeWk, logicalWfIdxWk)
 import DHCore.Dep.Logical.Typing (
     LogicalAltsOk,
     LogicalAltsROk,
@@ -51,6 +53,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalKind,
     LogicalLitBranches,
     LogicalRuntimeType,
+    LogicalRuntimeTypeH,
     LogicalSlotsOk,
     LogicalWfIdxKind,
  )
@@ -349,26 +352,47 @@ logicalSlotsOkWkOk ::
     LogicalSlotsOk sig g' slots (wkTysAt w Zero xs) (wkRArgsAt w Zero kos) (wkEsAt w Zero es) (tyArgs (wkTysAt w Zero env))
 logicalSlotsOkWkOk sig w g slots xs kos es env wo = logicalSlotsOkWkChain sig Zero w slots xs kos es env (wkOkChain w g wo)
 
+-- | 'logicalRuntimeHWk' along a 'WkChain'.
+logicalRuntimeHWkChain ::
+    forall {g'} {g} {lvl} {hr}.
+    foreach (sig :: Sig) (c :: Nat) (w :: Wk) (t :: Ty) ->
+    WkChain c w g' g ->
+    LogicalRuntimeTypeH sig g lvl hr t ->
+    LogicalRuntimeTypeH sig g' lvl (wkTyAt w c hr) (wkTyAt w c t)
+logicalRuntimeHWkChain _ _ WkId _ WkChainId d = d
+logicalRuntimeHWkChain sig c (WkStep w) t (WkChainStep g1 wo ins) d =
+    logicalRuntimeHWk sig c g1 (wkTyAt w c t) ins (logicalRuntimeHWkChain sig c w t wo d)
+logicalRuntimeHWkChain sig c (WkLift w) t (WkChainLift wo) d = logicalRuntimeHWkChain sig (Succ c) w t wo d
+
+-- | 'logicalRuntimeHWk' along a 'WkOk'.
+logicalRuntimeHWkOk ::
+    forall {g'} {lvl} {hr}.
+    foreach (sig :: Sig) (w :: Wk) (g :: List Entry) (t :: Ty) ->
+    WkOk w g' g ->
+    LogicalRuntimeTypeH sig g lvl hr t ->
+    LogicalRuntimeTypeH sig g' lvl (wkTyAt w Zero hr) (wkTyAt w Zero t)
+logicalRuntimeHWkOk sig w g t wo = logicalRuntimeHWkChain sig Zero w t (wkOkChain w g wo)
+
 -- | 'logicalAltsOkWk' along a 'WkChain'.
 logicalAltsOkWkChain ::
     forall {g'} {g}.
-    foreach (sig :: Sig) (c :: Nat) (w :: Wk) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (w :: Wk) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     WkChain c w g' g ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    LogicalAltsOk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs (wkTysAt w c ts) (wkTyAt w c r)
-logicalAltsOkWkChain _ _ WkId _ _ _ _ _ WkChainId d = d
-logicalAltsOkWkChain sig c (WkStep w) q alts cs ts r (WkChainStep g1 wo ins) d =
-    logicalAltsOkWk sig c g1 (wkTyAt w c q) (wkEsAt w c alts) cs (wkTysAt w c ts) (wkTyAt w c r) ins (logicalAltsOkWkChain sig c w q alts cs ts r wo d)
-logicalAltsOkWkChain sig c (WkLift w) q alts cs ts r (WkChainLift wo) d = logicalAltsOkWkChain sig (Succ c) w q alts cs ts r wo d
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    LogicalAltsOk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs (wkTysAt w c ts) (wkTyAt w c hr) (wkTyAt w c r)
+logicalAltsOkWkChain _ _ WkId _ _ _ _ _ _ WkChainId d = d
+logicalAltsOkWkChain sig c (WkStep w) q alts cs ts hr r (WkChainStep g1 wo ins) d =
+    logicalAltsOkWk sig c g1 (wkTyAt w c q) (wkEsAt w c alts) cs (wkTysAt w c ts) (wkTyAt w c hr) (wkTyAt w c r) ins (logicalAltsOkWkChain sig c w q alts cs ts hr r wo d)
+logicalAltsOkWkChain sig c (WkLift w) q alts cs ts hr r (WkChainLift wo) d = logicalAltsOkWkChain sig (Succ c) w q alts cs ts hr r wo d
 
 -- | 'logicalAltsOkWk' along a 'WkOk'.
 logicalAltsOkWkOk ::
     forall {g'}.
-    foreach (sig :: Sig) (w :: Wk) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (w :: Wk) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     WkOk w g' g ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    LogicalAltsOk sig g' (wkTyAt w Zero q) (wkEsAt w Zero alts) cs (wkTysAt w Zero ts) (wkTyAt w Zero r)
-logicalAltsOkWkOk sig w g q alts cs ts r wo = logicalAltsOkWkChain sig Zero w q alts cs ts r (wkOkChain w g wo)
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    LogicalAltsOk sig g' (wkTyAt w Zero q) (wkEsAt w Zero alts) cs (wkTysAt w Zero ts) (wkTyAt w Zero hr) (wkTyAt w Zero r)
+logicalAltsOkWkOk sig w g q alts cs ts hr r wo = logicalAltsOkWkChain sig Zero w q alts cs ts hr r (wkOkChain w g wo)
 
 -- | 'logicalAltsROkWk' along a 'WkChain'.
 logicalAltsROkWkChain ::

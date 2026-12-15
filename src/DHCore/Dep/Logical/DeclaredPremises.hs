@@ -42,7 +42,7 @@ argumentMode DeclaredPremises tm = tm
 argumentMode AllFinitePremises _ = ModeL
 
 -- | The ordinary non-dependent arrow in this fragment.
-type FirstOrderArrow tm a b = TArr tm (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TCon b)
+type FirstOrderArrow tm a b = TArr tm (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon a) (TCon b)
 
 -- | A constructor with no parameters, fields or evidence slots.
 type Nullary d j = ECon d j [] [] [] [] []

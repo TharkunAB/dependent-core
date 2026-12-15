@@ -150,7 +150,7 @@ litCaseBranchE sig rt sl rl l r ks arms def rarms rdef rs lits fdef =
                                         fb
                                             (SLCons (RANom (CoRefl unitBody)) (ELit l) sl)
                                             (RLit l : rl)
-                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RE1Base LPrimitiveResult (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl))))
+                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RE1Base (LPrimitiveResult (Is (litType l))) (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl))))
 
 -- | 'LTyCaseLit' at Level 0: both sides take the same branch, with the literal bound.
 fundCaseLitE ::
@@ -195,7 +195,6 @@ fundCaseLitE sig rt ws g sl rl p e r ks arms def _ rarms rdef rs de relE lits fd
                                                     ( SLitCaseCast
                                                         ( case preserveSteps sig [] ws (actEAt Zero Zero sl e) (ECastR (ELit l) r0) (hasTypeSubstList sig [] g sl [] e (relSubToSubOk rs) (logicalToHasType sig de)) st of
                                                             TyCastR TyLit h _ -> h
-                                                            TyCastRPrim TyLit h -> h
                                                         )
                                                     )
                                                 )
@@ -327,7 +326,7 @@ litCaseBranchE1 sig rt sl rl l r ks arms def rarms rdef rs lits fdef =
                                         fb
                                             (SLCons (RANom (CoRefl unitBody)) (ELit l) sl)
                                             (RLit l : rl)
-                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RE1Base LPrimitiveResult (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl))))
+                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RE1Base (LPrimitiveResult (Is (litType l))) (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl))))
 
 -- | 'LTyCaseLit' at Level 1: both sides take the same branch, with the literal bound.
 fundCaseLitE1 ::
@@ -372,7 +371,6 @@ fundCaseLitE1 sig rt ws g sl rl p e r ks arms def _ rarms rdef rs de relE lits f
                                                     ( SLitCaseCast
                                                         ( case preserveSteps sig [] ws (actEAt Zero Zero sl e) (ECastR (ELit l) r0) (hasTypeSubstList sig [] g sl [] e (relSubToSubOk rs) (logicalToHasType sig de)) st of
                                                             TyCastR TyLit h _ -> h
-                                                            TyCastRPrim TyLit h -> h
                                                         )
                                                     )
                                                 )

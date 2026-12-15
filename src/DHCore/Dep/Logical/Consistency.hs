@@ -41,7 +41,7 @@ module DHCore.Dep.Logical.Consistency (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm)
+import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm, fTyTypeHeadLifted)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Logical.ModeFundamental (
     LogicalModeOk,
@@ -60,12 +60,16 @@ import DHCore.Dep.Sig (
  )
 import DHCore.Dep.Syntax (
     Expr (..),
+    KType,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RCo (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     tConApp (..),
  )
 import DHCore.Dep.Typing (
@@ -89,6 +93,8 @@ import DHCore.Dep.Typing (
     WfNew (..),
     WfSig,
     WfSlots (..),
+    icrLifted,
+    liftedResult,
  )
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -173,14 +179,14 @@ efixInhabitsVoid = TyFix (KCon LHere) (TyVar EHere)
 -- | Signature with @0 = data Void@ and @1 = newtype Bad = MkBad (Bad -> Void)@.
 type NegNewtypeSig =
     [ MkDecl [] []
-    , MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+    , MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
     ]
 
 -- | Value-level copy of 'NegNewtypeSig'.
 negNewtypeSig :: Sig
 negNewtypeSig =
     [ MkDecl [] []
-    , MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+    , MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (TCon Zero))
     ]
 
 -- | Scope witness helper for closed indexed field and representation types.
@@ -196,8 +202,8 @@ wfNegNewtypeSig =
         ( WfDeclsNew
             ( WfNew
                 WfKindsNil
-                (KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere))
-                (scopedClosedTy (I.TArr ModeP (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
+                (KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KCon (LThere LHere)) (KCon LHere))
+                (scopedClosedTy (I.TArr ModeP (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
             )
             WfDeclsNil
         )
@@ -235,21 +241,23 @@ negNewtypeVoidExpr =
 -- | Unconstrained 'HasType' inhabits @Void@ with a negative newtype and zero 'EFix'.
 negNewtypeInhabitsVoid :: HasType NegNewtypeSig [] NegNewtypeVoidExpr (TCon Zero)
 negNewtypeInhabitsVoid =
-    let kBadToVoid :: HasKind NegNewtypeSig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) KType
-        kBadToVoid = KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere)
-        dOmega :: HasType NegNewtypeSig [] NegNewtypeOmega (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+    let kBadToVoid :: HasKind NegNewtypeSig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero)) KType
+        kBadToVoid = KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KCon (LThere LHere)) (KCon LHere)
+        dOmega :: HasType NegNewtypeSig [] NegNewtypeOmega (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
         dOmega =
             TyLam
                 KMultMany
+                icrLifted
                 (KCon (LThere LHere))
                 ( TyApp
-                    (TyCastR (TyVar EHere) (RCNew (LThere LHere) KArgsNil) kBadToVoid)
+                    (TyCastR (TyVar EHere) (RCNew (LThere LHere) KArgsNil) (liftedResult kBadToVoid))
                     (TyVar EHere)
                 )
                 (fTyTCon Zero)
+                (liftedResult (KCon LHere))
      in TyApp
             dOmega
-            (TyCastR dOmega (RCSym (RCNew (LThere LHere) KArgsNil)) (KCon (LThere LHere)))
+            (TyCastR dOmega (RCSym (RCNew (LThere LHere) KArgsNil)) (liftedResult (KCon (LThere LHere))))
 
 --------------------------------------------------------------------------------
 -- Necessity counterexample 3: negative datatype inhabits Void (no EFix, no newtype)
@@ -258,14 +266,14 @@ negNewtypeInhabitsVoid =
 -- | Signature with @0 = data Void@ and @1 = data Bad = MkBad (Bad -> Void)@.
 type NegDataSig =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))]]
     ]
 
 -- | Value-level copy of 'NegDataSig'.
 negDataSig :: Sig
 negDataSig =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (TCon Zero))]]
     ]
 
 -- | 'NegDataSig' is well formed in the full kernel (though rejected by 'checkLogicalSig').
@@ -281,8 +289,8 @@ wfNegDataSig =
                     ( WfSlotsField
                         KMultMany
                         (scopedClosedTy (I.TMultMany :: I.Ty (I.Bounds Zero Zero)))
-                        (KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere))
-                        (scopedClosedTy (I.TArr ModeP (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
+                        (KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KCon (LThere LHere)) (KCon LHere))
+                        (scopedClosedTy (I.TArr ModeP (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
                         WfSlotsNil
                     )
                 )
@@ -301,8 +309,8 @@ type NegDataOmega =
             ( ECase
                 TMultMany
                 (EVar Zero)
-                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
-                [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
+                [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
             )
             (EVar Zero)
         )
@@ -318,8 +326,8 @@ negDataOmega =
             ( ECase
                 TMultMany
                 (EVar Zero)
-                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
-                [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (TCon Zero))
+                [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
             )
             (EVar Zero)
         )
@@ -340,30 +348,35 @@ negDataVoidExpr =
 -- | Unconstrained 'HasType' inhabits @Void@ with a negative datatype, zero 'EFix', and zero newtypes.
 negDataInhabitsVoid :: HasType NegDataSig [] NegDataVoidExpr (TCon Zero)
 negDataInhabitsVoid =
-    let kBadToVoid :: HasKind NegDataSig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) KType
-        kBadToVoid = KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere)
+    let kBadToVoid :: HasKind NegDataSig g (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero)) KType
+        kBadToVoid = KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KCon (LThere LHere)) (KCon LHere)
         dIdBadToVoid ::
             HasType
                 NegDataSig
                 [ETerm (TCon (Succ Zero))]
-                (ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero))
+                (ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero)) (EVar Zero))
                 ( TArr
                     ModeP
                     (TTm (EMatch Unmatchable))
                     TMultMany
-                    (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
-                    (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+                    TypeHeadLifted
+                    TypeHeadLifted
+                    (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
+                    (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
                 )
         dIdBadToVoid =
             TyLam
                 KMultMany
+                icrLifted
                 kBadToVoid
                 (TyVar EHere)
-                (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTCon (Succ Zero)) (fTyTCon Zero))
-        dOmega :: HasType NegDataSig [] NegDataOmega (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+                (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTypeHeadLifted fTyTypeHeadLifted (fTyTCon (Succ Zero)) (fTyTCon Zero))
+                (liftedResult kBadToVoid)
+        dOmega :: HasType NegDataSig [] NegDataOmega (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon (Succ Zero)) (TCon Zero))
         dOmega =
             TyLam
                 KMultMany
+                icrLifted
                 (KCon (LThere LHere))
                 ( TyApp
                     ( TyCase
@@ -371,12 +384,13 @@ negDataInhabitsVoid =
                         (TyVar EHere)
                         (lookupAlgInd (LThere LHere))
                         KArgsNil
-                        (LiftedResult kBadToVoid)
+                        (liftedResult kBadToVoid)
                         (AltsCons (SlotMultsField MPManyL SlotMultsNil) dIdBadToVoid AltsNil)
                     )
                     (TyVar EHere)
                 )
                 (fTyTCon Zero)
+                (liftedResult (KCon LHere))
      in TyApp
             dOmega
-            (TyCon (lookupAlgInd (LThere LHere)) LHere KArgsNil (SlotsField dOmega SlotsNil))
+            (TyCon (lookupAlgInd (LThere LHere)) LHere KArgsNil (SlotsField kBadToVoid dOmega SlotsNil))

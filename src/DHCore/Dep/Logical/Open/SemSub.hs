@@ -40,13 +40,15 @@ import DHCore.Dep.Logical.SubActionWk (actEShiftSL (..), actEntryShift (..), act
 import DHCore.Dep.Logical.Subst (SubOk (..))
 import DHCore.Dep.Logical.SubstId (hitWk (..))
 import DHCore.Dep.Logical.SubstIdList (IdFixes (..), idE (..), idK (..), idSL (..))
-import DHCore.Dep.Logical.Typing (Level (..), LogicalKind (..), LogicalWfCtx (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalKind (..), LogicalWfCtx (..), LogicalWfIdxKind (..), logicalToHasKind)
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), wkEAt (..), wkEntryAt (..), wkExtOk, wkKindAt (..), wkOkWk (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk)
+import DHCore.Dep.Rel (relWkKind)
 import DHCore.Dep.Sig
 import DHCore.Dep.Subst (Hit, HitM (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
+import DHCore.Dep.Weaken (kindWk, shiftPrimRepTy)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -190,7 +192,7 @@ lwcTail :: LogicalWfCtx sig (en : g) -> LogicalWfCtx sig g
 lwcTail (LWCType wf) = wf
 lwcTail (LWCTypeIdx _ wf) = wf
 lwcTail (LWCTerm _ wf) = wf
-lwcTail (LWCTermPrim wf) = wf
+lwcTail (LWCTermPrim _ wf) = wf
 lwcTail (LWCRet _ wf) = wf
 lwcTail (LWCTypeR _ wf) = wf
 lwcTail (LWCCoer _ _ wf) = wf
@@ -312,12 +314,19 @@ idSemHit ::
     NoTypeVarCtx (en : g) ->
     NoCoer (en : g) ->
     SemHitO sig rt (en : g) (idK en) (idE en) (shiftEntry Zero en)
-idSemHit _ _ _ (EType _) _ (NTVTypeIdx _) _ = SemHitO (HitType (Is (TVar Zero)) (KVarT EHere)) LTHIdx SPType
+idSemHit sig _ g (EType (KTy (KClassVal _) a)) (LWCTypeIdx wk _) (NTVTypeIdx _) _ = case wk of
+    LWIKPrim (Is p) -> case shiftPrimRepTy Zero p of
+        Refl -> SemHitO (HitType (Is (TVar Zero)) (KVarT EHere (WKHeadVal (RuntimeType (primRepTyKind p) KPrim)))) LTHIdx SPType
+    LWIKTy ka ->
+        SemHitO
+            (HitType (Is (TVar Zero)) (KVarT EHere (WKHeadVal (RuntimeType (KRepBoxed KLevVal) (kindWk sig Zero (relCtx g) a InsZ (relWkKind g (logicalToHasKind sig ka)))))))
+            LTHIdx
+            SPType
 idSemHit _ _ _ (ETerm _) _ (NTVTerm _) _ = SemHitO (HitTerm (Is (EVar Zero)) (TyVar EHere)) LTHTerm (SPTerm (R1Ne neVarZero))
 idSemHit sig rt g (ERet a) (LWCRet kt _) (NTVRet _) _ =
     SemHitO (HitRet (Is (EVar Zero)) (TyVarR EHere)) LTHRet (SPRet (logicalKindWk sig Zero g a InsZ kt) (reflect0 sig rt (skel0 sig rt (shiftTy Zero a)) neVarZero))
 idSemHit sig rt g (ETypeR a) (LWCTypeR kt _) (NTVTypeR _) _ =
-    SemHitO (HitTypeR (Is (TVar Zero)) (KVarTR EHere) (TyVarTR EHere)) LTHTypeR (SPTypeR (logicalKindWk sig Zero g a InsZ kt) (reflect0 sig rt (skel0 sig rt (shiftTy Zero a)) neVarZero))
+    SemHitO (HitTypeR (Is (TVar Zero)) (KVarTR EHere (RuntimeType (KRepBoxed KLevVal) (kindWk sig Zero (relCtx g) a InsZ (relWkKind g (logicalToHasKind sig kt))))) (TyVarTR EHere)) LTHTypeR (SPTypeR (logicalKindWk sig Zero g a InsZ kt) (reflect0 sig rt (skel0 sig rt (shiftTy Zero a)) neVarZero))
 idSemHit _ _ _ (ECoer _ _) _ _ nc = case nc of {}
 idSemHit _ _ _ (ECoerR _ _) _ _ nc = case nc of {}
 idSemHit _ _ _ (ESizeOrd _) _ ntv _ = case ntv of {}

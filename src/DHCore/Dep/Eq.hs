@@ -23,6 +23,7 @@ module DHCore.Dep.Eq (
     eqCos,
     eqKCo,
     eqRCo,
+    eqRCos,
     eqRArg,
     eqRArgs,
     eqSubMultCo,
@@ -34,9 +35,11 @@ module DHCore.Dep.Eq (
 ) where
 
 import DHCore.Dep.Desc (eqTm4, eqTms4)
-import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy, eqUnliftedRep)
+import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy)
 import DHCore.Dep.Prim.IntAdd (eqIntWidth)
-import DHCore.Dep.Syntax (CloseCoTarget, Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
+import DHCore.Dep.Prim.Ops (eqPrimOp1, eqPrimOp2)
+import DHCore.Dep.Prim.RuntimeRep (eqLevityVal, eqScalarRep, eqSortTyCon)
+import DHCore.Dep.Syntax (CloseCoTarget, Co, ExistsFlag (..), Expr (..), KCo, KTyClass (..), Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
     eqRetVis (..),
@@ -59,6 +62,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArgsInj,
     toDescRCo (..),
     toDescRCoInj,
+    toDescRCos (..),
+    toDescRCosInj,
     toDescSizeOrd (..),
     toDescSizeOrdInj,
     toDescSizeSub (..),
@@ -96,14 +101,20 @@ eqPrimLits (x : xs) (y : ys) = case eqPrimLit x y of
     Nothing -> Nothing
 eqPrimLits _ _ = Nothing
 
--- | Syntactic equality of kinds.
-eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
-eqKind KType KType = Just Refl
-eqKind (KUnboxed r1) (KUnboxed r2) = case eqUnliftedRep r1 r2 of
+-- | Syntactic equality of 'KTyClass' tags.
+eqKTyClass :: foreach (a :: KTyClass) (b :: KTyClass) -> Maybe (a :~: b)
+eqKTyClass KClassSort KClassSort = Just Refl
+eqKTyClass (KClassVal h1) (KClassVal h2) = case eqTy h1 h2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
-eqKind (KTy t1) (KTy t2) = case eqTy t1 t2 of
-    Just Refl -> Just Refl
+eqKTyClass _ _ = Nothing
+
+-- | Syntactic equality of kinds.
+eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
+eqKind (KTy kc1 t1) (KTy kc2 t2) = case eqKTyClass kc1 kc2 of
+    Just Refl -> case eqTy t1 t2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
     Nothing -> Nothing
 eqKind (KFun m1 k1 l1) (KFun m2 k2 l2) = case eqTy m1 m2 of
     Just Refl -> case eqKind k1 k2 of
@@ -134,15 +145,55 @@ eqTy (TApp f1 a1) (TApp f2 a2) = case eqTy f1 f2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TArr tm1 m1 p1 a1 b1) (TArr tm2 m2 p2 a2 b2) = case eqTermMode tm1 tm2 of
+eqTy (TArr tm1 m1 p1 h1a h1b a1 b1) (TArr tm2 m2 p2 h2a h2b a2 b2) = case eqTermMode tm1 tm2 of
     Just Refl -> case eqTy m1 m2 of
         Just Refl -> case eqTy p1 p2 of
-            Just Refl -> case eqTy a1 a2 of
-                Just Refl -> case eqTy b1 b2 of
-                    Just Refl -> Just Refl
+            Just Refl -> case eqTy h1a h2a of
+                Just Refl -> case eqTy h1b h2b of
+                    Just Refl -> case eqTy a1 a2 of
+                        Just Refl -> case eqTy b1 b2 of
+                            Just Refl -> Just Refl
+                            Nothing -> Nothing
+                        Nothing -> Nothing
                     Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy TSort TSort = Just Refl
+eqTy (TTypeHead s1 r1) (TTypeHead s2 r2) = case eqSortTyCon s1 s2 of
+    Just Refl -> case eqTy r1 r2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy TLevity TLevity = Just Refl
+eqTy (TLevVal l1) (TLevVal l2) = case eqLevityVal l1 l2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy TRuntimeRep TRuntimeRep = Just Refl
+eqTy (TRepBoxed l1) (TRepBoxed l2) = case eqTy l1 l2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TRepScalar s1) (TRepScalar s2) = case eqScalarRep s1 s2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TRepTuple rs1) (TRepTuple rs2) = case eqTys rs1 rs2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TRepSum rs1) (TRepSum rs2) = case eqTys rs1 rs2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TStatePrim s1) (TStatePrim s2) = case eqTy s1 s2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TUnboxedTuple rs1 ts1) (TUnboxedTuple rs2 ts2) = case eqTys rs1 rs2 of
+    Just Refl -> case eqTys ts1 ts2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TUnboxedSum rs1 ts1) (TUnboxedSum rs2 ts2) = case eqTys rs1 rs2 of
+    Just Refl -> case eqTys ts1 ts2 of
+        Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
 eqTy TMatchability TMatchability = Just Refl
@@ -319,6 +370,12 @@ eqRCo a b = case eqTm4 eqSynTag (toDescRCo a) (toDescRCo b) of
     Just eq -> Just (toDescRCoInj a b eq)
     Nothing -> Nothing
 
+-- | Syntactic equality of lists of representational coercions.
+eqRCos :: foreach (a :: List RCo) (b :: List RCo) -> Maybe (a :~: b)
+eqRCos a b = case eqTms4 eqSynTag (toDescRCos a) (toDescRCos b) of
+    Just eq -> Just (toDescRCosInj a b eq)
+    Nothing -> Nothing
+
 -- | Syntactic equality of representational constructor arguments.
 eqRArg :: foreach (a :: RArg) (b :: RArg) -> Maybe (a :~: b)
 eqRArg a b = case eqTm4 eqSynTag (toDescRArg a) (toDescRArg b) of
@@ -406,6 +463,52 @@ eqE (ELamR tm1 v1 p1 a1 b1) (ELamR tm2 v2 p2 a2 b2) = case eqTermMode tm1 tm2 of
 eqE (EIntAdd w a b) (EIntAdd v c d) = case eqIntWidth w v of
     Just Refl -> case eqE a c of
         Just Refl -> case eqE b d of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EPrimOp1 w1 op1 a1) (EPrimOp1 w2 op2 a2) = case eqIntWidth w1 w2 of
+    Just Refl -> case eqPrimOp1 op1 op2 of
+        Just Refl -> case eqE a1 a2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EPrimOp2 w1 op1 a1 b1) (EPrimOp2 w2 op2 a2 b2) = case eqIntWidth w1 w2 of
+    Just Refl -> case eqPrimOp2 op1 op2 of
+        Just Refl -> case eqE a1 a2 of
+            Just Refl -> case eqE b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EUTuple rs1 ts1 es1) (EUTuple rs2 ts2 es2) = case eqTys rs1 rs2 of
+    Just Refl -> case eqTys ts1 ts2 of
+        Just Refl -> case eqEs es1 es2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECaseUTuple e1 r1 arm1) (ECaseUTuple e2 r2 arm2) = case eqE e1 e2 of
+    Just Refl -> case eqTy r1 r2 of
+        Just Refl -> case eqE arm1 arm2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EUSum rs1 ts1 i1 e1) (EUSum rs2 ts2 i2 e2) = case eqTys rs1 rs2 of
+    Just Refl -> case eqTys ts1 ts2 of
+        Just Refl -> case eqNatMaybe i1 i2 of
+            Just Refl -> case eqE e1 e2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECaseUSum e1 r1 alts1) (ECaseUSum e2 r2 alts2) = case eqE e1 e2 of
+    Just Refl -> case eqTy r1 r2 of
+        Just Refl -> case eqEs alts1 alts2 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing

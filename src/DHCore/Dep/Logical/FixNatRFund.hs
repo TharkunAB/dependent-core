@@ -27,7 +27,7 @@ import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), closeEAtEq, clos
 import DHCore.Dep.Logical.SubActionCon (actTyAtPi)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind, LogicalRuntimeType (..))
 import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RetVis, TermMode (..), Ty (..), shiftTyN (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, Kind (..), MatchFlag (..), RArg (..), RetVis, TermMode (..), Ty (..), shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), HasType, RolesSig, WfSig)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -124,7 +124,7 @@ fixNatFundR sig rt ws rsig d m lNat g sl a tm vis mp cbs rB q i co r z tm2 vis2 
                                                                                                                         InvRes _ eqB -> case eqB of
                                                                                                                             Refl -> case proveRetCase sig [] ws d lNat ys u f sl q i co r z tm2 vis2 mp2 a2 s du dc of
                                                                                                                                 RetCaseProof zcase _ _ ->
-                                                                                                                                    zeroLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)) d i (shiftTyN (lenSL ys) rB) z csb iz (zcase trace)
+                                                                                                                                    zeroLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl TMatchability)) u sl)) d i (shiftTyN (lenSL ys) rB) z csb iz (zcase trace)
                                                                                                                 )
                                                                                                         )
                                                                                             )

@@ -39,7 +39,7 @@ import DHCore.Dep.Logical.SubAction (actTyAt (..), closeEAtEq, closeTAtEq, lenSL
 import DHCore.Dep.Logical.Typing (Level (L0), LogicalKArgs, LogicalRuntimeType)
 import DHCore.Dep.Sig (Decl (..), Is (..), Lookup, RoleTable, Sig, lookupUnique, rolesOf (..))
 import DHCore.Dep.Step (stepTarget)
-import DHCore.Dep.Syntax (Expr (..), Kind, RArg, SlotTag, TermMode, Ty (..), shiftRepl (..), substE (..), substTy (..), tConApp (..), termRepl (..))
+import DHCore.Dep.Syntax (Expr (..), Kind, LevityVal (..), RArg, SlotTag, SortTyCon (..), TermMode, Ty (..), TypeHeadLifted, shiftRepl (..), substE (..), substTy (..), tConApp (..), termRepl (..))
 import DHCore.Dep.Typing (Entry (..), HasType, HasTypeM (..), NonCastSteps (..), RolesSig, Star (..), WfSig)
 import Data.List.Dependent.All (All2)
 import Data.Nat.Dependent (Nat (..))
@@ -61,7 +61,7 @@ closedDataTrailBody ::
     Lookup sig d (MkDecl ks cs) ->
     LogicalKArgs sig [] (closeTs ambient ts) ks [] ->
     LogicalRuntimeType sig [] L0 (closeT ambient b) ->
-    HasType sig [] f (TArr m mf mp (tConApp d (closeTs ambient ts)) (closeT ambient b)) ->
+    HasType sig [] f (TArr m mf mp h1 h2 (tConApp d (closeTs ambient ts)) (closeT ambient b)) ->
     Succ (lenSL ys) :~: depth ->
     CloseSub sig rt ctx (appSL ys (bindArg v ambient)) ->
     DataPremises (FieldKinds sig) (BranchClosedIH sig rt) depth b res ctx alts ->
@@ -116,7 +116,7 @@ reduceTrailDataC ::
     WfSig sig ->
     PairedTrail (shiftLamBs (Succ Zero) bs) sks ->
     NonCastSteps sig [] f (UnfoldedDataFixAt f tm mp dom bs q r alts) ->
-    HasType sig [] (UnfoldedDataFixAt f tm mp dom bs q r alts) (TArr m mf mult (tConApp d args) res) ->
+    HasType sig [] (UnfoldedDataFixAt f tm mp dom bs q r alts) (TArr m mf mult h1 h2 (tConApp d args) res) ->
     HasType sig [] w (tConApp d args) ->
     ClosedTrailCase sig rt d args env codes f tm mp dom bs q r alts sks skB ->
     MuData sig rt d env codes w ->
@@ -168,7 +168,7 @@ closedFullTrailCase ::
     LogicalRuntimeType sig [] L0 (tConApp d (closeTs ambient ts)) ->
     LogicalRuntimeType sig [] L0 (closeT ambient (arrsTy cbs result)) ->
     LogicalRuntimeType sig [] L0 (arrsTy (closeCbs Zero ambient cbs) (closeT ambient result)) ->
-    HasType sig [] f (TArr m mf mult (tConApp d (closeTs ambient ts)) (closeT ambient (arrsTy cbs result))) ->
+    HasType sig [] f (TArr m mf mult h1 h2 (tConApp d (closeTs ambient ts)) (closeT ambient (arrsTy cbs result))) ->
     CloseSub sig rt g ambient ->
     FixAltsShape d (tConApp d (closeTs ambient ts)) (lamsLen Zero cbs) cs (actStructuralAlts Zero (lamsLen (Succ Zero) cbs) ambient alts) ->
     DataPremises (FieldKinds sig) (BranchClosedIH sig rt) (lamsLen (Succ Zero) cbs) (arrsTy cbs result) result (telCtx (telLift (Succ Zero) cbs) (ETerm (tConApp d ts) : g)) alts ->
@@ -284,7 +284,7 @@ closedFullTrailCase sig rt d ks ts cbs result g ambient f tm mp dom q r alts ws 
 -- | The closed fundamental theorem at an ordinary curried structural fixed point.
 fixDataFundClosed ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ks :: List Kind) (ts :: List Ty) (cbs :: List LamB) (result :: Ty) (g :: List Entry) (ambient :: SubList) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) ->
     WfSig sig ->
     LogicalSig sig ->
     RolesSig sig rt ->
@@ -294,19 +294,20 @@ fixDataFundClosed ::
     LogicalRuntimeType sig g L0 (arrsTy cbs result) ->
     CloseSub sig rt g ambient ->
     FixAltsShape d (tConApp d ts) (lamsLen Zero cbs) cs alts ->
-    HasType sig g (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result)) ->
+    HasType sig g (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts) (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result)) ->
     DataPremises (FieldKinds sig) (BranchClosedIH sig rt) (lamsLen (Succ Zero) cbs) (arrsTy cbs result) result (telCtx (telLift (Succ Zero) cbs) (ETerm (tConApp d ts) : g)) alts ->
     Red0
         sig
         rt
-        (skel0 sig rt (closeT ambient (TArr tmA mfA mpA (tConApp d ts) (arrsTy cbs result))))
+        (skel0 sig rt (closeT ambient (TArr tmA mfA mpA TypeHeadLifted h2A (tConApp d ts) (arrsTy cbs result))))
         (closeE ambient (dataFix a dom tm mp (telLift (Succ Zero) cbs) q r alts))
-fixDataFundClosed sig rt d ks ts cbs result g ambient a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka kd kb cs shape df bodies =
+fixDataFundClosed sig rt d ks ts cbs result g ambient a dom tm mp q r alts tmA mfA mpA h2A ws ls rsig ld lka kd kb cs shape df bodies =
     let sourceDom = tConApp d ts
         rec = arrsTy cbs result
         bs = telLift (Succ Zero) cbs
         orig = dataFix a dom tm mp bs q r alts
-        t = TArr tmA mfA mpA sourceDom rec
+        h1A = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+        t = TArr tmA mfA mpA h1A h2A sourceDom rec
         closedBs = closeCbs Zero ambient cbs
         closedRes = closeT ambient result
         closedRec = closeT ambient rec
@@ -325,11 +326,11 @@ fixDataFundClosed sig rt d ks ts cbs result g ambient a dom tm mp q r alts tmA m
         f' = dataFix a' dom' tm mp' closedTrail q' r' alts'
         step = unfoldDataFixAt @sig @[] a' dom' tm mp' closedTrail q' r' alts'
      in case closeCurriedDataTerm d sourceDom ambient cbs a dom tm mp q r alts shape of
-            Refl -> case closeTAtArr Zero ambient tmA mfA mpA sourceDom rec of
+            Refl -> case closeTAtArr Zero ambient tmA mfA mpA h1A h2A sourceDom rec of
                 Refl -> case closeTAtConApp Zero ambient d ts of
                     Refl -> case closeTAtEq Zero ambient sourceDom of
                         Refl -> case closeTsAtNil Zero ambient of
-                            Refl -> case skel0Arr sig rt tmA (closeT ambient mfA) (closeT ambient mpA) (tConApp d args) closedRec of
+                            Refl -> case skel0Arr sig rt tmA (closeT ambient mfA) (closeT ambient mpA) (closeT ambient h1A) (closeT ambient h2A) (tConApp d args) closedRec of
                                 Refl -> case skel0ConAppEq sig rt d args ld of
                                     Refl -> case arrsTyClose Zero ambient cbs result of
                                         Refl -> case skelArrsTy sig rt closedBs closedRes of

@@ -266,6 +266,7 @@ import DHCore.Dep.Comb.Lambda (
     scottCon (..),
  )
 import DHCore.Dep.Comb.Scott (
+    PureConHead (..),
     PureRTerm (..),
     PureSlots (..),
  )
@@ -378,6 +379,7 @@ import DHCore.Dep.Logical (
     LogicalKind (..),
     LogicalModeOk (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
     LogicalWfSig,
     ModeSideOk (..),
     NeedNormalizes (..),
@@ -444,7 +446,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), tConApp (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), KTyClass (..), KType, KVal, Kind (..), LevityVal (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SortTyCon (..), SubMultCo (..), TermMode (..), Ty (..), TypeHeadLifted, adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), tConApp (..), unitBody (..))
 import DHCore.Dep.SystemDE (
     ClosedProof,
     DCo (..),
@@ -513,16 +515,18 @@ depDerivId ::
         sig
         []
         (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero)))
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero)))
 depDerivId =
     TyTLam
-        WfKType
-        (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))
+        wfKType
+        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT EHere WKHeadSort) (KVarT EHere WKHeadSort))
         ( TyLam
             KMultMany
-            (KVarT EHere)
+            icrLifted
+            (KVarT EHere WKHeadSort)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
             (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+            (liftedResult (KVarT EHere WKHeadSort))
         )
 
 -- | @MkAge Z :: Age@ via representational cast with symmetric newtype axiom.
@@ -536,7 +540,7 @@ depDerivWrapAge =
     TyCastR
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (RCSym (RCNew (LThere LHere) KArgsNil))
-        (KCon (LThere LHere))
+        (liftedResult (KCon (LThere LHere)))
 
 -- | @unAge (MkAge Z) :: Nat@.
 depDerivUnwrapAge ::
@@ -549,7 +553,7 @@ depDerivUnwrapAge =
     TyCastR
         depDerivWrapAge
         (RCNew (LThere LHere) KArgsNil)
-        (KCon LHere)
+        (liftedResult (KCon LHere))
 
 {- | @unAge (MkAge Z)@ reduces in two typed steps ('SCastRTrans' then
 'SPushRCon') to @Z@.
@@ -599,8 +603,8 @@ scopedMultMany :: forall (d :: Nat) (n :: Nat). ScopedTy d n TMultMany
 scopedMultMany = I.ImageTy (Is I.TMultMany) Refl
 
 -- | Scope evidence for an index kind headed by a constructor.
-scopedConKind :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedK d n (KTy (TCon j))
-scopedConKind j = I.ImageK (Is (I.KTy (I.TCon j))) Refl
+scopedConKind :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedK d n (KVal (TCon j))
+scopedConKind j = I.ImageK (Is (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TCon j))) Refl
 
 -- | Keep the projection of a field type in the signature proof.
 scopedField :: forall {d :: Nat} {n :: Nat}. foreach (tree :: I.Ty (I.Bounds d n)) -> ScopedTy d n (I.forgetTy tree)
@@ -627,7 +631,7 @@ depReflectIdApp =
     reflectSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depErasedIdApp
 
@@ -652,9 +656,9 @@ depDerivRCoExists ::
         (TExists ExplicitExists KType (TCon Zero))
 depDerivRCoExists =
     RCExists
-        (RCAll (KTm TyMatch Refl) WfKType (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil))
-        (KAll (KTm TyMatch Refl) WfKType (KCon (LThere LHere)))
-        (KAll (KTm TyMatch Refl) WfKType (KCon LHere))
+        (RCAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil))
+        (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KCon (LThere LHere)))
+        (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KCon LHere))
 
 -- | Nominal domain decomposition 'CoPiDom' checked at compile time.
 depDerivCoPiDom ::
@@ -674,7 +678,7 @@ depDerivCoGRefl ::
         (CoGRefl (TPro Zero Zero [] []) (CoRefl (TCon Zero)))
         (TPro Zero Zero [] [])
         (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
-depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CRefl (KCon LHere)) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CRefl (KCon LHere)) (KCon LHere)) Refl)
+depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CRefl (KCon LHere)) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CRefl (KCon LHere)) (liftedResult (KCon LHere))) (liftedResult (KCon LHere)) Refl)
 
 {- | A signature with @Nat@ (0), @Tag (n :: Nat) = MkTag Nat@ (1), and
 @TmBox (n :: Nat) = MkTmBox (Tag ((\x -> x) n))@ (2), containing a 'TTm'
@@ -683,9 +687,9 @@ expression referencing parameter @n@ inside a constructor field slot (slice 8c).
 tmSlotSig :: Sig
 tmSlotSig =
     MkDecl [] (MkCon [] : MkCon (SField TMultMany (TCon Zero) : []) : [])
-        : MkDecl (KTy (TCon Zero) : []) (MkCon (SField TMultMany (TCon Zero) : []) : [])
+        : MkDecl (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero) : []) (MkCon (SField TMultMany (TCon Zero) : []) : [])
         : MkDecl
-            (KTy (TCon Zero) : [])
+            (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero) : [])
             (MkCon (SField TMultMany (TApp (TCon (Succ Zero)) (TTm (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (EVar Zero)))) : []) : [])
         : []
 
@@ -699,10 +703,10 @@ wfTmSlotSig =
             (WfConsCons (WfCon (WfSlotsField KMultMany scopedMultMany (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
         )
         ( WfDeclsCons
-            (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
+            (WfKindsCons (WfKTy (KRepBoxed KLevVal) (KCon LHere)) (scopedConKind Zero) WfKindsNil)
             (WfConsCons (WfCon (WfSlotsField KMultMany scopedMultMany (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
             ( WfDeclsCons
-                (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
+                (WfKindsCons (WfKTy (KRepBoxed KLevVal) (KCon LHere)) (scopedConKind Zero) WfKindsNil)
                 ( WfConsCons
                     ( WfCon
                         ( WfSlotsField
@@ -712,9 +716,10 @@ wfTmSlotSig =
                                 (KCon (LThere LHere))
                                 ( KTm
                                     ( TyApp
-                                        (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero))
+                                        (TyLam KMultMany icrLifted (KCon LHere) (TyVar EHere) (fTyTCon Zero) (liftedResult (KCon LHere)))
                                         (TyVarTR EHere)
                                     )
+                                    (liftedResult (KCon LHere))
                                     Refl
                                 )
                                 TRKType
@@ -730,7 +735,7 @@ wfTmSlotSig =
         )
 
 -- | A required binder lowers an unused outer variable.
-requiredFresh :: mkRetFun ModeP Required TMultMany TMatchability (TVar (Succ Zero)) :~: TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TVar Zero)
+requiredFresh :: mkRetFun ModeP Required TMultMany TMatchability (TVar (Succ Zero)) :~: TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted TMatchability (TVar Zero)
 requiredFresh = Refl
 
 -- | A free term occurrence keeps the required binder.
@@ -746,7 +751,7 @@ inferredFresh :: mkRetFun ModeP Inferred TMultMany TMatchability TMatchability :
 inferredFresh = Refl
 
 -- | An inner binder can shadow the retained binder.
-nestedBound :: mkRetFun ModeP Required TMultMany TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero))
+nestedBound :: mkRetFun ModeP Required TMultMany TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted TMatchability (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero))
 nestedBound = Refl
 
 {- | A substitution keeps the constructor of an environment entry. The type
@@ -838,12 +843,12 @@ depOpenProgressIrrel ::
 depOpenProgressIrrel =
     openProgress
         ageSig
-        [EType KType]
+        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
         wfAgeSig
-        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+        (ExtendCtx (TypeEntry wfKType) EmptyCtx)
         (IOType IONil)
-        (ETApp (ETLam ModeP KType (EMatch Matchable)) (TVar Zero))
-        (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
+        (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EMatch Matchable)) (TVar Zero))
+        (TyTApp (TyTLam wfKType KMatchability TyMatch) (KVarT EHere WKHeadSort))
 
 -- | Compile-time check of C.86 open converse erasure in a non-empty irrelevant-only context.
 depOpenReflectIrrel ::
@@ -855,21 +860,21 @@ depOpenReflectIrrel ::
 depOpenReflectIrrel =
     openReflectSteps
         ageSig
-        [EType KType]
+        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
         wfAgeSig
-        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+        (ExtendCtx (TypeEntry wfKType) EmptyCtx)
         (IOType IONil)
-        (ETApp (ETLam ModeP KType (EMatch Matchable)) (TVar Zero))
-        (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
+        (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EMatch Matchable)) (TVar Zero))
+        (TyTApp (TyTLam wfKType KMatchability TyMatch) (KVarT EHere WKHeadSort))
         (StarStep RSUnbox StarRefl)
 
 -- | Compile-time check of C.20 part 1 typing determinacy on the polymorphic identity.
 depTyUniqueId ::
-    TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
-        :~: TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+    TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
+        :~: TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))
 depTyUniqueId =
     tyUnique
-        (depDerivId :: HasType [] [] (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        (depDerivId :: HasType [] [] (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))))
         depDerivId
 
 {- | Unconditional preservation ('preserveOpen', Theorem C.46) holds in an
@@ -887,7 +892,7 @@ depPreserveInconsistent =
         [ECoer (TCon Zero) (TCon (Succ Zero))]
         wfAgeSig
         (ECast (ECon Zero Zero [] [] [] [] []) (CoTrans (CoVar Zero) (CoSym (CoVar Zero))))
-        (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (KCon LHere))
+        (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (liftedResult (KCon LHere)))
         (SPush (lookupAlgInd LHere) LHere ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
 
 {- | Unconditional preservation ('preserveOpen', Theorem C.46) also holds for
@@ -905,17 +910,17 @@ depPreserveInconsistentR =
         [ECoerR (TCon Zero) TMatchability]
         wfAgeSig
         (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoVar Zero) (RCoSym (RCoVar Zero))))
-        (TyCastR (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (KCon LHere))
+        (TyCastR (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (liftedResult (KCon LHere)))
         (SPushRCon ReadyEnd (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) Refl)
 
 -- | Compile-time check of C.7 subcontext lookup on a dependent index kind.
-depSubctxLookup :: SubctxTypeVar ageSig [EType (KTy (TVar Zero)), EType KType] Zero (KTy (TVar (Succ Zero)))
+depSubctxLookup :: SubctxTypeVar ageSig [EType (KVal (TVar Zero)), EType KType] Zero (KVal (TVar (Succ Zero)))
 depSubctxLookup =
     lookupTypeVarSubctx
         ageSig
-        [EType (KTy (TVar Zero)), EType KType]
+        [EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)), EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
         Zero
-        (ExtendCtx (TypeEntry (WfKTy (KVarT EHere))) (ExtendCtx (TypeEntry WfKType) EmptyCtx))
+        (ExtendCtx (TypeEntry (WfKTy (KRepBoxed KLevVal) (KVarT EHere WKHeadSort))) (ExtendCtx (TypeEntry wfKType) EmptyCtx))
         EHere
 
 -- | Keep the projection of a scoped kind in a telescope proof.
@@ -926,18 +931,18 @@ scopedKind k = I.ImageK (Is k) Refl
 depIdTelescope ::
     KArgs
         ageSig
-        [EType (KTy (TVar Zero)), EType KType]
+        [EType (KVal (TVar Zero)), EType KType]
         [TVar (Succ Zero), TVar Zero]
-        [KType, KTy (TVar Zero)]
+        [KType, KVal (TVar Zero)]
         []
 depIdTelescope =
     idTelescopeKArgs
         ageSig
-        [KType, KTy (TVar Zero)]
+        [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)]
         ( WfKindsCons
-            WfKType
-            (scopedKind I.KType)
-            (WfKindsCons (WfKTy (KVarT EHere)) (scopedKind (I.KTy (I.TVar FZ))) WfKindsNil)
+            wfKType
+            (scopedKind (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))))
+            (WfKindsCons (WfKTy (KRepBoxed KLevVal) (KVarT EHere WKHeadSort)) (scopedKind (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TVar FZ))) WfKindsNil)
         )
 
 -- | Compile-time check of C.32 heterogeneous telescope instantiation across TAll, TPi, and TCoArr.
@@ -956,34 +961,34 @@ depTeleInstCo =
     teleInstCo
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+        (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
         [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
         [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
         [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
-        (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (WRKBind WfKType) (WRKBind WfKType) (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
+        (CRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wfKType (KPi Refl KMultMany (KVarT EHere WKHeadSort) (KCoArr (WRKBind wfKType) (WRKBind wfKType) (KVarT (EThere EHere) WKHeadSort) (KVarT (EThere EHere) WKHeadSort) (KVarT (EThere (EThere EHere)) WKHeadSort)))))
         ( TCVAll
             (CVar EHere)
             (KCon LHere)
             KMatchability
             ( TCVPi
-                (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
+                (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) (liftedResult KMatchability)) (liftedResult KMatchability) Refl))
                 (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
-                (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) (liftedResult KMatchability)) (liftedResult KMatchability) Refl)
                 (TCVCoer (CRefl (KCon LHere)) (CRefl KMatchability) TCVNil)
             )
         )
 
 -- | Compile-time check of C.76 bare value typing on the polymorphic identity.
-depBareValueType :: ValueTy [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+depBareValueType :: ValueTy [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero)))
 depBareValueType =
     bareValueType
         []
         []
-        (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero)))
+        (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero)))
         BVTLam
         depDerivId
 
@@ -992,27 +997,27 @@ depLiftCo ::
     LiftedCo
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TVar Zero)))
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted TMatchability (TVar Zero)))
 depLiftCo =
     liftCoZero
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        KType
+        (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
         (TCon Zero)
         TMatchability
         (CoVar Zero)
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar (Succ Zero)) (TVar Zero)))
         (KCon LHere)
         KMatchability
         (CVar EHere)
         ( LTAll
-            (KTm TyMatch Refl)
+            (KTm TyMatch (liftedResult KMatchability) Refl)
             (fTyTTm (fEEMatch Unmatchable))
-            WfKType
+            wfKType
             fKKType
-            (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
-            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (KVarT (EThere EHere)) (LiftedResult (KVarT EHere)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
+            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KVarT (EThere EHere) WKHeadSort) (KVarT EHere WKHeadSort))
+            (LTArr (KTm TyMatch (liftedResult KMatchability) Refl) (fTyTTm (fEEMatch Unmatchable)) KMultMany (liftedResult (KVarT (EThere EHere) WKHeadSort)) (liftedResult (KVarT EHere WKHeadSort)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere WKHeadSort)))
         )
 
 -- | Compile-time check of the surface bridge forward erasure theorem.
@@ -1024,7 +1029,7 @@ depSurfaceEraseId =
     surfaceEraseSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depTraceIdApp
 
@@ -1038,7 +1043,7 @@ depSurfaceReflectId =
     surfaceReflectSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depErasedIdApp
 
@@ -1054,22 +1059,22 @@ depTeleVecCev =
         []
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo KType KType (TVar (Succ Zero)) (TVar (Succ Zero))]
-        (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer (CRefl KMatchability) TVNil)))
+        [TeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)) (TVar (Succ Zero))]
+        (TVAll KMatchability (TVPi (KTm TyMatch (liftedResult KMatchability) Refl) (TVCoer (CRefl KMatchability) TVNil)))
 
 -- | Compile-time check of C.31 unified telescope application on a mixed two-binder spine.
 depExprTeleApp ::
     HasType
         []
-        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero)] (TVar Zero))]
         (applyExprSpine (EVar Zero) [EATy TMatchability, EATM (EMatch Matchable)])
         TMatchability
 depExprTeleApp =
     exprTeleApp
         []
-        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero)] (TVar Zero))]
         (EVar Zero)
-        [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
+        [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero)]
         (TVar Zero)
         [EATy TMatchability, EATM (EMatch Matchable)]
         (TyVar EHere)
@@ -1079,19 +1084,19 @@ depExprTeleApp =
 depAppSpineInvertKnown ::
     AppSpineKnownInv
         []
-        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero)] (TVar Zero))]
         [EATy TMatchability, EATM (EMatch Matchable)]
-        [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
+        [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero)]
         (TVar Zero)
         TMatchability
 depAppSpineInvertKnown =
     appSpineInvertKnown
         []
-        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero)] (TVar Zero))]
         (EVar Zero)
         []
         [EATy TMatchability, EATM (EMatch Matchable)]
-        [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
+        [ETeleAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero)]
         (TVar Zero)
         depExprTeleApp
         (TyVar EHere)
@@ -1108,17 +1113,17 @@ depVecSubstType =
         []
         []
         [ETerm (TVar (Succ Zero))]
-        [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy TMatchability)
-        , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        [ MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
+        , MkSubItem (RANom (CoRefl TMatchability)) (ETy TMatchability)
         ]
-        [EType KType, ECoer (TVar Zero) (TVar Zero)]
+        [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))), ECoer (TVar Zero) (TVar Zero)]
         (ECast (EVar Zero) (CoVar (Succ Zero)))
         ( VSCons
-            (Is (EType KType))
+            (Is (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))))
             (HitType (Is TMatchability) KMatchability)
             (VSCons (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability)) VSNil)
         )
-        (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))
+        (TyCast (TyVar EHere) (CVar (EThere EHere)) (liftedResult (KVarT (EThere (EThere EHere)) WKHeadSort)))
 
 -- | Scott-encoded @Z@ of @AgeSig@ compiles directly to MicroHs @K@ at compile time.
 depCompileMhsZero :: compileMhs AgeSig (ECon Zero Zero [] [] [] [] []) :~: CComb CK
@@ -1144,13 +1149,13 @@ depTypedToMhsIdApp =
     typedToMhsCon
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (Succ Zero)
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1165,13 +1170,13 @@ depTypedToIotaIdApp =
     typedToIotaCon
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (Succ Zero)
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1186,12 +1191,12 @@ depIotaBoolIffIdApp =
     iotaBoolIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1216,7 +1221,7 @@ depTypedToIotaHaltTrueHead =
         (EMatch Unmatchable)
         Zero
         TyMatch
-        (PRTCon PSEnd)
+        (PRTCon PureMatchCon PSEnd)
         StarRefl
         Refl
         Refl
@@ -1230,12 +1235,12 @@ depTypedToIotaHaltIff =
     typedToIotaHaltIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1250,12 +1255,12 @@ depTypedToIotaTotalIff =
     typedToIotaTotalIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1270,7 +1275,7 @@ depCompileCheckedMhs =
         ( DefChecked
             (Is (TCon Zero))
             (Is (ECon Zero Zero [] [] [] [] []))
-            (LiftedResult (KCon LHere))
+            (SomeRuntimeType (liftedResult (KCon LHere)))
             (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
             DefsEmpty
         )
@@ -1287,7 +1292,7 @@ depCompileCheckedIotaHalt =
         ( DefChecked
             (Is (TCon Zero))
             (Is (ECon Zero Zero [] [] [] [] []))
-            (LiftedResult (KCon LHere))
+            (SomeRuntimeType (liftedResult (KCon LHere)))
             (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
             DefsEmpty
         )
@@ -1319,12 +1324,12 @@ depSurfaceClosedMhsIff =
     verifiedSurfaceClosedMhsIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1339,12 +1344,12 @@ depSurfaceClosedIotaHaltIff =
     verifiedSurfaceClosedIotaHaltIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1359,12 +1364,12 @@ depSurfaceClosedIotaTotalIff =
     verifiedSurfaceClosedIotaTotalIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PureDeclCon PSEnd))
         depTraceIdApp
         Refl
         Refl
@@ -1372,7 +1377,7 @@ depSurfaceClosedIotaTotalIff =
 
 -- | Formation of a nominal coercion-abstraction kind 'KCoFun' (Slice 9b item 2).
 depDerivWfKCoFun :: WfKind AgeSig g (KCoFun (TCon Zero) (TCon Zero) KType)
-depDerivWfKCoFun = WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType
+depDerivWfKCoFun = WfKCoFun (KCon LHere) (KCon LHere) wfKType TRKType
 
 -- | Coercion application in types 'KCApp' (Pico @Ty_CApp@, Slice 9b item 2).
 depDerivKCApp ::
@@ -1381,7 +1386,7 @@ depDerivKCApp ::
         [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
         (TCApp (TVar Zero) (CoRefl (TCon Zero)))
         KType
-depDerivKCApp = KCApp (KVarT EHere) (CRefl (KCon LHere)) TRKType
+depDerivKCApp = KCApp (KVarT EHere WKHeadCoFun) (CRefl (KCon LHere)) TRKType
 
 -- | Regularity 'cappKindWf' on a dependent 'KCoFun' whose result kind mentions @CoVar Zero@ inside 'TCApp' (Pico Lemma C.43).
 depDerivCappKindWf ::
@@ -1391,23 +1396,23 @@ depDerivCappKindWf ::
         ( substKind
             Zero
             (coerRepl (CoRefl (TCon Zero)))
-            (KFun (TTm (EMatch Unmatchable)) (KTy (TCApp (TVar (Succ Zero)) (CoVar Zero))) KType)
+            (KFun (TTm (EMatch Unmatchable)) (KVal (TCApp (TVar (Succ Zero)) (CoVar Zero))) KType)
         )
 depDerivCappKindWf =
     cappKindWf
         ageSig
-        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        [EType (KCoFun (TCon Zero) (TCon Zero) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))]
         (TCon Zero)
         (TCon Zero)
-        (KFun (TTm (EMatch Unmatchable)) (KTy (TCApp (TVar (Succ Zero)) (CoVar Zero))) KType)
+        (KFun (TTm (EMatch Unmatchable)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCApp (TVar (Succ Zero)) (CoVar Zero))) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
         (CoRefl (TCon Zero))
         ( WfKCoFun
             (KCon LHere)
             (KCon LHere)
             ( WfKFun
-                (KTm TyMatch Refl)
-                (WfKTy (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType))
-                WfKType
+                (KTm TyMatch (liftedResult KMatchability) Refl)
+                (wfKTyLifted (KCApp (KVarT (EThere EHere) WKHeadCoFun) (CVar EHere) TRKType))
+                wfKType
                 TRKType
             )
             TRKFun
@@ -1424,9 +1429,9 @@ depDerivCoCApp ::
         (TCApp (TVar Zero) (CoSym (CoRefl (TCon Zero))))
 depDerivCoCApp =
     CCApp
-        (CRefl (KVarT EHere))
-        (KCApp (KVarT EHere) (CRefl (KCon LHere)) TRKType)
-        (KCApp (KVarT EHere) (CSym (CRefl (KCon LHere))) TRKType)
+        (CRefl (KVarT EHere WKHeadCoFun))
+        (KCApp (KVarT EHere WKHeadCoFun) (CRefl (KCon LHere)) TRKType)
+        (KCApp (KVarT EHere WKHeadCoFun) (CSym (CRefl (KCon LHere))) TRKType)
 
 -- | Coercion arrow congruence 'CCoArr' with an almost-devoid body mentioning @CoVar Zero@ inside a type argument (Pico @Co_PiCo@).
 depDerivCoCoArr ::
@@ -1451,11 +1456,11 @@ depDerivCoCoArr =
         (KCon LHere)
         (KCon LHere)
         (KCon LHere)
-        (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
-        (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
+        (KCApp (KVarT (EThere EHere) WKHeadCoFun) (CVar EHere) TRKType)
+        (KCApp (KVarT (EThere EHere) WKHeadCoFun) (CVar EHere) TRKType)
         (CRefl (KCon LHere))
         (CRefl (KCon LHere))
-        (CRefl (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType))
+        (CRefl (KCApp (KVarT (EThere EHere) WKHeadCoFun) (CVar EHere) TRKType))
         DCRefl
 
 -- | Preservation for 'SPushRTAppArr' at 'SHKCoFun' (type-level push across a 'KCoFun' binder).
@@ -1474,24 +1479,24 @@ depPreservePushCoFun ::
 depPreservePushCoFun =
     preserveOpen
         ageSig
-        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        [EType (KCoFun (TCon Zero) (TCon Zero) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))]
         wfAgeSig
         ( ETApp
             ( ECastR
-                (ETLam ModeP (KCoFun (TCon Zero) (TCon Zero) KType) (ECon Zero Zero [] [] [] [] []))
-                (RCoRefl (TAll ModeP (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero)))
+                (ETLam ModeP (KCoFun (TCon Zero) (TCon Zero) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (ECon Zero Zero [] [] [] [] []))
+                (RCoRefl (TAll ModeP (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) (TCon Zero)))
             )
             (TVar Zero)
         )
         ( TyTApp
             ( TyCastR
                 (TyTLam depDerivWfKCoFun (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-                (RCRefl (KAll (KTm TyMatch Refl) (WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType) (KCon LHere)))
-                (KAll (KTm TyMatch Refl) depDerivWfKCoFun (KCon LHere))
+                (RCRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) (WfKCoFun (KCon LHere) (KCon LHere) wfKType TRKType) (KCon LHere)))
+                (liftedResult (KAll (KTm TyMatch (liftedResult KMatchability) Refl) depDerivWfKCoFun (KCon LHere)))
             )
-            (KVarT EHere)
+            (KVarT EHere WKHeadCoFun)
         )
-        (SPushRTAppArr SHKCoFun (RCRefl (KAll (KTm TyMatch Refl) (WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType) (KCon LHere))))
+        (SPushRTAppArr SHKCoFun (RCRefl (KAll (KTm TyMatch (liftedResult KMatchability) Refl) (WfKCoFun (KCon LHere) (KCon LHere) wfKType TRKType) (KCon LHere))))
 
 -- | Nested same-datatype representational casts fuse via 'SCastRTrans' before 'SPushRCon'.
 depStepCastRTransCon ::
@@ -1591,18 +1596,19 @@ depLogicalIdNorm ::
 depLogicalIdNorm lws =
     logicalNormalize
         [MkDecl [] []]
-        (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        (EApp (ETApp (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
         TMatchability
         lws
         ( LTyApp
             ( LTyTAppType
                 ( LTyTLamType
-                    (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+                    (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
                     ( LTyLam
                         KMultMany
                         (LKVarT EHere)
                         (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
                         (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+                        (LLiftedResultH (LK0To1 (LKVarT EHere)))
                     )
                 )
                 LKMatchability
@@ -1671,16 +1677,16 @@ depLinearSingleUseNeed :: SingleUseTrace
 depLinearSingleUseNeed = singleUseLinearThunk
 
 -- | Heterogeneous nominal coercion arrow @Nat ~ 'Z => Nat@ (Pico @Prop_Equality@).
-depDerivHetCoArr :: HasKind AgeSig [] (TCoArr KType (KTy (TCon Zero)) (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
-depDerivHetCoArr = KCoArr (WRKBind WfKType) (WRKBind (WfKTy (KCon LHere))) (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
+depDerivHetCoArr :: HasKind AgeSig [] (TCoArr KType (KVal (TCon Zero)) (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
+depDerivHetCoArr = KCoArr (WRKBind wfKType) (WRKBind (wfKTyLifted (KCon LHere))) (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
 
 -- | Heterogeneous coercion abstraction kind @KCoFun (Nat ~ 'Z) => Type@.
 depDerivHetKCoFun :: WfKind AgeSig [] (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)
-depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) WfKType TRKType
+depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) wfKType TRKType
 
 -- | Kind coercion 'KCoTy' projected back to a nominal coercion via 'CoKindDom'.
 depDerivKCoTyKindDom :: CoHas AgeSig [] (CoKindDom (KCoTy (CoRefl (TCon Zero)))) (TCon Zero) (TCon Zero)
-depDerivKCoTyKindDom = CKindDom (KCTy (WfKTy (KCon LHere)) (WfKTy (KCon LHere)) (CRefl (KCon LHere)))
+depDerivKCoTyKindDom = CKindDom (KCTy (wfKTyLifted (KCon LHere)) (wfKTyLifted (KCon LHere)) (CRefl (KCon LHere)))
 
 -- | Coercion-abstraction kind congruence 'KCCoFun' with 'DevoidKCo'.
 depDerivKCoCoFun ::
@@ -1696,13 +1702,13 @@ depDerivKCoCoFun =
         (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         (KCon LHere)
         (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
-        WfKType
-        WfKType
+        wfKType
+        wfKType
         TRKType
         TRKType
         (CRefl (KCon LHere))
         (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
-        (KCRefl WfKType)
+        (KCRefl wfKType)
         DKCRefl
 
 -- | Unified nominal 'CoAllD' with 'KCoRefl' keeping the body unchanged definitionally.
@@ -1710,18 +1716,18 @@ depDerivCoAllD ::
     CoHas
         AgeSig
         []
-        (CoAllD ModeP (CoRefl (TTm (EMatch Unmatchable))) (KCoRefl (KTy (TCon Zero))) (CoRefl (TCon Zero)))
-        (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TCon Zero)) (TCon Zero))
-        (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TCon Zero)) (TCon Zero))
+        (CoAllD ModeP (CoRefl (TTm (EMatch Unmatchable))) (KCoRefl (KVal (TCon Zero))) (CoRefl (TCon Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) (KVal (TCon Zero)) (TCon Zero))
+        (TAll ModeP (TTm (EMatch Unmatchable)) (KVal (TCon Zero)) (TCon Zero))
 depDerivCoAllD =
     CAllD
         SKTy
-        (CRefl (KTm TyMatch Refl))
-        (KTm TyMatch Refl)
-        (KTm TyMatch Refl)
-        (KCRefl (WfKTy (KCon LHere)))
-        (WfKTy (KCon LHere))
-        (WfKTy (KCon LHere))
+        (CRefl (KTm TyMatch (liftedResult KMatchability) Refl))
+        (KTm TyMatch (liftedResult KMatchability) Refl)
+        (KTm TyMatch (liftedResult KMatchability) Refl)
+        (KCRefl (wfKTyLifted (KCon LHere)))
+        (wfKTyLifted (KCon LHere))
+        (wfKTyLifted (KCon LHere))
         (KCon LHere)
         (KCon LHere)
         (CRefl (KCon LHere))
@@ -1736,13 +1742,13 @@ depDerivRCoAllD ::
         (TAll ModeP (TTm (EMatch Unmatchable)) KType (TCon Zero))
 depDerivRCoAllD =
     RCAllD
-        SKType
-        (CRefl (KTm TyMatch Refl))
-        (KTm TyMatch Refl)
-        (KTm TyMatch Refl)
-        (KCRefl WfKType)
-        WfKType
-        WfKType
+        SKTypeHead
+        (CRefl (KTm TyMatch (liftedResult KMatchability) Refl))
+        (KTm TyMatch (liftedResult KMatchability) Refl)
+        (KTm TyMatch (liftedResult KMatchability) Refl)
+        (KCRefl wfKType)
+        wfKType
+        wfKType
         (KCon (LThere LHere))
         (KCon LHere)
         (RCNew (LThere LHere) KArgsNil)
@@ -1759,13 +1765,17 @@ depDerivCoLam =
     CLam
         KMultMany
         (CRefl (KCon LHere))
+        icrLifted
+        icrLifted
         (KCon LHere)
         (KCon LHere)
-        (CRefl (KVarO EHere))
+        (CRefl (KVarO EHere (liftedResult (KCon LHere))))
         (TyVar EHere)
         (fTyTCon Zero)
+        (liftedResult (KCon LHere))
         (TyVar EHere)
         (fTyTCon Zero)
+        (liftedResult (KCon LHere))
 
 -- | Slice 9b item 4: retained lambda congruence 'CLamR' across specified and inferred visibility.
 depDerivCoLamR ::
@@ -1782,7 +1792,7 @@ depDerivCoLamR =
         (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        (CRefl (KVarR EHere))
+        (CRefl (KVarR EHere (liftedResult (KCon LHere))))
         (KCon LHere)
         (TyVarR EHere)
         (KCon LHere)
@@ -1798,11 +1808,11 @@ depDerivCoTLam ::
         (TTm (ETLam ModeP KType (adjustTLamBody KType (KCoRefl KType) (EMatch Matchable))))
 depDerivCoTLam =
     CTLam
-        SKType
-        (KCRefl WfKType)
-        WfKType
-        WfKType
-        (CRefl (KTm TyMatch Refl))
+        SKTypeHead
+        (KCRefl wfKType)
+        wfKType
+        wfKType
+        (CRefl (KTm TyMatch (liftedResult KMatchability) Refl))
         KMatchability
         TyMatch
         KMatchability
@@ -1844,7 +1854,7 @@ depDerivCoFix =
         (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        (CRefl (KVarO EHere))
+        (CRefl (KVarO EHere (liftedResult (KCon LHere))))
         (TyVar EHere)
         (TyVar EHere)
 
@@ -1865,7 +1875,7 @@ depDerivCoLet =
         (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
-        (CRefl (KVarO EHere))
+        (CRefl (KVarO EHere (liftedResult (KCon LHere))))
         (TyVar EHere)
         (fTyTCon Zero)
         LetIndexMany
@@ -1884,8 +1894,8 @@ depDerivCoAbsurd ::
 depDerivCoAbsurd =
     CAbsurd
         (CRefl (KCon LHere))
-        (KCon LHere)
-        (KCon LHere)
+        (liftedResult (KCon LHere))
+        (liftedResult (KCon LHere))
         (CVar EHere)
         (ApartCon (NeqLt ltZeroSucc))
         (CVar EHere)
@@ -1902,7 +1912,7 @@ depLiftTAbsurd =
     liftCoZero
         ageSig
         [ECoer (TCon Zero) (TCon (Succ Zero))]
-        KType
+        (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
         (TCon Zero)
         (TCon (Succ Zero))
         (CoVar Zero)
@@ -1910,7 +1920,7 @@ depLiftTAbsurd =
         (KCon LHere)
         (KCon (LThere LHere))
         (CVar EHere)
-        (LTAbsurd (Is (TVar Zero)) (Is (CoVar (Succ Zero))) (KVarT EHere) (CVar (EThere EHere)) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
+        (LTAbsurd (Is (TVar Zero)) (Is (CoVar (Succ Zero))) (KVarT EHere WKHeadSort) (CVar (EThere EHere)) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
 
 -- | Slice 9b item 4: congruence lifting under 'ETLam' ('LTTLam') combined with 'LTAbsurd'.
 depLiftTTLam ::
@@ -1923,23 +1933,23 @@ depLiftTTLam =
     liftCoZero
         ageSig
         [ECoer (TCon Zero) (TCon (Succ Zero))]
-        KType
+        (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
         (TCon Zero)
         (TCon (Succ Zero))
         (CoVar Zero)
-        (TTm (ETLam ModeP KType (EAbsurd (TVar (Succ Zero)) (CoVar (Succ (Succ Zero))))))
+        (TTm (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (EAbsurd (TVar (Succ Zero)) (CoVar (Succ (Succ Zero))))))
         (KCon LHere)
         (KCon (LThere LHere))
         (CVar EHere)
         ( LTTLam
-            (Is KType)
+            (Is (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))))
             (Is (TTm (EAbsurd (TVar (Succ Zero)) (CoVar (Succ (Succ Zero))))))
             (Is (TVar (Succ Zero)))
-            WfKType
+            wfKType
             fKKType
-            (KVarT (EThere EHere))
-            (TyAbsurd (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) (KVarT (EThere EHere)))
-            (LTAbsurd (Is (TVar (Succ Zero))) (Is (CoVar (Succ (Succ Zero)))) (KVarT (EThere EHere)) (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
+            (KVarT (EThere EHere) WKHeadSort)
+            (TyAbsurd (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) (liftedResult (KVarT (EThere EHere) WKHeadSort)))
+            (LTAbsurd (Is (TVar (Succ Zero))) (Is (CoVar (Succ (Succ Zero)))) (KVarT (EThere EHere) WKHeadSort) (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
         )
 
 -- | Compile-time pure-beta derivation of @B = zeta zeta@.
@@ -2336,11 +2346,11 @@ depDerivESubMult ::
         AgeSig
         []
         (ESubMult (ELam ModeP TMultOne (TCon Zero) (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero))
 depDerivESubMult =
     TySubMult
-        (TyLam KMultOne (KCon LHere) (TyVar EHere) (fTyTCon Zero))
-        (SMOne (KTm TyMatch Refl) KMultMany (KCon LHere) (LiftedResult (KCon LHere)))
+        (TyLam KMultOne icrLifted (KCon LHere) (TyVar EHere) (fTyTCon Zero) (liftedResult (KCon LHere)))
+        (SMOne (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (liftedResult (KCon LHere)) (liftedResult (KCon LHere)))
 
 -- | Slice 9f Phase 1: 'ESubMult' erases in zero steps to its underlying term.
 depEraseESubMultZero ::
@@ -2360,7 +2370,7 @@ depDerivCoSelMult =
     CSelMult
         OrdinaryFun
         OrdinaryFun
-        (CArr (KTm TyMatch Refl) (CRefl KMultOne) KMultOne KMultOne (CRefl (KCon LHere)) (KCon LHere) (KCon LHere) (CRefl (KCon LHere)) (LiftedResult (KCon LHere)) (LiftedResult (KCon LHere)))
+        (CArr (KTm TyMatch (liftedResult KMatchability) Refl) (CRefl KMultOne) KMultOne KMultOne (CRefl (KCon LHere)) (liftedResult (KCon LHere)) (liftedResult (KCon LHere)) (CRefl (KCon LHere)) (liftedResult (KCon LHere)) (liftedResult (KCon LHere)))
 
 -- | Slice 9f Phase 1: equational representational multiplicity projection 'CSelMultR'.
 depDerivCoSelMultR ::
@@ -2368,8 +2378,8 @@ depDerivCoSelMultR ::
         AgeSig
         []
         (RCoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultOne) (RCoRefl (TCon Zero)) (RCoNew (Succ Zero) []))
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) (TCon (Succ Zero)))
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) (TCon Zero)) ->
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon (Succ Zero)))
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero)) ->
     CoHas
         AgeSig
         []

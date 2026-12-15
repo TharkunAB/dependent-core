@@ -191,31 +191,8 @@ substSortedAll c r t rest rp = substSortedAllL c c r t (leRefl c) rest rp
 dummyTySorted ::
     forall c cs.
     foreach (c :: Nat) (cs :: List Cls) ->
-    SortedL c cs (toDescTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-dummyTySorted c cs =
-    sCon
-        ( argsCons
-            (argOne (sCon (argsCons (argOne (k0' cs)) (argsNil cs))))
-            ( argsCons
-                (argOne (k0' cs))
-                ( argsCons
-                    ( argUnder
-                        ( argOne
-                            ( sCon
-                                ( argsCons
-                                    (argOne (sCon (argsCons (argOne (k0' cs)) (argsNil cs))))
-                                    ( argsCons
-                                        (argOne (k0' cs))
-                                        (argsCons (argOne (sBelow cs (Succ c) Zero (LESucc LEZero))) (argsCons (argOne (sBelow cs (Succ c) Zero (LESucc LEZero))) (argsNil cs)))
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    (argsNil cs)
-                )
-            )
-        )
+    SortedL c cs (toDescTy TMatchability)
+dummyTySorted _ cs = k0' cs
 
 -- | A constructor without fields is sorted.
 k0' :: forall {tag} c tg. foreach (cs :: List Cls) -> SortedL c cs (DCon tg ([] :: List (Arg4 tag)))
@@ -225,21 +202,21 @@ k0' cs = sCon (argsNil cs)
 dummyCoSorted ::
     forall c cs.
     foreach (c :: Nat) (cs :: List Cls) ->
-    SortedL c cs (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+    SortedL c cs (toDescCo (CoRefl TMatchability))
 dummyCoSorted c cs = sCon (argsCons (argOne (dummyTySorted c cs)) (argsNil cs))
 
 -- | The dummy representational coercion is sorted at every cutoff.
 dummyRCoSorted ::
     forall c cs.
     foreach (c :: Nat) (cs :: List Cls) ->
-    SortedL c cs (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+    SortedL c cs (toDescRCo (RCoSub (CoRefl TMatchability)))
 dummyRCoSorted c cs = sCon (argsCons (argOne (dummyCoSorted c cs)) (argsNil cs))
 
 -- | The dummy expression is sorted at every cutoff.
 dummyExSorted ::
     forall c cs.
     foreach (c :: Nat) (cs :: List Cls) ->
-    SortedL c cs (toDescE (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+    SortedL c cs (toDescE (ETy TMatchability))
 dummyExSorted c cs = sCon (argsCons (argOne (dummyTySorted c cs)) (argsNil cs))
 
 -- | The dummy size ordering is sorted at every cutoff.
@@ -298,7 +275,7 @@ lowerTySorted :: forall cs. foreach (cs :: List Cls) (b :: Ty) -> SortedL (Succ 
 lowerTySorted cs b sb =
     substSortedAllTy
         Zero
-        (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+        (Repl TMatchability (RANom (CoRefl TMatchability)) (ETy TMatchability))
         b
         sb
         (rsa6 (dummyTySorted Zero cs) (dummyCoSorted Zero cs) (dummyRCoSorted Zero cs) (dummyExSorted Zero cs) (dummySzOSorted cs) (dummySzSSorted cs))

@@ -82,9 +82,13 @@ module DHCore.Dep.AppendixC.Telescopes (
     kargsInstCo (..),
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (LE (..), leRefl)
+import DHCore.Dep.AppendixC.ContextLemmas (rxWfKind)
 import DHCore.Dep.AppendixC.SubcontextLookup (shiftEntryN (..), shiftEntryNType, shiftKindN (..))
 import DHCore.Dep.AppendixC.Telescopes.IdSubst (idEnv (..), substParamsIdShiftK)
+import DHCore.Dep.Context (Insert (..), Is (..), insertRel, relaxAll)
+import DHCore.Dep.Indexed.Fixed (fixedBoundK)
+import DHCore.Dep.Indexed.Syntax qualified as I
 import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (kArgsToKind, kindedCanon)
@@ -98,10 +102,14 @@ import DHCore.Dep.Params (
     substParamsInstDK,
     substShiftArgs,
  )
+import DHCore.Dep.StepLemmas (shiftParamsKindU)
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -122,6 +130,7 @@ import DHCore.Dep.Syntax (
     shiftKind (..),
     shiftRepl (..),
     shiftTy (..),
+    shiftTys (..),
     substArgs (..),
     substKind (..),
     substParamsKind (..),
@@ -142,16 +151,22 @@ import DHCore.Dep.Typing (
     KArgs (..),
     Lookup (..),
     LookupEntry (..),
+    RuntimeType (..),
     Sig,
     WfDecls (..),
+    WfKind (..),
+    WfKindValHead (..),
     WfKinds (..),
     WfNew (..),
     WfSig,
     lenCtx (..),
     paramCtx (..),
     paramCtxAcc (..),
+    relCtx (..),
     shiftEntry (..),
  )
+import DHCore.Dep.Weaken (kindWk, runtimeWk)
+import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -238,32 +253,134 @@ lookupParamCtxAt g ks k =
                 Refl -> case shiftEntryNType (Succ (lenKinds ks)) k of
                     Refl -> l
 
--- | Accumulator form of Lemma C.39: @dom(ks) : ks@ in @paramCtxAcc (appendCtx ps base) ks@.
-idTelescopeKArgsAcc ::
-    foreach (sig :: Sig) (base :: List Entry) (ps :: List Entry) (ks :: List Kind) ->
-    WfKinds sig ps ks ->
-    KArgs sig (paramCtxAcc (appendCtx ps base) ks) (domVars (lenKinds ks)) ks (idEnv (lenKinds ks) (lenCtx ps))
-idTelescopeKArgsAcc _ _ _ [] WfKindsNil = KArgsNil
-idTelescopeKArgsAcc sig base ps (k : ks) (WfKindsCons _ scK restWf) =
-    case substParamsIdShiftK (Succ (lenKinds ks)) (lenCtx ps) k scK of
+-- | Extract the value-head witness of a well-formed kind.
+wfKindToValHead :: WfKind sig g k -> WfKindValHead sig g k
+wfKindToValHead (WfKTypeHead _) = WKHeadSort
+wfKindToValHead (WfKTy kr ka) = WKHeadVal (RuntimeType kr ka)
+wfKindToValHead WfKFun{} = WKHeadFun
+wfKindToValHead WfKCoFun{} = WKHeadCoFun
+
+-- | Commute one shift across 'shiftKindN'.
+shiftKindNSuccR ::
+    foreach (n :: Nat) (k :: Kind) ->
+    shiftKindN n (shiftKind Zero k) :~: shiftKind Zero (shiftKindN n k)
+shiftKindNSuccR Zero _ = Refl
+shiftKindNSuccR (Succ n) k = case shiftKindNSuccR n k of
+    Refl -> Refl
+
+-- | Weaken a 'WfKindValHead' across one inserted context entry.
+wfKindValHeadWkLocal ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (k :: Kind) ->
+    Insert c en g g' ->
+    WfKindValHead sig g k ->
+    WfKindValHead sig g' (shiftKind c k)
+wfKindValHeadWkLocal _ _ _ (KTy KClassSort _) _ WKHeadSort = WKHeadSort
+wfKindValHeadWkLocal sig c g (KTy (KClassVal _) a) ins (WKHeadVal rt) = WKHeadVal (runtimeWk sig c g a ins rt)
+wfKindValHeadWkLocal _ _ _ (KFun _ _ _) _ WKHeadFun = WKHeadFun
+wfKindValHeadWkLocal _ _ _ (KCoFun _ _ _) _ WKHeadCoFun = WKHeadCoFun
+
+-- | Weaken a 'KArgs' list across one inserted context entry.
+kargsWkLocal ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
+    Insert c en g g' ->
+    KArgs sig g ts ks env ->
+    KArgs sig g' (shiftTys c ts) ks (shiftTys c env)
+kargsWkLocal _ _ _ [] [] _ _ KArgsNil = KArgsNil
+kargsWkLocal sig c g (t : ts) (k : ks) env ins (KArgsCons hk ka) = case shiftParamsKindU c env k of
+    Refl -> KArgsCons (kindWk sig c g t ins hk) (kargsWkLocal sig c g ts ks (t : env) ins ka)
+kargsWkLocal _ _ _ [] (_ : _) _ _ ka = case ka of {}
+kargsWkLocal _ _ _ (_ : _) [] _ _ ka = case ka of {}
+
+-- | Weaken a 'WfKindValHead' across every binder pushed by 'paramCtxAcc'.
+wfKindValHeadParamCtxAcc ::
+    foreach (sig :: Sig) (g :: List Entry) (ks :: List Kind) (k :: Kind) ->
+    WfKindValHead sig (relCtx g) k ->
+    WfKindValHead sig (relCtx (paramCtxAcc g ks)) (shiftKindN (lenKinds ks) k)
+wfKindValHeadParamCtxAcc _ _ [] _ wh = wh
+wfKindValHeadParamCtxAcc sig g (k1 : ks) k wh =
+    case shiftKindNSuccR (lenKinds ks) k of
         Refl ->
-            KArgsCons
-                (KVarT (lookupParamCtxAt (appendCtx ps base) ks k))
-                (idTelescopeKArgsAcc sig base (EType k : ps) ks restWf)
+            wfKindValHeadParamCtxAcc
+                sig
+                (EType k1 : g)
+                ks
+                (shiftKind Zero k)
+                (wfKindValHeadWkLocal sig Zero (relCtx g) k InsZ wh)
+
+-- | Accumulator form of Lemma C.39: @dom(ks) : ks@ in @paramCtxAcc ps ks@.
+idTelescopeKArgsAcc ::
+    foreach (sig :: Sig) (ps :: List Entry) (ks :: List Kind) ->
+    WfKinds sig ps ks ->
+    KArgs sig (paramCtxAcc ps ks) (domVars (lenKinds ks)) ks (idEnv (lenKinds ks) (lenCtx ps))
+idTelescopeKArgsAcc _ _ [] WfKindsNil = KArgsNil
+idTelescopeKArgsAcc sig ps (k : ks) (WfKindsCons wk scK restWf) =
+    case substParamsIdShiftK (Succ (lenKinds ks)) (lenCtx ps) k scK of
+        Refl -> case shiftKindNSuccR (lenKinds ks) k of
+            Refl ->
+                let wh0 = wfKindToValHead (rxWfKind (relaxAll ps) wk)
+                    wh1 = wfKindValHeadWkLocal sig Zero (relCtx ps) k InsZ wh0
+                    wh2 = wfKindValHeadParamCtxAcc sig (EType k : ps) ks (shiftKind Zero k) wh1
+                 in KArgsCons
+                        (KVarT (lookupParamCtxAt ps ks k) wh2)
+                        (idTelescopeKArgsAcc sig (EType k : ps) ks restWf)
+
+-- | Inserting an entry below a well-formed parameter telescope fixes every telescope entry.
+paramCtxInsertAcc ::
+    foreach (sig :: Sig) (base :: List Entry) (en :: Entry) (ps :: List Entry) (ks :: List Kind) ->
+    Insert (lenCtx ps) en (appendCtx ps base) (appendCtx ps (en : base)) ->
+    WfKinds sig ps ks ->
+    Insert (addNat (lenKinds ks) (lenCtx ps)) en (paramCtxAcc (appendCtx ps base) ks) (paramCtxAcc (appendCtx ps (en : base)) ks)
+paramCtxInsertAcc _ _ _ _ [] ins WfKindsNil = ins
+paramCtxInsertAcc sig base en ps (k : ks) ins (WfKindsCons _ (I.ImageK (Is k') Refl) rest) =
+    case fixedBoundK Zero (lenCtx ps) LEZero k' of
+        Refl -> case addNatSuccR (lenKinds ks) (lenCtx ps) of
+            Refl -> paramCtxInsertAcc sig base en (EType k : ps) ks (InsS ins) rest
+
+-- | Shifting a variable strictly below the cutoff leaves it unchanged.
+shiftVarLt :: foreach (c :: Nat) (x :: Nat) -> LE (Succ x) c -> shiftVar c x :~: x
+shiftVarLt Zero _ le = case le of {}
+shiftVarLt (Succ _) Zero _ = Refl
+shiftVarLt (Succ c) (Succ x) (LESucc le) = case shiftVarLt c x le of Refl -> Refl
+
+-- | Drop one successor from the left of 'LE'.
+leDropSuccL :: LE (Succ a) b -> LE a b
+leDropSuccL (LESucc LEZero) = LEZero
+leDropSuccL (LESucc (LESucc le)) = LESucc (leDropSuccL (LESucc le))
+
+-- | Shifting @domVars n@ at any cutoff @c >= n@ leaves it unchanged.
+shiftDomVars :: foreach (c :: Nat) (n :: Nat) -> LE n c -> shiftTys c (domVars n) :~: domVars n
+shiftDomVars _ Zero _ = Refl
+shiftDomVars c (Succ n) le = case shiftVarLt c n le of
+    Refl -> case shiftDomVars c n (leDropSuccL le) of
+        Refl -> Refl
 
 -- | Lemma C.39 in any ambient context @base@: @dom(ks) : ks@ in @paramCtxAcc base ks@.
 idTelescopeKArgsIn ::
     foreach (sig :: Sig) (base :: List Entry) (ks :: List Kind) ->
     WfKinds sig [] ks ->
     KArgs sig (paramCtxAcc base ks) (domVars (lenKinds ks)) ks []
-idTelescopeKArgsIn sig base ks = idTelescopeKArgsAcc sig base [] ks
+idTelescopeKArgsIn sig [] ks wk = idTelescopeKArgsAcc sig [] ks wk
+idTelescopeKArgsIn sig (en : base) ks wk =
+    case paramCtxInsertAcc sig base en [] ks InsZ wk of
+        ins -> case addNatZeroR (lenKinds ks) of
+            Refl -> case shiftDomVars (lenKinds ks) (lenKinds ks) (leRefl (lenKinds ks)) of
+                Refl ->
+                    kargsWkLocal
+                        sig
+                        (lenKinds ks)
+                        (paramCtxAcc base ks)
+                        (domVars (lenKinds ks))
+                        ks
+                        []
+                        ins
+                        (idTelescopeKArgsIn sig base ks wk)
 
 -- | Lemma C.39 (Identity telescopes): @dom(ks) : ks@ in @paramCtx ks@.
 idTelescopeKArgs ::
     foreach (sig :: Sig) (ks :: List Kind) ->
     WfKinds sig [] ks ->
     KArgs sig (paramCtx ks) (domVars (lenKinds ks)) ks []
-idTelescopeKArgs sig ks = idTelescopeKArgsIn sig [] ks
+idTelescopeKArgs sig ks = idTelescopeKArgsAcc sig [] ks
 
 -- | Extract the parameter-kind well-formedness of a datatype declaration from 'WfSig'.
 wfKindsAtDecl :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfKinds sig [] ks
@@ -447,7 +564,7 @@ data TeleVecOk sig g vs ds where
         TeleVecOk sig g vs (substTele Zero (typeRepl t) ds) ->
         TeleVecOk sig g (TVTy t : vs) (TeleAll tm mf k : ds)
     TVPi ::
-        HasKind sig g t (KTy a) ->
+        HasKind sig g t (KVal a) ->
         TeleVecOk sig g vs (substTele Zero (typeRepl t) ds) ->
         TeleVecOk sig g (TVTy t : vs) (TelePi tm vis mp a : ds)
     TVCoer ::
@@ -676,7 +793,7 @@ teleVecSnocAll sig g vs ds tm mf k t ok ht =
 teleVecSnocPi ::
     foreach (sig :: Sig) (g :: List Entry) (vs :: List TeleVal) (ds :: List TeleEntry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (t :: Ty) ->
     TeleVecOk sig g vs ds ->
-    HasKind sig g t (KTy (applyTeleVals ds vs a)) ->
+    HasKind sig g t (KVal (applyTeleVals ds vs a)) ->
     TeleVecOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TelePi tm vis mp a])
 teleVecSnocPi sig g vs ds tm vis mp a t ok ht =
     case applyTeleTailPi ds vs tm vis mp a ok of
@@ -749,8 +866,8 @@ data TeleCoVecOk sig g gs vs1 ds1 vs2 ds2 where
         TeleCoVecOk sig g (TCInst arg : gs) (TVTy t1 : vs1) (TeleAll tm1 mf1 k1 : ds1) (TVTy t2 : vs2) (TeleAll tm2 mf2 k2 : ds2)
     TCVPi ::
         CoHas sig g arg t1 t2 ->
-        HasKind sig g t1 (KTy a1) ->
-        HasKind sig g t2 (KTy a2) ->
+        HasKind sig g t1 (KVal a1) ->
+        HasKind sig g t2 (KVal a2) ->
         TeleCoVecOk sig g gs vs1 (substTele Zero (typeRepl t1) ds1) vs2 (substTele Zero (typeRepl t2) ds2) ->
         TeleCoVecOk sig g (TCInstR arg : gs) (TVTy t1 : vs1) (TelePi tm1 vl mp1 a1 : ds1) (TVTy t2 : vs2) (TelePi tm2 vr mp2 a2 : ds2)
     TCVCoer ::

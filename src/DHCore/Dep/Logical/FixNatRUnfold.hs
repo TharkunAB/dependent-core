@@ -63,7 +63,7 @@ actNatCaseR n ys w f sl d q i co r z tm2 vis2 mp2 a2 s =
     case actEAtCaseR
         n
         Zero
-        (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl)))
+        (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl)))
         q
         (shiftTy (Succ (lenSL ys)) i)
         (EVar (lenSL ys))
@@ -72,31 +72,31 @@ actNatCaseR n ys w f sl d q i co r z tm2 vis2 mp2 a2 s =
         [ ECoLam (shiftTy (Succ (lenSL ys)) i) (TPro d Zero [] []) (shiftE (Succ (Succ (lenSL ys))) z)
         , ELamR tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s))
         ] of
-        Refl -> case actEAtPos n ys (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl) of
+        Refl -> case actEAtPos n ys (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl) of
             Refl -> case actEsAtCons
                 n
                 Zero
-                (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl)))
+                (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl)))
                 (ECoLam (shiftTy (Succ (lenSL ys)) i) (TPro d Zero [] []) (shiftE (Succ (Succ (lenSL ys))) z))
                 [ELamR tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s))] of
-                Refl -> case actEsAtCons n Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) (ELamR tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s))) [] of
-                    Refl -> case actEsAtNil n Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) of
-                        Refl -> case actEAtCoLam n Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) (shiftTy (Succ (lenSL ys)) i) (TPro d Zero [] []) (shiftE (Succ (Succ (lenSL ys))) z) of
-                            Refl -> case actNatZeroIx n Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) d of
+                Refl -> case actEsAtCons n Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) (ELamR tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s))) [] of
+                    Refl -> case actEsAtNil n Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) of
+                        Refl -> case actEAtCoLam n Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) (shiftTy (Succ (lenSL ys)) i) (TPro d Zero [] []) (shiftE (Succ (Succ (lenSL ys))) z) of
+                            Refl -> case actNatZeroIx n Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) d of
                                 Refl -> case plusOneL (Succ (lenSL ys)) of
-                                    Refl -> case dropEF n (Succ Zero) ys (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl z of
-                                        Refl -> case actEAtLamR n Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s)) of
-                                            Refl -> case actEAtCoLam n (Succ Zero) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s) of
-                                                Refl -> case actTyShift Zero Zero n LEZero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) (shiftTy (Succ (lenSL ys)) i) of
-                                                    Refl -> case dropTyF n Zero ys (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl i of
-                                                        Refl -> case actNatSuccIx n (Succ Zero) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) d (LESucc LEZero) of
+                                    Refl -> case dropEF n (Succ Zero) ys (RANom (CoRefl TMatchability)) w (RANom (CoRefl TMatchability)) f sl z of
+                                        Refl -> case actEAtLamR n Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) tm2 vis2 mp2 a2 (ECoLam (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s)) of
+                                            Refl -> case actEAtCoLam n (Succ Zero) (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) (shiftTy Zero (shiftTy (Succ (lenSL ys)) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR (lenSL ys) s) of
+                                                Refl -> case actTyShift Zero Zero n LEZero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) (shiftTy (Succ (lenSL ys)) i) of
+                                                    Refl -> case dropTyF n Zero ys (RANom (CoRefl TMatchability)) w (RANom (CoRefl TMatchability)) f sl i of
+                                                        Refl -> case actNatSuccIx n (Succ Zero) (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) d (LESucc LEZero) of
                                                             Refl -> Refl
 
 -- | Place the case equation at the head of the zero branch's substitution.
 natZeroEqR ::
     foreach (n :: Nat) (sl :: SubList) (co :: Co) (z :: Expr) ->
     substE Zero (coerRepl co) (actEAt n (Succ Zero) sl z)
-        :~: actEAt n Zero (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl) z
+        :~: actEAt n Zero (SLCons (RANom co) (ETy TMatchability) sl) z
 natZeroEqR _ _ _ _ = Refl
 
 {- | Substitute the predecessor and equation, then identify the recursive
@@ -113,7 +113,7 @@ natSuccEqR ::
             (shiftRepl Zero (termRepl p))
             (actEAt n (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s))
         )
-        :~: actEAt n Zero (SLCons DummyK (EApp f p) (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons DummyK p (appSL ys (SLCons DummyK w sl))))) s
+        :~: actEAt n Zero (SLCons DummyK (EApp f p) (SLCons (RANom co) (ETy TMatchability) (SLCons DummyK p (appSL ys (SLCons DummyK w sl))))) s
 natSuccEqR n ys w f sl p co s =
     case shiftReflect Zero p of
         Refl -> case actESubst
@@ -121,22 +121,22 @@ natSuccEqR n ys w f sl p co s =
             Zero
             n
             LEZero
-            (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl)))))
+            (SLCons (RANom co) (ETy TMatchability) (SLCons (RANom (CoRefl TMatchability)) p (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl)))))
             (termRepl (EApp (EVar (Succ (Succ (Succ (lenSL ys))))) (EVar (Succ Zero))))
             (shiftE (Succ (Succ (Succ (Succ (lenSL ys))))) s) of
             Refl -> case actReplAtTerm
                 n
                 Zero
-                (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl)))))
+                (SLCons (RANom co) (ETy TMatchability) (SLCons (RANom (CoRefl TMatchability)) p (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl)))))
                 (EApp (EVar (Succ (Succ (Succ (lenSL ys))))) (EVar (Succ Zero))) of
                 Refl -> case actEAtApp
                     n
                     Zero
-                    (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl)))))
+                    (SLCons (RANom co) (ETy TMatchability) (SLCons (RANom (CoRefl TMatchability)) p (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl)))))
                     (EVar (Succ (Succ (Succ (lenSL ys)))))
                     (EVar (Succ Zero)) of
-                    Refl -> case actEAtPosF n (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p ys)) w f sl of
-                        Refl -> case actEAtPos n (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) SLNil) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl))) of
+                    Refl -> case actEAtPosF n (SLCons (RANom co) (ETy TMatchability) (SLCons (RANom (CoRefl TMatchability)) p ys)) w f sl of
+                        Refl -> case actEAtPos n (SLCons (RANom co) (ETy TMatchability) SLNil) (RANom (CoRefl TMatchability)) p (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f sl))) of
                             Refl -> case plusOneL (Succ (Succ (Succ (lenSL ys)))) of
-                                Refl -> case dropEF n (Succ Zero) (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) p ys)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f sl s of
+                                Refl -> case dropEF n (Succ Zero) (SLCons (RANom co) (ETy TMatchability) (SLCons (RANom (CoRefl TMatchability)) p ys)) (RANom (CoRefl TMatchability)) w (RANom (CoRefl TMatchability)) f sl s of
                                     Refl -> Refl

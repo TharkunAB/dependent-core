@@ -115,8 +115,8 @@ import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), RoleTable, Sig, Slot (..))
 import DHCore.Dep.Subst (HitM (..))
 import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (TCon, TMultMany, TTm))
-import qualified DHCore.Dep.Syntax as S
-import DHCore.Dep.Typing (Entry (..), LookupEntry (..), WfSig)
+import DHCore.Dep.Syntax qualified as S
+import DHCore.Dep.Typing (Entry (..), HasKind (KCon), LookupEntry (..), WfSig)
 import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
 import Data.Algebra.Combinatory.Lowering.Dependent (skIsCombinatoryAlgebra)
 import Data.Algebra.Combinatory.Morphism.Dependent (CompRel (..), Exists (..))
@@ -437,7 +437,7 @@ natTy :: Ty
 natTy = TCon Zero
 
 arrTy :: Ty -> Ty -> Ty
-arrTy = S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany
+arrTy = S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany S.typeHeadLifted S.typeHeadLifted
 
 zE :: Expr
 zE = ECon Zero Zero [] [] [] [] []
@@ -536,7 +536,7 @@ checkNatOpenSub rt (Just SDNat : restTbl) ws ls lr okSig =
                 LHere
                 (LThere LHere)
                 LKArgsNil
-                (LSlotsField (LTyVar EHere (LLiftedResult kNat)) LSlotsNil)
+                (LSlotsField (KCon LHere) (LTyVar EHere (LLiftedResult kNat)) LSlotsNil)
         coreOpen ::
             SystemTFragmentCore
                 False
@@ -587,11 +587,12 @@ checkNatOpenSub rt (Just SDNat : restTbl) ws ls lr okSig =
                 (LThere LHere)
                 LKArgsNil
                 ( LSlotsField
+                    (KCon LHere)
                     ( LTyCon
                         LHere
                         (LThere LHere)
                         LKArgsNil
-                        (LSlotsField (LTyCon LHere LHere LKArgsNil LSlotsNil) LSlotsNil)
+                        (LSlotsField (KCon LHere) (LTyCon LHere LHere LKArgsNil LSlotsNil) LSlotsNil)
                     )
                     LSlotsNil
                 )

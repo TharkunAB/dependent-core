@@ -51,7 +51,7 @@ import DHCore.Dep.Par (All2 (..), JoinNom, NodeJoinNom (..), nodeJoinNom, nomJoi
 import DHCore.Dep.Roles (LeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), RoleTable, Sig, Slot (..))
 import DHCore.Dep.Sized.Variance (Polarity (..), flipPol (..), joinPol (..))
-import DHCore.Dep.Syntax (Co, Kind (..), SizeOrdEv (..), SizeSort (..), Ty (..))
+import DHCore.Dep.Syntax (Co, KTyClass (..), Kind (..), SizeOrdEv (..), SizeSort (..), Ty (..))
 import DHCore.Dep.Typing (CoHas, SizeOrdHas (..), WfSig)
 import DHCore.Dep.Untyped (U (..))
 import Data.Kind (Type)
@@ -654,10 +654,10 @@ inftyNotLeFin ev d cf =
 -- In-kernel SizeVariance inference on Core Sig
 --------------------------------------------------------------------------------
 
--- | Whether a Core parameter kind is a size parameter (@KTy TSize@ or @KTy TExtSize@).
+-- | Whether a Core parameter kind is a size parameter (@KTy (KClassVal _) TSize@ or @KTy (KClassVal _) TExtSize@).
 isSizeParamKind :: Kind -> Bool
-isSizeParamKind (KTy TSize) = True
-isSizeParamKind (KTy TExtSize) = True
+isSizeParamKind (KTy (KClassVal _) TSize) = True
+isSizeParamKind (KTy (KClassVal _) TExtSize) = True
 isSizeParamKind _ = False
 
 -- | Compute the 'Polarity' of a size variable @x@ inside a Core type.
@@ -667,6 +667,18 @@ tySizePolarity x (TVar y) = case eqNat x y of
     False -> Irr
 tySizePolarity _ (TCon _) = Irr
 tySizePolarity _ (TPrim _) = Irr
+tySizePolarity _ TSort = Irr
+tySizePolarity x (TTypeHead _ r) = tySizePolarity x r
+tySizePolarity _ TRuntimeRep = Irr
+tySizePolarity _ TLevity = Irr
+tySizePolarity _ (TLevVal _) = Irr
+tySizePolarity x (TRepBoxed l) = tySizePolarity x l
+tySizePolarity _ (TRepScalar _) = Irr
+tySizePolarity x (TRepTuple rs) = tysSizePolarity x rs
+tySizePolarity x (TRepSum rs) = tysSizePolarity x rs
+tySizePolarity x (TStatePrim s) = tySizePolarity x s
+tySizePolarity x (TUnboxedTuple rs ts) = joinPol (tysSizePolarity x rs) (tysSizePolarity x ts)
+tySizePolarity x (TUnboxedSum rs ts) = joinPol (tysSizePolarity x rs) (tysSizePolarity x ts)
 tySizePolarity x (TSolo a) = tySizePolarity x a
 tySizePolarity _ TMatchability = Irr
 tySizePolarity _ TMultiplicity = Irr
@@ -685,9 +697,9 @@ tySizePolarity x (TSizeLe _ l r) = joinPol (flipPol (tySizePolarity x l)) (tySiz
 tySizePolarity x (TSizeSub a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b)
 tySizePolarity x (TDelayed _ mf i f) = joinPol (invarIfUsed (tySizePolarity x mf)) (joinPol (flipPol (tySizePolarity x i)) (tySizePolarity x f))
 tySizePolarity x (TSizeArr p b) = joinPol (flipPol (tySizePolarity x p)) (tySizePolarity x b)
-tySizePolarity x (TArr _ mf mp a b) =
+tySizePolarity x (TArr _ mf mp h1 h2 a b) =
     joinPol
-        (invarIfUsed (joinPol (tySizePolarity x mf) (tySizePolarity x mp)))
+        (invarIfUsed (joinPol (joinPol (tySizePolarity x mf) (tySizePolarity x mp)) (joinPol (tySizePolarity x h1) (tySizePolarity x h2))))
         (joinPol (flipPol (tySizePolarity x a)) (tySizePolarity x b))
 tySizePolarity x (TPi _ _ _ a b) = joinPol (flipPol (tySizePolarity x a)) (tySizePolarity (Succ x) b)
 tySizePolarity x (TAll _ _ _ b) = tySizePolarity (Succ x) b
@@ -712,9 +724,8 @@ tysSizePolarity x (t : ts) = joinPol (tySizePolarity x t) (tysSizePolarity x ts)
 
 -- | Compute the 'Polarity' of a size variable @x@ inside a Core kind.
 kindSizePolarity :: Nat -> Kind -> Polarity
-kindSizePolarity _ KType = Irr
-kindSizePolarity _ (KUnboxed _) = Irr
-kindSizePolarity x (KTy t) = tySizePolarity x t
+kindSizePolarity x (KTy KClassSort h) = tySizePolarity x h
+kindSizePolarity x (KTy (KClassVal h) t) = joinPol (invarIfUsed (tySizePolarity x h)) (tySizePolarity x t)
 kindSizePolarity x (KFun _ k1 k2) = joinPol (invarIfUsed (kindSizePolarity x k1)) (kindSizePolarity (Succ x) k2)
 kindSizePolarity x (KCoFun l r k) =
     joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (kindSizePolarity (Succ x) k)

@@ -67,10 +67,22 @@ import DHCore.Dep.Ends (
     pushXsOrdR (..),
  )
 import DHCore.Dep.EraseThm.Runtime
-import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftInstRTerms, shiftShiftRTerm, shiftSubstRTerm, substShiftRTerm, substSubstRTerm, substSubstRTerms)
+import DHCore.Dep.EraseThm.RuntimeLemmas (
+    shiftInstRTerm,
+    shiftInstRTerms,
+    shiftShiftRTerm,
+    shiftShiftRTerms,
+    shiftSubstRTerm,
+    shiftSubstRTerms,
+    substShiftRTerm,
+    substShiftRTerms,
+    substSubstRTerm,
+    substSubstRTerms,
+ )
 import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..))
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2, evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), Found (..), LookupAlg (..), Slot (..), lookupAlgUnique, lookupAt, lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), PrimFieldReduction (..), Step (..), Value (..), applyOrd (..), pushedParts (..), stepTarget (..))
@@ -83,10 +95,12 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
-    RCo (RCoCoInst, RCoFunDom, RCoFunInst, RCoInst, RCoInstArr, RCoInstK, RCoRCoArrL, RCoRCoArrR, RCoRCoInst, RCoReplay, RCoSub, RCoSym, RCoTrans),
+    RCo (RCoCoInst, RCoFunDom, RCoFunInst, RCoInst, RCoInstArr, RCoInstK, RCoRCoArrL, RCoRCoArrR, RCoRCoInst, RCoReplay, RCoSub, RCoSym, RCoTrans, RCoUSumElem),
     Repl (..),
     SizeOrdEv (..),
     SizeSubEv (..),
@@ -96,9 +110,12 @@ import DHCore.Dep.Syntax (
     Ty (..),
     VarianceDir (..),
     appendTys (..),
+    applyArgs (..),
+    castUTupleElems (..),
     coerRepl (..),
     instSizeSubDelay (..),
     instTy (..),
+    isLiftedTypeHead (..),
     lenTys (..),
     matchFlagTag (..),
     openPackArms (..),
@@ -142,6 +159,10 @@ import DHCore.Dep.Typing (
     Sig,
     SlotsOk,
     SlotsOkM (..),
+    USumAltsOk,
+    USumAltsOkM (..),
+    UTupleExprsOk,
+    UTupleExprsOkM (..),
  )
 import DHCore.Type (maybeSucc (..), thick (..))
 import Data.Kind (Type)
@@ -158,13 +179,9 @@ data CastOperand sig g e where
 
 nominalOperand :: HasType sig g (ECast e co) t -> CastOperand sig g e
 nominalOperand (TyCast de _ _) = CastOperand de
-nominalOperand (TyCastSolo de _ _) = CastOperand de
-nominalOperand (TyCastPrim de _) = CastOperand de
 
 representationalOperand :: HasType sig g (ECastR e co) t -> CastOperand sig g e
 representationalOperand (TyCastR de _ _) = CastOperand de
-representationalOperand (TyCastRSolo de _ _) = CastOperand de
-representationalOperand (TyCastRPrim de _) = CastOperand de
 
 {- Note [Type erasure with value type lambdas]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -190,6 +207,12 @@ eraseTerm (ELamR _ _ _ _ b) = RLam (eraseTerm b)
 eraseTerm (ESolo e) = eraseNativeSolo (eraseTerm e)
 eraseTerm (ECaseSolo producer arm) = RApp (eraseTerm producer) (eraseTerm arm)
 eraseTerm (EIntAdd w f e) = RIntAdd w (eraseTerm f) (eraseTerm e)
+eraseTerm (EPrimOp1 w op a) = RPrimOp1 w op (eraseTerm a)
+eraseTerm (EPrimOp2 w op a b) = RPrimOp2 w op (eraseTerm a) (eraseTerm b)
+eraseTerm (EUTuple _ _ es) = eraseNativeUTuple (eraseTerms es)
+eraseTerm (ECaseUTuple e _ arm) = RApp (eraseTerm e) (eraseTerm arm)
+eraseTerm (EUSum _ _ i e) = RCon Zero i [TagTm] [eraseTerm e]
+eraseTerm (ECaseUSum e _ arms) = RCase (eraseTerm e) (eraseTerms arms)
 eraseTerm (EApp f e) = RApp (eraseTerm f) (eraseTerm e)
 eraseTerm (ETLam _ _ b) = RBox (eraseTerm b)
 eraseTerm (ETApp e _) = RUnbox (eraseTerm e)
@@ -276,6 +299,11 @@ data RStep r r' where
     RSIntAddLeft :: RStep a a' -> RStep (RIntAdd w a b) (RIntAdd w a' b)
     RSIntAddRight :: RStep b b' -> RStep (RIntAdd w (RLit (LInt n)) b) (RIntAdd w (RLit (LInt n)) b')
     RSIntAddValues :: RStep (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) (RLit (LInt (addMachineInt w a b)))
+    RSPrimOp1Arg :: RStep a a' -> RStep (RPrimOp1 w op a) (RPrimOp1 w op a')
+    RSPrimOp1Val :: evalPrimOp1Lit w op l :~: Just res -> RStep (RPrimOp1 w op (RLit l)) (RLit res)
+    RSPrimOp2Left :: RStep a a' -> RStep (RPrimOp2 w op a b) (RPrimOp2 w op a' b)
+    RSPrimOp2Right :: RStep b b' -> RStep (RPrimOp2 w op (RLit l) b) (RPrimOp2 w op (RLit l) b')
+    RSPrimOp2Val :: evalPrimOp2Lit w op l1 l2 :~: Just res -> RStep (RPrimOp2 w op (RLit l1) (RLit l2)) (RLit res)
     RSCaseLitScrut :: RStep e e' -> RStep (RCaseLit e keys arms def) (RCaseLit e' keys arms def)
     RSLitCase :: RStep (RCaseLit (RLit l) keys arms def) (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
     RSCaseScrut :: RStep e e' -> RStep (RCase e alts) (RCase e' alts)
@@ -297,9 +325,9 @@ data AtIrrel g c where
 
 -- | Runtime substitution in the arms uses the original occurrence and erases the witness.
 eraseObservedArms ::
-    forall sig g q k a cs ts r.
+    forall sig g q k a cs ts hr r.
     foreach (w :: Ty) (suspended :: Expr) (arms :: List Expr) ->
-    AltsOk sig (ETerm a : EType k : g) q arms cs ts r ->
+    AltsOk sig (ETerm a : EType k : g) q arms cs ts hr r ->
     eraseTerms (substEs Zero (termRepl suspended) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
         :~: substRTerms Zero (eraseTerm suspended) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))
 eraseObservedArms _ _ [] AltsNil = Refl
@@ -312,6 +340,34 @@ atIrrelStep (AtIrrelType l) = AtIrrelType (EThere l)
 atIrrelStep (AtIrrelCoer l) = AtIrrelCoer (EThere l)
 atIrrelStep (AtIrrelRep l) = AtIrrelRep (EThere l)
 
+-- | Shifting commutes with left-to-right runtime argument application.
+shiftRApplyArgs ::
+    foreach (c :: Nat) (f :: RTerm) (args :: List RTerm) ->
+    shiftRTerm c (rApplyArgs f args) :~: rApplyArgs (shiftRTerm c f) (shiftRTerms c args)
+shiftRApplyArgs _ _ [] = Refl
+shiftRApplyArgs c f (a : args) = shiftRApplyArgs c (RApp f a) args
+
+-- | Substitution commutes with left-to-right runtime argument application.
+substRApplyArgs ::
+    foreach (c :: Nat) (s :: RTerm) (f :: RTerm) (args :: List RTerm) ->
+    substRTerm c s (rApplyArgs f args) :~: rApplyArgs (substRTerm c s f) (substRTerms c s args)
+substRApplyArgs _ _ _ [] = Refl
+substRApplyArgs c s f (a : args) = substRApplyArgs c s (RApp f a) args
+
+-- | Erasure commutes with left-to-right argument application.
+eraseApplyArgs ::
+    foreach (f :: Expr) (args :: List Expr) ->
+    eraseTerm (applyArgs f args) :~: rApplyArgs (eraseTerm f) (eraseTerms args)
+eraseApplyArgs _ [] = Refl
+eraseApplyArgs f (a : args) = eraseApplyArgs (EApp f a) args
+
+-- | Wrapping unboxed tuple elements in representational casts does not change their erased terms.
+eraseCastUTupleElems ::
+    foreach (i :: Nat) (rco :: RCo) (es :: List Expr) ->
+    eraseTerms (castUTupleElems i rco es) :~: eraseTerms es
+eraseCastUTupleElems _ _ [] = Refl
+eraseCastUTupleElems i rco (_ : es) = case eraseCastUTupleElems (Succ i) rco es of Refl -> Refl
+
 -- | Erasure commutes with shifting on expressions.
 eraseShift :: foreach (c :: Nat) (e :: Expr) -> eraseTerm (shiftE c e) :~: shiftRTerm c (eraseTerm e)
 eraseShift _ (EVar _) = Refl
@@ -323,6 +379,17 @@ eraseShift c (ECaseSolo e arm) = case eraseShift c e of
     Refl -> case eraseShift c arm of Refl -> Refl
 eraseShift c (EIntAdd _ f e) = case eraseShift c f of
     Refl -> case eraseShift c e of Refl -> Refl
+eraseShift c (EPrimOp1 _ _ a) = case eraseShift c a of Refl -> Refl
+eraseShift c (EPrimOp2 _ _ a b) = case eraseShift c a of
+    Refl -> case eraseShift c b of Refl -> Refl
+eraseShift c (EUTuple _ _ es) = case eraseShiftEs c es of
+    Refl -> case shiftRApplyArgs (Succ c) (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+        Refl -> case shiftShiftRTerms (LEZero :: LE Zero c) (eraseTerms es) of Refl -> Refl
+eraseShift c (ECaseUTuple e _ arm) = case eraseShift c e of
+    Refl -> case eraseShift c arm of Refl -> Refl
+eraseShift c (EUSum _ _ _ e) = case eraseShift c e of Refl -> Refl
+eraseShift c (ECaseUSum e _ arms) = case eraseShift c e of
+    Refl -> case eraseShiftEs c arms of Refl -> Refl
 eraseShift c (EApp f e) = case eraseShift c f of
     Refl -> case eraseShift c e of Refl -> Refl
 eraseShift c (ETLam _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
@@ -424,6 +491,17 @@ eraseSubst c r (ECaseSolo e arm) = case eraseSubst c r e of
     Refl -> case eraseSubst c r arm of Refl -> Refl
 eraseSubst c r (EIntAdd _ f e) = case eraseSubst c r f of
     Refl -> case eraseSubst c r e of Refl -> Refl
+eraseSubst c r (EPrimOp1 _ _ a) = case eraseSubst c r a of Refl -> Refl
+eraseSubst c r (EPrimOp2 _ _ a b) = case eraseSubst c r a of
+    Refl -> case eraseSubst c r b of Refl -> Refl
+eraseSubst c r (EUTuple _ _ es) = case eraseSubstEs c r es of
+    Refl -> case substRApplyArgs (Succ c) (shiftRTerm Zero (eraseTerm (replE r))) (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+        Refl -> case shiftSubstRTerms Zero c LEZero (eraseTerm (replE r)) (eraseTerms es) of Refl -> Refl
+eraseSubst c r (ECaseUTuple e _ arm) = case eraseSubst c r e of
+    Refl -> case eraseSubst c r arm of Refl -> Refl
+eraseSubst c r (EUSum _ _ _ e) = case eraseSubst c r e of Refl -> Refl
+eraseSubst c r (ECaseUSum e _ arms) = case eraseSubst c r e of
+    Refl -> case eraseSubstEs c r arms of Refl -> Refl
 eraseSubst c r (EApp f e) = case eraseSubst c r f of
     Refl -> case eraseSubst c r e of Refl -> Refl
 eraseSubst c (Repl rt rc re) (ETLam _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
@@ -534,11 +612,10 @@ eraseKPushEs ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (kpushEs slots c xs kos es) :~: eraseTerms es
 eraseKPushEs [] _ _ _ _ SlotsNil = Refl
-eraseKPushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
-    eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
-eraseKPushEs (SEx KType : slots) c (x : xs) kos es (SlotsEx _ rest) =
-    eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
-eraseKPushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
+eraseKPushEs (SEx (KTy KClassSort h) : slots) c (x : xs) kos es (SlotsEx _ rest) = case isLiftedTypeHead h of
+    True -> eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
+    False -> eraseKPushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest
+eraseKPushEs (SEx (KTy (KClassVal _) _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
     eraseKPushEs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es rest
 eraseKPushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
     eraseKPushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest
@@ -552,7 +629,7 @@ eraseKPushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ rest) =
     case eraseKPushEs slots c xs kos es rest of Refl -> Refl
 eraseKPushEs (SSizeOrd _ _ _ _ : slots) c xs (_ : kos) es (SlotsSizeOrd _ rest) =
     eraseKPushEs slots (CoSizeArrCod c) xs kos es rest
-eraseKPushEs (SField _ _ : slots) c xs kos (e : es) (SlotsField _ rest) =
+eraseKPushEs (SField _ _ : slots) c xs kos (e : es) (SlotsField _ _ rest) =
     case eraseKPushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest of Refl -> Refl
 
 -- | Pushing a representational cast into well-typed constructor fields does not change their erased terms.
@@ -562,11 +639,10 @@ erasePushEsOrdR ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0) :~: eraseTerms es
 erasePushEsOrdR [] _ _ _ _ _ _ _ _ SlotsNil = Refl
-erasePushEsOrdR (SEx (KUnboxed _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
-erasePushEsOrdR (SEx KType : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
-erasePushEsOrdR (SEx (KTy _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+erasePushEsOrdR (SEx (KTy KClassSort h) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) = case isLiftedTypeHead h of
+    True -> erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
+    False -> erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrdR (SEx (KTy (KClassVal _) _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
 erasePushEsOrdR (SEx (KFun _ _ _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
@@ -580,7 +656,7 @@ erasePushEsOrdR (SPrimField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsPrim _ 
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 erasePushEsOrdR (SSizeOrd _ _ _ _ : slots) j rco xs0 k kos es kos0 es0 (SlotsSizeOrd _ rest) = case kos of
     _ : kos' -> erasePushEsOrdR slots j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
-erasePushEsOrdR (SField _ _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
+erasePushEsOrdR (SField _ _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ _ rest) = case es of
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 
 -- | Erasing a well-typed telescope application matches 'rApplyOrd'.
@@ -590,11 +666,10 @@ eraseApplyOrd ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerm (applyOrd (slotOrder slots) alt xs kos es) :~: rApplyOrd (slotOrder slots) (eraseTerm alt) (eraseTerms es)
 eraseApplyOrd [] _ [] [] [] SlotsNil = Refl
-eraseApplyOrd (SEx (KUnboxed _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
-    eraseApplyOrd slots (ETApp alt x) xs kos es rest
-eraseApplyOrd (SEx KType : slots) alt (x : xs) kos es (SlotsEx _ rest) =
-    eraseApplyOrd slots (ETApp alt x) xs kos es rest
-eraseApplyOrd (SEx (KTy _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+eraseApplyOrd (SEx (KTy KClassSort h) : slots) alt (x : xs) kos es (SlotsEx _ rest) = case isLiftedTypeHead h of
+    True -> eraseApplyOrd slots (ETApp alt x) xs kos es rest
+    False -> eraseApplyOrd slots (ETApp alt x) xs kos es rest
+eraseApplyOrd (SEx (KTy (KClassVal _) _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEx (KFun _ _ _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
@@ -608,7 +683,7 @@ eraseApplyOrd (SPrimField _ : slots) alt xs kos (e : es) (SlotsPrim _ rest) = ca
     Refl -> eraseApplyOrd slots (EApp alt (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es rest
 eraseApplyOrd (SSizeOrd _ _ _ _ : slots) alt xs (RASizeOrd ev : kos) es (SlotsSizeOrd _ rest) =
     eraseApplyOrd slots (ESizeOrdApp alt ev) xs kos es rest
-eraseApplyOrd (SField _ _ : slots) alt xs kos (e : es) (SlotsField _ rest) =
+eraseApplyOrd (SField _ _ : slots) alt xs kos (e : es) (SlotsField _ _ rest) =
     eraseApplyOrd slots (EApp alt e) xs kos es rest
 
 -- | The slots of a constructor looked up in a signature, as a retained value.
@@ -694,7 +769,7 @@ irrelSubst ::
 irrelSubst c s (EVar x) ai (TyVar l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
 irrelSubst c s (EVar x) ai (TyVarR l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
 irrelSubst c s (EVar x) ai (TyVarTR l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
-irrelSubst c s (ELam _ _ _ b) ai (TyLam _ _ db _) =
+irrelSubst c s (ELam _ _ _ b) ai (TyLam _ _ _ db _ _) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (ELamR _ _ _ _ b) ai (TyLamR _ _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
@@ -708,6 +783,25 @@ irrelSubst c s (ECaseSolo producer arm) ai (TyCaseSolo _ dp da _) =
 irrelSubst c s (EIntAdd _ f e) ai (TyIntAdd df de) =
     case irrelSubst c s f ai df of
         Refl -> case irrelSubst c s e ai de of Refl -> Refl
+irrelSubst c s (EPrimOp1 _ _ a) ai (TyPrimOp1 da) =
+    case irrelSubst c s a ai da of Refl -> Refl
+irrelSubst c s (EPrimOp2 _ _ a b) ai (TyPrimOp2 da db) =
+    case irrelSubst c s a ai da of
+        Refl -> case irrelSubst c s b ai db of Refl -> Refl
+irrelSubst c s (EUTuple _ _ es) ai (TyUTuple ok) =
+    case substRApplyArgs (Succ c) (shiftRTerm Zero s) (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+        Refl -> case substRApplyArgs (Succ c) RAbsurd (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+            Refl -> case shiftSubstRTerms Zero c LEZero s (eraseTerms es) of
+                Refl -> case shiftSubstRTerms Zero c LEZero RAbsurd (eraseTerms es) of
+                    Refl -> case irrelSubstUTuple c s es ai ok of Refl -> Refl
+irrelSubst c s (ECaseUTuple e _ arm) ai (TyCaseUTuple de _ _ da) =
+    case irrelSubst c s e ai de of
+        Refl -> case irrelSubst c s arm ai da of Refl -> Refl
+irrelSubst c s (EUSum _ _ _ e) ai (TyUSum _ _ de) =
+    case irrelSubst c s e ai de of Refl -> Refl
+irrelSubst c s (ECaseUSum e _ arms) ai (TyCaseUSum de _ _ ok) =
+    case irrelSubst c s e ai de of
+        Refl -> case irrelSubstUSumAlts c s arms ai ok of Refl -> Refl
 irrelSubst c s (EApp f e) ai (TyApp df de) =
     case irrelSubst c s f ai df of
         Refl -> case irrelSubst c s e ai de of Refl -> Refl
@@ -726,11 +820,7 @@ irrelSubst c s (ECoApp f _) ai (TyCoApp df _) =
     case irrelSubst c s f ai df of Refl -> Refl
 irrelSubst c s (ECoAppR f _) ai (TyCoAppR df _) =
     case irrelSubst c s f ai df of Refl -> Refl
-irrelSubst c s (ECast e _) ai (TyCastSolo de _ _) = irrelSubst c s e ai de
-irrelSubst c s (ECastR e _) ai (TyCastRSolo de _ _) = irrelSubst c s e ai de
-irrelSubst c s (ECast e _) ai (TyCastPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
-irrelSubst c s (ECastR e _) ai (TyCastRPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastR de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ESubMult e _) ai (TySubMult de _) = irrelSubst c s e ai de
 irrelSubst _ _ (EMatch _) _ TyMatch = Refl
@@ -843,7 +933,7 @@ irrelSubstSlots _ _ [] _ SlotsNil = Refl
 irrelSubstSlots c s es ai (SlotsEx _ rest) = irrelSubstSlots c s es ai rest
 irrelSubstSlots c s es ai (SlotsEq _ rest) = irrelSubstSlots c s es ai rest
 irrelSubstSlots c s es ai (SlotsEqR _ rest) = irrelSubstSlots c s es ai rest
-irrelSubstSlots c s (e : es) ai (SlotsField de rest) =
+irrelSubstSlots c s (e : es) ai (SlotsField _ de rest) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubstSlots c s es ai rest of Refl -> Refl
 irrelSubstSlots c s (e : es) ai (SlotsPrim de rest) =
@@ -851,12 +941,36 @@ irrelSubstSlots c s (e : es) ai (SlotsPrim de rest) =
         Refl -> case irrelSubstSlots c s es ai rest of Refl -> Refl
 irrelSubstSlots c s es ai (SlotsSizeOrd _ rest) = irrelSubstSlots c s es ai rest
 
+-- | Irrelevance on unboxed tuple elements.
+irrelSubstUTuple ::
+    forall sig g rs ts.
+    foreach (c :: Nat) (s :: RTerm) (es :: List Expr) ->
+    AtIrrel g c ->
+    UTupleExprsOk sig g rs ts es ->
+    substRTerms c s (eraseTerms es) :~: substRTerms c RAbsurd (eraseTerms es)
+irrelSubstUTuple _ _ [] _ UTupleNil = Refl
+irrelSubstUTuple c s (e : es) ai (UTupleCons _ _ de rest) =
+    case irrelSubst c s e ai de of
+        Refl -> case irrelSubstUTuple c s es ai rest of Refl -> Refl
+
+-- | Irrelevance on unboxed sum match alternatives.
+irrelSubstUSumAlts ::
+    forall sig g rs ts hr r.
+    foreach (c :: Nat) (s :: RTerm) (arms :: List Expr) ->
+    AtIrrel g c ->
+    USumAltsOk sig g rs ts hr r arms ->
+    substRTerms c s (eraseTerms arms) :~: substRTerms c RAbsurd (eraseTerms arms)
+irrelSubstUSumAlts _ _ [] _ USumAltsNil = Refl
+irrelSubstUSumAlts c s (a : as) ai (USumAltsCons da rest) =
+    case irrelSubst c s a ai da of
+        Refl -> case irrelSubstUSumAlts c s as ai rest of Refl -> Refl
+
 -- | Irrelevance on ordinary match alternatives.
 irrelSubstAlts ::
-    forall sig g q cs ts r.
+    forall sig g q cs ts hr r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAlts _ _ [] _ AltsNil = Refl
 irrelSubstAlts c s (a : as) ai (AltsCons _ da rest) =
@@ -914,10 +1028,14 @@ eraseValue (VCastR (CRVCoerceSize _ vv)) = eraseValue vv
 eraseValue (VCastR (CRVCloseCo _ vv)) = substRValue Zero RAbsurd (eraseValue vv)
 eraseValue (VCastR (CRVSubMult _ vv)) = eraseValue vv
 eraseValue VSolo = RVLam
+eraseValue VUTuple = RVLam
+eraseValue VUSum = RVCon (ReadyLazy LazyTm ReadyEnd)
 eraseValue VLit = RVLit
 eraseValue (VCon ready) = RVCon (eraseReady ready)
 eraseValue (VPack vp) = eraseValue vp
 eraseValue (VCastR CRVSolo) = RVLam
+eraseValue (VCastR CRVUTuple) = RVLam
+eraseValue (VCastR CRVUSum) = RVCon (ReadyLazy LazyTm ReadyEnd)
 eraseValue (VCastR CRVLit) = RVLit
 eraseValue (VCastR (CRVPack vp)) = eraseValue vp
 eraseValue (VCastR (CRVLam LVLam)) = RVLam
@@ -1013,6 +1131,11 @@ substRStep c s (RCoApp f) (RSCoAppCong st) = RSCoAppCong (substRStep c s f st)
 substRStep c s (RIntAdd _ a _) (RSIntAddLeft st) = RSIntAddLeft (substRStep c s a st)
 substRStep c s (RIntAdd _ (RLit (LInt _)) b) (RSIntAddRight st) = RSIntAddRight (substRStep c s b st)
 substRStep _ _ (RIntAdd _ (RLit (LInt _)) (RLit (LInt _))) RSIntAddValues = RSIntAddValues
+substRStep c s (RPrimOp1 _ _ a) (RSPrimOp1Arg st) = RSPrimOp1Arg (substRStep c s a st)
+substRStep _ _ (RPrimOp1 _ _ (RLit _)) (RSPrimOp1Val eq) = RSPrimOp1Val eq
+substRStep c s (RPrimOp2 _ _ a _) (RSPrimOp2Left st) = RSPrimOp2Left (substRStep c s a st)
+substRStep c s (RPrimOp2 _ _ (RLit _) b) (RSPrimOp2Right st) = RSPrimOp2Right (substRStep c s b st)
+substRStep _ _ (RPrimOp2 _ _ (RLit _) (RLit _)) (RSPrimOp2Val eq) = RSPrimOp2Val eq
 substRStep c s (RCaseLit e _ _ _) (RSCaseLitScrut st) = RSCaseLitScrut (substRStep c s e st)
 substRStep c s (RCaseLit (RLit l) keys arms def) RSLitCase =
     case substSubstRTerm Zero c LEZero s (RLit l) (branchAt (findLit l keys) arms def) of
@@ -1064,6 +1187,19 @@ rStepUnique RSIntAddValues (RSIntAddLeft s) = case rValueNoStep RVLit s of {}
 rStepUnique (RSIntAddRight s) RSIntAddValues = case rValueNoStep RVLit s of {}
 rStepUnique RSIntAddValues (RSIntAddRight s) = case rValueNoStep RVLit s of {}
 rStepUnique RSIntAddValues RSIntAddValues = Refl
+rStepUnique (RSPrimOp1Arg s) (RSPrimOp1Arg t) = case rStepUnique s t of Refl -> Refl
+rStepUnique (RSPrimOp1Arg s) (RSPrimOp1Val _) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp1Val _) (RSPrimOp1Arg s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp1Val eq1) (RSPrimOp1Val eq2) = case eq1 of Refl -> case eq2 of Refl -> Refl
+rStepUnique (RSPrimOp2Left s) (RSPrimOp2Left t) = case rStepUnique s t of Refl -> Refl
+rStepUnique (RSPrimOp2Right s) (RSPrimOp2Right t) = case rStepUnique s t of Refl -> Refl
+rStepUnique (RSPrimOp2Left s) (RSPrimOp2Right _) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Right _) (RSPrimOp2Left s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Left s) (RSPrimOp2Val _) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Val _) (RSPrimOp2Left s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Right s) (RSPrimOp2Val _) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Val _) (RSPrimOp2Right s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSPrimOp2Val eq1) (RSPrimOp2Val eq2) = case eq1 of Refl -> case eq2 of Refl -> Refl
 rStepUnique (RSCaseLitScrut s1) (RSCaseLitScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique RSLitCase RSLitCase = Refl
 rStepUnique RSLitCase (RSCaseLitScrut st) = case rValueNoStep RVLit st of {}
@@ -1291,6 +1427,12 @@ headCastWeight (ECaseMatch e _ _ _) = headCastWeight e
 headCastWeight (ESolo _) = Zero
 headCastWeight (ECaseSolo e _) = headCastWeight e
 headCastWeight (EIntAdd _ a b) = plus (headCastWeight a) (headCastWeight b)
+headCastWeight (EPrimOp1 _ _ a) = headCastWeight a
+headCastWeight (EPrimOp2 _ _ a b) = plus (headCastWeight a) (headCastWeight b)
+headCastWeight (EUTuple _ _ _) = Zero
+headCastWeight (ECaseUTuple e _ _) = headCastWeight e
+headCastWeight (EUSum _ _ _ _) = Zero
+headCastWeight (ECaseUSum e _ _) = headCastWeight e
 headCastWeight (ECaseLit e _ _ _ _) = headCastWeight e
 headCastWeight (EObservedField _ cur _) = Succ (Succ (headCastWeight cur))
 headCastWeight (EPrivateField _ _ cur) = Succ (Succ (headCastWeight cur))
@@ -1349,13 +1491,14 @@ kpushEsReady ::
     FieldsReady ELit (slotOrder slots) es ->
     FieldsReady ELit (slotOrder slots) (kpushEs slots c xs kos es)
 kpushEsReady [] _ _ _ _ SlotsNil ReadyEnd = ReadyEnd
-kpushEsReady (SEx KType : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
-    ReadyLazy lz _ -> case lz of {}
-kpushEsReady (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
-    ReadyLazy lz _ -> case lz of {}
-kpushEsReady (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+kpushEsReady (SEx (KTy KClassSort h) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case isLiftedTypeHead h of
+    True -> case ready of
+        ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
+        ReadyLazy lz _ -> case lz of {}
+    False -> case ready of
+        ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest r)
+        ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEx (KTy (KClassVal _) _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
     ReadyErased EraseTyK r -> ReadyErased EraseTyK (kpushEsReady slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
@@ -1378,7 +1521,7 @@ kpushEsReady (SPrimField _ : slots) c xs kos (e : es) (SlotsPrim _ rest) ready =
 kpushEsReady (SSizeOrd _ _ _ _ : slots) c xs (_ : kos) es (SlotsSizeOrd _ rest) ready = case ready of
     ReadyErased EraseCo r -> ReadyErased EraseCo (kpushEsReady slots (CoSizeArrCod c) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
-kpushEsReady (SField _ _ : slots) c xs kos (e : es) (SlotsField _ rest) ready = case ready of
+kpushEsReady (SField _ _ : slots) c xs kos (e : es) (SlotsField _ _ rest) ready = case ready of
     ReadyLazy LazyTm r -> ReadyLazy LazyTm (kpushEsReady slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest r)
     ReadyErased er _ -> case er of {}
 
@@ -1394,11 +1537,7 @@ irrelHeadCastWeight _ c r (EVar x) ai _ (TyVar l) = irrelWeightVar c x r ai l (\
 irrelHeadCastWeight _ c r (EVar x) ai _ (TyVarR l) = irrelWeightVar c x r ai l (\case {}) (\case {}) (\case {})
 irrelHeadCastWeight _ c r (EVar x) ai _ (TyVarTR l) = irrelWeightVar c x r ai l (\case {}) (\case {}) (\case {})
 irrelHeadCastWeight sig c r (ECast e _) ai eq (TyCast de _ _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
-irrelHeadCastWeight sig c r (ECast e _) ai eq (TyCastPrim de _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
-irrelHeadCastWeight sig c r (ECast e _) ai eq (TyCastSolo de _ _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
 irrelHeadCastWeight sig c r (ECastR e _) ai eq (TyCastR de _ _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
-irrelHeadCastWeight sig c r (ECastR e _) ai eq (TyCastRPrim de _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
-irrelHeadCastWeight sig c r (ECastR e _) ai eq (TyCastRSolo de _ _) = case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
 irrelHeadCastWeight sig c r (ESubMult e sc) ai eq (TySubMult de _) =
     case subMultWeightSubst c r sc of
         Refl -> case irrelHeadCastWeight sig c r e ai eq de of Refl -> Refl
@@ -1425,6 +1564,15 @@ irrelHeadCastWeight sig c r (ECaseSolo e _) ai eq (TyCaseSolo _ de _ _) = irrelH
 irrelHeadCastWeight sig c r (EIntAdd _ a b) ai eq (TyIntAdd da db) =
     case irrelHeadCastWeight sig c r a ai eq da of
         Refl -> case irrelHeadCastWeight sig c r b ai eq db of Refl -> Refl
+irrelHeadCastWeight sig c r (EPrimOp1 _ _ a) ai eq (TyPrimOp1 da) =
+    irrelHeadCastWeight sig c r a ai eq da
+irrelHeadCastWeight sig c r (EPrimOp2 _ _ a b) ai eq (TyPrimOp2 da db) =
+    case irrelHeadCastWeight sig c r a ai eq da of
+        Refl -> case irrelHeadCastWeight sig c r b ai eq db of Refl -> Refl
+irrelHeadCastWeight _ _ _ (EUTuple _ _ _) _ _ (TyUTuple _) = Refl
+irrelHeadCastWeight sig c r (ECaseUTuple e _ _) ai eq (TyCaseUTuple de _ _ _) = irrelHeadCastWeight sig c r e ai eq de
+irrelHeadCastWeight _ _ _ (EUSum _ _ _ _) _ _ (TyUSum _ _ _) = Refl
+irrelHeadCastWeight sig c r (ECaseUSum e _ _) ai eq (TyCaseUSum de _ _ _) = irrelHeadCastWeight sig c r e ai eq de
 irrelHeadCastWeight sig c r (ECaseLit e _ _ _ _) ai eq (TyCaseLit de _ _ _ _) = irrelHeadCastWeight sig c r e ai eq de
 irrelHeadCastWeight sig c r (EObservedField _ cur _) ai eq (TyObservedField _ dq _ _) = case irrelHeadCastWeight sig c r cur ai eq dq of Refl -> Refl
 irrelHeadCastWeight sig c r (EPrivateField _ _ cur) ai eq (TyPrivateField _ _ _ dq _) = case irrelHeadCastWeight sig c r cur ai eq dq of Refl -> Refl
@@ -1433,7 +1581,7 @@ irrelHeadCastWeight sig c r (EUnpackNested _ p _ _) ai eq (TyUnpackNested _ _ _ 
 irrelHeadCastWeight sig c r (EUnpackCase _ p _ _) ai eq (TyUnpackCase _ _ _ dp _ _ _ _) = case irrelHeadCastWeight sig c r p ai eq dp of Refl -> Refl
 irrelHeadCastWeight sig c r (ECase _ e _ _) ai eq (TyCase _ de _ _ _ _) = irrelHeadCastWeight sig c r e ai eq de
 irrelHeadCastWeight sig c r (ECaseR _ _ e _ _ _) ai eq (TyCaseR _ de _ _ _ _ _ _) = irrelHeadCastWeight sig c r e ai eq de
-irrelHeadCastWeight _ _ _ (ELam _ _ _ _) _ _ (TyLam _ _ _ _) = Refl
+irrelHeadCastWeight _ _ _ (ELam _ _ _ _) _ _ (TyLam _ _ _ _ _ _) = Refl
 irrelHeadCastWeight _ _ _ (ELamR _ _ _ _ _) _ _ (TyLamR _ _ _ _) = Refl
 irrelHeadCastWeight _ _ _ (ETLam _ _ _) _ _ (TyTLam _ _ _) = Refl
 irrelHeadCastWeight _ _ _ (ECoLam _ _ _) _ _ (TyCoLam _ _ _ _ _ _) = Refl
@@ -1481,15 +1629,16 @@ irrelFieldsWeight ::
     SlotsOk sig g slots xs kos es ts ->
     fieldsWeight (slotOrder slots) (substEs c r es) :~: fieldsWeight (slotOrder slots) es
 irrelFieldsWeight _ _ _ [] [] _ _ SlotsNil = Refl
-irrelFieldsWeight sig c r (SEx KType : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
-irrelFieldsWeight sig c r (SEx (KUnboxed _) : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
-irrelFieldsWeight sig c r (SEx (KTy _) : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
+irrelFieldsWeight sig c r (SEx (KTy KClassSort h) : slots) es ai eq (SlotsEx _ rest) = case isLiftedTypeHead h of
+    True -> irrelFieldsWeight sig c r slots es ai eq rest
+    False -> irrelFieldsWeight sig c r slots es ai eq rest
+irrelFieldsWeight sig c r (SEx (KTy (KClassVal _) _) : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SEx (KFun _ _ _) : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SEx (KCoFun _ _ _) : slots) es ai eq (SlotsEx _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SEq _ _ _ : slots) es ai eq (SlotsEq _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SEqR _ : slots) es ai eq (SlotsEqR _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SSizeOrd _ _ _ _ : slots) es ai eq (SlotsSizeOrd _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
-irrelFieldsWeight sig c r (SField _ _ : slots) (_ : es) ai eq (SlotsField _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
+irrelFieldsWeight sig c r (SField _ _ : slots) (_ : es) ai eq (SlotsField _ _ rest) = irrelFieldsWeight sig c r slots es ai eq rest
 irrelFieldsWeight sig c r (SPrimField _ : slots) (e : es) ai eq (SlotsPrim de rest) =
     case irrelHeadCastWeight sig c r e ai eq de of
         Refl -> case irrelFieldsWeight sig c r slots es ai eq rest of Refl -> Refl
@@ -1518,7 +1667,7 @@ erasePushSizeSubEs sig dir x envA envB ev (SPrimField _ : slots) xs kos (_ : es)
     case erasePushSizeSubEs sig dir x envA envB ev slots xs kos es rest of Refl -> Refl
 erasePushSizeSubEs sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ rest) =
     erasePushSizeSubEs sig dir x envA envB ev slots xs kos es rest
-erasePushSizeSubEs sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) (SlotsField _ rest) =
+erasePushSizeSubEs sig dir x envA envB ev (SField _ f : slots) xs kos (e : es) (SlotsField _ _ rest) =
     case erasePushSizeSubFieldExpr sig x dir envA envB ev f e (freshFlagTy x f) of
         Refl -> case erasePushSizeSubEs sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es rest of Refl -> Refl
 
@@ -1530,13 +1679,14 @@ pushSizeSubEsReady ::
     FieldsReady ELit (slotOrder slots) es ->
     FieldsReady ELit (slotOrder slots) (pushSizeSubEs sig dir x envA envB ev slots xs kos es)
 pushSizeSubEsReady _ _ _ _ _ _ [] _ _ _ SlotsNil ReadyEnd = ReadyEnd
-pushSizeSubEsReady sig dir x envA envB ev (SEx KType : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (pushSizeSubEsReady sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es rest r)
-    ReadyLazy lz _ -> case lz of {}
-pushSizeSubEsReady sig dir x envA envB ev (SEx (KUnboxed _) : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (pushSizeSubEsReady sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es rest r)
-    ReadyLazy lz _ -> case lz of {}
-pushSizeSubEsReady sig dir x envA envB ev (SEx (KTy _) : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case ready of
+pushSizeSubEsReady sig dir x envA envB ev (SEx (KTy KClassSort h) : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case isLiftedTypeHead h of
+    True -> case ready of
+        ReadyErased EraseTy r -> ReadyErased EraseTy (pushSizeSubEsReady sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es rest r)
+        ReadyLazy lz _ -> case lz of {}
+    False -> case ready of
+        ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (pushSizeSubEsReady sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es rest r)
+        ReadyLazy lz _ -> case lz of {}
+pushSizeSubEsReady sig dir x envA envB ev (SEx (KTy (KClassVal _) _) : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case ready of
     ReadyErased EraseTyK r -> ReadyErased EraseTyK (pushSizeSubEsReady sig dir (Succ x) (ArgTy ty : envA) (ArgTy ty : envB) ev slots xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 pushSizeSubEsReady sig dir x envA envB ev (SEx (KFun _ _ _) : slots) (ty : xs) kos es (SlotsEx _ rest) ready = case ready of
@@ -1559,7 +1709,7 @@ pushSizeSubEsReady sig dir x envA envB ev (SPrimField _ : slots) xs kos (e : es)
 pushSizeSubEsReady sig dir x envA envB ev (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ rest) ready = case ready of
     ReadyErased EraseCo r -> ReadyErased EraseCo (pushSizeSubEsReady sig dir x envA envB ev slots xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
-pushSizeSubEsReady sig dir x envA envB ev (SField _ _ : slots) xs kos (e : es) (SlotsField _ rest) ready = case ready of
+pushSizeSubEsReady sig dir x envA envB ev (SField _ _ : slots) xs kos (e : es) (SlotsField _ _ rest) ready = case ready of
     ReadyLazy LazyTm r -> ReadyLazy LazyTm (pushSizeSubEsReady sig dir (Succ x) (ArgTy (reflect e) : envA) (ArgTy (reflect e) : envB) ev slots xs kos es rest r)
     ReadyErased er _ -> case er of {}
 
@@ -1567,21 +1717,22 @@ pushSizeSubEsReady sig dir x envA envB ev (SField _ _ : slots) xs kos (e : es) (
 erasePushCloseCoEs ::
     forall sig g ts.
     foreach (plan :: List CloseCoSlot) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    SlotsOk sig (EType (KTy TSize) : g) slots xs kos es ts ->
+    SlotsOk sig (EType (KVal TSize) : g) slots xs kos es ts ->
     planMatchesArgs plan (slotOrder slots) xs kos es :~: True ->
     eraseTerms (pushCloseCoEs plan (slotOrder slots) es) :~: substRTerms Zero RAbsurd (eraseTerms es)
 erasePushCloseCoEs plan [] [] [] [] SlotsNil eq = case plan of
     [] -> Refl
     _ : _ -> case eq of {}
-erasePushCloseCoEs plan (SEx KType : slots) (_ : xs) kos es (SlotsEx _ rest) eq = case plan of
-    [] -> case eq of {}
-    CCSlotClose _ : _ -> case eq of {}
-    CCSlotFresh : plan' -> erasePushCloseCoEs plan' slots xs kos es rest eq
-erasePushCloseCoEs plan (SEx (KUnboxed _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq = case plan of
-    [] -> case eq of {}
-    CCSlotClose _ : _ -> case eq of {}
-    CCSlotFresh : plan' -> erasePushCloseCoEs plan' slots xs kos es rest eq
-erasePushCloseCoEs plan (SEx (KTy _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq = case plan of
+erasePushCloseCoEs plan (SEx (KTy KClassSort h) : slots) (_ : xs) kos es (SlotsEx _ rest) eq = case isLiftedTypeHead h of
+    True -> case plan of
+        [] -> case eq of {}
+        CCSlotClose _ : _ -> case eq of {}
+        CCSlotFresh : plan' -> erasePushCloseCoEs plan' slots xs kos es rest eq
+    False -> case plan of
+        [] -> case eq of {}
+        CCSlotClose _ : _ -> case eq of {}
+        CCSlotFresh : plan' -> erasePushCloseCoEs plan' slots xs kos es rest eq
+erasePushCloseCoEs plan (SEx (KTy (KClassVal _) _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq = case plan of
     [] -> case eq of {}
     CCSlotClose _ : _ -> case eq of {}
     CCSlotFresh : plan' -> erasePushCloseCoEs plan' slots xs kos es rest eq
@@ -1612,7 +1763,7 @@ erasePushCloseCoEs plan (SPrimField _ : slots) xs kos (e : es) (SlotsPrim de res
         case eraseSubst Zero (typeRepl TSize0) e of
             Refl -> case irrelSubst Zero (eraseTerm (unreflect TSize0)) e (AtIrrelType EHere) de of
                 Refl -> case erasePushCloseCoEs plan' slots xs kos es rest eq of Refl -> Refl
-erasePushCloseCoEs plan (SField _ _ : slots) xs kos (e : es) (SlotsField de rest) eq = case plan of
+erasePushCloseCoEs plan (SField _ _ : slots) xs kos (e : es) (SlotsField _ de rest) eq = case plan of
     [] -> case eq of {}
     CCSlotFresh : plan' ->
         case eraseSubst Zero (typeRepl TSize0) e of
@@ -1632,19 +1783,20 @@ pushCloseCoEsReady ::
 pushCloseCoEsReady plan [] [] [] [] SlotsNil eq ReadyEnd = case plan of
     [] -> ReadyEnd
     _ : _ -> case eq of {}
-pushCloseCoEsReady plan (SEx KType : slots) (_ : xs) kos es (SlotsEx _ rest) eq ready = case plan of
-    [] -> case eq of {}
-    CCSlotClose _ : _ -> case eq of {}
-    CCSlotFresh : plan' -> case ready of
-        ReadyErased EraseTy r -> ReadyErased EraseTy (pushCloseCoEsReady plan' slots xs kos es rest eq r)
-        ReadyLazy lz _ -> case lz of {}
-pushCloseCoEsReady plan (SEx (KUnboxed _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq ready = case plan of
-    [] -> case eq of {}
-    CCSlotClose _ : _ -> case eq of {}
-    CCSlotFresh : plan' -> case ready of
-        ReadyErased EraseTy r -> ReadyErased EraseTy (pushCloseCoEsReady plan' slots xs kos es rest eq r)
-        ReadyLazy lz _ -> case lz of {}
-pushCloseCoEsReady plan (SEx (KTy _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq ready = case plan of
+pushCloseCoEsReady plan (SEx (KTy KClassSort h) : slots) (_ : xs) kos es (SlotsEx _ rest) eq ready = case isLiftedTypeHead h of
+    True -> case plan of
+        [] -> case eq of {}
+        CCSlotClose _ : _ -> case eq of {}
+        CCSlotFresh : plan' -> case ready of
+            ReadyErased EraseTy r -> ReadyErased EraseTy (pushCloseCoEsReady plan' slots xs kos es rest eq r)
+            ReadyLazy lz _ -> case lz of {}
+    False -> case plan of
+        [] -> case eq of {}
+        CCSlotClose _ : _ -> case eq of {}
+        CCSlotFresh : plan' -> case ready of
+            ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (pushCloseCoEsReady plan' slots xs kos es rest eq r)
+            ReadyLazy lz _ -> case lz of {}
+pushCloseCoEsReady plan (SEx (KTy (KClassVal _) _) : slots) (_ : xs) kos es (SlotsEx _ rest) eq ready = case plan of
     [] -> case eq of {}
     CCSlotClose _ : _ -> case eq of {}
     CCSlotFresh : plan' -> case ready of
@@ -1688,7 +1840,7 @@ pushCloseCoEsReady plan (SPrimField _ : slots) xs kos (e : es) (SlotsPrim _ rest
             ELit _ -> ReadyPrim (pushCloseCoEsReady plan' slots xs kos es rest eq r)
         ReadyErased er _ -> case er of {}
         ReadyLazy lz _ -> case lz of {}
-pushCloseCoEsReady plan (SField _ _ : slots) xs kos (_ : es) (SlotsField _ rest) eq ready = case plan of
+pushCloseCoEsReady plan (SField _ _ : slots) xs kos (_ : es) (SlotsField _ _ rest) eq ready = case plan of
     [] -> case eq of {}
     CCSlotFresh : plan' -> case ready of
         ReadyLazy LazyTm r -> ReadyLazy LazyTm (pushCloseCoEsReady plan' slots xs kos es rest eq r)
@@ -1714,13 +1866,14 @@ simFields ::
     foreach (sig :: Sig) (slots :: List Slot) (es :: List Expr) ->
     SlotsOk sig g1 slots xs kos es env -> FieldStep ELit (PrimFieldReduction sig g2) (slotOrder slots) es fs -> SimFields (slotOrder slots) es fs
 simFields _ [] [] SlotsNil st = case st of {}
-simFields sig (SEx KType : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTy st) of
-    FieldZero Refl lt -> FieldZero Refl lt
-    FieldOne rs -> FieldOne (FieldPastErased EraseTy rs)
-simFields sig (SEx (KUnboxed _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTy st) of
-    FieldZero Refl lt -> FieldZero Refl lt
-    FieldOne rs -> FieldOne (FieldPastErased EraseTy rs)
-simFields sig (SEx (KTy _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTyK st) of
+simFields sig (SEx (KTy KClassSort h) : slots) es (SlotsEx _ rest) st = case isLiftedTypeHead h of
+    True -> case simFields sig slots es rest (pastErased EraseTy st) of
+        FieldZero Refl lt -> FieldZero Refl lt
+        FieldOne rs -> FieldOne (FieldPastErased EraseTy rs)
+    False -> case simFields sig slots es rest (pastErased EraseTyArr st) of
+        FieldZero Refl lt -> FieldZero Refl lt
+        FieldOne rs -> FieldOne (FieldPastErased EraseTyArr rs)
+simFields sig (SEx (KTy (KClassVal _) _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTyK st) of
     FieldZero Refl lt -> FieldZero Refl lt
     FieldOne rs -> FieldOne (FieldPastErased EraseTyK rs)
 simFields sig (SEx (KFun _ _ _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTyArr st) of
@@ -1738,7 +1891,7 @@ simFields sig (SEqR _ : slots) es (SlotsEqR _ rest) st = case simFields sig slot
 simFields sig (SSizeOrd _ _ _ _ : slots) es (SlotsSizeOrd _ rest) st = case simFields sig slots es rest (pastErased EraseCo st) of
     FieldZero Refl lt -> FieldZero Refl lt
     FieldOne rs -> FieldOne (FieldPastErased EraseCo rs)
-simFields sig (SField _ _ : slots) (_ : es) (SlotsField _ rest) st = case pastLazy LazyTm st of
+simFields sig (SField _ _ : slots) (_ : es) (SlotsField _ _ rest) st = case pastLazy LazyTm st of
     LazyTail q -> case simFields sig slots es rest q of
         FieldZero Refl lt -> FieldZero Refl lt
         FieldOne rs -> FieldOne (FieldPastLazy LazyTm rs)
@@ -1863,6 +2016,10 @@ eraseStepW sig e d st = case st of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SCastSolo -> case e of
         ECast (ESolo _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastUTuple -> case e of
+        ECast (EUTuple _ _ _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastUSum -> case e of
+        ECast (EUSum _ _ _ _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastLit -> case e of
         ECast (ELit _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastPack _ -> case e of
@@ -2005,13 +2162,9 @@ eraseStepW sig e d st = case st of
         EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRAppCloseCo _ -> case e of
         EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
-    SPushRTApp _ -> case e of
-        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppK _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppArr _ _ -> case e of
-        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
-    SPushRTAppSM _ _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppKSM _ _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
@@ -2056,6 +2209,50 @@ eraseStepW sig e d st = case st of
                 SimZeroW Refl lt -> SimZeroW Refl lt
                 SimOneW rs -> SimOneW (RSIntAddRight rs)
     SIntAddValues -> SimOneW RSIntAddValues
+    SPrimOp1Arg s -> case e of
+        EPrimOp1 _ _ a -> case d of
+            TyPrimOp1 da -> case erasePrimitiveObservation sig a da s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSPrimOp1Arg rs)
+    SPrimOp1Val eq -> SimOneW (RSPrimOp1Val eq)
+    SPrimOp2Left s -> case e of
+        EPrimOp2 _ _ a b -> case d of
+            TyPrimOp2 da _ -> case erasePrimitiveObservation sig a da s of
+                SimZeroW Refl lt -> SimZeroW Refl (addLtR (headCastWeight a) lt (headCastWeight b))
+                SimOneW rs -> SimOneW (RSPrimOp2Left rs)
+    SPrimOp2Right s -> case e of
+        EPrimOp2 _ _ (ELit _) b -> case d of
+            TyPrimOp2 _ db -> case erasePrimitiveObservation sig b db s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSPrimOp2Right rs)
+    SPrimOp2Val eq -> SimOneW (RSPrimOp2Val eq)
+    SCaseUTupleScrut s -> case e of
+        ECaseUTuple e0 _ _ -> case d of
+            TyCaseUTuple de _ _ _ -> case eraseStepW sig e0 de s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSAppL rs)
+    SCaseUTuple -> case e of
+        ECaseUTuple (EUTuple _ _ es) _ arm ->
+            case eraseApplyArgs arm es of
+                Refl -> case substRApplyArgs Zero (eraseTerm arm) (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+                    Refl -> case substShiftRTerms Zero (eraseTerm arm) (eraseTerms es) of
+                        Refl -> SimOneW RSBeta
+    SCaseUTupleCast _ _ -> case e of
+        ECaseUTuple (ECastR (EUTuple _ _ es) rco) _ arm ->
+            case eraseApplyArgs arm (castUTupleElems Zero rco es) of
+                Refl -> case eraseCastUTupleElems Zero rco es of
+                    Refl -> case substRApplyArgs Zero (eraseTerm arm) (RVar Zero) (shiftRTerms Zero (eraseTerms es)) of
+                        Refl -> case substShiftRTerms Zero (eraseTerm arm) (eraseTerms es) of
+                            Refl -> SimOneW RSBeta
+    SCaseUSumScrut s -> case e of
+        ECaseUSum e0 _ _ -> case d of
+            TyCaseUSum de _ _ _ -> case eraseStepW sig e0 de s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSCaseScrut rs)
+    SCaseUSum la -> case e of
+        ECaseUSum (EUSum _ _ _ _) _ arms -> SimOneW (RSCase (ReadyLazy LazyTm ReadyEnd) (eraseLookup arms la))
+    SCaseUSumCast _ la -> case e of
+        ECaseUSum (ECastR (EUSum _ _ _ _) _) _ arms -> SimOneW (RSCase (ReadyLazy LazyTm ReadyEnd) (eraseLookup arms la))
     SCaseLitScrut st' -> case e of
         ECaseLit e0 _ _ _ _ -> case d of
             TyCaseLit de _ _ _ _ -> case eraseStepW sig e0 de st' of
@@ -2259,6 +2456,28 @@ runtimeStep (RIntAdd w (RLit (LInt a)) b) = case runtimeStep b of
 runtimeStep (RIntAdd w a b) = case runtimeStep a of
     Just (RuntimeStep (Is a') s) -> Just (RuntimeStep (Is (RIntAdd w a' b)) (RSIntAddLeft s))
     Nothing -> Nothing
+runtimeStep (RPrimOp1 w op a) = case a of
+    RLit l -> go (evalPrimOp1Lit w op l) Refl
+      where
+        go :: foreach (m :: Maybe PrimLit) -> evalPrimOp1Lit w op l :~: m -> Maybe (RuntimeStep (RPrimOp1 w op (RLit l)))
+        go Nothing _ = Nothing
+        go (Just res) eq = Just (RuntimeStep (Is (RLit res)) (RSPrimOp1Val eq))
+    _ -> case runtimeStep a of
+        Just (RuntimeStep (Is a') s) -> Just (RuntimeStep (Is (RPrimOp1 w op a')) (RSPrimOp1Arg s))
+        Nothing -> Nothing
+runtimeStep (RPrimOp2 w op a b) = case a of
+    RLit l1 -> case b of
+        RLit l2 -> go (evalPrimOp2Lit w op l1 l2) Refl
+          where
+            go :: foreach (m :: Maybe PrimLit) -> evalPrimOp2Lit w op l1 l2 :~: m -> Maybe (RuntimeStep (RPrimOp2 w op (RLit l1) (RLit l2)))
+            go Nothing _ = Nothing
+            go (Just res) eq = Just (RuntimeStep (Is (RLit res)) (RSPrimOp2Val eq))
+        _ -> case runtimeStep b of
+            Just (RuntimeStep (Is b') s) -> Just (RuntimeStep (Is (RPrimOp2 w op (RLit l1) b')) (RSPrimOp2Right s))
+            Nothing -> Nothing
+    _ -> case runtimeStep a of
+        Just (RuntimeStep (Is a') s) -> Just (RuntimeStep (Is (RPrimOp2 w op a' b)) (RSPrimOp2Left s))
+        Nothing -> Nothing
 runtimeStep (RCaseLit (RLit l) keys arms def) = Just (RuntimeStep (Is (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))) RSLitCase)
 runtimeStep (RApp f e) = case runtimeStep f of
     Just (RuntimeStep (Is v) s) -> Just (RuntimeStep (Is (RApp v e)) (RSAppL s))

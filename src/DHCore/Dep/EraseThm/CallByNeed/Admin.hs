@@ -44,6 +44,8 @@ adminWeight :: RTerm -> Nat
 adminWeight (RVar _) = Succ Zero
 adminWeight (RLam _) = Zero
 adminWeight (RIntAdd _ a b) = Succ (doubleNat (plus (adminWeight a) (adminWeight b)))
+adminWeight (RPrimOp1 _ _ a) = Succ (doubleNat (adminWeight a))
+adminWeight (RPrimOp2 _ _ a b) = Succ (doubleNat (plus (adminWeight a) (adminWeight b)))
 adminWeight (RApp f _) = Succ (doubleNat (adminWeight f))
 adminWeight (RBox _) = Zero
 adminWeight (RUnbox e) = Succ (doubleNat (adminWeight e))
@@ -63,6 +65,8 @@ adminWeightPrim :: RTerm -> Nat
 adminWeightPrim (RVar x) = Succ (doubleNat (adminWeight (RVar x)))
 adminWeightPrim (RLam b) = Succ (doubleNat (adminWeight (RLam b)))
 adminWeightPrim (RIntAdd w f a) = Succ (doubleNat (adminWeight (RIntAdd w f a)))
+adminWeightPrim (RPrimOp1 w op a) = Succ (doubleNat (adminWeight (RPrimOp1 w op a)))
+adminWeightPrim (RPrimOp2 w op f a) = Succ (doubleNat (adminWeight (RPrimOp2 w op f a)))
 adminWeightPrim (RApp f a) = Succ (doubleNat (adminWeight (RApp f a)))
 adminWeightPrim (RBox b) = Succ (doubleNat (adminWeight (RBox b)))
 adminWeightPrim (RUnbox e) = Succ (doubleNat (adminWeight (RUnbox e)))

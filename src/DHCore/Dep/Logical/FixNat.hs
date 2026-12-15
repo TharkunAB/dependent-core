@@ -218,14 +218,18 @@ import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KType,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     Repl,
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     cohEvidence (..),
     shiftE (..),
     shiftRArg (..),
@@ -493,7 +497,7 @@ forceNat sig ws d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = case cs
                         LHere -> case ok of
                             SlotsNil -> NFZero st
                         LThere LHere -> case ok of
-                            SlotsField dp SlotsNil -> NFSucc (Is CSNone) st dp
+                            SlotsField _ dp SlotsNil -> NFSucc (Is CSNone) st dp
                         LThere (LThere l) -> case l of {}
     CSNom co ->
         let stepsToCast = liftCastNonCast co ncs
@@ -515,12 +519,12 @@ forceNat sig ws d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = case cs
                                                 SlotsNil -> case lcon of
                                                     LHere -> NFZero st
                                             LThere LHere -> case ok0 of
-                                                SlotsField _ SlotsNil -> case lcon of
+                                                SlotsField _ _ SlotsNil -> case lcon of
                                                     LThere LHere -> case preserve sig ws (ECast (ECon d j ts ord xs kos es) co) dcast stPush of
                                                         TyCon ld2 lcon2 _ okNext -> case lookupAlgUnique (lookupAlgInd lNat) ld2 of
                                                             AlgEq Refl Refl -> case lcon2 of
                                                                 LThere LHere -> case okNext of
-                                                                    SlotsField dp SlotsNil ->
+                                                                    SlotsField _ dp SlotsNil ->
                                                                         NFSucc (Is (CSNom (CoPiDom (CoRefl (substParams [] (conPushTy [] [SField m (TCon d)])))))) st dp
                                             LThere (LThere l) -> case l of {}
     CSRep rco ->
@@ -544,11 +548,11 @@ forceNat sig ws d m lNat cs e j ts ord xs kos es de (CVBare ncs ready) = case cs
                                         LHere -> case ok0 of
                                             SlotsNil -> NFZero st
                                         LThere LHere -> case ok0 of
-                                            SlotsField _ SlotsNil -> case preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) dcast stPush of
+                                            SlotsField _ _ SlotsNil -> case preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) dcast stPush of
                                                 TyCon ld2 lcon2 _ okNext -> case lookupAlgUnique (lookupAlgInd lNat) ld2 of
                                                     AlgEq Refl Refl -> case lcon2 of
                                                         LThere LHere -> case okNext of
-                                                            SlotsField dp SlotsNil ->
+                                                            SlotsField _ dp SlotsNil ->
                                                                 NFSucc (Is (CSRep (RCoField j Zero xs kos es rco))) st dp
                                         LThere (LThere l) -> case l of {}
 forceNat sig ws d m lNat cs e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) = case cs of
@@ -657,7 +661,7 @@ fixNatRed ::
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (skB :: SkelTy) ->
-    HasType sig [] (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) bty) ->
+    HasType sig [] (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA h1A h2A (TCon d) bty) ->
     NatZeroHyp sig rt d skB z ->
     NatSuccHyp sig rt d skB bty s ->
     Red0 sig rt (SKArr tmA (SKCon d []) skB) (natFix d a tm mp q r z tm2 mp2 a2 s)
@@ -682,7 +686,7 @@ fixNatRed sig rt ws d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS =
                 )
                 ( \(Is u) dApp md -> case dApp of
                     TyApp dLam du -> case dLam of
-                        TyLam _ _ _ _ ->
+                        TyLam _ _ _ _ _ _ ->
                             natInd
                                 sig
                                 rt
@@ -822,13 +826,13 @@ lamsRed sig rt (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB sl b (TRCons h) =
                 ( \(Is u) dApp ru -> case dApp of
                     TyAppR dLam _ -> case dLam of {}
                     TyApp dLam du -> case dLam of
-                        TyLam _ _ _ _ ->
+                        TyLam _ _ _ _ _ _ ->
                             red0Expand
                                 sig
                                 rt
                                 (skArrs sks skB)
                                 (NCSStep Refl SBeta NCSRefl)
-                                (lamsRed sig rt bs sks skB (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl) b (h (Is u) du ru))
+                                (lamsRed sig rt bs sks skB (SLCons (RANom (CoRefl TMatchability)) u sl) b (h (Is u) du ru))
                 )
 
 -- | @closeEAt@ commutes with the instantiation of index 0 by a term.
@@ -846,15 +850,15 @@ closeEAtInstTmE c (SLCons k0 e0 rest) b e =
 atPosW :: foreach (ys :: SubList) (w :: Expr) (f :: Expr) -> closeEAt Zero (appSL ys (SLCons DummyK w (SLCons DummyK f SLNil))) (EVar (lenSL ys)) :~: w
 atPosW SLNil _ _ = Refl
 atPosW (SLCons k u ys) w f =
-    case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil))) (EVar (lenSL ys)) of
+    case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil))) (EVar (lenSL ys)) of
         Refl -> case atPosW ys w f of
             Refl -> substShiftE Zero (cohEvidence k u) w
 
 -- | The fixed point @f@ is the last entry.
 atPosF :: foreach (ys :: SubList) (w :: Expr) (f :: Expr) -> closeEAt Zero (appSL ys (SLCons DummyK w (SLCons DummyK f SLNil))) (EVar (Succ (lenSL ys))) :~: f
-atPosF SLNil w f = substShiftE Zero (cohEvidence (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w) f
+atPosF SLNil w f = substShiftE Zero (cohEvidence (RANom (CoRefl TMatchability)) w) f
 atPosF (SLCons k u ys) w f =
-    case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil))) (EVar (Succ (lenSL ys))) of
+    case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil))) (EVar (Succ (lenSL ys))) of
         Refl -> case atPosF ys w f of
             Refl -> substShiftE Zero (cohEvidence k u) f
 
@@ -862,7 +866,7 @@ atPosF (SLCons k u ys) w f =
 fxDropE :: foreach (c :: Nat) (ys :: SubList) (w :: Expr) (f :: Expr) (e :: Expr) -> closeEAt c (appSL ys (SLCons DummyK w (SLCons DummyK f SLNil))) (shiftE (plus c (Succ (lenSL ys))) e) :~: closeEAt c (appSL ys (SLCons DummyK w SLNil)) e
 fxDropE c SLNil _ f e = case plusSucc c Zero of
     Refl -> case plusZero c of
-        Refl -> case substShiftE (Succ c) (cohEvidence (shiftRArgN (Succ c) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))) (shiftEN (Succ c) f)) e of
+        Refl -> case substShiftE (Succ c) (cohEvidence (shiftRArgN (Succ c) (RANom (CoRefl TMatchability))) (shiftEN (Succ c) f)) e of
             Refl -> Refl
 fxDropE c (SLCons _ _ ys) w f e = case plusSucc c (Succ (lenSL ys)) of
     Refl -> case fxDropE (Succ c) ys w f e of
@@ -872,7 +876,7 @@ fxDropE c (SLCons _ _ ys) w f e = case plusSucc c (Succ (lenSL ys)) of
 fxDropT :: foreach (c :: Nat) (ys :: SubList) (w :: Expr) (f :: Expr) (t :: Ty) -> closeTAt c (appSL ys (SLCons DummyK w (SLCons DummyK f SLNil))) (shiftTy (plus c (Succ (lenSL ys))) t) :~: closeTAt c (appSL ys (SLCons DummyK w SLNil)) t
 fxDropT c SLNil _ f t = case plusSucc c Zero of
     Refl -> case plusZero c of
-        Refl -> case substShiftTy (Succ c) (cohEvidence (shiftRArgN (Succ c) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))) (shiftEN (Succ c) f)) t of
+        Refl -> case substShiftTy (Succ c) (cohEvidence (shiftRArgN (Succ c) (RANom (CoRefl TMatchability))) (shiftEN (Succ c) f)) t of
             Refl -> Refl
 fxDropT c (SLCons _ _ ys) w f t = case plusSucc c (Succ (lenSL ys)) of
     Refl -> case fxDropT (Succ c) ys w f t of
@@ -921,15 +925,15 @@ natStepEqN ::
 natStepEqN ys w f p s =
     case closeEAtInstTmE
         (Succ Zero)
-        (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil)))
+        (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil)))
         (shiftE (Succ (Succ (Succ (lenSL ys)))) s)
         (EApp (EVar (Succ (Succ (lenSL ys)))) (EVar Zero)) of
-        Refl -> case closeEAtApp (Succ Zero) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil))) (EVar (Succ (Succ (lenSL ys)))) (EVar Zero) of
-            Refl -> case closeEAtVarZero Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil))) of
-                Refl -> case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil))) (EVar (Succ (lenSL ys))) of
+        Refl -> case closeEAtApp (Succ Zero) (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil))) (EVar (Succ (Succ (lenSL ys)))) (EVar Zero) of
+            Refl -> case closeEAtVarZero Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil))) of
+                Refl -> case closeEAtShift Zero (appSL ys (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) f SLNil))) (EVar (Succ (lenSL ys))) of
                     Refl -> case atPosF ys w f of
                         Refl -> case fxDropE (Succ (Succ Zero)) ys w f s of
-                            Refl -> case substSubstE Zero Zero LEZero (termRepl p) (termRepl (EApp (shiftE Zero f) (EVar Zero))) (closeEAt (Succ (Succ Zero)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w SLNil)) s) of
+                            Refl -> case substSubstE Zero Zero LEZero (termRepl p) (termRepl (EApp (shiftE Zero f) (EVar Zero))) (closeEAt (Succ (Succ Zero)) (appSL ys (SLCons (RANom (CoRefl TMatchability)) w SLNil)) s) of
                                 Refl -> case substShiftE Zero (termRepl p) f of
                                     Refl -> case shiftReflect Zero p of
                                         Refl -> Refl
@@ -953,7 +957,7 @@ transTel _ _ [] ys lf eqN tr@(TRStep _) = TRLeaf (lf (Is ys) eqN tr)
 transTel f w (MkLamB _ _ a : bs) ys lf eqN (TRCons h) =
     TRCons
         ( \(Is u) du ru -> case fxDropT Zero ys w f a of
-            Refl -> transTel f w bs (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u ys) lf eqN (h (Is u) du ru)
+            Refl -> transTel f w bs (SLCons (RANom (CoRefl TMatchability)) u ys) lf eqN (h (Is u) du ru)
         )
 
 {- | A closed fixed point of recursor shape with more leading lambdas is
@@ -967,7 +971,7 @@ fixNatRedN ::
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (sks :: List SkelB) (skB :: SkelTy) ->
-    HasType sig [] (natFixN d a tm mp bs q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) bty) ->
+    HasType sig [] (natFixN d a tm mp bs q r z tm2 mp2 a2 s) (TArr tmA mfA mpA h1A h2A (TCon d) bty) ->
     NatZeroHypN sig rt d bs sks skB z ->
     NatSuccHypN sig rt d bs sks skB bty s ->
     Red0 sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
@@ -985,7 +989,7 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                 )
                 ( \(Is u) dApp md -> case dApp of
                     TyApp dLam du -> case dLam of
-                        TyLam _ _ _ _ ->
+                        TyLam _ _ _ _ _ _ ->
                             natInd
                                 sig
                                 rt
@@ -1008,7 +1012,7 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                                             (shiftLamBs (Succ Zero) bs)
                                             sks
                                             skB
-                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))
+                                            (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))
                                             (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)
                                             ( transTel
                                                 (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
@@ -1017,7 +1021,7 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                                                 SLNil
                                                 ( \(Is ys0) eqN tr0 -> case tr0 of
                                                     TRLeaf r0 -> case eqN of
-                                                        Refl -> case closeNatCaseN (appSL ys0 (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))) (lenSL ys0) q r z tm2 mp2 a2 s of
+                                                        Refl -> case closeNatCaseN (appSL ys0 (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))) (lenSL ys0) q r z tm2 mp2 a2 s of
                                                             Refl -> case atPosW ys0 w (natFixN d a tm mp bs q r z tm2 mp2 a2 s) of
                                                                 Refl -> case fxDropE Zero ys0 w (natFixN d a tm mp bs q r z tm2 mp2 a2 s) z of
                                                                     Refl ->
@@ -1045,7 +1049,7 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                                             (shiftLamBs (Succ Zero) bs)
                                             sks
                                             skB
-                                            (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))
+                                            (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))
                                             (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)
                                             ( transTel
                                                 (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
@@ -1054,7 +1058,7 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                                                 SLNil
                                                 ( \(Is ys0) eqN tr0 -> case tr0 of
                                                     TRStep h -> case eqN of
-                                                        Refl -> case closeNatCaseN (appSL ys0 (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))) (lenSL ys0) q r z tm2 mp2 a2 s of
+                                                        Refl -> case closeNatCaseN (appSL ys0 (SLCons (RANom (CoRefl TMatchability)) w (SLCons (RANom (CoRefl TMatchability)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s) SLNil))) (lenSL ys0) q r z tm2 mp2 a2 s of
                                                             Refl -> case atPosW ys0 w (natFixN d a tm mp bs q r z tm2 mp2 a2 s) of
                                                                 Refl -> case natStepEqN ys0 w (natFixN d a tm mp bs q r z tm2 mp2 a2 s) p s of
                                                                     Refl ->
@@ -1428,14 +1432,20 @@ telLiftClose k c sl (MkLamB _ mp a : cbs) =
             Refl -> case telLiftClose (Succ k) c sl cbs of
                 Refl -> Refl
 
+-- | Closing keeps 'TypeHeadLifted' fixed.
+closeTAtTypeHeadLifted :: foreach (c :: Nat) (sl :: SubList) -> closeTAt c sl TypeHeadLifted :~: TypeHeadLifted
+closeTAtTypeHeadLifted _ SLNil = Refl
+closeTAtTypeHeadLifted c (SLCons _ _ rest) = case closeTAtTypeHeadLifted (Succ c) rest of Refl -> Refl
+
 -- | Closing the arrows over a list of binder types.
 arrsTyClose :: foreach (c :: Nat) (sl :: SubList) (cbs :: List LamB) (r :: Ty) -> closeTAt c sl (arrsTy cbs r) :~: arrsTy (closeCbs c sl cbs) (closeTAt c sl r)
 arrsTyClose _ _ [] _ = Refl
 arrsTyClose c sl (MkLamB tm mp a : cbs) r =
-    case closeTAtArr c sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs r) of
+    case closeTAtArr c sl tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (arrsTy cbs r) of
         Refl -> case closeTAtUnmatchable c sl of
-            Refl -> case arrsTyClose c sl cbs r of
-                Refl -> Refl
+            Refl -> case closeTAtTypeHeadLifted c sl of
+                Refl -> case arrsTyClose c sl cbs r of
+                    Refl -> Refl
 
 -- | The replacement of a substitution under the binders of a telescope.
 telCoh :: foreach (bs :: List LamB) (k0 :: RArg) (e0 :: Expr) -> cohEvidence (telK bs k0) (telE bs e0) :~: shiftReplN (lamsLen Zero bs) (cohEvidence k0 e0)
@@ -1488,8 +1498,8 @@ closeTAtTCon _ SLNil _ = Refl
 closeTAtTCon c (SLCons _ _ rest) d = case closeTAtTCon (Succ c) rest d of Refl -> Refl
 
 -- | The skeleton of an arrow type.
-skel0Arr :: foreach (sig :: Sig) (rt :: RoleTable) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> skel0 sig rt (TArr tm mf mp a b) :~: SKArr tm (skel0 sig rt a) (skel0 sig rt b)
-skel0Arr sig rt tm _ _ _ b = case termModeFromTagTag tm of
+skel0Arr :: foreach (sig :: Sig) (rt :: RoleTable) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) -> skel0 sig rt (TArr tm mf mp h1 h2 a b) :~: SKArr tm (skel0 sig rt a) (skel0 sig rt b)
+skel0Arr sig rt tm _ _ _ _ _ b = case termModeFromTagTag tm of
     Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
         Refl -> Refl
 
@@ -1502,13 +1512,13 @@ skels sig rt (MkLamB tm _ a : bs) = MkSkelB tm (skel0 sig rt a) : skels sig rt b
 skelArrsTy :: foreach (sig :: Sig) (rt :: RoleTable) (cbs :: List LamB) (r :: Ty) -> skel0 sig rt (arrsTy cbs r) :~: skArrs (skels sig rt cbs) (skel0 sig rt r)
 skelArrsTy _ _ [] _ = Refl
 skelArrsTy sig rt (MkLamB tm mp a : cbs) r =
-    case skel0Arr sig rt tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs r) of
+    case skel0Arr sig rt tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (arrsTy cbs r) of
         Refl -> case skelArrsTy sig rt cbs r of
             Refl -> Refl
 
 -- | The domain of a logical arrow type has kind 'KType'.
-arrDomKind :: LogicalRuntimeType sig g L0 (TArr tm mf mp a b) -> LogicalKind sig g L0 a KType
+arrDomKind :: LogicalRuntimeType sig g L0 (TArr tm mf mp h1 h2 a b) -> LogicalKind sig g L0 a KType
 arrDomKind (LLiftedResult k) = case k of
     LKArr _ _ ka _ -> ka
-    LKArrPrim _ _ ka -> ka
+    LKArrPrim _ _ ka _ -> ka
     LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl

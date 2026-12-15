@@ -23,11 +23,43 @@ import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoin
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | The unboxed primitive types that have literal syntax in this fragment.
-data PrimTy = PInt | PChar | PWord | PFloat | PDouble | PByteArray | PUnit
+data PrimTy
+    = PInt
+    | PChar
+    | PWord
+    | PFloat
+    | PDouble
+    | PByteArray
+    | PUnit
+    | PAddr
+    | PInt8
+    | PInt16
+    | PInt32
+    | PInt64
+    | PWord8
+    | PWord16
+    | PWord32
+    | PWord64
     deriving (Eq, Show)
 
 -- | Fixed runtime representations of unboxed values and zero-bit evidence.
-data UnliftedRep = IntRep | WordRep | FloatRep | DoubleRep | BoxedUnliftedRep | ZeroBitRep | LiftedSoloRep
+data UnliftedRep
+    = IntRep
+    | WordRep
+    | FloatRep
+    | DoubleRep
+    | BoxedUnliftedRep
+    | ZeroBitRep
+    | LiftedSoloRep
+    | AddrRep
+    | Int8Rep
+    | Int16Rep
+    | Int32Rep
+    | Int64Rep
+    | Word8Rep
+    | Word16Rep
+    | Word32Rep
+    | Word64Rep
     deriving (Eq, Show)
 
 -- | The runtime representation of each primitive type.
@@ -39,6 +71,15 @@ primRep PFloat = FloatRep
 primRep PDouble = DoubleRep
 primRep PByteArray = BoxedUnliftedRep
 primRep PUnit = ZeroBitRep
+primRep PAddr = AddrRep
+primRep PInt8 = Int8Rep
+primRep PInt16 = Int16Rep
+primRep PInt32 = Int32Rep
+primRep PInt64 = Int64Rep
+primRep PWord8 = Word8Rep
+primRep PWord16 = Word16Rep
+primRep PWord32 = Word32Rep
+primRep PWord64 = Word64Rep
 
 {- Note [Canonical binary literals]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -64,7 +105,23 @@ codePointBits :: CodePoint -> Binary
 codePointBits (CodePoint n) = n
 
 -- | A primitive literal in its native representation.
-data PrimLit = LInt Signed | LChar CodePoint | LWord Binary | LFloat Bits32 | LDouble Bits64 | LBigNat Binary | LUnit
+data PrimLit
+    = LInt Signed
+    | LChar CodePoint
+    | LWord Binary
+    | LFloat Bits32
+    | LDouble Bits64
+    | LBigNat Binary
+    | LUnit
+    | LAddr Binary
+    | LInt8 Signed
+    | LInt16 Signed
+    | LInt32 Signed
+    | LInt64 Signed
+    | LWord8 Binary
+    | LWord16 Binary
+    | LWord32 Binary
+    | LWord64 Binary
     deriving (Eq, Show)
 
 -- | The exact primitive type of a literal.
@@ -76,6 +133,15 @@ litType (LFloat _) = PFloat
 litType (LDouble _) = PDouble
 litType (LBigNat _) = PByteArray
 litType LUnit = PUnit
+litType (LAddr _) = PAddr
+litType (LInt8 _) = PInt8
+litType (LInt16 _) = PInt16
+litType (LInt32 _) = PInt32
+litType (LInt64 _) = PInt64
+litType (LWord8 _) = PWord8
+litType (LWord16 _) = PWord16
+litType (LWord32 _) = PWord32
+litType (LWord64 _) = PWord64
 
 -- | Decide equality of primitive types.
 eqPrimTy :: foreach (a :: PrimTy) (b :: PrimTy) -> Maybe (a :~: b)
@@ -86,6 +152,15 @@ eqPrimTy PFloat PFloat = Just Refl
 eqPrimTy PDouble PDouble = Just Refl
 eqPrimTy PByteArray PByteArray = Just Refl
 eqPrimTy PUnit PUnit = Just Refl
+eqPrimTy PAddr PAddr = Just Refl
+eqPrimTy PInt8 PInt8 = Just Refl
+eqPrimTy PInt16 PInt16 = Just Refl
+eqPrimTy PInt32 PInt32 = Just Refl
+eqPrimTy PInt64 PInt64 = Just Refl
+eqPrimTy PWord8 PWord8 = Just Refl
+eqPrimTy PWord16 PWord16 = Just Refl
+eqPrimTy PWord32 PWord32 = Just Refl
+eqPrimTy PWord64 PWord64 = Just Refl
 eqPrimTy _ _ = Nothing
 
 -- | Decide equality of unlifted representations.
@@ -97,6 +172,15 @@ eqUnliftedRep DoubleRep DoubleRep = Just Refl
 eqUnliftedRep BoxedUnliftedRep BoxedUnliftedRep = Just Refl
 eqUnliftedRep ZeroBitRep ZeroBitRep = Just Refl
 eqUnliftedRep LiftedSoloRep LiftedSoloRep = Just Refl
+eqUnliftedRep AddrRep AddrRep = Just Refl
+eqUnliftedRep Int8Rep Int8Rep = Just Refl
+eqUnliftedRep Int16Rep Int16Rep = Just Refl
+eqUnliftedRep Int32Rep Int32Rep = Just Refl
+eqUnliftedRep Int64Rep Int64Rep = Just Refl
+eqUnliftedRep Word8Rep Word8Rep = Just Refl
+eqUnliftedRep Word16Rep Word16Rep = Just Refl
+eqUnliftedRep Word32Rep Word32Rep = Just Refl
+eqUnliftedRep Word64Rep Word64Rep = Just Refl
 eqUnliftedRep _ _ = Nothing
 
 -- | Decide equality of binary magnitudes.
@@ -141,6 +225,33 @@ eqPrimLit (LBigNat a) (LBigNat b) = case eqBinary a b of
     Just Refl -> Just Refl
     Nothing -> Nothing
 eqPrimLit LUnit LUnit = Just Refl
+eqPrimLit (LAddr a) (LAddr b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LInt8 a) (LInt8 b) = case eqSigned a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LInt16 a) (LInt16 b) = case eqSigned a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LInt32 a) (LInt32 b) = case eqSigned a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LInt64 a) (LInt64 b) = case eqSigned a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LWord8 a) (LWord8 b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LWord16 a) (LWord16 b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LWord32 a) (LWord32 b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqPrimLit (LWord64 a) (LWord64 b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqPrimLit _ _ = Nothing
 
 -- | Strict numeric order of two magnitudes.
@@ -165,6 +276,23 @@ litLT (LWord a) (LWord b) = binaryLT a b
 litLT (LFloat (Bits32 a)) (LFloat (Bits32 b)) = binaryLT a b
 litLT (LDouble (Bits64 a)) (LDouble (Bits64 b)) = binaryLT a b
 litLT (LBigNat a) (LBigNat b) = binaryLT a b
+litLT (LAddr a) (LAddr b) = binaryLT a b
+litLT (LInt8 (Nonnegative a)) (LInt8 (Nonnegative b)) = binaryLT a b
+litLT (LInt8 (Negative a)) (LInt8 (Negative b)) = binaryLT b a
+litLT (LInt8 (Negative _)) (LInt8 (Nonnegative _)) = True
+litLT (LInt16 (Nonnegative a)) (LInt16 (Nonnegative b)) = binaryLT a b
+litLT (LInt16 (Negative a)) (LInt16 (Negative b)) = binaryLT b a
+litLT (LInt16 (Negative _)) (LInt16 (Nonnegative _)) = True
+litLT (LInt32 (Nonnegative a)) (LInt32 (Nonnegative b)) = binaryLT a b
+litLT (LInt32 (Negative a)) (LInt32 (Negative b)) = binaryLT b a
+litLT (LInt32 (Negative _)) (LInt32 (Nonnegative _)) = True
+litLT (LInt64 (Nonnegative a)) (LInt64 (Nonnegative b)) = binaryLT a b
+litLT (LInt64 (Negative a)) (LInt64 (Negative b)) = binaryLT b a
+litLT (LInt64 (Negative _)) (LInt64 (Nonnegative _)) = True
+litLT (LWord8 a) (LWord8 b) = binaryLT a b
+litLT (LWord16 a) (LWord16 b) = binaryLT a b
+litLT (LWord32 a) (LWord32 b) = binaryLT a b
+litLT (LWord64 a) (LWord64 b) = binaryLT a b
 litLT _ _ = False
 
 -- | No magnitude is less than itself in the binary literal order.
@@ -183,3 +311,16 @@ litLTIrrefl (LFloat (Bits32 a)) = binaryLTIrrefl a
 litLTIrrefl (LDouble (Bits64 a)) = binaryLTIrrefl a
 litLTIrrefl (LBigNat a) = binaryLTIrrefl a
 litLTIrrefl LUnit = Refl
+litLTIrrefl (LAddr a) = binaryLTIrrefl a
+litLTIrrefl (LInt8 (Nonnegative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt8 (Negative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt16 (Nonnegative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt16 (Negative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt32 (Nonnegative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt32 (Negative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt64 (Nonnegative a)) = binaryLTIrrefl a
+litLTIrrefl (LInt64 (Negative a)) = binaryLTIrrefl a
+litLTIrrefl (LWord8 a) = binaryLTIrrefl a
+litLTIrrefl (LWord16 a) = binaryLTIrrefl a
+litLTIrrefl (LWord32 a) = binaryLTIrrefl a
+litLTIrrefl (LWord64 a) = binaryLTIrrefl a

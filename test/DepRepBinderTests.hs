@@ -16,9 +16,9 @@ repBinderTests = do
         sig =
             [ MkDecl [] [MkCon [], MkCon []]
             , MkNewDecl [] bit
-            , MkDecl [KType, KType] [MkCon [SEqR (MkEqn (TVar 1) (TVar 0))]]
-            , MkDecl [KType, KType] [MkCon [SField TMultMany bit, SEqR (MkEqn (TVar 2) (TVar 1)), SEq KType KType (MkEqn bit bit)]]
-            , MkDecl [KType] [MkCon [SField TMultMany (TCoArrR (TVar 0) bit bit)]]
+            , MkDecl [kType, kType] [MkCon [SEqR (MkEqn (TVar 1) (TVar 0))]]
+            , MkDecl [kType, kType] [MkCon [SField TMultMany bit, SEqR (MkEqn (TVar 2) (TVar 1)), SEq kType kType (MkEqn bit bit)]]
+            , MkDecl [kType] [MkCon [SField TMultMany (TCoArrR (TVar 0) bit bit)]]
             ]
         v = ECon 0 1 [] [] [] [] []
         n = RCoNew 1 []
@@ -53,10 +53,10 @@ repBinderTests = do
             , ("nominal projection of representational slot", not (ok (ECast a (CoFieldR 0 0 [] [rep] [] (RCoRefl dt)))))
             , ("representational projection of representational slot", ok (ECastR a (RCoField 0 0 [] [rep] [] (RCoRefl dt))))
             , ("representational projection of representational binder", ok (ECastR v (RCoRCoArrL (RCoRefl (TCoArrR bit bit bit)))))
-            , ("representational projection of nominal binder", not (ok (ECastR v (RCoRCoArrL (RCoRefl (TCoArr KType KType bit bit bit))))))
+            , ("representational projection of nominal binder", not (ok (ECastR v (RCoRCoArrL (RCoRefl (TCoArr kType kType bit bit bit))))))
             , ("representational instantiation of representational binder", ok (ECastR v (RCoRCoInst (RCoRefl (TCoArrR age bit bit)) n)))
-            , ("representational instantiation of nominal binder", not (ok (ECastR v (RCoRCoInst (RCoRefl (TCoArr KType KType age bit bit)) n))))
-            , ("nominal instantiation of nominal binder", ok (ECastR v (RCoCoInst (RCoRefl (TCoArr KType KType bit bit bit)) (CoRefl bit))))
+            , ("representational instantiation of nominal binder", not (ok (ECastR v (RCoRCoInst (RCoRefl (TCoArr kType kType age bit bit)) n))))
+            , ("nominal instantiation of nominal binder", ok (ECastR v (RCoCoInst (RCoRefl (TCoArr kType kType bit bit bit)) (CoRefl bit))))
             , ("nominal instantiation of representational binder", not (ok (ECastR v (RCoCoInst (RCoRefl (TCoArrR bit bit bit)) (CoRefl bit)))))
             , ("representational application of nominal abstraction", not (ok (ECoAppR (ECoLam bit bit v) (RCoRefl bit))))
             , ("nominal application of representational abstraction", not (ok (ECoApp (ECoLamR bit bit v) (CoRefl bit))))

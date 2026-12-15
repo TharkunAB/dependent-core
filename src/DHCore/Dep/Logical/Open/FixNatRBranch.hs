@@ -28,7 +28,7 @@ import DHCore.Dep.Logical.Typing (Level (..), LogicalKind)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
 import DHCore.Dep.Subst (Hit, HitM (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), instTm (..), reflect (..), shiftRepl (..), shiftTy (..), substE (..), termRepl (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KType, Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), instTm (..), reflect (..), shiftRepl (..), shiftTy (..), substE (..), termRepl (..))
 import DHCore.Dep.Typing (Entry (..), HasType)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -44,7 +44,7 @@ zeroLeafO ::
     Red0O sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero sl bz)) gt e
 zeroLeafO sig rt gt _ sl d i bz z wd ss iz (RetNatBranch co hco tr) =
     case actNatZeroIx (lenEntries gt) Zero sl d of
-        Refl -> case actTyAtConsShift (lenEntries gt) (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl bz of
+        Refl -> case actTyAtConsShift (lenEntries gt) (RANom co) (ETy TMatchability) sl bz of
             Refl -> case natZeroEqR (lenEntries gt) sl co z of
                 Refl ->
                     red0Expand
@@ -52,7 +52,7 @@ zeroLeafO sig rt gt _ sl d i bz z wd ss iz (RetNatBranch co hco tr) =
                         rt
                         (skel0 sig rt (actTyAt (lenEntries gt) Zero sl bz))
                         tr
-                        (iz gt (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl) wd (SSCons ss (SemHitO (HitCoer (Is co) hco) LTHCoer SPCoer)))
+                        (iz gt (SLCons (RANom co) (ETy TMatchability) sl) wd (SSCons ss (SemHitO (HitCoer (Is co) hco) LTHCoer SPCoer)))
 
 -- | Use the successor branch with the predecessor, equation and induction hypothesis.
 succLeafO ::
@@ -84,16 +84,16 @@ succLeafO ::
         ) ->
     Red0O sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero (appSL ys (SLCons DummyK w sl)) bz)) gt e
 succLeafO sig rt gt _ ys w f sl d i b bz s p wd ss dp kp rp dh rh istep (RetNatBranch co hco tr) =
-    case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+    case Is (RANom (CoRefl TMatchability)) of
         Is k -> case Is (appSL ys (SLCons k w sl)) of
             Is rest -> case Is (SLCons k p rest) of
-                Is sp -> case Is (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sp) of
+                Is sp -> case Is (SLCons (RANom co) (ETy TMatchability) sp) of
                     Is sc -> case actTyAtTCon (lenEntries gt) Zero rest d of
                         Refl -> case actTyAtConsShift (lenEntries gt) k p rest i of
                             Refl -> case actNatSuccIx (lenEntries gt) (Succ Zero) rest d (LESucc LEZero) of
                                 Refl -> case actRetIhTy (lenEntries gt) ys w p co sl b of
                                     Refl -> case actTyAtConsShift (lenEntries gt) k p rest bz of
-                                        Refl -> case actTyAtConsShift (lenEntries gt) (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sp (shiftTy Zero bz) of
+                                        Refl -> case actTyAtConsShift (lenEntries gt) (RANom co) (ETy TMatchability) sp (shiftTy Zero bz) of
                                             Refl -> case actTyAtConsShift (lenEntries gt) k (EApp f p) sc (shiftTy Zero (shiftTy Zero bz)) of
                                                 Refl -> case natSuccEqR (lenEntries gt) ys w f sl p co s of
                                                     Refl ->

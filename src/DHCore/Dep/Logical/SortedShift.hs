@@ -183,9 +183,8 @@ lookupSorted [] l _ = case l of {}
 
 -- | 'relEntry' keeps the class of an entry.
 clsRelEntry :: foreach (en :: Entry) -> clsOf (relEntry en) :~: clsOf en
-clsRelEntry (EType KType) = Refl
-clsRelEntry (EType (KUnboxed _)) = Refl
-clsRelEntry (EType (KTy _)) = Refl
+clsRelEntry (EType (KTy KClassSort _)) = Refl
+clsRelEntry (EType (KTy (KClassVal _) _)) = Refl
 clsRelEntry (EType (KFun _ _ _)) = Refl
 clsRelEntry (EType (KCoFun _ _ _)) = Refl
 clsRelEntry (ETerm _) = Refl
@@ -210,9 +209,8 @@ relS g s = case clsRel g of
 
 -- | The 'relEntry' of a sorted entry is sorted in 'relCtx' @g@.
 relEntrySorted :: foreach (g :: List Entry) (en :: Entry) -> SortedEntry g en -> SortedEntry (relCtx g) (relEntry en)
-relEntrySorted g (EType KType) (SEType s) = case clsRel g of Refl -> SEType s
-relEntrySorted g (EType (KUnboxed _)) (SEType s) = case clsRel g of Refl -> SEType s
-relEntrySorted g (EType (KTy _)) (SEType s) = case clsRel g of Refl -> SETypeR (argOneInv (argsHead (sConInv s)))
+relEntrySorted g (EType (KTy KClassSort _)) (SEType s) = case clsRel g of Refl -> SEType s
+relEntrySorted g (EType (KTy (KClassVal _) _)) (SEType s) = case clsRel g of Refl -> SETypeR (argOneInv (argsHead (argsTail (sConInv s))))
 relEntrySorted g (EType (KFun _ _ _)) (SEType s) = case clsRel g of Refl -> SEType s
 relEntrySorted g (EType (KCoFun _ _ _)) (SEType s) = case clsRel g of Refl -> SEType s
 relEntrySorted g (ETerm _) (SETerm s) = case clsRel g of Refl -> SETerm s

@@ -10,7 +10,7 @@ import DHCore.Dep.Family.Pattern
 import DHCore.Dep.Family.Select
 import DHCore.Dep.Par (ParNom (..), ParsNom (..))
 import DHCore.Dep.Sig (Decl (..), Is (..))
-import DHCore.Dep.Syntax (Kind (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (KTyClass (..), KType, Kind (..), LevityVal (..), SortTyCon (..), TermMode (..), Ty (..))
 import DHCore.Dep.Untyped
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
@@ -39,7 +39,7 @@ type ClosedPick = [MkDecl [] [], MkFamilyDecl [KType] ClosedEquations TestFamily
 firstReduction :: ParNom ClosedPick (UFam (Succ Zero) [UNode Zero Zero []]) (UNode Zero Zero [])
 firstReduction =
     PNFamilyBeta
-        (Is [MkFamilyRule [] [Constructor Zero []] (TCon Zero), MkFamilyRule [KType] [Capture] (TVar Zero)])
+        (Is [MkFamilyRule [] [Constructor Zero []] (TCon Zero), MkFamilyRule [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))] [Capture] (TVar Zero)])
         (Is (TCon Zero))
         (Is [])
         (MatchHere (MatchCons (Is []) (MatchCon (Is []) Refl MatchNil) MatchNil))

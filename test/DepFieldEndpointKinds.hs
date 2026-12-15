@@ -1,5 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
+{-# LANGUAGE NoListTuplePuns #-}
 
 -- | Endpoint projections for a mixed constructor telescope.
 module DepFieldEndpointKinds (fieldEndpointTests) where
@@ -17,29 +18,30 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void, absurd)
 import GHC.List (List)
+import GHC.Tuple (Tuple2)
 
-fieldEndpointTests :: [(String, Bool)]
+fieldEndpointTests :: List (Tuple2 String Bool)
 fieldEndpointTests =
     let n1 = Succ Zero
         n2 = Succ n1
         n3 = Succ n2
         f = Succ (Succ n2)
         i = Succ (Succ f)
-        higher = MkDecl [] [MkCon [SEx (KFun matchableTy KType KType), SField TMultMany (TApp (TVar Zero) TMatchability)]]
-        prim = MkDecl [] [MkCon [SEx (KTy (TPrim PInt)), SField TMultMany (TApp (TCon i) (TVar Zero))]]
-        flagFields = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany (TArr ModeP (TVar Zero) TMultMany TMatchability TMatchability), SEq KType KType (MkEqn (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability) (TArr ModeP (TVar n2) TMultMany TMatchability TMatchability))]
+        higher = MkDecl [] [MkCon [SEx (KFun matchableTy kType kType), SField TMultMany (TApp (TVar Zero) TMatchability)]]
+        prim = MkDecl [] [MkCon [SEx (kPrim PInt), SField TMultMany (TApp (TCon i) (TVar Zero))]]
+        flagFields = [SEx (kVal TMatchability), SField TMultMany TMatchability, SField TMultMany (tArrLifted ModeP (TVar Zero) TMultMany TMatchability TMatchability), SEq kType kType (MkEqn (tArrLifted ModeP (TVar n2) TMultMany TMatchability TMatchability) (tArrLifted ModeP (TVar n2) TMultMany TMatchability TMatchability))]
         param = TVar n2
-        dependentField = TArr ModeP (TVar Zero) TMultMany param param
-        equationType = TArr ModeP (TVar n2) TMultMany (TVar n3) (TVar n3)
-        slots = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany dependentField, SEq KType KType (MkEqn equationType equationType)]
-        coBindSlots = [SField TMultMany (TVar Zero), SEq KType KType (MkEqn (TVar n1) TMatchability), SField TMultMany (TArr ModeP (TTm (ECast (EVar n1) (CoVar Zero))) TMultMany TMatchability TMatchability)]
+        dependentField = tArrLifted ModeP (TVar Zero) TMultMany param param
+        equationType = tArrLifted ModeP (TVar n2) TMultMany (TVar n3) (TVar n3)
+        slots = [SEx (kVal TMatchability), SField TMultMany TMatchability, SField TMultMany dependentField, SEq kType kType (MkEqn equationType equationType)]
+        coBindSlots = [SField TMultMany (TVar Zero), SEq kType kType (MkEqn (TVar n1) TMatchability), SField TMultMany (tArrLifted ModeP (TTm (ECast (EVar n1) (CoVar Zero))) TMultMany TMatchability TMatchability)]
      in run
-            [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
+            [MkDecl [kType] [MkCon slots], MkDecl [kType] [], MkDecl [kType, kType, kType] [], MkDecl [kType] [MkCon [SField TMultMany (TVar Zero)]], higher, prim, MkDecl [kPrim PInt] [], MkDecl [kVal TMatchability] [MkCon flagFields], MkDecl [kType] [MkCon coBindSlots]]
             slots
             flagFields
             coBindSlots
 
-run :: foreach (sig :: Sig) -> List Slot -> List Slot -> List Slot -> [(String, Bool)]
+run :: foreach (sig :: Sig) -> List Slot -> List Slot -> List Slot -> List (Tuple2 String Bool)
 run sig slots flagFields coBindSlots = case wfSig sig of
     Nothing -> [("mixed field schema is well formed", False)]
     Just ws ->
@@ -48,15 +50,15 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             two = Succ one
             three = Succ two
             t = TVar Zero
-            ctx = [EType KType]
+            ctx = [EType kType]
             src = CoCon Zero [CoRefl t]
             rsrc = RCoSub src
-            field = TArr ModeP unmatchableTy TMultMany t t
-            eqt = TArr ModeP matchableTy TMultMany t t
+            field = tArrLifted ModeP unmatchableTy TMultMany t t
+            eqt = tArrLifted ModeP matchableTy TMultMany t t
             xs = [matchableTy]
             es = [EMatch Unmatchable, ELam ModeP TMultMany t (EVar Zero)]
             ds = [RANom (CoRefl eqt)]
-            k0 = kpushParams [KType] src (CoRefl (substParams [] (conPushTy [KType] slots))) Zero
+            k0 = kpushParams [kType] src (CoRefl (substParams [] (conPushTy [kType] slots))) Zero
             kEx = CoKindDom (KCoAllDom (RCoSub k0))
             k1 = CoInst k0 (CoGRefl matchableTy kEx)
             kRet = CoPiDom k1
@@ -66,7 +68,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             kEqL = CoCoArrL (RCoSub k3)
             nrep i = nominal sig ws roles ctx (CoFieldR Zero i xs ds es rsrc)
             rep i = repr sig ws roles ctx (RCoField Zero i xs ds es rsrc)
-            full = TAll ModeP unmatchableTy KType TMatchability
+            full = TAll ModeP unmatchableTy kType TMatchability
             arg = CoAppR (CoApp (CoRefl (TCon one)) (CoRefl full))
             malformed = TApp TMatchability TMatchability
             wrapped = CoTrans (CoCon two [arg, CoRefl malformed]) (CoSym (CoCon two [arg, CoRefl malformed]))
@@ -75,12 +77,12 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             target = TApp (TCon one) TMatchability
             local = [ETerm TMatchability, ECoer TMatchability target]
             varied = CoApp (CoRefl (TCon three)) (CoVar one)
-            simple = CoPiDom (kpushParams [KType] varied (CoRefl (substParams [] (conPushTy [KType] [SField TMultMany (TVar Zero)]))) Zero)
+            simple = CoPiDom (kpushParams [kType] varied (CoRefl (substParams [] (conPushTy [kType] [SField TMultMany (TVar Zero)]))) Zero)
             simpleR = RCoField Zero Zero [] [] [EVar Zero] (RCoSub varied)
-            nextRetN = TArr ModeP (TTm (ECast (EMatch Unmatchable) kRet)) TMultMany t t
-            nextExN = TArr ModeP (TTm (ECast (EMatch Matchable) kEx)) TMultMany t t
-            nextRetR = TArr ModeP (TTm (ECastR (EMatch Unmatchable) (RCoField Zero one xs ds es rsrc))) TMultMany t t
-            nextExR = TArr ModeP (TTm (ECast (EMatch Matchable) (CoFieldR Zero Zero xs ds es rsrc))) TMultMany t t
+            nextRetN = tArrLifted ModeP (TTm (ECast (EMatch Unmatchable) kRet)) TMultMany t t
+            nextExN = tArrLifted ModeP (TTm (ECast (EMatch Matchable) kEx)) TMultMany t t
+            nextRetR = tArrLifted ModeP (TTm (ECastR (EMatch Unmatchable) (RCoField Zero one xs ds es rsrc))) TMultMany t t
+            nextExR = tArrLifted ModeP (TTm (ECast (EMatch Matchable) (CoFieldR Zero Zero xs ds es rsrc))) TMultMany t t
             four = Succ three
             five = Succ four
             six = Succ five
@@ -89,9 +91,9 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             coBindSrc = CoCon eight [CoRefl TMatchability]
             coBindRSrc = RCoSub coBindSrc
             coBindKs = [RANom (CoRefl TMatchability)]
-            coBindFieldL = TArr ModeP (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMultMany TMatchability TMatchability
+            coBindFieldL = tArrLifted ModeP (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMultMany TMatchability TMatchability
             coBindEs = [EMatch Unmatchable, EFix coBindFieldL (EVar Zero)]
-            cb0 = kpushParams [KType] coBindSrc (CoRefl (substParams [] (conPushTy [KType] coBindSlots))) Zero
+            cb0 = kpushParams [kType] coBindSrc (CoRefl (substParams [] (conPushTy [kType] coBindSlots))) Zero
             cbRet = CoPiDom cb0
             cb1 = CoInstR cb0 (CoGRefl (TTm (EMatch Unmatchable)) cbRet)
             cbEqL = CoCoArrL (RCoSub cb1)
@@ -102,7 +104,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             coBindProjRN n = CoFieldR Zero n [] coBindKs coBindEs coBindRSrc
             coBindProjRR n = RCoField Zero n [] coBindKs coBindEs coBindRSrc
             coBindFieldRN =
-                TArr
+                tArrLifted
                     ModeP
                     ( TTm
                         ( ECast
@@ -114,7 +116,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
                     TMatchability
                     TMatchability
             coBindFieldRR =
-                TArr
+                tArrLifted
                     ModeP
                     ( TTm
                         ( ECast
@@ -141,10 +143,10 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             redex = EApp (ELam ModeP TMultMany TMatchability (EMatch Matchable)) (EMatch Unmatchable)
             change = CoSym (CoStep redex (EMatch Matchable))
             args = [EMatch Unmatchable, ELam ModeP TMultMany TMatchability (EVar Zero)]
-            eqs = [RANom (CoRefl (TArr ModeP matchableTy TMultMany TMatchability TMatchability))]
+            eqs = [RANom (CoRefl (tArrLifted ModeP matchableTy TMultMany TMatchability TMatchability))]
             parent = CoCon (Succ six) [change]
             repParent = RCoSub parent
-            p0 = kpushParams [KTy TMatchability] parent (CoRefl (substParams [] (conPushTy [KTy TMatchability] flagFields))) Zero
+            p0 = kpushParams [kVal TMatchability] parent (CoRefl (substParams [] (conPushTy [kVal TMatchability] flagFields))) Zero
             pEx = CoKindDom (KCoAllDom (RCoSub p0))
             p1 = CoInst p0 (CoGRefl matchableTy pEx)
             pRet = CoPiDom p1
@@ -154,69 +156,79 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             fldRep i = RCoField Zero i xs eqs args repParent
             liftBox c = CoApp (CoRefl (TCon one)) c
             boxedField c slot = case coSynth sig roles [] (liftBox c) of
-                Just (CoSynth _ z _) -> z == TApp (TCon one) (TArr ModeP (TTm slot) TMultMany TMatchability TMatchability)
+                Just (CoSynth _ z _) -> z == TApp (TCon one) (tArrLifted ModeP (TTm slot) TMultMany TMatchability TMatchability)
                 _ -> False
-            m = Just (TMatchability, KType)
+            m = Just (TMatchability, kType)
             same x = Just (x, x)
-         in [ ("open mixed telescope kinds its retained-dependent source field via build_kpush_co", fmap fst (nominal sig ws roles ctx kFld) == Just (Just (field, KType)))
-            , ("representational field projection kinds the same open retained-dependent source", fmap fst (rep two) == Just (Just (field, KType)))
+         in [ ("open mixed telescope kinds its retained-dependent source field via build_kpush_co", fmap fst (nominal sig ws roles ctx kFld) == Just (Just (field, kType)))
+            , ("representational field projection kinds the same open retained-dependent source", fmap fst (rep two) == Just (Just (field, kType)))
             , ("the nominal field of an existential kind is available at both ends", nrep Zero == same m)
-            , ("source equation over an earlier existential recovers its kind", fmap fst (nrep three) == Just (Just (eqt, KType)))
+            , ("source equation over an earlier existential recovers its kind", fmap fst (nrep three) == Just (Just (eqt, kType)))
             , ("both sides of a retained field before any dependency have kind Type", rep one == same m)
-            , ("build_kpush_co specializes a field scheme to different checked left and right parameters", nominal sig ws roles local simple == Just (m, Just (target, KType)))
-            , ("a representational field specializes to the changed parameter", repr sig ws roles local simpleR == Just (m, Just (target, KType)))
-            , ("build_kpush_co applies the exact cast of an earlier retained argument", nominal sig ws roles ctx kFld == Just (Just (field, KType), Just (nextRetN, KType)))
-            , ("build_kpush_co applies the exact cast of an earlier existential in an equation", nominal sig ws roles ctx kEqL == Just (Just (eqt, KType), Just (nextExN, KType)))
-            , ("a representational field types the exact pushed retained value", rep two == Just (Just (field, KType), Just (nextRetR, KType)))
-            , ("a nominal equation types an earlier pushed existential under a representational parent", nrep three == Just (Just (eqt, KType), Just (nextExR, KType)))
-            , ("a higher-kinded witness uses the symmetric projected kind coercion", repr sig ws roles [] hProjection == Just (Just (hType, KType), Just (TApp hArg TMatchability, KType)))
-            , ("a primitive-index witness uses a representation-checked nominal cast", repr sig ws roles [] pProjection == Just (Just (pTy, KType), Just (TApp (TCon six) pCast, KType)))
+            , ("build_kpush_co specializes a field scheme to different checked left and right parameters", nominal sig ws roles local simple == Just (m, Just (target, kType)))
+            , ("a representational field specializes to the changed parameter", repr sig ws roles local simpleR == Just (m, Just (target, kType)))
+            , ("build_kpush_co applies the exact cast of an earlier retained argument", nominal sig ws roles ctx kFld == Just (Just (field, kType), Just (nextRetN, kType)))
+            , ("build_kpush_co applies the exact cast of an earlier existential in an equation", nominal sig ws roles ctx kEqL == Just (Just (eqt, kType), Just (nextExN, kType)))
+            , ("a representational field types the exact pushed retained value", rep two == Just (Just (field, kType), Just (nextRetR, kType)))
+            , ("a nominal equation types an earlier pushed existential under a representational parent", nrep three == Just (Just (eqt, kType), Just (nextExR, kType)))
+            , ("a higher-kinded witness uses the symmetric projected kind coercion", repr sig ws roles [] hProjection == Just (Just (hType, kType), Just (TApp hArg TMatchability, kType)))
+            , ("a primitive-index witness uses a representation-checked nominal cast", repr sig ws roles [] pProjection == Just (Just (pTy, kType), Just (TApp (TCon six) pCast, kType)))
             , ("finite build_kpush_co demand recovers a CoStep source and pushes the retained argument", boxedField pFld (ECast (EMatch Unmatchable) pRet))
             , ("finite nominal projection of a representational field pushes the existential under CoStep", boxedField (fldNom three) (ECast (EMatch Matchable) (fldNom Zero)))
-            , ("finite representational field demand checks the changed constructor parameter", fieldCasted sig (fldRep two) (TArr ModeP (TTm (ECastR (EMatch Unmatchable) (fldRep one))) TMultMany TMatchability TMatchability))
+            , ("finite representational field demand checks the changed constructor parameter", fieldCasted sig (fldRep two) (tArrLifted ModeP (TTm (ECastR (EMatch Unmatchable) (fldRep one))) TMultMany TMatchability TMatchability))
             , ("equal datatype endpoints reuse the right evidence to kind the changed retained argument", reuseRight sig ws roles ctx (RCoField Zero two xs ds es rsrc) nextRetR)
-            , ("a raw field projection can return a type with no kind in a well-formed signature", malformedField)
+            , ("ill-kinded field projection is rejected by rcoSynth and excluded by SlotsField kinding", malformedField)
             , ("a partial data spine yields the requested argument kind", nominal sig ws roles ctx (CoNth one partial) == same m)
             , ("Nth of a constructor coercion with an ill-kinded sibling is rejected through symmetry and transitivity", nominal sig ws roles [] (CoNth Zero wrapped) == Nothing)
             , ("Nth of a promoted constructor coercion with an ill-kinded sibling is rejected", nominal sig ws roles [] (CoNth Zero (CoPro Zero Zero [] [arg, CoRefl malformed])) == Nothing)
             , ("build_kpush_co past SEq pushes the bound coercion in its right endpoint kind", nomFieldCasted sig coBindFieldL cbFld coBindFieldRN)
-            , ("representational field past SEq pushes the bound coercion in its right endpoint kind", repr sig ws roles [] (coBindProjRR three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRR, KType)))
+            , ("representational field past SEq pushes the bound coercion in its right endpoint kind", repr sig ws roles [] (coBindProjRR three) == Just (Just (coBindFieldL, kType), Just (coBindFieldRR, kType)))
             ]
 
-type Results = Maybe (Maybe (Ty, Kind), Maybe (Ty, Kind))
+type Results = Maybe (Tuple2 (Maybe (Tuple2 Ty Kind)) (Maybe (Tuple2 Ty Kind)))
 
 nominal :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig -> foreach (g :: List Entry) (c :: Co) -> Results
-nominal sig ws cr g c = case coSynth sig cr g c of
-    Just (CoSynth a b d) -> Just (pair a (nominalEnd sig lookupEntry (Just ws) g c d LeftEnd), pair b (nominalEnd sig lookupEntry (Just ws) g c d RightEnd))
-    Nothing -> Nothing
+nominal sig ws cr g c = case (validatedContext sig cr g, coSynth sig cr g c) of
+    (Just wg, Just (CoSynth a b d)) -> Just (pair a (nominalEnd sig lookupEntry (Just ws) g wg c d LeftEnd), pair b (nominalEnd sig lookupEntry (Just ws) g wg c d RightEnd))
+    _ -> Nothing
 
 repr :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig -> foreach (g :: List Entry) (c :: RCo) -> Results
-repr sig ws cr g c = case rcoSynth sig cr g c of
-    Just (RCoSynth a b d) -> Just (pair a (repEnd sig lookupEntry (Just ws) g c d LeftEnd), pair b (repEnd sig lookupEntry (Just ws) g c d RightEnd))
-    Nothing -> Nothing
+repr sig ws cr g c = case (validatedContext sig cr g, rcoSynth sig cr g c) of
+    (Just wg, Just (RCoSynth a b d)) -> Just (pair a (repEnd sig lookupEntry (Just ws) g wg c d LeftEnd), pair b (repEnd sig lookupEntry (Just ws) g wg c d RightEnd))
+    _ -> Nothing
 
-pair :: Ty -> Maybe (SynthKind sig g t) -> Maybe (Ty, Kind)
+pair :: Ty -> Maybe (SynthKind sig g t) -> Maybe (Tuple2 Ty Kind)
 pair t (Just (SynthKind k d)) | kindSize d > 0 = Just (t, k)
 pair _ _ = Nothing
 
--- | Constructor fields store term typings. An unchecked local term can have an ill-kinded annotation.
+-- | Constructor fields require a well-kinded type in 'SlotsField', excluding ill-kinded raw field projections.
 malformedField :: Bool
-malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability), ECoerR (TApp (TCon Zero) (TApp TMatchability TMatchability)) (TApp (TCon Zero) (TApp TMatchability TMatchability))] (RCoField Zero Zero [] [] [EVar Zero] (RCoVar (Succ Zero))) (RCField (RCVar (EThere EHere)) Refl Refl (lookupAlgInd LHere) LHere Refl Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
+malformedField =
+    let sig = [MkDecl [kType] [MkCon [SField TMultMany (TVar Zero)]]]
+        g = [ETerm (TApp TMatchability TMatchability), ECoerR (TApp (TCon Zero) (TApp TMatchability TMatchability)) (TApp (TCon Zero) (TApp TMatchability TMatchability))]
+     in case rcoSynth sig NoRoles g (RCoField Zero Zero [] [] [EVar Zero] (RCoVar (Succ Zero))) of
+            Nothing -> True
+            Just _ -> False
 
-rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: RCo) -> RCoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
-rawField sig g c d = case wfSig sig of
-    Nothing -> False
-    Just ws -> case repEnd sig lookupEntry (Just ws) g c d LeftEnd of
-        Nothing -> True
-        Just (SynthKind _ h) -> absurd (illKind h)
+illFieldSlots ::
+    SlotsOk
+        sig
+        g
+        [SField TMultMany (TVar Zero)]
+        []
+        []
+        [e]
+        [ArgTy (TApp TMatchability TMatchability)] ->
+    Void
+illFieldSlots (SlotsField hk _ _) = illKind hk
 
 illKind :: HasKind sig g (TApp TMatchability TMatchability) k -> Void
 illKind (KApp headKind _ _) = case headKind of {}
 
 -- | A reflexive parent needs one kinding derivation even when the push changes a term.
 reuseRight :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig -> foreach (g :: List Entry) (c :: RCo) (want :: Ty) -> Bool
-reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig cr g (RCoField j k xs kos es operand) of
-    Just (RCoSynth _ actual (RCField d le re ld lc sl1 sl2 sa ok _ _)) -> case rcoEnds sig g operand d of
+reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case (validatedContext sig cr g, rcoSynth sig cr g (RCoField j k xs kos es operand)) of
+    (Just wg, Just (RCoSynth _ actual (RCField d le re ld lc sl1 sl2 sa ok _ _))) -> case rcoEnds sig g operand d of
         Is2 src dst -> case rightField
             sig
             g
@@ -234,9 +246,9 @@ reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig
             sa
             ok
             Nothing
-            (repEnd sig lookupEntry (Just ws) g operand d RightEnd)
+            (repEnd sig lookupEntry (Just ws) g wg operand d RightEnd)
             (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl1 sl2 ok) of
-            Just (SynthKind KType hk) -> actual == want && kindSize hk > 0
+            Just (SynthKind hkKind hk) | hkKind == kType -> actual == want && kindSize hk > 0
             _ -> False
     _ -> False
 reuseRight _ _ _ _ _ _ = False

@@ -23,8 +23,8 @@ module DHCore.Dep.Logical.WkCommute (
 
     -- * Kinds
     wkKindAtType,
-    wkKindAtUnboxed,
     wkKindAtTy,
+    wkKindAtVal,
     wkKindAtFun,
     wkKindAtCoFun,
 
@@ -88,10 +88,13 @@ import DHCore.Dep.Logical.Wk (
     wkTysAt (..),
     wkVarAt (..),
  )
-import DHCore.Dep.Prim (PrimLit, PrimTy, UnliftedRep)
+import DHCore.Dep.Prim (PrimLit, PrimTy)
 import DHCore.Dep.Syntax (
     Co,
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag,
     RArg (..),
@@ -196,12 +199,13 @@ wkTyAtPrim (WkLift w) = wkTyAtPrim @(Succ c) @p w
 
 -- | 'wkTyAt' commutes with 'TArr'.
 wkTyAtArr ::
-    forall (c :: Nat) (tm :: TermMode) (mf :: Ty) (q :: Ty) (a :: Ty) (b :: Ty).
+    forall (c :: Nat) (tm :: TermMode) (mf :: Ty) (q :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty).
     foreach (w :: Wk) ->
-    wkTyAt w c (TArr tm mf q a b) :~: TArr tm (wkTyAt w c mf) (wkTyAt w c q) (wkTyAt w c a) (wkTyAt w c b)
+    wkTyAt w c (TArr tm mf q h1 h2 a b)
+        :~: TArr tm (wkTyAt w c mf) (wkTyAt w c q) (wkTyAt w c h1) (wkTyAt w c h2) (wkTyAt w c a) (wkTyAt w c b)
 wkTyAtArr WkId = Refl
-wkTyAtArr (WkStep w) = case wkTyAtArr @c @tm @mf @q @a @b w of Refl -> Refl
-wkTyAtArr (WkLift w) = wkTyAtArr @(Succ c) @tm @mf @q @a @b w
+wkTyAtArr (WkStep w) = case wkTyAtArr @c @tm @mf @q @h1 @h2 @a @b w of Refl -> Refl
+wkTyAtArr (WkLift w) = wkTyAtArr @(Succ c) @tm @mf @q @h1 @h2 @a @b w
 
 -- | 'wkTyAt' commutes with 'TPi'. The codomain is under one binder.
 wkTyAtPi ::
@@ -257,23 +261,23 @@ wkKindAtType WkId = Refl
 wkKindAtType (WkStep w) = case wkKindAtType @c w of Refl -> Refl
 wkKindAtType (WkLift w) = wkKindAtType @(Succ c) w
 
--- | 'wkKindAt' commutes with 'KUnboxed'.
-wkKindAtUnboxed ::
-    forall (c :: Nat) (rep :: UnliftedRep).
-    foreach (w :: Wk) ->
-    wkKindAt w c (KUnboxed rep) :~: KUnboxed rep
-wkKindAtUnboxed WkId = Refl
-wkKindAtUnboxed (WkStep w) = case wkKindAtUnboxed @c @rep w of Refl -> Refl
-wkKindAtUnboxed (WkLift w) = wkKindAtUnboxed @(Succ c) @rep w
-
--- | 'wkKindAt' commutes with 'KTy'.
+-- | 'wkKindAt' commutes with 'KVal'.
 wkKindAtTy ::
     forall (c :: Nat) (a :: Ty).
     foreach (w :: Wk) ->
-    wkKindAt w c (KTy a) :~: KTy (wkTyAt w c a)
+    wkKindAt w c (KVal a) :~: KVal (wkTyAt w c a)
 wkKindAtTy WkId = Refl
 wkKindAtTy (WkStep w) = case wkKindAtTy @c @a w of Refl -> Refl
 wkKindAtTy (WkLift w) = wkKindAtTy @(Succ c) @a w
+
+-- | 'wkKindAt' commutes with @KTy (KClassVal h) a@.
+wkKindAtVal ::
+    forall (c :: Nat) (h :: Ty) (a :: Ty).
+    foreach (w :: Wk) ->
+    wkKindAt w c (KTy (KClassVal h) a) :~: KTy (KClassVal (wkTyAt w c h)) (wkTyAt w c a)
+wkKindAtVal WkId = Refl
+wkKindAtVal (WkStep w) = case wkKindAtVal @c @h @a w of Refl -> Refl
+wkKindAtVal (WkLift w) = wkKindAtVal @(Succ c) @h @a w
 
 -- | 'wkKindAt' commutes with 'KFun'. The result kind is under one binder.
 wkKindAtFun ::

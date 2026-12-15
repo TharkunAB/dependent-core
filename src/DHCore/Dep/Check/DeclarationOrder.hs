@@ -114,7 +114,7 @@ type CheckMember sig = Resolver sig -> foreach (g :: List Entry) -> WfCtx sig g 
 
 -- | Use an independent, previously established derivation before entering a declaration.
 known :: FactStore sig -> foreach (g :: List Entry) (t :: Ty) (k :: Kind) -> Maybe (HasKind sig g t k)
-known facts g t KType = factAt facts g t
+known facts g t (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = factAt facts g t
 known _ _ _ _ = Nothing
 
 -- | Compose one permission layer for each possible mask of this telescope.

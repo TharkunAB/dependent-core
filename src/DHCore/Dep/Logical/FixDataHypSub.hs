@@ -44,7 +44,7 @@ lenRecursiveArgs (_ : es) f sl = case lenRecursiveArgs es f sl of Refl -> Refl
 -- | Add every recursive result to a closed branch's substitution.
 closeCallArgs ::
     foreach (sig :: Sig) (rt :: RoleTable) (b :: Ty) (pre :: SubList) (ambient :: SubList) (f :: Expr) (es :: List Expr) ->
-    HasType sig [] f (TArr m mf mp a (closeT ambient b)) ->
+    HasType sig [] f (TArr m mf mp h1 h2 a (closeT ambient b)) ->
     LogicalRuntimeType sig [] L0 (closeT ambient b) ->
     CallArgs sig [] a (ClosedCall sig rt (skel0 sig rt (closeT ambient b)) f lam) es ->
     CloseSub sig rt g (appSL pre ambient) ->
@@ -61,7 +61,7 @@ closeCallArgs sig rt b pre ambient f (e : es) df kb (CallArg de (ClosedCall re _
 -- | Add every recursive result to an open branch's substitution.
 openCallArgs ::
     foreach (sig :: Sig) (rt :: RoleTable) (gt :: List Entry) (b :: Ty) (pre :: SubList) (ambient :: SubList) (f :: Expr) (es :: List Expr) ->
-    HasType sig gt f (TArr m mf mp a (actTyAt (lenEntries gt) Zero ambient b)) ->
+    HasType sig gt f (TArr m mf mp h1 h2 a (actTyAt (lenEntries gt) Zero ambient b)) ->
     LogicalRuntimeType sig gt L0 (actTyAt (lenEntries gt) Zero ambient b) ->
     CallArgs sig gt a (OpenCall sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero ambient b)) gt f lam) es ->
     SemSub sig rt gt (appSL pre ambient) g ->

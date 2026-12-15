@@ -102,7 +102,7 @@ applyTrailLambda ::
     HasType sig g (ELam tm mp a body) t ->
     HasType sig g u a ->
     TypedTrail sig g (EApp (ELam tm mp a body) u)
-applyTrailLambda d@(TyLam _ _ _ _) du = TypedTrail (TyApp d du)
+applyTrailLambda d@(TyLam _ _ _ _ _ _) du = TypedTrail (TyApp d du)
 
 -- | Preserve the typing through the checked trailing applications.
 trailTypingC ::
@@ -197,6 +197,6 @@ appendScrutinee SLNil _ _ = Refl
 appendScrutinee (SLCons _ _ ys) v ambient = case appendScrutinee ys v ambient of Refl -> Refl
 
 -- | The kernel assigns a term argument the domain of the ordinary arrow.
-argOfArrow :: HasType sig g f (TArr tm mf mp a b) -> HasType sig g (EApp f u) t -> HasType sig g u a
+argOfArrow :: HasType sig g f (TArr tm mf mp h1 h2 a b) -> HasType sig g (EApp f u) t -> HasType sig g u a
 argOfArrow df (TyApp df' du) = case tyUnique df df' of Refl -> du
 argOfArrow df (TyAppR df' _) = case tyUnique df df' of {}

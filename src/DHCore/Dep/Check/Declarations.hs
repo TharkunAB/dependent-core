@@ -32,7 +32,7 @@ generalKind ::
     WfKinds sig ps ks -> HasKind sig (paramCtxAcc ps ks) t KType -> Scheme sig ps
 generalKind _ [] t WfKindsNil h = Scheme t h
 generalKind ps (k : ks) t (WfKindsCons wk _ rest) h = case generalKind (EType k : ps) ks t rest h of
-    Scheme body hb -> Scheme (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk hb)
+    Scheme body hb -> Scheme (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wk hb)
 
 -- | Weaken a closed type without changing its syntax.
 raiseClosed ::
@@ -190,7 +190,7 @@ data IdxRuleKind sig ks res binds ps rhs where
     IdxRuleKind ::
         WfKinds sig [] binds ->
         KArgs sig (paramCtx binds) (patternArgs Zero ps) ks [] ->
-        HasKind sig (paramCtx binds) rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) ->
+        HasKind sig (paramCtx binds) rhs (KVal (substParams (revTys (patternArgs Zero ps)) res)) ->
         IdxRuleKind sig ks res binds ps rhs
 
 idxRuleKindAt :: WfIdxFamilyRules sig ks res rules -> Lookup rules i (MkFamilyRule binds ps rhs) -> IdxRuleKind sig ks res binds ps rhs
@@ -214,8 +214,8 @@ idxFamilyKinds sig g f ts ws l li ka = case lookupVal sig l of
             IdxFamilyWf wks kres wr -> case idxRuleKindAt wr li of
                 IdxRuleKind wb lhs hk ->
                     instantiateKind sig (paramCtx binds) ks (patternArgs Zero ps) res wks kres lhs >>=? \kresPat ->
-                        instantiateAnyKind sig g binds ts (TFam f (patternArgs Zero ps)) (KTy (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (WfKTy kresPat)) (KIdxFamily l lhs kresPat) ka >>=? \kl ->
-                            instantiateAnyKind sig g binds ts rhs (KTy (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (WfKTy kresPat)) hk ka >>=? \kr ->
+                        instantiateAnyKind sig g binds ts (TFam f (patternArgs Zero ps)) (kVal (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (wfKTyLifted kresPat)) (KIdxFamily l lhs kresPat) ka >>=? \kl ->
+                            instantiateAnyKind sig g binds ts rhs (kVal (substParams (revTys (patternArgs Zero ps)) res)) wb (WRKBind (wfKTyLifted kresPat)) hk ka >>=? \kr ->
                                 Just (AnyEndKinds kl kr)
 
 data RuleKind sig ks binds ps rhs where

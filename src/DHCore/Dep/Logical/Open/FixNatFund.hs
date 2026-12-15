@@ -113,8 +113,8 @@ skelArrs ::
     skel0 sig rt (actTyAt n Zero sl (arrsTy cbs rB)) :~: skArrs (skelsAct sig rt n sl cbs) (skel0 sig rt (actTyAt n Zero sl rB))
 skelArrs _ _ _ _ [] _ = Refl
 skelArrs sig rt n sl (MkLamB tm mp a : cbs) rB =
-    case actTyAtArr n Zero sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs rB) of
-        Refl -> case skel0Arr sig rt tm (actTyAt n Zero sl (TTm (EMatch Unmatchable))) (actTyAt n Zero sl mp) (actTyAt n Zero sl a) (actTyAt n Zero sl (arrsTy cbs rB)) of
+    case actTyAtArr n Zero sl tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a (arrsTy cbs rB) of
+        Refl -> case skel0Arr sig rt tm (actTyAt n Zero sl (TTm (EMatch Unmatchable))) (actTyAt n Zero sl mp) (actTyAt n Zero sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (actTyAt n Zero sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (actTyAt n Zero sl a) (actTyAt n Zero sl (arrsTy cbs rB)) of
             Refl -> case skelArrs sig rt n sl cbs rB of
                 Refl -> Refl
 
@@ -383,17 +383,17 @@ fixNatFundO ::
     Lookup sig d (NatDecl m d) ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (cbs :: List LamB) (rB :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
+    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h2A :: Ty) ->
     SemSub sig rt gt sl g ->
-    HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ->
-    LogicalKind sig g L0 (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType ->
+    HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB)) ->
+    LogicalKind sig g L0 (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB)) KType ->
     FundIH sig rt (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
     FundIH sig rt (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
-    FundRes sig rt gt sl L0 (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB))
-fixNatFundO sig rt ws rsig d m lNat gt g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA ss dF kF ihZ ihS =
-    case actTyAtArr (lenEntries gt) Zero sl tmA mfA mpA (TCon d) (arrsTy cbs rB) of
+    FundRes sig rt gt sl L0 (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA TypeHeadLifted h2A (TCon d) (arrsTy cbs rB))
+fixNatFundO sig rt ws rsig d m lNat gt g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA h2A ss dF kF ihZ ihS =
+    case actTyAtArr (lenEntries gt) Zero sl tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB) of
         Refl -> case actTyAtTCon (lenEntries gt) Zero sl d of
-            Refl -> case skel0Arr sig rt tmA (actTyAt (lenEntries gt) Zero sl mfA) (actTyAt (lenEntries gt) Zero sl mpA) (TCon d) (actTyAt (lenEntries gt) Zero sl (arrsTy cbs rB)) of
+            Refl -> case skel0Arr sig rt tmA (actTyAt (lenEntries gt) Zero sl mfA) (actTyAt (lenEntries gt) Zero sl mpA) (actTyAt (lenEntries gt) Zero sl (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (actTyAt (lenEntries gt) Zero sl h2A) (TCon d) (actTyAt (lenEntries gt) Zero sl (arrsTy cbs rB)) of
                 Refl -> case skel0ConAppEq sig rt d [] lNat of
                     Refl -> case skelArrs sig rt (lenEntries gt) sl cbs rB of
                         Refl -> case lamsLenTelLift Zero (Succ Zero) cbs of
@@ -421,6 +421,8 @@ fixNatFundO sig rt ws rsig d m lNat gt g sl a tm mp cbs rB q r z tm2 mp2 a2 s tm
                                     tmA
                                     mfA
                                     mpA
+                                    (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+                                    h2A
                                     (arrsTy cbs rB)
                                     (skelsAct sig rt (lenEntries gt) sl cbs)
                                     (skel0 sig rt (actTyAt (lenEntries gt) Zero sl rB))

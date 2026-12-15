@@ -33,6 +33,7 @@ module DHCore.Dep.Sig (
     nominalParams (..),
     declKind (..),
     envTysFrom (..),
+    instSlotAtSort (..),
     instSlotAt (..),
     slotOrder (..),
     FieldsOf (..),
@@ -61,6 +62,10 @@ module DHCore.Dep.Sig (
     substSlotPis (..),
     shiftFieldPis (..),
     substFieldPis (..),
+    galtTyHead (..),
+    galtTyH (..),
+    galtTyHeadLifted,
+    galtTyHLifted,
     galtTy (..),
     galtRTy (..),
     Sig,
@@ -91,7 +96,7 @@ module DHCore.Dep.Sig (
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Family.Equation (FamilyRule, executableRules (..))
 import DHCore.Dep.Family.Pattern (FamilyMode)
-import DHCore.Dep.Retained (mkRetFun (..))
+import DHCore.Dep.Retained (mkRetFun (..), mkRetFunH (..))
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.List.Dependent.All (
@@ -112,20 +117,19 @@ import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
 
--- | Witness that a kind returns 'KType' (is 'KType', 'KFun', or 'KCoFun', never 'KTy').
+-- | Witness that a kind returns a type-level classifier ('KTy KClassSort', 'KFun', or 'KCoFun', never 'KTy KClassVal').
 type TypeRetKind :: Kind -> Type
 data TypeRetKind k where
-    TRKType :: TypeRetKind KType
+    TRKType :: TypeRetKind (KTy KClassSort h)
     TRKFun :: TypeRetKind (KFun m k1 k2)
     TRKCoFun :: TypeRetKind (KCoFun t1 t2 k)
 
--- | Decide whether a kind returns 'KType' ('KType', 'KFun', or 'KCoFun').
+-- | Decide whether a kind returns a type-level classifier ('KTy KClassSort', 'KFun', or 'KCoFun').
 typeRetKindDec :: foreach (k :: Kind) -> Maybe (TypeRetKind k)
-typeRetKindDec KType = Just TRKType
-typeRetKindDec (KUnboxed _) = Nothing
+typeRetKindDec (KTy KClassSort _) = Just TRKType
 typeRetKindDec (KFun _ _ _) = Just TRKFun
 typeRetKindDec (KCoFun _ _ _) = Just TRKCoFun
-typeRetKindDec (KTy _) = Nothing
+typeRetKindDec (KTy (KClassVal _) _) = Nothing
 
 -- | Shifting preserves 'TypeRetKind'.
 shiftKindTRK :: forall (c :: Nat) k. TypeRetKind k -> TypeRetKind (shiftKind c k)
@@ -316,15 +320,16 @@ nominalParams (_ : ks) = RNom : nominalParams ks
 
 -- | The curried dependent kind of a type constructor from its parameter telescope.
 declKind :: List Kind -> Kind
-declKind [] = KType
+declKind [] = KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
 declKind (k : ks) = KFun (TTm (EMatch Matchable)) k (declKind ks)
 
 -- | The tags of a telescope, in order. See Note [Constructor telescopes].
 slotOrder :: List Slot -> List SlotTag
 slotOrder [] = []
-slotOrder (SEx KType : slots) = TagTy : slotOrder slots
-slotOrder (SEx (KUnboxed _) : slots) = TagTy : slotOrder slots
-slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
+slotOrder (SEx (KTy KClassSort h) : slots) = case isLiftedTypeHead h of
+    True -> TagTy : slotOrder slots
+    False -> TagTyArr : slotOrder slots
+slotOrder (SEx (KTy (KClassVal _) _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEx (KCoFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ _ _ : slots) = TagCo : slotOrder slots
@@ -364,21 +369,46 @@ pushes 'ArgCo' for later slots; 'SEqR' emits its left and right sides and
 consumes one coercion argument without pushing; 'SField' emits its field type
 and pushes 'ArgTy' of its reflected expression for later slots.
 -}
+
+-- | Helper for 'instSlotAt' at a type-sort existential slot @SEx (KTy KClassSort h)@.
+instSlotAtSort :: Bool -> Ty -> List Slot -> Nat -> List Arg -> List Ty -> List RArg -> List Expr -> Maybe Ty
+instSlotAtSort True _ slots k env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAtSort True _ _ _ _ [] _ _ = Nothing
+instSlotAtSort False h _ Zero env _ _ _ =
+    Just
+        ( TAll
+            ModeP
+            (TTm (EMatch Unmatchable))
+            (substParamsKindD Zero env (KTy KClassSort h))
+            TMatchability
+        )
+instSlotAtSort False _ slots (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAtSort False _ _ (Succ _) _ [] _ _ = Nothing
+
 instSlotAt :: List Slot -> Nat -> List Arg -> List Ty -> List RArg -> List Expr -> Maybe Ty
 instSlotAt [] _ _ _ _ _ = Nothing
-instSlotAt (SEx KType : slots) k env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
-instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
-instSlotAt (SEx KType : _) _ _ [] _ _ = Nothing
-instSlotAt (SEx (KUnboxed _) : _) _ _ [] _ _ = Nothing
-instSlotAt (SEx (KTy f) : _) Zero env _ _ _ = Just (substParamsD Zero env f)
-instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
-instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ _ = Nothing
+instSlotAt (SEx (KTy KClassSort h) : slots) k env xs kos es = instSlotAtSort (isLiftedTypeHead h) h slots k env xs kos es
+instSlotAt (SEx (KTy (KClassVal _) f) : _) Zero env _ _ _ = Just (substParamsD Zero env f)
+instSlotAt (SEx (KTy (KClassVal _) _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx (KTy (KClassVal _) _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ _ =
-    Just (TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    Just
+        ( TAll
+            ModeP
+            (TTm (EMatch Unmatchable))
+            (substParamsKindD Zero env (KFun m k1 k2))
+            TMatchability
+        )
 instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KCoFun t1 t2 k) : _) Zero env _ _ _ =
-    Just (TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    Just
+        ( TAll
+            ModeP
+            (TTm (EMatch Unmatchable))
+            (substParamsKindD Zero env (KCoFun t1 t2 k))
+            TMatchability
+        )
 instSlotAt (SEx (KCoFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KCoFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEq _ _ (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
@@ -563,7 +593,19 @@ caseFieldMultOtherOk (TSizeLe _ _ _) = MPMul
 caseFieldMultOtherOk (TSizeSub _ _) = MPMul
 caseFieldMultOtherOk (TDelayed _ _ _ _) = MPMul
 caseFieldMultOtherOk (TSizeArr _ _) = MPMul
-caseFieldMultOtherOk (TArr _ _ _ _ _) = MPMul
+caseFieldMultOtherOk TSort = MPMul
+caseFieldMultOtherOk (TTypeHead _ _) = MPMul
+caseFieldMultOtherOk TLevity = MPMul
+caseFieldMultOtherOk (TLevVal _) = MPMul
+caseFieldMultOtherOk TRuntimeRep = MPMul
+caseFieldMultOtherOk (TRepBoxed _) = MPMul
+caseFieldMultOtherOk (TRepScalar _) = MPMul
+caseFieldMultOtherOk (TRepTuple _) = MPMul
+caseFieldMultOtherOk (TRepSum _) = MPMul
+caseFieldMultOtherOk (TStatePrim _) = MPMul
+caseFieldMultOtherOk (TUnboxedTuple _ _) = MPMul
+caseFieldMultOtherOk (TUnboxedSum _ _) = MPMul
+caseFieldMultOtherOk (TArr _ _ _ _ _ _ _) = MPMul
 caseFieldMultOtherOk (TAll _ _ _ _) = MPMul
 caseFieldMultOtherOk (TExists _ _ _) = MPMul
 caseFieldMultOtherOk (TPi _ _ _ _ _) = MPMul
@@ -600,7 +642,19 @@ caseFieldMultOk (TSizeLe _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeSub _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TDelayed _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TSizeArr _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TArr _ _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk TSort q = caseFieldMultOtherOk q
+caseFieldMultOk (TTypeHead _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk TLevity q = caseFieldMultOtherOk q
+caseFieldMultOk (TLevVal _) q = caseFieldMultOtherOk q
+caseFieldMultOk TRuntimeRep q = caseFieldMultOtherOk q
+caseFieldMultOk (TRepBoxed _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TRepScalar _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TRepTuple _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TRepSum _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TStatePrim _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TUnboxedTuple _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TUnboxedSum _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TArr _ _ _ _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TAll _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TExists _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TPi _ _ _ _ _) q = caseFieldMultOtherOk q
@@ -722,9 +776,44 @@ roleSlack RPhant = Succ (Succ Zero)
 roleSlack RRep = Succ Zero
 roleSlack RNom = Zero
 
+-- | Codomain classifier for 'galtTyH': @hr@ when no slots remain, lifted otherwise.
+galtTyHead :: List Slot -> Ty -> Ty
+galtTyHead [] hr = hr
+galtTyHead (_ : _) _ = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+
+-- | Representation-polymorphic alternative type for an ordinary match with result classifier @hr@.
+galtTyH :: List Slot -> List Ty -> List Arg -> Ty -> Ty -> Ty
+galtTyH [] _ _ _ r = r
+galtTyH (SEx k : slots) pis env hr r =
+    TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))
+galtTyH (SEq k1 k2 (MkEqn l rt) : slots) pis env hr r =
+    TCoArr (substParamsKindD Zero env k1) (substParamsKindD Zero env k2) (substParamsD Zero env l) (substParamsD Zero env rt) (galtTyH slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))
+galtTyH (SEqR (MkEqn l rt) : slots) pis env hr r =
+    TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTyH slots pis (shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))
+galtTyH (SPrimField p : slots) pis env hr r =
+    TArr
+        ModeP
+        (TTm (EMatch Unmatchable))
+        TMultMany
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (galtTyHead slots hr)
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p))
+        (galtTyH slots pis env hr r)
+galtTyH (SSizeOrd rel s l rt : slots) pis env hr r =
+    TSizeArr (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env rt)) (galtTyH slots pis env hr r)
+galtTyH (SField _ f : slots) (altPi : pis) env hr r =
+    mkRetFunH ModeP Required altPi (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))
+galtTyH (SField _ f : slots) [] env hr r =
+    mkRetFunH ModeP Required TMultMany (galtTyHead slots hr) (substParamsD Zero env f) (galtTyH slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero hr) (shiftTy Zero r))
+
+-- | 'galtTyHead' at 'TypeHeadLifted' is always 'TypeHeadLifted'.
+galtTyHeadLifted :: foreach (slots :: List Slot) -> galtTyHead slots TypeHeadLifted :~: TypeHeadLifted
+galtTyHeadLifted [] = Refl
+galtTyHeadLifted (_ : _) = Refl
+
 {- | The type of an alternative of an ordinary match on a constructor with
 the telescope @slots@, telescope-scoped field multiplicities @pis@, when the
-scrutinee has the reversed environment @env@ and the match has the result type
+scrutinee has the reversed environment @env@ and the match has a lifted result type
 @r@: a function of the slots in telescope order. Each existential or
 retained-field binder conses index 0 onto @env@.
 -}
@@ -735,11 +824,40 @@ galtTy (SEq k1 k2 (MkEqn l rt) : slots) pis env r =
     TCoArr (substParamsKindD Zero env k1) (substParamsKindD Zero env k2) (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) pis env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SPrimField p : slots) pis env r = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
+galtTy (SPrimField p : slots) pis env r =
+    TArr
+        ModeP
+        (TTm (EMatch Unmatchable))
+        TMultMany
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p))
+        (galtTy slots pis env r)
 galtTy (SSizeOrd rel s l rt : slots) pis env r =
     TSizeArr (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env rt)) (galtTy slots pis env r)
 galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+
+-- | 'galtTyH' at 'TypeHeadLifted' agrees with 'galtTy'.
+galtTyHLifted :: foreach (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (r :: Ty) -> galtTyH slots pis env TypeHeadLifted r :~: galtTy slots pis env r
+galtTyHLifted [] _ _ _ = Refl
+galtTyHLifted (SEx _ : slots) pis env r =
+    case galtTyHLifted slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of Refl -> Refl
+galtTyHLifted (SEq _ _ (MkEqn _ _) : slots) pis env r =
+    case galtTyHLifted slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of Refl -> Refl
+galtTyHLifted (SEqR (MkEqn _ _) : slots) pis env r =
+    case galtTyHLifted slots pis (shiftArgs Zero env) (shiftTy Zero r) of Refl -> Refl
+galtTyHLifted (SPrimField _ : slots) pis env r =
+    case galtTyHeadLifted slots of
+        Refl -> case galtTyHLifted slots pis env r of Refl -> Refl
+galtTyHLifted (SSizeOrd _ _ _ _ : slots) pis env r =
+    case galtTyHLifted slots pis env r of Refl -> Refl
+galtTyHLifted (SField _ _ : slots) (_ : pis) env r =
+    case galtTyHeadLifted slots of
+        Refl -> case galtTyHLifted slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of Refl -> Refl
+galtTyHLifted (SField _ _ : slots) [] env r =
+    case galtTyHeadLifted slots of
+        Refl -> case galtTyHLifted slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of Refl -> Refl
 
 {- | The type of an alternative of a retained match on a general GADT
 constructor with telescope @slots@ (witnessed by 'GadtRetSlots'),
@@ -765,7 +883,7 @@ galtRTy ::
     List Expr ->
     Ty
 galtRTy [] _ _ i d j ts ord r accXs accKos accEs =
-    TCoArr (KTy (tConApp d ts)) (KTy (tConApp d ts)) i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)
+    TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (tConApp d ts)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (tConApp d ts)) i (reflect (ECon d j ts ord (revTys accXs) (revRArgs accKos) (revEs accEs))) (shiftTy Zero r)
 galtRTy (SEx k : slots) pis env i d j ts ord r accXs accKos accEs =
     TAll
         ModeP

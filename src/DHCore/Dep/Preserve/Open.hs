@@ -67,13 +67,13 @@ knownPackWitnessOpen ::
     HasKind sig g w k1 ->
     RCoHas sig g co (PackMarker k1) (PackMarker k2) ->
     HasKind sig g (adjustPackWitness k2 w co) k2
-knownPackWitnessOpen _ KType _ _ _ SKType kw _ = kw
-knownPackWitnessOpen _ (KUnboxed _) _ _ wk _ _ _ = case wk of {}
-knownPackWitnessOpen g (KTy _) w _ wk SKTy kw dc =
-    let wkRel = case wk of
-            WfKPrimIndex -> WfKPrimIndex
-            WfKTy ka -> WfKTy (relWkKind g ka)
-     in KTm (castIndex wkRel (unreflectTyping g w kw) (CKindDom (KCAllDom (relWkRCo g dc)))) Refl
+knownPackWitnessOpen _ (KTy KClassSort _) _ _ _ SKTypeHead kw dc = KCast SHKType kw (KCAllDom dc)
+knownPackWitnessOpen g (KTy (KClassVal _) _) w _ wk SKTy kw dc =
+    case wk of
+        WfKTy kr ka ->
+            let kr' = relWkKind g kr
+                ka' = relWkKind g ka
+             in KTm (castIndex (WfKTy kr' ka') (unreflectTyping g w kw) (CKindDom (KCAllDom (relWkRCo g dc)))) (RuntimeType kr' ka') Refl
 knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (KCAllDom dc)
 knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (KCAllDom dc)
 
@@ -93,4 +93,4 @@ pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) ta
         w2 = adjustPackWitness k2 w marker
         kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
         kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
-     in (kw2, TyCastR de (RCPackField v tags (toIrrel dp) target dc) kr)
+     in (kw2, TyCastR de (RCPackField v tags (toIrrel dp) target dc) (liftedResult kr))

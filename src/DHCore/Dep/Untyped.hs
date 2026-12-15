@@ -16,6 +16,9 @@ module DHCore.Dep.Untyped (
     intOfU (..),
     IntSource (..),
     intSource,
+    litOfU (..),
+    LitSource (..),
+    litSource,
     uBullet (..),
     shiftU (..),
     shiftUs (..),
@@ -40,6 +43,7 @@ module DHCore.Dep.Untyped (
     substOpenU (..),
     substParamsU (..),
     substParamsUs (..),
+    substParamsApplyU (..),
     substParamsApplyTyU (..),
     shiftParamsU (..),
     shiftParamsUs (..),
@@ -60,6 +64,7 @@ module DHCore.Dep.Untyped (
 import DHCore.Arith (LE (..), shiftVarShiftVarE)
 import DHCore.Dep.Prim (PrimLit (..), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth)
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2)
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Fin.Dependent (Fin (..))
 import Data.Kind (Type)
@@ -125,6 +130,14 @@ data U
       UCase U (List U)
     | -- | Target-width addition with two strict operands.
       UIntAdd IntWidth U U
+    | -- | Total unary primitive operation.
+      UPrimOp1 IntWidth PrimOp1 U
+    | -- | Total binary primitive operation.
+      UPrimOp2 IntWidth PrimOp2 U U
+    | -- | Unboxed sum value: zero-based alternative tag and payload.
+      UUSum Nat U
+    | -- | Strict unboxed sum case: scrutinee and alternative functions.
+      UCaseUSum U (List U)
     | -- | A strict literal match. Each branch binds the observed literal.
       UCaseLit U (List PrimLit) (List U) U
     | -- | A retained match: an alternative also gets a constant.
@@ -157,6 +170,15 @@ intSource (ULit (LFloat _)) = SourceOther Refl
 intSource (ULit (LDouble _)) = SourceOther Refl
 intSource (ULit (LBigNat _)) = SourceOther Refl
 intSource (ULit LUnit) = SourceOther Refl
+intSource (ULit (LAddr _)) = SourceOther Refl
+intSource (ULit (LInt8 _)) = SourceOther Refl
+intSource (ULit (LInt16 _)) = SourceOther Refl
+intSource (ULit (LInt32 _)) = SourceOther Refl
+intSource (ULit (LInt64 _)) = SourceOther Refl
+intSource (ULit (LWord8 _)) = SourceOther Refl
+intSource (ULit (LWord16 _)) = SourceOther Refl
+intSource (ULit (LWord32 _)) = SourceOther Refl
+intSource (ULit (LWord64 _)) = SourceOther Refl
 intSource (ULam _) = SourceOther Refl
 intSource (UPack _ _) = SourceOther Refl
 intSource (UOpen _ _) = SourceOther Refl
@@ -172,6 +194,46 @@ intSource (UCaseR _ _) = SourceOther Refl
 intSource (UFam _ _) = SourceOther Refl
 intSource (UFix _) = SourceOther Refl
 intSource (UIntAdd _ _ _) = SourceOther Refl
+intSource (UPrimOp1 _ _ _) = SourceOther Refl
+intSource (UPrimOp2 _ _ _ _) = SourceOther Refl
+intSource (UUSum _ _) = SourceOther Refl
+intSource (UCaseUSum _ _) = SourceOther Refl
+
+-- | Read any primitive literal without evaluating its term.
+litOfU :: U -> Maybe PrimLit
+litOfU (ULit l) = Just l
+litOfU _ = Nothing
+
+-- | Evidence that the nominal term is or is not a primitive literal.
+type LitSource :: U -> Type
+data LitSource u where
+    SourceLit :: LitSource (ULit l)
+    SourceNotLit :: litOfU u :~: Nothing -> LitSource u
+
+-- | Classify a nominal term for complete development of primitive operations.
+litSource :: foreach (u :: U) -> LitSource u
+litSource (ULit _) = SourceLit
+litSource (UVar _) = SourceNotLit Refl
+litSource (UVisibility _) = SourceNotLit Refl
+litSource (ULam _) = SourceNotLit Refl
+litSource (UPack _ _) = SourceNotLit Refl
+litSource (UOpen _ _) = SourceNotLit Refl
+litSource (UApp _ _) = SourceNotLit Refl
+litSource (UCon _ _ _) = SourceNotLit Refl
+litSource (UNode _ _ _) = SourceNotLit Refl
+litSource (UTyApp _ _) = SourceNotLit Refl
+litSource (UBind _) = SourceNotLit Refl
+litSource (UNom _) = SourceNotLit Refl
+litSource (UCase _ _) = SourceNotLit Refl
+litSource (UCaseLit _ _ _ _) = SourceNotLit Refl
+litSource (UCaseR _ _) = SourceNotLit Refl
+litSource (UFam _ _) = SourceNotLit Refl
+litSource (UFix _) = SourceNotLit Refl
+litSource (UIntAdd _ _ _) = SourceNotLit Refl
+litSource (UPrimOp1 _ _ _) = SourceNotLit Refl
+litSource (UPrimOp2 _ _ _ _) = SourceNotLit Refl
+litSource (UUSum _ _) = SourceNotLit Refl
+litSource (UCaseUSum _ _) = SourceNotLit Refl
 
 -- | Make a gap for a new variable at position @c@.
 shiftU :: Nat -> U -> U
@@ -182,6 +244,10 @@ shiftU c (ULam a0) = ULam (shiftU (Succ c) a0)
 shiftU c (UPack a0 a1) = UPack (shiftU c a0) (shiftU c a1)
 shiftU c (UOpen a0 a1) = UOpen (shiftU c a0) (shiftU (Succ (Succ c)) a1)
 shiftU c (UIntAdd w a0 a1) = UIntAdd w (shiftU c a0) (shiftU c a1)
+shiftU c (UPrimOp1 w op a0) = UPrimOp1 w op (shiftU c a0)
+shiftU c (UPrimOp2 w op a0 a1) = UPrimOp2 w op (shiftU c a0) (shiftU c a1)
+shiftU c (UUSum tag a0) = UUSum tag (shiftU c a0)
+shiftU c (UCaseUSum a0 a1) = UCaseUSum (shiftU c a0) (shiftUs c a1)
 shiftU c (UApp a0 a1) = UApp (shiftU c a0) (shiftU c a1)
 shiftU c (UCon a0 a1 a2) = UCon a0 a1 (shiftUs c a2)
 shiftU c (UNode a0 a1 a2) = UNode a0 a1 (shiftUs c a2)
@@ -215,6 +281,10 @@ substU c s (ULam a0) = ULam (substU (Succ c) (shiftU Zero s) a0)
 substU c s (UPack a0 a1) = UPack (substU c s a0) (substU c s a1)
 substU c s (UOpen a0 a1) = UOpen (substU c s a0) (substU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) a1)
 substU c s (UIntAdd w a0 a1) = UIntAdd w (substU c s a0) (substU c s a1)
+substU c s (UPrimOp1 w op a0) = UPrimOp1 w op (substU c s a0)
+substU c s (UPrimOp2 w op a0 a1) = UPrimOp2 w op (substU c s a0) (substU c s a1)
+substU c s (UUSum tag a0) = UUSum tag (substU c s a0)
+substU c s (UCaseUSum a0 a1) = UCaseUSum (substU c s a0) (substUs c s a1)
 substU c s (UApp a0 a1) = UApp (substU c s a0) (substU c s a1)
 substU c s (UCon a0 a1 a2) = UCon a0 a1 (substUs c s a2)
 substU c s (UNode a0 a1 a2) = UNode a0 a1 (substUs c s a2)
@@ -234,24 +304,7 @@ substUs c s (t : ts) = substU c s t : substUs c s ts
 
 -- | Closed dummy erased term (the erasure of 'unitBody', disjoint from @UNode Zero@).
 uBullet :: U
-uBullet =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        [ UNom (UCon Zero (Succ Zero) [])
-        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind
-            ( UNode
-                (Succ Zero)
-                Zero
-                [ UVisibility VisibleClass
-                , UNom (UCon Zero (Succ Zero) [])
-                , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
-                , UVar Zero
-                , UBind (UVar (Succ Zero))
-                ]
-            )
-        ]
+uBullet = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero []
 
 -- | An application to many arguments.
 applyU :: U -> List U -> U
@@ -284,6 +337,10 @@ uConSpineAcc (ULit _) _ = NoUConSpine
 uConSpineAcc (UVar _) _ = NoUConSpine
 uConSpineAcc (ULam _) _ = NoUConSpine
 uConSpineAcc (UIntAdd _ _ _) _ = NoUConSpine
+uConSpineAcc (UPrimOp1 _ _ _) _ = NoUConSpine
+uConSpineAcc (UPrimOp2 _ _ _ _) _ = NoUConSpine
+uConSpineAcc (UUSum _ _) _ = NoUConSpine
+uConSpineAcc (UCaseUSum _ _) _ = NoUConSpine
 uConSpineAcc (UApp _ _) _ = NoUConSpine
 uConSpineAcc (UPack _ _) _ = NoUConSpine
 uConSpineAcc (UOpen _ _) _ = NoUConSpine
@@ -302,24 +359,7 @@ uConSpine u = uConSpineAcc u []
 
 -- | The term at a position of a list, or 'uBullet' when the list is too short.
 nthU :: List U -> Nat -> U
-nthU [] _ =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        [ UNom (UCon Zero (Succ Zero) [])
-        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind
-            ( UNode
-                (Succ Zero)
-                Zero
-                [ UVisibility VisibleClass
-                , UNom (UCon Zero (Succ Zero) [])
-                , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
-                , UVar Zero
-                , UBind (UVar (Succ Zero))
-                ]
-            )
-        ]
+nthU [] _ = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero []
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i
 
@@ -381,6 +421,10 @@ substParamsU us (ULam b) = ULam (substParamsU (UVar Zero : shiftUs Zero us) b)
 substParamsU us (UPack w x) = UPack (substParamsU us w) (substParamsU us x)
 substParamsU us (UOpen p b) = UOpen (substParamsU us p) (substParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b)
 substParamsU us (UIntAdd w f a) = UIntAdd w (substParamsU us f) (substParamsU us a)
+substParamsU us (UPrimOp1 w op a) = UPrimOp1 w op (substParamsU us a)
+substParamsU us (UPrimOp2 w op f a) = UPrimOp2 w op (substParamsU us f) (substParamsU us a)
+substParamsU us (UUSum tag a) = UUSum tag (substParamsU us a)
+substParamsU us (UCaseUSum s alts) = UCaseUSum (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
@@ -397,6 +441,11 @@ substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
 substParamsUs :: List U -> List U -> List U
 substParamsUs _ [] = []
 substParamsUs us (a : as) = substParamsU us a : substParamsUs us as
+
+-- | Parameter substitution moves into an application to many arguments.
+substParamsApplyU :: foreach (us :: List U) (f :: U) (as :: List U) -> substParamsU us (applyU f as) :~: applyU (substParamsU us f) (substParamsUs us as)
+substParamsApplyU _ _ [] = Refl
+substParamsApplyU us f (a : as) = substParamsApplyU us (UApp f a) as
 
 -- | Parameter substitution moves into a curried type application spine.
 substParamsApplyTyU :: foreach (us :: List U) (f :: U) (as :: List U) -> substParamsU us (applyTyU f as) :~: applyTyU (substParamsU us f) (substParamsUs us as)
@@ -422,6 +471,10 @@ data UTag
     | TUNom
     | TUCase
     | TUIntAdd IntWidth
+    | TUPrimOp1 IntWidth PrimOp1
+    | TUPrimOp2 IntWidth PrimOp2
+    | TUUSum Nat
+    | TUCaseUSum
     | TUCaseLit (List PrimLit)
     | TUCaseR
     | TUFam Nat
@@ -436,6 +489,10 @@ toDescU (ULam b) = DCon TULam [AUnder (AOne (toDescU b))]
 toDescU (UPack w x) = DCon TUPack [AOne (toDescU w), AOne (toDescU x)]
 toDescU (UOpen p b) = DCon TUOpen [AOne (toDescU p), AUnder (AUnder (AOne (toDescU b)))]
 toDescU (UIntAdd w f a) = DCon (TUIntAdd w) [AOne (toDescU f), AOne (toDescU a)]
+toDescU (UPrimOp1 w op a) = DCon (TUPrimOp1 w op) [AOne (toDescU a)]
+toDescU (UPrimOp2 w op f a) = DCon (TUPrimOp2 w op) [AOne (toDescU f), AOne (toDescU a)]
+toDescU (UUSum tag a) = DCon (TUUSum tag) [AOne (toDescU a)]
+toDescU (UCaseUSum s alts) = DCon TUCaseUSum [AOne (toDescU s), AMany (toDescUs alts)]
 toDescU (UApp f a) = DCon TUApp [AOne (toDescU f), AOne (toDescU a)]
 toDescU (UCon d i as) = DCon (TUCon d i) [AMany (toDescUs as)]
 toDescU (UNode t d as) = DCon (TUNode t d) [AMany (toDescUs as)]
@@ -461,6 +518,10 @@ fromDescU (DCon TULam [AUnder (AOne b)]) = ULam (fromDescU b)
 fromDescU (DCon TUPack [AOne w, AOne x]) = UPack (fromDescU w) (fromDescU x)
 fromDescU (DCon TUOpen [AOne p, AUnder (AUnder (AOne b))]) = UOpen (fromDescU p) (fromDescU b)
 fromDescU (DCon (TUIntAdd w) [AOne f, AOne a]) = UIntAdd w (fromDescU f) (fromDescU a)
+fromDescU (DCon (TUPrimOp1 w op) [AOne a]) = UPrimOp1 w op (fromDescU a)
+fromDescU (DCon (TUPrimOp2 w op) [AOne f, AOne a]) = UPrimOp2 w op (fromDescU f) (fromDescU a)
+fromDescU (DCon (TUUSum tag) [AOne a]) = UUSum tag (fromDescU a)
+fromDescU (DCon TUCaseUSum [AOne s, AMany alts]) = UCaseUSum (fromDescU s) (fromDescUs alts)
 fromDescU (DCon TUApp [AOne f, AOne a]) = UApp (fromDescU f) (fromDescU a)
 fromDescU (DCon (TUCon d i) [AMany as]) = UCon d i (fromDescUs as)
 fromDescU (DCon (TUNode t d) [AMany as]) = UNode t d (fromDescUs as)
@@ -487,6 +548,10 @@ fromToU (ULam b) = case fromToU b of Refl -> Refl
 fromToU (UPack w x) = case fromToU w of Refl -> case fromToU x of Refl -> Refl
 fromToU (UOpen p b) = case fromToU p of Refl -> case fromToU b of Refl -> Refl
 fromToU (UIntAdd _ f a) = case fromToU f of Refl -> case fromToU a of Refl -> Refl
+fromToU (UPrimOp1 _ _ a) = case fromToU a of Refl -> Refl
+fromToU (UPrimOp2 _ _ f a) = case fromToU f of Refl -> case fromToU a of Refl -> Refl
+fromToU (UUSum _ a) = case fromToU a of Refl -> Refl
+fromToU (UCaseUSum s alts) = case fromToU s of Refl -> case fromToUs alts of Refl -> Refl
 fromToU (UApp f a) = case fromToU f of Refl -> case fromToU a of Refl -> Refl
 fromToU (UCon _ _ as) = case fromToUs as of Refl -> Refl
 fromToU (UNode _ _ as) = case fromToUs as of Refl -> Refl
@@ -517,6 +582,10 @@ toShiftU c (ULam b) = case toShiftU (Succ c) b of Refl -> Refl
 toShiftU c (UPack w x) = case toShiftU c w of Refl -> case toShiftU c x of Refl -> Refl
 toShiftU c (UOpen p b) = case toShiftU c p of Refl -> case toShiftU (Succ (Succ c)) b of Refl -> Refl
 toShiftU c (UIntAdd _ f a) = case toShiftU c f of Refl -> case toShiftU c a of Refl -> Refl
+toShiftU c (UPrimOp1 _ _ a) = case toShiftU c a of Refl -> Refl
+toShiftU c (UPrimOp2 _ _ f a) = case toShiftU c f of Refl -> case toShiftU c a of Refl -> Refl
+toShiftU c (UUSum _ a) = case toShiftU c a of Refl -> Refl
+toShiftU c (UCaseUSum s alts) = case toShiftU c s of Refl -> case toShiftUs c alts of Refl -> Refl
 toShiftU c (UApp f a) = case toShiftU c f of Refl -> case toShiftU c a of Refl -> Refl
 toShiftU c (UCon _ _ as) = case toShiftUs c as of Refl -> Refl
 toShiftU c (UNode _ _ as) = case toShiftUs c as of Refl -> Refl
@@ -550,6 +619,10 @@ toSubstU c s (UOpen p b) = case toSubstU c s p of
         Refl -> case toShiftU Zero (shiftU Zero s) of
             Refl -> case toSubstU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) b of Refl -> Refl
 toSubstU c s (UIntAdd _ f a) = case toSubstU c s f of Refl -> case toSubstU c s a of Refl -> Refl
+toSubstU c s (UPrimOp1 _ _ a) = case toSubstU c s a of Refl -> Refl
+toSubstU c s (UPrimOp2 _ _ f a) = case toSubstU c s f of Refl -> case toSubstU c s a of Refl -> Refl
+toSubstU c s (UUSum _ a) = case toSubstU c s a of Refl -> Refl
+toSubstU c s (UCaseUSum scr alts) = case toSubstU c s scr of Refl -> case toSubstUs c s alts of Refl -> Refl
 toSubstU c s (UApp f a) = case toSubstU c s f of Refl -> case toSubstU c s a of Refl -> Refl
 toSubstU c s (UCon _ _ as) = case toSubstUs c s as of Refl -> Refl
 toSubstU c s (UNode _ _ as) = case toSubstUs c s as of Refl -> Refl
@@ -573,29 +646,8 @@ toSubstUs c s (t : ts) = case toSubstU c s t of Refl -> case toSubstUs c s ts of
 
 type UBullet1 =
     'DCon
-        ('TUNode ('Succ ('Succ 'Zero)) 'Zero)
-        [ 'AMany
-            [ 'DCon 'TUNom ['AOne ('DCon ('TUCon 'Zero ('Succ 'Zero)) ['AMany []])]
-            , 'DCon ('TUNode ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ 'Zero)))))) 'Zero) ['AMany []]
-            , 'DCon
-                'TUBind
-                [ 'AUnder
-                    ( 'AOne
-                        ( 'DCon
-                            ('TUNode ('Succ 'Zero) 'Zero)
-                            [ 'AMany
-                                [ 'DCon ('TUVisibility 'VisibleClass) []
-                                , 'DCon 'TUNom ['AOne ('DCon ('TUCon 'Zero ('Succ 'Zero)) ['AMany []])]
-                                , 'DCon 'TUNom ['AOne ('DCon ('TUNode ('Succ ('Succ ('Succ 'Zero))) 'Zero) ['AMany []])]
-                                , 'DVar 'FZ 'Zero
-                                , 'DCon 'TUBind ['AUnder ('AOne ('DVar 'FZ ('Succ 'Zero)))]
-                                ]
-                            ]
-                        )
-                    )
-                ]
-            ]
-        ]
+        ('TUNode ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ ('Succ 'Zero)))))))))) 'Zero)
+        ['AMany []]
 
 toNthU :: foreach (us :: List U) (i :: Nat) -> toDescU (nthU us i) :~: nthTm1 UBullet1 (toDescUs us) i
 toNthU [] _ = Refl
@@ -614,6 +666,10 @@ toSubstParamsU us (UOpen p b) = case toSubstParamsU us p of
         Refl -> case toShiftUs Zero (UVar Zero : shiftUs Zero us) of
             Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
 toSubstParamsU us (UIntAdd _ f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
+toSubstParamsU us (UPrimOp1 _ _ a) = case toSubstParamsU us a of Refl -> Refl
+toSubstParamsU us (UPrimOp2 _ _ f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
+toSubstParamsU us (UUSum _ a) = case toSubstParamsU us a of Refl -> Refl
+toSubstParamsU us (UCaseUSum s alts) = case toSubstParamsU us s of Refl -> case toSubstParamsUs us alts of Refl -> Refl
 toSubstParamsU us (UApp f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
 toSubstParamsU us (UCon _ _ as) = case toSubstParamsUs us as of Refl -> Refl
 toSubstParamsU us (UNode _ _ as) = case toSubstParamsUs us as of Refl -> Refl
@@ -698,6 +754,10 @@ shiftShiftU le (ULam x) = case shiftShiftU (LESucc le) x of Refl -> Refl
 shiftShiftU le (UPack w x) = case shiftShiftU le w of Refl -> case shiftShiftU le x of Refl -> Refl
 shiftShiftU le (UOpen p x) = case shiftShiftU le p of Refl -> case shiftShiftU (LESucc (LESucc le)) x of Refl -> Refl
 shiftShiftU le (UIntAdd _ f x) = case shiftShiftU le f of Refl -> case shiftShiftU le x of Refl -> Refl
+shiftShiftU le (UPrimOp1 _ _ x) = case shiftShiftU le x of Refl -> Refl
+shiftShiftU le (UPrimOp2 _ _ f x) = case shiftShiftU le f of Refl -> case shiftShiftU le x of Refl -> Refl
+shiftShiftU le (UUSum _ x) = case shiftShiftU le x of Refl -> Refl
+shiftShiftU le (UCaseUSum s alts) = case shiftShiftU le s of Refl -> case shiftShiftUs le alts of Refl -> Refl
 shiftShiftU le (UApp f x) = case shiftShiftU le f of Refl -> case shiftShiftU le x of Refl -> Refl
 shiftShiftU le (UCon _ _ as) = case shiftShiftUs le as of Refl -> Refl
 shiftShiftU le (UNode _ _ as) = case shiftShiftUs le as of Refl -> Refl

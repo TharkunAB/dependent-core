@@ -96,15 +96,15 @@ import DHCore.Dep.Logical.FixNat (
 import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
 import DHCore.Dep.Logical.FixNatRTransport (substNatFixR, substRetIhTy)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), RetIhTy, lamsLen (..), natFixR (..), retSuccCtx (..), retZeroCtx (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..), shiftRArgN (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeHSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..), shiftRArgN (..))
 import DHCore.Dep.Logical.NbE qualified as Closed
 import DHCore.Dep.Logical.SubAction (actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
 import DHCore.Dep.Logical.TypingRegularity (isLevelHT)
-import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
-import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
+import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..), logicalRuntimeHHead (..))
+import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substGAltTyH, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))
 import DHCore.Dep.Params (substParamsDUK, substParamsDUTy, substTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -114,7 +114,7 @@ import DHCore.Dep.Sig (LookupAlg (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
 import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSizeSubDelay, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
-import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), thickOf (..), tySubst (..), under (..), wfKindSubst (..), wfResultKindSubst (..))
+import DHCore.Dep.Subst (Hit, HitM (..), LookupSub (..), SubstAt, SubstAtM (..), apartSubst (..), coSubst (..), hitOf (..), kargsSubst (..), kindSubst (..), lookupSubst (..), rcoSubst (..), relSub, thickOf (..), tySubst (..), under (..), wfKindSubst (..), wfResultKindSubst (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -198,7 +198,7 @@ logicalKindTo1 :: LogicalKind sig g lvl t KType -> LogicalKind sig g L1 t KType
 logicalKindTo1 d@(LKVarT _) = LK0To1 d
 logicalKindTo1 d@LKMatchability = LK0To1 d
 logicalKindTo1 d@LKMultiplicity = LK0To1 d
-logicalKindTo1 d@(LKArrPrim _ _ _) = LK0To1 d
+logicalKindTo1 d@(LKArrPrim _ _ _ _) = LK0To1 d
 logicalKindTo1 (LKArr km kmp ka kb) = LKArr km kmp ka (logicalKindTo1 kb)
 logicalKindTo1 (LKPi eq kmp ka kb) = LKPi eq kmp ka (logicalKindTo1 kb)
 logicalKindTo1 (LKAllIdx km wk kb) = LKAllIdx km wk (logicalKindTo1 kb)
@@ -211,7 +211,7 @@ logicalKindTo1 d@(LK0To1 _) = d
 -- | A typing derivation at any level holds at level 'L1'.
 logicalHasTypeTo1 :: LogicalHasType sig g lvl e a -> LogicalHasType sig g L1 e a
 logicalHasTypeTo1 (LTyVar l (LLiftedResult kt)) = LTyVar l (LLiftedResult (logicalKindTo1 kt))
-logicalHasTypeTo1 d@(LTyVar _ LPrimitiveResult) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyVar _ (LPrimitiveResult _)) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyVarR _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyVarTR _ _) = LTy0To1 d
 logicalHasTypeTo1 d@LTyMatch = LTy0To1 d
@@ -219,7 +219,8 @@ logicalHasTypeTo1 d@LTyMultOne = LTy0To1 d
 logicalHasTypeTo1 d@LTyMultMany = LTy0To1 d
 logicalHasTypeTo1 d@(LTyMultMul _ _) = LTy0To1 d
 logicalHasTypeTo1 d@LTyLit = LTy0To1 d
-logicalHasTypeTo1 (LTyLam kpi ka db fr) = LTyLam kpi ka (logicalHasTypeTo1 db) fr
+logicalHasTypeTo1 (LTyLam kpi ka db fr (LLiftedResultH kb)) = LTyLam kpi ka (logicalHasTypeTo1 db) fr (LLiftedResultH (logicalKindTo1 kb))
+logicalHasTypeTo1 d@(LTyLam _ _ _ _ (LPrimitiveResultH _)) = LTy0To1 d
 logicalHasTypeTo1 (LTyLamR kpi ka kb db) = LTyLamR kpi ka (logicalKindTo1 kb) (logicalHasTypeTo1 db)
 logicalHasTypeTo1 (LTyApp df de) = LTyApp (logicalHasTypeTo1 df) de
 logicalHasTypeTo1 (LTyAppR df de) = LTyAppR (logicalHasTypeTo1 df) de
@@ -231,15 +232,15 @@ logicalHasTypeTo1 (LTyCoLam wrk1 wrk2 k1 k2 kb db) = LTyCoLam wrk1 wrk2 k1 k2 (l
 logicalHasTypeTo1 (LTyCoLamR k1 k2 kb db) = LTyCoLamR k1 k2 (logicalKindTo1 kb) (logicalHasTypeTo1 db)
 logicalHasTypeTo1 (LTyCoApp df dco) = LTyCoApp (logicalHasTypeTo1 df) dco
 logicalHasTypeTo1 (LTyCoAppR df dco) = LTyCoAppR (logicalHasTypeTo1 df) dco
-logicalHasTypeTo1 d@(LTyCastPrim _ _) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyCastPrim _ _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyCast _ _ _) = LTy0To1 d
-logicalHasTypeTo1 d@(LTyCastRPrim _ _) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyCastRPrim _ _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyCastR _ _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyCon _ _ _ _) = LTy0To1 d
 logicalHasTypeTo1 (LTyCaseMatch de (LLiftedResult kr) dm du) = LTyCaseMatch de (LLiftedResult (logicalKindTo1 kr)) (logicalHasTypeTo1 dm) (logicalHasTypeTo1 du)
-logicalHasTypeTo1 d@(LTyCaseMatch _ LPrimitiveResult _ _) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyCaseMatch _ (LPrimitiveResult _) _ _) = LTy0To1 d
 logicalHasTypeTo1 (LTyCaseLit de (LLiftedResult kr) valid ds df) = LTyCaseLit de (LLiftedResult (logicalKindTo1 kr)) valid (logicalLitBranchesTo1 ds) (logicalHasTypeTo1 df)
-logicalHasTypeTo1 d@(LTyCaseLit _ LPrimitiveResult _ _ _) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyCaseLit _ (LPrimitiveResult _) _ _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyCase _ _ _ _ _ _) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyCaseR _ _ _ _ _ _ _ _) = LTy0To1 d
 logicalHasTypeTo1 (LTyLet kpi ka de db fr li) = LTyLet kpi ka de (logicalHasTypeTo1 db) fr li
@@ -304,7 +305,7 @@ logicalHasTypeSubst sig _ c g g' k0 e0 (EVar x) sub lsh d@(LTyVarTR l kt) = case
             Refl -> case lsh of
                 LSH _ (LTMTypeR dl) -> dl
 logicalHasTypeSubst _ _ _ _ _ _ _ (ELit _) _ _ LTyLit = LTyLit
-logicalHasTypeSubst sig lvl c g g' k0 e0 (ELam _ mp a body) sub lsh (LTyLam kpi ka db fr) = case tyOf sig (ETerm a : g) body db of
+logicalHasTypeSubst sig lvl c g g' k0 e0 (ELam _ mp a body) sub lsh (LTyLam kpi ka db fr rb) = case tyOf sig (ETerm a : g) body db of
     Is b -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) b of
         Refl -> case shiftCohEvidence Zero k0 e0 of
             Refl ->
@@ -325,6 +326,7 @@ logicalHasTypeSubst sig lvl c g g' k0 e0 (ELam _ mp a body) sub lsh (LTyLam kpi 
                         db
                     )
                     (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr)
+                    (logicalRuntimeHSubst sig c g g' k0 e0 (lowerTy b) sub (lshTy lsh) rb)
 logicalHasTypeSubst sig lvl c g g' k0 e0 (ELamR tm vis mp a body) sub lsh (LTyLamR kpi ka kb db) = case tyOf sig (ERet a : g) body db of
     Is b -> case substRetFun c (cohEvidence k0 e0) tm vis mp a b of
         Refl -> case shiftCohEvidence Zero k0 e0 of
@@ -393,15 +395,15 @@ logicalHasTypeSubst sig lvl c g g' k0 e0 (ETLam _ k body) sub lsh (LTyTLamIdx wk
                     (lshWk sig g' e0 lsh)
                     db
                 )
-logicalHasTypeSubst sig _ c g g' k0 e0 (ETLam _ _ body) sub lsh (LTyTLamType kb db) = case tyOf sig (EType KType : g) body db of
+logicalHasTypeSubst sig _ c g g' k0 e0 (ETLam _ _ body) sub lsh (LTyTLamType kb db) = case tyOf sig (EType kType : g) body db of
     Is b -> case shiftCohEvidence Zero k0 e0 of
         Refl ->
             LTyTLamType
                 ( logicalKindSubst
                     sig
                     (Succ c)
-                    (EType KType : g)
-                    (EType KType : g')
+                    (EType kType : g)
+                    (EType kType : g')
                     (shiftRArg Zero k0)
                     (shiftE Zero e0)
                     b
@@ -413,8 +415,8 @@ logicalHasTypeSubst sig _ c g g' k0 e0 (ETLam _ _ body) sub lsh (LTyTLamType kb 
                     sig
                     L1
                     (Succ c)
-                    (EType KType : g)
-                    (EType KType : g')
+                    (EType kType : g)
+                    (EType kType : g')
                     (shiftRArg Zero k0)
                     (shiftE Zero e0)
                     body
@@ -502,14 +504,14 @@ logicalHasTypeSubst sig lvl c g g' k0 e0 (ECoApp f co) sub lsh (LTyCoApp df dco)
 logicalHasTypeSubst sig lvl c g g' k0 e0 (ECoAppR f co) sub lsh (LTyCoAppR df dco) = case rcoArrBody (tyOf sig g f df) of
     Is b -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (repRepl co) b of
         Refl -> LTyCoAppR (logicalHasTypeSubst sig lvl c g g' k0 e0 f sub lsh df) (rcoSubst sig c g g' k0 e0 co sub dco)
-logicalHasTypeSubst sig _ c g g' k0 e0 (ECast e co) sub lsh (LTyCastPrim de d) = LTyCastPrim (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (coSubst sig c g g' k0 e0 co sub d)
+logicalHasTypeSubst sig _ c g g' k0 e0 (ECast e co) sub lsh (LTyCastPrim de d ip) = LTyCastPrim (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (coSubst sig c g g' k0 e0 co sub d) ip
 logicalHasTypeSubst sig _ c g g' k0 e0 (ECast e co) sub lsh (LTyCast de dco kt) = case coEnds sig g co dco of
     Is2 _ t2 ->
         LTyCast
             (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de)
             (coSubst sig c g g' k0 e0 co sub dco)
             (logicalKindSubst sig c g g' k0 e0 t2 sub (lshTy lsh) kt)
-logicalHasTypeSubst sig _ c g g' k0 e0 (ECastR e rco) sub lsh (LTyCastRPrim de d) = LTyCastRPrim (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (rcoSubst sig c g g' k0 e0 rco sub d)
+logicalHasTypeSubst sig _ c g g' k0 e0 (ECastR e rco) sub lsh (LTyCastRPrim de d ip) = LTyCastRPrim (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (rcoSubst sig c g g' k0 e0 rco sub d) ip
 logicalHasTypeSubst sig _ c g g' k0 e0 (ECastR e rco) sub lsh (LTyCastR de drco kt) = case rcoEnds sig g rco drco of
     Is2 _ t2 ->
         LTyCastR
@@ -545,14 +547,15 @@ logicalHasTypeSubst sig lvl c g g' k0 e0 (ECaseLit e r _ arms def) sub lsh (LTyC
 logicalHasTypeSubst sig _ c g g' k0 e0 (ECase q e r alts) sub lsh (LTyCase kq de ld lka kr ok) = case conPartsKArgs ld (tyOf sig g e de) (logicalKArgsToKArgs sig lka) of
     Is2 d ts -> case lookupVal sig ld of
         Is (MkDecl ks cs) -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
-            Refl ->
-                LTyCase
-                    (kindSubst sig c g g' k0 e0 q sub kq)
-                    (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de)
-                    ld
-                    (logicalKArgsSubst sig c g g' k0 e0 ts ks [] sub (lshTy lsh) lka)
-                    (logicalRuntimeSubst sig c g g' k0 e0 r sub (lshTy lsh) kr)
-                    (logicalAltsOkSubst sig c g g' k0 e0 q alts cs ts r sub lsh ok)
+            Refl -> case logicalRuntimeHHead kr of
+                Is hr ->
+                    LTyCase
+                        (kindSubst sig c g g' k0 e0 q sub kq)
+                        (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de)
+                        ld
+                        (logicalKArgsSubst sig c g g' k0 e0 ts ks [] sub (lshTy lsh) lka)
+                        (logicalRuntimeHSubst sig c g g' k0 e0 r sub (lshTy lsh) kr)
+                        (logicalAltsOkSubst sig c g g' k0 e0 q alts cs ts hr r sub lsh ok)
 logicalHasTypeSubst sig _ c g g' k0 e0 (ECaseR q i e co r alts) sub lsh (LTyCaseR kq de ki dco ld lka kr ok) = case substReflect c k0 e0 e of
     Refl -> case conPartsKArgs ld (tyOf sig g e de) (logicalKArgsToKArgs sig lka) of
         Is2 d ts -> case lookupVal sig ld of
@@ -596,7 +599,7 @@ logicalHasTypeSubst sig lvl c g g' k0 e0 (ELet mp a e b) sub lsh (LTyLet kpi ka 
                         (letIndexSubst c (cohEvidence k0 e0) mp b li)
 logicalHasTypeSubst sig _ c g g' k0 e0 (EAbsurd r co) sub lsh (LTyAbsurd dco ap kr) =
     LTyAbsurd (coSubst sig c g g' k0 e0 co sub dco) (apartSubst @c @(cohEvidence k0 e0) ap) (logicalKindSubst sig c g g' k0 e0 r sub (lshTy lsh) kr)
-logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) lNat dF kF dz ds) =
+logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) (Is h2A) lNat dF kF dz ds) =
     case substNatFixN c (cohEvidence k0 e0) d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s of
         Refl -> case telLiftSubst (Succ Zero) c (cohEvidence k0 e0) cbs of
             Refl -> case arrsTySubst c (cohEvidence k0 e0) cbs rB of
@@ -643,9 +646,10 @@ logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a)
                                                                                                                     (Is tmA)
                                                                                                                     (Is (substTy c (cohEvidence k0 e0) mfA))
                                                                                                                     (Is (substTy c (cohEvidence k0 e0) mpA))
+                                                                                                                    (Is (substTy c (cohEvidence k0 e0) h2A))
                                                                                                                     lNat
                                                                                                                     (tySubst sig c g g' k0 e0 (natFixN d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s) sub dF)
-                                                                                                                    (logicalKindSubst sig c g g' k0 e0 (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) sub (lshTy lsh) kF)
+                                                                                                                    (logicalKindSubst sig c g g' k0 e0 (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A (TCon d) (arrsTy cbs rB)) sub (lshTy lsh) kF)
                                                                                                                     (logicalHasTypeSubst sig L0 (lamsLen (Succ c) cbs) (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g')) (telK (telLift (Succ Zero) cbs) (shiftRArg Zero k0)) (telE (telLift (Succ Zero) cbs) (shiftE Zero e0)) z sub1 lsh1 dz)
                                                                                                                     ( logicalHasTypeSubst
                                                                                                                         sig
@@ -660,7 +664,7 @@ logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a)
                                                                                                                         (lshWk @(ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy (substCbs c (cohEvidence k0 e0) cbs) (substTy c (cohEvidence k0 e0) rB)))) sig (ETerm (TCon d) : (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g'))) (shiftE Zero (telE (telLift (Succ Zero) cbs) (shiftE Zero e0))) (lshWk @(ETerm (TCon d)) sig (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g')) (telE (telLift (Succ Zero) cbs) (shiftE Zero e0)) lsh1))
                                                                                                                         ds
                                                                                                                     )
-logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) (Is h2A) ld df kf lka shape branches) =
     case substBase sig g sub of
         BaseSub (Is bk) (Is be) ->
             let sl = SLCons bk be SLNil
@@ -708,9 +712,10 @@ logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixData (Is d) (Is ks) (Is 
                                                                                     (Is tmA)
                                                                                     (Is (substTy c repl mfA))
                                                                                     (Is (substTy c repl mpA))
+                                                                                    (Is (substTy c repl h2A))
                                                                                     ld
                                                                                     (tySubst sig c g g' k0 e0 (dataFix a dom tm mp bs q r alts) sub df)
-                                                                                    (logicalKindSubst sig c g g' k0 e0 (TArr tmA mfA mpA src rec) sub (lshTy lsh) kf)
+                                                                                    (logicalKindSubst sig c g g' k0 e0 (TArr tmA mfA mpA (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2A src rec) sub (lshTy lsh) kf)
                                                                                     (logicalKArgsSubst sig c g g' k0 e0 ts ks [] sub (lshTy lsh) lka)
                                                                                     (actFixAltsShapeAt Zero c width sl src alts shape)
                                                                                     (substStructuralPremises sig c base (telCtx bs (ETerm src : g)) (telCtx (telLift (Succ Zero) cbs') (ETerm src' : g')) bk be rec b alts subBs hitBs branches)
@@ -838,19 +843,19 @@ logicalLitBranchesSubst sig lvl c g g' k0 e0 (e : es) sub lsh (LLBCons de ds) =
 logicalAltsOkSubst ::
     forall h.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) ->
-    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     SubstAt sig c g g' k0 e0 h ->
     LogicalSubHit sig g' e0 h ->
-    LogicalAltsOk sig g q alts cs ts r ->
-    LogicalAltsOk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r)
-logicalAltsOkSubst _ _ _ _ _ _ _ [] _ _ _ _ _ LAltsNil = LAltsNil
-logicalAltsOkSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts r sub lsh (LAltsCons sm d ds) =
+    LogicalAltsOk sig g q alts cs ts hr r ->
+    LogicalAltsOk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) hr) (substTy c (cohEvidence k0 e0) r)
+logicalAltsOkSubst _ _ _ _ _ _ _ [] _ _ _ _ _ _ LAltsNil = LAltsNil
+logicalAltsOkSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts hr r sub lsh (LAltsCons sm d ds) =
     case slotMultsPis q slots (tyArgs (revTys ts)) sm of
         Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
             Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
-                Refl -> case substGAltTy c k0 e0 (hitCanonL sig (hitOf sub)) slots pis (revTys ts) r of
-                    Refl -> LAltsCons (substSlotMultsOk c k0 e0 (hitCanonL sig (hitOf sub)) q slots (tyArgs (revTys ts)) sm) (logicalHasTypeSubst sig L0 c g g' k0 e0 alt sub lsh d) (logicalAltsOkSubst sig c g g' k0 e0 q alts cs ts r sub lsh ds)
-logicalAltsOkSubst _ _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
+                Refl -> case substGAltTyH c k0 e0 (hitCanonL sig (hitOf sub)) slots pis (revTys ts) hr r of
+                    Refl -> LAltsCons (substSlotMultsOk c k0 e0 (hitCanonL sig (hitOf sub)) q slots (tyArgs (revTys ts)) sm) (logicalHasTypeSubst sig L0 c g g' k0 e0 alt sub lsh d) (logicalAltsOkSubst sig c g g' k0 e0 q alts cs ts hr r sub lsh ds)
+logicalAltsOkSubst _ _ _ _ _ _ _ (_ : _) [] _ _ _ _ _ ok = case ok of {}
 
 -- | 'logicalHasTypeSubst' on the alternatives of a retained match.
 logicalAltsROkSubst ::
@@ -905,10 +910,10 @@ logicalSlotsOkSubstEnv sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k 
     case substParamsDUTy Zero c k0 e0 (hitCanonL sig (hitOf sub)) env l of
         Refl -> case substParamsDUTy Zero c k0 e0 (hitCanonL sig (hitOf sub)) env rt of
             Refl -> LSlotsEqR (rcoSubst sig c g g' k0 e0 k sub dk) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub lsh rest)
-logicalSlotsOkSubstEnv sig c g g' k0 e0 (SField _ f : slots) xs kos (e : es) env sub lsh (LSlotsField de rest) =
+logicalSlotsOkSubstEnv sig c g g' k0 e0 (SField _ f : slots) xs kos (e : es) env sub lsh (LSlotsField kf de rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanonL sig (hitOf sub)) env f of
         Refl -> case substReflect c k0 e0 e of
-            Refl -> LSlotsField (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub lsh rest)
+            Refl -> LSlotsField (kindSubst sig c (relCtx g) (relCtx g') k0 e0 (substParamsD Zero env f) (relSub g g' sub) kf) (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub lsh rest)
 logicalSlotsOkSubstEnv sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) env sub lsh (LSlotsPrim de rest) =
     LSlotsPrim (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh de) (logicalSlotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub lsh rest)
 logicalSlotsOkSubstEnv _ _ _ _ _ _ [] (_ : _) _ _ _ _ _ ok = case ok of {}

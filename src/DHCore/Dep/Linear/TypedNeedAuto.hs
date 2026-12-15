@@ -31,8 +31,9 @@ module DHCore.Dep.Linear.TypedNeedAuto (
     evalClosedMultAppTree,
 ) where
 
-import DHCore.Dep.Context (conPartsKArgs, typeOfD)
+import DHCore.Dep.Context (conPartsKArgs, kindOfD, typeOfD)
 import DHCore.Dep.Ends (applyOrd (..))
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.EraseThm.CallByNeed (
     Answer (AnsLet, AnsVal),
     NeedCanStep,
@@ -176,8 +177,8 @@ import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), Is2 (Is2), Lookup (LHere, LThere), LookupAlg (LookupAlg), Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), FieldsReady (ReadyEnd, ReadyErased, ReadyLazy, ReadyPrim), LazySlot (LazyTm))
-import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), Kind (KCoFun, KFun, KTy, KType, KUnboxed), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, TermMode (ModeP), Ty (..), coerRepl (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), repRepl (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdRepl (..), substE (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unmatchableTy (..))
-import DHCore.Dep.Typing (AltsOk, AltsOkM (AltsCons), AltsROk, AltsROkM (AltsRCons, AltsRConsGadt), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType (LiftedResult, PrimitiveResult), SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult, WfKind, lenCtx (..))
+import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), KTyClass (KClassSort, KClassVal), KType, KVal, Kind (KCoFun, KFun, KTy), LevityVal (LevLifted), MatchFlag (Matchable, Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, SortTyCon (SortType), TermMode (ModeP), Ty (..), TypeHeadLifted, coerRepl (..), instCo (..), instRCo (..), instTm (..), instTy (..), isLiftedTypeHead (..), lowerTy (..), reflect (..), repRepl (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRArgs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), sizeOrdRepl (..), substE (..), tConApp (..), termRepl (..), tyArgs (..), typeRepl (..), unmatchableTy (..))
+import DHCore.Dep.Typing (AltsOk, AltsOkM (AltsCons), AltsROk, AltsROkM (AltsRCons, AltsRConsGadt), CoHas, Entry (..), HasKind (KMultMany, KMultOne), HasType, HasTypeM (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RCoHas, RuntimeType, SizeOrdHas, SlotsOk, SlotsOkM (..), SoloArmMult, SomeRuntimeType (SomeRuntimeType), WfKind, lenCtx (..), liftedResult, primitiveResult)
 import DHCore.Dep.Weaken (algConsVal)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -238,7 +239,7 @@ data LookupAlt alts i where
     LookupAlt :: Is arm -> Lookup alts i arm -> LookupAlt alts i
 
 -- | Project the i-th arm lookup from 'AltsOk' and a constructor index lookup.
-lookupAlts :: foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts r -> Lookup cs i c -> LookupAlt alts i
+lookupAlts :: foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts hr r -> Lookup cs i c -> LookupAlt alts i
 lookupAlts (alt : _) (AltsCons _ _ _) LHere = LookupAlt (Is alt) LHere
 lookupAlts (_ : alts) (AltsCons _ _ rest) (LThere l) = case lookupAlts alts rest l of
     LookupAlt isArm arm -> LookupAlt isArm (LThere arm)
@@ -301,9 +302,10 @@ inspectConSlots _ _ [] [] [] [] _ _ SlotsNil (TSUNil _) = CSReady ReadyEnd Ready
 inspectConSlots sig g (SEx k : slots) (x : xs) kos es env wf (SlotsEx kx restTy) (TSUEx restUse) =
     case inspectConSlots sig g slots xs kos es (ArgTy x : env) wf restTy restUse of
         CSReady rE rR -> case k of
-            KType -> CSReady (ReadyErased EraseTy rE) (ReadyErased EraseTy rR)
-            KUnboxed _ -> CSReady (ReadyErased EraseTy rE) (ReadyErased EraseTy rR)
-            KTy _ -> CSReady (ReadyErased EraseTyK rE) (ReadyErased EraseTyK rR)
+            KTy KClassSort h -> case isLiftedTypeHead h of
+                True -> CSReady (ReadyErased EraseTy rE) (ReadyErased EraseTy rR)
+                False -> CSReady (ReadyErased EraseTyArr rE) (ReadyErased EraseTyArr rR)
+            KTy (KClassVal _) _ -> CSReady (ReadyErased EraseTyK rE) (ReadyErased EraseTyK rR)
             KFun _ _ _ -> CSReady (ReadyErased EraseTyArr rE) (ReadyErased EraseTyArr rR)
             KCoFun _ _ _ -> CSReady (ReadyErased EraseTyArr rE) (ReadyErased EraseTyArr rR)
         CSFloat isDom isMp isRhs isFs fl -> CSFloat isDom isMp isRhs isFs (FloatTreePastEx x fl)
@@ -327,10 +329,10 @@ inspectConSlots sig g (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env w
         CSFloat isDom isMp isRhs isFs fl -> CSFloat isDom isMp isRhs isFs (FloatTreePastSizeOrd fl)
         CSStep isFs st -> CSStep isFs (NeedPastSizeOrd evOk st)
         CSStuck -> CSStuck
-inspectConSlots sig g (SField _ _ : slots) xs kos (e : es) env wf (SlotsField eTy restTy) (TSUField (Is m) grade eUse restUse) =
+inspectConSlots sig g (SField _ _ : slots) xs kos (e : es) env wf (SlotsField kf eTy restTy) (TSUField (Is m) grade eUse restUse) =
     case inspectConSlots sig g slots xs kos es (ArgTy (reflect e) : env) wf restTy restUse of
         CSReady rE rR -> CSReady (ReadyLazy LazyTm rE) (ReadyLazy LazyTm rR)
-        CSStep (Is fs) st -> CSStep (Is (e : fs)) (NeedPastField (Is m) grade eTy eUse st)
+        CSStep (Is fs) st -> CSStep (Is (e : fs)) (NeedPastField (Is m) grade kf eTy eUse st)
         CSFloat isDom isMp isRhs (Is fs) fl ->
             case recoverFullMultAppTree sig g e wf eTy eUse of
                 Just eTree -> CSFloat isDom isMp isRhs (Is (shiftE Zero e : fs)) (FloatTreePastField e (Is m) grade eTree fl)
@@ -346,7 +348,7 @@ inspectConSlots sig g (SPrimField _ : slots) xs kos (e : es) env wf (SlotsPrim e
                 CSStuck -> CSStuck
         ELet mp dom rhs f -> case (eTy, eUse) of
             (TyLet kmp kdom rhsTy fTy fresh idx, TUOLet isQ gradeQ rhsUse fUse su _) ->
-                case (matchNeedEvalType sig (ETerm dom : g) f (ExtendCtx (TermEntry (LiftedResult kdom)) wf) fTy (NEULive fUse), recoverMultSlotsFull sig g slots xs kos es env wf restTy restUse) of
+                case (matchNeedEvalType sig (ETerm dom : g) f (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) fTy (NEULive fUse), recoverMultSlotsFull sig g slots xs kos es env wf restTy restUse) of
                     (Just Refl, Just restSlots) ->
                         case typeOfD sig (ETerm dom : g) f fTy of
                             Is rLet ->
@@ -375,23 +377,23 @@ inspectConSlots _ _ (SField _ _ : _) _ _ [] _ _ ok _ = case ok of {}
 
 -- | Dispatch an ordinary application frame under 'NeedEvalUse'.
 inspectAppOrd ::
-    forall tm mf mp dom res p df da.
+    forall tm mf mp h1 h2 dom res p df da.
     foreach (sig :: Sig) (g :: List Entry) (f :: Expr) (arg :: Expr) ->
     WfCtx sig g ->
-    HasType sig g f (TArr tm mf mp dom res) ->
+    HasType sig g f (TArr tm mf mp h1 h2 dom res) ->
     HasType sig g arg dom ->
     Is p ->
     MultOfTy (lenCtx g) mp p ->
-    NeedEvalUse sig g f (TArr tm mf mp dom res) df ->
+    NeedEvalUse sig g f (TArr tm mf mp h1 h2 dom res) df ->
     TypedUsageOk sig g arg dom da ->
     NeedAutoInspect sig g (EApp f arg) res (addCtx df (scaleCtx p da))
 inspectAppOrd sig g f arg wf fTy argTy isP@(Is p) grade fUse argUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arg wf argTy argUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arg wf argTy argUse) of
                 (Just Refl, Just (RecoveredMultTree argTree argSub)) ->
                     case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
-                        (Is rLet, Is (TArr _ _ _ _ resVal)) ->
+                        (Is rLet, Is (TArr _ _ _ _ _ _ resVal)) ->
                             let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                              in case preserveNeedLiftAppTree sig g domLet arg resVal p grade argTy argTree live of
                                     Just lifted ->
@@ -402,10 +404,10 @@ inspectAppOrd sig g f arg wf fTy argTy isP@(Is p) grade fUse argUse = case f of
                                     Nothing -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, recoverMultTreeBudget sig g arg wf argTy argUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, recoverMultTreeBudget sig g arg wf argTy argUse) of
                 (Just Refl, Just (RecoveredMultTree argTree argSub)) ->
                     case typeOfD sig g f fTy of
-                        Is (TArr _ _ _ _ resVal) ->
+                        Is (TArr _ _ _ _ _ _ resVal) ->
                             case preserveNeedLiftSpentApp sig g domLet innerF arg resVal p grade kdom rhsTy rv innerTy fresh idx Refl innerUse argTy argTree of
                                 Just lifted ->
                                     case sameLenR (needEvalUseLen fUse) of
@@ -415,10 +417,12 @@ inspectAppOrd sig g f arg wf fTy argTy isP@(Is p) grade fUse argUse = case f of
                                 Nothing -> NAIStuck
                 _ -> NAIStuck
         _ -> NAIStuck
-    ELam _ mpLam domLam body -> case fUse of
-        NEULive fLive -> case letIndexDec mpLam body of
-            Just idx -> NAIStep (Is (ELet mpLam domLam arg body)) (TNSBeta (TyApp fTy argTy) (TUOApp isP grade fLive argUse) idx)
-            Nothing -> NAIStuck
+    ELam _ mpLam domLam body -> case (fTy, fUse) of
+        (TyLam _ _ ka _ _ _, NEULive fLive) ->
+            case kindOfD sig g domLam ka of
+                Is (KTy KClassSort h1) -> case (eqTy h1 (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), letIndexDec mpLam body) of
+                    (Just Refl, Just idx) -> NAIStep (Is (ELet mpLam domLam arg body)) (TNSBeta ka (TyApp fTy argTy) (TUOApp isP grade fLive argUse) idx)
+                    _ -> NAIStuck
     ELamR mode vis mpLam domLam body -> case fUse of
         NEULive fLive ->
             let fullTy = TyApp fTy argTy
@@ -450,7 +454,7 @@ inspectAppRet ::
 inspectAppRet sig g f arg wf fTy argTy isP@(Is p) grade fUse argUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arg wf argTy argUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arg wf argTy argUse) of
                 (Just Refl, Just (RecoveredMultTree argTree argSub)) ->
                     case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
                         (Is rLet, Is (TPi _ _ _ _ resVal)) ->
@@ -464,7 +468,7 @@ inspectAppRet sig g f arg wf fTy argTy isP@(Is p) grade fUse argUse = case f of
                                     Nothing -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, recoverMultTreeBudget sig g arg wf argTy argUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, recoverMultTreeBudget sig g arg wf argTy argUse) of
                 (Just Refl, Just (RecoveredMultTree argTree argSub)) ->
                     case typeOfD sig g f fTy of
                         Is (TPi _ _ _ _ resVal) ->
@@ -524,8 +528,8 @@ inspectTLamApp ::
     SubUsage u0 UZero ->
     NeedAutoInspect sig g (ETApp (ETLam tm kLam body) t) (instTy b t) d
 inspectTLamApp sig g kLam body t wf wk kb bodyTy kt bodyUse headSub = case kLam of
-    KTy tyK -> case tyK of
-        TMultiplicity ->
+    KTy (KClassVal hVal) TMultiplicity -> case eqTy hVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) of
+        Just Refl ->
             let lamTy = TyTLam wk kb bodyTy
                 lamUse = TUOTLam bodyUse headSub
              in case preserveCheckedNeedMultBeta sig g t body wf (TyTApp lamTy kt) (TUOTApp lamUse) of
@@ -535,7 +539,7 @@ inspectTLamApp sig g kLam body t wf wk kb bodyTy kt bodyUse headSub = case kLam 
                                 Just sub -> NAIStep (Is (substE Zero (typeRepl t) body)) (TNSUnboxMult (widenLiveStep sub liveStep))
                                 Nothing -> NAIStuck
                     Nothing -> NAIStuck
-        _ -> inspectTLamAppNonMult sig g kLam body t wf wk bodyTy kt bodyUse
+        Nothing -> inspectTLamAppNonMult sig g kLam body t wf wk bodyTy kt bodyUse
     _ -> inspectTLamAppNonMult sig g kLam body t wf wk bodyTy kt bodyUse
 
 -- | Dispatch an erased type application frame under 'NeedEvalUse'.
@@ -550,14 +554,14 @@ inspectTApp ::
 inspectTApp sig g f t wf fTy kt fUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
                     (Is rLet, Is (TAll _ _ _ bVal)) ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet mpLet domLet rhsLet (ETApp innerF (shiftTy Zero t)))) (TNSLift (preserveNeedLiftTApp sig g domLet bVal t kt live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse of
                 Just Refl -> case typeOfD sig g f fTy of
                     Is (TAll _ _ _ bVal) ->
                         NAIStep (Is (ELet TMultOne domLet rhsLet (ETApp innerF (shiftTy Zero t)))) (TNSLiftSpent (preserveNeedLiftSpentTApp sig g domLet innerF bVal t kt kdom rhsTy rv innerTy fresh idx Refl innerUse))
@@ -584,14 +588,14 @@ inspectCoApp ::
 inspectCoApp sig g f co wf fTy ev fUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
                     (Is rLet, Is (TCoArr _ _ _ _ bVal)) ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet mpLet domLet rhsLet (ECoApp innerF (shiftCo Zero co)))) (TNSLift (preserveNeedLiftCoApp sig g domLet bVal co ev live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse of
                 Just Refl -> case typeOfD sig g f fTy of
                     Is (TCoArr _ _ _ _ bVal) ->
                         NAIStep (Is (ELet TMultOne domLet rhsLet (ECoApp innerF (shiftCo Zero co)))) (TNSLiftSpent (preserveNeedLiftSpentCoApp sig g domLet innerF bVal co ev kdom rhsTy rv innerTy fresh idx Refl innerUse))
@@ -623,14 +627,14 @@ inspectCoAppR ::
 inspectCoAppR sig g f co wf fTy ev fUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
                     (Is rLet, Is (TCoArrR _ _ bVal)) ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet mpLet domLet rhsLet (ECoAppR innerF (shiftRCo Zero co)))) (TNSLift (preserveNeedLiftCoAppR sig g domLet bVal co ev live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse of
                 Just Refl -> case typeOfD sig g f fTy of
                     Is (TCoArrR _ _ bVal) ->
                         NAIStep (Is (ELet TMultOne domLet rhsLet (ECoAppR innerF (shiftRCo Zero co)))) (TNSLiftSpent (preserveNeedLiftSpentCoAppR sig g domLet innerF bVal co ev kdom rhsTy rv innerTy fresh idx Refl innerUse))
@@ -638,7 +642,7 @@ inspectCoAppR sig g f co wf fTy ev fUse = case f of
         _ -> NAIStuck
     ECoLamR lLam rLam body -> case (fTy, fUse) of
         (TyCoLamR kl kr _ bodyTy, NEULive (TUOCoLamR bodyUse _)) ->
-            case recoverMultTreeBudget sig (ECoerR lLam rLam : g) body (ExtendCtx (RepEntry kl kr) wf) bodyTy bodyUse of
+            case recoverMultTreeBudget sig (ECoerR lLam rLam : g) body (ExtendCtx (RepEntry (liftedResult kl) (liftedResult kr)) wf) bodyTy bodyUse of
                 Just (RecoveredMultTree bodyTree (SCCons _ _ _ tailSub)) ->
                     case preserveNeedCoAppRBetaTree sig g lLam rLam co body ev bodyTy bodyTree of
                         Just liveStep -> NAIStep (Is (substE Zero (repRepl co) body)) (TNSCoBetaR (widenLiveStep tailSub liveStep))
@@ -662,14 +666,14 @@ inspectSizeOrdApp ::
 inspectSizeOrdApp sig g f ev wf fTy proof fUse = case f of
     ELet mpLet domLet rhsLet innerF -> case (fTy, fUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case (typeOfD sig (ETerm domLet : g) innerF innerTy, typeOfD sig g f fTy) of
                     (Is rLet, Is (TSizeArr _ rVal)) ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet mpLet domLet rhsLet (ESizeOrdApp innerF (shiftSizeOrd Zero ev)))) (TNSLift (preserveNeedLiftSizeOrdApp sig g domLet rVal ev proof live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
+            case matchNeedEvalType sig (ETerm domLet : g) innerF (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse of
                 Just Refl -> case typeOfD sig g f fTy of
                     Is (TSizeArr _ rVal) ->
                         NAIStep (Is (ELet TMultOne domLet rhsLet (ESizeOrdApp innerF (shiftSizeOrd Zero ev)))) (TNSLiftSpent (preserveNeedLiftSpentSizeOrdApp sig g domLet innerF rVal ev proof kdom rhsTy rv innerTy fresh idx Refl innerUse))
@@ -691,24 +695,24 @@ inspectSizeOrdApp sig g f ev wf fTy proof fUse = case f of
 
 -- | Dispatch an ordinary constructor case frame under 'NeedEvalUse'.
 inspectCaseOrd ::
-    forall ks cs dCon ts ds da m.
+    forall ks cs dCon ts hrT hrU ds da m.
     foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (scrut :: Expr) (r :: Ty) (alts :: List Expr) ->
     WfCtx sig g ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     Is m ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig dCon ks cs ->
     KArgs sig g ts ks [] ->
-    RuntimeType sig g r ->
-    AltsOk sig g q alts cs ts r ->
+    RuntimeType sig g hrT r ->
+    AltsOk sig g q alts cs ts hrT r ->
     HasType sig g scrut (tConApp dCon ts) ->
     NeedEvalUse sig g scrut (tConApp dCon ts) ds ->
-    TypedAltsUsageOk sig g q alts cs ts r da ->
+    TypedAltsUsageOk sig g q alts cs ts hrU r da ->
     NeedAutoInspect sig g (ECase q scrut r alts) r (addCtx (scaleCtx m ds) da)
 inspectCaseOrd sig g q scrut r alts wf kq isM@(Is m) gq decl@(LookupAlg ld' _) args kr arms scrutTy scrutUse armsUse = case scrut of
     ELet mpLet domLet rhsLet innerS -> case (scrutTy, scrutUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), algConsVal sig decl, conPartsKArgs ld' (typeOfD sig g scrut scrutTy) args) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), algConsVal sig decl, conPartsKArgs ld' (typeOfD sig g scrut scrutTy) args) of
                 (Just Refl, Is csVal, Is2 dVal tsVal) ->
                     case (typeOfD sig (ETerm domLet : g) innerS innerTy, recoverMultOrdArms sig g q alts csVal tsVal wf arms armsUse) of
                         (Is rLet, Just armTrees) ->
@@ -719,7 +723,7 @@ inspectCaseOrd sig g q scrut r alts wf kq isM@(Is m) gq decl@(LookupAlg ld' _) a
                         _ -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, algConsVal sig decl, conPartsKArgs ld' (typeOfD sig g scrut scrutTy) args) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, algConsVal sig decl, conPartsKArgs ld' (typeOfD sig g scrut scrutTy) args) of
                 (Just Refl, Is csVal, Is2 dVal tsVal) ->
                     case recoverMultOrdArms sig g q alts csVal tsVal wf arms armsUse of
                         Just armTrees ->
@@ -765,11 +769,11 @@ inspectCaseOrd sig g q scrut r alts wf kq isM@(Is m) gq decl@(LookupAlg ld' _) a
 
 -- | Dispatch a matchability case frame under 'NeedEvalUse'.
 inspectCaseMatch ::
-    forall q ds dy dn.
+    forall hr q ds dy dn.
     foreach (sig :: Sig) (g :: List Entry) (scrut :: Expr) (r :: Ty) (yes :: Expr) (no :: Expr) ->
     WfCtx sig g ->
     Is q ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     HasType sig g scrut TMatchability ->
     HasType sig g yes r ->
     HasType sig g no r ->
@@ -780,7 +784,7 @@ inspectCaseMatch ::
 inspectCaseMatch sig g scrut r yes no wf isQ@(Is q) kr scrutTy yesTy noTy scrutUse yesUse noUse = case scrut of
     ELet mpLet domLet rhsLet innerS -> case (scrutTy, scrutUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isP gradeP rhsUse innerUse su _)) ->
-            case ( matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse)
+            case ( matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse)
                  , recoverMultTreeBudget sig g yes wf yesTy yesUse
                  , recoverMultTreeBudget sig g no wf noTy noUse
                  ) of
@@ -808,7 +812,7 @@ inspectCaseMatch sig g scrut r yes no wf isQ@(Is q) kr scrutTy yesTy noTy scrutU
                                     _ -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case ( matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse
+            case ( matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse
                  , recoverMultTreeBudget sig g yes wf yesTy yesUse
                  , recoverMultTreeBudget sig g no wf noTy noUse
                  ) of
@@ -837,11 +841,11 @@ inspectCaseMatch sig g scrut r yes no wf isQ@(Is q) kr scrutTy yesTy noTy scrutU
 
 -- | Dispatch a literal case frame under 'NeedEvalUse'.
 inspectCaseLit ::
-    forall p q ds da.
+    forall p hr q ds da.
     foreach (sig :: Sig) (g :: List Entry) (scrut :: Expr) (r :: Ty) (ks :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
     WfCtx sig g ->
     Is q ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     validKeys p ks :~: True ->
     LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
     HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
@@ -852,9 +856,9 @@ inspectCaseLit ::
 inspectCaseLit sig g scrut r ks arms def wf isQ@(Is q) kr valid branches defTy scrutTy scrutUse armsUse = case scrut of
     ELet mpLet domLet rhsLet innerS -> case (scrutTy, scrutUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isP gradeP rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), typeOfD sig g scrut scrutTy) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), typeOfD sig g scrut scrutTy) of
                 (Just Refl, Is (TPrim pVal)) ->
-                    case (typeOfD sig (ETerm domLet : g) innerS innerTy, recoverMultLitArmsFull sig g pVal arms def (ExtendCtx (TermEntry PrimitiveResult) wf) branches defTy armsUse) of
+                    case (typeOfD sig (ETerm domLet : g) innerS innerTy, recoverMultLitArmsFull sig g pVal arms def (ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult pVal))) wf) branches defTy armsUse) of
                         (Is rLet, Just armTrees) ->
                             let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isP gradeP rhsUse innerUse su
                              in case q of
@@ -868,9 +872,9 @@ inspectCaseLit sig g scrut r ks arms def wf isQ@(Is q) kr valid branches defTy s
                         _ -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, typeOfD sig g scrut scrutTy) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerS (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, typeOfD sig g scrut scrutTy) of
                 (Just Refl, Is (TPrim pVal)) ->
-                    case recoverMultLitArmsFull sig g pVal arms def (ExtendCtx (TermEntry PrimitiveResult) wf) branches defTy armsUse of
+                    case recoverMultLitArmsFull sig g pVal arms def (ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult pVal))) wf) branches defTy armsUse of
                         Just armTrees ->
                             case preserveNeedLiftSpentCaseLit sig g domLet innerS pVal r arms def q kr valid branches defTy armTrees kdom rhsTy rv innerTy fresh idx Refl innerUse of
                                 Just lifted -> NAIStep (Is (ELet TMultOne domLet rhsLet (ECaseLit innerS (shiftTy Zero r) ks (shiftEs (Succ Zero) arms) (shiftE (Succ Zero) def)))) (TNSLiftSpent lifted)
@@ -880,7 +884,7 @@ inspectCaseLit sig g scrut r ks arms def wf isQ@(Is q) kr valid branches defTy s
         _ -> NAIStuck
     ELit l -> case (scrutTy, scrutUse) of
         (TyLit, NEULive (TUOLit _)) ->
-            case recoverMultLitArmsFull sig g (litType l) arms def (ExtendCtx (TermEntry PrimitiveResult) wf) branches defTy armsUse of
+            case recoverMultLitArmsFull sig g (litType l) arms def (ExtendCtx (TermEntry (SomeRuntimeType (primitiveResult (litType l)))) wf) branches defTy armsUse of
                 Just armTrees ->
                     case preserveNeedCaseLitTree sig g q l r ks arms def branches defTy armTrees of
                         Just liveStep -> NAIStep (Is (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))) (TNSCaseLit liveStep)
@@ -894,25 +898,25 @@ inspectCaseLit sig g scrut r ks arms def wf isQ@(Is q) kr valid branches defTy s
 
 -- | Dispatch a Solo case frame under 'NeedEvalUse'.
 inspectCaseSolo ::
-    forall q pm a r dp da.
+    forall q pm a hr r dp da.
     foreach (sig :: Sig) (g :: List Entry) (prod :: Expr) (arm :: Expr) ->
     WfCtx sig g ->
     SoloArmMult q ->
     Is pm ->
     MultOfTy (lenCtx g) q pm ->
     HasType sig g prod (TSolo a) ->
-    HasType sig g arm (TArr ModeP unmatchableTy q a r) ->
-    HasKind sig g r KType ->
+    HasType sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) ->
+    RuntimeType sig g hr r ->
     NeedEvalUse sig g prod (TSolo a) dp ->
-    TypedUsageOk sig g arm (TArr ModeP unmatchableTy q a r) da ->
+    TypedUsageOk sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted hr a r) da ->
     NeedAutoInspect sig g (ECaseSolo prod arm) r (addCtx da (scaleCtx pm dp))
 inspectCaseSolo sig g prod arm wf solo isPm@(Is pm) grade prodTy armTy kr prodUse armUse = case prod of
     ELet mpLet domLet rhsLet innerP -> case (prodTy, prodUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerP (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arm wf armTy armUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerP (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g arm wf armTy armUse) of
                 (Just Refl, Just (RecoveredMultTree armTree armSub)) ->
                     case (typeOfD sig (ETerm domLet : g) innerP innerTy, typeOfD sig g arm armTy) of
-                        (Is rLet, Is (TArr _ _ qVal _ rVal)) ->
+                        (Is rLet, Is (TArr _ _ qVal _ _ _ rVal)) ->
                             let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                              in case preserveNeedLiftCaseSoloTree sig g domLet arm rVal pm solo grade armTy kr armTree live of
                                     Just lifted ->
@@ -923,10 +927,10 @@ inspectCaseSolo sig g prod arm wf solo isPm@(Is pm) grade prodTy armTy kr prodUs
                                     Nothing -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerP (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, recoverMultTreeBudget sig g arm wf armTy armUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerP (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, recoverMultTreeBudget sig g arm wf armTy armUse) of
                 (Just Refl, Just (RecoveredMultTree armTree armSub)) ->
                     case typeOfD sig g arm armTy of
-                        Is (TArr _ _ _ _ rVal) ->
+                        Is (TArr _ _ _ _ _ _ rVal) ->
                             case preserveNeedLiftSpentCaseSolo sig g domLet innerP arm rVal pm solo grade armTy kr armTree kdom rhsTy rv innerTy fresh idx Refl innerUse of
                                 Just lifted ->
                                     case sameLenR (scaleCtxLen pm (needEvalUseLen prodUse)) of
@@ -939,13 +943,13 @@ inspectCaseSolo sig g prod arm wf solo isPm@(Is pm) grade prodTy armTy kr prodUs
     ESolo field -> case (prodTy, prodUse) of
         (TySolo ka fieldTy, NEULive (TUOSolo fieldUse)) ->
             case (typeOfD sig g arm armTy, recoverMultTreeBudget sig g field wf fieldTy fieldUse) of
-                (Is (TArr _ _ qVal aVal rVal), Just (RecoveredMultTree fieldTree fieldSub)) ->
+                (Is (TArr _ _ qVal _ hrVal aVal rVal), Just (RecoveredMultTree fieldTree fieldSub)) ->
                     case preserveNeedCaseSoloValueTree sig g qVal pm aVal rVal field solo grade ka kr fieldTy fieldTree armTy armUse of
                         Just liveStep ->
                             case sameLenR (typedUsageLen armUse) of
                                 Is daVal ->
                                     let wideSub = subCtxAdd (subCtxRefl daVal) (subCtxScaleBF pm pm (typedUsageBF (multTreeUsage fieldTree)) SMRefl fieldSub)
-                                     in NAIStep (Is (ELet TMultOne (TArr ModeP unmatchableTy qVal aVal rVal) arm (EApp (EVar Zero) (shiftE Zero field)))) (TNSLift (widenLiveStep wideSub liveStep))
+                                     in NAIStep (Is (ELet TMultOne (TArr ModeP unmatchableTy qVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) hrVal aVal rVal) arm (EApp (EVar Zero) (shiftE Zero field)))) (TNSLift (widenLiveStep wideSub liveStep))
                         Nothing -> NAIStuck
                 _ -> NAIStuck
     _ -> case inspectNeedAuto sig g prod wf prodTy prodUse of
@@ -967,7 +971,7 @@ inspectIntAdd ::
 inspectIntAdd sig g w a b wf aTy bTy aUse bUse = case a of
     ELet mpLet domLet rhsLet innerA -> case (aTy, aUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerA (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g b wf bTy bUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerA (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse), recoverMultTreeBudget sig g b wf bTy bUse) of
                 (Just Refl, Just (RecoveredMultTree bTree bSub)) ->
                     case (typeOfD sig (ETerm domLet : g) innerA innerTy, sameLenR (scaleCtxLen MMany (needEvalUseLen aUse))) of
                         (Is rLet, Is saVal) ->
@@ -979,7 +983,7 @@ inspectIntAdd sig g w a b wf aTy bTy aUse bUse = case a of
                                     Nothing -> NAIStuck
                 _ -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case (matchNeedEvalType sig (ETerm domLet : g) innerA (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse, recoverMultTreeBudget sig g b wf bTy bUse) of
+            case (matchNeedEvalType sig (ETerm domLet : g) innerA (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse, recoverMultTreeBudget sig g b wf bTy bUse) of
                 (Just Refl, Just (RecoveredMultTree bTree bSub)) ->
                     case sameLenR (scaleCtxLen MMany (needEvalUseLen aUse)) of
                         Is saVal ->
@@ -1009,14 +1013,14 @@ inspectIntAddRight ::
 inspectIntAddRight sig g w n b wf bTy bUse = case b of
     ELet mpLet domLet rhsLet innerB -> case (bTy, bUse) of
         (TyLet kmp kdom rhsTy innerTy fresh idx, NEULive (TUOLet isQ gradeQ rhsUse innerUse su _)) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerB (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy (NEULive innerUse) of
+            case matchNeedEvalType sig (ETerm domLet : g) innerB (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy (NEULive innerUse) of
                 Just Refl -> case typeOfD sig (ETerm domLet : g) innerB innerTy of
                     Is rLet ->
                         let live = mkLiveLet rLet kmp kdom rhsTy innerTy fresh idx isQ gradeQ rhsUse innerUse su
                          in NAIStep (Is (ELet TMultMany domLet rhsLet (EIntAdd w (ELit (LInt n)) innerB))) (TNSLift (preserveNeedLiftIntAddRight g domLet n live))
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy innerTy fresh idx, NEUSpent rv _ innerUse) ->
-            case matchNeedEvalType sig (ETerm domLet : g) innerB (ExtendCtx (TermEntry (LiftedResult kdom)) wf) innerTy innerUse of
+            case matchNeedEvalType sig (ETerm domLet : g) innerB (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) innerTy innerUse of
                 Just Refl ->
                     NAIStep (Is (ELet TMultOne domLet rhsLet (EIntAdd w (ELit (LInt n)) innerB))) (TNSLiftSpent (preserveNeedLiftSpentIntAddRight sig g domLet n innerB kdom rhsTy rv innerTy fresh idx Refl innerUse))
                 Nothing -> NAIStuck
@@ -1034,7 +1038,7 @@ inspectLiveLet ::
     forall p r dr u0 db.
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (rhs :: Expr) (body :: Expr) ->
     WfCtx sig g ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig g rhs dom ->
     HasType sig (ETerm dom : g) body r ->
@@ -1051,8 +1055,8 @@ inspectLiveLet sig g mp dom rhs body wf kmp kdom rhsTy bodyTy fresh idx isP@(Is 
     case rhs of
         ELet mq dom2 rhs2 body2 -> case (rhsTy, rhsUse, collapseLiveNeedEvalUse bodyUse) of
             (TyLet kmq kdom2 rhs2Ty body2Ty fresh2 idx2, TUOLet isQ gradeQ rhs2Use body2Use su2 _, Just bodyLive) ->
-                case ( matchNeedEvalType sig (ETerm dom2 : g) body2 (ExtendCtx (TermEntry (LiftedResult kdom2)) wf) body2Ty (NEULive body2Use)
-                     , recoverMultTreeBudget sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy bodyLive
+                case ( matchNeedEvalType sig (ETerm dom2 : g) body2 (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom2))) wf) body2Ty (NEULive body2Use)
+                     , recoverMultTreeBudget sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy bodyLive
                      ) of
                     (Just Refl, Just (RecoveredMultTree bodyTree (SCCons _ u0Old headSub tailSub))) ->
                         case (typeOfD sig (ETerm dom2 : g) body2 body2Ty, typeOfD sig (ETerm dom : g) body bodyTy) of
@@ -1067,7 +1071,7 @@ inspectLiveLet sig g mp dom rhs body wf kmp kdom rhsTy bodyTy fresh idx isP@(Is 
                                         Nothing -> NAIStuck
                     _ -> NAIStuck
             _ -> NAIStuck
-        _ -> case inspectNeedAuto sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy bodyUse of
+        _ -> case inspectNeedAuto sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy bodyUse of
             NAIAnswer ans -> NAIAnswer (AnsLet ans)
             NAIStep (Is body') bodyStep -> case letIndexDec mp body' of
                 Just idx' -> NAIStep (Is (ELet mp dom rhs body')) (TNSLetBodyLive isP kmp kdom rhsTy fresh grade rhsUse su idx' bodyStep)
@@ -1235,7 +1239,7 @@ inspectNeedAutoCore sig g e wf ty use = case e of
     ECase q scrut r alts -> case (ty, use) of
         (TyCase kq scrutTy decl1 args kr arms, NEULive liveUse@(TUOCase _ _ _ _ _)) ->
             case recoverMultTreeBudget sig g e wf ty liveUse of
-                Just (RecoveredMultTree (MultAppOrdCase _ m dUse _ tsUse _ gq decl2 scrutTree armTrees) sub) ->
+                Just (RecoveredMultTree (MultAppOrdCase _ m dUse _ tsUse _ _ gq decl2 scrutTree armTrees) sub) ->
                     case matchNeedEvalType sig g scrut wf scrutTy (NEULive (multTreeUsage scrutTree)) of
                         Just Refl -> case tConAppInjKArgs dUse tsUse decl1 args Refl of
                             ConAppEq -> case lookupAlgUnique decl1 decl2 of
@@ -1294,16 +1298,16 @@ inspectNeedAutoCore sig g e wf ty use = case e of
             ELit (LInt n) -> inspectIntAddRight sig g w n b wf bTy bUse
     ELet mp dom rhs body -> case (ty, use) of
         (TyLet kmp kdom rhsTy bodyTy fresh idx, NEULive (TUOLet isP grade rhsUse bodyUse su ltv)) ->
-            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy (NEULive bodyUse) of
+            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy (NEULive bodyUse) of
                 Just Refl -> inspectLiveLet sig g mp dom rhs body wf kmp kdom rhsTy bodyTy fresh idx isP grade rhsUse (NEULive bodyUse) su ltv
                 Nothing -> NAIStuck
         (TyLet kmp kdom rhsTy bodyTy fresh idx, NEULet isP grade rhsUse bodyUse su ltv) ->
-            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy bodyUse of
+            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy bodyUse of
                 Just Refl -> inspectLiveLet sig g mp dom rhs body wf kmp kdom rhsTy bodyTy fresh idx isP grade rhsUse bodyUse su ltv
                 Nothing -> NAIStuck
         (TyLet KMultOne kdom rhsTy bodyTy fresh _, NEUSpent rv _ bodyUse) ->
-            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy bodyUse of
-                Just Refl -> case inspectNeedAuto sig (ETerm dom : g) body (ExtendCtx (TermEntry (LiftedResult kdom)) wf) bodyTy bodyUse of
+            case matchNeedEvalType sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy bodyUse of
+                Just Refl -> case inspectNeedAuto sig (ETerm dom : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kdom))) wf) bodyTy bodyUse of
                     NAIAnswer ans -> NAIAnswer (AnsLet ans)
                     NAIStep (Is body') bodyStep -> case letIndexDec TMultOne body' of
                         Just idx' -> NAIStep (Is (ELet TMultOne dom rhs body')) (TNSLetBodySpent kdom rhsTy rv fresh idx' bodyStep)

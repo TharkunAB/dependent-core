@@ -154,7 +154,7 @@ appHead f (e : es) d =
 
 -- | A term lambda imposes its annotation on its applied argument.
 appLamArg :: HasType sig g (EApp (ELam m mp a b) e) r -> HasType sig g e a
-appLamArg (TyApp (TyLam _ _ _ _) de) = de
+appLamArg (TyApp (TyLam _ _ _ _ _ _) de) = de
 appLamArg (TyAppR df _) = case df of {}
 
 -- | The body keeps its result type across the beta steps of the fields.
@@ -257,9 +257,9 @@ ordinaryCon ::
     SlotsOk sig g slots xs kos es env ->
     OrdinaryCon bs (slotOrder slots) xs kos es
 ordinaryCon NoFields UniformEnd SlotsNil = OrdinaryCon NoArgs
-ordinaryCon (SkipField fs) (UniformSkip bs) (SlotsField _ ok) =
+ordinaryCon (SkipField fs) (UniformSkip bs) (SlotsField _ _ ok) =
     case ordinaryCon fs bs ok of OrdinaryCon args -> OrdinaryCon (OneArg args)
-ordinaryCon (TakeField _ fs) (UniformSelect bs) (SlotsField _ ok) =
+ordinaryCon (TakeField _ fs) (UniformSelect bs) (SlotsField _ _ ok) =
     case ordinaryCon fs bs ok of OrdinaryCon args -> OrdinaryCon (OneArg args)
 
 -- | The field binders and recursive indices of the selected branch.

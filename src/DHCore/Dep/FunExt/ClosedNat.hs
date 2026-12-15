@@ -68,7 +68,7 @@ settleMuNat sig ws d m decl cs e typed (MkMuData j ts ord xs kos es _ (LThere LH
                 (TyCon ld _ args slots, trace) -> case lookupAlgUnique (lookupAlgInd decl) ld of
                     AlgEq Refl Refl -> case args of
                         KArgsNil -> case slots of
-                            SlotsField _ SlotsNil -> case settleMuNat sig ws d m decl castField p typedField smaller of
+                            SlotsField _ _ SlotsNil -> case settleMuNat sig ws d m decl castField p typedField smaller of
                                 GroundSettlement _ _ (NatValue n) fieldTrace _ ->
                                     let fields = starArgsNomToPars [eraseE (wrapCS castField p)] (ACons2 fieldTrace ANil2)
                                         fullTrace = starTrans trace (parsNomStarCon fields)

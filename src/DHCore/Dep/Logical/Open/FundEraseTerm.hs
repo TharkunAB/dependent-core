@@ -99,7 +99,7 @@ import DHCore.Dep.Logical.SubActionCon (
     actEAtMultOne,
     actEAtTApp,
     actEAtTLam,
-    actKindAtTy,
+    actKindAtVal,
     actTyAtAll,
     actTyAtArr,
     actTyAtCoArr,
@@ -241,15 +241,15 @@ fundAbsurdE sig rt ws lr g sl r co rs der =
 
 -- | 'LTyLam' at Level 0: the body at the extended substitutions, expanded by one beta step on each side.
 fundLamE ::
-    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (mp :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (mp :: Ty) (h2 :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
     RelSub sig rt g sl rl ->
     LogicalKind sig g L0 a KType ->
     FreshTy Zero b ->
     FundE sig rt (ETerm a : g) body b rb ->
-    RelRes sig rt sl rl (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) (RLam rb)
-fundLamE sig rt g sl rl tm mp a body b rb rs ka fr (FundE fe) =
+    RelRes sig rt sl rl (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b)) (RLam rb)
+fundLamE sig rt g sl rl tm mp h2 a body b rb rs ka fr (FundE fe) =
     case actEAtLam Zero Zero sl tm mp a body of
-        Refl -> case actTyAtArr Zero Zero sl tm (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
+        Refl -> case actTyAtArr Zero Zero sl tm (TTm (EMatch Unmatchable)) mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b) of
             Refl -> case actTyAtLower Zero Zero sl b of
                 Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (lowerTy (actTyAt Zero (Succ Zero) sl b))) of
                     Refl ->
@@ -258,7 +258,7 @@ fundLamE sig rt g sl rl tm mp a body b rb rs ka fr (FundE fe) =
                             StarRefl
                             ( \(Is u) (Is ru) dApp relU -> case dApp of
                                 TyAppR dLam _ -> case dLam of {}
-                                TyApp (TyLam _ _ _ _) du ->
+                                TyApp (TyLam _ _ _ _ _ _) du ->
                                     case lowerFresh (actTyAt Zero (Succ Zero) sl b) (actTyAtFreshZero Zero Zero sl b fr) of
                                         Refl -> case substShiftTy Zero (termRepl u) (lowerTy (actTyAt Zero (Succ Zero) sl b)) of
                                             Refl -> case psubstRCons Zero ru rl rb of
@@ -354,15 +354,15 @@ fundLamRE sig rt rsig g sl rl tm vis mp a body b rb rs kb fe =
 fundAppE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
-    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (rf :: RTerm) (ru :: RTerm) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (rf :: RTerm) (ru :: RTerm) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (EApp f u) b ->
-    RelRes sig rt sl rl f (TArr tm mf mp a b) rf ->
+    RelRes sig rt sl rl f (TArr tm mf mp h1 h2 a b) rf ->
     RelRes sig rt sl rl u a ru ->
     RelRes sig rt sl rl (EApp f u) b (RApp rf ru)
-fundAppE sig rt ws g sl rl f u _ ru tm mf mp a b rs der relF relU =
+fundAppE sig rt ws g sl rl f u _ ru tm mf mp h1 h2 a b rs der relF relU =
     case actEAtApp Zero Zero sl f u of
-        Refl -> case actTyAtArr Zero Zero sl tm mf mp a b of
+        Refl -> case actTyAtArr Zero Zero sl tm mf mp h1 h2 a b of
             Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (actTyAt Zero Zero sl b)) of
                 Refl ->
                     elimRelArr
@@ -421,15 +421,15 @@ fundAppRE sig rt ws rsig g sl rl f u _ ru tm vis mp a b rs der df relF relU =
 fundTLamIdxE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
+    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (h :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
     RelSub sig rt g sl rl ->
-    LogicalKind sig (EType (KTy a) : g) L0 b KType ->
-    FundE sig rt (EType (KTy a) : g) body b rb ->
-    RelRes sig rt sl rl (ETLam tm (KTy a) body) (TAll tm (TTm (EMatch Unmatchable)) (KTy a) b) (RBox rb)
-fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb (FundE fe) =
-    case actEAtTLam Zero Zero sl tm (KTy a) body of
-        Refl -> case actTyAtAll Zero Zero sl tm (TTm (EMatch Unmatchable)) (KTy a) b of
-            Refl -> case actKindAtTy Zero Zero sl a of
+    LogicalKind sig (EType (KTy (KClassVal h) a) : g) L0 b KType ->
+    FundE sig rt (EType (KTy (KClassVal h) a) : g) body b rb ->
+    RelRes sig rt sl rl (ETLam tm (KTy (KClassVal h) a) body) (TAll tm (TTm (EMatch Unmatchable)) (KTy (KClassVal h) a) b) (RBox rb)
+fundTLamIdxE sig rt rsig g sl rl tm h a body b rb rs kb (FundE fe) =
+    case actEAtTLam Zero Zero sl tm (KTy (KClassVal h) a) body of
+        Refl -> case actTyAtAll Zero Zero sl tm (TTm (EMatch Unmatchable)) (KTy (KClassVal h) a) b of
+            Refl -> case actKindAtVal Zero Zero sl h a of
                 Refl -> case actKindType Zero (Succ Zero) sl of
                     Refl -> case skelUEnvIndep
                         sig
@@ -437,10 +437,10 @@ fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb (FundE fe) =
                         (lenSig sig)
                         [SKMatch]
                         []
-                        (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVTypeIdx NTVNil) (logicalKindSubstList sig [] g sl [EType (KTy a)] b (relSubToSubOk rs) kb)) of
+                        (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVTypeIdx NTVNil) (logicalKindSubstList sig [] g sl [EType (KTy (KClassVal h) a)] b (relSubToSubOk rs) kb)) of
                         Refl ->
                             RelBox
-                                (BVBare (Is tm) (Is (actTyAt Zero Zero sl a)) (Is (actEAt Zero (Succ Zero) sl body)) StarRefl)
+                                (BVBare (Is tm) (Is (actTyAt Zero Zero sl h)) (Is (actTyAt Zero Zero sl a)) (Is (actEAt Zero (Succ Zero) sl body)) StarRefl)
                                 StarRefl
                                 ( \(Is t) dTApp -> case dTApp of
                                     TyTApp (TyTLam _ _ _) kt -> case skelSubstIdxTy
@@ -450,7 +450,7 @@ fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb (FundE fe) =
                                         t
                                         (actTyAt Zero (Succ Zero) sl b)
                                         (NTVTypeIdx NTVNil)
-                                        (logicalKindSubstList sig [] g sl [EType (KTy a)] b (relSubToSubOk rs) kb) of
+                                        (logicalKindSubstList sig [] g sl [EType (KTy (KClassVal h) a)] b (relSubToSubOk rs) kb) of
                                         Refl -> case psubstRCons Zero RAbsurd rl rb of
                                             Refl ->
                                                 relExpandS
@@ -466,18 +466,18 @@ fundTAppIdxE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (t :: Ty) (tm :: TermMode) (mf :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (t :: Ty) (tm :: TermMode) (mf :: Ty) (h :: Ty) (a :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (ETApp f t) (instTy b t) ->
-    LogicalHasType sig g L0 f (TAll tm mf (KTy a) b) ->
-    RelRes sig rt sl rl f (TAll tm mf (KTy a) b) rf ->
+    LogicalHasType sig g L0 f (TAll tm mf (KTy (KClassVal h) a) b) ->
+    RelRes sig rt sl rl f (TAll tm mf (KTy (KClassVal h) a) b) rf ->
     RelRes sig rt sl rl (ETApp f t) (instTy b t) (RUnbox rf)
-fundTAppIdxE sig rt ws rsig g sl f _ t tm mf a b rs der df relF =
+fundTAppIdxE sig rt ws rsig g sl f _ t tm mf h a b rs der df relF =
     case actEAtTApp Zero Zero sl f t of
-        Refl -> case actTyAtAll Zero Zero sl tm mf (KTy a) b of
-            Refl -> case actKindAtTy Zero Zero sl a of
+        Refl -> case actTyAtAll Zero Zero sl tm mf (KTy (KClassVal h) a) b of
+            Refl -> case actKindAtVal Zero Zero sl h a of
                 Refl -> case actTyAtInstTy sig [] g Zero sl b t (relSubToSubOk rs) of
-                    Refl -> case logicalRuntimeSubstList sig [] g sl [] (TAll tm mf (KTy a) b) (relSubToSubOk rs) (logicalRegularity0 sig g f (TAll tm mf (KTy a) b) df) of
+                    Refl -> case logicalRuntimeSubstList sig [] g sl [] (TAll tm mf (KTy (KClassVal h) a) b) (relSubToSubOk rs) (logicalRegularity0 sig g f (TAll tm mf (KTy (KClassVal h) a) b) df) of
                         LLiftedResult kFun -> case kFun of
                             LKAllIdx _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb') of
                                 Refl -> case skelSubstIdxTy sig rt rsig (actTyAt Zero Zero sl t) (actTyAt Zero (Succ Zero) sl b) (NTVTypeIdx NTVNil) kb' of

@@ -58,6 +58,7 @@ module DHCore.Dep.Context (
     coEnds (..),
     coEndsArgs (..),
     rcoEnds (..),
+    rcoListEnds (..),
     rcoArgsEnds (..),
     subMultEnds (..),
     sizeOrdPredOfD (..),
@@ -70,7 +71,9 @@ module DHCore.Dep.Context (
     delayedFullParts (..),
     slotVal (..),
     ArrParts (..),
+    ArrFullParts (..),
     arrParts (..),
+    arrFullParts (..),
     arrMode (..),
     PiParts (..),
     piParts (..),
@@ -144,6 +147,7 @@ import DHCore.Dep.AlmostDevoid (
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Prim.Ops (primOp1ResTy (..), primOp2ResTy (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (MultProd (..), instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Syntax
@@ -173,11 +177,11 @@ data NoCoer g where
     NCRet :: NoCoer g -> NoCoer (ERet a : g)
     NCTypeR :: NoCoer g -> NoCoer (ETypeR d : g)
 
--- | A context containing only size type variables @EType (KTy TSize)@.
+-- | A context containing only size type variables @EType (KVal TSize)@.
 type SizeOnlyCtx :: List Entry -> Type
 data SizeOnlyCtx g where
     SCNil :: SizeOnlyCtx []
-    SCCons :: SizeOnlyCtx g -> SizeOnlyCtx (EType (KTy TSize) : g)
+    SCCons :: SizeOnlyCtx g -> SizeOnlyCtx (EType (KVal TSize) : g)
 
 -- | Every size-only context is coercion-free.
 sizeOnlyNoCoer :: SizeOnlyCtx g -> NoCoer g
@@ -192,9 +196,8 @@ sizeOnlyRelCtxNoCoer (SCCons sc) = NCTypeR (sizeOnlyRelCtxNoCoer sc)
 -- | Making a coercion-free context relevant keeps it coercion-free.
 relNoCoer :: foreach (g :: List Entry) -> NoCoer g -> NoCoer (relCtx g)
 relNoCoer [] NCNil = NCNil
-relNoCoer (EType KType : g) (NCType nc) = NCType (relNoCoer g nc)
-relNoCoer (EType (KUnboxed _) : g) (NCType nc) = NCType (relNoCoer g nc)
-relNoCoer (EType (KTy _) : g) (NCType nc) = NCTypeR (relNoCoer g nc)
+relNoCoer (EType (KTy KClassSort _) : g) (NCType nc) = NCType (relNoCoer g nc)
+relNoCoer (EType (KTy (KClassVal _) _) : g) (NCType nc) = NCTypeR (relNoCoer g nc)
 relNoCoer (EType (KFun _ _ _) : g) (NCType nc) = NCType (relNoCoer g nc)
 relNoCoer (EType (KCoFun _ _ _) : g) (NCType nc) = NCType (relNoCoer g nc)
 relNoCoer (ETerm _ : g) (NCTerm nc) = NCTerm (relNoCoer g nc)
@@ -213,8 +216,8 @@ sizeOnlyNoRet [] SCNil l = case l of {}
 sizeOnlyNoRet (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
     Is (ERet _) -> sizeOnlyNoRet g' sc l'
 
--- | Every type variable in a size-only context has kind @KTy TSize@.
-sizeOnlyTypeLookup :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (EType k) -> k :~: KTy TSize
+-- | Every type variable in a size-only context has kind @KVal TSize@.
+sizeOnlyTypeLookup :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (EType k) -> k :~: KVal TSize
 sizeOnlyTypeLookup [] SCNil l = case l of {}
 sizeOnlyTypeLookup (_ : _) (SCCons _) EHere = Refl
 sizeOnlyTypeLookup (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
@@ -524,9 +527,8 @@ lookupWk g ins@(InsS _) l = case lookupWkWith g ins l of
 
 -- | 'relEntry' commutes with a shift. See Note [Relevance in types] in "DHCore.Dep.Typing".
 relShiftEntry :: forall (c :: Nat). foreach (en :: Entry) -> relEntry (shiftEntry c en) :~: shiftEntry c (relEntry en)
-relShiftEntry (EType KType) = Refl
-relShiftEntry (EType (KUnboxed _)) = Refl
-relShiftEntry (EType (KTy _)) = Refl
+relShiftEntry (EType (KTy KClassSort _)) = Refl
+relShiftEntry (EType (KTy (KClassVal _) _)) = Refl
 relShiftEntry (EType (KFun _ _ _)) = Refl
 relShiftEntry (EType (KCoFun _ _ _)) = Refl
 relShiftEntry (ETerm _) = Refl
@@ -539,9 +541,8 @@ relShiftEntry (ESizeSub _ _) = Refl
 
 -- | 'relEntry' commutes with a substitution.
 relSubstEntry :: foreach (c :: Nat) (s :: Repl) (en :: Entry) -> relEntry (substEntry c s en) :~: substEntry c s (relEntry en)
-relSubstEntry _ _ (EType KType) = Refl
-relSubstEntry _ _ (EType (KUnboxed _)) = Refl
-relSubstEntry _ _ (EType (KTy _)) = Refl
+relSubstEntry _ _ (EType (KTy KClassSort _)) = Refl
+relSubstEntry _ _ (EType (KTy (KClassVal _) _)) = Refl
 relSubstEntry _ _ (EType (KFun _ _ _)) = Refl
 relSubstEntry _ _ (EType (KCoFun _ _ _)) = Refl
 relSubstEntry _ _ (ETerm _) = Refl
@@ -590,14 +591,13 @@ type Relax :: List Entry -> List Entry -> Type
 data Relax g g' where
     RNil :: Relax [] []
     RSame :: Relax g g' -> Relax (en : g) (en : g')
-    RRel :: Relax g g' -> Relax (EType (KTy a) : g) (ETypeR a : g')
+    RRel :: Relax g g' -> Relax (EType (KTy (KClassVal h) a) : g) (ETypeR a : g')
 
 -- | A context relaxes to its relevant form.
 relaxAll :: foreach (g :: List Entry) -> Relax g (relCtx g)
 relaxAll [] = RNil
-relaxAll (EType KType : g) = RSame (relaxAll g)
-relaxAll (EType (KUnboxed _) : g) = RSame (relaxAll g)
-relaxAll (EType (KTy _) : g) = RRel (relaxAll g)
+relaxAll (EType (KTy KClassSort _) : g) = RSame (relaxAll g)
+relaxAll (EType (KTy (KClassVal _) _) : g) = RRel (relaxAll g)
 relaxAll (EType (KFun _ _ _) : g) = RSame (relaxAll g)
 relaxAll (EType (KCoFun _ _ _) : g) = RSame (relaxAll g)
 relaxAll (ETerm _ : g) = RSame (relaxAll g)
@@ -620,7 +620,7 @@ relaxRel (RRel r) = case relaxRel r of
 type RelaxLookup :: List Entry -> Nat -> Entry -> Type
 data RelaxLookup g' x en where
     RLSame :: LookupEntry g' x en -> RelaxLookup g' x en
-    RLRel :: LookupEntry g' x (ETypeR a) -> RelaxLookup g' x (EType (KTy a))
+    RLRel :: LookupEntry g' x (ETypeR a) -> RelaxLookup g' x (EType (KTy (KClassVal h) a))
 
 -- | A lookup moves to a relaxed context.
 lookupRelax :: Relax g g' -> LookupEntry g x en -> RelaxLookup g' x en
@@ -686,8 +686,10 @@ typeOfD _ _ ESizeInfty TySizeInfty = Is TExtSize
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
 typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
-typeOfD sig g (ELam tm mp a body) (TyLam _ _ d _) = case typeOfD sig (ETerm a : g) body d of
-    Is b -> Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+typeOfD sig g (ELam tm mp a body) (TyLam _ _ ka d _ (RuntimeType _ kb)) = case kindOfD sig g a ka of
+    Is (KTy KClassSort h1) -> case typeOfD sig (ETerm a : g) body d of
+        Is b -> case kindOfD sig g (lowerTy b) kb of
+            Is (KTy KClassSort h2) -> Is (TArr tm (TTm (EMatch Unmatchable)) mp h1 h2 a (lowerTy b))
 typeOfD sig g (ELamR tm vis mp a body) (TyLamR _ _ _ d) = case typeOfD sig (ERet a : g) body d of
     Is b -> Is (mkRetFun tm vis mp a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
@@ -716,16 +718,8 @@ typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df)
     Is b -> Is (instCo b co)
 typeOfD sig g (ECoAppR f co) (TyCoAppR df _) = case rcoArrBody (typeOfD sig g f df) of
     Is b -> Is (instRCo b co)
-typeOfD sig g (ECast _ co) (TyCastPrim _ d) = case coEnds sig g co d of
-    Is2 _ t -> Is t
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     Is2 _ t2 -> Is t2
-typeOfD sig g (ECast _ co) (TyCastSolo _ d _) = case coEnds sig g co d of
-    Is2 _ t -> Is t
-typeOfD sig g (ECastR _ co) (TyCastRSolo _ d _) = case rcoEnds sig g co d of
-    Is2 _ t -> Is t
-typeOfD sig g (ECastR _ rco) (TyCastRPrim _ d) = case rcoEnds sig g rco d of
-    Is2 _ t -> Is t
 typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
     Is2 _ t2 -> Is t2
 typeOfD sig g (ESubMult _ sc) (TySubMult _ dsc) = case subMultEnds sig g sc dsc of
@@ -735,8 +729,14 @@ typeOfD _ _ (ECaseMatch _ r _ _) TyCaseMatch{} = Is r
 typeOfD sig g (ESolo e) (TySolo _ de) = case typeOfD sig g e de of
     Is a -> Is (TSolo a)
 typeOfD sig g (ECaseSolo _ arm) (TyCaseSolo _ _ darm _) = case typeOfD sig g arm darm of
-    Is (TArr _ _ _ _ r) -> Is r
+    Is (TArr _ _ _ _ _ _ r) -> Is r
 typeOfD _ _ (EIntAdd _ _ _) TyIntAdd{} = Is (TPrim PInt)
+typeOfD _ _ (EPrimOp1 _ op _) TyPrimOp1{} = Is (TPrim (primOp1ResTy op))
+typeOfD _ _ (EPrimOp2 _ op _ _) TyPrimOp2{} = Is (TPrim (primOp2ResTy op))
+typeOfD _ _ (EUTuple rs ts _) TyUTuple{} = Is (TUnboxedTuple rs ts)
+typeOfD _ _ (ECaseUTuple _ r _) TyCaseUTuple{} = Is r
+typeOfD _ _ (EUSum rs ts _ _) TyUSum{} = Is (TUnboxedSum rs ts)
+typeOfD _ _ (ECaseUSum _ r _) TyCaseUSum{} = Is r
 typeOfD _ _ (ECaseLit _ r _ _ _) TyCaseLit{} = Is r
 typeOfD _ _ (ECase _ _ r _) TyCase{} = Is r
 typeOfD _ _ (ECaseR _ _ _ _ r _) TyCaseR{} = Is r
@@ -759,49 +759,62 @@ typeOfD sig g (ECoerceSize _ sc) (TyCoerceSize _ dsc) = case sizeSubEnds sig g s
 typeOfD _ _ (ECloseCo tgt _) TyCloseCo{} = Is (closeCoInftyTy tgt)
 typeOfD sig _ (ETy (TFam _ args)) (TyIdxFamily l _ _) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) -> Is (substParams (revTys args) res)
-typeOfD _ _ (ETy _) d = case d of {}
+typeOfD sig g (ETy t) (TyRepIndex _ kt) = case kindOfD sig g t kt of
+    Is (KTy (KClassVal _) a) -> Is a
 
 -- | The kind of a type, from its kinding derivation.
 kindOfD :: foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> HasKind sig g t k -> Is k
-kindOfD _ g (TVar _) (KVarT l) = case entryAt g l of
+kindOfD _ g (TVar _) (KVarT l _) = case entryAt g l of
     Is (EType k) -> Is k
-kindOfD _ g (TVar _) (KVarTR l) = case entryAt g l of
-    Is (ETypeR a) -> Is (KTy a)
-kindOfD _ g (TVar _) (KVarR l) = case entryAt g l of
-    Is (ERet a) -> Is (KTy a)
-kindOfD _ g (TVar _) (KVarO l) = case entryAt g l of
-    Is (ETerm a) -> Is (KTy a)
-kindOfD _ _ TMatchability KMatchability = Is KType
-kindOfD _ _ TMultiplicity KMultiplicity = Is KType
-kindOfD _ _ TMultOne KMultOne = Is (KTy TMultiplicity)
-kindOfD _ _ TMultMany KMultMany = Is (KTy TMultiplicity)
-kindOfD _ _ (TMultMul _ _) KMultMul{} = Is (KTy TMultiplicity)
-kindOfD _ _ TSize KSize = Is KType
-kindOfD _ _ TExtSize KExtSize = Is KType
-kindOfD _ _ TSize0 KSize0 = Is (KTy TSize)
-kindOfD _ _ (TSizeUp _) KSizeUp{} = Is (KTy TSize)
-kindOfD _ _ (TSizeMax _ _) KSizeMax{} = Is (KTy TSize)
-kindOfD _ _ (TSizeFin _) KSizeFin{} = Is (KTy TExtSize)
-kindOfD _ _ TSizeInfty KSizeInfty = Is (KTy TExtSize)
-kindOfD _ _ (TSizeLt _ _ _) KSizeLt{} = Is (KUnboxed ZeroBitRep)
-kindOfD _ _ (TSizeLe _ _ _) KSizeLe{} = Is (KUnboxed ZeroBitRep)
-kindOfD _ _ (TSizeSub _ _) KSizeSub{} = Is (KUnboxed ZeroBitRep)
-kindOfD _ _ (TDelayed _ _ _ _) KDelayed{} = Is KType
-kindOfD _ _ (TSizeArr _ _) KSizeArr{} = Is KType
-kindOfD _ _ (TArr _ _ _ _ _) KArr{} = Is KType
-kindOfD _ _ (TSolo _) KSolo{} = Is (KUnboxed LiftedSoloRep)
-kindOfD _ _ (TArr _ _ _ _ _) KArrSolo{} = Is KType
-kindOfD _ _ (TArr _ _ _ _ _) KArrPrim{} = Is KType
-kindOfD _ _ (TAll _ _ _ _) KAll{} = Is KType
-kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
-kindOfD _ _ (TPi _ _ _ _ _) KPi{} = Is KType
-kindOfD _ _ (TCoArr _ _ _ _ _) KCoArr{} = Is KType
-kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
+kindOfD sig g (TVar _) (KVarTR l (RuntimeType _ ha)) = case entryAt g l of
+    Is (ETypeR a) -> case kindOfD sig (relCtx g) a ha of
+        Is (KTy KClassSort h) -> Is (KTy (KClassVal h) a)
+kindOfD sig g (TVar _) (KVarR l (RuntimeType _ ha)) = case entryAt g l of
+    Is (ERet a) -> case kindOfD sig (relCtx g) a ha of
+        Is (KTy KClassSort h) -> Is (KTy (KClassVal h) a)
+kindOfD sig g (TVar _) (KVarO l (RuntimeType _ ha)) = case entryAt g l of
+    Is (ETerm a) -> case kindOfD sig (relCtx g) a ha of
+        Is (KTy KClassSort h) -> Is (KTy (KClassVal h) a)
+kindOfD _ _ (TTypeHead _ _) KTypeHead{} = Is (KTy KClassSort TSort)
+kindOfD _ _ TLevity KLevity = Is kType
+kindOfD _ _ (TLevVal _) KLevVal = Is (kVal TLevity)
+kindOfD _ _ TRuntimeRep KRuntimeRep = Is kType
+kindOfD _ _ (TRepBoxed _) KRepBoxed{} = Is (kVal TRuntimeRep)
+kindOfD _ _ (TRepScalar _) KRepScalar = Is (kVal TRuntimeRep)
+kindOfD _ _ (TRepTuple _) KRepTuple{} = Is (kVal TRuntimeRep)
+kindOfD _ _ (TRepSum _) KRepSum{} = Is (kVal TRuntimeRep)
+kindOfD _ _ (TStatePrim _) KStatePrim{} = Is (KTy KClassSort (TTypeHead SortType (TRepTuple [])))
+kindOfD _ _ (TUnboxedTuple rs _) KUTuple{} = Is (KTy KClassSort (TTypeHead SortType (TRepTuple rs)))
+kindOfD _ _ (TUnboxedSum rs _) KUSum{} = Is (KTy KClassSort (TTypeHead SortType (TRepSum rs)))
+kindOfD _ _ TMatchability KMatchability = Is kType
+kindOfD _ _ TMultiplicity KMultiplicity = Is kType
+kindOfD _ _ TMultOne KMultOne = Is (kVal TMultiplicity)
+kindOfD _ _ TMultMany KMultMany = Is (kVal TMultiplicity)
+kindOfD _ _ (TMultMul _ _) KMultMul{} = Is (kVal TMultiplicity)
+kindOfD _ _ TSize KSize = Is kType
+kindOfD _ _ TExtSize KExtSize = Is kType
+kindOfD _ _ TSize0 KSize0 = Is (kVal TSize)
+kindOfD _ _ (TSizeUp _) KSizeUp{} = Is (kVal TSize)
+kindOfD _ _ (TSizeMax _ _) KSizeMax{} = Is (kVal TSize)
+kindOfD _ _ (TSizeFin _) KSizeFin{} = Is (kVal TExtSize)
+kindOfD _ _ TSizeInfty KSizeInfty = Is (kVal TExtSize)
+kindOfD _ _ (TSizeLt _ _ _) KSizeLt{} = Is (kConstraintRep (TRepTuple []))
+kindOfD _ _ (TSizeLe _ _ _) KSizeLe{} = Is (kConstraintRep (TRepTuple []))
+kindOfD _ _ (TSizeSub _ _) KSizeSub{} = Is (kConstraintRep (TRepTuple []))
+kindOfD _ _ (TDelayed _ _ _ _) KDelayed{} = Is kType
+kindOfD _ _ (TSizeArr _ _) KSizeArr{} = Is kType
+kindOfD _ _ (TArr _ _ _ _ _ _ _) KArr{} = Is kType
+kindOfD _ _ (TSolo _) KSolo{} = Is (kTypeRep (TRepTuple [TRepBoxed (TLevVal LevLifted)]))
+kindOfD _ _ (TAll _ _ _ _) KAll{} = Is kType
+kindOfD _ _ (TExists _ _ _) KExists{} = Is kType
+kindOfD _ _ (TPi _ _ _ _ _) KPi{} = Is kType
+kindOfD _ _ (TCoArr _ _ _ _ _) KCoArr{} = Is kType
+kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is kType
 kindOfD sig g (THidden p) (KHidden _ dp) = case typeOfD sig (relCtx g) p dp of Is (TExists _ k _) -> Is k
-kindOfD _ _ (TFam _ _) (KFamily _ _) = Is KType
+kindOfD _ _ (TFam _ _) (KFamily _ _) = Is kType
 kindOfD sig _ (TFam _ args) (KIdxFamily l _ _) = case lookupVal sig l of
-    Is (MkIdxFamilyDecl _ res _ _) -> Is (KTy (substParams (revTys args) res))
-kindOfD _ _ (TPrim p) KPrim = Is (KUnboxed (primRep p))
+    Is (MkIdxFamilyDecl _ res _ _) -> Is (kVal (substParams (revTys args) res))
+kindOfD _ _ (TPrim p) KPrim = Is (KTy KClassSort (TTypeHead SortType (primRepTy p)))
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
     Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
 kindOfD sig g (TApp f a) (KApp hf _ _) = case kindOfD sig g f hf of
@@ -810,9 +823,10 @@ kindOfD sig g (TCApp f co) (KCApp hf _ _) = case kindOfD sig g f hf of
     Is (KCoFun _ _ k) -> Is (substKind Zero (coerRepl co) k)
 kindOfD sig g (TCast _ kco) (KCast _ _ hkco) = case kcoEnds sig g kco hkco of
     Is2 _ k2 -> Is k2
-kindOfD _ _ (TPro d _ ts _) KPro{} = Is (KTy (tConApp d ts))
-kindOfD sig g (TTm e) (KTm de _) = case typeOfD sig (relCtx g) e de of
-    Is a -> Is (KTy a)
+kindOfD _ _ (TPro d _ ts _) KPro{} = Is (kVal (tConApp d ts))
+kindOfD sig g (TTm e) (KTm de (RuntimeType _ ha) _) = case typeOfD sig (relCtx g) e de of
+    Is a -> case kindOfD sig (relCtx g) a ha of
+        Is (KTy KClassSort h) -> Is (KTy (KClassVal h) a)
 
 -- | Extract a retained payload from a 'Just' equality.
 justVal :: forall t. foreach (m :: Maybe Ty) -> m :~: Just t -> Is t
@@ -824,15 +838,11 @@ slotAtVal :: foreach (slots :: List Slot) -> SlotAt slots k f r -> Is f
 slotAtVal [] sa = case sa of {}
 slotAtVal (s : slots) sa = case s of
     SEx k -> case k of
-        KType -> case sa of
+        KTy KClassSort h -> case sa of
             SAExTThere sa' -> slotAtVal slots sa'
-            SAExArrHere hk -> case hk of {}
-            SAExArrThere hk _ -> case hk of {}
-        KUnboxed _ -> case sa of
-            SAExUThere sa' -> slotAtVal slots sa'
-            SAExArrHere hk -> case hk of {}
-            SAExArrThere hk _ -> case hk of {}
-        KTy f -> case sa of
+            SAExArrHere _ -> Is (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort h) unitBody)
+            SAExArrThere _ sa' -> slotAtVal slots sa'
+        KTy (KClassVal _) f -> case sa of
             SAExKHere -> Is f
             SAExKThere sa' -> slotAtVal slots sa'
             SAExArrHere hk -> case hk of {}
@@ -869,8 +879,12 @@ kcoEnds sig g (KCoSym kc) (KCSym d) = case kcoEnds sig g kc d of
 kcoEnds sig g (KCoTrans kc1 kc2) (KCTrans d1 d2) = case kcoEnds sig g kc1 d1 of
     Is2 k1 _ -> case kcoEnds sig g kc2 d2 of
         Is2 _ k3 -> Is2 k1 k3
-kcoEnds sig g (KCoTy co) (KCTy _ _ d) = case coEnds sig g co d of
-    Is2 a1 a2 -> Is2 (KTy a1) (KTy a2)
+kcoEnds sig g (KCoTy co) (KCTy (WfKTy _ ka1) (WfKTy _ ka2) d) = case coEnds sig g co d of
+    Is2 a1 a2 -> case kindOfD sig g a1 ka1 of
+        Is (KTy KClassSort h1) -> case kindOfD sig g a2 ka2 of
+            Is (KTy KClassSort h2) -> Is2 (KTy (KClassVal h1) a1) (KTy (KClassVal h2) a2)
+kcoEnds sig g (KCoTy co) (KCTySort _ _ d) = case coEnds sig g co d of
+    Is2 h1 h2 -> Is2 (KTy KClassSort h1) (KTy KClassSort h2)
 kcoEnds sig g (KCoFunK cm kc1 kc2) (KCFun _ dm _ _ dk1 _ _ _ _ _ _ dk2) = case coEnds sig g cm dm of
     Is2 m1 m2 -> case kcoEnds sig g kc1 dk1 of
         Is2 k1a k2a -> case kcoEnds sig (EType k1a : g) kc2 dk2 of
@@ -947,10 +961,14 @@ coEnds sig g (CoSelMultR rco) (CSelMultR v1 v2 d) = case rcoEnds sig g rco d of
     Is2 t1 t2 -> case funMult t1 v1 of
         Is mp1 -> case funMult t2 v2 of
             Is mp2 -> Is2 mp1 mp2
-coEnds sig g (CoArr tm mf cpi c1 c2) (CArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
+coEnds sig g (CoArr tm mf cpi c1 c2) (CArr _ dpi _ _ d1 (RuntimeType _ ka1) (RuntimeType _ ka2) d2 (RuntimeType _ kb1) (RuntimeType _ kb2)) = case coEnds sig g cpi dpi of
     Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
         Is2 a1 a2 -> case coEnds sig g c2 d2 of
-            Is2 b1 b2 -> Is2 (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
+            Is2 b1 b2 -> case kindOfD sig g a1 ka1 of
+                Is (KTy KClassSort h1) -> case kindOfD sig g a2 ka2 of
+                    Is (KTy KClassSort h1') -> case kindOfD sig g b1 kb1 of
+                        Is (KTy KClassSort h2) -> case kindOfD sig g b2 kb2 of
+                            Is (KTy KClassSort h2') -> Is2 (TArr tm mf mp1 h1 h2 a1 b1) (TArr tm mf mp2 h1' h2' a2 b2)
 coEnds sig g (CoAll tm mf k co) (CAll _ _ _ _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 coEnds sig g (CoAllD tm cm kco cb) (CAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
@@ -982,8 +1000,8 @@ coEnds sig g (CoDom co) (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> case funParts t1 v1 of
         Is2 a1 _ -> case funParts t2 v2 of
             Is2 a2 _ -> Is2 a1 a2
-coEnds sig g (CoCod co) (CCod d _ _ _) = case coEnds sig g co d of
-    Is2 (TArr _ _ _ _ b1) (TArr _ _ _ _ b2) -> Is2 b1 b2
+coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
+    Is2 (TArr _ _ _ _ _ _ b1) (TArr _ _ _ _ _ _ b2) -> Is2 b1 b2
 coEnds sig g (CoInst co arg) (CInst d darg _ _) = case coEnds sig g co d of
     Is2 (TAll _ _ _ b1) (TAll _ _ _ b2) -> case coEnds sig g arg darg of
         Is2 t1 t2 -> Is2 (instTy b1 t1) (instTy b2 t2)
@@ -1026,8 +1044,10 @@ coEnds sig g (CoCoArrL rco) (CCoArrL r) = case rcoEnds sig g rco r of
 coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
     Is2 (TCoArr _ _ _ t1 _) (TCoArr _ _ _ t2 _) -> Is2 t1 t2
 coEnds sig g (CoKindDom kco) (CKindDom dk) = case kcoEnds sig g kco dk of
-    Is2 (KTy a1) (KTy a2) -> Is2 a1 a2
-coEnds sig g (CoLam tm mp ca cb) (CLam _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 (KTy (KClassVal _) a1) (KTy (KClassVal _) a2) -> Is2 a1 a2
+coEnds sig g (CoKindDom kco) (CKindDomSort dk) = case kcoEnds sig g kco dk of
+    Is2 (KTy KClassSort h1) (KTy KClassSort h2) -> Is2 h1 h2
+coEnds sig g (CoLam tm mp ca cb) (CLam _ da _ _ _ _ db _ _ _ _ _ _) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
         Is2 u1 u2 -> Is2 (TTm (ELam tm mp a1 (unreflect u1))) (TTm (ELam tm mp a2 (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoLamR tm vl vr mp ca cb) (CLamR _ _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
@@ -1049,6 +1069,52 @@ coEnds sig g (CoLet mp ca ce cb) (CLet _ da _ _ de _ _ db _ _ _ _ _ _) = case co
             Is2 u1 u2 -> Is2 (TTm (ELet mp a1 (unreflect v1) (unreflect u1))) (TTm (ELet mp a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoAbsurd dr c1 c2) (CAbsurd ddr _ _ _ _ _ _) = case coEnds sig g dr ddr of
     Is2 r1 r2 -> Is2 (TTm (EAbsurd r1 c1)) (TTm (EAbsurd r2 c2))
+coEnds sig g (CoTypeHead s cr) (CTypeHead d _ _) = case coEnds sig g cr d of
+    Is2 r1 r2 -> Is2 (TTypeHead s r1) (TTypeHead s r2)
+coEnds sig g (CoTypeHeadRep co) (CTypeHeadRep d) = case coEnds sig g co d of
+    Is2 (TTypeHead _ r1) (TTypeHead _ r2) -> Is2 r1 r2
+coEnds sig g (CoRepBoxed cl) (CRepBoxed d _ _) = case coEnds sig g cl d of
+    Is2 l1 l2 -> Is2 (TRepBoxed l1) (TRepBoxed l2)
+coEnds sig g (CoRepBoxedLev co) (CRepBoxedLev d) = case coEnds sig g co d of
+    Is2 (TRepBoxed l1) (TRepBoxed l2) -> Is2 l1 l2
+coEnds sig g (CoRepTuple cs) (CRepTuple ds _ _) = case coEndsArgs sig g cs ds of
+    Is2 rs1 rs2 -> Is2 (TRepTuple rs1) (TRepTuple rs2)
+coEnds sig g (CoRepTupleNth _ co) (CRepTupleNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TRepTuple rs1) (TRepTuple rs2) -> case lookupVal rs1 l1 of
+        Is r1 -> case lookupVal rs2 l2 of
+            Is r2 -> Is2 r1 r2
+coEnds sig g (CoRepSum cs) (CRepSum ds _ _) = case coEndsArgs sig g cs ds of
+    Is2 rs1 rs2 -> Is2 (TRepSum rs1) (TRepSum rs2)
+coEnds sig g (CoRepSumNth _ co) (CRepSumNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TRepSum rs1) (TRepSum rs2) -> case lookupVal rs1 l1 of
+        Is r1 -> case lookupVal rs2 l2 of
+            Is r2 -> Is2 r1 r2
+coEnds sig g (CoStatePrim cs) (CStatePrim d _ _) = case coEnds sig g cs d of
+    Is2 s1 s2 -> Is2 (TStatePrim s1) (TStatePrim s2)
+coEnds sig g (CoStatePrimDom co) (CStatePrimDom d) = case coEnds sig g co d of
+    Is2 (TStatePrim s1) (TStatePrim s2) -> Is2 s1 s2
+coEnds sig g (CoUTuple crs cts) (CUTuple drs dts _ _) = case coEndsArgs sig g crs drs of
+    Is2 rs1 rs2 -> case coEndsArgs sig g cts dts of
+        Is2 ts1 ts2 -> Is2 (TUnboxedTuple rs1 ts1) (TUnboxedTuple rs2 ts2)
+coEnds sig g (CoUTupleRepNth _ co) (CUTupleRepNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TUnboxedTuple rs1 _) (TUnboxedTuple rs2 _) -> case lookupVal rs1 l1 of
+        Is r1 -> case lookupVal rs2 l2 of
+            Is r2 -> Is2 r1 r2
+coEnds sig g (CoUTupleElemNth _ co) (CUTupleElemNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TUnboxedTuple _ ts1) (TUnboxedTuple _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
+coEnds sig g (CoUSum crs cts) (CUSum drs dts _ _) = case coEndsArgs sig g crs drs of
+    Is2 rs1 rs2 -> case coEndsArgs sig g cts dts of
+        Is2 ts1 ts2 -> Is2 (TUnboxedSum rs1 ts1) (TUnboxedSum rs2 ts2)
+coEnds sig g (CoUSumRepNth _ co) (CUSumRepNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TUnboxedSum rs1 _) (TUnboxedSum rs2 _) -> case lookupVal rs1 l1 of
+        Is r1 -> case lookupVal rs2 l2 of
+            Is r2 -> Is2 r1 r2
+coEnds sig g (CoUSumElemNth _ co) (CUSumElemNth d l1 l2) = case coEnds sig g co d of
+    Is2 (TUnboxedSum _ ts1) (TUnboxedSum _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
 coEnds sig g (CoSizeUp co) (CSizeUp d _ _) = case coEnds sig g co d of
     Is2 i1 i2 -> Is2 (TSizeUp i1) (TSizeUp i2)
 coEnds sig g (CoSizeUpDom co) (CSizeUpDom d) = case coEnds sig g co d of
@@ -1125,10 +1191,12 @@ rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
         MkNewDecl _ rep -> Is2 (tConApp d ts) (substParams (revTys ts) rep)
-rcoEnds sig g (RCoArr tm mf cpi r1 r2) (RCArr _ dpi _ _ d1 _ _ d2 _ _) = case coEnds sig g cpi dpi of
+rcoEnds sig g (RCoArr tm mf cpi r1 r2) (RCArr _ dpi _ _ d1 (RuntimeType _ ka1) _ d2 (RuntimeType _ kb1) _) = case coEnds sig g cpi dpi of
     Is2 mp1 mp2 -> case rcoEnds sig g r1 d1 of
         Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
-            Is2 b1 b2 -> Is2 (TArr tm mf mp1 a1 b1) (TArr tm mf mp2 a2 b2)
+            Is2 b1 b2 -> case kindOfD sig g a1 ka1 of
+                Is (KTy KClassSort h1) -> case kindOfD sig g b1 kb1 of
+                    Is (KTy KClassSort h2) -> Is2 (TArr tm mf mp1 h1 h2 a1 b1) (TArr tm mf mp2 h1 h2 a2 b2)
 rcoEnds sig g (RCoAll tm mf k r) (RCAll _ _ _ _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 rcoEnds sig g (RCoAllD tm cm kco rb) (RCAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
@@ -1157,11 +1225,11 @@ rcoEnds sig g (RCoFunInst r e) (RCFunInst v1 v2 d _) = case rcoEnds sig g r d of
         Is2 _ b1 -> case funParts t2 v2 of
             Is2 _ b2 -> Is2 (instTm b1 (ECastR e (RCoSym (RCoFunDom r)))) (instTm b2 e)
 rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
-    Is2 (TArr _ _ _ a1 _) (TArr _ _ _ a2 _) -> Is2 a1 a2
+    Is2 (TArr _ _ _ _ _ a1 _) (TArr _ _ _ _ _ a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoSoloField r) (RCSoloField _ _ d) = case rcoEnds sig g r d of
     Is2 (TSolo a) (TSolo b) -> Is2 a b
 rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
-    Is2 (TArr _ _ _ _ b1) (TArr _ _ _ _ b2) -> Is2 b1 b2
+    Is2 (TArr _ _ _ _ _ _ b1) (TArr _ _ _ _ _ _ b2) -> Is2 b1 b2
 rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ _ b1) (TAll _ _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
@@ -1204,6 +1272,25 @@ rcoEnds sig g (RCoSizeArr c1 r2) (RCSizeArr d1 d2 _ _ _ _) = case coEnds sig g c
         Is2 b1 b2 -> Is2 (TSizeArr p1 b1) (TSizeArr p2 b2)
 rcoEnds sig g (RCoSizeArrCod rco) (RCSizeArrCod d) = case rcoEnds sig g rco d of
     Is2 (TSizeArr _ b1) (TSizeArr _ b2) -> Is2 b1 b2
+rcoEnds sig g (RCoUTuple rs rcos) (RCUTuple drcos _ _) = case rcoListEnds sig g rcos drcos of
+    Is2 ts1 ts2 -> Is2 (TUnboxedTuple rs ts1) (TUnboxedTuple rs ts2)
+rcoEnds sig g (RCoUTupleElem _ rco) (RCUTupleElem d l1 l2) = case rcoEnds sig g rco d of
+    Is2 (TUnboxedTuple _ ts1) (TUnboxedTuple _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
+rcoEnds sig g (RCoUSum rs rcos) (RCUSum drcos _ _) = case rcoListEnds sig g rcos drcos of
+    Is2 ts1 ts2 -> Is2 (TUnboxedSum rs ts1) (TUnboxedSum rs ts2)
+rcoEnds sig g (RCoUSumElem _ rco) (RCUSumElem d l1 l2) = case rcoEnds sig g rco d of
+    Is2 (TUnboxedSum _ ts1) (TUnboxedSum _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
+
+-- | 'rcoEnds' on each coercion of a list.
+rcoListEnds :: foreach (sig :: Sig) (g :: List Entry) (rcos :: List RCo) -> RCoList sig g rcos ts1 ts2 -> Is2 ts1 ts2
+rcoListEnds _ _ [] RCoListNil = Is2 [] []
+rcoListEnds sig g (rco : rcos) (RCoListCons d rest) = case rcoEnds sig g rco d of
+    Is2 t1 t2 -> case rcoListEnds sig g rcos rest of
+        Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
 rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> Is2 ts1 ts2
@@ -1220,10 +1307,14 @@ rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds
 -- | The two types of a directed sub-multiplicity coercion, from its derivation.
 subMultEnds :: foreach (sig :: Sig) (g :: List Entry) (sc :: SubMultCo) -> SubMultHas sig g sc t1 t2 -> Is2 t1 t2
 subMultEnds _ _ (SMCoRefl t) SMRefl = Is2 t t
-subMultEnds _ _ (SMCoOne tm mf w a b) (SMOne _ _ _ _) = Is2 (TArr tm mf TMultOne a b) (TArr tm mf w a b)
-subMultEnds sig g (SMCoArr tm mf mp sc1 sc2) (SMArr _ _ _ _ _ _ d1 d2) = case subMultEnds sig g sc1 d1 of
+subMultEnds sig g (SMCoOne tm mf w a b) (SMOne _ _ (RuntimeType _ ka) rt) = case kindOfD sig g a ka of
+    Is (KTy KClassSort h1) -> case kindOfD sig g b (runtimeTypeKind rt) of
+        Is (KTy KClassSort h2) -> Is2 (TArr tm mf TMultOne h1 h2 a b) (TArr tm mf w h1 h2 a b)
+subMultEnds sig g (SMCoArr tm mf mp sc1 sc2) (SMArr _ _ (RuntimeType _ ka1) _ rt1 _ d1 d2) = case subMultEnds sig g sc1 d1 of
     Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
-        Is2 b1 b2 -> Is2 (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
+        Is2 b1 b2 -> case kindOfD sig g a1 ka1 of
+            Is (KTy KClassSort h1) -> case kindOfD sig g b1 (runtimeTypeKind rt1) of
+                Is (KTy KClassSort h2) -> Is2 (TArr tm mf mp h1 h2 a1 b1) (TArr tm mf mp h1 h2 a2 b2)
 subMultEnds sig g (SMCoAll tm mf k sc) (SMAll _ _ _ _ d) = case subMultEnds sig (EType k : g) sc d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 subMultEnds sig g (SMCoPi tm vis mp a sc) (SMPi _ _ _ _ _ _ d) = case subMultEnds sig (ERet a : g) sc d of
@@ -1308,7 +1399,7 @@ sizeSubEnds sig g (SubTrans s1 s2) (SSubTrans d1 d2) = case sizeSubEnds sig g s1
         Is2 _ c -> Is2 a c
 sizeSubEnds sig g (SubFun tm mf mp s1 s2) (SSubFun _ _ _ _ _ _ d1 d2) = case sizeSubEnds sig g s1 d1 of
     Is2 a2 a1 -> case sizeSubEnds sig g s2 d2 of
-        Is2 b1 b2 -> Is2 (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
+        Is2 b1 b2 -> Is2 (TArr tm mf mp TypeHeadLifted TypeHeadLifted a1 b1) (TArr tm mf mp TypeHeadLifted TypeHeadLifted a2 b2)
 sizeSubEnds sig g (SubDelay s i k f h _ _) (SSubDelay _ _ _ _ kf kh _ _) = case kindOfD sig g f kf of
     Is (KFun mf1 _ _) -> case kindOfD sig g h kh of
         Is (KFun mf2 _ _) -> Is2 (TDelayed s mf1 i f) (TDelayed s mf2 k h)
@@ -1361,18 +1452,27 @@ slotVal sig (LookupAlg ld alg) lc sa = case lookupVal sig ld of
                 Is (MkCon ss) -> case slotAtVal ss sa of
                     Is u -> Is2 ss u
 
--- | Retained parts of @TArr tm mf mp a b@.
+-- | Retained parts of @TArr tm mf mp h1 h2 a b@.
 type ArrParts :: Ty -> Type
 data ArrParts t where
-    ArrParts :: foreach (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> ArrParts (TArr tm mf mp a b)
+    ArrParts :: foreach (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> ArrParts (TArr tm mf mp h1 h2 a b)
 
--- | Extract @mf@, @mp@, @a@ and @b@ of @TArr tm mf mp a b@.
-arrParts :: Is (TArr tm mf mp a b) -> ArrParts (TArr tm mf mp a b)
-arrParts (Is (TArr _ mf mp a b)) = ArrParts mf mp a b
+-- | Retained parts of @TArr tm mf mp h1 h2 a b@ including both sort classifier heads.
+type ArrFullParts :: Ty -> Type
+data ArrFullParts t where
+    ArrFullParts :: foreach (mf :: Ty) (mp :: Ty) (h1 :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) -> ArrFullParts (TArr tm mf mp h1 h2 a b)
 
--- | Extract the termination mode of @TArr tm mf mp a b@.
-arrMode :: Is (TArr tm mf mp a b) -> Is tm
-arrMode (Is (TArr tm _ _ _ _)) = Is tm
+-- | Extract @mf@, @mp@, @a@ and @b@ of @TArr tm mf mp h1 h2 a b@.
+arrParts :: Is (TArr tm mf mp h1 h2 a b) -> ArrParts (TArr tm mf mp h1 h2 a b)
+arrParts (Is (TArr _ mf mp _ _ a b)) = ArrParts mf mp a b
+
+-- | Extract @mf@, @mp@, @h1@, @h2@, @a@ and @b@ of @TArr tm mf mp h1 h2 a b@.
+arrFullParts :: Is (TArr tm mf mp h1 h2 a b) -> ArrFullParts (TArr tm mf mp h1 h2 a b)
+arrFullParts (Is (TArr _ mf mp h1 h2 a b)) = ArrFullParts mf mp h1 h2 a b
+
+-- | Extract the termination mode of @TArr tm mf mp h1 h2 a b@.
+arrMode :: Is (TArr tm mf mp h1 h2 a b) -> Is tm
+arrMode (Is (TArr tm _ _ _ _ _ _)) = Is tm
 
 -- | Retained parts of @TPi tm vis mp a b@.
 type PiParts :: Ty -> Type
@@ -1435,12 +1535,12 @@ proParts :: Is (TPro d i ts fs) -> ProParts (TPro d i ts fs)
 proParts (Is (TPro d i ts fs)) = ProParts d i ts fs
 
 -- | The domain of a function type, as a retained value.
-arrDom :: Is (TArr tm mf mp a b) -> Is a
-arrDom (Is (TArr _ _ _ a _)) = Is a
+arrDom :: Is (TArr tm mf mp h1 h2 a b) -> Is a
+arrDom (Is (TArr _ _ _ _ _ a _)) = Is a
 
 -- | The result of a function type, as a retained value.
-arrResult :: Is (TArr tm mf mp a b) -> Is b
-arrResult (Is (TArr _ _ _ _ b)) = Is b
+arrResult :: Is (TArr tm mf mp h1 h2 a b) -> Is b
+arrResult (Is (TArr _ _ _ _ _ _ b)) = Is b
 
 -- | The domain of a dependent function type, as a retained value.
 piDom :: Is (TPi tm vis mp a b) -> Is a
@@ -1549,6 +1649,18 @@ tConSpineAccSound ::
 tConSpineAccSound (TCon _) _ Refl = Refl
 tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
 tConSpineAccSound (TVar _) _ eq = case eq of {}
+tConSpineAccSound TSort _ eq = case eq of {}
+tConSpineAccSound (TTypeHead _ _) _ eq = case eq of {}
+tConSpineAccSound TLevity _ eq = case eq of {}
+tConSpineAccSound (TLevVal _) _ eq = case eq of {}
+tConSpineAccSound TRuntimeRep _ eq = case eq of {}
+tConSpineAccSound (TRepBoxed _) _ eq = case eq of {}
+tConSpineAccSound (TRepScalar _) _ eq = case eq of {}
+tConSpineAccSound (TRepTuple _) _ eq = case eq of {}
+tConSpineAccSound (TRepSum _) _ eq = case eq of {}
+tConSpineAccSound (TStatePrim _) _ eq = case eq of {}
+tConSpineAccSound (TUnboxedTuple _ _) _ eq = case eq of {}
+tConSpineAccSound (TUnboxedSum _ _) _ eq = case eq of {}
 tConSpineAccSound TMatchability _ eq = case eq of {}
 tConSpineAccSound TMultiplicity _ eq = case eq of {}
 tConSpineAccSound TMultOne _ eq = case eq of {}
@@ -1570,7 +1682,7 @@ tConSpineAccSound (TPrim _) _ eq = case eq of {}
 tConSpineAccSound (TSolo _) _ eq = case eq of {}
 tConSpineAccSound (THidden _) _ eq = case eq of {}
 tConSpineAccSound (TFam _ _) _ eq = case eq of {}
-tConSpineAccSound (TArr _ _ _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TAll _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TExists _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TPi _ _ _ _ _) _ eq = case eq of {}
@@ -1785,7 +1897,7 @@ entryKindShift (ESizeSub _ _) = Refl
 funParts :: foreach (t :: Ty) -> FunView t tm mp a b -> Is2 a b
 funParts t fv = case fv of
     OrdinaryFun -> case t of
-        TArr _ _ _ a b -> Is2 a (shiftTy Zero b)
+        TArr _ _ _ _ _ a b -> Is2 a (shiftTy Zero b)
     RetainedFun -> case t of
         TPi _ _ _ a b -> Is2 a b
 
@@ -1793,7 +1905,7 @@ funParts t fv = case fv of
 funMult :: foreach (t :: Ty) -> FunView t tm mp a b -> Is mp
 funMult t fv = case fv of
     OrdinaryFun -> case t of
-        TArr _ _ mp _ _ -> Is mp
+        TArr _ _ mp _ _ _ _ -> Is mp
     RetainedFun -> case t of
         TPi _ _ mp _ _ -> Is mp
 
@@ -1801,6 +1913,6 @@ funMult t fv = case fv of
 funMode :: foreach (t :: Ty) -> FunView t tm mp a b -> Is tm
 funMode t fv = case fv of
     OrdinaryFun -> case t of
-        TArr tm _ _ _ _ -> Is tm
+        TArr tm _ _ _ _ _ _ -> Is tm
     RetainedFun -> case t of
         TPi tm _ _ _ _ -> Is tm

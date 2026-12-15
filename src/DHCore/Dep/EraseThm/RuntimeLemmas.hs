@@ -28,8 +28,9 @@ import DHCore.Dep.EraseThm.Runtime (
     substRTerms (..),
     substRVar (..),
  )
-import DHCore.Dep.Prim.IntAdd (IntWidth)
 import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.Prim.IntAdd (IntWidth)
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2)
 import DHCore.Dep.Syntax (SlotTag)
 import DHCore.Type (thick (..))
 import Data.Fin.Dependent (Fin (..))
@@ -64,6 +65,8 @@ data RTag
     | TRCase
     | TRCaseR
     | TRIntAdd IntWidth
+    | TRPrimOp1 IntWidth PrimOp1
+    | TRPrimOp2 IntWidth PrimOp2
     | TRCaseLit (List PrimLit)
     | TRLit PrimLit
     | TRLet
@@ -75,6 +78,8 @@ toDescR :: RTerm -> Tm1 RTag
 toDescR (RVar x) = DVar FZ x
 toDescR (RLam b) = DCon TRLam [AUnder (AOne (toDescR b))]
 toDescR (RIntAdd w f e) = DCon (TRIntAdd w) [AOne (toDescR f), AOne (toDescR e)]
+toDescR (RPrimOp1 w op e) = DCon (TRPrimOp1 w op) [AOne (toDescR e)]
+toDescR (RPrimOp2 w op f e) = DCon (TRPrimOp2 w op) [AOne (toDescR f), AOne (toDescR e)]
 toDescR (RApp f e) = DCon TRApp [AOne (toDescR f), AOne (toDescR e)]
 toDescR (RBox b) = DCon TRBox [AUnder (AOne (toDescR b))]
 toDescR (RUnbox e) = DCon TRUnbox [AOne (toDescR e)]
@@ -98,6 +103,8 @@ fromDescR :: Tm1 RTag -> RTerm
 fromDescR (DVar FZ x) = RVar x
 fromDescR (DCon TRLam [AUnder (AOne b)]) = RLam (fromDescR b)
 fromDescR (DCon (TRIntAdd w) [AOne f, AOne e]) = RIntAdd w (fromDescR f) (fromDescR e)
+fromDescR (DCon (TRPrimOp1 w op) [AOne e]) = RPrimOp1 w op (fromDescR e)
+fromDescR (DCon (TRPrimOp2 w op) [AOne f, AOne e]) = RPrimOp2 w op (fromDescR f) (fromDescR e)
 fromDescR (DCon TRApp [AOne f, AOne e]) = RApp (fromDescR f) (fromDescR e)
 fromDescR (DCon TRBox [AUnder (AOne b)]) = RBox (fromDescR b)
 fromDescR (DCon TRUnbox [AOne e]) = RUnbox (fromDescR e)
@@ -122,6 +129,8 @@ fromToR :: foreach (t :: RTerm) -> fromDescR (toDescR t) :~: t
 fromToR (RVar _) = Refl
 fromToR (RLam b) = case fromToR b of Refl -> Refl
 fromToR (RIntAdd _ f e) = case fromToR f of Refl -> case fromToR e of Refl -> Refl
+fromToR (RPrimOp1 _ _ e) = case fromToR e of Refl -> Refl
+fromToR (RPrimOp2 _ _ f e) = case fromToR f of Refl -> case fromToR e of Refl -> Refl
 fromToR (RApp f e) = case fromToR f of Refl -> case fromToR e of Refl -> Refl
 fromToR (RBox b) = case fromToR b of Refl -> Refl
 fromToR (RUnbox e) = case fromToR e of Refl -> Refl
@@ -150,6 +159,8 @@ toShiftR :: foreach (c :: Nat) (t :: RTerm) -> toDescR (shiftRTerm c t) :~: shif
 toShiftR _ (RVar _) = Refl
 toShiftR c (RLam b) = case toShiftR (Succ c) b of Refl -> Refl
 toShiftR c (RIntAdd _ f e) = case toShiftR c f of Refl -> case toShiftR c e of Refl -> Refl
+toShiftR c (RPrimOp1 _ _ e) = case toShiftR c e of Refl -> Refl
+toShiftR c (RPrimOp2 _ _ f e) = case toShiftR c f of Refl -> case toShiftR c e of Refl -> Refl
 toShiftR c (RApp f e) = case toShiftR c f of Refl -> case toShiftR c e of Refl -> Refl
 toShiftR c (RBox b) = case toShiftR (Succ c) b of Refl -> Refl
 toShiftR c (RUnbox e) = case toShiftR c e of Refl -> Refl
@@ -178,6 +189,8 @@ toSubstR c s (RVar x) = toSubstRVar s (thick c x)
 toSubstR c s (RLam b) = case toShiftR Zero s of
     Refl -> case toSubstR (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
 toSubstR c s (RIntAdd _ f e) = case toSubstR c s f of Refl -> case toSubstR c s e of Refl -> Refl
+toSubstR c s (RPrimOp1 _ _ e) = case toSubstR c s e of Refl -> Refl
+toSubstR c s (RPrimOp2 _ _ f e) = case toSubstR c s f of Refl -> case toSubstR c s e of Refl -> Refl
 toSubstR c s (RApp f e) = case toSubstR c s f of Refl -> case toSubstR c s e of Refl -> Refl
 toSubstR c s (RBox b) = case toShiftR Zero s of
     Refl -> case toSubstR (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
@@ -231,6 +244,8 @@ shiftShiftRTerm ::
 shiftShiftRTerm le (RVar x) = case shiftVarShiftVarE le x of Refl -> Refl
 shiftShiftRTerm le (RLam x) = case shiftShiftRTerm (LESucc le) x of Refl -> Refl
 shiftShiftRTerm le (RIntAdd _ f e) = case shiftShiftRTerm le f of Refl -> case shiftShiftRTerm le e of Refl -> Refl
+shiftShiftRTerm le (RPrimOp1 _ _ e) = case shiftShiftRTerm le e of Refl -> Refl
+shiftShiftRTerm le (RPrimOp2 _ _ f e) = case shiftShiftRTerm le f of Refl -> case shiftShiftRTerm le e of Refl -> Refl
 shiftShiftRTerm le (RApp f e) = case shiftShiftRTerm le f of Refl -> case shiftShiftRTerm le e of Refl -> Refl
 shiftShiftRTerm le (RBox x) = case shiftShiftRTerm (LESucc le) x of Refl -> Refl
 shiftShiftRTerm le (RUnbox e) = case shiftShiftRTerm le e of Refl -> Refl

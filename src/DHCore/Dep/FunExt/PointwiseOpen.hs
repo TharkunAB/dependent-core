@@ -87,7 +87,7 @@ matchAtTarget sig rt g d q proof out a lhs rhs arm ws wg nc decl typedProof type
                 ws
                 (relWfCtx g wg)
                 nc
-                (allCastClosedRed0 sig rt (instOpenSkels (keepParamList [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys [a, lhs, rhs]))) (declBases sig rt d)) g)
+                (allCastClosedRed0 sig rt (instOpenSkels (keepParamList [kType, kVal (TVar Zero), kVal (TVar (Succ Zero))] (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys [a, lhs, rhs]))) (declBases sig rt d)) g)
                 typedProof
                 red of
                 BareMuNe (NeReach n steps ne) ->

@@ -81,7 +81,7 @@ import DHCore.Dep.Comb.Lambda (
  )
 import DHCore.Dep.Hilbert.Syntax (andBool (..), orBool (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RetVis (..), TermMode (..), Ty (..), tConApp (..), termModeTag (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KTyClass (..), Kind (..), LevityVal (..), RetVis (..), SortTyCon (..), TermMode (..), Ty (..), tConApp (..), termModeTag (..))
 import DHCore.Type (shiftVar (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..))
 import GHC.List (List)
@@ -413,8 +413,16 @@ efixReflSig :: Sig
 efixReflSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl
-        [KTy (TCon Zero), KTy (TCon Zero)]
-        [MkCon [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
+        [ KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)
+        ]
+        [ MkCon
+            [ SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (MkEqn (TVar Zero) (TVar (Succ Zero)))
+            ]
+        ]
     ]
 
 -- | Divergent closed equality proof @fix (x :: EqBool True True) -> x@.
@@ -441,7 +449,7 @@ keepBotSig :: Sig
 keepBotSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [KTy (TCon Zero)] [MkCon [SField TMultMany (TCon (Succ Zero))]]
+    , MkDecl [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)] [MkCon [SField TMultMany (TCon (Succ Zero))]]
     ]
 
 -- | Divergent closed natural number @fix (n :: Nat) -> n@.

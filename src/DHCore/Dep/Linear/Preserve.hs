@@ -104,6 +104,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -114,6 +115,7 @@ import DHCore.Dep.Syntax (
     Ty (..),
     adjustPackWitness (..),
     coerRepl (..),
+    isLiftedTypeHead (..),
     openPackArms (..),
     openPackBody (..),
     reflect (..),
@@ -2056,13 +2058,14 @@ kpushEsUsage slots c xs kos es dfs = case slots of
         FUsNil (Is env) -> FUsNil (Is env)
     sl : slots' -> case sl of
         SEx k -> case k of
-            KType -> case dfs of
-                FUsTy dr -> case xs of
-                    x : xs' -> FUsTy (kpushEsUsage slots' (CoInst c (CoRefl x)) xs' kos es dr)
-            KUnboxed _ -> case dfs of
-                FUsTy dr -> case xs of
-                    x : xs' -> FUsTy (kpushEsUsage slots' (CoInst c (CoRefl x)) xs' kos es dr)
-            KTy _ -> case dfs of
+            KTy KClassSort h -> case isLiftedTypeHead h of
+                True -> case dfs of
+                    FUsTy dr -> case xs of
+                        x : xs' -> FUsTy (kpushEsUsage slots' (CoInst c (CoRefl x)) xs' kos es dr)
+                False -> case dfs of
+                    FUsTyArr dr -> case xs of
+                        x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs' kos es dr)
+            KTy (KClassVal _) _ -> case dfs of
                 FUsTyK dr -> case xs of
                     x : xs' -> FUsTyK (kpushEsUsage slots' (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs' kos es dr)
             KFun _ _ _ -> case dfs of
@@ -2430,13 +2433,9 @@ usageStep sig e st d = case st of
         UApp _ (UCastR df) _ -> case df of {}
     SPushRAppCloseCo _ -> case d of
         UApp _ (UCastR df) _ -> case df of {}
-    SPushRTApp _ -> case d of
-        UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
     SPushRTAppK _ -> case d of
         UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
     SPushRTAppArr _ _ -> case d of
-        UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
-    SPushRTAppSM _ _ -> case d of
         UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
     SPushRTAppKSM _ _ -> case d of
         UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
@@ -2612,6 +2611,21 @@ usageStep sig e st d = case st of
     SPushRSizeSubApp _ -> case d of
         USizeSubApp (UCastR df) -> case df of {}
     SPushRForce _ _ -> case d of {}
+    SCastUTuple -> case d of
+        UCast de -> case de of {}
+    SCastUSum -> case d of
+        UCast de -> case de of {}
+    SPrimOp1Arg _ -> case d of {}
+    SPrimOp1Val _ -> case d of {}
+    SPrimOp2Left _ -> case d of {}
+    SPrimOp2Right _ -> case d of {}
+    SPrimOp2Val _ -> case d of {}
+    SCaseUTupleScrut _ -> case d of {}
+    SCaseUTuple -> case d of {}
+    SCaseUTupleCast _ _ -> case d of {}
+    SCaseUSumScrut _ -> case d of {}
+    SCaseUSum _ -> case d of {}
+    SCaseUSumCast _ _ -> case d of {}
 
 -- | Multi-step call-by-name usage preservation ('StepsTo').
 usageSteps ::

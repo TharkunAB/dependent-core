@@ -24,6 +24,8 @@ module DHCore.Dep.ScopedSelector.Focus (
     dropBindersListAt (..),
     dropBindersLit,
     dropBindersIntAdd,
+    dropBindersPrimOp1,
+    dropBindersPrimOp2,
     dropBindersApp,
     dropBindersUnbox,
     dropBindersCoApp,
@@ -154,6 +156,9 @@ data Context
     = Hole
     | CtxIntAddLeft IntWidth Context Expr
     | CtxIntAddRight IntWidth Expr Context
+    | CtxPrimOp1Arg IntWidth PrimOp1 Context
+    | CtxPrimOp2Left IntWidth PrimOp2 Context Expr
+    | CtxPrimOp2Right IntWidth PrimOp2 Expr Context
     | Fun Context Expr
     | CtxTApp Context Ty
     | CtxCoApp Context Co
@@ -174,6 +179,8 @@ data Context
     | UnpackCase Ty Context Ty (List Expr)
     | Match Context Ty Expr Expr
     | Solo Context Expr
+    | UTuple Context Ty Expr
+    | USum Context Ty (List Expr)
     | CaseLit Context Ty (List PrimLit) (List Expr) Expr
     | Case Ty Context Ty (List Expr)
     | CaseR Ty Ty Context Co Ty (List Expr)
@@ -184,8 +191,13 @@ fill :: Context -> Expr -> Expr
 fill Hole e = e
 fill (CtxIntAddLeft w q b) e = EIntAdd w (fill q e) b
 fill (CtxIntAddRight w a q) e = EIntAdd w a (fill q e)
+fill (CtxPrimOp1Arg w op q) e = EPrimOp1 w op (fill q e)
+fill (CtxPrimOp2Left w op q b) e = EPrimOp2 w op (fill q e) b
+fill (CtxPrimOp2Right w op a q) e = EPrimOp2 w op a (fill q e)
 fill (Fun q arg) e = EApp (fill q e) arg
 fill (Solo q arg) e = ECaseSolo (fill q e) arg
+fill (UTuple q r arm) e = ECaseUTuple (fill q e) r arm
+fill (USum q r arms) e = ECaseUSum (fill q e) r arms
 fill (CtxTApp q t) e = ETApp (fill q e) t
 fill (CtxCoApp q co) e = ECoApp (fill q e) co
 fill (CtxCoAppR q rco) e = ECoAppR (fill q e) rco
@@ -214,6 +226,9 @@ data CtxReady (q :: Context) where
     CRHole :: CtxReady Hole
     CRIntAddLeft :: CtxReady q -> CtxReady (CtxIntAddLeft w q b)
     CRIntAddRight :: Is (n :: Signed) -> eraseTerm a :~: RLit (LInt n) -> CtxReady q -> CtxReady (CtxIntAddRight w a q)
+    CRPrimOp1Arg :: CtxReady q -> CtxReady (CtxPrimOp1Arg w op q)
+    CRPrimOp2Left :: CtxReady q -> CtxReady (CtxPrimOp2Left w op q b)
+    CRPrimOp2Right :: Is (l :: PrimLit) -> eraseTerm a :~: RLit l -> CtxReady q -> CtxReady (CtxPrimOp2Right w op a q)
     CRFun :: CtxReady q -> CtxReady (Fun q arg)
     CRTApp :: CtxReady q -> CtxReady (CtxTApp q t)
     CRCoApp :: CtxReady q -> CtxReady (CtxCoApp q co)
@@ -238,6 +253,8 @@ data CtxReady (q :: Context) where
     CRCaseR :: CtxReady q -> CtxReady (CaseR qm i q co r arms)
     CRConField :: FieldReady ord fp -> CtxReady q -> CtxReady (ConField d j ts ord xs ks fp q)
     CRSolo :: CtxReady q -> CtxReady (Solo q arg)
+    CRUTuple :: CtxReady q -> CtxReady (UTuple q r arm)
+    CRUSum :: CtxReady q -> CtxReady (USum q r arms)
 
 -- | Drop @k@ erased binders at de Bruijn depth @d@ by substituting 'RAbsurd'.
 dropBindersAt :: Nat -> Nat -> RTerm -> RTerm
@@ -261,6 +278,18 @@ dropBindersIntAdd ::
     dropBindersAt d k (RIntAdd w a b) :~: RIntAdd w (dropBindersAt d k a) (dropBindersAt d k b)
 dropBindersIntAdd _ Zero _ _ _ = Refl
 dropBindersIntAdd d (Succ k) w a b = dropBindersIntAdd d k w (substRTerm d RAbsurd a) (substRTerm d RAbsurd b)
+
+dropBindersPrimOp1 ::
+    foreach (d :: Nat) (k :: Nat) (w :: IntWidth) (op :: PrimOp1) (a :: RTerm) ->
+    dropBindersAt d k (RPrimOp1 w op a) :~: RPrimOp1 w op (dropBindersAt d k a)
+dropBindersPrimOp1 _ Zero _ _ _ = Refl
+dropBindersPrimOp1 d (Succ k) w op a = dropBindersPrimOp1 d k w op (substRTerm d RAbsurd a)
+
+dropBindersPrimOp2 ::
+    foreach (d :: Nat) (k :: Nat) (w :: IntWidth) (op :: PrimOp2) (a :: RTerm) (b :: RTerm) ->
+    dropBindersAt d k (RPrimOp2 w op a b) :~: RPrimOp2 w op (dropBindersAt d k a) (dropBindersAt d k b)
+dropBindersPrimOp2 _ Zero _ _ _ _ = Refl
+dropBindersPrimOp2 d (Succ k) w op a b = dropBindersPrimOp2 d k w op (substRTerm d RAbsurd a) (substRTerm d RAbsurd b)
 
 dropBindersApp ::
     foreach (d :: Nat) (k :: Nat) (f :: RTerm) (a :: RTerm) ->
@@ -340,8 +369,15 @@ runtimeAtAt k p (CtxIntAddLeft w q b) h =
     RIntAdd w (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm b))))
 runtimeAtAt k p (CtxIntAddRight w a q) h =
     RIntAdd w (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm a)))) (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxPrimOp1Arg w op q) h = RPrimOp1 w op (runtimeAtAt k p q h)
+runtimeAtAt k p (CtxPrimOp2Left w op q b) h =
+    RPrimOp2 w op (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm b))))
+runtimeAtAt k p (CtxPrimOp2Right w op a q) h =
+    RPrimOp2 w op (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm a)))) (runtimeAtAt k p q h)
 runtimeAtAt k p (Fun q arg) h = RApp (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm arg))))
 runtimeAtAt k p (Solo q arg) h = RApp (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm arg))))
+runtimeAtAt k p (UTuple q _ arm) h = RApp (runtimeAtAt k p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (dropBindersAt Zero k (eraseTerm arm))))
+runtimeAtAt k p (USum q _ arms) h = RCase (runtimeAtAt k p q h) (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd (dropBindersListAt Zero k (eraseTerms arms))))
 runtimeAtAt k p (CtxTApp q _) h = RUnbox (runtimeAtAt k p q h)
 runtimeAtAt k p (CtxCoApp q _) h = RCoApp (runtimeAtAt k p q h)
 runtimeAtAt k p (CtxCoAppR q _) h = RCoApp (runtimeAtAt k p q h)
@@ -406,8 +442,15 @@ runtimeStepAt k p (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (run
 runtimeStepAt k p (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
     case dropBindersLit Zero k (LInt n) of
         Refl -> RSIntAddRight (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxPrimOp1Arg _ _ q) (CRPrimOp1Arg rq) st = RSPrimOp1Arg (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxPrimOp2Left _ _ q _) (CRPrimOp2Left rq) st = RSPrimOp2Left (runtimeStepAt k p q rq st)
+runtimeStepAt k p (CtxPrimOp2Right _ _ _ q) (CRPrimOp2Right (Is l) Refl rq) st =
+    case dropBindersLit Zero k l of
+        Refl -> RSPrimOp2Right (runtimeStepAt k p q rq st)
 runtimeStepAt k p (Fun q _) (CRFun rq) st = RSAppL (runtimeStepAt k p q rq st)
 runtimeStepAt k p (Solo q _) (CRSolo rq) st = RSAppL (runtimeStepAt k p q rq st)
+runtimeStepAt k p (UTuple q _ _) (CRUTuple rq) st = RSAppL (runtimeStepAt k p q rq st)
+runtimeStepAt k p (USum q _ _) (CRUSum rq) st = RSCaseScrut (runtimeStepAt k p q rq st)
 runtimeStepAt k p (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStepAt k p q rq st)
 runtimeStepAt k p (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
 runtimeStepAt k p (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStepAt k p q rq st)
@@ -466,11 +509,26 @@ closeSiblingEraseCtxAt p k (CtxIntAddLeft w q b) h =
 closeSiblingEraseCtxAt p k (CtxIntAddRight w a q) h =
     case dropBindersIntAdd Zero k w (eraseTerm a) (eraseCtx q h) of
         Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxPrimOp1Arg w op q) h =
+    case dropBindersPrimOp1 Zero k w op (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxPrimOp2Left w op q b) h =
+    case dropBindersPrimOp2 Zero k w op (eraseCtx q h) (eraseTerm b) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (CtxPrimOp2Right w op a q) h =
+    case dropBindersPrimOp2 Zero k w op (eraseTerm a) (eraseCtx q h) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
 closeSiblingEraseCtxAt p k (Fun q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
         Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
 closeSiblingEraseCtxAt p k (Solo q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (UTuple q _ arm) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arm) of
+        Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
+closeSiblingEraseCtxAt p k (USum q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerms arms) of
         Refl -> case closeSiblingEraseCtxAt p k q h of Refl -> Refl
 closeSiblingEraseCtxAt p k (CtxTApp q _) h =
     case dropBindersUnbox Zero k (eraseCtx q h) of
@@ -550,8 +608,13 @@ openContextAt :: Nat -> Repl -> Repl -> Context -> Context
 openContextAt _ _ _ Hole = Hole
 openContextAt c rW rO (CtxIntAddLeft w q b) = CtxIntAddLeft w (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW b))
 openContextAt c rW rO (CtxIntAddRight w a q) = CtxIntAddRight w (substE c rO (substE (Succ c) rW a)) (openContextAt c rW rO q)
+openContextAt c rW rO (CtxPrimOp1Arg w op q) = CtxPrimOp1Arg w op (openContextAt c rW rO q)
+openContextAt c rW rO (CtxPrimOp2Left w op q b) = CtxPrimOp2Left w op (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW b))
+openContextAt c rW rO (CtxPrimOp2Right w op a q) = CtxPrimOp2Right w op (substE c rO (substE (Succ c) rW a)) (openContextAt c rW rO q)
 openContextAt c rW rO (Fun q arg) = Fun (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
 openContextAt c rW rO (Solo q arg) = Solo (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
+openContextAt c rW rO (UTuple q r arm) = UTuple (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW r)) (substE c rO (substE (Succ c) rW arm))
+openContextAt c rW rO (USum q r arms) = USum (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW r)) (substEs c rO (substEs (Succ c) rW arms))
 openContextAt c rW rO (CtxTApp q t) = CtxTApp (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW t))
 openContextAt c rW rO (CtxCoApp q co) = CtxCoApp (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
 openContextAt c rW rO (CtxCoAppR q rco) = CtxCoAppR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
@@ -646,8 +709,13 @@ openFocusAt ::
 openFocusAt _ _ _ Hole _ = Refl
 openFocusAt c rW rO (CtxIntAddLeft _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxIntAddRight _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxPrimOp1Arg _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxPrimOp2Left _ _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxPrimOp2Right _ _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Fun q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Solo q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (UTuple q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (USum q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxTApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxCoApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxCoAppR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
@@ -699,24 +767,25 @@ openFieldReadyAt sig c src dst rW rO rObs (slot : slots) fp e0 op fr ok = case s
         FAfterPrim _ _ -> case fr of {}
         FAfterLazy _ restFp -> case fr of
             FRAfterLazy tag restFr -> case ok of
-                SlotsField _ srest -> FRAfterLazy tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
+                SlotsField _ _ srest -> FRAfterLazy tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterErased _ -> case fr of FRAfterErased er _ -> disjointFields er LazyTm
     SEx k -> case k of
-        KType -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KUnboxed _ -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KTy _ -> case fp of
+        KTy KClassSort h -> case isLiftedTypeHead h of
+            True -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased tag restFr -> case ok of
+                        SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+            False -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased tag restFr -> case ok of
+                        SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+        KTy (KClassVal _) _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> FRAfterErased tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
@@ -774,7 +843,18 @@ openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddRight _ a q) x op (CRIntAddRig
         OpenedExpr _ eqOpen -> case eq of
             Refl -> case eqOpen of
                 Refl -> CRIntAddRight n Refl (openCtxReadyAt sig c src dst rW rO rObs q x op rq db)
+openCtxReadyAt sig c src dst rW rO rObs (CtxPrimOp1Arg _ _ q) x op (CRPrimOp1Arg rq) (TyPrimOp1 da) =
+    CRPrimOp1Arg (openCtxReadyAt sig c src dst rW rO rObs q x op rq da)
+openCtxReadyAt sig c src dst rW rO rObs (CtxPrimOp2Left _ _ q _) x op (CRPrimOp2Left rq) (TyPrimOp2 da _) =
+    CRPrimOp2Left (openCtxReadyAt sig c src dst rW rO rObs q x op rq da)
+openCtxReadyAt sig c src dst rW rO rObs (CtxPrimOp2Right _ _ a q) x op (CRPrimOp2Right l eq rq) (TyPrimOp2 da db) =
+    case applyOpen sig c src dst rW rO rObs a op da of
+        OpenedExpr _ eqOpen -> case eq of
+            Refl -> case eqOpen of
+                Refl -> CRPrimOp2Right l Refl (openCtxReadyAt sig c src dst rW rO rObs q x op rq db)
 openCtxReadyAt sig c src dst rW rO rObs (Solo q _) x op (CRSolo rq) (TyCaseSolo _ df _ _) = CRSolo (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (UTuple q _ _) x op (CRUTuple rq) (TyCaseUTuple de _ _ _) = CRUTuple (openCtxReadyAt sig c src dst rW rO rObs q x op rq de)
+openCtxReadyAt sig c src dst rW rO rObs (USum q _ _) x op (CRUSum rq) (TyCaseUSum de _ _ _) = CRUSum (openCtxReadyAt sig c src dst rW rO rObs q x op rq de)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyApp df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyAppR df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CtxTApp q _) x op (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
@@ -794,14 +874,14 @@ openCtxReadyAt sig c src dst rW rO rObs (CloseCo _ q) x op (CRCloseCo rq) (TyClo
         ( openCtxReadyAt
             sig
             (Succ c)
-            (EType (KTy TSize) : src)
-            (EType (KTy TSize) : dst)
+            (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : src)
+            (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : dst)
             (shiftRepl Zero rW)
             (shiftRepl Zero rO)
             (shiftRTerm Zero rObs)
             q
             (shiftE Zero x)
-            (openUnder (EType (KTy TSize)) sig c dst op)
+            (openUnder (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize)) sig c dst op)
             rq
             dBody
         )
@@ -845,24 +925,25 @@ fieldTyping sig (slot : slots) fp e0 fr ok = case slot of
         FAfterErased _ -> case fr of FRAfterErased e _ -> case e of {}
     SField _ _ -> case fp of
         FAfterLazy _ restFp -> case fr of
-            FRAfterLazy _ restFr -> case ok of SlotsField _ srest -> fieldTyping sig slots restFp e0 restFr srest
+            FRAfterLazy _ restFr -> case ok of SlotsField _ _ srest -> fieldTyping sig slots restFp e0 restFr srest
         FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyTm
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SEx k -> case k of
-        KType -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KUnboxed _ -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KTy _ -> case fp of
+        KTy KClassSort h -> case isLiftedTypeHead h of
+            True -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+            False -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+        KTy (KClassVal _) _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyK l
@@ -911,8 +992,13 @@ eraseCtx :: Context -> RTerm -> RTerm
 eraseCtx Hole h = h
 eraseCtx (CtxIntAddLeft w q b) h = RIntAdd w (eraseCtx q h) (eraseTerm b)
 eraseCtx (CtxIntAddRight w a q) h = RIntAdd w (eraseTerm a) (eraseCtx q h)
+eraseCtx (CtxPrimOp1Arg w op q) h = RPrimOp1 w op (eraseCtx q h)
+eraseCtx (CtxPrimOp2Left w op q b) h = RPrimOp2 w op (eraseCtx q h) (eraseTerm b)
+eraseCtx (CtxPrimOp2Right w op a q) h = RPrimOp2 w op (eraseTerm a) (eraseCtx q h)
 eraseCtx (Fun q arg) h = RApp (eraseCtx q h) (eraseTerm arg)
 eraseCtx (Solo q arg) h = RApp (eraseCtx q h) (eraseTerm arg)
+eraseCtx (UTuple q _ arm) h = RApp (eraseCtx q h) (eraseTerm arm)
+eraseCtx (USum q _ arms) h = RCase (eraseCtx q h) (eraseTerms arms)
 eraseCtx (CtxTApp q _) h = RUnbox (eraseCtx q h)
 eraseCtx (CtxCoApp q _) h = RCoApp (eraseCtx q h)
 eraseCtx (CtxCoAppR q _) h = RCoApp (eraseCtx q h)
@@ -951,8 +1037,13 @@ eraseFill :: foreach (q :: Context) (e :: Expr) -> eraseTerm (fill q e) :~: eras
 eraseFill Hole _ = Refl
 eraseFill (CtxIntAddLeft _ q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxIntAddRight _ _ q) e = case eraseFill q e of Refl -> Refl
+eraseFill (CtxPrimOp1Arg _ _ q) e = case eraseFill q e of Refl -> Refl
+eraseFill (CtxPrimOp2Left _ _ q _) e = case eraseFill q e of Refl -> Refl
+eraseFill (CtxPrimOp2Right _ _ _ q) e = case eraseFill q e of Refl -> Refl
 eraseFill (Fun q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (Solo q _) e = case eraseFill q e of Refl -> Refl
+eraseFill (UTuple q _ _) e = case eraseFill q e of Refl -> Refl
+eraseFill (USum q _ _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxTApp q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxCoApp q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxCoAppR q _) e = case eraseFill q e of Refl -> Refl
@@ -990,8 +1081,13 @@ eraseCtxAt :: Nat -> Context -> RTerm -> RTerm
 eraseCtxAt _ Hole h = h
 eraseCtxAt k (CtxIntAddLeft w q b) h = RIntAdd w (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm b))
 eraseCtxAt k (CtxIntAddRight w a q) h = RIntAdd w (dropBindersAt Zero k (eraseTerm a)) (eraseCtxAt k q h)
+eraseCtxAt k (CtxPrimOp1Arg w op q) h = RPrimOp1 w op (eraseCtxAt k q h)
+eraseCtxAt k (CtxPrimOp2Left w op q b) h = RPrimOp2 w op (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm b))
+eraseCtxAt k (CtxPrimOp2Right w op a q) h = RPrimOp2 w op (dropBindersAt Zero k (eraseTerm a)) (eraseCtxAt k q h)
 eraseCtxAt k (Fun q arg) h = RApp (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm arg))
 eraseCtxAt k (Solo q arg) h = RApp (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm arg))
+eraseCtxAt k (UTuple q _ arm) h = RApp (eraseCtxAt k q h) (dropBindersAt Zero k (eraseTerm arm))
+eraseCtxAt k (USum q _ arms) h = RCase (eraseCtxAt k q h) (dropBindersListAt Zero k (eraseTerms arms))
 eraseCtxAt k (CtxTApp q _) h = RUnbox (eraseCtxAt k q h)
 eraseCtxAt k (CtxCoApp q _) h = RCoApp (eraseCtxAt k q h)
 eraseCtxAt k (CtxCoAppR q _) h = RCoApp (eraseCtxAt k q h)
@@ -1041,11 +1137,26 @@ dropBindersEraseCtxAt k (CtxIntAddLeft w q b) h =
 dropBindersEraseCtxAt k (CtxIntAddRight w a q) h =
     case dropBindersIntAdd Zero k w (eraseTerm a) (eraseCtx q h) of
         Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxPrimOp1Arg w op q) h =
+    case dropBindersPrimOp1 Zero k w op (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxPrimOp2Left w op q b) h =
+    case dropBindersPrimOp2 Zero k w op (eraseCtx q h) (eraseTerm b) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (CtxPrimOp2Right w op a q) h =
+    case dropBindersPrimOp2 Zero k w op (eraseTerm a) (eraseCtx q h) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
 dropBindersEraseCtxAt k (Fun q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
         Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
 dropBindersEraseCtxAt k (Solo q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (UTuple q _ arm) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arm) of
+        Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
+dropBindersEraseCtxAt k (USum q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerms arms) of
         Refl -> case dropBindersEraseCtxAt k q h of Refl -> Refl
 dropBindersEraseCtxAt k (CtxTApp q _) h =
     case dropBindersUnbox Zero k (eraseCtx q h) of
@@ -1127,8 +1238,13 @@ sameSiblingsAt ::
 sameSiblingsAt _ _ _ _ _ Hole _ _ _ = Refl
 sameSiblingsAt k p c rW rO (CtxIntAddLeft _ q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (CtxIntAddRight _ _ q) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxPrimOp1Arg _ _ q) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxPrimOp2Left _ _ q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (CtxPrimOp2Right _ _ _ q) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (Fun q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (Solo q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (UTuple q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
+sameSiblingsAt k p c rW rO (USum q _ _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (CtxTApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (CtxCoApp q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
 sameSiblingsAt k p c rW rO (CtxCoAppR q _) r0 h eq = case eq of Refl -> case sameSiblingsAt k p c rW rO q r0 h Refl of Refl -> Refl
@@ -1201,8 +1317,7 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
         VLit -> case eq of Refl -> StrippedLit StarRefl
         VCastR CRVLit -> case x of
             ECastR (ELit _) rco -> case dx of
-                TyCastR _ _ kt -> case kt of {}
-                TyCastRPrim TyLit drco -> case eq of
+                TyCastR TyLit drco _ -> case eq of
                     Refl -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> case rClosedPrimEq sig rt rco ws lr drco of
                             Refl -> StrippedLit (StarStep (FieldDropsCast drco) StarRefl)
@@ -1223,6 +1338,8 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
         VSizeOrdLam -> case eq of {}
         VSizeSubLam -> case eq of {}
         VSolo -> case eq of {}
+        VUTuple -> case eq of {}
+        VUSum -> case eq of {}
         VDelay -> case eq of {}
         VCoerceSize eq' _ -> case dx of
             TyCoerceSize _ dsc -> case dsc of
@@ -1259,10 +1376,11 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
         VCastR CRVSizeFin -> case eq of {}
         VCastR CRVSizeInfty -> case eq of {}
         VCastR CRVSolo -> case eq of {}
+        VCastR CRVUTuple -> case eq of {}
+        VCastR CRVUSum -> case eq of {}
         VCastR CRVDelay -> case eq of {}
         VCastR (CRVCoerceSize eq' _) -> case dx of
-            TyCastR _ _ kt -> case kt of {}
-            TyCastRPrim dv dco -> case x of
+            TyCastR dv dco _ -> case x of
                 ECastR _ rco -> case dv of
                     TyCoerceSize _ dsc -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> case dsc of
@@ -1275,22 +1393,19 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
                             SSubCov{} -> case eq' of {}
                             SSubContra{} -> case eq' of {}
         VCastR (CRVCloseCo iv _) -> case dx of
-            TyCastR _ _ kt -> case kt of {}
-            TyCastRPrim dv dco -> case x of
+            TyCastR dv dco _ -> case x of
                 ECastR _ rco -> case dv of
                     TyCloseCo{} -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> case iv of
                             ICCVArr -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPArr
                             ICCVDelay -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPDelayed
         VCastR (CRVPack _) -> case dx of
-            TyCastR _ _ kt -> case kt of {}
-            TyCastRPrim dv dco -> case x of
+            TyCastR dv dco _ -> case x of
                 ECastR _ rco -> case dv of
                     TyPack{} -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPExists
         VCastR (CRVSubMult eq' _) -> case dx of
-            TyCastR _ _ kt -> case kt of {}
-            TyCastRPrim dv dco -> case x of
+            TyCastR dv dco _ -> case x of
                 ECastR _ rco -> case dv of
                     TySubMult _ dsc -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> case dsc of
@@ -1421,7 +1536,7 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
     SField _ _ -> case fp of
         FAfterLazy x restFp -> case fr of
             FRAfterLazy tag restFr -> case ok of
-                SlotsField _ srest -> case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
+                SlotsField _ _ srest -> case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
                     BarePrefix (Is fp') fb' tailSteps eqTail ->
                         BarePrefix
                             (Is (FAfterLazy x fp'))
@@ -1432,27 +1547,28 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SEx k -> case k of
-        KType -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
-                            BarePrefix (Is fp') fb' tailSteps eqTail ->
-                                BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KUnboxed _ -> case fp of
-            FAfterErased restFp -> case fr of
-                FRAfterErased tag restFr -> case ok of
-                    SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
-                            BarePrefix (Is fp') fb' tailSteps eqTail ->
-                                BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
-            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
-            FHere _ -> case fr of {}
-            FAfterPrim _ _ -> case fr of {}
-        KTy _ -> case fp of
+        KTy KClassSort h -> case isLiftedTypeHead h of
+            True -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased tag restFr -> case ok of
+                        SlotsEx _ srest -> case xs of
+                            _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
+                                BarePrefix (Is fp') fb' tailSteps eqTail ->
+                                    BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+            False -> case fp of
+                FAfterErased restFp -> case fr of
+                    FRAfterErased tag restFr -> case ok of
+                        SlotsEx _ srest -> case xs of
+                            _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
+                                BarePrefix (Is fp') fb' tailSteps eqTail ->
+                                    BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
+                FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+                FHere _ -> case fr of {}
+                FAfterPrim _ _ -> case fr of {}
+        KTy (KClassVal _) _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of
@@ -1672,7 +1788,7 @@ liftCoerceSizeAtomSteps sc eq (StarStep st rest) = NCSStep Refl (SCoerceSizeCong
 -- | Wrap every step of a trace inside 'ECloseCo' via 'SCloseCoCong'.
 liftCloseCoNonCast ::
     foreach (tgt :: CloseCoTarget) ->
-    StepsTo sig (EType (KTy TSize) : g) a b ->
+    StepsTo sig (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) a b ->
     NonCastSteps sig g (ECloseCo tgt a) (ECloseCo tgt b)
 liftCloseCoNonCast _ StarRefl = NCSRefl
 liftCloseCoNonCast tgt (StarStep st rest) = NCSStep Refl (SCloseCoCong st) (liftCloseCoNonCast tgt rest)
@@ -1693,8 +1809,13 @@ ctxFuel :: Context -> Nat
 ctxFuel Hole = Zero
 ctxFuel (CtxIntAddLeft _ q _) = Succ (ctxFuel q)
 ctxFuel (CtxIntAddRight _ _ q) = Succ (ctxFuel q)
+ctxFuel (CtxPrimOp1Arg _ _ q) = Succ (ctxFuel q)
+ctxFuel (CtxPrimOp2Left _ _ q _) = Succ (ctxFuel q)
+ctxFuel (CtxPrimOp2Right _ _ _ q) = Succ (ctxFuel q)
 ctxFuel (Fun q _) = Succ (ctxFuel q)
 ctxFuel (Solo q _) = Succ (ctxFuel q)
+ctxFuel (UTuple q _ _) = Succ (ctxFuel q)
+ctxFuel (USum q _ _) = Succ (ctxFuel q)
 ctxFuel (CtxTApp q _) = Succ (ctxFuel q)
 ctxFuel (CtxCoApp q _) = Succ (ctxFuel q)
 ctxFuel (CtxCoAppR q _) = Succ (ctxFuel q)
@@ -1753,8 +1874,13 @@ ctxCastView (CoerceSize q0 sc) = CtxCoerceSize q0 sc
 ctxCastView Hole = CtxNotCast Refl
 ctxCastView (CtxIntAddLeft _ _ _) = CtxNotCast Refl
 ctxCastView (CtxIntAddRight _ _ _) = CtxNotCast Refl
+ctxCastView (CtxPrimOp1Arg _ _ _) = CtxNotCast Refl
+ctxCastView (CtxPrimOp2Left _ _ _ _) = CtxNotCast Refl
+ctxCastView (CtxPrimOp2Right _ _ _ _) = CtxNotCast Refl
 ctxCastView (Fun _ _) = CtxNotCast Refl
 ctxCastView (Solo _ _) = CtxNotCast Refl
+ctxCastView (UTuple _ _ _) = CtxNotCast Refl
+ctxCastView (USum _ _ _) = CtxNotCast Refl
 ctxCastView (CtxTApp _ _) = CtxNotCast Refl
 ctxCastView (CtxCoApp _ _) = CtxNotCast Refl
 ctxCastView (CtxCoAppR _ _) = CtxNotCast Refl
@@ -1779,6 +1905,9 @@ data Wrap
     = WFun Expr
     | WIntAddLeft IntWidth Expr
     | WIntAddRight IntWidth Signed
+    | WPrimOp1Arg IntWidth PrimOp1
+    | WPrimOp2Left IntWidth PrimOp2 Expr
+    | WPrimOp2Right IntWidth PrimOp2 PrimLit
     | WTApp Ty
     | WCoApp Co
     | WCoAppR RCo
@@ -1793,12 +1922,17 @@ data Wrap
     | WUnpackCase Ty Ty (List Expr)
     | WMatch Ty Expr Expr
     | WSolo Expr
+    | WCaseUTuple Ty Expr
+    | WCaseUSum Ty (List Expr)
     | WCaseLit Ty (List PrimLit) (List Expr) Expr
     | WCase Ty Ty (List Expr)
 
 applyWrap :: Wrap -> Expr -> Expr
 applyWrap (WIntAddLeft w b) e = EIntAdd w e b
 applyWrap (WIntAddRight w n) e = EIntAdd w (ELit (LInt n)) e
+applyWrap (WPrimOp1Arg w op) e = EPrimOp1 w op e
+applyWrap (WPrimOp2Left w op b) e = EPrimOp2 w op e b
+applyWrap (WPrimOp2Right w op l) e = EPrimOp2 w op (ELit l) e
 applyWrap (WFun arg) x = EApp x arg
 applyWrap (WTApp t) x = ETApp x t
 applyWrap (WCoApp co) x = ECoApp x co
@@ -1814,6 +1948,8 @@ applyWrap (WUnpackNested s r arms) x = EUnpackNested s x r arms
 applyWrap (WUnpackCase s r arms) x = EUnpackCase s x r arms
 applyWrap (WMatch r m u) x = ECaseMatch x r m u
 applyWrap (WSolo arm) x = ECaseSolo x arm
+applyWrap (WCaseUTuple r arm) x = ECaseUTuple x r arm
+applyWrap (WCaseUSum r arms) x = ECaseUSum x r arms
 applyWrap (WCaseLit r ks arms def) x = ECaseLit x r ks arms def
 applyWrap (WCase qm r arms) x = ECase qm x r arms
 
@@ -1832,6 +1968,9 @@ data WrappedStep sig g w a b where
 liftWrapStep :: foreach (w :: Wrap) -> Step sig g a b -> WrappedStep sig g w a b
 liftWrapStep (WIntAddLeft _ _) st = WrappedStep Refl (SIntAddLeft (FieldReduces st))
 liftWrapStep (WIntAddRight _ _) st = WrappedStep Refl (SIntAddRight (FieldReduces st))
+liftWrapStep (WPrimOp1Arg _ _) st = WrappedStep Refl (SPrimOp1Arg (FieldReduces st))
+liftWrapStep (WPrimOp2Left _ _ _) st = WrappedStep Refl (SPrimOp2Left (FieldReduces st))
+liftWrapStep (WPrimOp2Right _ _ _) st = WrappedStep Refl (SPrimOp2Right (FieldReduces st))
 liftWrapStep (WFun _) st = WrappedStep Refl (SAppL st)
 liftWrapStep (WTApp _) st = WrappedStep Refl (STAppL st)
 liftWrapStep (WCoApp _) st = WrappedStep Refl (SCoAppL st)
@@ -1847,6 +1986,8 @@ liftWrapStep (WUnpackNested _ _ _) st = WrappedStep Refl (SNestedScrut st)
 liftWrapStep (WUnpackCase _ _ _) st = WrappedStep Refl (SOpenCaseScrut st)
 liftWrapStep (WMatch _ _ _) st = WrappedStep Refl (SCaseMatchScrut st)
 liftWrapStep (WSolo _) st = WrappedStep Refl (SCaseSoloScrut st)
+liftWrapStep (WCaseUTuple _ _) st = WrappedStep Refl (SCaseUTupleScrut st)
+liftWrapStep (WCaseUSum _ _) st = WrappedStep Refl (SCaseUSumScrut st)
 liftWrapStep (WCaseLit _ _ _ _) st = WrappedStep Refl (SCaseLitScrut st)
 liftWrapStep (WCase _ _ _) st = WrappedStep Refl (SCaseScrut st)
 
@@ -1856,6 +1997,13 @@ liftIntAddPrefix ::
     NonCastSteps sig g (EIntAdd w a b) (EIntAdd w a' b)
 liftIntAddPrefix StarRefl = NCSRefl
 liftIntAddPrefix (StarStep s rest) = NCSStep Refl (SIntAddLeft s) (liftIntAddPrefix rest)
+
+-- | Expose the first literal before stepping the second binary primitive operand.
+liftPrimOp2Prefix ::
+    Star (PrimFieldReduction sig g) a a' ->
+    NonCastSteps sig g (EPrimOp2 w op a b) (EPrimOp2 w op a' b)
+liftPrimOp2Prefix StarRefl = NCSRefl
+liftPrimOp2Prefix (StarStep s rest) = NCSStep Refl (SPrimOp2Left s) (liftPrimOp2Prefix rest)
 
 -- | Lift a single non-cast focus step through a non-cast 'Context', preserving the non-cast invariant.
 liftNonCastSingle ::
@@ -1884,6 +2032,26 @@ liftNonCastSingle sig g fuel (CtxIntAddRight w a q) e e' ws nc bound (CRIntAddRi
                     (Is (CtxIntAddRight w (ELit (LInt n)) q'))
                     (CRIntAddRight (Is n) Refl rq')
                     (ncsTrans (liftIntAddPrefix pre) (liftWrapNonCast (WIntAddRight w n) ss))
+                    (\h -> case eqA of Refl -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (CtxPrimOp1Arg w op q) e e' ws nc bound (CRPrimOp1Arg rq) (TyPrimOp1 da) _ eqNotCast st = case fuel of
+    Zero -> case bound of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq da eqNotCast st of
+        LiftedStep (Is q') rq' ss eq ->
+            LiftedNonCast (Is (CtxPrimOp1Arg w op q')) (CRPrimOp1Arg rq') (liftWrapNonCast (WPrimOp1Arg w op) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (CtxPrimOp2Left w op q b) e e' ws nc bound (CRPrimOp2Left rq) (TyPrimOp2 da _) _ eqNotCast st = case fuel of
+    Zero -> case bound of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq da eqNotCast st of
+        LiftedStep (Is q') rq' ss eq ->
+            LiftedNonCast (Is (CtxPrimOp2Left w op q' b)) (CRPrimOp2Left rq') (liftWrapNonCast (WPrimOp2Left w op b) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (CtxPrimOp2Right w op a q) e e' ws nc bound (CRPrimOp2Right (Is l) eqA rq) (TyPrimOp2 da db) _ eqNotCast st = case fuel of
+    Zero -> case bound of {}
+    Succ fuel' -> case stripLitCastsOpenCtx sig g a ws nc da eqA of
+        OpenStrippedLit pre -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq db eqNotCast st of
+            LiftedStep (Is q') rq' ss eq ->
+                LiftedNonCast
+                    (Is (CtxPrimOp2Right w op (ELit l) q'))
+                    (CRPrimOp2Right (Is l) Refl rq')
+                    (ncsTrans (liftPrimOp2Prefix pre) (liftWrapNonCast (WPrimOp2Right w op l) ss))
                     (\h -> case eqA of Refl -> case eq h of Refl -> Refl)
 liftNonCastSingle sig g fuel (Fun q arg) e e' ws nc b (CRFun rq) d _ eqNotCast st = case fuel of
     Zero -> case b of {}
@@ -1923,7 +2091,7 @@ liftNonCastSingle _ _ _ (CoerceSize _ _) _ _ _ _ _ _ _ eqCtx _ _ = case eqCtx of
 liftNonCastSingle sig g fuel (CloseCo tgt q) e e' ws nc b (CRCloseCo rq) (TyCloseCo _ dBody) _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case isCastShift Zero e of
-        Refl -> case liftSingleStepBound sig (EType (KTy TSize) : g) fuel' q (shiftE Zero e) (shiftE Zero e') ws (extendSizeCtx nc) (invLESucc b) rq dBody eqNotCast (stepWk sig Zero g e InsZ st) of
+        Refl -> case liftSingleStepBound sig (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) fuel' q (shiftE Zero e) (shiftE Zero e') ws (extendSizeCtx nc) (invLESucc b) rq dBody eqNotCast (stepWk sig Zero g e InsZ st) of
             LiftedStep (Is q') rq' ss eq ->
                 LiftedNonCast
                     (Is (CloseCo tgt q'))
@@ -1962,6 +2130,14 @@ liftNonCastSingle sig g fuel (Solo q arm) e e' ws nc b (CRSolo rq) (TyCaseSolo _
     Zero -> case b of {}
     Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
         LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Solo q' arm)) (CRSolo rq') (liftWrapNonCast (WSolo arm) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (UTuple q r arm) e e' ws nc b (CRUTuple rq) (TyCaseUTuple de _ _ _) _ eqNotCast st = case fuel of
+    Zero -> case b of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq de eqNotCast st of
+        LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (UTuple q' r arm)) (CRUTuple rq') (liftWrapNonCast (WCaseUTuple r arm) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (USum q r arms) e e' ws nc b (CRUSum rq) (TyCaseUSum de _ _ _) _ eqNotCast st = case fuel of
+    Zero -> case b of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq de eqNotCast st of
+        LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (USum q' r arms)) (CRUSum rq') (liftWrapNonCast (WCaseUSum r arms) ss) (\h -> case eq h of Refl -> Refl)
 liftNonCastSingle sig g fuel (CaseLit q r ks arms def) e e' ws nc b (CRCaseLit rq) (TyCaseLit df _ _ _ _) _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
@@ -2273,7 +2449,7 @@ liftSingleStepBound sig g fuel q e e' ws nc b rq d eqNotCast st = case ctxCastVi
                             TyCoerceSize dq0 (SSubCast dsc0 dco ka1 _ kb2) ->
                                 let c1 = CoSym (CoSizeSubL co)
                                     cOut = CoSizeSubR co
-                                    d' = TyCast (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) ka1) dsc0) (CSizeSubR dco) kb2
+                                    d' = TyCast (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) (liftedResult ka1)) dsc0) (CSizeSubR dco) (liftedResult kb2)
                                  in case plusSucc (sizeSubFuel sc0) (ctxFuel q0) of
                                         Refl ->
                                             let bInner = leTrans (leSuccR (leRefl (Succ (Succ (plus (sizeSubFuel sc0) (ctxFuel q0)))))) b0
@@ -2392,6 +2568,15 @@ fromActiveContext e i (Through _ edge sub) = case edge of
     IntAddRight n eq -> case e of
         EIntAdd w a b -> case fromActiveContext b i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (CtxIntAddRight w a q)) (CRIntAddRight n eq rq) Refl
+    PrimOp1Arg -> case e of
+        EPrimOp1 w op a -> case fromActiveContext a i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (CtxPrimOp1Arg w op q)) (CRPrimOp1Arg rq) Refl
+    PrimOp2Left -> case e of
+        EPrimOp2 w op a b -> case fromActiveContext a i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (CtxPrimOp2Left w op q b)) (CRPrimOp2Left rq) Refl
+    PrimOp2Right l eq -> case e of
+        EPrimOp2 w op a b -> case fromActiveContext b i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (CtxPrimOp2Right w op a q)) (CRPrimOp2Right l eq rq) Refl
     Function -> case e of
         EApp f arg -> case fromActiveContext f i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (Fun q arg)) (CRFun rq) Refl
@@ -2449,6 +2634,12 @@ fromActiveContext e i (Through _ edge sub) = case edge of
     SoloScrut -> case e of
         ECaseSolo inner arm -> case fromActiveContext inner i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (Solo q arm)) (CRSolo rq) Refl
+    UTupleScrut -> case e of
+        ECaseUTuple inner r arm -> case fromActiveContext inner i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (UTuple q r arm)) (CRUTuple rq) Refl
+    USumScrut -> case e of
+        ECaseUSum inner r arms -> case fromActiveContext inner i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (USum q r arms)) (CRUSum rq) Refl
     LiteralScrut -> case e of
         ECaseLit inner r ks arms def -> case fromActiveContext inner i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (CaseLit q r ks arms def)) (CRCaseLit rq) Refl
@@ -2561,10 +2752,12 @@ checkedWitness ::
     PackedWitness sig [] t (TExists f k a) w ->
     CheckedWitness sig k w
 checkedWitness _ _ _ _ (EPack _ w _) _ (TyPack _ kw _) (BareWitness _) = CheckedWitness (Is w) kw
-checkedWitness sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
-    let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
-     in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt dc of
-            (kw, _) -> CheckedWitness (Is (adjustPackWitness k w marker)) kw
+checkedWitness sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc (RuntimeType _ kt)) (CastWitness v _) =
+    case kt of
+        kt'@KExists{} ->
+            let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
+             in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt' dc of
+                    (kw, _) -> CheckedWitness (Is (adjustPackWitness k w marker)) kw
 
 -- | Closed result after releasing an authenticated witness across any of the 17 contexts.
 data ReleasedFocus sig f k a r p t q where

@@ -18,11 +18,11 @@ import DHCore.Dep.Env (
     extendTransparentIn,
  )
 import DHCore.Dep.Force (derivSize, wfSigSize)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), kVal, tConApp)
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -52,7 +52,7 @@ mkTagE i = ECon n1 n0 [i] [] [] [] []
 sigEnv :: Sig
 sigEnv =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
-    , MkDecl [KTy natTy] [MkCon []]
+    , MkDecl [kVal natTy] [MkCon []]
     ]
 
 -- | Opaque 'DefChecked' definition checks and closes to a closed derivation.

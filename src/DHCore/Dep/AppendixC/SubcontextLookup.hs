@@ -47,10 +47,9 @@ module DHCore.Dep.AppendixC.SubcontextLookup (
 ) where
 
 import DHCore.Arith (LE (..), LTNat, leSuccR)
-import DHCore.Dep.AppendixC.ContextLemmas (rxRuntime, rxWfEntry, rxWfKind)
+import DHCore.Dep.AppendixC.ContextLemmas (rxRuntime, rxSomeRuntime, rxWfEntry, rxWfKind)
 import DHCore.Dep.Context (Is (..), relaxAll)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), weakenWfEntry)
-import DHCore.Dep.Prim (PrimTy, primRep (..))
 import DHCore.Dep.Rel (rxKind)
 import DHCore.Dep.Syntax (Kind (..), Ty (..), addNat (..), shiftKind (..), shiftTyN (..))
 import DHCore.Dep.Typing (
@@ -59,6 +58,7 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     RuntimeType,
     Sig,
+    SomeRuntimeType,
     WfKind,
     lenCtx (..),
     relCtx (..),
@@ -193,12 +193,6 @@ shiftEntryNSizeSub Zero _ _ = Refl
 shiftEntryNSizeSub (Succ n) a b = case shiftEntryNSizeSub n a b of
     Refl -> Refl
 
--- | 'shiftTyN' fixes a primitive type @TPrim p@.
-shiftTyNPrim :: foreach (n :: Nat) (p :: PrimTy) -> shiftTyN n (TPrim p) :~: TPrim p
-shiftTyNPrim Zero _ = Refl
-shiftTyNPrim (Succ n) p = case shiftTyNPrim n p of
-    Refl -> Refl
-
 -- | Unweakened entry evidence recovered in the strict suffix preceding index @x@.
 type SubctxEntry :: Sig -> List Entry -> Nat -> Entry -> Type
 data SubctxEntry sig g x en where
@@ -280,8 +274,8 @@ data SubctxTermVar sig g x a where
         Suffix (Succ x) g0 g ->
         Suffix (Succ x) (relCtx g0) (relCtx g) ->
         a :~: shiftTyN (Succ x) a0 ->
-        RuntimeType sig g0 a0 ->
-        RuntimeType sig (relCtx g0) a0 ->
+        SomeRuntimeType sig g0 a0 ->
+        SomeRuntimeType sig (relCtx g0) a0 ->
         WfCtx sig g0 ->
         LTNat (lenCtx g0) (lenCtx g) ->
         SubctxTermVar sig g x a
@@ -319,7 +313,7 @@ lookupTermVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
             Refl -> case eq of
                 Refl -> case we0 of
                     TermEntry r0 ->
-                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxRuntime (relaxAll g0) r0) wg0 lt
+                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxSomeRuntime (relaxAll g0) r0) wg0 lt
         EType k0 -> case shiftEntryNType (Succ x) k0 of Refl -> case eq of {}
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
@@ -340,7 +334,7 @@ lookupRetVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
             Refl -> case eq of
                 Refl -> case we0 of
                     RetEntry r0 ->
-                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxRuntime (relaxAll g0) r0) wg0 lt
+                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxSomeRuntime (relaxAll g0) r0) wg0 lt
         EType k0 -> case shiftEntryNType (Succ x) k0 of Refl -> case eq of {}
         ETerm a0 -> case shiftEntryNTerm (Succ x) a0 of Refl -> case eq of {}
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
@@ -361,7 +355,7 @@ lookupRelVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
             Refl -> case eq of
                 Refl -> case we0 of
                     RelevantEntry r0 ->
-                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxRuntime (relaxAll g0) r0) wg0 lt
+                        SubctxTermVar (Is g0) (Is a0) suf sufRel Refl r0 (rxSomeRuntime (relaxAll g0) r0) wg0 lt
         EType k0 -> case shiftEntryNType (Succ x) k0 of Refl -> case eq of {}
         ETerm a0 -> case shiftEntryNTerm (Succ x) a0 of Refl -> case eq of {}
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}
@@ -392,7 +386,7 @@ data SubctxCoerVar sig g x a b where
 -- | Result of Lemma C.8 for a representational coercion variable (@ECoerR a b@).
 type SubctxRepVar :: Sig -> List Entry -> Nat -> Ty -> Ty -> Type
 data SubctxRepVar sig g x a b where
-    SubctxRepLifted ::
+    SubctxRepVar ::
         Is g0 ->
         Is a0 ->
         Is b0 ->
@@ -400,20 +394,10 @@ data SubctxRepVar sig g x a b where
         Suffix (Succ x) (relCtx g0) (relCtx g) ->
         a :~: shiftTyN (Succ x) a0 ->
         b :~: shiftTyN (Succ x) b0 ->
-        HasKind sig g0 a0 KType ->
-        HasKind sig g0 b0 KType ->
-        HasKind sig (relCtx g0) a0 KType ->
-        HasKind sig (relCtx g0) b0 KType ->
-        WfCtx sig g0 ->
-        LTNat (lenCtx g0) (lenCtx g) ->
-        SubctxRepVar sig g x a b
-    SubctxRepPrim ::
-        Is g0 ->
-        Suffix (Succ x) g0 g ->
-        Suffix (Succ x) (relCtx g0) (relCtx g) ->
-        a :~: TPrim p ->
-        b :~: TPrim q ->
-        primRep p :~: primRep q ->
+        RuntimeType sig g0 h0 a0 ->
+        RuntimeType sig g0 h0 b0 ->
+        RuntimeType sig (relCtx g0) h0 a0 ->
+        RuntimeType sig (relCtx g0) h0 b0 ->
         WfCtx sig g0 ->
         LTNat (lenCtx g0) (lenCtx g) ->
         SubctxRepVar sig g x a b
@@ -464,7 +448,7 @@ lookupRepVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
             Refl -> case eq of
                 Refl -> case we0 of
                     RepEntry ka0 kb0 ->
-                        SubctxRepLifted
+                        SubctxRepVar
                             (Is g0)
                             (Is a0)
                             (Is b0)
@@ -474,15 +458,10 @@ lookupRepVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
                             Refl
                             ka0
                             kb0
-                            (rxKind (relaxAll g0) ka0)
-                            (rxKind (relaxAll g0) kb0)
+                            (rxRuntime (relaxAll g0) ka0)
+                            (rxRuntime (relaxAll g0) kb0)
                             wg0
                             lt
-                    RepPrimEntry repEq -> case a0 of
-                        TPrim p -> case b0 of
-                            TPrim q -> case shiftTyNPrim (Succ x) p of
-                                Refl -> case shiftTyNPrim (Succ x) q of
-                                    Refl -> SubctxRepPrim (Is g0) suf sufRel Refl Refl repEq wg0 lt
         EType k0 -> case shiftEntryNType (Succ x) k0 of Refl -> case eq of {}
         ETerm a0 -> case shiftEntryNTerm (Succ x) a0 of Refl -> case eq of {}
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}

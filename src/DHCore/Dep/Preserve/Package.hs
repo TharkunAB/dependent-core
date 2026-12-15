@@ -50,7 +50,7 @@ castPayload ::
     PackageView sig k b e
 castPayload sig k b w e co kb kw de dc =
     let resultKind = kindSubst sig Zero [EType k] [] (RANom (CoRefl unitBody)) (unreflect w) b (SZ (Is (EType k)) (HitType (Is w) kw)) kb
-     in PackageView (Is w) (Is (ECastR e co)) kw (TyCastR de dc resultKind) Refl
+     in PackageView (Is w) (Is (ECastR e co)) kw (TyCastR de dc (liftedResult resultKind)) Refl
 
 {- Note [Transport through a scoped existential coercion]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -76,13 +76,25 @@ transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 
     Just Refl -> castPayload sig k2 b2 w e (RCoInst co w) kb kw de (RCInst dc kw)
     Nothing -> case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt co ws lr dc of
-            SKType -> castPayload sig KType b2 w e (RCoInst co w) kb kw de (RCInst dc kw)
-            SKUnboxed -> case wk of {}
+            SKTypeHead ->
+                let rev = RCoSym co
+                 in castPayload sig k2 b2 (TCast w (KCoSym (KCoAllDom rev))) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKType kw (KCSym (KCAllDom (RCSym dc)))) de (RCSym (RCInstArr SHKType (RCSym dc) kw))
             SKTy ->
                 let rev = RCoSym co
                     w2 = TTm (ECast (unreflect w) (CoSym (CoKindDom (KCoAllDom rev))))
-                    kw2 = KTm (castIndex wk (unreflectTyping [] w kw) (CSym (CKindDom (KCAllDom (RCSym dc))))) Refl
-                 in castPayload sig k2 b2 w2 e (RCoSym (RCoInstK rev w)) kb kw2 de (RCSym (RCInstK (RCSym dc) kw))
+                 in case wk of
+                        WfKTy kr ka ->
+                            castPayload
+                                sig
+                                k2
+                                b2
+                                w2
+                                e
+                                (RCoSym (RCoInstK rev w))
+                                kb
+                                (KTm (castIndex wk (unreflectTyping [] w kw) (CSym (CKindDom (KCAllDom (RCSym dc))))) (RuntimeType kr ka) Refl)
+                                de
+                                (RCSym (RCInstK (RCSym dc) kw))
             SKFun ->
                 let rev = RCoSym co
                  in castPayload sig k2 b2 (TCast w (KCoSym (KCoAllDom rev))) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKFun kw (KCSym (KCAllDom (RCSym dc)))) de (RCSym (RCInstArr SHKFun (RCSym dc) kw))
@@ -139,7 +151,7 @@ transportApplied ::
     PackageView sig k2 (TApp (TVar Zero) (shiftTy Zero x2)) e
 transportApplied w2 x2 e fco aco kw2 df da kl kh de = case kindedCanon w2 kw2 of
     Refl -> case substShiftTy Zero (typeRepl w2) x2 of
-        Refl -> PackageView (Is w2) (Is (ECastR e (RCoApp fco aco))) kw2 (TyCastR de (RCApp df da kl kh) kh) Refl
+        Refl -> PackageView (Is w2) (Is (ECastR e (RCoApp fco aco))) kw2 (TyCastR de (RCApp df da kl kh) (liftedResult kh)) Refl
 
 {- | Wrap the source package through the symmetric newtype axiom, change
 the parameter by congruence, and use the forward target axiom.
@@ -186,21 +198,33 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kb1 k
             RCTrans
                 (RCSym (RCNew decl (KArgsCons k1 KArgsNil)))
                 (RCTrans (RCCon rs ln (RCoArgsRep dc RCoArgsNil) (KApp (KCon decl) k1 TRKType) (KApp (KCon decl) k2 TRKType)) (RCNew decl (KArgsCons k2 KArgsNil)))
-        scoped = RCoAll ModeP (TTm (EMatch Unmatchable)) KType (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
+        scoped = RCoAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
         scopedProof =
             RCAll
-                (KTm TyMatch Refl)
-                WfKType
+                (KTm TyMatch (liftedResult KMatchability) Refl)
+                wfKType
                 kb1
                 kb2
                 ( RCCon
                     rs
                     lf
-                    (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep (RCRefl (KVarT EHere)) RCoArgsNil))
+                    (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep (RCRefl (KVarT EHere WKHeadSort)) RCoArgsNil))
                     kb1
                     kb2
                 )
-     in case transportScoped sig KType KType (tConApp f [shiftTy Zero s2, TVar Zero]) scoped w e ws scopedProof target kw payload of
+     in case transportScoped
+            sig
+            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+            (tConApp f [shiftTy Zero s2, TVar Zero])
+            scoped
+            w
+            e
+            ws
+            scopedProof
+            target
+            kw
+            payload of
             PackageView witness suspended kw2 de2 same -> (path, PackageView witness suspended kw2 de2 same)
 
 {- | Open a cast of a concrete package WHNF at the target of an arbitrary

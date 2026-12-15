@@ -45,6 +45,7 @@ import DHCore.Dep.Syntax (
     substParamsRArgD (..),
     substParamsRArgsD (..),
     substParamsRCoD (..),
+    substParamsRCosD (..),
     substParamsSizeOrdD (..),
     substParamsSizeSubD (..),
     substParamsSubMultCoD (..),
@@ -94,10 +95,11 @@ ltNatFin (Succ d) i = case i of
 substParamsIdK ::
     foreach (d :: Nat) (p :: Nat) (k :: I.Kind (I.Bounds d (addNat d p))) ->
     substParamsKindD d (idVarsPrefix (addNat d p) []) (I.forgetK k) :~: I.forgetK k
-substParamsIdK _ _ I.KType = Refl
-substParamsIdK _ _ (I.KUnboxed _) = Refl
-substParamsIdK d p (I.KTy x0) = case substParamsIdTy d p x0 of
+substParamsIdK d p (I.KTy I.IKClassSort x0) = case substParamsIdTy d p x0 of
     Refl -> Refl
+substParamsIdK d p (I.KTy (I.IKClassVal h) x0) = case substParamsIdTy d p h of
+    Refl -> case substParamsIdTy d p x0 of
+        Refl -> Refl
 substParamsIdK d p (I.KFun x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
         Refl -> case substParamsIdK (Succ d) p x2 of
@@ -146,13 +148,36 @@ substParamsIdTy d p (I.TDelayed _ mf x0 x1) = case substParamsIdTy d p mf of
 substParamsIdTy d p (I.TSizeArr x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
+substParamsIdTy _ _ I.TSort = Refl
+substParamsIdTy d p (I.TTypeHead _ r) = case substParamsIdTy d p r of
+    Refl -> Refl
+substParamsIdTy _ _ I.TLevity = Refl
+substParamsIdTy _ _ (I.TLevVal _) = Refl
+substParamsIdTy _ _ I.TRuntimeRep = Refl
+substParamsIdTy d p (I.TRepBoxed l) = case substParamsIdTy d p l of
+    Refl -> Refl
+substParamsIdTy _ _ (I.TRepScalar _) = Refl
+substParamsIdTy d p (I.TRepTuple rs) = case substParamsIdTys d p rs of
+    Refl -> Refl
+substParamsIdTy d p (I.TRepSum rs) = case substParamsIdTys d p rs of
+    Refl -> Refl
+substParamsIdTy d p (I.TStatePrim s) = case substParamsIdTy d p s of
+    Refl -> Refl
+substParamsIdTy d p (I.TUnboxedTuple rs ts) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdTys d p ts of
+        Refl -> Refl
+substParamsIdTy d p (I.TUnboxedSum rs ts) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdTys d p ts of
+        Refl -> Refl
 substParamsIdTy d p (I.THidden x0) = case substParamsIdE d p x0 of
     Refl -> Refl
-substParamsIdTy d p (I.TArr _ x0 x1 x2 x3) = case substParamsIdTy d p x0 of
+substParamsIdTy d p (I.TArr _ x0 x1 h1 h2 x2 x3) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
-        Refl -> case substParamsIdTy d p x2 of
-            Refl -> case substParamsIdTy d p x3 of
-                Refl -> Refl
+        Refl -> case substParamsIdTy d p h1 of
+            Refl -> case substParamsIdTy d p h2 of
+                Refl -> case substParamsIdTy d p x2 of
+                    Refl -> case substParamsIdTy d p x3 of
+                        Refl -> Refl
 substParamsIdTy d p (I.TSolo a) = case substParamsIdTy d p a of
     Refl -> Refl
 substParamsIdTy d p (I.TAll _ x0 x1 x2) = case substParamsIdTy d p x0 of
@@ -402,6 +427,40 @@ substParamsIdCo d p (I.CoAbsurd x0 x1 x2) = case substParamsIdCo d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> case substParamsIdCo d p x2 of
             Refl -> Refl
+substParamsIdCo d p (I.CoTypeHead _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoTypeHeadRep c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepBoxed c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepBoxedLev c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepTuple cs) = case substParamsIdCos d p cs of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepTupleNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepSum cs) = case substParamsIdCos d p cs of
+    Refl -> Refl
+substParamsIdCo d p (I.CoRepSumNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoStatePrim c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoStatePrimDom c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoUTuple cs1 cs2) = case substParamsIdCos d p cs1 of
+    Refl -> case substParamsIdCos d p cs2 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoUTupleRepNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoUTupleElemNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoUSum cs1 cs2) = case substParamsIdCos d p cs1 of
+    Refl -> case substParamsIdCos d p cs2 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoUSumRepNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
+substParamsIdCo d p (I.CoUSumElemNth _ c) = case substParamsIdCo d p c of
+    Refl -> Refl
 
 -- | Identity parameter substitution on a scoped kind coercion.
 substParamsIdKCo ::
@@ -538,6 +597,25 @@ substParamsIdRCo d p (I.RCoSizeArr x0 x1) = case substParamsIdCo d p x0 of
         Refl -> Refl
 substParamsIdRCo d p (I.RCoSizeArrCod x0) = case substParamsIdRCo d p x0 of
     Refl -> Refl
+substParamsIdRCo d p (I.RCoUTuple rs rcs) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdRCos d p rcs of
+        Refl -> Refl
+substParamsIdRCo d p (I.RCoUTupleElem _ rc) = case substParamsIdRCo d p rc of
+    Refl -> Refl
+substParamsIdRCo d p (I.RCoUSum rs rcs) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdRCos d p rcs of
+        Refl -> Refl
+substParamsIdRCo d p (I.RCoUSumElem _ rc) = case substParamsIdRCo d p rc of
+    Refl -> Refl
+
+-- | Identity parameter substitution on a list of scoped representational coercions.
+substParamsIdRCos ::
+    foreach (d :: Nat) (p :: Nat) (rcs :: List (I.RCo (I.Bounds d (addNat d p)))) ->
+    substParamsRCosD d (idVarsPrefix (addNat d p) []) (I.forgetRCos rcs) :~: I.forgetRCos rcs
+substParamsIdRCos _ _ [] = Refl
+substParamsIdRCos d p (x : xs) = case substParamsIdRCo d p x of
+    Refl -> case substParamsIdRCos d p xs of
+        Refl -> Refl
 
 -- | Identity parameter substitution on a scoped role argument.
 substParamsIdRArg ::
@@ -776,6 +854,27 @@ substParamsIdE d p (I.ELamR _ _ x1 x2 x3) = case substParamsIdTy d p x1 of
 substParamsIdE d p (I.EIntAdd _ x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdE d p x1 of
         Refl -> Refl
+substParamsIdE d p (I.EPrimOp1 _ _ x0) = case substParamsIdE d p x0 of
+    Refl -> Refl
+substParamsIdE d p (I.EPrimOp2 _ _ x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdE d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.EUTuple rs ts es) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdTys d p ts of
+        Refl -> case substParamsIdEs d p es of
+            Refl -> Refl
+substParamsIdE d p (I.ECaseUTuple e r arm) = case substParamsIdE d p e of
+    Refl -> case substParamsIdTy d p r of
+        Refl -> case substParamsIdE d p arm of
+            Refl -> Refl
+substParamsIdE d p (I.EUSum rs ts _ e) = case substParamsIdTys d p rs of
+    Refl -> case substParamsIdTys d p ts of
+        Refl -> case substParamsIdE d p e of
+            Refl -> Refl
+substParamsIdE d p (I.ECaseUSum e r arms) = case substParamsIdE d p e of
+    Refl -> case substParamsIdTy d p r of
+        Refl -> case substParamsIdEs d p arms of
+            Refl -> Refl
 substParamsIdE d p (I.EApp x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdE d p x1 of
         Refl -> Refl

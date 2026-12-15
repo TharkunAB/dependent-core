@@ -71,7 +71,7 @@ import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen, skel0)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKind (..), LogicalRuntimeType (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKind (..), LogicalRuntimeType (..), LogicalRuntimeTypeH (..))
 import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
@@ -80,8 +80,8 @@ import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalHasTypeWkOk, logicalKind
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), RoleTable, Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KTm), HasType, HasTypeM (TyMatch), LookupEntry (..))
+import DHCore.Dep.Syntax (Expr (..), KTyClass (..), KType, Kind (..), LevityVal (..), MatchFlag (..), SlotTag (..), SortTyCon (..), TermMode (..), Ty (..), TypeHeadLifted, kType, tConApp)
+import DHCore.Dep.Typing (Entry (..), HasKind (KMatchability, KMultMany, KTm), HasType, HasTypeM (TyMatch), LookupEntry (..), liftedResult)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -131,7 +131,7 @@ sampleTys :: List Ty
 sampleTys =
     [ TVar Zero
     , TVar (Succ (Succ Zero))
-    , TCoArr KType KType (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))
+    , TCoArr kType kType (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))
     ]
 
 -- | 'wkVarAt' at cutoff 0 agrees with logrel-mltt @wkVar@.
@@ -279,9 +279,9 @@ testInh =
         [ MkDecl [] []
         , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
         , MkDecl [] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
-        , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
-        , MkDecl [] [MkCon [SEq KType KType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
-        , MkDecl [] [MkCon [], MkCon [SEq KType KType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        , MkDecl [kType] [MkCon [SField TMultMany (TVar Zero)]]
+        , MkDecl [] [MkCon [SEq kType kType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        , MkDecl [] [MkCon [], MkCon [SEq kType kType (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
         ]
         == [0, 0, 0, 2, 2, 2, 2, 2, 2, 2]
 
@@ -339,7 +339,7 @@ eraseFuel = iterate Succ Zero !! 16
 eraseSig :: List Decl
 eraseSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
-    , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
+    , MkDecl [kType] [MkCon [SField TMultMany (TVar Zero)]]
     ]
 
 -- | @Z@ in 'eraseSig'.
@@ -438,7 +438,7 @@ fundIdAt ::
         rt
         []
         (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero)))
-        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero)))
         (RBox (RLam (RVar Zero)))
 fundIdAt sig rt =
     FundE1
@@ -450,7 +450,7 @@ fundIdAt sig rt =
                 rl
                 ModeP
                 (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
-                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero))
                 (RLam (RVar Zero))
                 rs
                 ( FundE1
@@ -458,11 +458,12 @@ fundIdAt sig rt =
                         fundLamE1
                             sig
                             rt
-                            [EType KType]
+                            [EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))]
                             sl1
                             rl1
                             ModeP
                             TMultMany
+                            (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
                             (TVar Zero)
                             (EVar Zero)
                             (TVar (Succ Zero))
@@ -470,7 +471,7 @@ fundIdAt sig rt =
                             rs1
                             (LKVarT EHere)
                             (FreshTyFlag Zero (TVar (Succ Zero)) Refl)
-                            (FundE1 (\sl2 _ rs2 -> fundVarE1 [ETerm (TVar Zero), EType KType] sl2 Zero rs2 EHere))
+                            (FundE1 (\sl2 _ rs2 -> fundVarE1 [ETerm (TVar Zero), EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))] sl2 Zero rs2 EHere))
                     )
                 )
         )
@@ -490,7 +491,7 @@ testFundEraseL1 = case (elimRelE1Arr, elimRelE1Pi, elimRelE1AllIdx, elimRelE1All
 fundEraseSig :: List Decl
 fundEraseSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
-    , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
+    , MkDecl [kType] [MkCon [SField TMultMany (TVar Zero)]]
     , MkDecl [] [MkCon []]
     ]
 
@@ -536,18 +537,18 @@ testFundErase =
             && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []]) (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (EVar Zero)]) (PECaseProof [TagTm] (PECon (PECons (PECon PENil) PENil)) (PELam PEVar)))
 
 -- | The kinding of @forall a. a -> a@ at Level 1.
-kIdAll :: LogicalKind sig g L1 (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) KType
-kIdAll = LKAllType (KTm TyMatch Refl) (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+kIdAll :: LogicalKind sig g L1 (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))) KType
+kIdAll = LKAllType (KTm TyMatch (liftedResult KMatchability) Refl) (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
 
 -- | The polymorphic identity @/\\a. \\x. x@ at Level 1.
-dIdAll :: LogicalHasType sig g L1 (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+dIdAll :: LogicalHasType sig g L1 (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero)))
 dIdAll =
     LTyTLamType
-        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
-        (LTyLam KMultMany (LKVarT EHere) (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere))))) (FreshTyFlag Zero (TVar (Succ Zero)) Refl))
+        (LK0To1 (LKArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+        (LTyLam KMultMany (LKVarT EHere) (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere))))) (FreshTyFlag Zero (TVar (Succ Zero)) Refl) (LLiftedResultH (LK0To1 (LKVarT EHere))))
 
 -- | @let i = /\\a. \\x. x in i \@Multiplicity Many@: a Level 1 bound term and a Level 1 body.
-dLetIdApp :: LogicalHasType sig [] L1 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity
+dLetIdApp :: LogicalHasType sig [] L1 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity
 dLetIdApp =
     LTyLet
         KMultMany
@@ -558,7 +559,7 @@ dLetIdApp =
         LetIndexMany
 
 -- | @let i = /\\a. \\x. x in Many@: a Level 1 bound term and a Level 0 body.
-dLetIdDead :: LogicalHasType sig [] L0 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity
+dLetIdDead :: LogicalHasType sig [] L0 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity
 dLetIdDead = LTyLet KMultMany kIdAll dIdAll LTyMultMany (FreshTyFlag Zero TMultiplicity Refl) LetIndexMany
 
 {- | Run 'fundE' on a closed term with a given derivation at Level 0 and
@@ -596,8 +597,8 @@ testFundEraseLet1 =
     let result x = case x of
             Just Nothing -> True
             _ -> False
-     in result (fundERun1 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity dLetIdApp (PELet (PETLam (PELam PEVar)) (PEApp (PETApp PEVar) PEMultMany)))
-            && result (fundERun0 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity dLetIdDead (PELet (PETLam (PELam PEVar)) PEMultMany))
+     in result (fundERun1 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero))) (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity dLetIdApp (PELet (PETLam (PELam PEVar)) (PEApp (PETApp PEVar) PEMultMany)))
+            && result (fundERun0 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TVar Zero) (TVar Zero))) (ETLam ModeP (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity dLetIdDead (PELet (PETLam (PELam PEVar)) PEMultMany))
 
 {- | Check a closed term, recognize its logical derivation, and observe it
 with 'eraseSoundB' at the erasure that the function gives ('SomePE'

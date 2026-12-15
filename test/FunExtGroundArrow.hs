@@ -40,13 +40,13 @@ import DHCore.Dep.Logical.NbE (
     ClosedValue,
  )
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), LogicalWfSig, logicalToHasType, mkLogicalWfSig)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalRuntimeTypeH (..), LogicalSlotsOk (..), LogicalWfSig, logicalToHasType, mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, conJoinNom, confluenceNom, fromConNom, parNomRefl)
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Step (stepUnique, valueNoStep)
-import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (..), MatchFlag (..), RArg (RANom), RetVis (Required), SlotTag (TagCo), TermMode (..), Ty (..), reflect (..), tConApp (..))
-import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType, HasTypeM (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..), Step (..), WfKind (..), WfResultKind (..), WfSig)
+import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), KTyClass (..), KType, KVal, Kind (..), LevityVal (..), MatchFlag (..), RArg (RANom), RetVis (Required), SlotTag (TagCo), SortTyCon (..), TermMode (..), Ty (..), TypeHeadLifted, reflect (..), tConApp (..))
+import DHCore.Dep.Typing (CoHas (CRefl), HasKind (..), HasType, HasTypeM (..), IsConcreteLev (..), IsConcreteRep (..), KArgs (..), LookupEntry (..), SlotMultsOk (..), SlotsOk, SlotsOkM (..), Step (..), WfKind (..), WfResultKind (..), WfSig, liftedResult)
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
@@ -58,7 +58,15 @@ groundSig :: Sig
 groundSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] []
-    , MkDecl [KTy (TCon Zero), KTy (TCon Zero)] [MkCon [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ Zero)) (TVar Zero))]]
+    , MkDecl
+        [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)]
+        [ MkCon
+            [ SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (MkEqn (TVar (Succ Zero)) (TVar Zero))
+            ]
+        ]
     ]
 
 -- | The two nullary constructors at the Bool index.
@@ -75,11 +83,11 @@ boolFalse = ECon Zero Zero [] [] [] [] []
 boolTrue = ECon Zero (Succ Zero) [] [] [] [] []
 
 -- | The reflected True constructor has kind Bool.
-boolTrueKind :: HasKind groundSig [] (reflect boolTrue) (KTy (TCon Zero))
+boolTrueKind :: HasKind groundSig [] (reflect boolTrue) (KVal (TCon Zero))
 boolTrueKind = groundValueHasKind boolDeclaration BoolTrue
 
 -- | A logical arrow from the given datatype to Bool.
-type LogicalBoolArrow d = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon d) (TCon Zero)
+type LogicalBoolArrow d = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon d) (TCon Zero)
 
 -- | A Bool identity and a function that always returns False.
 boolIdentity, boolConstantFalse :: Expr
@@ -88,11 +96,11 @@ boolConstantFalse = ELam ModeL TMultMany (TCon Zero) boolFalse
 
 -- | The closed Bool identity has the logical Bool arrow type.
 boolIdentityType :: HasType groundSig [] boolIdentity (LogicalBoolArrow Zero)
-boolIdentityType = TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)
+boolIdentityType = TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyVar EHere) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | The closed Bool constant has the same logical arrow type.
 boolConstantFalseType :: HasType groundSig [] boolConstantFalse (LogicalBoolArrow Zero)
-boolConstantFalseType = TyLam KMultMany (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero)
+boolConstantFalseType = TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | The erased Bool identity returns its argument by beta reduction.
 boolIdentityBeta :: foreach (arg :: U) -> ParNomStar groundSig (UApp (eraseE boolIdentity) arg) arg
@@ -126,11 +134,11 @@ emptyFalse = ELam ModeL TMultMany (TCon (Succ Zero)) boolFalse
 
 -- | The True constant has the closed Empty to Bool arrow type.
 emptyTrueType :: HasType groundSig [] emptyTrue (LogicalBoolArrow (Succ Zero))
-emptyTrueType = TyLam KMultMany (KCon (LThere LHere)) (TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil SlotsNil) (fTyTCon Zero)
+emptyTrueType = TyLam KMultMany (ICRBoxed ICLev) (KCon (LThere LHere)) (TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil SlotsNil) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | The False constant has the same Empty to Bool arrow type.
 emptyFalseType :: HasType groundSig [] emptyFalse (LogicalBoolArrow (Succ Zero))
-emptyFalseType = TyLam KMultMany (KCon (LThere LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero)
+emptyFalseType = TyLam KMultMany (ICRBoxed ICLev) (KCon (LThere LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero) (liftedResult (KCon LHere))
 
 -- | An Empty argument pair cannot supply the canonical settlement premise.
 emptyConstantsRelated :: GroundRelatedApplications groundSig EmptyDatatype (Succ Zero) BoolDatatype Zero emptyTrue emptyFalse
@@ -209,7 +217,7 @@ boolInput = EApp boolIdentity boolTrue
 logicalBoolInput :: LogicalHasType groundSig [] L0 boolInput (TCon Zero)
 logicalBoolInput =
     LTyApp
-        (LTyLam KMultMany logicalBoolKind (LTyVar EHere (LLiftedResult logicalBoolKind)) (fTyTCon Zero))
+        (LTyLam KMultMany logicalBoolKind (LTyVar EHere (LLiftedResult logicalBoolKind)) (fTyTCon Zero) (LLiftedResultH logicalBoolKind))
         (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
 
 -- | The observation theorem accepts an arbitrary logical term at this argument.
@@ -245,7 +253,7 @@ logicalBoolPointwiseProof =
             )
         )
         ( let decl = LThere (LThere LHere)
-              index = KVarR EHere
+              index = KVarR EHere (liftedResult (KCon LHere))
               args = LKArgsIdx index (LKArgsIdx index LKArgsNil)
               eqKind = LKConApp (Is (Succ (Succ Zero))) (Is [TVar Zero, TVar Zero]) decl args
               refl = LTyCon decl LHere args (LSlotsEq (CRefl index) LSlotsNil)
@@ -254,7 +262,7 @@ logicalBoolPointwiseProof =
                 KMultMany
                 logicalBoolKind
                 eqKind
-                (LTyCase KMultMany (LTyVarR EHere logicalBoolKind) LHere LKArgsNil (LLiftedResult eqKind) arms)
+                (LTyCase KMultMany (LTyVarR EHere logicalBoolKind) LHere LKArgsNil (LLiftedResultH eqKind) arms)
         )
 
 -- | Check settlement and the strict proof case in the validated signature.
@@ -273,8 +281,8 @@ checkClosedLogicalGround = case (wfSig groundSig, checkLogicalSig groundSig) of
                                 @(ECoLam (reflect boolInput) (reflect boolInput) boolTrue)
                                 groundSig
                                 (Succ (Succ Zero))
-                                [KTy (TCon Zero), KTy (TCon Zero)]
-                                [SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ Zero)) (TVar Zero))]
+                                [KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)]
+                                [SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)) (MkEqn (TVar (Succ Zero)) (TVar Zero))]
                                 [reflect boolInput, reflect boolInput]
                                 proof
                                 boolInput
@@ -311,14 +319,14 @@ logicalProjection ::
         )
         (TCon Zero)
 logicalProjection typedProof =
-    let idx = KTm (toIrrel (logicalToHasType groundSig logicalBoolInput)) Refl
-        arm = LTyCoLam (WRKBind (WfKTy (KCon LHere))) (WRKBind (WfKTy (KCon LHere))) idx idx logicalBoolKind (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
+    let idx = KTm (toIrrel (logicalToHasType groundSig logicalBoolInput)) (liftedResult (KCon LHere)) Refl
+        arm = LTyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere))) idx idx logicalBoolKind (LTyCon LHere (LThere LHere) LKArgsNil LSlotsNil)
      in LTyCase
             KMultMany
             (LTyAppR typedProof logicalBoolInput)
             (LThere (LThere LHere))
             (LKArgsIdx idx (LKArgsIdx idx LKArgsNil))
-            (LLiftedResult logicalBoolKind)
+            (LLiftedResultH logicalBoolKind)
             (LAltsCons (SlotMultsEq SlotMultsNil) arm LAltsNil)
 
 -- | The proof application, argument case and outer match survive erasure.

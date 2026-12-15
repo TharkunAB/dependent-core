@@ -490,7 +490,7 @@ natTelO sig rt d b skR q r z tm2 mp2 a2 s nTot (MkLamB tm mp a : bs) (MkSkelB _ 
                                                     Refl -> case dApp of
                                                         TyAppR dLam _ -> case dLam of {}
                                                         TyApp dLam du -> case dLam of
-                                                            TyLam _ _ _ _ -> case dropTyF (lenEntries g') Zero (wkSL wv ys) (RANom (CoRefl unitBody)) (wkEAt wv Zero w0) (RANom (CoRefl unitBody)) (wkEAt wv Zero f) (wkSL wv sl) a of
+                                                            TyLam _ _ _ _ _ _ -> case dropTyF (lenEntries g') Zero (wkSL wv ys) (RANom (CoRefl unitBody)) (wkEAt wv Zero w0) (RANom (CoRefl unitBody)) (wkEAt wv Zero f) (wkSL wv sl) a of
                                                                 Refl ->
                                                                     red0Expand
                                                                         sig
@@ -541,12 +541,12 @@ fixNatRedNO ::
     Lookup sig d (NatDecl m d) ->
     foreach (gt :: List Entry) (sl :: SubList) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (b :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
-    HasType sig gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) (actTyAt (lenEntries gt) Zero sl (TArr tmA mfA mpA (TCon d) b)) ->
+    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (h1A :: Ty) (h2A :: Ty) (b :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
+    HasType sig gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) (actTyAt (lenEntries gt) Zero sl (TArr tmA mfA mpA h1A h2A (TCon d) b)) ->
     NatZeroHypNO sig rt d bs sks skB gt sl z ->
     NatSuccHypNO sig rt d bs sks skB (shiftTyN (Succ (Succ (lamsLen Zero bs))) b) gt sl s ->
     Red0O sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s))
-fixNatRedNO sig rt ws d m lNat gt sl a tm mp bs q r z tm2 mp2 a2 s tmA mfA mpA b sks skB dF hZ hS =
+fixNatRedNO sig rt ws d m lNat gt sl a tm mp bs q r z tm2 mp2 a2 s tmA mfA mpA h1A h2A b sks skB dF hZ hS =
     case actEAtFix (lenEntries gt) Zero sl a (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s))) of
         Refl -> case actEAtLam (lenEntries gt) Zero (SLCons (RANom (CoRefl unitBody)) (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) sl) tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)) of
             Refl -> case actTyAtTCon (lenEntries gt) Zero (SLCons (RANom (CoRefl unitBody)) (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) sl) d of
@@ -576,13 +576,13 @@ fixNatRedNO sig rt ws d m lNat gt sl a tm mp bs q r z tm2 mp2 a2 s tmA mfA mpA b
                                                 Refl -> case actEAtFix (lenEntries g1) Zero (wkSL wv sl) a (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s))) of
                                                     Refl -> case actEAtLam (lenEntries g1) Zero (SLCons (RANom (CoRefl unitBody)) (actEAt (lenEntries g1) Zero (wkSL wv sl) (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) (wkSL wv sl)) tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)) of
                                                         Refl -> case actTyAtTCon (lenEntries g1) Zero (SLCons (RANom (CoRefl unitBody)) (actEAt (lenEntries g1) Zero (wkSL wv sl) (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) (wkSL wv sl)) d of
-                                                            Refl -> case wkActTy gt Zero sl (TArr tmA mfA mpA (TCon d) b) we of
-                                                                Refl -> case actTyAtArr (lenEntries g1) Zero (wkSL wv sl) tmA mfA mpA (TCon d) b of
+                                                            Refl -> case wkActTy gt Zero sl (TArr tmA mfA mpA h1A h2A (TCon d) b) we of
+                                                                Refl -> case actTyAtArr (lenEntries g1) Zero (wkSL wv sl) tmA mfA mpA h1A h2A (TCon d) b of
                                                                     Refl -> case actTyAtTCon (lenEntries g1) Zero (wkSL wv sl) d of
                                                                         Refl -> case dApp of
                                                                             TyAppR dLam _ -> case dLam of {}
                                                                             TyApp dLam du -> case dLam of
-                                                                                TyLam _ _ _ _ ->
+                                                                                TyLam _ _ _ _ _ _ ->
                                                                                     natIndO
                                                                                         sig
                                                                                         rt

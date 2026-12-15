@@ -58,7 +58,7 @@ consumeUnitResult producer result arm =
 -- | The default branch keeps its result type under the unit case binder.
 typeConsumeUnitResult ::
     foreach (sig :: Sig) (g :: List Entry) (arm :: Expr) ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     HasType sig g producer (TPrim PUnit) ->
     HasType sig g arm r ->
     HasType sig g (consumeUnitResult producer r arm) r
@@ -78,7 +78,7 @@ eraseUnitResult ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (producer :: Expr) (r :: Ty) (arm :: Expr) ->
-    RuntimeType sig [] r ->
+    RuntimeType sig [] hr r ->
     HasType sig [] producer (TPrim PUnit) ->
     HasType sig [] arm r ->
     StepsTo sig [] producer (ELit LUnit) ->
@@ -88,7 +88,7 @@ eraseUnitResult sig ws producer r arm kr dp da trace =
 
 -- | The lifted function used as a unit-returning singleton case's internal result.
 unitResultThunkTy :: Ty
-unitResultThunkTy = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PUnit)
+unitResultThunkTy = TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepTuple [])) TMatchability (TPrim PUnit)
 
 -- | The fresh argument of the added function does not change the unit type.
 typeDelayUnitResult ::
@@ -96,7 +96,13 @@ typeDelayUnitResult ::
     HasType sig g body (TPrim PUnit) ->
     HasType sig g (delaySoloResult body) unitResultThunkTy
 typeDelayUnitResult sig g body d =
-    TyLam KMultMany KMatchability (tyWk sig Zero g body InsZ d) (FreshTyFlag Zero (TPrim PUnit) Refl)
+    TyLam
+        KMultMany
+        (ICRBoxed ICLev)
+        KMatchability
+        (tyWk sig Zero g body InsZ d)
+        (FreshTyFlag Zero (TPrim PUnit) Refl)
+        (RuntimeType (KRepTuple KRepTysNil) KPrim)
 
 -- | Demand the singleton, then apply its selected lifted result.
 unitSoloCase :: Expr -> Expr -> Expr
@@ -106,10 +112,27 @@ unitSoloCase producer arm = EApp (ECaseSolo producer arm) (EMatch Matchable)
 typeUnitSoloCase ::
     SoloArmMult q ->
     HasType sig g producer (TSolo field) ->
-    HasType sig g arm (TArr ModeP unmatchableTy q field unitResultThunkTy) ->
+    HasType sig g arm (TArr ModeP unmatchableTy q TypeHeadLifted TypeHeadLifted field unitResultThunkTy) ->
     HasType sig g (unitSoloCase producer arm) (TPrim PUnit)
 typeUnitSoloCase mult dp da =
-    TyApp (TyCaseSolo mult dp da (KArrPrim (KTm TyMatch Refl) KMultMany KMatchability)) TyMatch
+    TyApp
+        ( TyCaseSolo
+            mult
+            dp
+            da
+            ( RuntimeType
+                (KRepBoxed KLevVal)
+                ( KArr
+                    (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl)
+                    KMultMany
+                    (KRepBoxed KLevVal)
+                    (KRepTuple KRepTysNil)
+                    KMatchability
+                    KPrim
+                )
+            )
+        )
+        TyMatch
 
 -- | A ready singleton supplies its lazy field before the extra beta.
 selectUnitSoloCase ::

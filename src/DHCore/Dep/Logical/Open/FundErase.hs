@@ -50,7 +50,7 @@ import DHCore.Dep.Logical.Open.FundEraseL1 (
  )
 import DHCore.Dep.Logical.Open.FundEraseTerm
 import DHCore.Dep.Logical.Positivity (LogicalSig)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalSlotsOk (..), logicalKArgsToKArgs, logicalToHasType)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalRuntimeTypeH (..), LogicalSlotsOk (..), logicalKArgsToKArgs, logicalToHasType)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax hiding (RCoApp, shiftEN)
@@ -159,6 +159,11 @@ peIsList (e : es) (PECons pe pes) = case peIs e pe of
     Is r -> case peIsList es pes of
         Is rs -> Is (r : rs)
 
+-- | Extract the retained type head from a head-indexed logical runtime result witness.
+runtimeHeadH :: LogicalRuntimeTypeH sig g lvl hr r -> Is hr
+runtimeHeadH (LLiftedResultH _) = Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+runtimeHeadH (LPrimitiveResultH (Is p)) = Is (TTypeHead SortType (primRepTy p))
+
 {- | The binary fundamental lemma at Level 0, before any substitution.
 It walks the typing derivation and the 'ProofErased' witness together.
 The result does not depend on the substitutions. See Note [Erasure
@@ -185,11 +190,12 @@ fundE _ _ _ _ _ _ (EMultMul p q) _ _ (LTyMultMul _ _) (PEMultMul pp pq) = case p
 fundE _ _ _ _ _ _ (ELit l) _ _ LTyLit PELit = Right (FundE (\sl _ rs -> fundLitE sl l rs))
 fundE sig rt ws _ lr g (EAbsurd t co) _ _ der@(LTyAbsurd _ _ _) PEAbsurd =
     Right (FundE (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der))
-fundE sig rt ws ls lr g (ELam tm mp a body) _ (RLam rb) (LTyLam _ ka de fr) (PELam pb) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case fundE sig rt ws ls lr (ETerm a : g) body b rb de pb of
-            Left nr -> Left nr
-            Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp a body b rb rs ka fr fb))
+fundE sig rt ws ls lr g (ELam tm mp a body) ty (RLam rb) (LTyLam _ ka de fr _) (PELam pb) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case fundE sig rt ws ls lr (ETerm a : g) body b rb de pb of
+                Left nr -> Left nr
+                Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ (RLam rb) (LTyLamR _ _ kb de) (PELamR pb) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case fundE sig rt ws ls lr (ERet a : g) body b rb de pb of
@@ -197,11 +203,11 @@ fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ (RLam r
             Right fb -> Right (FundE (\sl rl rs -> fundLamRE sig rt rsig g sl rl tm vis mp a body b rb rs kb fb))
 fundE sig rt ws ls lr g (EApp f u) b (RApp rf ru) der@(LTyApp df de) (PEApp pf pu) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) -> case fundE sig rt ws ls lr g f (TArr tm mf mp a b) rf df pf of
+        Is (TArr tm mf mp h1 h2 a _) -> case fundE sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) rf df pf of
             Left nr -> Left nr
             Right (FundE ff) -> case fundE sig rt ws ls lr g u a ru de pu of
                 Left nr -> Left nr
-                Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp a b rs der (ff sl rl rs) (fu sl rl rs)))
+                Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppE sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (ff sl rl rs) (fu sl rl rs)))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ (RApp rf ru) der@(LTyAppR df de) (PEApp pf pu) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TPi tm vis mp a b) -> case fundE sig rt ws ls lr g f (TPi tm vis mp a b) rf df pf of
@@ -210,19 +216,18 @@ fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ (RApp rf ru) der@(LTy
                 Left nr -> Left nr
                 Right (FundE fu) -> Right (FundE (\sl rl rs -> fundAppRE sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der df (ff sl rl rs) (fu sl rl rs)))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ETLam tm k body) _ (RBox rb) (LTyTLamIdx lwik kb de) (PETLam pb) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case fundE sig rt ws ls lr (EType (KTy a) : g) body b rb de pb of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case fundE sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b rb de pb of
             Left nr -> Left nr
-            Right fb -> Right (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm a body b rb rs kb fb))
+            Right fb -> Right (FundE (\sl rl rs -> fundTLamIdxE sig rt rsig g sl rl tm h a body b rb rs kb fb))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ (RUnbox rf) der@(LTyTAppIdx df _) (PETApp pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case fundE sig rt ws ls lr g f (TAll tm mf (KTy a) b) rf df pf of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case fundE sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) rf df pf of
             Left nr -> Left nr
-            Right (FundE ff) -> Right (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf a b rs der df (ff sl rl rs)))
+            Right (FundE ff) -> Right (FundE (\sl rl rs -> fundTAppIdxE sig rt ws rsig g sl f rf t tm mf h a b rs der df (ff sl rl rs)))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoLam t1 t2 body) a (RCoLam rb) (LTyCoLam _ _ _ _ kb de) (PECoLam pb) =
     case a of
         TCoArr k1 k2 _ _ _ -> case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
@@ -244,7 +249,7 @@ fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECoAppR f rco) _ (RCoApp rf) der@
         Is (TCoArrR t1 t2 b) -> case fundE sig rt ws ls lr g f (TCoArrR t1 t2 b) rf df pf of
             Left nr -> Left nr
             Right (FundE ff) -> Right (FundE (\sl rl rs -> fundCoAppRE sig rt ws rsig g sl f rf rco t1 t2 b rs der df (ff sl rl rs)))
-fundE sig rt ws ls lr g (ECast e0 co) a r (LTyCastPrim de hco) (PECast pe) =
+fundE sig rt ws ls lr g (ECast e0 co) a r (LTyCastPrim de hco _) (PECast pe) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case fundE sig rt ws ls lr g e0 te r de pe of
             Left nr -> Left nr
@@ -254,7 +259,7 @@ fundE sig rt ws ls lr g (ECast e0 co) a r (LTyCast de hco kt2) (PECast pe) =
         Is te -> case fundE sig rt ws ls lr g e0 te r de pe of
             Left nr -> Left nr
             Right (FundE fe) -> Right (FundE (\sl rl rs -> fundCastE sig rt ws ls lr g sl e0 r co te a rs de hco kt2 (fe sl rl rs)))
-fundE sig rt ws ls lr g (ECastR e0 rco) a r (LTyCastRPrim de hrco) (PECastR pe) =
+fundE sig rt ws ls lr g (ECastR e0 rco) a r (LTyCastRPrim de hrco _) (PECastR pe) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> case fundE sig rt ws ls lr g e0 te r de pe of
             Left nr -> Left nr
@@ -285,28 +290,30 @@ fundE sig rt ws ls lr g (ECaseLit e0 r ks arms def) _ (RCaseLit re _ rarms rdef)
                 Right lits -> case fundE sig rt ws ls lr (ETerm (TPrim p) : g) def (shiftTy Zero r) rdef ddef pdef of
                     Left nr -> Left nr
                     Right fdef -> Right (FundE (\sl rl rs -> fundCaseLitE sig rt ws g sl rl p e0 r ks arms def re rarms rdef rs de (fe sl rl rs) lits fdef))
-fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ (RCase re ralts) (LTyCase _ de ld lka _ lalts) (PECase pe palts) =
-    case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
-        Is2 d ts -> case fundE sig rt ws ls lr g e0 (tConApp d ts) re de pe of
-            Left nr -> Left nr
-            Right (FundE fe) -> case fundAltsE sig rt ws ls lr g alts ralts lalts palts of
+fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q e0 r alts) _ (RCase re ralts) (LTyCase _ de ld lka hrW lalts) (PECase pe palts) =
+    case runtimeHeadH hrW of
+        Is hr -> case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
+            Is2 d ts -> case fundE sig rt ws ls lr g e0 (tConApp d ts) re de pe of
                 Left nr -> Left nr
-                Right aes -> Right (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 r alts ralts d ts re rs de ld lka (fe sl rl rs) aes))
-fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q p r [alt]) _ _ (LTyCase _ de ld lka _ lalts) (PECaseProof ord pp pa) =
-    case lalts of
-        LAltsCons _ _ LAltsNil -> case lookupVal sig ld of
-            Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
-                Nothing -> Left C1Mismatch
-                Just nf -> case decEqSlotTags ord (slotOrder slots) of
+                Right (FundE fe) -> case fundAltsE sig rt ws ls lr g alts ralts lalts palts of
+                    Left nr -> Left nr
+                    Right aes -> Right (FundE (\sl rl rs -> fundCaseE sig rt ws ls rsig g sl rl q e0 hr r alts ralts d ts re rs de ld lka (fe sl rl rs) aes))
+fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECase q p r [alt]) _ _ (LTyCase _ de ld lka hrW lalts) (PECaseProof ord pp pa) =
+    case runtimeHeadH hrW of
+        Is hr -> case lalts of
+            LAltsCons _ _ LAltsNil -> case lookupVal sig ld of
+                Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
                     Nothing -> Left C1Mismatch
-                    Just Refl -> case conPartsKArgs ld (typeOfD sig g p (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
-                        Is2 d ts -> case peIs p pp of
-                            Is rp -> case peIs alt pa of
-                                Is ra -> case fundE sig rt ws ls lr g p (tConApp d ts) rp de pp of
-                                    Left nr -> Left nr
-                                    Right (FundE fp) -> case fundAltsE sig rt ws ls lr g [alt] [ra] lalts (PECons pa PENil) of
+                    Just nf -> case decEqSlotTags ord (slotOrder slots) of
+                        Nothing -> Left C1Mismatch
+                        Just Refl -> case conPartsKArgs ld (typeOfD sig g p (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
+                            Is2 d ts -> case peIs p pp of
+                                Is rp -> case peIs alt pa of
+                                    Is ra -> case fundE sig rt ws ls lr g p (tConApp d ts) rp de pp of
                                         Left nr -> Left nr
-                                        Right aes -> Right (FundE (\sl rl rs -> fundCaseProofE sig rt ws ls rsig g sl rl q p r alt ra slots d ts rp rs de ld lka nf (fp sl rl rs) aes))
+                                        Right (FundE fp) -> case fundAltsE sig rt ws ls lr g [alt] [ra] lalts (PECons pa PENil) of
+                                            Left nr -> Left nr
+                                            Right aes -> Right (FundE (\sl rl rs -> fundCaseProofE sig rt ws ls rsig g sl rl q p hr r alt ra slots d ts rp rs de ld lka nf (fp sl rl rs) aes))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ECaseR q i e0 co r alts) _ (RCaseR re ralts) der@(LTyCaseR _ de _ hco ld lka _ lalts) (PECaseR pe palts) =
     case conPartsKArgs ld (typeOfD sig g e0 (logicalToHasType sig de)) (logicalKArgsToKArgs sig lka) of
         Is2 d ts -> case fundE sig rt ws ls lr g e0 (tConApp d ts) re de pe of
@@ -325,7 +332,7 @@ fundE sig rt ws ls lr g (ELet mp a e0 body) _ (RLet re rb) (LTyLet _ ka de db fr
                 Is L1 -> case fundE1 sig rt ws ls lr g e0 a re de pe of
                     Left nr -> Left nr
                     Right (FundE1 fe) -> Right (FundE (\sl rl rs -> fundLetE sig rt g sl rl mp a e0 body r re rb rs de fr (fe sl rl rs) fb))
-fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) PEFix = Left FixPoint
+fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNat{}) PEFix = Left FixPoint
 fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNatR{}) PEFix = Left FixPoint
 fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixData{}) PEFix = Left FixPoint
 
@@ -344,11 +351,12 @@ fundE1 ::
 fundE1 _ _ _ _ _ g (EVar x) _ _ (LTyVar l _) PEVar = Right (FundE1 (\sl _ rs -> fundVarE1 g sl x rs l))
 fundE1 sig rt ws _ lr g (EAbsurd t co) _ _ der@(LTyAbsurd _ _ _) PEAbsurd =
     Right (FundE1 (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der))
-fundE1 sig rt ws ls lr g (ELam tm mp a body) _ (RLam rb) (LTyLam _ ka de fr) (PELam pb) =
-    case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
-        Is b -> case fundE1 sig rt ws ls lr (ETerm a : g) body b rb de pb of
-            Left nr -> Left nr
-            Right fb -> Right (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp a body b rb rs ka fr fb))
+fundE1 sig rt ws ls lr g (ELam tm mp a body) ty (RLam rb) (LTyLam _ ka de fr _) (PELam pb) =
+    case ty of
+        TArr _ _ _ _ h2 _ _ -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
+            Is b -> case fundE1 sig rt ws ls lr (ETerm a : g) body b rb de pb of
+                Left nr -> Left nr
+                Right fb -> Right (FundE1 (\sl rl rs -> fundLamE1 sig rt g sl rl tm mp h2 a body b rb rs ka fr fb))
 fundE1 sig rt ws ls lr g (ELamR tm vis mp a body) _ (RLam rb) (LTyLamR _ _ _ de) (PELamR pb) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case fundE1 sig rt ws ls lr (ERet a : g) body b rb de pb of
@@ -356,11 +364,11 @@ fundE1 sig rt ws ls lr g (ELamR tm vis mp a body) _ (RLam rb) (LTyLamR _ _ _ de)
             Right fb -> Right (FundE1 (\sl rl rs -> fundLamRE1 sig rt sl rl tm vis mp a body b rb rs fb))
 fundE1 sig rt ws ls lr g (EApp f u) b (RApp rf ru) der@(LTyApp df de) (PEApp pf pu) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TArr tm mf mp a _) -> case fundE1 sig rt ws ls lr g f (TArr tm mf mp a b) rf df pf of
+        Is (TArr tm mf mp h1 h2 a _) -> case fundE1 sig rt ws ls lr g f (TArr tm mf mp h1 h2 a b) rf df pf of
             Left nr -> Left nr
             Right (FundE1 ff) -> case fundE sig rt ws ls lr g u a ru de pu of
                 Left nr -> Left nr
-                Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp a b rs der (ff sl rl rs) (fu sl rl rs)))
+                Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppE1 sig rt ws g sl rl f u rf ru tm mf mp h1 h2 a b rs der (ff sl rl rs) (fu sl rl rs)))
 fundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ (RApp rf ru) der@(LTyAppR df de) (PEApp pf pu) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TPi tm vis mp a b) -> case fundE1 sig rt ws ls lr g f (TPi tm vis mp a b) rf df pf of
@@ -369,29 +377,29 @@ fundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (EApp f u) _ (RApp rf ru) der@(LT
                 Left nr -> Left nr
                 Right (FundE fu) -> Right (FundE1 (\sl rl rs -> fundAppRE1 sig rt ws rsig g sl rl f u rf ru tm vis mp a b rs der de (ff sl rl rs) (fu sl rl rs)))
 fundE1 sig rt ws ls lr g (ETLam tm k body) _ (RBox rb) (LTyTLamIdx lwik _ de) (PETLam pb) = case k of
-    KType -> case lwik of {}
-    KUnboxed _ -> case lwik of {}
+    KTy KClassSort _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
-    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> case fundE1 sig rt ws ls lr (EType (KTy a) : g) body b rb de pb of
+    KTy (KClassVal h) a -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body (logicalToHasType sig de) of
+        Is b -> case fundE1 sig rt ws ls lr (EType (KTy (KClassVal h) a) : g) body b rb de pb of
             Left nr -> Left nr
-            Right fb -> Right (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm a body b rb rs fb))
+            Right fb -> Right (FundE1 (\sl rl rs -> fundTLamIdxE1 sig rt sl rl tm h a body b rb rs fb))
 fundE1 sig rt ws ls lr g (ETLam tm _ body) _ (RBox rb) (LTyTLamType _ de) (PETLam pb) =
-    case typeOfD sig (EType KType : g) body (logicalToHasType sig de) of
-        Is b -> case fundE1 sig rt ws ls lr (EType KType : g) body b rb de pb of
+    case typeOfD sig (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body (logicalToHasType sig de) of
+        Is b -> case fundE1 sig rt ws ls lr (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : g) body b rb de pb of
             Left nr -> Left nr
             Right fb -> Right (FundE1 (\sl rl rs -> fundTLamTypeE1 sig rt sl rl tm body b rb rs fb))
 fundE1 sig rt ws ls lr@(MkLeastRoles rsig _) g (ETApp f t) _ (RUnbox rf) der@(LTyTAppIdx df kt) (PETApp pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf (KTy a) b) -> case fundE1 sig rt ws ls lr g f (TAll tm mf (KTy a) b) rf df pf of
+        Is (TAll tm mf (KTy (KClassVal h) a) b) -> case fundE1 sig rt ws ls lr g f (TAll tm mf (KTy (KClassVal h) a) b) rf df pf of
             Left nr -> Left nr
-            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf a b rs der kt (ff sl rl rs)))
+            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppIdxE1 sig rt ws rsig g sl f rf t tm mf h a b rs der kt (ff sl rl rs)))
 fundE1 sig rt ws ls lr g (ETApp f t) _ (RUnbox rf) der@(LTyTAppType df kt) (PETApp pf) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TAll tm mf KType b) -> case fundE1 sig rt ws ls lr g f (TAll tm mf KType b) rf df pf of
-            Left nr -> Left nr
-            Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (ff sl rl rs)))
+        Is (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) ->
+            case fundE1 sig rt ws ls lr g f (TAll tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b) rf df pf of
+                Left nr -> Left nr
+                Right (FundE1 ff) -> Right (FundE1 (\sl rl rs -> fundTAppTypeE1 sig rt ws g sl f rf t tm mf b rs der kt (ff sl rl rs)))
 fundE1 sig rt ws ls lr g (ECoLam t1 t2 body) a (RCoLam rb) (LTyCoLam _ _ _ _ _ de) (PECoLam pb) =
     case a of
         TCoArr k1 k2 _ _ _ -> case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
@@ -452,9 +460,9 @@ fundAltsE ::
     LogicalSig sig ->
     LeastRoles sig rt ->
     foreach (g :: List Entry) (alts :: List Expr) (ralts :: List RTerm) ->
-    LogicalAltsOk sig g q alts cs ts r ->
+    LogicalAltsOk sig g q alts cs ts hr r ->
     PEList sig alts ralts ->
-    Either NoResult (AltsE sig rt g q alts cs ts r ralts)
+    Either NoResult (AltsE sig rt g q alts cs ts hr r ralts)
 fundAltsE _ _ _ _ _ _ [] [] LAltsNil PENil = Right AENil
 fundAltsE sig rt ws ls lr g (alt : alts) (ralt : ralts) (LAltsCons sm da rest) (PECons pa pas) =
     case typeOfD sig g alt (logicalToHasType sig da) of
@@ -511,7 +519,7 @@ fundSlotsE sig rt ws ls lr g (e : es) (LSlotsPrim de rest) (PECons pe pes) =
                 Right fe -> case fundSlotsE sig rt ws ls lr g es rest pes of
                     Left nr -> Left nr
                     Right sih -> Right (SEPrim de fe sih)
-fundSlotsE sig rt ws ls lr g (e : es) (LSlotsField de rest) (PECons pe pes) =
+fundSlotsE sig rt ws ls lr g (e : es) (LSlotsField _ de rest) (PECons pe pes) =
     case typeOfD sig g e (logicalToHasType sig de) of
         Is te -> case peIs e pe of
             Is r -> case fundE sig rt ws ls lr g e te r de pe of

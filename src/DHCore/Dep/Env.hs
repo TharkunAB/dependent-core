@@ -38,6 +38,7 @@ import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Meta (reflectKind)
+import DHCore.Dep.Rel (relWkRuntime)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), tySubst, under)
 import DHCore.Dep.Syntax (
@@ -57,8 +58,8 @@ import DHCore.Dep.Syntax (
     substTy (..),
     unitBody (..),
  )
-import DHCore.Dep.Typing (CoHas (..), Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), RuntimeType, lenCtx (..), shiftEntry (..), substEntry (..))
-import DHCore.Dep.Weaken (kindWk)
+import DHCore.Dep.Typing (CoHas (..), Entry (..), HasKind (..), HasType, HasTypeM (..), LookupEntry (..), SomeRuntimeType (..), lenCtx (..), relCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Weaken (kindWk, runtimeWk)
 import Data.Fin.Dependent (Fin (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -98,14 +99,14 @@ data CheckedDefs m sig g where
     -- | An assumed declaration whose body is outside the checked subset.
     DefAssumed ::
         Is (a :: Ty) ->
-        RuntimeType sig g a ->
+        SomeRuntimeType sig g a ->
         CheckedDefs m sig g ->
         CheckedDefs WithAssumptions sig (ETerm a : g)
     -- | A verified opaque definition storing its checked body and derivation.
     DefChecked ::
         Is (a :: Ty) ->
         Is (e :: Expr) ->
-        RuntimeType sig g a ->
+        SomeRuntimeType sig g a ->
         HasType sig g e a ->
         CheckedDefs m sig g ->
         CheckedDefs m sig (ETerm a : g)
@@ -115,7 +116,7 @@ data CheckedDefs m sig g where
     DefTransparent ::
         Is (a :: Ty) ->
         Is (e :: Expr) ->
-        RuntimeType sig g a ->
+        SomeRuntimeType sig g a ->
         HasType sig g e a ->
         CheckedDefs m sig g ->
         CheckedDefs m sig (ECoer (TVar Zero) (shiftTy Zero (reflect e)) : ERet a : g)
@@ -131,18 +132,22 @@ checkedDefsWf sig (_ : g) (DefAssumed _ rt rest) =
     ExtendCtx (TermEntry rt) (checkedDefsWf sig g rest)
 checkedDefsWf sig (_ : g) (DefChecked _ _ rt _ rest) =
     ExtendCtx (TermEntry rt) (checkedDefsWf sig g rest)
-checkedDefsWf sig (_ : _ : g) (DefTransparent _ (Is e) rt de rest) =
+checkedDefsWf sig (_ : _ : g) (DefTransparent (Is a) (Is e) rt@(SomeRuntimeType rt0) de rest) =
     let wg = checkedDefsWf sig g rest
         wfRet = ExtendCtx (RetEntry rt) wg
-        wfNom = NomEntry (KVarR EHere) (kindWk sig Zero g (reflect e) InsZ (reflectKind sig g e de))
+        rtRel = relWkRuntime g rt0
+        wfNom = NomEntry (KVarR EHere (runtimeWk sig Zero (relCtx g) a InsZ rtRel)) (kindWk sig Zero g (reflect e) InsZ (reflectKind sig g e de rtRel))
      in ExtendCtx wfNom wfRet
+
+someRuntimeTypeSize :: SomeRuntimeType sig g a -> Int
+someRuntimeTypeSize (SomeRuntimeType rt) = runtimeTypeSize rt
 
 -- | Force every derivation stored inside a 'CheckedDefs' environment.
 checkedDefsSize :: CheckedDefs m sig g -> Int
 checkedDefsSize DefsEmpty = 1
-checkedDefsSize (DefAssumed _ rt rest) = 1 + runtimeTypeSize rt + checkedDefsSize rest
-checkedDefsSize (DefChecked _ _ rt de rest) = 1 + runtimeTypeSize rt + derivSize de + checkedDefsSize rest
-checkedDefsSize (DefTransparent _ _ rt de rest) = 1 + runtimeTypeSize rt + derivSize de + checkedDefsSize rest
+checkedDefsSize (DefAssumed _ rt rest) = 1 + someRuntimeTypeSize rt + checkedDefsSize rest
+checkedDefsSize (DefChecked _ _ rt de rest) = 1 + someRuntimeTypeSize rt + derivSize de + checkedDefsSize rest
+checkedDefsSize (DefTransparent _ _ rt de rest) = 1 + someRuntimeTypeSize rt + derivSize de + checkedDefsSize rest
 
 -- | A closed expression together with its verified typing derivation in the empty context.
 type ClosedTerm :: Sig -> Type
@@ -178,6 +183,7 @@ body into the equality binder and discharging the resulting reflexive coercion.
 closeStepTransparent ::
     forall (r :: Ty).
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (e :: Expr) (body :: Expr) ->
+    SomeRuntimeType sig g a ->
     HasType sig g e a ->
     HasType sig (ECoer (TVar Zero) (shiftTy Zero (reflect e)) : ERet a : g) body r ->
     HasType
@@ -213,7 +219,7 @@ closeStepTransparent ::
                 r
             )
         )
-closeStepTransparent sig g a e body de d =
+closeStepTransparent sig g a e body (SomeRuntimeType rt0) de d =
     let sub0 = SZ (Is (ERet a)) (HitRet (Is e) de)
         sub1 = under @(ECoer (TVar Zero) (shiftTy Zero (reflect e))) sig Zero g sub0
         d1 =
@@ -252,7 +258,7 @@ closeStepTransparent sig g a e body de d =
                         )
                         body
                     )
-                    (SZ (Is (ECoer (reflect e) (reflect e))) (HitCoer (Is (CoRefl (reflect e))) (CRefl (reflectKind sig g e de))))
+                    (SZ (Is (ECoer (reflect e) (reflect e))) (HitCoer (Is (CoRefl (reflect e))) (CRefl (reflectKind sig g e de (relWkRuntime g rt0)))))
                     d1
 
 {- | Close any expression typed in an assumption-free 'CheckedDefs' environment
@@ -273,21 +279,21 @@ closeCheckedDefs sig (_ : g) (DefChecked (Is a) (Is e) _ de rest) body r d =
         (substE Zero (cohEvidence (RANom (CoRefl unitBody)) e) body)
         (substTy Zero (cohEvidence (RANom (CoRefl unitBody)) e) r)
         (closeStepDef sig g a e body de d)
-closeCheckedDefs sig (_ : _ : g) (DefTransparent (Is a) (Is e) _ de rest) body r d =
+closeCheckedDefs sig (_ : _ : g) (DefTransparent (Is a) (Is e) rt de rest) body r d =
     closeCheckedDefs
         sig
         g
         rest
         (substE Zero (cohEvidence (RANom (CoRefl (reflect e))) (ETy unitBody)) (substE (Succ Zero) (cohEvidence (shiftRArg Zero (RANom (CoRefl unitBody))) (shiftE Zero e)) body))
         (substTy Zero (cohEvidence (RANom (CoRefl (reflect e))) (ETy unitBody)) (substTy (Succ Zero) (cohEvidence (shiftRArg Zero (RANom (CoRefl unitBody))) (shiftE Zero e)) r))
-        (closeStepTransparent sig g a e body de d)
+        (closeStepTransparent sig g a e body rt de d)
 
 -- | Result of checking one opaque binding against a finite telescope.
 type CheckedExt :: Sig -> forall (n :: Nat) -> IC.Context n -> I.Ty (IC.Local n) -> I.Expr (IC.Local n) -> Type
 data CheckedExt sig n g t e where
     CheckedExt ::
         WfCtx sig (IC.forgetContext (IC.Extend (IC.TermVar t) g)) ->
-        RuntimeType sig (IC.forgetContext g) (I.forgetTy t) ->
+        SomeRuntimeType sig (IC.forgetContext g) (I.forgetTy t) ->
         HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy t) ->
         CheckedExt sig n g t e
 
@@ -298,7 +304,7 @@ data TransparentExt sig n g t e where
         Is (g2 :: IC.Context (Succ (Succ n))) ->
         IC.forgetContext g2 :~: ECoer (TVar Zero) (shiftTy Zero (reflect (I.forgetE e))) : ERet (I.forgetTy t) : IC.forgetContext g ->
         WfCtx sig (IC.forgetContext g2) ->
-        RuntimeType sig (IC.forgetContext g) (I.forgetTy t) ->
+        SomeRuntimeType sig (IC.forgetContext g) (I.forgetTy t) ->
         HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy t) ->
         TransparentExt sig n g t e
 
@@ -310,7 +316,7 @@ extendAssumedIn ::
     foreach (g :: IC.Context n) ->
     WfCtx sig (IC.forgetContext g) ->
     foreach (t :: I.Ty (IC.Local n)) ->
-    Maybe (RuntimeType sig (IC.forgetContext g) (I.forgetTy t))
+    Maybe (SomeRuntimeType sig (IC.forgetContext g) (I.forgetTy t))
 extendAssumedIn sig cr g wg t = checkRuntimeTypeIn sig cr g wg t
 
 -- | Check an opaque definition against its declared type and extend the finite telescope.
@@ -340,12 +346,13 @@ extendTransparentIn ::
     foreach (t :: I.Ty (IC.Local n)) (e :: I.Expr (IC.Local n)) ->
     Maybe (TransparentExt sig n g t e)
 extendTransparentIn sig cr g wg t e =
-    checkRuntimeTypeIn sig cr g wg t >>=? \rt ->
+    checkRuntimeTypeIn sig cr g wg t >>=? \rt@(SomeRuntimeType rt0) ->
         synthInContext sig cr g wg e >>=? \(InferredIn (Is actual) de) ->
             eqTy (I.forgetTy actual) (I.forgetTy t) >>=? \Refl ->
                 case IC.contextLength g of
                     Refl ->
                         I.elaborateTy (Succ (lenCtx (IC.forgetContext g))) (Succ (lenCtx (IC.forgetContext g))) (shiftTy Zero (reflect (I.forgetE e))) >>=? \(I.ImageTy (Is rhs) Refl) ->
                             let wfRet = ExtendCtx (RetEntry rt) wg
-                                wfNom = NomEntry (KVarR EHere) (kindWk sig Zero (IC.forgetContext g) (reflect (I.forgetE e)) InsZ (reflectKind sig (IC.forgetContext g) (I.forgetE e) de))
+                                rtRel = relWkRuntime (IC.forgetContext g) rt0
+                                wfNom = NomEntry (KVarR EHere (runtimeWk sig Zero (relCtx (IC.forgetContext g)) (I.forgetTy t) InsZ rtRel)) (kindWk sig Zero (IC.forgetContext g) (reflect (I.forgetE e)) InsZ (reflectKind sig (IC.forgetContext g) (I.forgetE e) de rtRel))
                              in Just (TransparentExt (Is (IC.Extend (IC.NominalVar (I.TVar FZ) rhs) (IC.Extend (IC.RetainedVar t) g))) Refl (ExtendCtx wfNom wfRet) rt de)

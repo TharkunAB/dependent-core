@@ -30,13 +30,13 @@ import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..),
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), ncsSingle, preserveNcs, stepsTAppL)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), SkelTy (..), lenSig (..), logicalKindToValidU, skelSubstIdxTy, skelUEnvIndep, skelUWith (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actKindAt (..), actTyAt (..))
-import DHCore.Dep.Logical.SubActionCon (actEAtTApp, actEAtTLam, actKindAtTy, actTyAtAll)
+import DHCore.Dep.Logical.SubActionCon (actEAtTApp, actEAtTLam, actKindAtVal, actTyAtAll)
 import DHCore.Dep.Logical.SubActionHelp (actTyAtInstTy)
 import DHCore.Dep.Logical.SubstCompose (actKindType, hasKindSubstList, hasTypeSubstList, logicalKindSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKind (..), LogicalRuntimeType (..), logicalToHasKind, logicalToHasType)
 import DHCore.Dep.Logical.TypingRegularity (logicalRegularity0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..), WkOk (..), wkEAt (..), wkEntryAt (..), wkTyAt (..))
-import DHCore.Dep.Logical.WkCommute (wkEAtTLam, wkEntryAtType, wkKindAtTy, wkKindAtType)
+import DHCore.Dep.Logical.WkCommute (wkEAtTLam, wkEntryAtType, wkKindAtType, wkKindAtVal)
 import DHCore.Dep.Logical.WkInst (skelWkOk)
 import DHCore.Dep.Logical.WkTyping (logicalKindWkOk)
 import DHCore.Dep.Meta (kindedCanon)
@@ -83,20 +83,20 @@ tlamKripkeO sig rt rsig gt g sl lvl tm k body b t ss ih wd hit = case wd of
                                 (ncsSingle Refl STBeta)
                                 (ih g1 (SLCons (RANom (CoRefl unitBody)) (unreflect t) (wkSL w sl)) (worldHere wd) (semSubExt sig rt rsig gt g sl (EType k) wd ss hit))
 
--- | 'LTyTLamIdx' at an index kind @KTy a@.
+-- | 'LTyTLamIdx' at an index kind @KTy (KClassVal h) a@.
 fundTLamIdxO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (tm :: TermMode) (a :: Ty) (body :: Expr) (b :: Ty) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (tm :: TermMode) (h :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
-    LogicalKind sig (EType (KTy a) : g) lvl b KType ->
-    FundIH sig rt (EType (KTy a) : g) lvl body b ->
-    FundRes sig rt gt sl lvl (ETLam tm (KTy a) body) (TAll tm (TTm (EMatch Unmatchable)) (KTy a) b)
-fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb ih =
-    case actEAtTLam (lenEntries gt) Zero sl tm (KTy a) body of
-        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) (KTy a) b of
-            Refl -> case actKindAtTy (lenEntries gt) Zero sl a of
+    LogicalKind sig (EType (KTy (KClassVal h) a) : g) lvl b KType ->
+    FundIH sig rt (EType (KTy (KClassVal h) a) : g) lvl body b ->
+    FundRes sig rt gt sl lvl (ETLam tm (KTy (KClassVal h) a) body) (TAll tm (TTm (EMatch Unmatchable)) (KTy (KClassVal h) a) b)
+fundTLamIdxO sig rt rsig gt g sl lvl tm h a body b wd ss kb ih =
+    case actEAtTLam (lenEntries gt) Zero sl tm (KTy (KClassVal h) a) body of
+        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) (KTy (KClassVal h) a) b of
+            Refl -> case actKindAtVal (lenEntries gt) Zero sl h a of
                 Refl -> case lvl of
                     L0 -> case actKindType (lenEntries gt) (Succ Zero) sl of
                         Refl -> case skelUEnvIndep
@@ -111,27 +111,27 @@ fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb ih =
                                 rsig
                                 (actTyAt (lenEntries gt) (Succ Zero) sl b)
                                 (NTVTypeIdx (worldNoTypeVar wd))
-                                (logicalKindSubstList sig gt g sl [EType (KTy a)] b (semSubToSubOk ss) kb)
+                                (logicalKindSubstList sig gt g sl [EType (KTy (KClassVal h) a)] b (semSubToSubOk ss) kb)
                             ) of
                             Refl ->
                                 RedBoxO
-                                    (Is (ETLam tm (KTy (actTyAt (lenEntries gt) Zero sl a)) (actEAt (lenEntries gt) (Succ Zero) sl body)))
-                                    (BVBare (Is tm) (Is (actTyAt (lenEntries gt) Zero sl a)) (Is (actEAt (lenEntries gt) (Succ Zero) sl body)) StarRefl)
+                                    (Is (ETLam tm (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) (actEAt (lenEntries gt) (Succ Zero) sl body)))
+                                    (BVBare (Is tm) (Is (actTyAt (lenEntries gt) Zero sl h)) (Is (actTyAt (lenEntries gt) Zero sl a)) (Is (actEAt (lenEntries gt) (Succ Zero) sl body)) StarRefl)
                                     ( \wd1 (Is t) dTApp -> case worldWk wd1 of
-                                        Is w -> case wkEAtTLam @Zero @tm @(KTy (actTyAt (lenEntries gt) Zero sl a)) @(actEAt (lenEntries gt) (Succ Zero) sl body) w of
-                                            Refl -> case wkKindAtTy @Zero @(actTyAt (lenEntries gt) Zero sl a) w of
-                                                Refl -> case wkEntryAtType @Zero @(KTy (actTyAt (lenEntries gt) Zero sl a)) w of
+                                        Is w -> case wkEAtTLam @Zero @tm @(KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) @(actEAt (lenEntries gt) (Succ Zero) sl body) w of
+                                            Refl -> case wkKindAtVal @Zero @(actTyAt (lenEntries gt) Zero sl h) @(actTyAt (lenEntries gt) Zero sl a) w of
+                                                Refl -> case wkEntryAtType @Zero @(KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) w of
                                                     Refl -> case dTApp of
                                                         TyTApp (TyTLam _ _ _) kt -> case skelWkOk
                                                             sig
                                                             rt
                                                             rsig
                                                             (WkLift w)
-                                                            (EType (KTy (actTyAt (lenEntries gt) Zero sl a)) : gt)
+                                                            (EType (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) : gt)
                                                             (actTyAt (lenEntries gt) (Succ Zero) sl b)
                                                             (WkOkLift (worldOk wd1))
                                                             (NTVTypeIdx (worldNoTypeVar wd1))
-                                                            (logicalKindSubstList sig gt g sl [EType (KTy a)] b (semSubToSubOk ss) kb) of
+                                                            (logicalKindSubstList sig gt g sl [EType (KTy (KClassVal h) a)] b (semSubToSubOk ss) kb) of
                                                             Refl -> case skelSubstIdxTy
                                                                 sig
                                                                 rt
@@ -142,12 +142,12 @@ fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb ih =
                                                                 ( logicalKindWkOk
                                                                     sig
                                                                     (WkLift w)
-                                                                    (EType (KTy (actTyAt (lenEntries gt) Zero sl a)) : gt)
+                                                                    (EType (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) : gt)
                                                                     (actTyAt (lenEntries gt) (Succ Zero) sl b)
                                                                     (WkOkLift (worldOk wd1))
-                                                                    (logicalKindSubstList sig gt g sl [EType (KTy a)] b (semSubToSubOk ss) kb)
+                                                                    (logicalKindSubstList sig gt g sl [EType (KTy (KClassVal h) a)] b (semSubToSubOk ss) kb)
                                                                 ) of
-                                                                Refl -> tlamKripkeO sig rt rsig gt g sl L0 tm (KTy a) body b t ss ih wd1 (SemHitO (HitType (Is t) kt) LTHIdx SPType)
+                                                                Refl -> tlamKripkeO sig rt rsig gt g sl L0 tm (KTy (KClassVal h) a) body b t ss ih wd1 (SemHitO (HitType (Is t) kt) LTHIdx SPType)
                                     )
                     L1 ->
                         R1AllIdx
@@ -155,9 +155,9 @@ fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb ih =
                             (Is (actEAt (lenEntries gt) (Succ Zero) sl body))
                             StarRefl
                             ( \wd1 (Is t) kt _ -> case worldWk wd1 of
-                                Is w -> case wkEntryAtType @Zero @(KTy (actTyAt (lenEntries gt) Zero sl a)) w of
-                                    Refl -> case wkKindAtTy @Zero @(actTyAt (lenEntries gt) Zero sl a) w of
-                                        Refl -> tlamKripkeO sig rt rsig gt g sl L1 tm (KTy a) body b t ss ih wd1 (SemHitO (HitType (Is t) kt) LTHIdx SPType)
+                                Is w -> case wkEntryAtType @Zero @(KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) w of
+                                    Refl -> case wkKindAtVal @Zero @(actTyAt (lenEntries gt) Zero sl h) @(actTyAt (lenEntries gt) Zero sl a) w of
+                                        Refl -> tlamKripkeO sig rt rsig gt g sl L1 tm (KTy (KClassVal h) a) body b t ss ih wd1 (SemHitO (HitType (Is t) kt) LTHIdx SPType)
                             )
 
 -- | 'LTyTLamType': a type lambda over @KType@, at Level 1.
@@ -169,8 +169,8 @@ fundTLamTypeO ::
     FundIH sig rt (EType KType : g) L1 body b ->
     FundRes sig rt gt sl L1 (ETLam tm KType body) (TAll tm (TTm (EMatch Unmatchable)) KType b)
 fundTLamTypeO sig rt rsig gt g sl tm body b ss ih =
-    case actEAtTLam (lenEntries gt) Zero sl tm KType body of
-        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) KType b of
+    case actEAtTLam (lenEntries gt) Zero sl tm (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) body of
+        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm (TTm (EMatch Unmatchable)) (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b of
             Refl -> case actKindType (lenEntries gt) Zero sl of
                 Refl ->
                     R1AllType
@@ -190,7 +190,7 @@ fundTLamTypeO sig rt rsig gt g sl tm body b ss ih =
                                             sl
                                             L1
                                             tm
-                                            KType
+                                            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
                                             body
                                             b
                                             u
@@ -205,21 +205,21 @@ fundTAppIdxO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (f :: Expr) (t :: Ty) (tm :: TermMode) (mf :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (f :: Expr) (t :: Ty) (tm :: TermMode) (mf :: Ty) (h :: Ty) (a :: Ty) (b :: Ty) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalHasType sig g lvl (ETApp f t) (instTy b t) ->
-    LogicalHasType sig g lvl f (TAll tm mf (KTy a) b) ->
-    HasKind sig g t (KTy a) ->
-    FundRes sig rt gt sl lvl f (TAll tm mf (KTy a) b) ->
+    LogicalHasType sig g lvl f (TAll tm mf (KTy (KClassVal h) a) b) ->
+    HasKind sig g t (KTy (KClassVal h) a) ->
+    FundRes sig rt gt sl lvl f (TAll tm mf (KTy (KClassVal h) a) b) ->
     FundRes sig rt gt sl lvl (ETApp f t) (instTy b t)
-fundTAppIdxO sig rt ws rsig gt g sl lvl f t tm mf a b wd ss der df kt rf =
+fundTAppIdxO sig rt ws rsig gt g sl lvl f t tm mf h a b wd ss der df kt rf =
     case actEAtTApp (lenEntries gt) Zero sl f t of
-        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm mf (KTy a) b of
-            Refl -> case actKindAtTy (lenEntries gt) Zero sl a of
+        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm mf (KTy (KClassVal h) a) b of
+            Refl -> case actKindAtVal (lenEntries gt) Zero sl h a of
                 Refl -> case actTyAtInstTy sig gt g Zero sl b t (semSubToSubOk ss) of
                     Refl -> case lvl of
-                        L0 -> case logicalRuntimeSubstList sig gt g sl [] (TAll tm mf (KTy a) b) (semSubToSubOk ss) (logicalRegularity0 sig g f (TAll tm mf (KTy a) b) df) of
+                        L0 -> case logicalRuntimeSubstList sig gt g sl [] (TAll tm mf (KTy (KClassVal h) a) b) (semSubToSubOk ss) (logicalRegularity0 sig g f (TAll tm mf (KTy (KClassVal h) a) b) df) of
                             LLiftedResult kFun -> case kFun of
                                 LKAllIdx _ _ kb' -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVTypeIdx (worldNoTypeVar wd)) kb') of
                                     Refl -> case skelSubstIdxTy sig rt rsig (actTyAt (lenEntries gt) Zero sl t) (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVTypeIdx (worldNoTypeVar wd)) kb' of
@@ -247,13 +247,13 @@ fundTAppIdxO sig rt ws rsig gt g sl lvl f t tm mf a b wd ss der df kt rf =
                                                         ( logicalKindSubst
                                                             sig
                                                             Zero
-                                                            (EType (KTy (actTyAt (lenEntries gt) Zero sl a)) : gt)
+                                                            (EType (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) : gt)
                                                             gt
                                                             (RANom (CoRefl unitBody))
                                                             (unreflect (actTyAt (lenEntries gt) Zero sl t))
                                                             (actTyAt (lenEntries gt) (Succ Zero) sl b)
                                                             ( SZ
-                                                                (Is (EType (KTy (actTyAt (lenEntries gt) Zero sl a))))
+                                                                (Is (EType (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a))))
                                                                 (HitType (Is (actTyAt (lenEntries gt) Zero sl t)) (hasKindSubstList sig gt g sl [] t (semSubToSubOk ss) kt))
                                                             )
                                                             LTHIdx
@@ -288,7 +288,7 @@ fundTAppIdxO sig rt ws rsig gt g sl lvl f t tm mf a b wd ss der df kt rf =
                                             gt
                                             ws
                                             (ETApp (actEAt (lenEntries gt) Zero sl f) (actTyAt (lenEntries gt) Zero sl t))
-                                            (ETApp (ETLam tm (KTy (actTyAt (lenEntries gt) Zero sl a)) body) (actTyAt (lenEntries gt) Zero sl t))
+                                            (ETApp (ETLam tm (KTy (KClassVal (actTyAt (lenEntries gt) Zero sl h)) (actTyAt (lenEntries gt) Zero sl a)) body) (actTyAt (lenEntries gt) Zero sl t))
                                             (hasTypeSubstList sig gt g sl [] (ETApp f t) (semSubToSubOk ss) (logicalToHasType sig der))
                                             (stepsTAppL st)
                                         )
@@ -309,7 +309,7 @@ fundTAppTypeO ::
     FundRes sig rt gt sl L1 (ETApp f t) (instTy b t)
 fundTAppTypeO sig rt ws gt g sl f t tm mf b wd ss der kt rf =
     case actEAtTApp (lenEntries gt) Zero sl f t of
-        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm mf KType b of
+        Refl -> case actTyAtAll (lenEntries gt) Zero sl tm mf (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) b of
             Refl -> case actKindType (lenEntries gt) Zero sl of
                 Refl -> case actTyAtInstTy sig gt g Zero sl b t (semSubToSubOk ss) of
                     Refl -> case rf of
@@ -332,7 +332,7 @@ fundTAppTypeO sig rt ws gt g sl f t tm mf b wd ss der kt rf =
                                         gt
                                         ws
                                         (ETApp (actEAt (lenEntries gt) Zero sl f) (actTyAt (lenEntries gt) Zero sl t))
-                                        (ETApp (ETLam tm KType body) (actTyAt (lenEntries gt) Zero sl t))
+                                        (ETApp (ETLam tm (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) body) (actTyAt (lenEntries gt) Zero sl t))
                                         (hasTypeSubstList sig gt g sl [] (ETApp f t) (semSubToSubOk ss) (logicalToHasType sig der))
                                         (stepsTAppL st)
                                     )

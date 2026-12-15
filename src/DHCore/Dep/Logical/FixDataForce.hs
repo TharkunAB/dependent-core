@@ -66,9 +66,10 @@ nominalFields ::
     FieldCasts es (kpushEs slots co xs kos es)
 nominalFields [] _ [] [] [] SlotsNil = FCNil
 nominalFields (SEx k : slots) co (x : xs) kos es (SlotsEx _ ok) = case k of
-    KType -> nominalFields slots (CoInst co (CoRefl x)) xs kos es ok
-    KUnboxed _ -> nominalFields slots (CoInst co (CoRefl x)) xs kos es ok
-    KTy _ -> nominalFields slots (CoInst co (CoGRefl x (CoKindDom (KCoAllDom (RCoSub co))))) xs kos es ok
+    KTy KClassSort h -> case isLiftedTypeHead h of
+        True -> nominalFields slots (CoInst co (CoRefl x)) xs kos es ok
+        False -> nominalFields slots (CoInst co (CoGReflFun x (KCoAllDom (RCoSub co)))) xs kos es ok
+    KTy (KClassVal _) _ -> nominalFields slots (CoInst co (CoGRefl x (CoKindDom (KCoAllDom (RCoSub co))))) xs kos es ok
     KFun _ _ _ -> nominalFields slots (CoInst co (CoGReflFun x (KCoAllDom (RCoSub co)))) xs kos es ok
     KCoFun _ _ _ -> nominalFields slots (CoInst co (CoGReflFun x (KCoAllDom (RCoSub co)))) xs kos es ok
 nominalFields (SEq _ _ _ : slots) co xs (ko : kos) es (SlotsEq _ ok) =
@@ -79,7 +80,7 @@ nominalFields (SPrimField _ : slots) co xs kos (_ : es) (SlotsPrim _ ok) =
     FCCons (Is CSNone) (nominalFields slots co xs kos es ok)
 nominalFields (SSizeOrd _ _ _ _ : slots) co xs (_ : kos) es (SlotsSizeOrd _ ok) =
     nominalFields slots (CoSizeArrCod co) xs kos es ok
-nominalFields (SField _ _ : slots) co xs kos (e : es) (SlotsField _ ok) =
+nominalFields (SField _ _ : slots) co xs kos (e : es) (SlotsField _ _ ok) =
     FCCons (Is (CSNom (CoPiDom co))) (nominalFields slots (CoInstR co (CoGRefl (reflect e) (CoPiDom co))) xs kos es ok)
 
 -- | The field casts introduced by a representational constructor push.
@@ -89,9 +90,10 @@ representationalFields ::
     FieldCasts es (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0)
 representationalFields [] _ _ _ _ [] [] _ _ SlotsNil = FCNil
 representationalFields (SEx kind : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ ok) = case kind of
-    KType -> representationalFields slots j rco xs0 k kos es kos0 es0 ok
-    KUnboxed _ -> representationalFields slots j rco xs0 k kos es kos0 es0 ok
-    KTy _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
+    KTy KClassSort h -> case isLiftedTypeHead h of
+        True -> representationalFields slots j rco xs0 k kos es kos0 es0 ok
+        False -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
+    KTy (KClassVal _) _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
     KFun _ _ _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
     KCoFun _ _ _ -> representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok
 representationalFields (SEq _ _ _ : slots) j rco xs0 k (_ : kos) es kos0 es0 (SlotsEq _ ok) =
@@ -102,7 +104,7 @@ representationalFields (SPrimField _ : slots) j rco xs0 k kos (_ : es) kos0 es0 
     FCCons (Is CSNone) (representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok)
 representationalFields (SSizeOrd _ _ _ _ : slots) j rco xs0 k (_ : kos) es kos0 es0 (SlotsSizeOrd _ ok) =
     representationalFields slots j rco xs0 (Succ (Succ k)) kos es kos0 es0 ok
-representationalFields (SField _ _ : slots) j rco xs0 k kos (_ : es) kos0 es0 (SlotsField _ ok) =
+representationalFields (SField _ _ : slots) j rco xs0 k kos (_ : es) kos0 es0 (SlotsField _ _ ok) =
     FCCons (Is (CSRep (RCoField j k xs0 kos0 es0 rco))) (representationalFields slots j rco xs0 (Succ k) kos es kos0 es0 ok)
 
 -- | The constructor and its field origins after forcing a typed term.
@@ -167,8 +169,6 @@ forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVBare ncs ready)
                                                             (stepsTrans stepsToCast (stepsSingle st))
                                                             (readyKpushEs slots c xs kos es ok rdy)
                                                             (nominalFields slots c xs kos es ok)
-                TyCastPrim _ _ -> Closed.tConAppAbsurd d args Refl
-                TyCastSolo _ _ _ -> Closed.tConAppAbsurd d args Refl
     CSRep rco ->
         let stepsToCast = liftCastRNonCast rco ncs
             dc = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
@@ -200,8 +200,6 @@ forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVBare ncs ready)
                                                     (stepsTrans stepsToCast (stepsSingle st))
                                                     (readyPushEsOrdR ord j rco xs Zero kos es kos es rdy)
                                                     (representationalFields slots j rco xs Zero kos es kos es ok)
-                TyCastRPrim _ _ -> Closed.tConAppAbsurd d args Refl
-                TyCastRSolo _ _ _ -> Closed.tConAppAbsurd d args Refl
 forceDataCon sig g d args ws wg nc cs e j ts ord xs kos es de (CVNom e0 co cv ncs) = case cs of
     CSNone ->
         let st = ncsToSteps ncs

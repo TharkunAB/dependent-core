@@ -39,13 +39,13 @@ lowerKind sig g a b ka kb =
 -- | Normalize an unused required binder to an ordinary arrow.
 retainedKind ::
     foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g a KType ->
     HasKind sig (ERet a : g) b KType ->
     HasKind sig g (mkRetFun tm vis mp a b) KType
 retainedKind sig g tm vis mp a b kmp ka kb = case retFunView tm vis mp a b of
     RequiredUnused fresh -> case lowerFresh b fresh of
-        Refl -> KArr (KTm TyMatch Refl) kmp ka (lowerKind sig g a (lowerTy b) ka kb)
+        Refl -> kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) kmp ka (lowerKind sig g a (lowerTy b) ka kb)
     KeptRetained -> KPi Refl kmp ka kb
 
 -- | Type the right codomain of a PiD in its own context. Cast the local argument to the left domain.
@@ -59,7 +59,7 @@ castBodyKind sig g a a' c b dc ka kb =
     let ctx = ERet a' : g
         e = ECast (EVar Zero) (CoSym (shiftCo Zero c))
         dummy = RANom (replCo (termRepl e))
-        de = TyCast (TyVarR EHere) (CSym (coWk @(ERet a') sig Zero g c InsZ dc)) (kindWk @(ERet a') sig Zero g a InsZ ka)
+        de = TyCast (TyVarR EHere) (CSym (coWk @(ERet a') sig Zero g c InsZ dc)) (liftedResult (kindWk @(ERet a') sig Zero g a InsZ ka))
         wk = kindWk @(ERet a') sig (Succ Zero) (ERet a : g) b (InsS InsZ) kb
      in kindSubst
             sig
@@ -95,16 +95,12 @@ castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b d1 d2 kb =
             (SZ (Is (ECoer (shiftTy Zero t1) (shiftTy Zero s1))) (HitCoer (Is eta) deta))
             wk
 
--- | Ordinary and retained functions both have a lifted domain.
-domainKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g a KType
-domainKind OrdinaryFun (KArr _ _ a _) = a
-domainKind OrdinaryFun (KArrSolo _ _ a _) = a
-domainKind OrdinaryFun (KArrPrim _ _ a) = a
-domainKind RetainedFun (KPi _ _ a _) = a
+-- | Ordinary and retained functions both have a well-kinded runtime domain.
+domainKind :: FunView t tm mp a b -> HasKind sig g t k -> SomeRuntimeType sig g a
+domainKind OrdinaryFun (KArr _ _ kr1 _ a _) = SomeRuntimeType (RuntimeType kr1 a)
+domainKind RetainedFun (KPi _ _ a _) = SomeRuntimeType (liftedResult a)
 
 -- | Ordinary and retained functions both have a well-kinded multiplicity.
-multKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g mp (KTy TMultiplicity)
-multKind OrdinaryFun (KArr _ mp _ _) = mp
-multKind OrdinaryFun (KArrSolo _ mp _ _) = mp
-multKind OrdinaryFun (KArrPrim _ mp _) = mp
+multKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g mp (KVal TMultiplicity)
+multKind OrdinaryFun (KArr _ mp _ _ _ _) = mp
 multKind RetainedFun (KPi _ mp _ _) = mp

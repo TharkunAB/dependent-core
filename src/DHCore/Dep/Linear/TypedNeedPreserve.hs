@@ -195,10 +195,12 @@ import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (
     Co (CoTrans),
     Expr (..),
-    Kind (KTy, KType),
+    KType,
+    KVal,
     MatchFlag (Matchable, Unmatchable),
     TermMode (ModeP),
     Ty (..),
+    TypeHeadLifted,
     coerRepl (..),
     instCo (..),
     instRCo (..),
@@ -1007,7 +1009,7 @@ data NeedEvalUse sig g e a d where
     NEUApp ::
         Is p ->
         MultOfTy (lenCtx g) mp p ->
-        NeedEvalUse sig g f (TArr tm mf mp dom res) df ->
+        NeedEvalUse sig g f (TArr tm mf mp h1 h2 dom res) df ->
         TypedUsageOk sig g arg dom da ->
         NeedEvalUse sig g (EApp f arg) res (addCtx df (scaleCtx p da))
     NEUAppR ::
@@ -1034,7 +1036,7 @@ data NeedEvalUse sig g e a d where
         LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
         NeedEvalUse sig g scrut (tConApp d ts) ds ->
-        TypedAltsUsageOk sig g q alts cs ts r da ->
+        TypedAltsUsageOk sig g q alts cs ts hr r da ->
         NeedEvalUse sig g (ECase q scrut r alts) r (addCtx (scaleCtx qm ds) da)
     NEUCaseMatch ::
         Is q ->
@@ -1046,7 +1048,7 @@ data NeedEvalUse sig g e a d where
         Is pm ->
         MultOfTy (lenCtx g) q pm ->
         NeedEvalUse sig g producer (TSolo a) dp ->
-        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted h2 a r) da ->
         NeedEvalUse sig g (ECaseSolo producer arm) r (addCtx da (scaleCtx pm dp))
     NEUCaseR ::
         Is qm ->
@@ -1644,7 +1646,7 @@ preserveNeedBodyForceEval ::
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (p :: Mult) (dom :: Ty) (rhs :: Expr) (rhs' :: Expr) (body :: Expr) (q :: NeedCtx) ->
     LetBodySpine Zero body q ->
     NeedCtxReady q ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig (ETerm dom : g) body r ->
     FreshTy Zero r ->
@@ -1680,7 +1682,7 @@ preserveNeedEvalAppL ::
     MultOfTy (lenCtx g) mp p ->
     HasType sig g arg dom ->
     TypedUsageOk sig g arg dom da ->
-    NeedEvalStep sig g f f' (TArr tm mf mp dom res) df ->
+    NeedEvalStep sig g f f' (TArr tm mf mp h1 h2 dom res) df ->
     NeedEvalStep sig g (EApp f arg) (EApp f' arg) res (addCtx df (scaleCtx p da))
 preserveNeedEvalAppL p grade argTy argUse (NeedEvalStep fTy' fUse' fBound edge) =
     case sameLenR (scaleCtxLen p (typedUsageLen argUse)) of
@@ -1735,13 +1737,13 @@ preserveNeedEvalSizeOrdApp ev (NeedEvalStep fTy' fUse' fBound edge) =
 -- | Congruence 4a: ordinary constructor case scrutinee under 'NeedEvalUse'.
 preserveNeedEvalCase ::
     foreach (m :: Mult) ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
-    RuntimeType sig g r ->
-    AltsOk sig g q alts cs ts r ->
-    TypedAltsUsageOk sig g q alts cs ts r da ->
+    RuntimeType sig g hrT r ->
+    AltsOk sig g q alts cs ts hrT r ->
+    TypedAltsUsageOk sig g q alts cs ts hrU r da ->
     NeedEvalStep sig g scrut scrut' (tConApp d ts) ds ->
     NeedEvalStep sig g (ECase q scrut r alts) (ECase q scrut' r alts) r (addCtx (scaleCtx m ds) da)
 preserveNeedEvalCase m kq grade decl args kr arms armUse (NeedEvalStep sTy' sUse' sBound edge) =
@@ -1756,7 +1758,7 @@ preserveNeedEvalCase m kq grade decl args kr arms armUse (NeedEvalStep sTy' sUse
 -- | Congruence 4b: matchability case scrutinee under 'NeedEvalUse'.
 preserveNeedEvalCaseMatch ::
     foreach (q :: Mult) ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     HasType sig g y r ->
     HasType sig g n r ->
     TypedUsageOk sig g y r dy ->
@@ -1777,9 +1779,9 @@ preserveNeedEvalCaseSolo ::
     foreach (pm :: Mult) ->
     SoloArmMult q ->
     MultOfTy (lenCtx g) q pm ->
-    HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) ->
-    HasKind sig g r KType ->
-    TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+    HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted hrT a r) ->
+    RuntimeType sig g hrT r ->
+    TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted hrU a r) da ->
     NeedEvalStep sig g prod prod' (TSolo a) dp ->
     NeedEvalStep sig g (ECaseSolo prod arm) (ECaseSolo prod' arm) r (addCtx da (scaleCtx pm dp))
 preserveNeedEvalCaseSolo pm mult grade armTy kr armUse (NeedEvalStep pTy' pUse' pBound edge) =
@@ -1794,11 +1796,11 @@ preserveNeedEvalCaseSolo pm mult grade armTy kr armUse (NeedEvalStep pTy' pUse' 
 -- | Congruence 5: retained constructor case scrutinee under 'NeedEvalUse'.
 preserveNeedEvalCaseR ::
     foreach (m :: Mult) ->
-    HasKind sig g q (KTy TMultiplicity) ->
+    HasKind sig g q (KVal TMultiplicity) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
-    HasKind sig g idx (KTy (tConApp d ts)) ->
+    HasKind sig g idx (KVal (tConApp d ts)) ->
     CoHas sig g co idx (reflect scrut) ->
     CoHas sig g link (reflect scrut) (reflect scrut') ->
     HasKind sig g r KType ->
@@ -1845,7 +1847,7 @@ preserveNeedEvalIntAddRight g (NeedEvalStep bTy' bUse' bBound edge) =
 -- | Congruence 8: literal case scrutinee under 'NeedEvalUse'.
 preserveNeedEvalCaseLit ::
     foreach (q :: Mult) ->
-    RuntimeType sig g r ->
+    RuntimeType sig g hr r ->
     validKeys p ks :~: True ->
     LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
     HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
@@ -1864,7 +1866,7 @@ preserveNeedEvalCaseLit q kr valid branches defTy armUse (NeedEvalStep sTy' sUse
 -- | Congruence 9a: live let body step under 'NeedEvalUse'.
 preserveNeedEvalLetBodyLive ::
     foreach (pm :: Mult) ->
-    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mp (KVal TMultiplicity) ->
     HasKind sig g dom KType ->
     HasType sig g rhs dom ->
     FreshTy Zero r ->
@@ -1916,6 +1918,7 @@ type TypedNeedStep :: Sig -> List Entry -> Expr -> Expr -> Ty -> UsageCtx -> Typ
 data TypedNeedStep sig g e e' a bound where
     -- 1. Beta (ordinary ELam and retained ELamR)
     TNSBeta ::
+        HasKind sig g dom KType ->
         HasType sig g (EApp (ELam mode mp dom body) arg) a ->
         TypedUsageOk sig g (EApp (ELam mode mp dom body) arg) a bound ->
         LetIndexOk mp body ->
@@ -1924,7 +1927,7 @@ data TypedNeedStep sig g e e' a bound where
         Is pm ->
         Is b ->
         Is arg ->
-        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g mp (KVal TMultiplicity) ->
         HasKind sig g dom KType ->
         HasType sig (ERet dom : g) body b ->
         HasType sig g arg dom ->
@@ -1943,8 +1946,8 @@ data TypedNeedStep sig g e e' a bound where
         TypedNeedStep sig g (EFix a body) (ELet TMultMany a (EFix a body) body) a bound
     -- 3. Unbox (multiplicity beta and general non-multiplicity erased type beta)
     TNSUnboxMult ::
-        LiveNeedStep sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) (substE Zero (typeRepl t) body) target bound ->
-        TypedNeedStep sig g (ETApp (ETLam mode (KTy TMultiplicity) body) t) (substE Zero (typeRepl t) body) target bound
+        LiveNeedStep sig g (ETApp (ETLam mode (KVal TMultiplicity) body) t) (substE Zero (typeRepl t) body) target bound ->
+        TypedNeedStep sig g (ETApp (ETLam mode (KVal TMultiplicity) body) t) (substE Zero (typeRepl t) body) target bound
     TNSUnboxTree ::
         LiveNeedStep sig g (ETApp (ETLam mode k body) t) (substE Zero (typeRepl t) body) target bound ->
         TypedNeedStep sig g (ETApp (ETLam mode k body) t) (substE Zero (typeRepl t) body) target bound
@@ -2034,7 +2037,7 @@ data TypedNeedStep sig g e e' a bound where
         MultOfTy (lenCtx g) mp p ->
         HasType sig g arg dom ->
         TypedUsageOk sig g arg dom da ->
-        TypedNeedStep sig g f f' (TArr tm mf mp dom res) df ->
+        TypedNeedStep sig g f f' (TArr tm mf mp h1 h2 dom res) df ->
         TypedNeedStep sig g (EApp f arg) (EApp f' arg) res (addCtx df (scaleCtx p da))
     TNSAppRL ::
         Is p ->
@@ -2061,18 +2064,18 @@ data TypedNeedStep sig g e e' a bound where
         TypedNeedStep sig g (ESizeOrdApp f ev) (ESizeOrdApp f' ev) r df
     TNSCaseScrut ::
         Is m ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         MultOfTy (lenCtx g) q m ->
         LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
-        RuntimeType sig g r ->
-        AltsOk sig g q alts cs ts r ->
-        TypedAltsUsageOk sig g q alts cs ts r da ->
+        RuntimeType sig g hrT r ->
+        AltsOk sig g q alts cs ts hrT r ->
+        TypedAltsUsageOk sig g q alts cs ts hrU r da ->
         TypedNeedStep sig g scrut scrut' (tConApp d ts) ds ->
         TypedNeedStep sig g (ECase q scrut r alts) (ECase q scrut' r alts) r (addCtx (scaleCtx m ds) da)
     TNSCaseMatchScrut ::
         Is q ->
-        RuntimeType sig g r ->
+        RuntimeType sig g hr r ->
         HasType sig g y r ->
         HasType sig g n r ->
         TypedUsageOk sig g y r dy ->
@@ -2083,18 +2086,18 @@ data TypedNeedStep sig g e e' a bound where
         Is pm ->
         SoloArmMult q ->
         MultOfTy (lenCtx g) q pm ->
-        HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) ->
-        HasKind sig g r KType ->
-        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+        HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted hrT a r) ->
+        RuntimeType sig g hrT r ->
+        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted hrU a r) da ->
         TypedNeedStep sig g prod prod' (TSolo a) dp ->
         TypedNeedStep sig g (ECaseSolo prod arm) (ECaseSolo prod' arm) r (addCtx da (scaleCtx pm dp))
     TNSCaseRScrut ::
         Is m ->
-        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g q (KVal TMultiplicity) ->
         MultOfTy (lenCtx g) q m ->
         LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
-        HasKind sig g idx (KTy (tConApp d ts)) ->
+        HasKind sig g idx (KVal (tConApp d ts)) ->
         CoHas sig g co idx (reflect scrut) ->
         CoHas sig g link (reflect scrut) (reflect scrut') ->
         HasKind sig g r KType ->
@@ -2113,7 +2116,7 @@ data TypedNeedStep sig g e e' a bound where
         TypedNeedStep sig g (EIntAdd w (ELit (LInt n)) b) (EIntAdd w (ELit (LInt n)) b') (TPrim PInt) (addCtx (scaleCtx MMany (zeroCtx g)) (scaleCtx MMany db))
     TNSCaseLitScrut ::
         Is q ->
-        RuntimeType sig g r ->
+        RuntimeType sig g hr r ->
         validKeys p ks :~: True ->
         LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
         HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
@@ -2122,7 +2125,7 @@ data TypedNeedStep sig g e e' a bound where
         TypedNeedStep sig g (ECaseLit scrut r ks arms def) (ECaseLit scrut' r ks arms def) r (addCtx (scaleCtx q ds) da)
     TNSLetBodyLive ::
         Is pm ->
-        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g mp (KVal TMultiplicity) ->
         HasKind sig g dom KType ->
         HasType sig g rhs dom ->
         FreshTy Zero r ->
@@ -2184,8 +2187,8 @@ data TypedNeedStep sig g e e' a bound where
 
 -- | Reduce a 'TypedNeedStep' to a 'NeedEvalStep'.
 evalTypedNeedStep :: TypedNeedStep sig g e e' a bound -> NeedEvalStep sig g e e' a bound
-evalTypedNeedStep (TNSBeta ty u idx) =
-    case preserveNeedBeta ty u idx of
+evalTypedNeedStep (TNSBeta kdom ty u idx) =
+    case preserveNeedBeta kdom ty u idx of
         (ty', u', edge) -> case sameLenR (typedUsageLen u') of
             Is bound -> NeedEvalStep ty' (NEULive u') (subCtxRefl bound) edge
 evalTypedNeedStep (TNSBetaR (Is pm) (Is b) (Is arg) kmp kdom bodyTy argTy grade bodyUse su argUse fresh idx) =

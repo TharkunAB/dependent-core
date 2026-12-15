@@ -21,16 +21,20 @@ module DHCore.Dep.AppendixC.Strengthen (
     StrengthenCo (..),
     StrengthenCoArgs (..),
     StrengthenRCo (..),
+    StrengthenRCoList (..),
     StrengthenRCoArgs (..),
     StrengthenSubMult (..),
     StrengthenSizeOrd (..),
     StrengthenSizeSub (..),
     StrengthenTy (..),
+    StrengthenRuntime (..),
     wfKindStrengthenShift (..),
     kindStrengthenShift (..),
     kindStrengthenShiftEq (..),
     kargsStrengthenShift (..),
     kfieldsStrengthenShift (..),
+    krepTysStrengthenShift (..),
+    kutupleTysStrengthenShift (..),
     matchHeadsStrengthenShift (..),
     kcoStrengthenShift (..),
     coStrengthenShift (..),
@@ -38,6 +42,7 @@ module DHCore.Dep.AppendixC.Strengthen (
     coArgsStrengthenShift (..),
     rcoStrengthenShift (..),
     rcoStrengthenShiftEq (..),
+    rcoListStrengthenShift (..),
     rcoArgsStrengthenShift (..),
     subMultStrengthenShift (..),
     subMultStrengthenShiftEq (..),
@@ -47,6 +52,8 @@ module DHCore.Dep.AppendixC.Strengthen (
     sizeSubStrengthenShiftEq (..),
     tyStrengthenShift (..),
     tyStrengthenShiftEq (..),
+    utupleExprsStrengthenShift (..),
+    usumAltsStrengthenShift (..),
     altsStrengthenShift (..),
     altsRStrengthenShift (..),
     slotsOkStrengthenShift (..),
@@ -91,6 +98,7 @@ import DHCore.Dep.AppendixC.Strengthen.Syntax (
     ShiftOneSwap (..),
     ShiftTwoSwap (..),
     apartStrengthen,
+    dummyRepl,
     freshZeroUnshift,
     funViewUnshift,
     instSlotAtShiftInv,
@@ -174,8 +182,9 @@ import DHCore.Dep.Lemmas (
  )
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftShiftArgs, shiftTyArgs)
-import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (..), UnliftedRep (..), litType (..), primRep (..))
+import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (..), litType (..))
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
+import DHCore.Dep.Prim.Ops (evalPrimOp1Lit (..), evalPrimOp2Lit (..), primOp1ArgTy (..), primOp1ResTy (..), primOp2Arg1Ty (..), primOp2Arg2Ty (..), primOp2ResTy (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (mkRetFun (..), shiftRetFun)
 import DHCore.Dep.Sig (
@@ -188,7 +197,7 @@ import DHCore.Dep.Sig (
     MultProd (..),
     Slot (..),
     galtRTy (..),
-    galtTy (..),
+    galtTyH (..),
     shiftFieldPis (..),
     shiftSlotPis (..),
     slotOrder (..),
@@ -231,6 +240,7 @@ import DHCore.Dep.StepLemmas (
     shiftReflect,
     shiftRevTys,
     shiftTLamBody,
+    shiftUTupleAltTy,
     shiftUnreflect,
     shiftUnreflects,
     shiftWitnessInst,
@@ -243,7 +253,9 @@ import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
@@ -252,6 +264,7 @@ import DHCore.Dep.Syntax (
     SizeSort (..),
     SizeSubEv (..),
     SlotTag,
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -267,6 +280,7 @@ import DHCore.Dep.Syntax (
     appendTys (..),
     applyArgs (..),
     caseTerm (..),
+    castUTupleElems (..),
     closeCoBodyTy (..),
     closeCoInftyTy (..),
     coerRepl (..),
@@ -280,10 +294,15 @@ import DHCore.Dep.Syntax (
     instTy (..),
     isAtomSizeSub (..),
     isAtomSubMult (..),
+    kConstraintRep (..),
+    kType (..),
+    kTypeRep (..),
+    kVal (..),
     lenTys (..),
     lowerTy (..),
     openPackArms (..),
     openPackBody (..),
+    primRepTy (..),
     reflect (..),
     repRepl (..),
     retainedCaseTerm (..),
@@ -300,6 +319,7 @@ import DHCore.Dep.Syntax (
     shiftKind (..),
     shiftRArgs (..),
     shiftRCo (..),
+    shiftRCos (..),
     shiftRepl (..),
     shiftSizeOrd (..),
     shiftSizeSub (..),
@@ -325,10 +345,12 @@ import DHCore.Dep.Syntax (
     tConApp (..),
     termRepl (..),
     tyArgs (..),
+    typeHeadLifted (..),
     typeRepl (..),
     unitBody (..),
     unreflect (..),
     unreflects (..),
+    utupleAltTy (..),
  )
 import DHCore.Dep.Typing (
     AltsOkM (..),
@@ -344,33 +366,46 @@ import DHCore.Dep.Typing (
     HasKind (..),
     HasTypeM (..),
     IsCloseCoVal (..),
+    IsConcreteRep (..),
+    IsRepIndexTy (..),
     IsSizeOrdPred (..),
     KArgs (..),
     KCoHas (..),
     KFields (..),
+    KRepTys (..),
+    KUTupleTys (..),
     LitBranchesM (..),
     MatchHeads (..),
     RCoArgs (..),
     RCoHas (..),
+    RCoList (..),
     Role,
     RuntimeType (..),
+    SameLenTys (..),
     Sig,
     SizeOrdHas (..),
     SizeSubHas (..),
     SlotMultsOk (..),
     SlotsOkM (..),
     SoloArmMult (..),
+    SomeRuntimeType (..),
     SubMultHas (..),
+    USumAltsOkM (..),
+    UTupleExprsOkM (..),
     WfKind (..),
+    WfKindValHead (..),
     WfResultKind (..),
     declKind (..),
     declParams (..),
     isCastShift (..),
+    isConcreteRepSubst,
+    isRepIndexTySubst,
+    isSizeOrdPredSubst,
     relCtx (..),
     sameLenKindsShift,
     shiftEntry (..),
  )
-import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltRTy, shiftGAltTy, shiftSizeOrdPred, shiftSizeSortKind, stepWk)
+import DHCore.Dep.Weaken (algConsVal, shiftAltTy, shiftGAltRTy, shiftGAltTyH, shiftPrimRepTy, shiftSizeOrdPred, shiftSizeSortKind, stepWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -430,6 +465,17 @@ data StrengthenRCo sig c g rco t1' t2' where
         RCoHas sig g rco t1 t2 ->
         StrengthenRCo sig c g rco t1' t2'
 
+-- | Outcome of strengthening a list of representational coercions.
+type StrengthenRCoList :: Sig -> Nat -> List Entry -> List RCo -> List Ty -> List Ty -> Type
+data StrengthenRCoList sig c g rcos ts1' ts2' where
+    StrengthenRCoList ::
+        Is ts1 ->
+        Is ts2 ->
+        ts1' :~: shiftTys c ts1 ->
+        ts2' :~: shiftTys c ts2 ->
+        RCoList sig g rcos ts1 ts2 ->
+        StrengthenRCoList sig c g rcos ts1' ts2'
+
 -- | Outcome of strengthening a list of role-tagged coercion arguments.
 type StrengthenRCoArgs :: Sig -> Nat -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
 data StrengthenRCoArgs sig c g rargs rs ts1' ts2' where
@@ -474,45 +520,28 @@ data StrengthenSizeSub sig c g sc a' b' where
 
 -- | Unshift 'IsSizeOrdPred' past 'shiftTy'.
 isSizeOrdPredUnshift :: foreach (c :: Nat) (p :: Ty) -> IsSizeOrdPred (shiftTy c p) -> IsSizeOrdPred p
-isSizeOrdPredUnshift _ (TSizeLt _ _ _) ISOPLt = ISOPLt
-isSizeOrdPredUnshift _ (TSizeLe _ _ _) ISOPLe = ISOPLe
-isSizeOrdPredUnshift _ (TVar _) sp = case sp of {}
-isSizeOrdPredUnshift _ TMatchability sp = case sp of {}
-isSizeOrdPredUnshift _ TMultiplicity sp = case sp of {}
-isSizeOrdPredUnshift _ TMultOne sp = case sp of {}
-isSizeOrdPredUnshift _ TMultMany sp = case sp of {}
-isSizeOrdPredUnshift _ (TMultMul _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ TSize sp = case sp of {}
-isSizeOrdPredUnshift _ TExtSize sp = case sp of {}
-isSizeOrdPredUnshift _ TSize0 sp = case sp of {}
-isSizeOrdPredUnshift _ (TSizeUp _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TSizeMax _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TSizeFin _) sp = case sp of {}
-isSizeOrdPredUnshift _ TSizeInfty sp = case sp of {}
-isSizeOrdPredUnshift _ (TSizeSub _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TDelayed _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TSizeArr _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (THidden _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TArr _ _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TAll _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TExists _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TPi _ _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TCoArr _ _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TCoArrR _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TCon _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TFam _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TPrim _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TSolo _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TApp _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TCast _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TCApp _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TPro _ _ _ _) sp = case sp of {}
-isSizeOrdPredUnshift _ (TTm _) sp = case sp of {}
+isSizeOrdPredUnshift c p sp = case substShiftTy c dummyRepl p of
+    Refl -> isSizeOrdPredSubst @c @dummyRepl sp
+
+-- | Unshift 'IsConcreteRep' past 'shiftTy'.
+isConcreteRepUnshift :: foreach (c :: Nat) (r :: Ty) -> IsConcreteRep (shiftTy c r) -> IsConcreteRep r
+isConcreteRepUnshift c r cr = case substShiftTy c dummyRepl r of
+    Refl -> isConcreteRepSubst @c @dummyRepl cr
+
+-- | Unshift 'IsRepIndexTy' past 'shiftTy'.
+isRepIndexTyUnshift :: foreach (c :: Nat) (t :: Ty) -> IsRepIndexTy (shiftTy c t) -> IsRepIndexTy t
+isRepIndexTyUnshift c t iri = case substShiftTy c dummyRepl t of
+    Refl -> isRepIndexTySubst @c @dummyRepl iri
+
+-- | Unshift 'SameLenTys' past 'shiftTys'.
+sameLenTysUnshift :: foreach (c :: Nat) (ts1 :: List Ty) (ts2 :: List Ty) -> SameLenTys (shiftTys c ts1) (shiftTys c ts2) -> SameLenTys ts1 ts2
+sameLenTysUnshift _ [] [] SLTNil = SLTNil
+sameLenTysUnshift c (_ : ts1) (_ : ts2) (SLTCons rest) = SLTCons (sameLenTysUnshift c ts1 ts2 rest)
 
 -- | Match a shifted kind equality against @sizeSortKind s@.
 expectKSizeSort :: foreach (c :: Nat) (s :: SizeSort) (k :: Kind) -> sizeSortKind s :~: shiftKind c k -> k :~: sizeSortKind s
-expectKSizeSort c SortSize k eq = case shiftKindInj c (KTy TSize) k eq of Refl -> Refl
-expectKSizeSort c SortExtSize k eq = case shiftKindInj c (KTy TExtSize) k eq of Refl -> Refl
+expectKSizeSort c SortSize k eq = case shiftKindInj c (kVal TSize) k eq of Refl -> Refl
+expectKSizeSort c SortExtSize k eq = case shiftKindInj c (kVal TExtSize) k eq of Refl -> Refl
 
 -- | Outcome of strengthening a typing derivation for @shiftE c e@.
 type StrengthenTy :: EvalMode -> Sig -> Nat -> List Entry -> Expr -> Ty -> Type
@@ -523,6 +552,16 @@ data StrengthenTy m sig c g e a' where
         HasTypeM m sig g e a ->
         StrengthenTy m sig c g e a'
 
+-- | Outcome of strengthening a 'RuntimeType' derivation for @shiftTy c t@.
+type StrengthenRuntime :: Sig -> Nat -> List Entry -> Ty -> Ty -> Type
+data StrengthenRuntime sig c g t h' where
+    StrengthenRuntime ::
+        Is s ->
+        Is rep ->
+        h' :~: shiftTy c (TTypeHead s rep) ->
+        RuntimeType sig g (TTypeHead s rep) t ->
+        StrengthenRuntime sig c g t h'
+
 -- | Lemma C.11 (shifted kind well-formedness): strengthen 'WfKind' past 'Insert'.
 wfKindStrengthenShift ::
     forall en g'.
@@ -530,59 +569,29 @@ wfKindStrengthenShift ::
     Insert c en g g' ->
     WfKind sig g' (shiftKind c k) ->
     WfKind sig g k
-wfKindStrengthenShift _ _ _ KType _ WfKType = WfKType
-wfKindStrengthenShift _ _ _ (KTy (TPrim _)) _ WfKPrimIndex = WfKPrimIndex
-wfKindStrengthenShift sig c g (KTy a) ins (WfKTy ka) = case kindStrengthenShift sig c g a ins ka of
-    StrengthenKind (Is KType) Refl ka0 -> WfKTy ka0
-    StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
-    StrengthenKind (Is (KTy _)) eq _ -> case eq of {}
-    StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
-    StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
+wfKindStrengthenShift sig c g (KTy KClassSort h) ins wk = case wk of
+    WfKTypeHead kr -> case unshiftTy c h Refl of
+        Refl -> case h of
+            TTypeHead _ r -> case kindStrengthenShift sig c g r ins kr of
+                StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+                    Refl -> WfKTypeHead kr0
+wfKindStrengthenShift sig c g (KTy (KClassVal h) a) ins wk = case wk of
+    WfKTy kr ka -> case unshiftTy c h Refl of
+        Refl -> case h of
+            TTypeHead s r -> case kindStrengthenShift sig c g r ins kr of
+                StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+                    Refl -> case kindStrengthenShift sig c g a ins ka of
+                        StrengthenKind (Is kak) eqk ka0 -> case shiftKindInj c (KTy KClassSort (TTypeHead s r)) kak eqk of
+                            Refl -> WfKTy kr0 ka0
 wfKindStrengthenShift sig c g (KFun m k1 k2) ins (WfKFun km wk1 wk2 trk) =
     case kindStrengthenShift sig c g m ins km of
-        StrengthenKind (Is (KTy TMatchability)) Refl km0 ->
-            WfKFun
-                km0
-                (wfKindStrengthenShift sig c g k1 ins wk1)
-                (wfKindStrengthenShift sig (Succ c) (EType k1 : g) k2 (InsS ins) wk2)
-                (typeRetKindUnshift (Succ c) k2 trk)
-        StrengthenKind (Is (KTy (TVar _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TMultiplicity)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TMultOne)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TMultMany)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TMultMul _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TSize)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TExtSize)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TSize0)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeUp _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSolo _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeMax _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeFin _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy TSizeInfty)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeLt _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeLe _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeSub _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TDelayed _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TSizeArr _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (THidden _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TArr _ _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TAll _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TExists _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TPi _ _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TCoArr _ _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TCoArrR _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TCon _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TFam _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TPrim _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TApp _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TCast _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TCApp _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TPro _ _ _ _))) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy (TTm _))) eq _ -> case eq of {}
-        StrengthenKind (Is KType) eq _ -> case eq of {}
-        StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
-        StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
-        StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
+        StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
+            Refl ->
+                WfKFun
+                    km0
+                    (wfKindStrengthenShift sig c g k1 ins wk1)
+                    (wfKindStrengthenShift sig (Succ c) (EType k1 : g) k2 (InsS ins) wk2)
+                    (typeRetKindUnshift (Succ c) k2 trk)
 wfKindStrengthenShift sig c g (KCoFun t1 t2 k2) ins (WfKCoFun k1 ks wk2 trk) =
     case kindStrengthenShift sig c g t1 ins k1 of
         StrengthenKind _ Refl k10 -> case kindStrengthenShift sig c g t2 ins ks of
@@ -592,7 +601,6 @@ wfKindStrengthenShift sig c g (KCoFun t1 t2 k2) ins (WfKCoFun k1 ks wk2 trk) =
                     ks0
                     (wfKindStrengthenShift sig (Succ c) (ECoer t1 t2 : g) k2 (InsS ins) wk2)
                     (typeRetKindUnshift (Succ c) k2 trk)
-wfKindStrengthenShift _ _ _ (KUnboxed _) _ wk = case wk of {}
 
 -- | Strengthen 'WfResultKind' past 'Insert'.
 wfResultKindStrengthenShift ::
@@ -602,100 +610,77 @@ wfResultKindStrengthenShift ::
     WfResultKind sig g' (shiftKind c k) ->
     WfResultKind sig g k
 wfResultKindStrengthenShift sig c g k ins (WRKBind wk) = WRKBind (wfKindStrengthenShift sig c g k ins wk)
-wfResultKindStrengthenShift _ _ _ (KUnboxed _) _ WRKUnboxed = WRKUnboxed
-wfResultKindStrengthenShift sig c g (KTy (TSolo a)) ins (WRKSoloIndex ka) = case kindStrengthenShift sig c g a ins ka of
-    StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
-        Refl -> WRKSoloIndex ka0
+wfResultKindStrengthenShift _ c _ k _ WRKSort = case shiftKindInj c (KTy KClassSort TSort) k Refl of
+    Refl -> WRKSort
 
--- | Match a shifted kind equality against 'KType'.
-expectKType :: foreach (c :: Nat) (k :: Kind) -> KType :~: shiftKind c k -> k :~: KType
-expectKType _ KType Refl = Refl
-expectKType _ (KUnboxed _) eq = case eq of {}
-expectKType _ (KTy _) eq = case eq of {}
-expectKType _ (KFun _ _ _) eq = case eq of {}
-expectKType _ (KCoFun _ _ _) eq = case eq of {}
+-- | Strengthen 'WfKindValHead' past 'Insert'.
+wfKindValHeadStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (k :: Kind) ->
+    Insert c en g g' ->
+    WfKindValHead sig g' (shiftKind c k) ->
+    WfKindValHead sig g k
+wfKindValHeadStrengthenShift _ _ _ (KTy KClassSort _) _ WKHeadSort = WKHeadSort
+wfKindValHeadStrengthenShift sig c g (KTy (KClassVal h) a) ins (WKHeadVal rt) =
+    case runtimeStrengthenShift sig c g a ins rt of
+        StrengthenRuntime (Is s) (Is rep) eqh rt0 -> case shiftTyInj c h (TTypeHead s rep) eqh of
+            Refl -> WKHeadVal rt0
+wfKindValHeadStrengthenShift _ _ _ (KFun _ _ _) _ WKHeadFun = WKHeadFun
+wfKindValHeadStrengthenShift _ _ _ (KCoFun _ _ _) _ WKHeadCoFun = WKHeadCoFun
 
--- | Match a shifted kind equality against @KTy TMatchability@.
-expectKMatch :: foreach (c :: Nat) (k :: Kind) -> KTy TMatchability :~: shiftKind c k -> k :~: KTy TMatchability
-expectKMatch _ (KTy TMatchability) Refl = Refl
-expectKMatch _ (KTy TMultiplicity) eq = case eq of {}
-expectKMatch _ (KTy TMultOne) eq = case eq of {}
-expectKMatch _ (KTy TMultMany) eq = case eq of {}
-expectKMatch _ (KTy (TMultMul _ _)) eq = case eq of {}
-expectKMatch _ (KTy TSize) eq = case eq of {}
-expectKMatch _ (KTy TExtSize) eq = case eq of {}
-expectKMatch _ (KTy TSize0) eq = case eq of {}
-expectKMatch _ (KTy (TSizeUp _)) eq = case eq of {}
-expectKMatch _ (KTy (TSizeMax _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TSizeFin _)) eq = case eq of {}
-expectKMatch _ (KTy TSizeInfty) eq = case eq of {}
-expectKMatch _ (KTy (TSizeLt _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TSizeLe _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TSizeSub _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TDelayed _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TSizeArr _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TVar _)) eq = case eq of {}
-expectKMatch _ (KTy (THidden _)) eq = case eq of {}
-expectKMatch _ (KTy (TArr _ _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TAll _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TExists _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TPi _ _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TCoArr _ _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TCoArrR _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TCon _)) eq = case eq of {}
-expectKMatch _ (KTy (TFam _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TPrim _)) eq = case eq of {}
-expectKMatch _ (KTy (TSolo _)) eq = case eq of {}
-expectKMatch _ (KTy (TApp _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TCast _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TCApp _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TPro _ _ _ _)) eq = case eq of {}
-expectKMatch _ (KTy (TTm _)) eq = case eq of {}
-expectKMatch _ KType eq = case eq of {}
-expectKMatch _ (KUnboxed _) eq = case eq of {}
-expectKMatch _ (KFun _ _ _) eq = case eq of {}
-expectKMatch _ (KCoFun _ _ _) eq = case eq of {}
+-- | Strengthen 'KRepTys' past 'Insert'.
+krepTysStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rs :: List Ty) ->
+    Insert c en g g' ->
+    KRepTys sig g' (shiftTys c rs) ->
+    KRepTys sig g rs
+krepTysStrengthenShift _ _ _ [] _ KRepTysNil = KRepTysNil
+krepTysStrengthenShift sig c g (r : rs) ins (KRepTysCons kr rest) =
+    case kindStrengthenShift sig c g r ins kr of
+        StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+            Refl -> KRepTysCons kr0 (krepTysStrengthenShift sig c g rs ins rest)
 
--- | Match a shifted kind equality against @KTy TMultiplicity@.
-expectKMult :: foreach (c :: Nat) (k :: Kind) -> KTy TMultiplicity :~: shiftKind c k -> k :~: KTy TMultiplicity
-expectKMult _ (KTy TMultiplicity) Refl = Refl
-expectKMult _ (KTy TMatchability) eq = case eq of {}
-expectKMult _ (KTy TMultOne) eq = case eq of {}
-expectKMult _ (KTy TMultMany) eq = case eq of {}
-expectKMult _ (KTy (TMultMul _ _)) eq = case eq of {}
-expectKMult _ (KTy TSize) eq = case eq of {}
-expectKMult _ (KTy TExtSize) eq = case eq of {}
-expectKMult _ (KTy TSize0) eq = case eq of {}
-expectKMult _ (KTy (TSizeUp _)) eq = case eq of {}
-expectKMult _ (KTy (TSizeMax _ _)) eq = case eq of {}
-expectKMult _ (KTy (TSizeFin _)) eq = case eq of {}
-expectKMult _ (KTy TSizeInfty) eq = case eq of {}
-expectKMult _ (KTy (TSizeLt _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TSizeLe _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TSizeSub _ _)) eq = case eq of {}
-expectKMult _ (KTy (TDelayed _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TSizeArr _ _)) eq = case eq of {}
-expectKMult _ (KTy (TVar _)) eq = case eq of {}
-expectKMult _ (KTy (THidden _)) eq = case eq of {}
-expectKMult _ (KTy (TArr _ _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TAll _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TExists _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TPi _ _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TCoArr _ _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TCoArrR _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TCon _)) eq = case eq of {}
-expectKMult _ (KTy (TFam _ _)) eq = case eq of {}
-expectKMult _ (KTy (TPrim _)) eq = case eq of {}
-expectKMult _ (KTy (TSolo _)) eq = case eq of {}
-expectKMult _ (KTy (TApp _ _)) eq = case eq of {}
-expectKMult _ (KTy (TCast _ _)) eq = case eq of {}
-expectKMult _ (KTy (TCApp _ _)) eq = case eq of {}
-expectKMult _ (KTy (TPro _ _ _ _)) eq = case eq of {}
-expectKMult _ (KTy (TTm _)) eq = case eq of {}
-expectKMult _ KType eq = case eq of {}
-expectKMult _ (KUnboxed _) eq = case eq of {}
-expectKMult _ (KFun _ _ _) eq = case eq of {}
-expectKMult _ (KCoFun _ _ _) eq = case eq of {}
+-- | Strengthen 'KUTupleTys' past 'Insert'.
+kutupleTysStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rs :: List Ty) (ts :: List Ty) ->
+    Insert c en g g' ->
+    KUTupleTys sig g' (shiftTys c rs) (shiftTys c ts) ->
+    KUTupleTys sig g rs ts
+kutupleTysStrengthenShift _ _ _ [] [] _ KUTupleTysNil = KUTupleTysNil
+kutupleTysStrengthenShift sig c g (r : rs) (t : ts) ins (KUTupleTysCons kr kt rest) =
+    case kindStrengthenShift sig c g r ins kr of
+        StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+            Refl -> case kindStrengthenShift sig c g t ins kt of
+                StrengthenKind (Is ktk) eqt kt0 -> case shiftKindInj c (kTypeRep r) ktk eqt of
+                    Refl -> KUTupleTysCons kr0 kt0 (kutupleTysStrengthenShift sig c g rs ts ins rest)
+kutupleTysStrengthenShift _ _ _ [] (_ : _) _ ku = case ku of {}
+kutupleTysStrengthenShift _ _ _ (_ : _) [] _ ku = case ku of {}
+
+-- | Match a shifted kind equality against 'kType'.
+expectKType :: foreach (c :: Nat) (k :: Kind) -> kType :~: shiftKind c k -> k :~: kType
+expectKType c k eq = case shiftKindInj c kType k eq of Refl -> Refl
+
+-- | Match a shifted kind equality against @kVal TMatchability@.
+expectKMatch :: foreach (c :: Nat) (k :: Kind) -> kVal TMatchability :~: shiftKind c k -> k :~: kVal TMatchability
+expectKMatch c k eq = case shiftKindInj c (kVal TMatchability) k eq of Refl -> Refl
+
+-- | Match a shifted kind equality against @kVal TMultiplicity@.
+expectKMult :: foreach (c :: Nat) (k :: Kind) -> kVal TMultiplicity :~: shiftKind c k -> k :~: kVal TMultiplicity
+expectKMult c k eq = case shiftKindInj c (kVal TMultiplicity) k eq of Refl -> Refl
+
+-- | Match a shifted kind equality against @kVal TRuntimeRep@.
+expectKRep :: foreach (c :: Nat) (k :: Kind) -> kVal TRuntimeRep :~: shiftKind c k -> k :~: kVal TRuntimeRep
+expectKRep c k eq = case shiftKindInj c (kVal TRuntimeRep) k eq of Refl -> Refl
+
+-- | Match a shifted kind equality against @kVal TLevity@.
+expectKLevity :: foreach (c :: Nat) (k :: Kind) -> kVal TLevity :~: shiftKind c k -> k :~: kVal TLevity
+expectKLevity c k eq = case shiftKindInj c (kVal TLevity) k eq of Refl -> Refl
+
+-- | Match a shifted kind equality against @kConstraintRep (TRepTuple [])@.
+expectKZeroBit :: foreach (c :: Nat) (k :: Kind) -> kConstraintRep (TRepTuple []) :~: shiftKind c k -> k :~: kConstraintRep (TRepTuple [])
+expectKZeroBit c k eq = case shiftKindInj c (kConstraintRep (TRepTuple [])) k eq of Refl -> Refl
 
 -- | Recover a branch multiplicity across a shift.
 soloArmMultUnshift :: foreach (c :: Nat) (q :: Ty) -> SoloArmMult (shiftTy c q) -> SoloArmMult q
@@ -704,77 +689,11 @@ soloArmMultUnshift c q SoloMany = case shiftTyInj c TMultMany q Refl of Refl -> 
 
 -- | Match a shifted type equality against 'TMultOne'.
 expectTMultOne :: foreach (c :: Nat) (t :: Ty) -> TMultOne :~: shiftTy c t -> t :~: TMultOne
-expectTMultOne _ TMultOne Refl = Refl
-expectTMultOne _ TMultMany eq = case eq of {}
-expectTMultOne _ TMultiplicity eq = case eq of {}
-expectTMultOne _ (TMultMul _ _) eq = case eq of {}
-expectTMultOne _ TSize eq = case eq of {}
-expectTMultOne _ TExtSize eq = case eq of {}
-expectTMultOne _ TSize0 eq = case eq of {}
-expectTMultOne _ (TSizeUp _) eq = case eq of {}
-expectTMultOne _ (TSizeMax _ _) eq = case eq of {}
-expectTMultOne _ (TSizeFin _) eq = case eq of {}
-expectTMultOne _ TSizeInfty eq = case eq of {}
-expectTMultOne _ (TSizeLt _ _ _) eq = case eq of {}
-expectTMultOne _ (TSizeLe _ _ _) eq = case eq of {}
-expectTMultOne _ (TSizeSub _ _) eq = case eq of {}
-expectTMultOne _ (TDelayed _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TSizeArr _ _) eq = case eq of {}
-expectTMultOne _ (TVar _) eq = case eq of {}
-expectTMultOne _ TMatchability eq = case eq of {}
-expectTMultOne _ (THidden _) eq = case eq of {}
-expectTMultOne _ (TArr _ _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TAll _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TExists _ _ _) eq = case eq of {}
-expectTMultOne _ (TPi _ _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TCoArr _ _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TCoArrR _ _ _) eq = case eq of {}
-expectTMultOne _ (TFam _ _) eq = case eq of {}
-expectTMultOne _ (TCon _) eq = case eq of {}
-expectTMultOne _ (TPrim _) eq = case eq of {}
-expectTMultOne _ (TSolo _) eq = case eq of {}
-expectTMultOne _ (TApp _ _) eq = case eq of {}
-expectTMultOne _ (TCast _ _) eq = case eq of {}
-expectTMultOne _ (TCApp _ _) eq = case eq of {}
-expectTMultOne _ (TPro _ _ _ _) eq = case eq of {}
-expectTMultOne _ (TTm _) eq = case eq of {}
+expectTMultOne c t eq = case shiftTyInj c TMultOne t eq of Refl -> Refl
 
 -- | Match a shifted type equality against 'TMultMany'.
 expectTMultMany :: foreach (c :: Nat) (t :: Ty) -> TMultMany :~: shiftTy c t -> t :~: TMultMany
-expectTMultMany _ TMultMany Refl = Refl
-expectTMultMany _ TMultOne eq = case eq of {}
-expectTMultMany _ TMultiplicity eq = case eq of {}
-expectTMultMany _ (TMultMul _ _) eq = case eq of {}
-expectTMultMany _ TSize eq = case eq of {}
-expectTMultMany _ TExtSize eq = case eq of {}
-expectTMultMany _ TSize0 eq = case eq of {}
-expectTMultMany _ (TSizeUp _) eq = case eq of {}
-expectTMultMany _ (TSizeMax _ _) eq = case eq of {}
-expectTMultMany _ (TSizeFin _) eq = case eq of {}
-expectTMultMany _ TSizeInfty eq = case eq of {}
-expectTMultMany _ (TSizeLt _ _ _) eq = case eq of {}
-expectTMultMany _ (TSizeLe _ _ _) eq = case eq of {}
-expectTMultMany _ (TSizeSub _ _) eq = case eq of {}
-expectTMultMany _ (TDelayed _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TSizeArr _ _) eq = case eq of {}
-expectTMultMany _ (TVar _) eq = case eq of {}
-expectTMultMany _ TMatchability eq = case eq of {}
-expectTMultMany _ (THidden _) eq = case eq of {}
-expectTMultMany _ (TArr _ _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TAll _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TExists _ _ _) eq = case eq of {}
-expectTMultMany _ (TPi _ _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TCoArr _ _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TCoArrR _ _ _) eq = case eq of {}
-expectTMultMany _ (TFam _ _) eq = case eq of {}
-expectTMultMany _ (TCon _) eq = case eq of {}
-expectTMultMany _ (TPrim _) eq = case eq of {}
-expectTMultMany _ (TSolo _) eq = case eq of {}
-expectTMultMany _ (TApp _ _) eq = case eq of {}
-expectTMultMany _ (TCast _ _) eq = case eq of {}
-expectTMultMany _ (TCApp _ _) eq = case eq of {}
-expectTMultMany _ (TPro _ _ _ _) eq = case eq of {}
-expectTMultMany _ (TTm _) eq = case eq of {}
+expectTMultMany c t eq = case shiftTyInj c TMultMany t eq of Refl -> Refl
 
 -- | 'shiftSubMultCo' preserves 'isAtomSubMult'.
 isAtomSubMultShift :: foreach (c :: Nat) (sc :: SubMultCo) -> isAtomSubMult (shiftSubMultCo c sc) :~: isAtomSubMult sc
@@ -882,55 +801,76 @@ kindStrengthenShift ::
     Insert c en g g' ->
     HasKind sig g' (shiftTy c t) k' ->
     StrengthenKind sig c g t k'
-kindStrengthenShift _ _ _ TMatchability _ KMatchability = StrengthenKind (Is KType) Refl KMatchability
-kindStrengthenShift _ _ _ TMultiplicity _ KMultiplicity = StrengthenKind (Is KType) Refl KMultiplicity
-kindStrengthenShift _ _ _ TMultOne _ KMultOne = StrengthenKind (Is (KTy TMultiplicity)) Refl KMultOne
-kindStrengthenShift _ _ _ TMultMany _ KMultMany = StrengthenKind (Is (KTy TMultiplicity)) Refl KMultMany
+kindStrengthenShift _ _ _ TMatchability _ KMatchability = StrengthenKind (Is kType) Refl KMatchability
+kindStrengthenShift _ _ _ TMultiplicity _ KMultiplicity = StrengthenKind (Is kType) Refl KMultiplicity
+kindStrengthenShift _ _ _ TMultOne _ KMultOne = StrengthenKind (Is (kVal TMultiplicity)) Refl KMultOne
+kindStrengthenShift _ _ _ TMultMany _ KMultMany = StrengthenKind (Is (kVal TMultiplicity)) Refl KMultMany
 kindStrengthenShift sig c g (TMultMul p q) ins (KMultMul kp kq) =
     case kindStrengthenShift sig c g p ins kp of
         StrengthenKind (Is kpk) eqp kp0 -> case expectKMult c kpk eqp of
             Refl -> case kindStrengthenShift sig c g q ins kq of
                 StrengthenKind (Is kqk) eqq kq0 -> case expectKMult c kqk eqq of
-                    Refl -> StrengthenKind (Is (KTy TMultiplicity)) Refl (KMultMul kp0 kq0)
-kindStrengthenShift _ _ _ TSize _ KSize = StrengthenKind (Is KType) Refl KSize
-kindStrengthenShift _ _ _ TExtSize _ KExtSize = StrengthenKind (Is KType) Refl KExtSize
-kindStrengthenShift _ _ _ TSize0 _ KSize0 = StrengthenKind (Is (KTy TSize)) Refl KSize0
+                    Refl -> StrengthenKind (Is (kVal TMultiplicity)) Refl (KMultMul kp0 kq0)
+kindStrengthenShift _ _ _ TSize _ KSize = StrengthenKind (Is kType) Refl KSize
+kindStrengthenShift _ _ _ TExtSize _ KExtSize = StrengthenKind (Is kType) Refl KExtSize
+kindStrengthenShift _ _ _ TSize0 _ KSize0 = StrengthenKind (Is (kVal TSize)) Refl KSize0
 kindStrengthenShift sig c g (TSolo a) ins (KSolo ka) = case kindStrengthenShift sig c g a ins ka of
     StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
-        Refl -> StrengthenKind (Is (KUnboxed LiftedSoloRep)) Refl (KSolo ka0)
+        Refl -> StrengthenKind (Is (kTypeRep (TRepTuple [TRepBoxed (TLevVal LevLifted)]))) Refl (KSolo ka0)
+kindStrengthenShift sig c g (TTypeHead _ r) ins (KTypeHead kr) = case kindStrengthenShift sig c g r ins kr of
+    StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+        Refl -> StrengthenKind (Is (KTy KClassSort TSort)) Refl (KTypeHead kr0)
+kindStrengthenShift _ _ _ TLevity _ KLevity = StrengthenKind (Is kType) Refl KLevity
+kindStrengthenShift _ _ _ (TLevVal _) _ KLevVal = StrengthenKind (Is (kVal TLevity)) Refl KLevVal
+kindStrengthenShift _ _ _ TRuntimeRep _ KRuntimeRep = StrengthenKind (Is kType) Refl KRuntimeRep
+kindStrengthenShift sig c g (TRepBoxed l) ins (KRepBoxed kl) = case kindStrengthenShift sig c g l ins kl of
+    StrengthenKind (Is klk) eql kl0 -> case expectKLevity c klk eql of
+        Refl -> StrengthenKind (Is (kVal TRuntimeRep)) Refl (KRepBoxed kl0)
+kindStrengthenShift _ _ _ (TRepScalar _) _ KRepScalar = StrengthenKind (Is (kVal TRuntimeRep)) Refl KRepScalar
+kindStrengthenShift sig c g (TRepTuple rs) ins (KRepTuple krs) =
+    StrengthenKind (Is (kVal TRuntimeRep)) Refl (KRepTuple (krepTysStrengthenShift sig c g rs ins krs))
+kindStrengthenShift sig c g (TRepSum rs) ins (KRepSum krs) =
+    StrengthenKind (Is (kVal TRuntimeRep)) Refl (KRepSum (krepTysStrengthenShift sig c g rs ins krs))
+kindStrengthenShift sig c g (TStatePrim s) ins (KStatePrim ks) = case kindStrengthenShift sig c g s ins ks of
+    StrengthenKind (Is ksk) eqs ks0 -> case expectKType c ksk eqs of
+        Refl -> StrengthenKind (Is (kTypeRep (TRepTuple []))) Refl (KStatePrim ks0)
+kindStrengthenShift sig c g (TUnboxedTuple rs ts) ins (KUTuple ku) =
+    StrengthenKind (Is (kTypeRep (TRepTuple rs))) Refl (KUTuple (kutupleTysStrengthenShift sig c g rs ts ins ku))
+kindStrengthenShift sig c g (TUnboxedSum rs ts) ins (KUSum ku) =
+    StrengthenKind (Is (kTypeRep (TRepSum rs))) Refl (KUSum (kutupleTysStrengthenShift sig c g rs ts ins ku))
 kindStrengthenShift sig c g (TSizeUp i) ins (KSizeUp ki) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
-            Refl -> StrengthenKind (Is (KTy TSize)) Refl (KSizeUp ki0)
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
+            Refl -> StrengthenKind (Is (kVal TSize)) Refl (KSizeUp ki0)
 kindStrengthenShift sig c g (TSizeMax i j) ins (KSizeMax ki kj) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> case kindStrengthenShift sig c g j ins kj of
-                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (KTy TSize) kjk eqj of
-                    Refl -> StrengthenKind (Is (KTy TSize)) Refl (KSizeMax ki0 kj0)
+                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (kVal TSize) kjk eqj of
+                    Refl -> StrengthenKind (Is (kVal TSize)) Refl (KSizeMax ki0 kj0)
 kindStrengthenShift sig c g (TSizeFin i) ins (KSizeFin ki) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
-            Refl -> StrengthenKind (Is (KTy TExtSize)) Refl (KSizeFin ki0)
-kindStrengthenShift _ _ _ TSizeInfty _ KSizeInfty = StrengthenKind (Is (KTy TExtSize)) Refl KSizeInfty
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
+            Refl -> StrengthenKind (Is (kVal TExtSize)) Refl (KSizeFin ki0)
+kindStrengthenShift _ _ _ TSizeInfty _ KSizeInfty = StrengthenKind (Is (kVal TExtSize)) Refl KSizeInfty
 kindStrengthenShift sig c g (TSizeLt s i j) ins (KSizeLt ki kj) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> case kindStrengthenShift sig c g j ins kj of
                 StrengthenKind (Is kjk) eqj kj0 -> case expectKSizeSort c s kjk eqj of
-                    Refl -> StrengthenKind (Is (KUnboxed ZeroBitRep)) Refl (KSizeLt ki0 kj0)
+                    Refl -> StrengthenKind (Is (kConstraintRep (TRepTuple []))) Refl (KSizeLt ki0 kj0)
 kindStrengthenShift sig c g (TSizeLe s i j) ins (KSizeLe ki kj) =
     case kindStrengthenShift sig c g i ins ki of
         StrengthenKind (Is kik) eqi ki0 -> case expectKSizeSort c s kik eqi of
             Refl -> case kindStrengthenShift sig c g j ins kj of
                 StrengthenKind (Is kjk) eqj kj0 -> case expectKSizeSort c s kjk eqj of
-                    Refl -> StrengthenKind (Is (KUnboxed ZeroBitRep)) Refl (KSizeLe ki0 kj0)
+                    Refl -> StrengthenKind (Is (kConstraintRep (TRepTuple []))) Refl (KSizeLe ki0 kj0)
 kindStrengthenShift sig c g (TSizeSub a b) ins (KSizeSub ka kb) =
     case kindStrengthenShift sig c g a ins ka of
         StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
             Refl -> case kindStrengthenShift sig c g b ins kb of
                 StrengthenKind (Is kbk) eqb kb0 -> case expectKType c kbk eqb of
-                    Refl -> StrengthenKind (Is (KUnboxed ZeroBitRep)) Refl (KSizeSub ka0 kb0)
+                    Refl -> StrengthenKind (Is (kConstraintRep (TRepTuple []))) Refl (KSizeSub ka0 kb0)
 kindStrengthenShift sig c g (TDelayed s mf i f) ins (KDelayed kmf ki kf) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
@@ -939,17 +879,18 @@ kindStrengthenShift sig c g (TDelayed s mf i f) ins (KDelayed kmf ki kf) =
                     Refl -> case kindStrengthenShift sig c g f ins kf of
                         StrengthenKind (Is kfk) Refl kf0 -> case kfk of
                             KFun mf' kdom kres -> case shiftTyInj c mf mf' Refl of
-                                Refl -> case shiftKindInj c (KTy TSize) kdom Refl of
+                                Refl -> case shiftKindInj c (kVal TSize) kdom Refl of
                                     Refl -> case expectKType (Succ c) kres Refl of
-                                        Refl -> StrengthenKind (Is KType) Refl (KDelayed kmf0 ki0 kf0)
+                                        Refl -> StrengthenKind (Is kType) Refl (KDelayed kmf0 ki0 kf0)
 kindStrengthenShift sig c g (TSizeArr p b) ins (KSizeArr kp kb) =
     case kindStrengthenShift sig c g p ins kp of
-        StrengthenKind (Is kpk) eqp kp0 -> case shiftKindInj c (KUnboxed ZeroBitRep) kpk eqp of
+        StrengthenKind (Is kpk) eqp kp0 -> case expectKZeroBit c kpk eqp of
             Refl -> case kindStrengthenShift sig c g b ins kb of
                 StrengthenKind (Is kbk) eqb kb0 -> case expectKType c kbk eqb of
-                    Refl -> StrengthenKind (Is KType) Refl (KSizeArr kp0 kb0)
-kindStrengthenShift _ c g (TVar x) ins (KVarT l) = case lookupStrengthen c g x ins l of
-    LookupStr (Is (EType k0)) Refl l0 -> StrengthenKind (Is k0) Refl (KVarT l0)
+                    Refl -> StrengthenKind (Is kType) Refl (KSizeArr kp0 kb0)
+kindStrengthenShift sig c g (TVar x) ins (KVarT l wh) = case lookupStrengthen c g x ins l of
+    LookupStr (Is (EType k0)) Refl l0 ->
+        StrengthenKind (Is k0) Refl (KVarT l0 (wfKindValHeadStrengthenShift sig c (relCtx g) k0 (insertRel g ins) wh))
     LookupStr (Is (ETerm _)) eq _ -> case eq of {}
     LookupStr (Is (ERet _)) eq _ -> case eq of {}
     LookupStr (Is (ECoer _ _)) eq _ -> case eq of {}
@@ -957,8 +898,10 @@ kindStrengthenShift _ c g (TVar x) ins (KVarT l) = case lookupStrengthen c g x i
     LookupStr (Is (ETypeR _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeOrd _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
-kindStrengthenShift _ c g (TVar x) ins (KVarTR l) = case lookupStrengthen c g x ins l of
-    LookupStr (Is (ETypeR a0)) Refl l0 -> StrengthenKind (Is (KTy a0)) Refl (KVarTR l0)
+kindStrengthenShift sig c g (TVar x) ins (KVarTR l rt) = case lookupStrengthen c g x ins l of
+    LookupStr (Is (ETypeR a0)) Refl l0 -> case runtimeStrengthenShift sig c (relCtx g) a0 (insertRel g ins) rt of
+        StrengthenRuntime (Is s) (Is rep) Refl rt0 ->
+            StrengthenKind (Is (KTy (KClassVal (TTypeHead s rep)) a0)) Refl (KVarTR l0 rt0)
     LookupStr (Is (EType _)) eq _ -> case eq of {}
     LookupStr (Is (ETerm _)) eq _ -> case eq of {}
     LookupStr (Is (ERet _)) eq _ -> case eq of {}
@@ -966,8 +909,10 @@ kindStrengthenShift _ c g (TVar x) ins (KVarTR l) = case lookupStrengthen c g x 
     LookupStr (Is (ECoerR _ _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeOrd _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
-kindStrengthenShift _ c g (TVar x) ins (KVarR l) = case lookupStrengthen c g x ins l of
-    LookupStr (Is (ERet a0)) Refl l0 -> StrengthenKind (Is (KTy a0)) Refl (KVarR l0)
+kindStrengthenShift sig c g (TVar x) ins (KVarR l rt) = case lookupStrengthen c g x ins l of
+    LookupStr (Is (ERet a0)) Refl l0 -> case runtimeStrengthenShift sig c (relCtx g) a0 (insertRel g ins) rt of
+        StrengthenRuntime (Is s) (Is rep) Refl rt0 ->
+            StrengthenKind (Is (KTy (KClassVal (TTypeHead s rep)) a0)) Refl (KVarR l0 rt0)
     LookupStr (Is (EType _)) eq _ -> case eq of {}
     LookupStr (Is (ETerm _)) eq _ -> case eq of {}
     LookupStr (Is (ECoer _ _)) eq _ -> case eq of {}
@@ -975,8 +920,10 @@ kindStrengthenShift _ c g (TVar x) ins (KVarR l) = case lookupStrengthen c g x i
     LookupStr (Is (ETypeR _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeOrd _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
-kindStrengthenShift _ c g (TVar x) ins (KVarO l) = case lookupStrengthen c g x ins l of
-    LookupStr (Is (ETerm a0)) Refl l0 -> StrengthenKind (Is (KTy a0)) Refl (KVarO l0)
+kindStrengthenShift sig c g (TVar x) ins (KVarO l rt) = case lookupStrengthen c g x ins l of
+    LookupStr (Is (ETerm a0)) Refl l0 -> case runtimeStrengthenShift sig c (relCtx g) a0 (insertRel g ins) rt of
+        StrengthenRuntime (Is s) (Is rep) Refl rt0 ->
+            StrengthenKind (Is (KTy (KClassVal (TTypeHead s rep)) a0)) Refl (KVarO l0 rt0)
     LookupStr (Is (EType _)) eq _ -> case eq of {}
     LookupStr (Is (ERet _)) eq _ -> case eq of {}
     LookupStr (Is (ECoer _ _)) eq _ -> case eq of {}
@@ -984,45 +931,37 @@ kindStrengthenShift _ c g (TVar x) ins (KVarO l) = case lookupStrengthen c g x i
     LookupStr (Is (ETypeR _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeOrd _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
-kindStrengthenShift _ _ _ (TPrim p) _ KPrim = StrengthenKind (Is (KUnboxed (primRep p))) Refl KPrim
-kindStrengthenShift sig c g (TArr _ m mp a (TPrim _)) ins (KArrPrim km kmp ka) =
-    case kindStrengthenShift sig c g m ins km of
-        StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
-            Refl -> case kindStrengthenShift sig c g mp ins kmp of
-                StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
-                    Refl -> case kindStrengthenShift sig c g a ins ka of
-                        StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
-                            Refl -> StrengthenKind (Is KType) Refl (KArrPrim km0 kmp0 ka0)
-kindStrengthenShift sig c g (TArr _ m mp a b) ins (KArr km kmp ka kb) =
-    case kindStrengthenShift sig c g m ins km of
-        StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
-            Refl -> case kindStrengthenShift sig c g mp ins kmp of
-                StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
-                    Refl -> case kindStrengthenShift sig c g a ins ka of
-                        StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
-                            Refl -> case kindStrengthenShift sig c g b ins kb of
-                                StrengthenKind (Is kbk) eqb kb0 -> case expectKType c kbk eqb of
-                                    Refl -> StrengthenKind (Is KType) Refl (KArr km0 kmp0 ka0 kb0)
-kindStrengthenShift sig c g (TArr _ m mp a (TSolo b)) ins (KArrSolo km kmp ka kb) =
-    case kindStrengthenShift sig c g m ins km of
-        StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
-            Refl -> case kindStrengthenShift sig c g mp ins kmp of
-                StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
-                    Refl -> case kindStrengthenShift sig c g a ins ka of
-                        StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
-                            Refl -> case kindStrengthenShift sig c g b ins kb of
-                                StrengthenKind (Is kbk) eqb kb0 -> case expectKType c kbk eqb of
-                                    Refl -> StrengthenKind (Is KType) Refl (KArrSolo km0 kmp0 ka0 kb0)
+kindStrengthenShift _ c _ (TPrim p) _ KPrim = case shiftPrimRepTy c p of
+    Refl -> StrengthenKind (Is (kTypeRep (primRepTy p))) Refl KPrim
+kindStrengthenShift sig c g (TArr _ m mp h1 h2 a b) ins (KArr km kmp kr1 kr2 ka kb) =
+    case unshiftTy c h1 Refl of
+        Refl -> case h1 of
+            TTypeHead s1 r1 -> case unshiftTy c h2 Refl of
+                Refl -> case h2 of
+                    TTypeHead s2 r2 ->
+                        case kindStrengthenShift sig c g m ins km of
+                            StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
+                                Refl -> case kindStrengthenShift sig c g mp ins kmp of
+                                    StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
+                                        Refl -> case kindStrengthenShift sig c g r1 ins kr1 of
+                                            StrengthenKind (Is kr1k) eqr1 kr10 -> case expectKRep c kr1k eqr1 of
+                                                Refl -> case kindStrengthenShift sig c g r2 ins kr2 of
+                                                    StrengthenKind (Is kr2k) eqr2 kr20 -> case expectKRep c kr2k eqr2 of
+                                                        Refl -> case kindStrengthenShift sig c g a ins ka of
+                                                            StrengthenKind (Is kak) eqa ka0 -> case shiftKindInj c (KTy KClassSort (TTypeHead s1 r1)) kak eqa of
+                                                                Refl -> case kindStrengthenShift sig c g b ins kb of
+                                                                    StrengthenKind (Is kbk) eqb kb0 -> case shiftKindInj c (KTy KClassSort (TTypeHead s2 r2)) kbk eqb of
+                                                                        Refl -> StrengthenKind (Is kType) Refl (KArr km0 kmp0 kr10 kr20 ka0 kb0)
 kindStrengthenShift sig c g (TAll _ m k b) ins (KAll km wk kb) =
     case kindStrengthenShift sig c g m ins km of
         StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
             Refl -> case kindStrengthenShift sig (Succ c) (EType k : g) b (InsS ins) kb of
                 StrengthenKind (Is kbk) eqb kb0 -> case expectKType (Succ c) kbk eqb of
-                    Refl -> StrengthenKind (Is KType) Refl (KAll km0 (wfKindStrengthenShift sig c g k ins wk) kb0)
+                    Refl -> StrengthenKind (Is kType) Refl (KAll km0 (wfKindStrengthenShift sig c g k ins wk) kb0)
 kindStrengthenShift sig c g (TExists _ k b) ins (KExists wk kb) =
     case kindStrengthenShift sig (Succ c) (EType k : g) b (InsS ins) kb of
         StrengthenKind (Is kbk) eqb kb0 -> case expectKType (Succ c) kbk eqb of
-            Refl -> StrengthenKind (Is KType) Refl (KExists (wfKindStrengthenShift sig c g k ins wk) kb0)
+            Refl -> StrengthenKind (Is kType) Refl (KExists (wfKindStrengthenShift sig c g k ins wk) kb0)
 kindStrengthenShift sig c g (TPi tm vis mp a b) ins (KPi eqPi kmp ka kb) =
     case shiftRetFun c tm vis mp a b of
         Refl -> case shiftTyInj c (mkRetFun tm vis mp a b) (TPi tm vis mp a b) eqPi of
@@ -1032,7 +971,7 @@ kindStrengthenShift sig c g (TPi tm vis mp a b) ins (KPi eqPi kmp ka kb) =
                         StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
                             Refl -> case kindStrengthenShift sig (Succ c) (ERet a : g) b (InsS ins) kb of
                                 StrengthenKind (Is kbk) eqb kb0 -> case expectKType (Succ c) kbk eqb of
-                                    Refl -> StrengthenKind (Is KType) Refl (KPi eqPi0 kmp0 ka0 kb0)
+                                    Refl -> StrengthenKind (Is kType) Refl (KPi eqPi0 kmp0 ka0 kb0)
 kindStrengthenShift sig c g (TCoArr k1 k2 t1 t2 b) ins (KCoArr wrk1 wrk2 kt1 kt2 kb) =
     case kindStrengthenShift sig c g t1 ins kt1 of
         StrengthenKind (Is k1') eq1 kt10 -> case shiftKindInj c k1 k1' eq1 of
@@ -1042,7 +981,7 @@ kindStrengthenShift sig c g (TCoArr k1 k2 t1 t2 b) ins (KCoArr wrk1 wrk2 kt1 kt2
                         StrengthenKind (Is kbk) eqb kb0 -> case expectKType (Succ c) kbk eqb of
                             Refl ->
                                 StrengthenKind
-                                    (Is KType)
+                                    (Is kType)
                                     Refl
                                     (KCoArr (wfResultKindStrengthenShift sig c g k1 ins wrk1) (wfResultKindStrengthenShift sig c g k2 ins wrk2) kt10 kt20 kb0)
 kindStrengthenShift sig c g (TCoArrR t1 t2 b) ins (KCoArrR k1 k2 kb) =
@@ -1052,7 +991,7 @@ kindStrengthenShift sig c g (TCoArrR t1 t2 b) ins (KCoArrR k1 k2 kb) =
                 StrengthenKind (Is kk2) eq2 k20 -> case expectKType c kk2 eq2 of
                     Refl -> case kindStrengthenShift sig (Succ c) (ECoerR t1 t2 : g) b (InsS ins) kb of
                         StrengthenKind (Is kbk) eqb kb0 -> case expectKType (Succ c) kbk eqb of
-                            Refl -> StrengthenKind (Is KType) Refl (KCoArrR k10 k20 kb0)
+                            Refl -> StrengthenKind (Is kType) Refl (KCoArrR k10 k20 kb0)
 kindStrengthenShift sig c _ (TCon _) _ (KCon l) = case lookupVal sig l of
     Is decl -> case shiftParamsKindU c [] (declKind (declParams decl)) of
         Refl -> StrengthenKind (Is (substParamsKind [] (declKind (declParams decl)))) Refl (KCon l)
@@ -1069,9 +1008,8 @@ kindStrengthenShift sig c g (TApp f a) ins (KApp hf ha trk) =
                                         (Is (substKind Zero (typeRepl a) k2))
                                         Refl
                                         (KApp hf0 ha0 (typeRetKindUnshift (Succ c) k2 trk))
-        StrengthenKind (Is KType) eq _ -> case eq of {}
-        StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KTy KClassSort _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KTy (KClassVal _) _)) eq _ -> case eq of {}
         StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
 kindStrengthenShift sig c g (TCApp f co) ins (KCApp hf dco trk) =
     case kindStrengthenShift sig c g f ins hf of
@@ -1086,9 +1024,8 @@ kindStrengthenShift sig c g (TCApp f co) ins (KCApp hf dco trk) =
                                         (Is (substKind Zero (coerRepl co) k))
                                         Refl
                                         (KCApp hf0 dco0 (typeRetKindUnshift (Succ c) k trk))
-        StrengthenKind (Is KType) eq _ -> case eq of {}
-        StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
-        StrengthenKind (Is (KTy _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KTy KClassSort _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KTy (KClassVal _) _)) eq _ -> case eq of {}
         StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
 kindStrengthenShift sig c g (TCast t kco) ins (KCast shk ht hk) =
     case kindStrengthenShift sig c g t ins ht of
@@ -1102,49 +1039,18 @@ kindStrengthenShift sig c g (TCast t kco) ins (KCast shk ht hk) =
                             (KCast (sameHigherKindUnshift c k1' k2 shk) ht0 hk0)
 kindStrengthenShift sig c g (THidden p) ins (KHidden trk dp) =
     case tyStrengthenShift sig c (relCtx g) p (insertRel g ins) dp of
-        StrengthenTy (Is (TExists _ k _)) Refl dp0 ->
-            StrengthenKind (Is k) Refl (KHidden (typeRetKindUnshift c k trk) dp0)
-        StrengthenTy (Is (TVar _)) eq _ -> case eq of {}
-        StrengthenTy (Is TMatchability) eq _ -> case eq of {}
-        StrengthenTy (Is TMultiplicity) eq _ -> case eq of {}
-        StrengthenTy (Is TMultOne) eq _ -> case eq of {}
-        StrengthenTy (Is TMultMany) eq _ -> case eq of {}
-        StrengthenTy (Is (TMultMul _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is TSize) eq _ -> case eq of {}
-        StrengthenTy (Is TExtSize) eq _ -> case eq of {}
-        StrengthenTy (Is TSize0) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeUp _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSolo _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeMax _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeFin _)) eq _ -> case eq of {}
-        StrengthenTy (Is TSizeInfty) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeLt _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeLe _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeSub _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TDelayed _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TSizeArr _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (THidden _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TArr _ _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TAll _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TPi _ _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TCoArr _ _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TCoArrR _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TCon _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TFam _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TPrim _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TApp _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TCast _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TCApp _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TPro _ _ _ _)) eq _ -> case eq of {}
-        StrengthenTy (Is (TTm _)) eq _ -> case eq of {}
+        StrengthenTy (Is tp) eq dp0 -> case eq of
+            Refl -> case unshiftTy c tp Refl of
+                Refl -> case tp of
+                    TExists _ k _ -> StrengthenKind (Is k) Refl (KHidden (typeRetKindUnshift c k trk) dp0)
 kindStrengthenShift sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
-    Is (MkFamilyDecl ks _ _) -> StrengthenKind (Is KType) Refl (KFamily l (kargsStrengthenShift sig c g args ks [] ins ka))
+    Is (MkFamilyDecl ks _ _) -> StrengthenKind (Is kType) Refl (KFamily l (kargsStrengthenShift sig c g args ks [] ins ka))
 kindStrengthenShift sig c g (TFam _ args) ins (KIdxFamily l ka kr) = case lookupVal sig l of
     Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
         Refl -> case shiftParamsU c (revTys args) res of
             Refl -> case kindStrengthenShift sig c g (substParams (revTys args) res) ins kr of
                 StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
-                    Refl -> StrengthenKind (Is (KTy (substParams (revTys args) res))) Refl (KIdxFamily l (kargsStrengthenShift sig c g args ks [] ins ka) kr0)
+                    Refl -> StrengthenKind (Is (kVal (substParams (revTys args) res))) Refl (KIdxFamily l (kargsStrengthenShift sig c g args ks [] ins ka) kr0)
 kindStrengthenShift sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) =
     case algKinds sig l of
         Is ks -> case algConsVal sig l of
@@ -1155,13 +1061,14 @@ kindStrengthenShift sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) =
                             Refl -> case shiftApplyTyArgs c (TCon d) ts of
                                 Refl ->
                                     StrengthenKind
-                                        (Is (KTy (tConApp d ts)))
+                                        (Is (kVal (tConApp d ts)))
                                         Refl
                                         (KPro l (kargsStrengthenShift sig c g ts ks [] ins ka) lc fo (kfieldsStrengthenShift sig c g fs fts (tyArgs (revTys ts)) ins kf))
-kindStrengthenShift sig c g (TTm e) ins (KTm de eq) =
+kindStrengthenShift sig c g (TTm e) ins (KTm de rt eq) =
     case tyStrengthenShift sig c (relCtx g) e (insertRel g ins) de of
-        StrengthenTy (Is a) Refl de0 -> case shiftReflect c e of
-            Refl -> StrengthenKind (Is (KTy a)) Refl (KTm de0 (shiftTyInj c (reflect e) (TTm e) eq))
+        StrengthenTy (Is a) Refl de0 -> case runtimeStrengthenShift sig c (relCtx g) a (insertRel g ins) rt of
+            StrengthenRuntime (Is s) (Is rep) Refl rt0 -> case shiftReflect c e of
+                Refl -> StrengthenKind (Is (KTy (KClassVal (TTypeHead s rep)) a)) Refl (KTm de0 rt0 (shiftTyInj c (reflect e) (TTm e) eq))
 
 -- | Strengthen 'KArgs' past 'Insert'.
 kargsStrengthenShift ::
@@ -1187,11 +1094,13 @@ kfieldsStrengthenShift ::
     KFields sig g' (shiftTys c fs) fts (shiftArgs c env) ->
     KFields sig g fs fts env
 kfieldsStrengthenShift _ _ _ [] [] _ _ KFieldsNil = KFieldsNil
-kfieldsStrengthenShift sig c g (f : fs) (ft : fts) env ins (KFieldsCons hk kf) =
+kfieldsStrengthenShift sig c g (f : fs) (ft : fts) env ins (KFieldsCons kf hk rest) =
     case shiftParamsDTy Zero c env ft of
-        Refl -> case kindStrengthenShift sig c g f ins hk of
-            StrengthenKind (Is k0) eq hk0 -> case shiftKindInj c (KTy (substParamsD Zero env ft)) k0 eq of
-                Refl -> KFieldsCons hk0 (kfieldsStrengthenShift sig c g fs fts (ArgTy f : env) ins kf)
+        Refl -> case kindStrengthenShift sig c (relCtx g) (substParamsD Zero env ft) (insertRel g ins) kf of
+            StrengthenKind (Is kfk) eqkf kf0 -> case expectKType c kfk eqkf of
+                Refl -> case kindStrengthenShift sig c g f ins hk of
+                    StrengthenKind (Is k0) eq hk0 -> case shiftKindInj c (kVal (substParamsD Zero env ft)) k0 eq of
+                        Refl -> KFieldsCons kf0 hk0 (kfieldsStrengthenShift sig c g fs fts (ArgTy f : env) ins rest)
 kfieldsStrengthenShift _ _ _ [] (_ : _) _ _ kf = case kf of {}
 kfieldsStrengthenShift _ _ _ (_ : _) [] _ _ kf = case kf of {}
 
@@ -1211,9 +1120,8 @@ matchHeadsStrengthenShift sig c g f1 f2 ins (MHsSameKind hk1 hk2) =
                     Refl -> case shiftKindInj c (KFun mf d r) k2 eq2 of
                         Refl -> case shiftTyInj c mf (TTm (EMatch Matchable)) Refl of
                             Refl -> MHsSameKind hk10 hk20
-                KType -> case eq1 of {}
-                KUnboxed _ -> case eq1 of {}
-                KTy _ -> case eq1 of {}
+                KTy KClassSort _ -> case eq1 of {}
+                KTy (KClassVal _) _ -> case eq1 of {}
                 KCoFun _ _ _ -> case eq1 of {}
 
 -- | Lemma C.11 part 2 (nominal coercions, shifted form): strengthen 'CoHas' past 'Insert'.
@@ -1355,144 +1263,24 @@ coStrengthenShift sig c g (CoCApp c0 c1 c2) ins (CCApp d0 k1 k2) =
                         StrengthenKind _ Refl k20 -> StrengthenCo (Is (TCApp f1 c1)) (Is (TCApp f2 c2)) Refl Refl (CCApp d00 k10 k20)
 coStrengthenShift sig c g (CoAppL co) ins (CAppL hs d) =
     case coStrengthenShift sig c g co ins d of
-        StrengthenCo (Is (TApp f1 _)) (Is (TApp f2 _)) Refl Refl d0 ->
-            StrengthenCo (Is f1) (Is f2) Refl Refl (CAppL (matchHeadsStrengthenShift sig c g f1 f2 ins hs) d0)
-        StrengthenCo (Is (TApp _ _)) (Is (TVar _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMatchability) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultiplicity) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultOne) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultMany) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TMultMul _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TExtSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSize0) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeUp _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSolo _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeMax _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeFin _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSizeInfty) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeLt _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeLe _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeSub _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TDelayed _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeArr _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (THidden _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TAll _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TExists _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPi _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCoArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCoArrR _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCon _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TFam _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPrim _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCast _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCApp _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPro _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TTm _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TVar _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMatchability) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultiplicity) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultOne) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultMany) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TMultMul _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TExtSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize0) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeUp _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSolo _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeMax _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeFin _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSizeInfty) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLt _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLe _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeSub _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TDelayed _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeArr _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (THidden _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TAll _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TExists _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPi _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArrR _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCon _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TFam _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPrim _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCast _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCApp _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TTm _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenCo (Is u1) (Is u2) eq1 eq2 d0 -> case eq1 of
+            Refl -> case unshiftTy c u1 Refl of
+                Refl -> case u1 of
+                    TApp f1 _ -> case eq2 of
+                        Refl -> case unshiftTy c u2 Refl of
+                            Refl -> case u2 of
+                                TApp f2 _ ->
+                                    StrengthenCo (Is f1) (Is f2) Refl Refl (CAppL (matchHeadsStrengthenShift sig c g f1 f2 ins hs) d0)
 coStrengthenShift sig c g (CoAppR co) ins (CAppR hs d) =
     case coStrengthenShift sig c g co ins d of
-        StrengthenCo (Is (TApp f1 a1)) (Is (TApp f2 a2)) Refl Refl d0 ->
-            StrengthenCo (Is a1) (Is a2) Refl Refl (CAppR (matchHeadsStrengthenShift sig c g f1 f2 ins hs) d0)
-        StrengthenCo (Is (TApp _ _)) (Is (TVar _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMatchability) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultiplicity) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultOne) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TMultMany) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TMultMul _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TExtSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSize0) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeUp _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSolo _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeMax _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeFin _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is TSizeInfty) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeLt _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeLe _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeSub _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TDelayed _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TSizeArr _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (THidden _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TAll _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TExists _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPi _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCoArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCoArrR _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCon _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TFam _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPrim _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCast _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TCApp _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TPro _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TApp _ _)) (Is (TTm _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TVar _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMatchability) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultiplicity) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultOne) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultMany) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TMultMul _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TExtSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize0) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeUp _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSolo _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeMax _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeFin _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSizeInfty) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLt _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLe _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeSub _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TDelayed _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeArr _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (THidden _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TAll _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TExists _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPi _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArrR _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCon _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TFam _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPrim _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCast _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCApp _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TTm _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenCo (Is u1) (Is u2) eq1 eq2 d0 -> case eq1 of
+            Refl -> case unshiftTy c u1 Refl of
+                Refl -> case u1 of
+                    TApp f1 a1 -> case eq2 of
+                        Refl -> case unshiftTy c u2 Refl of
+                            Refl -> case u2 of
+                                TApp f2 a2 ->
+                                    StrengthenCo (Is a1) (Is a2) Refl Refl (CAppR (matchHeadsStrengthenShift sig c g f1 f2 ins hs) d0)
 coStrengthenShift sig c g (CoPro d i ts kos) ins (CPro ks k1 k2) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is fs1) (Is fs2) Refl Refl ks0 ->
@@ -1521,78 +1309,18 @@ coStrengthenShift sig c g (CoNth _ co) ins (CNthCon d eq1 eq2 l1 l2) =
                                             StrengthenCo t1 t2 Refl Refl (CNthCon d0 eq10 eq20 l10 l20)
 coStrengthenShift sig c g (CoNth _ co) ins (CNthPro d l1 l2) =
     case coStrengthenShift sig c g co ins d of
-        StrengthenCo (Is (TPro _ _ _ fs1)) (Is (TPro _ _ _ fs2)) Refl Refl d0 ->
-            case lookupShiftTyInv c fs1 l1 of
-                LookupShiftTyInv f1 Refl l10 ->
-                    case lookupShiftTyInv c fs2 l2 of
-                        LookupShiftTyInv f2 Refl l20 ->
-                            StrengthenCo f1 f2 Refl Refl (CNthPro d0 l10 l20)
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TVar _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TMatchability) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TMultiplicity) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TMultOne) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TMultMany) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TMultMul _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TExtSize) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TSize0) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeUp _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSolo _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeMax _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeFin _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is TSizeInfty) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeLt _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeLe _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeSub _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TDelayed _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TSizeArr _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (THidden _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TAll _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TExists _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TPi _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TCoArr _ _ _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TCoArrR _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TCon _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TFam _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TPrim _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TApp _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TCast _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TCApp _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TPro _ _ _ _)) (Is (TTm _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenCo (Is (TVar _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMatchability) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultiplicity) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultOne) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TMultMany) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TMultMul _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TExtSize) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSize0) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeUp _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSolo _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeMax _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeFin _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is TSizeInfty) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLt _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeLe _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeSub _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TDelayed _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TSizeArr _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (THidden _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TAll _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TExists _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPi _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArr _ _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCoArrR _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCon _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TFam _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TPrim _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TApp _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCast _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TCApp _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenCo (Is (TTm _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenCo (Is u1) (Is u2) eq1 eq2 d0 -> case eq1 of
+            Refl -> case unshiftTy c u1 Refl of
+                Refl -> case u1 of
+                    TPro _ _ _ fs1 -> case eq2 of
+                        Refl -> case unshiftTy c u2 Refl of
+                            Refl -> case u2 of
+                                TPro _ _ _ fs2 ->
+                                    case lookupShiftTyInv c fs1 l1 of
+                                        LookupShiftTyInv f1 Refl l10 ->
+                                            case lookupShiftTyInv c fs2 l2 of
+                                                LookupShiftTyInv f2 Refl l20 ->
+                                                    StrengthenCo f1 f2 Refl Refl (CNthPro d0 l10 l20)
 coStrengthenShift sig c g (CoCaseR q i k1 k2 r s ks) ins (CCaseR di dr ds dks dl du) =
     case coStrengthenShift sig c g i ins di of
         StrengthenCo (Is i1) (Is i2) Refl Refl di0 ->
@@ -1681,7 +1409,7 @@ coStrengthenShift sig c g (CoSelMultR rco) ins (CSelMultR v1 v2 d) =
                     case funViewUnshift c t2 v2 of
                         FunViewUnshift (Is mp2) _ _ Refl Refl Refl v20 ->
                             StrengthenCo (Is mp1) (Is mp2) Refl Refl (CSelMultR v10 v20 d0)
-coStrengthenShift sig c g (CoArr tm m cpi c1 c2) ins (CArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) =
+coStrengthenShift sig c g (CoArr tm m cpi c1 c2) ins (CArr km dpi kpi1 kpi2 d1 ra1 ra2 d2 rb1 rb2) =
     case kindStrengthenShift sig c g m ins km of
         StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
             Refl -> case coStrengthenShift sig c g cpi ins dpi of
@@ -1692,18 +1420,22 @@ coStrengthenShift sig c g (CoArr tm m cpi c1 c2) ins (CArr km dpi kpi1 kpi2 d1 k
                                 StrengthenKind (Is kmp2k) eqmp2 kpi20 -> case expectKMult c kmp2k eqmp2 of
                                     Refl -> case coStrengthenShift sig c g c1 ins d1 of
                                         StrengthenCo (Is a1) (Is a2) Refl Refl d10 ->
-                                            case kindStrengthenShift sig c g a1 ins ka1 of
-                                                StrengthenKind (Is ka1k) eqa1 ka10 -> case expectKType c ka1k eqa1 of
-                                                    Refl -> case kindStrengthenShift sig c g a2 ins ka2 of
-                                                        StrengthenKind (Is ka2k) eqa2 ka20 -> case expectKType c ka2k eqa2 of
-                                                            Refl -> case coStrengthenShift sig c g c2 ins d2 of
+                                            case runtimeStrengthenShift sig c g a1 ins ra1 of
+                                                StrengthenRuntime (Is s1) (Is r1) Refl ra10 ->
+                                                    case runtimeStrengthenShift sig c g a2 ins ra2 of
+                                                        StrengthenRuntime (Is s1') (Is r1') Refl ra20 ->
+                                                            case coStrengthenShift sig c g c2 ins d2 of
                                                                 StrengthenCo (Is b1) (Is b2) Refl Refl d20 ->
-                                                                    StrengthenCo
-                                                                        (Is (TArr tm m mp1 a1 b1))
-                                                                        (Is (TArr tm m mp2 a2 b2))
-                                                                        Refl
-                                                                        Refl
-                                                                        (CArr km0 dpi0 kpi10 kpi20 d10 ka10 ka20 d20 (runtimeStrengthenShift sig c g b1 ins rb1) (runtimeStrengthenShift sig c g b2 ins rb2))
+                                                                    case runtimeStrengthenShift sig c g b1 ins rb1 of
+                                                                        StrengthenRuntime (Is s2) (Is r2) Refl rb10 ->
+                                                                            case runtimeStrengthenShift sig c g b2 ins rb2 of
+                                                                                StrengthenRuntime (Is s2') (Is r2') Refl rb20 ->
+                                                                                    StrengthenCo
+                                                                                        (Is (TArr tm m mp1 (TTypeHead s1 r1) (TTypeHead s2 r2) a1 b1))
+                                                                                        (Is (TArr tm m mp2 (TTypeHead s1' r1') (TTypeHead s2' r2') a2 b2))
+                                                                                        Refl
+                                                                                        Refl
+                                                                                        (CArr km0 dpi0 kpi10 kpi20 d10 ra10 ra20 d20 rb10 rb20)
 coStrengthenShift sig c g (CoAllD tm cm kco cb) ins (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
     case coStrengthenShift sig c g cm ins dm of
         StrengthenCo (Is mf1) (Is mf2) Refl Refl dm0 ->
@@ -1845,14 +1577,14 @@ coStrengthenShift sig c g (CoDom co) ins (CDom v1 v2 d) =
                     case funViewUnshift c t2 v2 of
                         FunViewUnshift _ (Is a2) _ Refl Refl Refl v20 ->
                             StrengthenCo (Is a1) (Is a2) Refl Refl (CDom v10 v20 d0)
-coStrengthenShift sig c g (CoCod co) ins (CCod d kb1 kb2 skt) =
+coStrengthenShift sig c g (CoCod co) ins (CCod d) =
     case coStrengthenShift sig c g co ins d of
-        StrengthenCo (Is u1) (Is u2) Refl Refl d0 -> case u1 of
-            TArr _ _ _ _ b1 -> case u2 of
-                TArr _ _ _ _ b2 -> case kindStrengthenShift sig c g b1 ins kb1 of
-                    StrengthenKind (Is k1) Refl kb10 -> case kindStrengthenShift sig c g b2 ins kb2 of
-                        StrengthenKind (Is k2) Refl kb20 ->
-                            StrengthenCo (Is b1) (Is b2) Refl Refl (CCod d0 kb10 kb20 (sameKindTagUnshift c k1 k2 skt))
+        StrengthenCo (Is u1) (Is u2) Refl Refl d0 -> case unshiftTy c u1 Refl of
+            Refl -> case u1 of
+                TArr _ _ _ _ _ _ b1 -> case unshiftTy c u2 Refl of
+                    Refl -> case u2 of
+                        TArr _ _ _ _ _ _ b2 ->
+                            StrengthenCo (Is b1) (Is b2) Refl Refl (CCod d0)
 coStrengthenShift sig c g (CoInst co arg) ins (CInst d da kt1 kt2) =
     case coStrengthenShift sig c g co ins d of
         StrengthenCo (Is u1) (Is u2) Refl Refl d0 -> case u1 of
@@ -1877,9 +1609,9 @@ coStrengthenShift sig c g (CoInstR co arg) ins (CInstR d da kt1 kt2) =
                 TPi _ _ _ a2 b2 -> case coStrengthenShift sig c g arg ins da of
                     StrengthenCo (Is t1) (Is t2) Refl Refl da0 ->
                         case kindStrengthenShift sig c g t1 ins kt1 of
-                            StrengthenKind (Is kk1) eq1 kt1' -> case shiftKindInj c (KTy a1) kk1 eq1 of
+                            StrengthenKind (Is kk1) eq1 kt1' -> case shiftKindInj c (kVal a1) kk1 eq1 of
                                 Refl -> case kindStrengthenShift sig c g t2 ins kt2 of
-                                    StrengthenKind (Is kk2) eq2 kt2' -> case shiftKindInj c (KTy a2) kk2 eq2 of
+                                    StrengthenKind (Is kk2) eq2 kt2' -> case shiftKindInj c (kVal a2) kk2 eq2 of
                                         Refl -> case shiftInstTy Zero c LEZero (typeRepl t1) b1 of
                                             Refl -> case shiftInstTy Zero c LEZero (typeRepl t2) b2 of
                                                 Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t1) of
@@ -1905,15 +1637,17 @@ coStrengthenShift sig c g (CoGReflFun h scoped) ins (CGReflFun kt) =
         StrengthenKind _ Refl kt0 -> StrengthenCo (Is h) (Is (TCast h scoped)) Refl Refl (CGReflFun kt0)
 coStrengthenShift sig c g (CoGRefl t co) ins (CGRefl kt d kc) =
     case kindStrengthenShift sig c g t ins kt of
-        StrengthenKind (Is (KTy a1)) Refl kt0 ->
+        StrengthenKind (Is (KTy (KClassVal _) a1)) Refl kt0 ->
             case coStrengthenShift sig c g co ins d of
                 StrengthenCo (Is a1') (Is a2'') eq1 Refl d0 -> case shiftTyInj c a1 a1' eq1 of
                     Refl -> case shiftUnreflect c t of
                         Refl -> case kindStrengthenShift sig c g (TTm (ECast (unreflect t) co)) ins kc of
-                            StrengthenKind (Is k2) eqk kc0 -> case shiftKindInj c (KTy a2'') k2 eqk of
+                            StrengthenKind (Is (KTy (KClassVal _) a2_)) Refl kc0 -> case shiftTyInj c a2'' a2_ Refl of
                                 Refl -> StrengthenCo (Is t) (Is (TTm (ECast (unreflect t) co))) Refl Refl (CGRefl kt0 d0 kc0)
-        StrengthenKind (Is KType) eq _ -> case eq of {}
-        StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
+                            StrengthenKind (Is (KTy KClassSort _)) eqk _ -> case eqk of {}
+                            StrengthenKind (Is (KFun _ _ _)) eqk _ -> case eqk of {}
+                            StrengthenKind (Is (KCoFun _ _ _)) eqk _ -> case eqk of {}
+        StrengthenKind (Is (KTy KClassSort _)) eq _ -> case eq of {}
         StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
         StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
 coStrengthenShift sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl1 sl2 sa ok eq1 eq2) =
@@ -1963,41 +1697,80 @@ coStrengthenShift sig c g (CoCoArrR rco) ins (CCoArrR r) =
                 TCoArr _ _ _ u2 _ -> StrengthenCo (Is t2) (Is u2) Refl Refl (CCoArrR r0)
 coStrengthenShift sig c g (CoKindDom kco) ins (CKindDom dk) =
     case kcoStrengthenShift sig c g kco ins dk of
-        StrengthenKCo (Is (KTy a1)) (Is (KTy a2)) Refl Refl dk0 ->
+        StrengthenKCo (Is (KTy (KClassVal _) a1)) (Is (KTy (KClassVal _) a2)) Refl Refl dk0 ->
             StrengthenCo (Is a1) (Is a2) Refl Refl (CKindDom dk0)
-        StrengthenKCo (Is KType) _ eq1 _ _ -> case eq1 of {}
-        StrengthenKCo (Is (KUnboxed _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenKCo (Is (KTy KClassSort _)) _ eq1 _ _ -> case eq1 of {}
         StrengthenKCo (Is (KFun _ _ _)) _ eq1 _ _ -> case eq1 of {}
         StrengthenKCo (Is (KCoFun _ _ _)) _ eq1 _ _ -> case eq1 of {}
-        StrengthenKCo (Is (KTy _)) (Is KType) Refl eq2 _ -> case eq2 of {}
-        StrengthenKCo (Is (KTy _)) (Is (KUnboxed _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenKCo (Is (KTy _)) (Is (KFun _ _ _)) Refl eq2 _ -> case eq2 of {}
-        StrengthenKCo (Is (KTy _)) (Is (KCoFun _ _ _)) Refl eq2 _ -> case eq2 of {}
-coStrengthenShift sig c g (CoLam tm mp ca cb) ins (CLam kmp da ka1 ka2 db du1 fr1 du2 fr2) =
+        StrengthenKCo (Is (KTy (KClassVal _) _)) (Is (KTy KClassSort _)) Refl eq2 _ -> case eq2 of {}
+        StrengthenKCo (Is (KTy (KClassVal _) _)) (Is (KFun _ _ _)) Refl eq2 _ -> case eq2 of {}
+        StrengthenKCo (Is (KTy (KClassVal _) _)) (Is (KCoFun _ _ _)) Refl eq2 _ -> case eq2 of {}
+coStrengthenShift sig c g (CoKindDom kco) ins (CKindDomSort dk) =
+    case kcoStrengthenShift sig c g kco ins dk of
+        StrengthenKCo (Is (KTy KClassSort h1)) (Is (KTy KClassSort h2)) Refl Refl dk0 ->
+            StrengthenCo (Is h1) (Is h2) Refl Refl (CKindDomSort dk0)
+        StrengthenKCo (Is (KTy (KClassVal _) _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenKCo (Is (KFun _ _ _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenKCo (Is (KCoFun _ _ _)) _ eq1 _ _ -> case eq1 of {}
+        StrengthenKCo (Is (KTy KClassSort _)) (Is (KTy (KClassVal _) _)) Refl eq2 _ -> case eq2 of {}
+        StrengthenKCo (Is (KTy KClassSort _)) (Is (KFun _ _ _)) Refl eq2 _ -> case eq2 of {}
+        StrengthenKCo (Is (KTy KClassSort _)) (Is (KCoFun _ _ _)) Refl eq2 _ -> case eq2 of {}
+coStrengthenShift sig c g (CoLam tm mp ca cb) ins (CLam kmp da icr1 icr2 ka1 ka2 db du1 fr1 rb1 du2 fr2 rb2) =
     case kindStrengthenShift sig c g mp ins kmp of
         StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
             Refl -> case coStrengthenShift sig c g ca ins da of
                 StrengthenCo (Is a1) (Is a2) Refl Refl da0 ->
                     case kindStrengthenShift sig c g a1 ins ka1 of
-                        StrengthenKind (Is kk1) eq1 ka10 -> case expectKType c kk1 eq1 of
-                            Refl -> case kindStrengthenShift sig c g a2 ins ka2 of
-                                StrengthenKind (Is kk2) eq2 ka20 -> case expectKType c kk2 eq2 of
-                                    Refl -> case coStrengthenShift sig (Succ c) (ETerm a1 : g) cb (InsS ins) db of
-                                        StrengthenCo (Is u1) (Is u2) Refl Refl db0 ->
-                                            case shiftUnreflect (Succ c) u1 of
-                                                Refl -> case shiftUnreflect (Succ c) u2 of
-                                                    Refl -> case tyStrengthenShift sig (Succ c) (ETerm a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1 of
-                                                        StrengthenTy (Is r1) Refl du10 ->
-                                                            case tyStrengthenShift sig (Succ c) (ETerm a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2 of
-                                                                StrengthenTy (Is r2) Refl du20 ->
-                                                                    case shiftLamBody c ca (unreflect u2) of
-                                                                        Refl ->
-                                                                            StrengthenCo
-                                                                                (Is (TTm (ELam tm mp a1 (unreflect u1))))
-                                                                                (Is (TTm (ELam tm mp a2 (adjustLamBody ca (unreflect u2)))))
-                                                                                Refl
-                                                                                Refl
-                                                                                (CLam kmp0 da0 ka10 ka20 db0 du10 (freshZeroUnshift c r1 fr1) du20 (freshZeroUnshift c r2 fr2))
+                        StrengthenKind (Is (KTy KClassSort h1)) Refl ka10 -> case unshiftTy c h1 Refl of
+                            Refl -> case h1 of
+                                TTypeHead _ r1 ->
+                                    case kindStrengthenShift sig c g a2 ins ka2 of
+                                        StrengthenKind (Is (KTy KClassSort h2)) Refl ka20 -> case unshiftTy c h2 Refl of
+                                            Refl -> case h2 of
+                                                TTypeHead _ r2 ->
+                                                    case coStrengthenShift sig (Succ c) (ETerm a1 : g) cb (InsS ins) db of
+                                                        StrengthenCo (Is u1) (Is u2) Refl Refl db0 ->
+                                                            case shiftUnreflect (Succ c) u1 of
+                                                                Refl -> case shiftUnreflect (Succ c) u2 of
+                                                                    Refl -> case tyStrengthenShift sig (Succ c) (ETerm a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1 of
+                                                                        StrengthenTy (Is b1) Refl du10 ->
+                                                                            case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b1 of
+                                                                                Refl -> case runtimeStrengthenShift sig c g (lowerTy b1) ins rb1 of
+                                                                                    StrengthenRuntime (Is sr) (Is rr) Refl rb10 ->
+                                                                                        case tyStrengthenShift sig (Succ c) (ETerm a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2 of
+                                                                                            StrengthenTy (Is b2) Refl du20 ->
+                                                                                                case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b2 of
+                                                                                                    Refl -> case runtimeStrengthenShift sig c g (lowerTy b2) ins rb2 of
+                                                                                                        StrengthenRuntime (Is sr2) (Is rr2) eqr2 rb20 ->
+                                                                                                            case shiftTyInj c (TTypeHead sr rr) (TTypeHead sr2 rr2) eqr2 of
+                                                                                                                Refl -> case shiftLamBody c ca (unreflect u2) of
+                                                                                                                    Refl ->
+                                                                                                                        StrengthenCo
+                                                                                                                            (Is (TTm (ELam tm mp a1 (unreflect u1))))
+                                                                                                                            (Is (TTm (ELam tm mp a2 (adjustLamBody ca (unreflect u2)))))
+                                                                                                                            Refl
+                                                                                                                            Refl
+                                                                                                                            ( CLam
+                                                                                                                                kmp0
+                                                                                                                                da0
+                                                                                                                                (isConcreteRepUnshift c r1 icr1)
+                                                                                                                                (isConcreteRepUnshift c r2 icr2)
+                                                                                                                                ka10
+                                                                                                                                ka20
+                                                                                                                                db0
+                                                                                                                                du10
+                                                                                                                                (freshZeroUnshift c b1 fr1)
+                                                                                                                                rb10
+                                                                                                                                du20
+                                                                                                                                (freshZeroUnshift c b2 fr2)
+                                                                                                                                rb20
+                                                                                                                            )
+                                        StrengthenKind (Is (KTy (KClassVal _) _)) eq2 _ -> case eq2 of {}
+                                        StrengthenKind (Is (KFun _ _ _)) eq2 _ -> case eq2 of {}
+                                        StrengthenKind (Is (KCoFun _ _ _)) eq2 _ -> case eq2 of {}
+                        StrengthenKind (Is (KTy (KClassVal _) _)) eq1 _ -> case eq1 of {}
+                        StrengthenKind (Is (KFun _ _ _)) eq1 _ -> case eq1 of {}
+                        StrengthenKind (Is (KCoFun _ _ _)) eq1 _ -> case eq1 of {}
 coStrengthenShift sig c g (CoLamR tm vl vr mp ca cb) ins (CLamR v kmp da ka1 ka2 db kr1 du1 kr2 du2) =
     case kindStrengthenShift sig c g mp ins kmp of
         StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
@@ -2163,14 +1936,14 @@ coStrengthenShift sig c g (CoLet mp ca ce cb) ins (CLet kmp da ka1 ka2 de dv1 dv
                                                                                                                 Refl
                                                                                                                 Refl
                                                                                                                 (CLet kmp0 da0 ka10 ka20 de0 dv10 dv20 db0 du10 (freshZeroUnshift c r1 fr1) (letIndexUnshift c mp (unreflect u1) li1) du20 (freshZeroUnshift c r2 fr2) (letIndexUnshift c mp (unreflect u2) li2))
-coStrengthenShift sig c g (CoAbsurd dr c1 c2) ins (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2) =
+coStrengthenShift sig c g (CoAbsurd dr c1 c2) ins (CAbsurd ddr rr1 rr2 dc1 ap1 dc2 ap2) =
     case coStrengthenShift sig c g dr ins ddr of
         StrengthenCo (Is r1) (Is r2) Refl Refl ddr0 ->
-            case kindStrengthenShift sig c g r1 ins kr1 of
-                StrengthenKind (Is k1) eq1 kr10 -> case expectKType c k1 eq1 of
-                    Refl -> case kindStrengthenShift sig c g r2 ins kr2 of
-                        StrengthenKind (Is k2) eq2 kr20 -> case expectKType c k2 eq2 of
-                            Refl -> case coStrengthenShift sig c (relCtx g) c1 (insertRel g ins) dc1 of
+            case runtimeStrengthenShift sig c g r1 ins rr1 of
+                StrengthenRuntime _ _ _ rr10 ->
+                    case runtimeStrengthenShift sig c g r2 ins rr2 of
+                        StrengthenRuntime _ _ _ rr20 ->
+                            case coStrengthenShift sig c (relCtx g) c1 (insertRel g ins) dc1 of
                                 StrengthenCo (Is t1) (Is s1) Refl Refl dc10 ->
                                     case coStrengthenShift sig c (relCtx g) c2 (insertRel g ins) dc2 of
                                         StrengthenCo (Is t2) (Is s2) Refl Refl dc20 ->
@@ -2179,13 +1952,138 @@ coStrengthenShift sig c g (CoAbsurd dr c1 c2) ins (CAbsurd ddr kr1 kr2 dc1 ap1 d
                                                 (Is (TTm (EAbsurd r2 c2)))
                                                 Refl
                                                 Refl
-                                                (CAbsurd ddr0 kr10 kr20 dc10 (apartStrengthen c t1 s1 ap1) dc20 (apartStrengthen c t2 s2 ap2))
+                                                (CAbsurd ddr0 rr10 rr20 dc10 (apartStrengthen c t1 s1 ap1) dc20 (apartStrengthen c t2 s2 ap2))
+coStrengthenShift sig c g (CoTypeHead s cr) ins (CTypeHead d kr1 kr2) = case coStrengthenShift sig c g cr ins d of
+    StrengthenCo (Is r1) (Is r2) Refl Refl d0 ->
+        case kindStrengthenShift sig c g r1 ins kr1 of
+            StrengthenKind (Is k1) eq1 kr10 -> case expectKRep c k1 eq1 of
+                Refl -> case kindStrengthenShift sig c g r2 ins kr2 of
+                    StrengthenKind (Is k2) eq2 kr20 -> case expectKRep c k2 eq2 of
+                        Refl -> StrengthenCo (Is (TTypeHead s r1)) (Is (TTypeHead s r2)) Refl Refl (CTypeHead d0 kr10 kr20)
+coStrengthenShift sig c g (CoTypeHeadRep co) ins (CTypeHeadRep d) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TTypeHead _ r1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TTypeHead _ r2 -> StrengthenCo (Is r1) (Is r2) Refl Refl (CTypeHeadRep d0)
+coStrengthenShift sig c g (CoRepBoxed cl) ins (CRepBoxed d kl1 kl2) = case coStrengthenShift sig c g cl ins d of
+    StrengthenCo (Is l1) (Is l2) Refl Refl d0 ->
+        case kindStrengthenShift sig c g l1 ins kl1 of
+            StrengthenKind (Is k1) eq1 kl10 -> case expectKLevity c k1 eq1 of
+                Refl -> case kindStrengthenShift sig c g l2 ins kl2 of
+                    StrengthenKind (Is k2) eq2 kl20 -> case expectKLevity c k2 eq2 of
+                        Refl -> StrengthenCo (Is (TRepBoxed l1)) (Is (TRepBoxed l2)) Refl Refl (CRepBoxed d0 kl10 kl20)
+coStrengthenShift sig c g (CoRepBoxedLev co) ins (CRepBoxedLev d) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TRepBoxed l1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TRepBoxed l2 -> StrengthenCo (Is l1) (Is l2) Refl Refl (CRepBoxedLev d0)
+coStrengthenShift sig c g (CoRepTuple cs) ins (CRepTuple ds kr1 kr2) = case coArgsStrengthenShift sig c g cs ins ds of
+    StrengthenCoArgs (Is rs1) (Is rs2) Refl Refl ds0 ->
+        StrengthenCo
+            (Is (TRepTuple rs1))
+            (Is (TRepTuple rs2))
+            Refl
+            Refl
+            (CRepTuple ds0 (krepTysStrengthenShift sig c g rs1 ins kr1) (krepTysStrengthenShift sig c g rs2 ins kr2))
+coStrengthenShift sig c g (CoRepTupleNth _ co) ins (CRepTupleNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TRepTuple rs1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TRepTuple rs2 -> case lookupShiftTyInv c rs1 l1 of
+                        LookupShiftTyInv r1 Refl l10 -> case lookupShiftTyInv c rs2 l2 of
+                            LookupShiftTyInv r2 Refl l20 -> StrengthenCo r1 r2 Refl Refl (CRepTupleNth d0 l10 l20)
+coStrengthenShift sig c g (CoRepSum cs) ins (CRepSum ds kr1 kr2) = case coArgsStrengthenShift sig c g cs ins ds of
+    StrengthenCoArgs (Is rs1) (Is rs2) Refl Refl ds0 ->
+        StrengthenCo
+            (Is (TRepSum rs1))
+            (Is (TRepSum rs2))
+            Refl
+            Refl
+            (CRepSum ds0 (krepTysStrengthenShift sig c g rs1 ins kr1) (krepTysStrengthenShift sig c g rs2 ins kr2))
+coStrengthenShift sig c g (CoRepSumNth _ co) ins (CRepSumNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TRepSum rs1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TRepSum rs2 -> case lookupShiftTyInv c rs1 l1 of
+                        LookupShiftTyInv r1 Refl l10 -> case lookupShiftTyInv c rs2 l2 of
+                            LookupShiftTyInv r2 Refl l20 -> StrengthenCo r1 r2 Refl Refl (CRepSumNth d0 l10 l20)
+coStrengthenShift sig c g (CoStatePrim cs) ins (CStatePrim d ks1 ks2) = case coStrengthenShift sig c g cs ins d of
+    StrengthenCo (Is s1) (Is s2) Refl Refl d0 ->
+        case kindStrengthenShift sig c g s1 ins ks1 of
+            StrengthenKind (Is k1) eq1 ks10 -> case expectKType c k1 eq1 of
+                Refl -> case kindStrengthenShift sig c g s2 ins ks2 of
+                    StrengthenKind (Is k2) eq2 ks20 -> case expectKType c k2 eq2 of
+                        Refl -> StrengthenCo (Is (TStatePrim s1)) (Is (TStatePrim s2)) Refl Refl (CStatePrim d0 ks10 ks20)
+coStrengthenShift sig c g (CoStatePrimDom co) ins (CStatePrimDom d) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TStatePrim s1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TStatePrim s2 -> StrengthenCo (Is s1) (Is s2) Refl Refl (CStatePrimDom d0)
+coStrengthenShift sig c g (CoUTuple crs cts) ins (CUTuple drs dts ku1 ku2) =
+    case coArgsStrengthenShift sig c g crs ins drs of
+        StrengthenCoArgs (Is rs1) (Is rs2) Refl Refl drs0 ->
+            case coArgsStrengthenShift sig c g cts ins dts of
+                StrengthenCoArgs (Is ts1) (Is ts2) Refl Refl dts0 ->
+                    StrengthenCo
+                        (Is (TUnboxedTuple rs1 ts1))
+                        (Is (TUnboxedTuple rs2 ts2))
+                        Refl
+                        Refl
+                        (CUTuple drs0 dts0 (kutupleTysStrengthenShift sig c g rs1 ts1 ins ku1) (kutupleTysStrengthenShift sig c g rs2 ts2 ins ku2))
+coStrengthenShift sig c g (CoUTupleRepNth _ co) ins (CUTupleRepNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TUnboxedTuple rs1 _ -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TUnboxedTuple rs2 _ -> case lookupShiftTyInv c rs1 l1 of
+                        LookupShiftTyInv r1 Refl l10 -> case lookupShiftTyInv c rs2 l2 of
+                            LookupShiftTyInv r2 Refl l20 -> StrengthenCo r1 r2 Refl Refl (CUTupleRepNth d0 l10 l20)
+coStrengthenShift sig c g (CoUTupleElemNth _ co) ins (CUTupleElemNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TUnboxedTuple _ ts1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TUnboxedTuple _ ts2 -> case lookupShiftTyInv c ts1 l1 of
+                        LookupShiftTyInv t1 Refl l10 -> case lookupShiftTyInv c ts2 l2 of
+                            LookupShiftTyInv t2 Refl l20 -> StrengthenCo t1 t2 Refl Refl (CUTupleElemNth d0 l10 l20)
+coStrengthenShift sig c g (CoUSum crs cts) ins (CUSum drs dts ku1 ku2) =
+    case coArgsStrengthenShift sig c g crs ins drs of
+        StrengthenCoArgs (Is rs1) (Is rs2) Refl Refl drs0 ->
+            case coArgsStrengthenShift sig c g cts ins dts of
+                StrengthenCoArgs (Is ts1) (Is ts2) Refl Refl dts0 ->
+                    StrengthenCo
+                        (Is (TUnboxedSum rs1 ts1))
+                        (Is (TUnboxedSum rs2 ts2))
+                        Refl
+                        Refl
+                        (CUSum drs0 dts0 (kutupleTysStrengthenShift sig c g rs1 ts1 ins ku1) (kutupleTysStrengthenShift sig c g rs2 ts2 ins ku2))
+coStrengthenShift sig c g (CoUSumRepNth _ co) ins (CUSumRepNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TUnboxedSum rs1 _ -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TUnboxedSum rs2 _ -> case lookupShiftTyInv c rs1 l1 of
+                        LookupShiftTyInv r1 Refl l10 -> case lookupShiftTyInv c rs2 l2 of
+                            LookupShiftTyInv r2 Refl l20 -> StrengthenCo r1 r2 Refl Refl (CUSumRepNth d0 l10 l20)
+coStrengthenShift sig c g (CoUSumElemNth _ co) ins (CUSumElemNth d l1 l2) = case coStrengthenShift sig c g co ins d of
+    StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+        Refl -> case w1 of
+            TUnboxedSum _ ts1 -> case unshiftTy c w2 Refl of
+                Refl -> case w2 of
+                    TUnboxedSum _ ts2 -> case lookupShiftTyInv c ts1 l1 of
+                        LookupShiftTyInv t1 Refl l10 -> case lookupShiftTyInv c ts2 l2 of
+                            LookupShiftTyInv t2 Refl l20 -> StrengthenCo t1 t2 Refl Refl (CUSumElemNth d0 l10 l20)
 coStrengthenShift sig c g (CoSizeUp co) ins (CSizeUp d ki1 ki2) = case coStrengthenShift sig c g co ins d of
     StrengthenCo (Is i1) (Is i2) Refl Refl d0 ->
         case kindStrengthenShift sig c g i1 ins ki1 of
-            StrengthenKind (Is k1) eq1 ki10 -> case shiftKindInj c (KTy TSize) k1 eq1 of
+            StrengthenKind (Is k1) eq1 ki10 -> case shiftKindInj c (kVal TSize) k1 eq1 of
                 Refl -> case kindStrengthenShift sig c g i2 ins ki2 of
-                    StrengthenKind (Is k2) eq2 ki20 -> case shiftKindInj c (KTy TSize) k2 eq2 of
+                    StrengthenKind (Is k2) eq2 ki20 -> case shiftKindInj c (kVal TSize) k2 eq2 of
                         Refl -> StrengthenCo (Is (TSizeUp i1)) (Is (TSizeUp i2)) Refl Refl (CSizeUp d0 ki10 ki20)
 coStrengthenShift sig c g (CoSizeUpDom co) ins (CSizeUpDom d) = case coStrengthenShift sig c g co ins d of
     StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
@@ -2195,20 +2093,20 @@ coStrengthenShift sig c g (CoSizeMax c1 c2) ins (CSizeMax d1 d2 ki1 ki2 kj1 kj2)
     StrengthenCo (Is i1) (Is i2) Refl Refl d10 -> case coStrengthenShift sig c g c2 ins d2 of
         StrengthenCo (Is j1) (Is j2) Refl Refl d20 ->
             case kindStrengthenShift sig c g i1 ins ki1 of
-                StrengthenKind (Is ki1k) eqi1 ki10 -> case shiftKindInj c (KTy TSize) ki1k eqi1 of
+                StrengthenKind (Is ki1k) eqi1 ki10 -> case shiftKindInj c (kVal TSize) ki1k eqi1 of
                     Refl -> case kindStrengthenShift sig c g i2 ins ki2 of
-                        StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (KTy TSize) ki2k eqi2 of
+                        StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (kVal TSize) ki2k eqi2 of
                             Refl -> case kindStrengthenShift sig c g j1 ins kj1 of
-                                StrengthenKind (Is kj1k) eqj1 kj10 -> case shiftKindInj c (KTy TSize) kj1k eqj1 of
+                                StrengthenKind (Is kj1k) eqj1 kj10 -> case shiftKindInj c (kVal TSize) kj1k eqj1 of
                                     Refl -> case kindStrengthenShift sig c g j2 ins kj2 of
-                                        StrengthenKind (Is kj2k) eqj2 kj20 -> case shiftKindInj c (KTy TSize) kj2k eqj2 of
+                                        StrengthenKind (Is kj2k) eqj2 kj20 -> case shiftKindInj c (kVal TSize) kj2k eqj2 of
                                             Refl -> StrengthenCo (Is (TSizeMax i1 j1)) (Is (TSizeMax i2 j2)) Refl Refl (CSizeMax d10 d20 ki10 ki20 kj10 kj20)
 coStrengthenShift sig c g (CoSizeFin co) ins (CSizeFin d ki1 ki2) = case coStrengthenShift sig c g co ins d of
     StrengthenCo (Is i1) (Is i2) Refl Refl d0 ->
         case kindStrengthenShift sig c g i1 ins ki1 of
-            StrengthenKind (Is k1) eq1 ki10 -> case shiftKindInj c (KTy TSize) k1 eq1 of
+            StrengthenKind (Is k1) eq1 ki10 -> case shiftKindInj c (kVal TSize) k1 eq1 of
                 Refl -> case kindStrengthenShift sig c g i2 ins ki2 of
-                    StrengthenKind (Is k2) eq2 ki20 -> case shiftKindInj c (KTy TSize) k2 eq2 of
+                    StrengthenKind (Is k2) eq2 ki20 -> case shiftKindInj c (kVal TSize) k2 eq2 of
                         Refl -> StrengthenCo (Is (TSizeFin i1)) (Is (TSizeFin i2)) Refl Refl (CSizeFin d0 ki10 ki20)
 coStrengthenShift sig c g (CoSizeFinDom co) ins (CSizeFinDom d) = case coStrengthenShift sig c g co ins d of
     StrengthenCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
@@ -2218,9 +2116,9 @@ coStrengthenShift sig c g (CoSizeLt s c1 c2) ins (CSizeLt d1 d2 ki1 ki2 kj1 kj2)
     StrengthenCo (Is i1) (Is i2) Refl Refl d10 -> case coStrengthenShift sig c g c2 ins d2 of
         StrengthenCo (Is j1) (Is j2) Refl Refl d20 ->
             case kindStrengthenShift sig c g i1 ins ki1 of
-                StrengthenKind (Is ki1k) eqi1 ki10 -> case shiftKindInj c (KTy TSize) ki1k eqi1 of
+                StrengthenKind (Is ki1k) eqi1 ki10 -> case shiftKindInj c (kVal TSize) ki1k eqi1 of
                     Refl -> case kindStrengthenShift sig c g i2 ins ki2 of
-                        StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (KTy TSize) ki2k eqi2 of
+                        StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (kVal TSize) ki2k eqi2 of
                             Refl -> case kindStrengthenShift sig c g j1 ins kj1 of
                                 StrengthenKind (Is kj1k) eqj1 kj10 -> case expectKSizeSort c s kj1k eqj1 of
                                     Refl -> case kindStrengthenShift sig c g j2 ins kj2 of
@@ -2283,13 +2181,13 @@ coStrengthenShift sig c g (CoDelayed s c1 c2) ins (CDelayed d1 d2 kmf1 kmf2 ki1 
                         StrengthenKind (Is ki2k) eqi2 ki20 -> case expectKSizeSort c s ki2k eqi2 of
                             Refl -> case kindStrengthenShift sig c g f1 ins kf1 of
                                 StrengthenKind (Is kf1k) Refl kf10 -> case kf1k of
-                                    KFun mf1 kdom1 kres1 -> case shiftKindInj c (KTy TSize) kdom1 Refl of
+                                    KFun mf1 kdom1 kres1 -> case shiftKindInj c (kVal TSize) kdom1 Refl of
                                         Refl -> case expectKType (Succ c) kres1 Refl of
                                             Refl -> case kindStrengthenShift sig c g mf1 ins kmf1 of
                                                 StrengthenKind (Is kmf1k) eqmf1 kmf10 -> case expectKMatch c kmf1k eqmf1 of
                                                     Refl -> case kindStrengthenShift sig c g f2 ins kf2 of
                                                         StrengthenKind (Is kf2k) Refl kf20 -> case kf2k of
-                                                            KFun mf2 kdom2 kres2 -> case shiftKindInj c (KTy TSize) kdom2 Refl of
+                                                            KFun mf2 kdom2 kres2 -> case shiftKindInj c (kVal TSize) kdom2 Refl of
                                                                 Refl -> case expectKType (Succ c) kres2 Refl of
                                                                     Refl -> case kindStrengthenShift sig c g mf2 ins kmf2 of
                                                                         StrengthenKind (Is kmf2k) eqmf2 kmf20 -> case expectKMatch c kmf2k eqmf2 of
@@ -2306,9 +2204,9 @@ coStrengthenShift sig c g (CoSizeArr c1 c2) ins (CSizeArr d1 d2 kp1 kp2 kb1 kb2)
     StrengthenCo (Is p1) (Is p2) Refl Refl d10 -> case coStrengthenShift sig c g c2 ins d2 of
         StrengthenCo (Is b1) (Is b2) Refl Refl d20 ->
             case kindStrengthenShift sig c g p1 ins kp1 of
-                StrengthenKind (Is kp1k) eqp1 kp10 -> case shiftKindInj c (KUnboxed ZeroBitRep) kp1k eqp1 of
+                StrengthenKind (Is kp1k) eqp1 kp10 -> case expectKZeroBit c kp1k eqp1 of
                     Refl -> case kindStrengthenShift sig c g p2 ins kp2 of
-                        StrengthenKind (Is kp2k) eqp2 kp20 -> case shiftKindInj c (KUnboxed ZeroBitRep) kp2k eqp2 of
+                        StrengthenKind (Is kp2k) eqp2 kp20 -> case expectKZeroBit c kp2k eqp2 of
                             Refl -> case kindStrengthenShift sig c g b1 ins kb1 of
                                 StrengthenKind (Is kb1k) eqb1 kb10 -> case expectKType c kb1k eqb1 of
                                     Refl -> case kindStrengthenShift sig c g b2 ins kb2 of
@@ -2340,15 +2238,41 @@ kcoStrengthenShift sig c g (KCoTrans kc1 kc2) ins (KCTrans d1 d2) =
             case kcoStrengthenShift sig c g kc2 ins d2 of
                 StrengthenKCo (Is k2') (Is k3) eq2 Refl d20 -> case shiftKindInj c k2 k2' eq2 of
                     Refl -> StrengthenKCo (Is k1) (Is k3) Refl Refl (KCTrans d10 d20)
-kcoStrengthenShift sig c g (KCoTy co) ins (KCTy wk1 wk2 d) =
+kcoStrengthenShift sig c g (KCoTy co) ins (KCTy (WfKTy kr1 ka1) (WfKTy kr2 ka2) d) =
     case coStrengthenShift sig c g co ins d of
         StrengthenCo (Is a1) (Is a2) Refl Refl d0 ->
+            case kindStrengthenShift sig c g a1 ins ka1 of
+                StrengthenKind (Is (KTy KClassSort h1)) Refl ka10 -> case unshiftTy c h1 Refl of
+                    Refl -> case h1 of
+                        TTypeHead s1 r1 -> case kindStrengthenShift sig c g r1 ins kr1 of
+                            StrengthenKind (Is kr1k) eqr1 kr10 -> case expectKRep c kr1k eqr1 of
+                                Refl -> case kindStrengthenShift sig c g a2 ins ka2 of
+                                    StrengthenKind (Is (KTy KClassSort h2)) Refl ka20 -> case unshiftTy c h2 Refl of
+                                        Refl -> case h2 of
+                                            TTypeHead s2 r2 -> case kindStrengthenShift sig c g r2 ins kr2 of
+                                                StrengthenKind (Is kr2k) eqr2 kr20 -> case expectKRep c kr2k eqr2 of
+                                                    Refl ->
+                                                        StrengthenKCo
+                                                            (Is (KTy (KClassVal (TTypeHead s1 r1)) a1))
+                                                            (Is (KTy (KClassVal (TTypeHead s2 r2)) a2))
+                                                            Refl
+                                                            Refl
+                                                            (KCTy (WfKTy kr10 ka10) (WfKTy kr20 ka20) d0)
+                                    StrengthenKind (Is (KTy (KClassVal _) _)) eq _ -> case eq of {}
+                                    StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
+                                    StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
+                StrengthenKind (Is (KTy (KClassVal _) _)) eq _ -> case eq of {}
+                StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
+                StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
+kcoStrengthenShift sig c g (KCoTy co) ins (KCTySort wk1 wk2 d) =
+    case coStrengthenShift sig c g co ins d of
+        StrengthenCo (Is h1) (Is h2) Refl Refl d0 ->
             StrengthenKCo
-                (Is (KTy a1))
-                (Is (KTy a2))
+                (Is (KTy KClassSort h1))
+                (Is (KTy KClassSort h2))
                 Refl
                 Refl
-                (KCTy (wfKindStrengthenShift sig c g (KTy a1) ins wk1) (wfKindStrengthenShift sig c g (KTy a2) ins wk2) d0)
+                (KCTySort (wfKindStrengthenShift sig c g (KTy KClassSort h1) ins wk1) (wfKindStrengthenShift sig c g (KTy KClassSort h2) ins wk2) d0)
 kcoStrengthenShift sig c g (KCoFunK cm kc1 kc2) ins (KCFun skt dm km1 km2 d1 wk1 wk2 wkb1 wkb2 trk1 trk2 d2) =
     case coStrengthenShift sig c g cm ins dm of
         StrengthenCo (Is m1) (Is m2) Refl Refl dm0 ->
@@ -2564,7 +2488,7 @@ rcoStrengthenShift sig c g (RCoNew d ts) ins (RCNew ld ka) = case lookupVal sig 
         Refl -> case shiftParamsU c (revTys ts) rep of
             Refl -> case shiftApplyTyArgs c (TCon d) ts of
                 Refl -> StrengthenRCo (Is (tConApp d ts)) (Is (substParams (revTys ts) rep)) Refl Refl (RCNew ld (kargsStrengthenShift sig c g ts ks [] ins ka))
-rcoStrengthenShift sig c g (RCoArr tm m cpi r1 r2) ins (RCArr km dpi kpi1 kpi2 d1 ka1 ka2 d2 rb1 rb2) =
+rcoStrengthenShift sig c g (RCoArr tm m cpi r1 r2) ins (RCArr km dpi kpi1 kpi2 d1 ra1 ra2 d2 rb1 rb2) =
     case kindStrengthenShift sig c g m ins km of
         StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
             Refl -> case coStrengthenShift sig c g cpi ins dpi of
@@ -2575,18 +2499,25 @@ rcoStrengthenShift sig c g (RCoArr tm m cpi r1 r2) ins (RCArr km dpi kpi1 kpi2 d
                                 StrengthenKind (Is kmp2k) eqmp2 kpi20 -> case expectKMult c kmp2k eqmp2 of
                                     Refl -> case rcoStrengthenShift sig c g r1 ins d1 of
                                         StrengthenRCo (Is a1) (Is a2) Refl Refl d10 ->
-                                            case kindStrengthenShift sig c g a1 ins ka1 of
-                                                StrengthenKind (Is ka1k) eqa1 ka10 -> case expectKType c ka1k eqa1 of
-                                                    Refl -> case kindStrengthenShift sig c g a2 ins ka2 of
-                                                        StrengthenKind (Is ka2k) eqa2 ka20 -> case expectKType c ka2k eqa2 of
-                                                            Refl -> case rcoStrengthenShift sig c g r2 ins d2 of
-                                                                StrengthenRCo (Is b1) (Is b2) Refl Refl d20 ->
-                                                                    StrengthenRCo
-                                                                        (Is (TArr tm m mp1 a1 b1))
-                                                                        (Is (TArr tm m mp2 a2 b2))
-                                                                        Refl
-                                                                        Refl
-                                                                        (RCArr km0 dpi0 kpi10 kpi20 d10 ka10 ka20 d20 (runtimeStrengthenShift sig c g b1 ins rb1) (runtimeStrengthenShift sig c g b2 ins rb2))
+                                            case runtimeStrengthenShift sig c g a1 ins ra1 of
+                                                StrengthenRuntime (Is s1) (Is rep1) Refl ra10 ->
+                                                    case runtimeStrengthenShift sig c g a2 ins ra2 of
+                                                        StrengthenRuntime (Is s1') (Is rep1') eq1 ra20 ->
+                                                            case shiftTyInj c (TTypeHead s1 rep1) (TTypeHead s1' rep1') eq1 of
+                                                                Refl -> case rcoStrengthenShift sig c g r2 ins d2 of
+                                                                    StrengthenRCo (Is b1) (Is b2) Refl Refl d20 ->
+                                                                        case runtimeStrengthenShift sig c g b1 ins rb1 of
+                                                                            StrengthenRuntime (Is s2) (Is rep2) Refl rb10 ->
+                                                                                case runtimeStrengthenShift sig c g b2 ins rb2 of
+                                                                                    StrengthenRuntime (Is s2') (Is rep2') eq2 rb20 ->
+                                                                                        case shiftTyInj c (TTypeHead s2 rep2) (TTypeHead s2' rep2') eq2 of
+                                                                                            Refl ->
+                                                                                                StrengthenRCo
+                                                                                                    (Is (TArr tm m mp1 (TTypeHead s1 rep1) (TTypeHead s2 rep2) a1 b1))
+                                                                                                    (Is (TArr tm m mp2 (TTypeHead s1 rep1) (TTypeHead s2 rep2) a2 b2))
+                                                                                                    Refl
+                                                                                                    Refl
+                                                                                                    (RCArr km0 dpi0 kpi10 kpi20 d10 ra10 ra20 d20 rb10 rb20)
 rcoStrengthenShift sig c g (RCoAll tm m k r) ins (RCAll km wk kb1 kb2 d) =
     case kindStrengthenShift sig c g m ins km of
         StrengthenKind (Is kmk) eqm km0 -> case expectKMatch c kmk eqm of
@@ -2737,8 +2668,8 @@ rcoStrengthenShift sig c g (RCoFunInst r e) ins (RCFunInst v1 v2 d de) =
 rcoStrengthenShift sig c g (RCoDom r) ins (RCDom d) =
     case rcoStrengthenShift sig c g r ins d of
         StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
-            TArr _ _ _ a1 _ -> case w2 of
-                TArr _ _ _ a2 _ -> StrengthenRCo (Is a1) (Is a2) Refl Refl (RCDom d0)
+            TArr _ _ _ _ _ a1 _ -> case w2 of
+                TArr _ _ _ _ _ a2 _ -> StrengthenRCo (Is a1) (Is a2) Refl Refl (RCDom d0)
 rcoStrengthenShift sig c g (RCoSoloField r) ins (RCSoloField ka kb d) =
     case rcoStrengthenShift sig c g r ins d of
         StrengthenRCo (Is t1) (Is t2) Refl Refl d0 -> case t1 of
@@ -2751,8 +2682,8 @@ rcoStrengthenShift sig c g (RCoSoloField r) ins (RCSoloField ka kb d) =
 rcoStrengthenShift sig c g (RCoCod r) ins (RCCod d) =
     case rcoStrengthenShift sig c g r ins d of
         StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
-            TArr _ _ _ _ b1 -> case w2 of
-                TArr _ _ _ _ b2 -> StrengthenRCo (Is b1) (Is b2) Refl Refl (RCCod d0)
+            TArr _ _ _ _ _ _ b1 -> case w2 of
+                TArr _ _ _ _ _ _ b2 -> StrengthenRCo (Is b1) (Is b2) Refl Refl (RCCod d0)
 rcoStrengthenShift sig c g (RCoInst r t) ins (RCInst d kt) =
     case rcoStrengthenShift sig c g r ins d of
         StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
@@ -2769,11 +2700,11 @@ rcoStrengthenShift sig c g (RCoInstK r t) ins (RCInstK d kt) =
     case rcoStrengthenShift sig c g r ins d of
         StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
             TAll _ _ k1 b1 -> case k1 of
-                KTy _ -> case w2 of
+                KTy (KClassVal _) _ -> case w2 of
                     TAll _ _ k2 b2 -> case k2 of
-                        KTy a2 ->
+                        KTy (KClassVal h2) a2 ->
                             case kindStrengthenShift sig c g t ins kt of
-                                StrengthenKind (Is kt0) eqkt kt' -> case shiftKindInj c (KTy a2) kt0 eqkt of
+                                StrengthenKind (Is kt0) eqkt kt' -> case shiftKindInj c (KTy (KClassVal h2) a2) kt0 eqkt of
                                     Refl -> case shiftInstTy Zero c LEZero (typeRepl (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r)))))) b1 of
                                         Refl -> case shiftInstTy Zero c LEZero (typeRepl t) b2 of
                                             Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t) of
@@ -2901,9 +2832,9 @@ rcoStrengthenShift sig c g (RCoSizeArr c1 r2) ins (RCSizeArr d1 d2 kp1 kp2 kb1 k
     StrengthenCo (Is p1) (Is p2) Refl Refl d10 -> case rcoStrengthenShift sig c g r2 ins d2 of
         StrengthenRCo (Is b1) (Is b2) Refl Refl d20 ->
             case kindStrengthenShift sig c g p1 ins kp1 of
-                StrengthenKind (Is kp1k) eqp1 kp10 -> case shiftKindInj c (KUnboxed ZeroBitRep) kp1k eqp1 of
+                StrengthenKind (Is kp1k) eqp1 kp10 -> case expectKZeroBit c kp1k eqp1 of
                     Refl -> case kindStrengthenShift sig c g p2 ins kp2 of
-                        StrengthenKind (Is kp2k) eqp2 kp20 -> case shiftKindInj c (KUnboxed ZeroBitRep) kp2k eqp2 of
+                        StrengthenKind (Is kp2k) eqp2 kp20 -> case expectKZeroBit c kp2k eqp2 of
                             Refl -> case kindStrengthenShift sig c g b1 ins kb1 of
                                 StrengthenKind (Is kb1k) eqb1 kb10 -> case expectKType c kb1k eqb1 of
                                     Refl -> case kindStrengthenShift sig c g b2 ins kb2 of
@@ -2913,6 +2844,57 @@ rcoStrengthenShift sig c g (RCoSizeArrCod rco) ins (RCSizeArrCod d) = case rcoSt
     StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case w1 of
         TSizeArr _ b1 -> case w2 of
             TSizeArr _ b2 -> StrengthenRCo (Is b1) (Is b2) Refl Refl (RCSizeArrCod d0)
+rcoStrengthenShift sig c g (RCoUTuple rs rcos) ins (RCUTuple dlist ku1 ku2) =
+    case rcoListStrengthenShift sig c g rcos ins dlist of
+        StrengthenRCoList (Is ts1) (Is ts2) Refl Refl dlist0 ->
+            StrengthenRCo
+                (Is (TUnboxedTuple rs ts1))
+                (Is (TUnboxedTuple rs ts2))
+                Refl
+                Refl
+                (RCUTuple dlist0 (kutupleTysStrengthenShift sig c g rs ts1 ins ku1) (kutupleTysStrengthenShift sig c g rs ts2 ins ku2))
+rcoStrengthenShift sig c g (RCoUTupleElem _ rco) ins (RCUTupleElem d l1 l2) =
+    case rcoStrengthenShift sig c g rco ins d of
+        StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+            Refl -> case w1 of
+                TUnboxedTuple _ ts1 -> case unshiftTy c w2 Refl of
+                    Refl -> case w2 of
+                        TUnboxedTuple _ ts2 -> case lookupShiftTyInv c ts1 l1 of
+                            LookupShiftTyInv t1 Refl l10 -> case lookupShiftTyInv c ts2 l2 of
+                                LookupShiftTyInv t2 Refl l20 -> StrengthenRCo t1 t2 Refl Refl (RCUTupleElem d0 l10 l20)
+rcoStrengthenShift sig c g (RCoUSum rs rcos) ins (RCUSum dlist ku1 ku2) =
+    case rcoListStrengthenShift sig c g rcos ins dlist of
+        StrengthenRCoList (Is ts1) (Is ts2) Refl Refl dlist0 ->
+            StrengthenRCo
+                (Is (TUnboxedSum rs ts1))
+                (Is (TUnboxedSum rs ts2))
+                Refl
+                Refl
+                (RCUSum dlist0 (kutupleTysStrengthenShift sig c g rs ts1 ins ku1) (kutupleTysStrengthenShift sig c g rs ts2 ins ku2))
+rcoStrengthenShift sig c g (RCoUSumElem _ rco) ins (RCUSumElem d l1 l2) =
+    case rcoStrengthenShift sig c g rco ins d of
+        StrengthenRCo (Is w1) (Is w2) Refl Refl d0 -> case unshiftTy c w1 Refl of
+            Refl -> case w1 of
+                TUnboxedSum _ ts1 -> case unshiftTy c w2 Refl of
+                    Refl -> case w2 of
+                        TUnboxedSum _ ts2 -> case lookupShiftTyInv c ts1 l1 of
+                            LookupShiftTyInv t1 Refl l10 -> case lookupShiftTyInv c ts2 l2 of
+                                LookupShiftTyInv t2 Refl l20 -> StrengthenRCo t1 t2 Refl Refl (RCUSumElem d0 l10 l20)
+
+-- | Strengthen 'RCoList' past 'Insert'.
+rcoListStrengthenShift ::
+    forall en g' ts1' ts2'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rcos :: List RCo) ->
+    Insert c en g g' ->
+    RCoList sig g' (shiftRCos c rcos) ts1' ts2' ->
+    StrengthenRCoList sig c g rcos ts1' ts2'
+rcoListStrengthenShift _ _ _ [] _ RCoListNil = StrengthenRCoList (Is []) (Is []) Refl Refl RCoListNil
+rcoListStrengthenShift sig c g (r : rs) ins (RCoListCons d rest) =
+    case rcoStrengthenShift sig c g r ins d of
+        StrengthenRCo (Is t1) (Is t2) Refl Refl d0 ->
+            case rcoListStrengthenShift sig c g rs ins rest of
+                StrengthenRCoList (Is ts1) (Is ts2) Refl Refl rest0 ->
+                    StrengthenRCoList (Is (t1 : ts1)) (Is (t2 : ts2)) Refl Refl (RCoListCons d0 rest0)
 
 -- | Strengthen 'RCoArgs' past 'Insert'.
 rcoArgsStrengthenShift ::
@@ -2947,21 +2929,22 @@ subMultStrengthenShift ::
     SubMultHas sig g' (shiftSubMultCo c sc) t1' t2' ->
     StrengthenSubMult sig c g sc t1' t2'
 subMultStrengthenShift _ _ _ (SMCoRefl t) _ SMRefl = StrengthenSubMult (Is t) (Is t) Refl Refl SMRefl
-subMultStrengthenShift sig c g (SMCoOne tm mf w a b) ins (SMOne kmf kw ka rb) =
+subMultStrengthenShift sig c g (SMCoOne tm mf w a b) ins (SMOne kmf kw ra rb) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
             Refl -> case kindStrengthenShift sig c g w ins kw of
                 StrengthenKind (Is kwk) eqw kw0 -> case expectKMult c kwk eqw of
-                    Refl -> case kindStrengthenShift sig c g a ins ka of
-                        StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
-                            Refl ->
-                                StrengthenSubMult
-                                    (Is (TArr tm mf TMultOne a b))
-                                    (Is (TArr tm mf w a b))
-                                    Refl
-                                    Refl
-                                    (SMOne kmf0 kw0 ka0 (runtimeStrengthenShift sig c g b ins rb))
-subMultStrengthenShift sig c g (SMCoArr tm mf mp sc1 sc2) ins (SMArr kmf kmp ka1 ka2 rb1 rb2 d1 d2) =
+                    Refl -> case runtimeStrengthenShift sig c g a ins ra of
+                        StrengthenRuntime (Is s1) (Is rep1) Refl ra0 ->
+                            case runtimeStrengthenShift sig c g b ins rb of
+                                StrengthenRuntime (Is s2) (Is rep2) Refl rb0 ->
+                                    StrengthenSubMult
+                                        (Is (TArr tm mf TMultOne (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
+                                        (Is (TArr tm mf w (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
+                                        Refl
+                                        Refl
+                                        (SMOne kmf0 kw0 ra0 rb0)
+subMultStrengthenShift sig c g (SMCoArr tm mf mp sc1 sc2) ins (SMArr kmf kmp ra1 ra2 rb1 rb2 d1 d2) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
             Refl -> case kindStrengthenShift sig c g mp ins kmp of
@@ -2970,17 +2953,23 @@ subMultStrengthenShift sig c g (SMCoArr tm mf mp sc1 sc2) ins (SMArr kmf kmp ka1
                         StrengthenSubMult (Is a2) (Is a1) Refl Refl d10 ->
                             case subMultStrengthenShift sig c g sc2 ins d2 of
                                 StrengthenSubMult (Is b1) (Is b2) Refl Refl d20 ->
-                                    case kindStrengthenShift sig c g a1 ins ka1 of
-                                        StrengthenKind (Is ka1k) eqa1 ka10 -> case expectKType c ka1k eqa1 of
-                                            Refl -> case kindStrengthenShift sig c g a2 ins ka2 of
-                                                StrengthenKind (Is ka2k) eqa2 ka20 -> case expectKType c ka2k eqa2 of
-                                                    Refl ->
-                                                        StrengthenSubMult
-                                                            (Is (TArr tm mf mp a1 b1))
-                                                            (Is (TArr tm mf mp a2 b2))
-                                                            Refl
-                                                            Refl
-                                                            (SMArr kmf0 kmp0 ka10 ka20 (runtimeStrengthenShift sig c g b1 ins rb1) (runtimeStrengthenShift sig c g b2 ins rb2) d10 d20)
+                                    case runtimeStrengthenShift sig c g a1 ins ra1 of
+                                        StrengthenRuntime (Is s1) (Is rep1) Refl ra10 ->
+                                            case runtimeStrengthenShift sig c g a2 ins ra2 of
+                                                StrengthenRuntime (Is s1') (Is rep1') eq1 ra20 ->
+                                                    case shiftTyInj c (TTypeHead s1 rep1) (TTypeHead s1' rep1') eq1 of
+                                                        Refl -> case runtimeStrengthenShift sig c g b1 ins rb1 of
+                                                            StrengthenRuntime (Is s2) (Is rep2) Refl rb10 ->
+                                                                case runtimeStrengthenShift sig c g b2 ins rb2 of
+                                                                    StrengthenRuntime (Is s2') (Is rep2') eq2 rb20 ->
+                                                                        case shiftTyInj c (TTypeHead s2 rep2) (TTypeHead s2' rep2') eq2 of
+                                                                            Refl ->
+                                                                                StrengthenSubMult
+                                                                                    (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a1 b1))
+                                                                                    (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a2 b2))
+                                                                                    Refl
+                                                                                    Refl
+                                                                                    (SMArr kmf0 kmp0 ra10 ra20 rb10 rb20 d10 d20)
 subMultStrengthenShift sig c g (SMCoAll tm mf k sc) ins (SMAll kmf wk kb1 kb2 d) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
@@ -3060,7 +3049,7 @@ sizeOrdStrengthenShift sig c g (SOrdCast ev c1 c2) ins (SO_CastLt dev dc1 dc2 ki
                     Refl -> case coStrengthenShift sig c g c2 ins dc2 of
                         StrengthenCo (Is j1') (Is j2) eqj1 Refl dc20 -> case shiftTyInj c j1 j1' eqj1 of
                             Refl -> case kindStrengthenShift sig c g i2 ins ki2 of
-                                StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (KTy TSize) ki2k eqi2 of
+                                StrengthenKind (Is ki2k) eqi2 ki20 -> case shiftKindInj c (kVal TSize) ki2k eqi2 of
                                     Refl -> case kindStrengthenShift sig c g j2 ins kj2 of
                                         StrengthenKind (Is kj2k) eqj2 kj20 -> case expectKSizeSort c s kj2k eqj2 of
                                             Refl -> StrengthenSizeOrd (Is (TSizeLt s i2 j2)) Refl (SO_CastLt dev0 dc10 dc20 ki20 kj20)
@@ -3082,11 +3071,11 @@ sizeOrdStrengthenShift sig c g (SOrdReflLe s i) ins (SO_ReflLe ki) =
             Refl -> StrengthenSizeOrd (Is (TSizeLe s i i)) Refl (SO_ReflLe ki0)
 sizeOrdStrengthenShift sig c g (SOrdZeroLe i) ins (SO_ZeroLe ki) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> StrengthenSizeOrd (Is (TSizeLe SortSize TSize0 i)) Refl (SO_ZeroLe ki0)
 sizeOrdStrengthenShift sig c g (SOrdUpLt i) ins (SO_UpLt ki) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> StrengthenSizeOrd (Is (TSizeLt SortSize i (TSizeUp i))) Refl (SO_UpLt ki0)
 sizeOrdStrengthenShift sig c g (SOrdTransLe s e1 e2) ins (SO_TransLe d1 d2) =
     case sizeOrdStrengthenShift sig c g e1 ins d1 of
@@ -3138,15 +3127,15 @@ sizeOrdStrengthenShift sig c g (SOrdUpLe e) ins (SO_UpLe d) =
             TSizeLe SortSize (TSizeUp i) j -> StrengthenSizeOrd (Is (TSizeLt SortSize i j)) Refl (SO_UpLe d0)
 sizeOrdStrengthenShift sig c g (SOrdMaxL i j) ins (SO_MaxL ki kj) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> case kindStrengthenShift sig c g j ins kj of
-                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (KTy TSize) kjk eqj of
+                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (kVal TSize) kjk eqj of
                     Refl -> StrengthenSizeOrd (Is (TSizeLe SortSize i (TSizeMax i j))) Refl (SO_MaxL ki0 kj0)
 sizeOrdStrengthenShift sig c g (SOrdMaxR i j) ins (SO_MaxR ki kj) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> case kindStrengthenShift sig c g j ins kj of
-                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (KTy TSize) kjk eqj of
+                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (kVal TSize) kjk eqj of
                     Refl -> StrengthenSizeOrd (Is (TSizeLe SortSize j (TSizeMax i j))) Refl (SO_MaxR ki0 kj0)
 sizeOrdStrengthenShift sig c g (SOrdMaxLubLe e1 e2) ins (SO_MaxLubLe d1 d2) =
     case sizeOrdStrengthenShift sig c g e1 ins d1 of
@@ -3164,15 +3153,15 @@ sizeOrdStrengthenShift sig c g (SOrdMaxLubLt s e1 e2) ins (SO_MaxLubLt d1 d2) =
                         Refl -> StrengthenSizeOrd (Is (TSizeLt s (TSizeMax i j) m)) Refl (SO_MaxLubLt d10 d20)
 sizeOrdStrengthenShift sig c g (SOrdFinInf i) ins (SO_FinInf ki) =
     case kindStrengthenShift sig c g i ins ki of
-        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (KTy TSize) kik eqi of
+        StrengthenKind (Is kik) eqi ki0 -> case shiftKindInj c (kVal TSize) kik eqi of
             Refl -> StrengthenSizeOrd (Is (TSizeLt SortExtSize i TSizeInfty)) Refl (SO_FinInf ki0)
 sizeOrdStrengthenShift sig c g (SOrdLeInf x) ins (SO_LeInf kx) =
     case kindStrengthenShift sig c g x ins kx of
-        StrengthenKind (Is kxk) eqx kx0 -> case shiftKindInj c (KTy TExtSize) kxk eqx of
+        StrengthenKind (Is kxk) eqx kx0 -> case shiftKindInj c (kVal TExtSize) kxk eqx of
             Refl -> StrengthenSizeOrd (Is (TSizeLe SortExtSize x TSizeInfty)) Refl (SO_LeInf kx0)
 sizeOrdStrengthenShift sig c g (SOrdExtZeroLe x) ins (SO_ExtZeroLe kx) =
     case kindStrengthenShift sig c g x ins kx of
-        StrengthenKind (Is kxk) eqx kx0 -> case shiftKindInj c (KTy TExtSize) kxk eqx of
+        StrengthenKind (Is kxk) eqx kx0 -> case shiftKindInj c (kVal TExtSize) kxk eqx of
             Refl -> StrengthenSizeOrd (Is (TSizeLe SortExtSize (TSizeFin TSize0) x)) Refl (SO_ExtZeroLe kx0)
 sizeOrdStrengthenShift sig c g (SOrdFinMonoLe e) ins (SO_FinMonoLe d) =
     case sizeOrdStrengthenShift sig c g e ins d of
@@ -3280,7 +3269,7 @@ sizeSubStrengthenShift sig c g (SubFun tm mf mp s1 s2) ins (SSubFun kmf kmp ka1 
                                                         StrengthenKind (Is kb1k) eqb1 kb10 -> case expectKType c kb1k eqb1 of
                                                             Refl -> case kindStrengthenShift sig c g b2 ins kb2 of
                                                                 StrengthenKind (Is kb2k) eqb2 kb20 -> case expectKType c kb2k eqb2 of
-                                                                    Refl -> StrengthenSizeSub (Is (TArr tm mf mp a1 b1)) (Is (TArr tm mf mp a2 b2)) Refl Refl (SSubFun kmf0 kmp0 ka10 ka20 kb10 kb20 d10 d20)
+                                                                    Refl -> StrengthenSizeSub (Is (TArr tm mf mp typeHeadLifted typeHeadLifted a1 b1)) (Is (TArr tm mf mp typeHeadLifted typeHeadLifted a2 b2)) Refl Refl (SSubFun kmf0 kmp0 ka10 ka20 kb10 kb20 d10 d20)
 sizeSubStrengthenShift sig c g (SubDelay s i k f h le pw) ins (SSubDelay kmf1 kmf2 ki kk kf kh dle dpw) =
     case kindStrengthenShift sig c g i ins ki of
         StrengthenKind (Is kik) eqi ki0 -> case expectKSizeSort c s kik eqi of
@@ -3288,13 +3277,13 @@ sizeSubStrengthenShift sig c g (SubDelay s i k f h le pw) ins (SSubDelay kmf1 km
                 StrengthenKind (Is kkk) eqk kk0 -> case expectKSizeSort c s kkk eqk of
                     Refl -> case kindStrengthenShift sig c g f ins kf of
                         StrengthenKind (Is kfk) Refl kf0 -> case kfk of
-                            KFun mf1 kfdom kfres -> case shiftKindInj c (KTy TSize) kfdom Refl of
+                            KFun mf1 kfdom kfres -> case shiftKindInj c (kVal TSize) kfdom Refl of
                                 Refl -> case expectKType (Succ c) kfres Refl of
                                     Refl -> case kindStrengthenShift sig c g mf1 ins kmf1 of
                                         StrengthenKind (Is kmf1k) eqmf1 kmf10 -> case expectKMatch c kmf1k eqmf1 of
                                             Refl -> case kindStrengthenShift sig c g h ins kh of
                                                 StrengthenKind (Is khk) Refl kh0 -> case khk of
-                                                    KFun mf2 khdom khres -> case shiftKindInj c (KTy TSize) khdom Refl of
+                                                    KFun mf2 khdom khres -> case shiftKindInj c (kVal TSize) khdom Refl of
                                                         Refl -> case expectKType (Succ c) khres Refl of
                                                             Refl -> case kindStrengthenShift sig c g mf2 ins kmf2 of
                                                                 StrengthenKind (Is kmf2k) eqmf2 kmf20 -> case expectKMatch c kmf2k eqmf2 of
@@ -3303,7 +3292,7 @@ sizeSubStrengthenShift sig c g (SubDelay s i k f h le pw) ins (SSubDelay kmf1 km
                                                                             TSizeLe _ k0 i0 -> case shiftTyInj c k k0 Refl of
                                                                                 Refl -> case shiftTyInj c i i0 Refl of
                                                                                     Refl -> case shiftShiftTy (LEZero :: LE Zero c) k of
-                                                                                        Refl -> case sizeSubStrengthenShift sig (Succ (Succ c)) (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g) pw (InsS (InsS ins)) dpw of
+                                                                                        Refl -> case sizeSubStrengthenShift sig (Succ (Succ c)) (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (kVal TSize) : g) pw (InsS (InsS ins)) dpw of
                                                                                             StrengthenSizeSub (Is p1) (Is p2) Refl Refl dpw0 ->
                                                                                                 case shiftShiftTy (LEZero :: LE Zero c) f of
                                                                                                     Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero f) of
@@ -3482,7 +3471,7 @@ closeCoTargetOkStrengthenShift sig c g (CCTCon d pre post plans) ins (CCTOkCon l
                                         Refl -> case shiftTConApp (Succ c) d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post)) of
                                             Refl -> case kindStrengthenShift sig c g (tConApp d (appendTys pre (TSizeInfty : post))) ins kInf of
                                                 StrengthenKind (Is ki1) eq1 kInf0 -> case expectKType c ki1 eq1 of
-                                                    Refl -> case kindStrengthenShift sig (Succ c) (EType (KTy TSize) : g) (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) (InsS ins) kFin of
+                                                    Refl -> case kindStrengthenShift sig (Succ c) (EType (kVal TSize) : g) (tConApp d (appendTys (shiftTys Zero pre) (TSizeFin (TVar Zero) : shiftTys Zero post))) (InsS ins) kFin of
                                                         StrengthenKind (Is ki2) eq2 kFin0 -> case expectKType (Succ c) ki2 eq2 of
                                                             Refl -> CCTOkCon ld lk sl kInf0 kFin0 (closeCoConsOkStrengthenShift sig c g pre post cs plans ins csOk)
 closeCoTargetOkStrengthenShift sig c g (CCTDelay mf fn) ins (CCTOkDelay kmf kfn) =
@@ -3491,7 +3480,7 @@ closeCoTargetOkStrengthenShift sig c g (CCTDelay mf fn) ins (CCTOkDelay kmf kfn)
             Refl -> case kindStrengthenShift sig c g fn ins kfn of
                 StrengthenKind (Is kfk) Refl kfn0 -> case kfk of
                     KFun mf' dom res -> case shiftTyInj c mf mf' Refl of
-                        Refl -> case shiftKindInj c (KTy TSize) dom Refl of
+                        Refl -> case shiftKindInj c (kVal TSize) dom Refl of
                             Refl -> case expectKType (Succ c) res Refl of
                                 Refl -> CCTOkDelay kmf0 kfn0
 closeCoTargetOkStrengthenShift sig c g (CCTArr _ mf mp a tgt) ins (CCTOkArr kmf kmp ka okTgt) =
@@ -3576,19 +3565,25 @@ tyStrengthenShift _ c g (EVar x) ins (TyVarTR l) = case lookupStrengthen c g x i
     LookupStr (Is (ECoerR _ _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeOrd _)) eq _ -> case eq of {}
     LookupStr (Is (ESizeSub _ _)) eq _ -> case eq of {}
-tyStrengthenShift sig c g (ELam tm mp a body) ins (TyLam kmp ka db fr) =
+tyStrengthenShift sig c g (ELam tm mp a body) ins (TyLam kmp icr ka db fr rt) =
     case kindStrengthenShift sig c g mp ins kmp of
         StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
             Refl -> case kindStrengthenShift sig c g a ins ka of
-                StrengthenKind (Is kak) eqa ka0 -> case expectKType c kak eqa of
-                    Refl -> case tyStrengthenShift sig (Succ c) (ETerm a : g) body (InsS ins) db of
-                        StrengthenTy (Is b) Refl db0 ->
-                            case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of
-                                Refl ->
-                                    StrengthenTy
-                                        (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)))
-                                        Refl
-                                        (TyLam kmp0 ka0 db0 (freshZeroUnshift c b fr))
+                StrengthenKind (Is (KTy KClassSort h1)) Refl ka0 -> case unshiftTy c h1 Refl of
+                    Refl -> case h1 of
+                        TTypeHead s1 r1 ->
+                            case tyStrengthenShift sig (Succ c) (ETerm a : g) body (InsS ins) db of
+                                StrengthenTy (Is b) Refl db0 ->
+                                    case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of
+                                        Refl -> case runtimeStrengthenShift sig c g (lowerTy b) ins rt of
+                                            StrengthenRuntime (Is s2) (Is r2) Refl rt0 ->
+                                                StrengthenTy
+                                                    (Is (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead s1 r1) (TTypeHead s2 r2) a (lowerTy b)))
+                                                    Refl
+                                                    (TyLam kmp0 (isConcreteRepUnshift c r1 icr) ka0 db0 (freshZeroUnshift c b fr) rt0)
+                StrengthenKind (Is (KTy (KClassVal _) _)) eqk _ -> case eqk of {}
+                StrengthenKind (Is (KFun _ _ _)) eqk _ -> case eqk of {}
+                StrengthenKind (Is (KCoFun _ _ _)) eqk _ -> case eqk of {}
 tyStrengthenShift sig c g (ELamR tm vis mp a body) ins (TyLamR kmp ka kb db) =
     case kindStrengthenShift sig c g mp ins kmp of
         StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
@@ -3603,7 +3598,7 @@ tyStrengthenShift sig c g (ELamR tm vis mp a body) ins (TyLamR kmp ka kb db) =
 tyStrengthenShift sig c g (EApp f e) ins (TyApp df de) =
     case tyStrengthenShift sig c g f ins df of
         StrengthenTy (Is tf) Refl df0 -> case tf of
-            TArr _ _ _ a b ->
+            TArr _ _ _ _ _ a b ->
                 case tyStrengthenShift sig c g e ins de of
                     StrengthenTy (Is a') eqa de0 -> case shiftTyInj c a a' eqa of
                         Refl -> StrengthenTy (Is b) Refl (TyApp df0 de0)
@@ -3712,25 +3707,30 @@ tyStrengthenShift sig c g (EObservedCase schema@(TExists f k b) orig cur r arms)
                                 StrengthenTy (Is tq) eqq dq0 -> case shiftTyInj c (TExists f k (tConApp d ts)) tq eqq of
                                     Refl -> case algKinds sig l of
                                         Is kinds -> case algConsVal sig l of
-                                            Is cs -> case shiftShiftTys (LEZero :: LE Zero (Succ c)) ts of
-                                                Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
-                                                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                                                        Refl ->
-                                                            StrengthenTy
-                                                                (Is r)
-                                                                Refl
-                                                                ( TyObservedCase
-                                                                    (Is d)
-                                                                    (Is ts)
-                                                                    ks0
-                                                                    dp0
-                                                                    dq0
-                                                                    (stepsToStrengthenShiftEq sig c g orig cur ins tr)
-                                                                    l
-                                                                    (kargsStrengthenShift sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
-                                                                    (runtimeStrengthenShift sig c g r ins kr)
-                                                                    (altsStrengthenShift sig (Succ (Succ c)) (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
-                                                                )
+                                            Is cs -> case runtimeStrengthenShift sig c g r ins kr of
+                                                StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                                                    let hr = TTypeHead sr rr
+                                                     in case shiftShiftTys (LEZero :: LE Zero (Succ c)) ts of
+                                                            Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero hr) of
+                                                                Refl -> case shiftShiftTy (LEZero :: LE Zero c) hr of
+                                                                    Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
+                                                                        Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                                                                            Refl ->
+                                                                                StrengthenTy
+                                                                                    (Is r)
+                                                                                    Refl
+                                                                                    ( TyObservedCase
+                                                                                        (Is d)
+                                                                                        (Is ts)
+                                                                                        ks0
+                                                                                        dp0
+                                                                                        dq0
+                                                                                        (stepsToStrengthenShiftEq sig c g orig cur ins tr)
+                                                                                        l
+                                                                                        (kargsStrengthenShift sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
+                                                                                        kr0
+                                                                                        (altsStrengthenShift sig (Succ (Succ c)) (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero hr)) (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
+                                                                                    )
 tyStrengthenShift sig c g (EUnpackNested schema@(TExists f k1 (TExists h k2 b)) p r arms) ins (TyUnpackNested (Is d) (Is ts') ks dp l ka kr da) =
     case shiftTConSpineInv (Succ (Succ c)) b (tConSpineConApp d ts') of
         ShiftConSpineInv (Is ts) Refl spB -> case tConSpineSound b spB of
@@ -3740,22 +3740,27 @@ tyStrengthenShift sig c g (EUnpackNested schema@(TExists f k1 (TExists h k2 b)) 
                         StrengthenTy (Is tp) eqp dp0 -> case shiftTyInj c (TExists f k1 (TExists h k2 (tConApp d ts))) tp eqp of
                             Refl -> case algKinds sig l of
                                 Is kinds -> case algConsVal sig l of
-                                    Is cs -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
-                                        Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                                            Refl ->
-                                                StrengthenTy
-                                                    (Is r)
-                                                    Refl
-                                                    ( TyUnpackNested
-                                                        (Is d)
-                                                        (Is ts)
-                                                        ks0
-                                                        dp0
-                                                        l
-                                                        (kargsStrengthenShift sig (Succ (Succ c)) (EType k2 : EType k1 : g) ts kinds [] (InsS (InsS ins)) ka)
-                                                        (runtimeStrengthenShift sig c g r ins kr)
-                                                        (altsStrengthenShift sig (Succ (Succ c)) (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
-                                                    )
+                                    Is cs -> case runtimeStrengthenShift sig c g r ins kr of
+                                        StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                                            let hr = TTypeHead sr rr
+                                             in case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero hr) of
+                                                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) hr of
+                                                        Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
+                                                            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                                                                Refl ->
+                                                                    StrengthenTy
+                                                                        (Is r)
+                                                                        Refl
+                                                                        ( TyUnpackNested
+                                                                            (Is d)
+                                                                            (Is ts)
+                                                                            ks0
+                                                                            dp0
+                                                                            l
+                                                                            (kargsStrengthenShift sig (Succ (Succ c)) (EType k2 : EType k1 : g) ts kinds [] (InsS (InsS ins)) ka)
+                                                                            kr0
+                                                                            (altsStrengthenShift sig (Succ (Succ c)) (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero hr)) (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
+                                                                        )
 tyStrengthenShift sig c g (EUnpackCase schema@(TExists f k b) p r arms) ins (TyUnpackCase (Is d) (Is ts') ks dp l ka kr da) =
     case shiftTConSpineInv (Succ c) b (tConSpineConApp d ts') of
         ShiftConSpineInv (Is ts) Refl spB -> case tConSpineSound b spB of
@@ -3765,21 +3770,25 @@ tyStrengthenShift sig c g (EUnpackCase schema@(TExists f k b) p r arms) ins (TyU
                         StrengthenTy (Is tp) eqp dp0 -> case shiftTyInj c (TExists f k (tConApp d ts)) tp eqp of
                             Refl -> case algKinds sig l of
                                 Is kinds -> case algConsVal sig l of
-                                    Is cs -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                                        Refl ->
-                                            StrengthenTy
-                                                (Is r)
-                                                Refl
-                                                ( TyUnpackCase
-                                                    (Is d)
-                                                    (Is ts)
-                                                    ks0
-                                                    dp0
-                                                    l
-                                                    (kargsStrengthenShift sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
-                                                    (runtimeStrengthenShift sig c g r ins kr)
-                                                    (altsStrengthenShift sig (Succ c) (EType k : g) TMultMany arms cs ts (shiftTy Zero r) (InsS ins) da)
-                                                )
+                                    Is cs -> case runtimeStrengthenShift sig c g r ins kr of
+                                        StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                                            let hr = TTypeHead sr rr
+                                             in case shiftShiftTy (LEZero :: LE Zero c) hr of
+                                                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                                                        Refl ->
+                                                            StrengthenTy
+                                                                (Is r)
+                                                                Refl
+                                                                ( TyUnpackCase
+                                                                    (Is d)
+                                                                    (Is ts)
+                                                                    ks0
+                                                                    dp0
+                                                                    l
+                                                                    (kargsStrengthenShift sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
+                                                                    kr0
+                                                                    (altsStrengthenShift sig (Succ c) (EType k : g) TMultMany arms cs ts (shiftTy Zero hr) (shiftTy Zero r) (InsS ins) da)
+                                                                )
 tyStrengthenShift sig c g (EUnpackPack mp schema@(TExists flag k b) w payload body) ins (TyUnpackPack kmp (Is r') dp db) =
     case kindStrengthenShift sig c g mp ins kmp of
         StrengthenKind (Is kmpk) eqmp kmp0 -> case expectKMult c kmpk eqmp of
@@ -3808,52 +3817,20 @@ tyStrengthenShift sig c g (ECoAppR f co) ins (TyCoAppR df dco) =
                             Refl -> case shiftTyInj c t2 t2' eq2 of
                                 Refl -> case shiftInstTy Zero c LEZero (repRepl co) b of
                                     Refl -> StrengthenTy (Is (instRCo b co)) Refl (TyCoAppR df0 dco0)
-tyStrengthenShift sig c g (ECast e co) ins (TyCastSolo de dc kf) =
-    case tyStrengthenShift sig c g e ins de of
-        StrengthenTy (Is t1) Refl de0 -> case coStrengthenShift sig c g co ins dc of
-            StrengthenCo (Is t1') (Is t2) eq1 Refl dc0 -> case t2 of
-                TSolo a -> case shiftTyInj c t1 t1' eq1 of
-                    Refl -> case kindStrengthenShift sig c g a ins kf of
-                        StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
-                            Refl -> StrengthenTy (Is (TSolo a)) Refl (TyCastSolo de0 dc0 ka0)
-tyStrengthenShift sig c g (ECast e co) ins (TyCastPrim de d) =
-    case tyStrengthenShift sig c g e ins de of
-        StrengthenTy (Is t1) Refl de0 ->
-            case coStrengthenShift sig c g co ins d of
-                StrengthenCo (Is t1') (Is t2) eq1 Refl d0 -> case t2 of
-                    TPrim p -> case shiftTyInj c t1 t1' eq1 of
-                        Refl -> StrengthenTy (Is (TPrim p)) Refl (TyCastPrim de0 d0)
-tyStrengthenShift sig c g (ECast e co) ins (TyCast de dco kt) =
+tyStrengthenShift sig c g (ECast e co) ins (TyCast de dco rt) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is t1) Refl de0 ->
             case coStrengthenShift sig c g co ins dco of
                 StrengthenCo (Is t1') (Is t2) eq1 Refl dco0 -> case shiftTyInj c t1 t1' eq1 of
-                    Refl -> case kindStrengthenShift sig c g t2 ins kt of
-                        StrengthenKind (Is kkt) eqkt kt0 -> case expectKType c kkt eqkt of
-                            Refl -> StrengthenTy (Is t2) Refl (TyCast de0 dco0 kt0)
-tyStrengthenShift sig c g (ECastR e rco) ins (TyCastRSolo de dc kf) =
-    case tyStrengthenShift sig c g e ins de of
-        StrengthenTy (Is t1) Refl de0 -> case rcoStrengthenShift sig c g rco ins dc of
-            StrengthenRCo (Is t1') (Is t2) eq1 Refl dc0 -> case t2 of
-                TSolo a -> case shiftTyInj c t1 t1' eq1 of
-                    Refl -> case kindStrengthenShift sig c g a ins kf of
-                        StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
-                            Refl -> StrengthenTy (Is (TSolo a)) Refl (TyCastRSolo de0 dc0 ka0)
-tyStrengthenShift sig c g (ECastR e rco) ins (TyCastRPrim de d) =
-    case tyStrengthenShift sig c g e ins de of
-        StrengthenTy (Is t1) Refl de0 ->
-            case rcoStrengthenShift sig c g rco ins d of
-                StrengthenRCo (Is t1') (Is t2) eq1 Refl d0 -> case t2 of
-                    TPrim p -> case shiftTyInj c t1 t1' eq1 of
-                        Refl -> StrengthenTy (Is (TPrim p)) Refl (TyCastRPrim de0 d0)
-tyStrengthenShift sig c g (ECastR e rco) ins (TyCastR de drco kt) =
+                    Refl -> case runtimeStrengthenShift sig c g t2 ins rt of
+                        StrengthenRuntime _ _ _ rt0 -> StrengthenTy (Is t2) Refl (TyCast de0 dco0 rt0)
+tyStrengthenShift sig c g (ECastR e rco) ins (TyCastR de drco rt) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is t1) Refl de0 ->
             case rcoStrengthenShift sig c g rco ins drco of
                 StrengthenRCo (Is t1') (Is t2) eq1 Refl drco0 -> case shiftTyInj c t1 t1' eq1 of
-                    Refl -> case kindStrengthenShift sig c g t2 ins kt of
-                        StrengthenKind (Is kkt) eqkt kt0 -> case expectKType c kkt eqkt of
-                            Refl -> StrengthenTy (Is t2) Refl (TyCastR de0 drco0 kt0)
+                    Refl -> case runtimeStrengthenShift sig c g t2 ins rt of
+                        StrengthenRuntime _ _ _ rt0 -> StrengthenTy (Is t2) Refl (TyCastR de0 drco0 rt0)
 tyStrengthenShift sig c g (ESubMult e sc) ins (TySubMult de dsc) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is t1) Refl de0 ->
@@ -3880,11 +3857,13 @@ tyStrengthenShift sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is te) Refl de0 -> case te of
             TMatchability ->
-                case tyStrengthenShift sig c g m ins dm of
-                    StrengthenTy (Is rm) eqm dm0 -> case shiftTyInj c r rm eqm of
-                        Refl -> case tyStrengthenShift sig c g u ins du of
-                            StrengthenTy (Is ru) equ du0 -> case shiftTyInj c r ru equ of
-                                Refl -> StrengthenTy (Is r) Refl (TyCaseMatch de0 (runtimeStrengthenShift sig c g r ins kr) dm0 du0)
+                case runtimeStrengthenShift sig c g r ins kr of
+                    StrengthenRuntime _ _ _ kr0 ->
+                        case tyStrengthenShift sig c g m ins dm of
+                            StrengthenTy (Is rm) eqm dm0 -> case shiftTyInj c r rm eqm of
+                                Refl -> case tyStrengthenShift sig c g u ins du of
+                                    StrengthenTy (Is ru) equ du0 -> case shiftTyInj c r ru equ of
+                                        Refl -> StrengthenTy (Is r) Refl (TyCaseMatch de0 kr0 dm0 du0)
 tyStrengthenShift sig c g (ESolo e) ins (TySolo ka de) = case tyStrengthenShift sig c g e ins de of
     StrengthenTy (Is a) Refl de0 -> case kindStrengthenShift sig c g a ins ka of
         StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
@@ -3893,34 +3872,86 @@ tyStrengthenShift sig c g (ECaseSolo e arm) ins (TyCaseSolo mult de da kr) = cas
     StrengthenTy (Is scrutinee) Refl de0 -> case scrutinee of
         TSolo a -> case tyStrengthenShift sig c g arm ins da of
             StrengthenTy (Is branch) Refl da0 -> case branch of
-                TArr ModeP (TTm (EMatch Unmatchable)) q arg r -> case shiftTyInj c a arg Refl of
-                    Refl -> case kindStrengthenShift sig c g r ins kr of
-                        StrengthenKind (Is rk) eq kr0 -> case expectKType c rk eq of
-                            Refl -> StrengthenTy (Is r) Refl (TyCaseSolo (soloArmMultUnshift c q mult) de0 da0 kr0)
+                TArr ModeP (TTm (EMatch Unmatchable)) q h1 h2 arg r ->
+                    case shiftTyInj c typeHeadLifted h1 Refl of
+                        Refl -> case shiftTyInj c a arg Refl of
+                            Refl -> case runtimeStrengthenShift sig c g r ins kr of
+                                StrengthenRuntime (Is sr) (Is rr) eqh kr0 ->
+                                    case shiftTyInj c h2 (TTypeHead sr rr) eqh of
+                                        Refl -> StrengthenTy (Is r) Refl (TyCaseSolo (soloArmMultUnshift c q mult) de0 da0 kr0)
 tyStrengthenShift sig c g (EIntAdd _ a b) ins (TyIntAdd da db) =
     case tyStrengthenShift sig c g a ins da of
         StrengthenTy (Is ta) ea da0 -> case expectTPrim c ta ea of
             Refl -> case tyStrengthenShift sig c g b ins db of
                 StrengthenTy (Is tb) eb db0 -> case expectTPrim c tb eb of
                     Refl -> StrengthenTy (Is (TPrim PInt)) Refl (TyIntAdd da0 db0)
+tyStrengthenShift sig c g (EPrimOp1 _ op a) ins (TyPrimOp1 da) =
+    case tyStrengthenShift sig c g a ins da of
+        StrengthenTy (Is ta) ea da0 -> case expectTPrim @(primOp1ArgTy op) c ta ea of
+            Refl -> StrengthenTy (Is (TPrim (primOp1ResTy op))) Refl (TyPrimOp1 da0)
+tyStrengthenShift sig c g (EPrimOp2 _ op a b) ins (TyPrimOp2 da db) =
+    case tyStrengthenShift sig c g a ins da of
+        StrengthenTy (Is ta) ea da0 -> case expectTPrim @(primOp2Arg1Ty op) c ta ea of
+            Refl -> case tyStrengthenShift sig c g b ins db of
+                StrengthenTy (Is tb) eb db0 -> case expectTPrim @(primOp2Arg2Ty op) c tb eb of
+                    Refl -> StrengthenTy (Is (TPrim (primOp2ResTy op))) Refl (TyPrimOp2 da0 db0)
+tyStrengthenShift sig c g (EUTuple rs ts es) ins (TyUTuple ok) =
+    StrengthenTy (Is (TUnboxedTuple rs ts)) Refl (TyUTuple (utupleExprsStrengthenShift sig c g rs ts es ins ok))
+tyStrengthenShift sig c g (ECaseUTuple e r arm) ins (TyCaseUTuple de ku kr da) =
+    case tyStrengthenShift sig c g e ins de of
+        StrengthenTy (Is te) Refl de0 -> case unshiftTy c te Refl of
+            Refl -> case te of
+                TUnboxedTuple rs ts -> case runtimeStrengthenShift sig c g r ins kr of
+                    StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                        let hr = TTypeHead sr rr
+                         in case shiftUTupleAltTy c rs ts hr r of
+                                Refl -> case tyStrengthenShift sig c g arm ins da of
+                                    StrengthenTy (Is tarm) eq da0 ->
+                                        case shiftTyInj c (utupleAltTy rs ts hr r) tarm eq of
+                                            Refl ->
+                                                StrengthenTy
+                                                    (Is r)
+                                                    Refl
+                                                    (TyCaseUTuple de0 (kutupleTysStrengthenShift sig c g rs ts ins ku) kr0 da0)
+tyStrengthenShift sig c g (EUSum rs ts _ e) ins (TyUSum ku l de) =
+    case lookupShiftTyInv c ts l of
+        LookupShiftTyInv (Is t) Refl l0 -> case tyStrengthenShift sig c g e ins de of
+            StrengthenTy (Is te) eqe de0 -> case shiftTyInj c t te eqe of
+                Refl -> StrengthenTy (Is (TUnboxedSum rs ts)) Refl (TyUSum (kutupleTysStrengthenShift sig c g rs ts ins ku) l0 de0)
+tyStrengthenShift sig c g (ECaseUSum e r arms) ins (TyCaseUSum de ku kr armsOk) =
+    case tyStrengthenShift sig c g e ins de of
+        StrengthenTy (Is te) Refl de0 -> case unshiftTy c te Refl of
+            Refl -> case te of
+                TUnboxedSum rs ts -> case runtimeStrengthenShift sig c g r ins kr of
+                    StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                        StrengthenTy
+                            (Is r)
+                            Refl
+                            ( TyCaseUSum
+                                de0
+                                (kutupleTysStrengthenShift sig c g rs ts ins ku)
+                                kr0
+                                (usumAltsStrengthenShift sig c g rs ts (TTypeHead sr rr) r arms ins armsOk)
+                            )
 tyStrengthenShift sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is te) Refl de0 -> case te of
-            TPrim p ->
-                case shiftShiftTy (LEZero :: LE Zero c) r of
-                    Refl -> case tyStrengthenShift sig (Succ c) (ETerm (TPrim p) : g) def (InsS ins) df of
-                        StrengthenTy (Is rdef) eqdef df0 -> case shiftTyInj (Succ c) (shiftTy Zero r) rdef eqdef of
-                            Refl ->
-                                StrengthenTy
-                                    (Is r)
-                                    Refl
-                                    ( TyCaseLit
-                                        de0
-                                        (runtimeStrengthenShift sig c g r ins result)
-                                        valid
-                                        (litBranchesStrengthenShift sig (Succ c) (ETerm (TPrim p) : g) arms (shiftTy Zero r) (InsS ins) ds)
-                                        df0
-                                    )
+            TPrim p -> case runtimeStrengthenShift sig c g r ins result of
+                StrengthenRuntime _ _ _ result0 ->
+                    case shiftShiftTy (LEZero :: LE Zero c) r of
+                        Refl -> case tyStrengthenShift sig (Succ c) (ETerm (TPrim p) : g) def (InsS ins) df of
+                            StrengthenTy (Is rdef) eqdef df0 -> case shiftTyInj (Succ c) (shiftTy Zero r) rdef eqdef of
+                                Refl ->
+                                    StrengthenTy
+                                        (Is r)
+                                        Refl
+                                        ( TyCaseLit
+                                            de0
+                                            result0
+                                            valid
+                                            (litBranchesStrengthenShift sig (Succ c) (ETerm (TPrim p) : g) arms (shiftTy Zero r) (InsS ins) ds)
+                                            df0
+                                        )
 tyStrengthenShift sig c g (ECase q e r alts) ins (TyCase kq de l@(LookupAlg l' _) ka kr ok) =
     case kindStrengthenShift sig c g q ins kq of
         StrengthenKind (Is kqk) eqq kq0 -> case expectKMult c kqk eqq of
@@ -3931,18 +3962,19 @@ tyStrengthenShift sig c g (ECase q e r alts) ins (TyCase kq de l@(LookupAlg l' _
                             ShiftConSpineInv (Is ts) Refl spTe -> case tConSpineSound te spTe of
                                 Refl -> case algKinds sig l of
                                     Is ks -> case algConsVal sig l of
-                                        Is cs ->
-                                            StrengthenTy
-                                                (Is r)
-                                                Refl
-                                                ( TyCase
-                                                    kq0
-                                                    de0
-                                                    l
-                                                    (kargsStrengthenShift sig c g ts ks [] ins ka)
-                                                    (runtimeStrengthenShift sig c g r ins kr)
-                                                    (altsStrengthenShift sig c g q alts cs ts r ins ok)
-                                                )
+                                        Is cs -> case runtimeStrengthenShift sig c g r ins kr of
+                                            StrengthenRuntime (Is sr) (Is rr) Refl kr0 ->
+                                                StrengthenTy
+                                                    (Is r)
+                                                    Refl
+                                                    ( TyCase
+                                                        kq0
+                                                        de0
+                                                        l
+                                                        (kargsStrengthenShift sig c g ts ks [] ins ka)
+                                                        kr0
+                                                        (altsStrengthenShift sig c g q alts cs ts (TTypeHead sr rr) r ins ok)
+                                                    )
 tyStrengthenShift sig c g (ECaseR q i e co r alts) ins (TyCaseR kq de ki dco l@(LookupAlg l' _) ka kr ok) =
     case kindStrengthenShift sig c g q ins kq of
         StrengthenKind (Is kqk) eqq kq0 -> case expectKMult c kqk eqq of
@@ -3952,7 +3984,7 @@ tyStrengthenShift sig c g (ECaseR q i e co r alts) ins (TyCaseR kq de ki dco l@(
                         Is2 d ts' -> case shiftTConSpineInv c te (tConSpineConApp d ts') of
                             ShiftConSpineInv (Is ts) Refl spTe -> case tConSpineSound te spTe of
                                 Refl -> case kindStrengthenShift sig c g i ins ki of
-                                    StrengthenKind (Is ki0) eqki ki' -> case shiftKindInj c (KTy (tConApp d ts)) ki0 eqki of
+                                    StrengthenKind (Is ki0) eqki ki' -> case shiftKindInj c (kVal (tConApp d ts)) ki0 eqki of
                                         Refl -> case shiftReflect c e of
                                             Refl -> case coStrengthenShift sig c g co ins dco of
                                                 StrengthenCo (Is ci1) (Is ci2) eqc1 eqc2 dco0 ->
@@ -3997,9 +4029,8 @@ tyStrengthenShift sig c g (EFix a e) ins (TyFix ka de) =
 tyStrengthenShift sig c g (EAbsurd r co) ins (TyAbsurd dco ap kr) =
     case coStrengthenShift sig c g co ins dco of
         StrengthenCo (Is t1) (Is t2) Refl Refl dco0 ->
-            case kindStrengthenShift sig c g r ins kr of
-                StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
-                    Refl -> StrengthenTy (Is r) Refl (TyAbsurd dco0 (apartStrengthen c t1 t2 ap) kr0)
+            case runtimeStrengthenShift sig c g r ins kr of
+                StrengthenRuntime _ _ _ kr0 -> StrengthenTy (Is r) Refl (TyAbsurd dco0 (apartStrengthen c t1 t2 ap) kr0)
 tyStrengthenShift sig c g (ETy t) ins (TyIdxFamily l ka kr) = case t of
     TFam _ args -> case lookupVal sig l of
         Is (MkIdxFamilyDecl ks res _ _) -> case shiftRevTys c args of
@@ -4007,9 +4038,17 @@ tyStrengthenShift sig c g (ETy t) ins (TyIdxFamily l ka kr) = case t of
                 Refl -> case kindStrengthenShift sig c g (substParams (revTys args) res) ins kr of
                     StrengthenKind (Is kkr) eqr kr0 -> case expectKType c kkr eqr of
                         Refl -> StrengthenTy (Is (substParams (revTys args) res)) Refl (TyIdxFamily l (kargsStrengthenShift sig c g args ks [] ins ka) kr0)
+tyStrengthenShift sig c g (ETy t) ins (TyRepIndex iri hk) =
+    case kindStrengthenShift sig c g t ins hk of
+        StrengthenKind (Is (KTy (KClassVal h) a)) Refl hk0 ->
+            case shiftTyInj c typeHeadLifted h Refl of
+                Refl -> StrengthenTy (Is a) Refl (TyRepIndex (isRepIndexTyUnshift c t iri) hk0)
+        StrengthenKind (Is (KTy KClassSort _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
 tyStrengthenShift sig c g (ESizeOrdLam p body) ins (TySizeOrdLam sp kp (Is r) kr db) =
     case kindStrengthenShift sig c g p ins kp of
-        StrengthenKind (Is kpk) eqp kp0 -> case shiftKindInj c (KUnboxed ZeroBitRep) kpk eqp of
+        StrengthenKind (Is kpk) eqp kp0 -> case expectKZeroBit c kpk eqp of
             Refl -> case tyStrengthenShift sig (Succ c) (ESizeOrd p : g) body (InsS ins) db of
                 StrengthenTy (Is r1) eqr db0 -> case shiftOneSwap c r r1 eqr of
                     ShiftOneSwap (Is r0) Refl Refl -> case kindStrengthenShift sig c g r0 ins kr of
@@ -4043,13 +4082,13 @@ tyStrengthenShift sig c g (EDelay s i f body) ins (TyDelay kmf ki kf db) =
         StrengthenKind (Is kik) eqi ki0 -> case expectKSizeSort c s kik eqi of
             Refl -> case kindStrengthenShift sig c g f ins kf of
                 StrengthenKind (Is kfk) Refl kf0 -> case kfk of
-                    KFun mf kdom kres -> case shiftKindInj c (KTy TSize) kdom Refl of
+                    KFun mf kdom kres -> case shiftKindInj c (kVal TSize) kdom Refl of
                         Refl -> case expectKType (Succ c) kres Refl of
                             Refl -> case kindStrengthenShift sig c g mf ins kmf of
                                 StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
                                     Refl -> case tyStrengthenShift sig c g body ins db of
                                         StrengthenTy (Is tbody) Refl db0 -> case tbody of
-                                            TAll _ _ k0 b0 -> case shiftKindInj c (KTy TSize) k0 Refl of
+                                            TAll _ _ k0 b0 -> case shiftKindInj c (kVal TSize) k0 Refl of
                                                 Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
                                                     Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
                                                         Refl -> case shiftTyInj (Succ c) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero))) b0 Refl of
@@ -4058,7 +4097,7 @@ tyStrengthenShift sig c g (EForce j ev d0) ins (TyForce dd kj dev) =
     case tyStrengthenShift sig c g d0 ins dd of
         StrengthenTy (Is td) Refl dd0 -> case td of
             TDelayed s _ i f -> case kindStrengthenShift sig c g j ins kj of
-                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (KTy TSize) kjk eqj of
+                StrengthenKind (Is kjk) eqj kj0 -> case shiftKindInj c (kVal TSize) kjk eqj of
                     Refl -> case sizeOrdStrengthenShift sig c g ev ins dev of
                         StrengthenSizeOrd (Is p0) Refl dev0 -> case p0 of
                             TSizeLt _ j' i' -> case shiftTyInj c j j' Refl of
@@ -4072,28 +4111,67 @@ tyStrengthenShift sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
 tyStrengthenShift sig c g (ECloseCo tgt body) ins (TyCloseCo okTgt db) =
     case shiftCloseCoInftyTy c tgt of
         Refl -> case shiftCloseCoBodyTy c tgt of
-            Refl -> case tyStrengthenShift sig (Succ c) (EType (KTy TSize) : g) body (InsS ins) db of
+            Refl -> case tyStrengthenShift sig (Succ c) (EType (kVal TSize) : g) body (InsS ins) db of
                 StrengthenTy (Is tb) eqb db0 -> case shiftTyInj (Succ c) (closeCoBodyTy tgt) tb eqb of
                     Refl -> StrengthenTy (Is (closeCoInftyTy tgt)) Refl (TyCloseCo (closeCoTargetOkStrengthenShift sig c g tgt ins okTgt) db0)
+
+-- | Strengthen 'UTupleExprsOkM' past 'Insert'.
+utupleExprsStrengthenShift ::
+    forall m en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rs :: List Ty) (ts :: List Ty) (es :: List Expr) ->
+    Insert c en g g' ->
+    UTupleExprsOkM m sig g' (shiftTys c rs) (shiftTys c ts) (shiftEs c es) ->
+    UTupleExprsOkM m sig g rs ts es
+utupleExprsStrengthenShift _ _ _ [] [] [] _ UTupleNil = UTupleNil
+utupleExprsStrengthenShift sig c g (r : rs) (t : ts) (e : es) ins (UTupleCons kr kt de rest) =
+    case kindStrengthenShift sig c g r ins kr of
+        StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+            Refl -> case kindStrengthenShift sig c g t ins kt of
+                StrengthenKind (Is ktk) eqt kt0 -> case shiftKindInj c (kTypeRep r) ktk eqt of
+                    Refl -> case tyStrengthenShift sig c g e ins de of
+                        StrengthenTy (Is te) eqe de0 -> case shiftTyInj c t te eqe of
+                            Refl -> UTupleCons kr0 kt0 de0 (utupleExprsStrengthenShift sig c g rs ts es ins rest)
+utupleExprsStrengthenShift _ _ _ [] [] (_ : _) _ ok = case ok of {}
+utupleExprsStrengthenShift _ _ _ [] (_ : _) _ _ ok = case ok of {}
+utupleExprsStrengthenShift _ _ _ (_ : _) [] _ _ ok = case ok of {}
+utupleExprsStrengthenShift _ _ _ (_ : _) (_ : _) [] _ ok = case ok of {}
+
+-- | Strengthen 'USumAltsOkM' past 'Insert'.
+usumAltsStrengthenShift ::
+    forall m en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rs :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) (arms :: List Expr) ->
+    Insert c en g g' ->
+    USumAltsOkM m sig g' (shiftTys c rs) (shiftTys c ts) (shiftTy c hr) (shiftTy c r) (shiftEs c arms) ->
+    USumAltsOkM m sig g rs ts hr r arms
+usumAltsStrengthenShift _ _ _ [] [] _ _ [] _ USumAltsNil = USumAltsNil
+usumAltsStrengthenShift sig c g (rep : rs) (t : ts) hr r (arm : arms) ins (USumAltsCons da rest) =
+    case tyStrengthenShift sig c g arm ins da of
+        StrengthenTy (Is tarm) eq da0 ->
+            case shiftTyInj c (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType rep) hr t r) tarm eq of
+                Refl -> USumAltsCons da0 (usumAltsStrengthenShift sig c g rs ts hr r arms ins rest)
+usumAltsStrengthenShift _ _ _ [] [] _ _ (_ : _) _ ok = case ok of {}
+usumAltsStrengthenShift _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
+usumAltsStrengthenShift _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
+usumAltsStrengthenShift _ _ _ (_ : _) (_ : _) _ _ [] _ ok = case ok of {}
 
 -- | Strengthen 'AltsOk' past 'Insert'.
 altsStrengthenShift ::
     forall m en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     Insert c en g g' ->
-    AltsOkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r) ->
-    AltsOkM m sig g q alts cs ts r
-altsStrengthenShift _ _ _ _ [] [] _ _ _ AltsNil = AltsNil
-altsStrengthenShift sig c g q (alt : alts) (MkCon slots : cs) ts r ins (AltsCons smOk d ds) =
+    AltsOkM m sig g' (shiftTy c q) (shiftEs c alts) cs (shiftTys c ts) (shiftTy c hr) (shiftTy c r) ->
+    AltsOkM m sig g q alts cs ts hr r
+altsStrengthenShift _ _ _ _ [] [] _ _ _ _ AltsNil = AltsNil
+altsStrengthenShift sig c g q (alt : alts) (MkCon slots : cs) ts hr r ins (AltsCons smOk d ds) =
     case shiftRevTys c ts of
         Refl -> case shiftTyArgs c (revTys ts) of
             Refl -> case slotMultsUnshift c q slots (tyArgs (revTys ts)) smOk of
-                SlotMultsStr (Is pis) Refl smOk0 -> case shiftGAltTy c slots pis (revTys ts) r of
+                SlotMultsStr (Is pis) Refl smOk0 -> case shiftGAltTyH c slots pis (revTys ts) hr r of
                     Refl -> case tyStrengthenShift sig c g alt ins d of
-                        StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (galtTy slots pis (tyArgs (revTys ts)) r) talt eq of
-                            Refl -> AltsCons smOk0 d0 (altsStrengthenShift sig c g q alts cs ts r ins ds)
-altsStrengthenShift _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
-altsStrengthenShift _ _ _ _ [] (_ : _) _ _ _ ok = case ok of {}
+                        StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (galtTyH slots pis (tyArgs (revTys ts)) hr r) talt eq of
+                            Refl -> AltsCons smOk0 d0 (altsStrengthenShift sig c g q alts cs ts hr r ins ds)
+altsStrengthenShift _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
+altsStrengthenShift _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
 -- | Strengthen 'AltsROk' past 'Insert'.
 altsRStrengthenShift ::
@@ -4151,12 +4229,14 @@ slotsOkStrengthenShiftEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos)
                     case shiftTyInj c (substParamsD Zero env l) l0 eql of
                         Refl -> case shiftTyInj c (substParamsD Zero env rt) rt0 eqrt of
                             Refl -> SlotsEqR dk0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es env ins rest)
-slotsOkStrengthenShiftEnv sig c g (SField _ f : slots) xs kos (e : es) env ins (SlotsField de rest) =
+slotsOkStrengthenShiftEnv sig c g (SField _ f : slots) xs kos (e : es) env ins (SlotsField kf de rest) =
     case shiftParamsDTy Zero c env f of
-        Refl -> case shiftReflect c e of
-            Refl -> case tyStrengthenShift sig c g e ins de of
-                StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (substParamsD Zero env f) te eqe of
-                    Refl -> SlotsField de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
+        Refl -> case kindStrengthenShift sig c (relCtx g) (substParamsD Zero env f) (insertRel g ins) kf of
+            StrengthenKind (Is kfk) eqkf kf0 -> case expectKType c kfk eqkf of
+                Refl -> case shiftReflect c e of
+                    Refl -> case tyStrengthenShift sig c g e ins de of
+                        StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (substParamsD Zero env f) te eqe of
+                            Refl -> SlotsField kf0 de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 slotsOkStrengthenShiftEnv sig c g (SPrimField p : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (TPrim p) te eqe of
@@ -4200,18 +4280,21 @@ slotsOkStrengthenShift sig c g slots xs kos es env ins ok = case shiftTyArgs c e
 
 -- | Strengthen 'RuntimeType' past 'Insert'.
 runtimeStrengthenShift ::
-    forall en g'.
+    forall en g' h'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) ->
     Insert c en g g' ->
-    RuntimeType sig g' (shiftTy c t) ->
-    RuntimeType sig g t
-runtimeStrengthenShift sig c g t ins (LiftedResult hk) = case kindStrengthenShift sig c g t ins hk of
-    StrengthenKind (Is kk) eq hk0 -> case expectKType c kk eq of
-        Refl -> LiftedResult hk0
-runtimeStrengthenShift sig c g (TSolo a) ins (SoloResult ka) = case kindStrengthenShift sig c g a ins ka of
-    StrengthenKind (Is ak) eq ka0 -> case expectKType c ak eq of
-        Refl -> SoloResult ka0
-runtimeStrengthenShift _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
+    RuntimeType sig g' h' (shiftTy c t) ->
+    StrengthenRuntime sig c g t h'
+runtimeStrengthenShift sig c g t ins (RuntimeType kr ka) =
+    case kindStrengthenShift sig c g t ins ka of
+        StrengthenKind (Is (KTy KClassSort h0)) Refl ka0 -> case unshiftTy c h0 Refl of
+            Refl -> case h0 of
+                TTypeHead s rep -> case kindStrengthenShift sig c g rep ins kr of
+                    StrengthenKind (Is krk) eqr kr0 -> case expectKRep c krk eqr of
+                        Refl -> StrengthenRuntime (Is s) (Is rep) Refl (RuntimeType kr0 ka0)
+        StrengthenKind (Is (KTy (KClassVal _) _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
+        StrengthenKind (Is (KCoFun _ _ _)) eq _ -> case eq of {}
 
 -- | Strengthen 'LitBranches' past 'Insert'.
 litBranchesStrengthenShift ::
@@ -4280,20 +4363,25 @@ wfEntryStrengthenShift ::
     WfEntry sig g' (shiftEntry c en) ->
     WfEntry sig g en
 wfEntryStrengthenShift sig c g (EType k) ins (TypeEntry wk) = TypeEntry (wfKindStrengthenShift sig c g k ins wk)
-wfEntryStrengthenShift sig c g (ETerm a) ins (TermEntry ka) = TermEntry (runtimeStrengthenShift sig c g a ins ka)
-wfEntryStrengthenShift sig c g (ERet a) ins (RetEntry ka) = RetEntry (runtimeStrengthenShift sig c g a ins ka)
-wfEntryStrengthenShift sig c g (ETypeR a) ins (RelevantEntry ka) = RelevantEntry (runtimeStrengthenShift sig c g a ins ka)
+wfEntryStrengthenShift sig c g (ETerm a) ins (TermEntry (SomeRuntimeType ka)) = case runtimeStrengthenShift sig c g a ins ka of
+    StrengthenRuntime _ _ _ ka0 -> TermEntry (SomeRuntimeType ka0)
+wfEntryStrengthenShift sig c g (ERet a) ins (RetEntry (SomeRuntimeType ka)) = case runtimeStrengthenShift sig c g a ins ka of
+    StrengthenRuntime _ _ _ ka0 -> RetEntry (SomeRuntimeType ka0)
+wfEntryStrengthenShift sig c g (ETypeR a) ins (RelevantEntry (SomeRuntimeType ka)) = case runtimeStrengthenShift sig c g a ins ka of
+    StrengthenRuntime _ _ _ ka0 -> RelevantEntry (SomeRuntimeType ka0)
 wfEntryStrengthenShift sig c g (ECoer a b) ins (NomEntry ka kb) =
     case kindStrengthenShift sig c g a ins ka of
         StrengthenKind _ Refl ka0 -> case kindStrengthenShift sig c g b ins kb of
             StrengthenKind _ Refl kb0 -> NomEntry ka0 kb0
-wfEntryStrengthenShift sig c g (ECoerR a b) ins (RepEntry ka kb) =
-    RepEntry (kindStrengthenShiftEq sig c g a KType ins ka) (kindStrengthenShiftEq sig c g b KType ins kb)
-wfEntryStrengthenShift _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+wfEntryStrengthenShift sig c g (ECoerR a b) ins (RepEntry ra rb) =
+    case runtimeStrengthenShift sig c g a ins ra of
+        StrengthenRuntime (Is s1) (Is r1) Refl ra0 -> case runtimeStrengthenShift sig c g b ins rb of
+            StrengthenRuntime (Is s2) (Is r2) eq rb0 -> case shiftTyInj c (TTypeHead s1 r1) (TTypeHead s2 r2) eq of
+                Refl -> RepEntry ra0 rb0
 wfEntryStrengthenShift sig c g (ESizeOrd p) ins (SizeOrdEntry sp kp) =
-    SizeOrdEntry (isSizeOrdPredUnshift c p sp) (kindStrengthenShiftEq sig c g p (KUnboxed ZeroBitRep) ins kp)
+    SizeOrdEntry (isSizeOrdPredUnshift c p sp) (kindStrengthenShiftEq sig c g p (kConstraintRep (TRepTuple [])) ins kp)
 wfEntryStrengthenShift sig c g (ESizeSub a b) ins (SizeSubEntry ka kb) =
-    SizeSubEntry (kindStrengthenShiftEq sig c g a KType ins ka) (kindStrengthenShiftEq sig c g b KType ins kb)
+    SizeSubEntry (kindStrengthenShiftEq sig c g a kType ins ka) (kindStrengthenShiftEq sig c g b kType ins kb)
 
 -- | Lemma C.11 part 6: 'WfCtx' strengthens past any 'Insert' (dropping an unused entry).
 wfCtxStrengthen ::
@@ -4413,40 +4501,9 @@ data FieldStepFrom sig g ord es where
 
 -- | Invert @TPrim p :~: shiftTy c u@.
 expectTPrim :: forall (p :: PrimTy). foreach (c :: Nat) (u :: Ty) -> TPrim p :~: shiftTy c u -> u :~: TPrim p
-expectTPrim _ (TPrim _) Refl = Refl
-expectTPrim _ (TSolo _) eq = case eq of {}
-expectTPrim _ (TVar _) eq = case eq of {}
-expectTPrim _ TMatchability eq = case eq of {}
-expectTPrim _ TMultiplicity eq = case eq of {}
-expectTPrim _ TMultOne eq = case eq of {}
-expectTPrim _ TMultMany eq = case eq of {}
-expectTPrim _ (TMultMul _ _) eq = case eq of {}
-expectTPrim _ TSize eq = case eq of {}
-expectTPrim _ TExtSize eq = case eq of {}
-expectTPrim _ TSize0 eq = case eq of {}
-expectTPrim _ (TSizeUp _) eq = case eq of {}
-expectTPrim _ (TSizeMax _ _) eq = case eq of {}
-expectTPrim _ (TSizeFin _) eq = case eq of {}
-expectTPrim _ TSizeInfty eq = case eq of {}
-expectTPrim _ (TSizeLt _ _ _) eq = case eq of {}
-expectTPrim _ (TSizeLe _ _ _) eq = case eq of {}
-expectTPrim _ (TSizeSub _ _) eq = case eq of {}
-expectTPrim _ (TDelayed _ _ _ _) eq = case eq of {}
-expectTPrim _ (TSizeArr _ _) eq = case eq of {}
-expectTPrim _ (THidden _) eq = case eq of {}
-expectTPrim _ (TArr _ _ _ _ _) eq = case eq of {}
-expectTPrim _ (TAll _ _ _ _) eq = case eq of {}
-expectTPrim _ (TExists _ _ _) eq = case eq of {}
-expectTPrim _ (TPi _ _ _ _ _) eq = case eq of {}
-expectTPrim _ (TCoArr _ _ _ _ _) eq = case eq of {}
-expectTPrim _ (TCoArrR _ _ _) eq = case eq of {}
-expectTPrim _ (TFam _ _) eq = case eq of {}
-expectTPrim _ (TCon _) eq = case eq of {}
-expectTPrim _ (TApp _ _) eq = case eq of {}
-expectTPrim _ (TCast _ _) eq = case eq of {}
-expectTPrim _ (TCApp _ _) eq = case eq of {}
-expectTPrim _ (TPro _ _ _ _) eq = case eq of {}
-expectTPrim _ (TTm _) eq = case eq of {}
+expectTPrim c u Refl = case unshiftTy c u Refl of
+    Refl -> case u of
+        TPrim _ -> Refl
 
 -- | 'IsCloseCoVal' strengthens past a shift.
 isCloseCoValUnshift :: foreach (c :: Nat) (tgt :: CloseCoTarget) -> IsCloseCoVal (shiftCloseCoTarget c tgt) -> IsCloseCoVal tgt
@@ -4499,6 +4556,8 @@ valueStrengthenShift _ _ _ (ESizeSubLam _ _ _) _ VSizeSubLam = VSizeSubLam
 valueStrengthenShift _ _ _ (EDelay _ _ _ _) _ VDelay = VDelay
 valueStrengthenShift _ c _ (ECon _ _ _ _ _ _ es) _ (VCon ready) = VCon (readyUnshift c es ready)
 valueStrengthenShift _ _ _ (ESolo _) _ VSolo = VSolo
+valueStrengthenShift _ _ _ (EUTuple _ _ _) _ VUTuple = VUTuple
+valueStrengthenShift _ _ _ (EUSum _ _ _ _) _ VUSum = VUSum
 valueStrengthenShift _ _ _ (ECaseSolo _ _) _ v = case v of {}
 valueStrengthenShift _ _ _ (ELit _) _ VLit = VLit
 valueStrengthenShift sig c g (EPack _ _ payload) ins (VPack vp) = VPack (valueStrengthenShift sig c g payload ins vp)
@@ -4507,10 +4566,14 @@ valueStrengthenShift sig c g (ESubMult v sc) ins (VSubMult eq vv) = case isAtomS
 valueStrengthenShift sig c g (ECoerceSize v sc) ins (VCoerceSize eq vv) = case isAtomSizeSubShift c sc of
     Refl -> VCoerceSize eq (valueStrengthenShift sig c g v ins vv)
 valueStrengthenShift sig c g (ECloseCo tgt v) ins (VCloseCo icv vv) =
-    VCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv)
+    VCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v (InsS ins) vv)
 valueStrengthenShift sig c g (ECastR body rco) ins (VCastR crv) = VCastR (castRValStrengthenShift sig c g body rco ins crv)
 valueStrengthenShift _ _ _ (EVar _) _ val = case val of {}
 valueStrengthenShift _ _ _ (EIntAdd _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EPrimOp1 _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EPrimOp2 _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECaseUTuple _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECaseUSum _ _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (EApp _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (ETApp _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (ECoApp _ _) _ val = case val of {}
@@ -4555,6 +4618,8 @@ castRValStrengthenShift sig c g v rco ins crv = case crv of
     CRVSizeInfty -> case unshiftE c v Refl of Refl -> CRVSizeInfty
     CRVDelay -> case unshiftE c v Refl of Refl -> CRVDelay
     CRVSolo -> case unshiftE c v Refl of Refl -> CRVSolo
+    CRVUTuple -> case unshiftE c v Refl of Refl -> CRVUTuple
+    CRVUSum -> case unshiftE c v Refl of Refl -> CRVUSum
     CRVLit -> case unshiftE c v Refl of Refl -> CRVLit
     CRVPack vp -> case unshiftE c v Refl of
         Refl -> case v of
@@ -4570,7 +4635,7 @@ castRValStrengthenShift sig c g v rco ins crv = case crv of
     CRVCloseCo icv vv -> case unshiftE c v Refl of
         Refl -> case v of
             ECloseCo tgt v0 ->
-                CRVCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v0 (InsS ins) vv)
+                CRVCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v0 (InsS ins) vv)
     CRVNew ready neq drco eq -> case unshiftE c v Refl of
         Refl -> case v of
             ECon _ _ _ _ _ _ es -> case rcoStrengthenShift sig c g rco ins drco of
@@ -4893,29 +4958,19 @@ stepStrengthenCore sig c g e ins st = case st of
                 StepFrom
                     (ECastR (EApp (ESubMult v sc) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x))
                     (SPushRAppSM (funSubMultUnshift c sc fsm) (valueStrengthenShift sig c g v ins vv))
-    SPushRTApp drco -> case unshiftE c e Refl of
-        Refl -> case e of
-            ETApp (ECastR (ETLam tm KType b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
-                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
-                    Refl -> case unshiftTy c u10 Refl of
-                        Refl -> case u10 of
-                            TAll _ _ KType _ -> case eq2 of
-                                Refl -> case unshiftTy c u20 Refl of
-                                    Refl -> case u20 of
-                                        TAll _ _ KType _ ->
-                                            StepFrom (ECastR (ETApp (ETLam tm KType b) t) (RCoInst rco t)) (SPushRTApp drco0)
     SPushRTAppK drco -> case unshiftE c e Refl of
         Refl -> case e of
-            ETApp (ECastR (ETLam tm (KTy a) b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
+            ETApp (ECastR (ETLam tm (KTy (KClassVal h1) a) b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
                 StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
                     Refl -> case unshiftTy c u10 Refl of
                         Refl -> case u10 of
-                            TAll _ _ (KTy a0) _ -> case shiftTyInj c a a0 Refl of
-                                Refl -> case eq2 of
-                                    Refl -> case unshiftTy c u20 Refl of
-                                        Refl -> case u20 of
-                                            TAll _ _ (KTy _) _ ->
-                                                StepFrom (ECastR (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppK drco0)
+                            TAll _ _ (KTy (KClassVal h10) a0) _ -> case shiftTyInj c h1 h10 Refl of
+                                Refl -> case shiftTyInj c a a0 Refl of
+                                    Refl -> case eq2 of
+                                        Refl -> case unshiftTy c u20 Refl of
+                                            Refl -> case u20 of
+                                                TAll _ _ (KTy (KClassVal _) _) _ ->
+                                                    StepFrom (ECastR (ETApp (ETLam tm (KTy (KClassVal h1) a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppK drco0)
     SPushRTAppArr shk drco -> case unshiftE c e Refl of
         Refl -> case e of
             ETApp (ECastR (ETLam tm k1 b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
@@ -4930,33 +4985,21 @@ stepStrengthenCore sig c g e ins st = case st of
                                                 StepFrom
                                                     (ECastR (ETApp (ETLam tm k1 b) (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t))
                                                     (SPushRTAppArr (sameHigherKindUnshift c k1 k20 shk) drco0)
-    SPushRTAppSM vv drco -> case unshiftE c e Refl of
-        Refl -> case e of
-            ETApp (ECastR (ESubMult v (SMCoAll tm mf KType sc)) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
-                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
-                    Refl -> case unshiftTy c u10 Refl of
-                        Refl -> case u10 of
-                            TAll _ _ KType _ -> case eq2 of
-                                Refl -> case unshiftTy c u20 Refl of
-                                    Refl -> case u20 of
-                                        TAll _ _ KType _ ->
-                                            StepFrom
-                                                (ECastR (ETApp (ESubMult v (SMCoAll tm mf KType sc)) t) (RCoInst rco t))
-                                                (SPushRTAppSM (valueStrengthenShift sig c g v ins vv) drco0)
     SPushRTAppKSM vv drco -> case unshiftE c e Refl of
         Refl -> case e of
-            ETApp (ECastR (ESubMult v (SMCoAll tm mf (KTy a) sc)) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
+            ETApp (ECastR (ESubMult v (SMCoAll tm mf (KTy (KClassVal h1) a) sc)) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
                 StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
                     Refl -> case unshiftTy c u10 Refl of
                         Refl -> case u10 of
-                            TAll _ _ (KTy a0) _ -> case shiftTyInj c a a0 Refl of
-                                Refl -> case eq2 of
-                                    Refl -> case unshiftTy c u20 Refl of
-                                        Refl -> case u20 of
-                                            TAll _ _ (KTy _) _ ->
-                                                StepFrom
-                                                    (ECastR (ETApp (ESubMult v (SMCoAll tm mf (KTy a) sc)) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t))
-                                                    (SPushRTAppKSM (valueStrengthenShift sig c g v ins vv) drco0)
+                            TAll _ _ (KTy (KClassVal h10) a0) _ -> case shiftTyInj c h1 h10 Refl of
+                                Refl -> case shiftTyInj c a a0 Refl of
+                                    Refl -> case eq2 of
+                                        Refl -> case unshiftTy c u20 Refl of
+                                            Refl -> case u20 of
+                                                TAll _ _ (KTy (KClassVal _) _) _ ->
+                                                    StepFrom
+                                                        (ECastR (ETApp (ESubMult v (SMCoAll tm mf (KTy (KClassVal h1) a) sc)) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t))
+                                                        (SPushRTAppKSM (valueStrengthenShift sig c g v ins vv) drco0)
     SPushRTAppArrSM vv shk drco -> case unshiftE c e Refl of
         Refl -> case e of
             ETApp (ECastR (ESubMult v (SMCoAll tm mf k1 sc)) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
@@ -5001,6 +5044,10 @@ stepStrengthenCore sig c g e ins st = case st of
             ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u -> StepFrom u SCaseMatchCastU
     SCastSolo -> case unshiftE c e Refl of
         Refl -> case e of ECast (ESolo field) co -> StepFrom (ECastR (ESolo field) (RCoSub co)) SCastSolo
+    SCastUTuple -> case unshiftE c e Refl of
+        Refl -> case e of ECast (EUTuple rs ts es) co -> StepFrom (ECastR (EUTuple rs ts es) (RCoSub co)) SCastUTuple
+    SCastUSum -> case unshiftE c e Refl of
+        Refl -> case e of ECast (EUSum rs ts i payload) co -> StepFrom (ECastR (EUSum rs ts i payload) (RCoSub co)) SCastUSum
     SCaseSolo -> case unshiftE c e Refl of
         Refl -> case e of ECaseSolo (ESolo field) arm -> StepFrom (EApp arm field) SCaseSolo
     SCaseSoloScrut s -> case unshiftE c e Refl of
@@ -5036,6 +5083,86 @@ stepStrengthenCore sig c g e ins st = case st of
     SIntAddValues -> case unshiftE c e Refl of
         Refl -> case e of
             EIntAdd w (ELit (LInt a)) (ELit (LInt b)) -> StepFrom (ELit (LInt (addMachineInt w a b))) SIntAddValues
+    SPrimOp1Arg (FieldReduces s) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp1 w op a -> case stepStrengthenCore sig c g a ins s of
+                StepFrom a0 s0 -> StepFrom (EPrimOp1 w op a0) (SPrimOp1Arg (FieldReduces s0))
+    SPrimOp1Arg (FieldDropsCast d) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp1 w op (ECastR (ELit l) r) -> case rcoStrengthenShift sig c g r ins d of
+                StrengthenRCo (Is u1) (Is u2) eq1 eq2 d0 -> case expectTPrim c u1 eq1 of
+                    Refl -> case expectTPrim c u2 eq2 of
+                        Refl -> StepFrom (EPrimOp1 w op (ELit l)) (SPrimOp1Arg (FieldDropsCast d0))
+    SPrimOp1Val eq -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp1 w op (ELit l) -> case evalPrimOp1Lit w op l of
+                Just res -> case eq of Refl -> StepFrom (ELit res) (SPrimOp1Val Refl)
+                Nothing -> case eq of {}
+    SPrimOp2Left (FieldReduces s) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp2 w op a b -> case stepStrengthenCore sig c g a ins s of
+                StepFrom a0 s0 -> StepFrom (EPrimOp2 w op a0 b) (SPrimOp2Left (FieldReduces s0))
+    SPrimOp2Left (FieldDropsCast d) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp2 w op (ECastR (ELit l) r) b -> case rcoStrengthenShift sig c g r ins d of
+                StrengthenRCo (Is u1) (Is u2) eq1 eq2 d0 -> case expectTPrim c u1 eq1 of
+                    Refl -> case expectTPrim c u2 eq2 of
+                        Refl -> StepFrom (EPrimOp2 w op (ELit l) b) (SPrimOp2Left (FieldDropsCast d0))
+    SPrimOp2Right (FieldReduces s) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp2 w op (ELit l) b -> case stepStrengthenCore sig c g b ins s of
+                StepFrom b0 s0 -> StepFrom (EPrimOp2 w op (ELit l) b0) (SPrimOp2Right (FieldReduces s0))
+    SPrimOp2Right (FieldDropsCast d) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp2 w op (ELit l1) (ECastR (ELit l2) r) -> case rcoStrengthenShift sig c g r ins d of
+                StrengthenRCo (Is u1) (Is u2) eq1 eq2 d0 -> case expectTPrim c u1 eq1 of
+                    Refl -> case expectTPrim c u2 eq2 of
+                        Refl -> StepFrom (EPrimOp2 w op (ELit l1) (ELit l2)) (SPrimOp2Right (FieldDropsCast d0))
+    SPrimOp2Val eq -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrimOp2 w op (ELit l1) (ELit l2) -> case evalPrimOp2Lit w op l1 l2 of
+                Just res -> case eq of Refl -> StepFrom (ELit res) (SPrimOp2Val Refl)
+                Nothing -> case eq of {}
+    SCaseUTupleScrut s -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUTuple scrut r arm -> case stepStrengthenCore sig c g scrut ins s of
+                StepFrom scrut0 s0 -> StepFrom (ECaseUTuple scrut0 r arm) (SCaseUTupleScrut s0)
+    SCaseUTuple -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUTuple (EUTuple _ _ es) _ arm -> StepFrom (applyArgs arm es) SCaseUTuple
+    SCaseUTupleCast drco sl -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUTuple (ECastR (EUTuple rs1 ts1 es) rco) _ arm -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) Refl Refl drco0 -> case unshiftTy c u10 Refl of
+                    Refl -> case u10 of
+                        TUnboxedTuple rs10 ts10 -> case shiftTysInj c rs1 rs10 Refl of
+                            Refl -> case shiftTysInj c ts1 ts10 Refl of
+                                Refl -> case unshiftTy c u20 Refl of
+                                    Refl -> case u20 of
+                                        TUnboxedTuple _ ts20 ->
+                                            StepFrom
+                                                (applyArgs arm (castUTupleElems Zero rco es))
+                                                (SCaseUTupleCast drco0 (sameLenTysUnshift c ts10 ts20 sl))
+    SCaseUSumScrut s -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUSum scrut r arms -> case stepStrengthenCore sig c g scrut ins s of
+                StepFrom scrut0 s0 -> StepFrom (ECaseUSum scrut0 r arms) (SCaseUSumScrut s0)
+    SCaseUSum l -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUSum (EUSum _ _ _ payload) _ arms -> case lookupShiftEInv c arms l of
+                LookupShiftEInv (Is arm) Refl l0 -> StepFrom (EApp arm payload) (SCaseUSum l0)
+    SCaseUSumCast drco l -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseUSum (ECastR (EUSum rs1 ts1 i payload) rco) _ arms -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) Refl Refl drco0 -> case unshiftTy c u10 Refl of
+                    Refl -> case u10 of
+                        TUnboxedSum rs10 ts10 -> case shiftTysInj c rs1 rs10 Refl of
+                            Refl -> case shiftTysInj c ts1 ts10 Refl of
+                                Refl -> case unshiftTy c u20 Refl of
+                                    Refl -> case u20 of
+                                        TUnboxedSum _ _ -> case lookupShiftEInv c arms l of
+                                            LookupShiftEInv (Is arm) Refl l0 ->
+                                                StepFrom (EApp arm (ECastR payload (RCoUSumElem i rco))) (SCaseUSumCast drco0 l0)
     SCaseLitScrut st1 -> case unshiftE c e Refl of
         Refl -> case e of
             ECaseLit a r ks arms def -> case stepStrengthenCore sig c g a ins st1 of
@@ -5095,7 +5222,7 @@ stepStrengthenCore sig c g e ins st = case st of
             ECast (ECloseCo tgt v) co ->
                 StepFrom
                     (ECastR (ECloseCo tgt v) (RCoSub co))
-                    (SCastCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
+                    (SCastCloseCo (isCloseCoValUnshift c tgt icv) (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v (InsS ins) vv))
     SSizeOrdBeta -> case unshiftE c e Refl of
         Refl -> case e of
             ESizeOrdApp (ESizeOrdLam _ b) ev -> StepFrom (substE Zero (sizeOrdRepl ev) b) SSizeOrdBeta
@@ -5177,7 +5304,7 @@ stepStrengthenCore sig c g e ins st = case st of
                 StepFrom (ECoerceSize (EApp v (ECoerceSize arg s1)) s2) (SCoerceSizeAppFun (valueStrengthenShift sig c g v ins vv))
     SCloseCoCong st1 -> case unshiftE c e Refl of
         Refl -> case e of
-            ECloseCo tgt body -> case stepStrengthenCore sig (Succ c) (EType (KTy TSize) : g) body (InsS ins) st1 of
+            ECloseCo tgt body -> case stepStrengthenCore sig (Succ c) (EType (kVal TSize) : g) body (InsS ins) st1 of
                 StepFrom body0 st0 -> StepFrom (ECloseCo tgt body0) (SCloseCoCong st0)
     SCloseCoCon ready lp pma -> case unshiftE c e Refl of
         Refl -> case e of
@@ -5193,13 +5320,13 @@ stepStrengthenCore sig c g e ins st = case st of
             EForce j _ (ECloseCo (CCTDelay _ _) v) ->
                 StepFrom
                     (EForce j (SOrdFinLt (SOrdUpLt j)) (substE Zero (typeRepl (TSizeUp j)) v))
-                    (SForceCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
+                    (SForceCloseCo (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v (InsS ins) vv))
     SAppCloseCo vv -> case unshiftE c e Refl of
         Refl -> case e of
             EApp (ECloseCo (CCTArr _ _ _ _ tgt) v) arg ->
                 StepFrom
                     (ECloseCo tgt (EApp v (shiftE Zero arg)))
-                    (SAppCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
+                    (SAppCloseCo (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v (InsS ins) vv))
     SPushRAppCS vv -> case unshiftE c e Refl of
         Refl -> case e of
             EApp (ECastR (ECoerceSize v sc@(SubFun _ _ _ _ _)) rco) x ->
@@ -5211,7 +5338,7 @@ stepStrengthenCore sig c g e ins st = case st of
             EApp (ECastR (ECloseCo tgt@(CCTArr _ _ _ _ _) v) rco) x ->
                 StepFrom
                     (ECastR (EApp (ECloseCo tgt v) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x))
-                    (SPushRAppCloseCo (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v (InsS ins) vv))
+                    (SPushRAppCloseCo (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v (InsS ins) vv))
     SPushRSizeOrdAppLt drco -> case unshiftE c e Refl of
         Refl -> case e of
             ESizeOrdApp (ECastR (ESizeOrdLam (TSizeLt s i1 j1) b) rco) ev -> case rcoStrengthenShift sig c g rco ins drco of
@@ -5266,7 +5393,7 @@ stepStrengthenCore sig c g e ins st = case st of
                                 ECloseCo (CCTDelay _ _) v0 ->
                                     StepFrom
                                         (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
-                                        (SPushRForce (DVCloseCoDelay (valueStrengthenShift sig (Succ c) (EType (KTy TSize) : g) v0 (InsS ins) vv)) drco0)
+                                        (SPushRForce (DVCloseCoDelay (valueStrengthenShift sig (Succ c) (EType (kVal TSize) : g) v0 (InsS ins) vv)) drco0)
 
 -- | Lemma C.11 part 7 (shifted form): a contextual step from @shiftE c e@ comes from a step from @e@.
 stepStrengthenShift ::

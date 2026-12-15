@@ -182,6 +182,7 @@ import DHCore.Dep.Logical.Typing (
     LogicalKArgs (..),
     LogicalKind (..),
     LogicalRuntimeType (..),
+    LogicalRuntimeTypeH (..),
     LogicalSlotsOk (..),
     LogicalWfIdxKind (..),
     LogicalWfSig (..),
@@ -225,14 +226,19 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
+    KType,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo,
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (TAll, TCoArr, TCoArrR, TCon, TMatchability, TPi, TPrim, TVar),
+    TypeHeadLifted,
     altTy (..),
     instCo (..),
     instRCo (..),
@@ -240,6 +246,7 @@ import DHCore.Dep.Syntax (
     instTy (..),
     lowerTy (..),
     matchFlagTag (..),
+    primRepTy (..),
     reflect (..),
     revTys (..),
     shiftTy (..),
@@ -247,6 +254,7 @@ import DHCore.Dep.Syntax (
     tConApp (..),
     tConSpine (..),
     tyArgs (..),
+    typeHeadLifted,
  )
 import DHCore.Dep.Syntax qualified as S
 import DHCore.Dep.Typing (
@@ -573,11 +581,11 @@ appendSnocAssoc (_ : pref) x suf = case appendSnocAssoc pref x suf of Refl -> Re
 type AllIndexKinds :: List Kind -> Type
 data AllIndexKinds ks where
     AIKNil :: AllIndexKinds []
-    AIKCons :: AllIndexKinds ks -> AllIndexKinds (KTy a : ks)
+    AIKCons :: AllIndexKinds ks -> AllIndexKinds (KTy (KClassVal h) a : ks)
 
 checkAllIndexKinds :: foreach (ks :: List Kind) -> Maybe (AllIndexKinds ks)
 checkAllIndexKinds [] = Just AIKNil
-checkAllIndexKinds (KTy _ : ks) = case checkAllIndexKinds ks of
+checkAllIndexKinds (KTy (KClassVal _) _ : ks) = case checkAllIndexKinds ks of
     Just rest -> Just (AIKCons rest)
     Nothing -> Nothing
 checkAllIndexKinds (_ : _) = Nothing
@@ -588,7 +596,7 @@ allIndexKindsNoTypeVarAcc ::
     AllIndexKinds ks ->
     NoTypeVarCtx (paramCtxAcc acc ks)
 allIndexKindsNoTypeVarAcc _ [] ntv AIKNil = ntv
-allIndexKindsNoTypeVarAcc acc (KTy a : ks) ntv (AIKCons rest) = allIndexKindsNoTypeVarAcc (EType (KTy a) : acc) ks (NTVTypeIdx ntv) rest
+allIndexKindsNoTypeVarAcc acc (KTy (KClassVal h) a : ks) ntv (AIKCons rest) = allIndexKindsNoTypeVarAcc (EType (KTy (KClassVal h) a) : acc) ks (NTVTypeIdx ntv) rest
 
 allIndexKindsNoTypeVar :: foreach (ks :: List Kind) -> AllIndexKinds ks -> NoTypeVarCtx (paramCtx ks)
 allIndexKindsNoTypeVar ks = allIndexKindsNoTypeVarAcc [] ks NTVNil
@@ -597,13 +605,13 @@ allIndexKindsNoTypeVar ks = allIndexKindsNoTypeVarAcc [] ks NTVNil
 type AllErasedSlots :: List Slot -> Type
 data AllErasedSlots slots where
     AESNil :: AllErasedSlots []
-    AESExIdx :: AllErasedSlots slots -> AllErasedSlots (SEx (KTy a) : slots)
+    AESExIdx :: AllErasedSlots slots -> AllErasedSlots (SEx (KTy (KClassVal h) a) : slots)
     AESEq :: AllErasedSlots slots -> AllErasedSlots (SEq k1 k2 eq : slots)
     AESEqR :: AllErasedSlots slots -> AllErasedSlots (SEqR eq : slots)
 
 checkAllErasedSlots :: foreach (slots :: List Slot) -> Maybe (AllErasedSlots slots)
 checkAllErasedSlots [] = Just AESNil
-checkAllErasedSlots (SEx (KTy _) : rest) = case checkAllErasedSlots rest of
+checkAllErasedSlots (SEx (KTy (KClassVal _) _) : rest) = case checkAllErasedSlots rest of
     Just r -> Just (AESExIdx r)
     Nothing -> Nothing
 checkAllErasedSlots (SEq _ _ _ : rest) = case checkAllErasedSlots rest of
@@ -676,7 +684,7 @@ data WrapSlotsOk sig rt tbl d slots inner where
         WrapSlotsOk sig rt tbl d (SField mp f : post) inner
     WSOExIdx ::
         WrapSlotsOk sig rt tbl d rest inner ->
-        WrapSlotsOk sig rt tbl d (SEx (KTy a) : rest) inner
+        WrapSlotsOk sig rt tbl d (SEx (KTy (KClassVal h) a) : rest) inner
     WSOEq ::
         WrapSlotsOk sig rt tbl d rest inner ->
         WrapSlotsOk sig rt tbl d (SEq k1 k2 eq : rest) inner
@@ -939,8 +947,8 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         SystemTFragmentCore allowFix sig rt tbl modes g (EApp f arg) ty descB
     STF_TLamIdx ::
         Is (descB :: SysTTyDesc) ->
-        SystemTFragmentCore allowFix sig rt tbl (VMIrrel : modes) (EType (KTy k) : g) body b descB ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ETLam tm (KTy k) body) ty (TDBox descB)
+        SystemTFragmentCore allowFix sig rt tbl (VMIrrel : modes) (EType (KTy (KClassVal h) k) : g) body b descB ->
+        SystemTFragmentCore allowFix sig rt tbl modes g (ETLam tm (KTy (KClassVal h) k) body) ty (TDBox descB)
     STF_TAppIdx ::
         Is (descB :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g f fTy (TDBox descB) ->
@@ -3197,7 +3205,7 @@ recognizeLogicalKind0 = checkLogicalKind0
 -- | Recognize a Level-0 'LogicalRuntimeType' derivation from kernel 'RuntimeType'.
 recognizeLogicalRuntime0 ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
-    RuntimeType sig g t ->
+    RuntimeType sig g hr t ->
     Maybe (LogicalRuntimeType sig g L0 t)
 recognizeLogicalRuntime0 sig g t = checkLogicalRuntimeType sig g L0 t
 
@@ -3229,7 +3237,7 @@ weakenRuntime sig ent g b a (Just (LLiftedResult lk)) Refl =
     case recognizeLogicalKind0 sig (ent : g) a (kindWk sig Zero g b InsZ (logicalToHasKind sig lk)) of
         Nothing -> Nothing
         Just lk' -> Just (LLiftedResult lk')
-weakenRuntime _ _ _ _ _ (Just LPrimitiveResult) Refl = Just LPrimitiveResult
+weakenRuntime _ _ _ _ _ (Just (LPrimitiveResult ip)) Refl = Just (LPrimitiveResult ip)
 
 weakenLogicalKind0 ::
     foreach (sig :: Sig) (ent :: Entry) (g :: List Entry) (b :: Ty) (a :: Ty) ->
@@ -3252,7 +3260,8 @@ lookupCtxTermKind sig (ent : rest) Zero a cko EHere = case cko of
             case recognizeLogicalKind0 sig (ETerm a0 : rest) a (kindWk sig Zero rest a0 InsZ ka) of
                 Nothing -> Nothing
                 Just lka -> Just (LLiftedResult lka)
-    CKOTermPrim _ -> Just LPrimitiveResult
+    CKOTermPrim _ -> case a of
+        TPrim p -> Just (LPrimitiveResult (Is p))
 lookupCtxTermKind sig (ent : rest) (Succ x) a cko (EThere l) =
     case lookupEntryVal rest x l of
         Is (ETerm b) -> case cko of
@@ -3310,7 +3319,7 @@ recognizeLogicalSlotsWithCtx ::
     SlotsOk sig g slots xs kos es env ->
     Maybe (LogicalSlotsOk sig g slots xs kos es env)
 recognizeLogicalSlotsWithCtx _ _ [] [] [] [] _ _ SlotsNil = Just LSlotsNil
-recognizeLogicalSlotsWithCtx sig g (SEx (KTy _) : slots) (x : xs) kos es env cko (SlotsEx kx rest) =
+recognizeLogicalSlotsWithCtx sig g (SEx (KTy (KClassVal _) _) : slots) (x : xs) kos es env cko (SlotsEx kx rest) =
     case recognizeLogicalSlotsWithCtx sig g slots xs kos es (ArgTy x : env) cko rest of
         Nothing -> Nothing
         Just lrest -> Just (LSlotsExIdx kx lrest)
@@ -3330,24 +3339,24 @@ recognizeLogicalSlotsWithCtx sig g (SPrimField p : slots) xs kos (e : es) env ck
         Just lde -> case recognizeLogicalSlotsWithCtx sig g slots xs kos es env cko rest of
             Nothing -> Nothing
             Just lrest -> Just (LSlotsPrim lde lrest)
-recognizeLogicalSlotsWithCtx sig g (SField _ f : slots) xs kos (e : es) env cko (SlotsField de rest) =
+recognizeLogicalSlotsWithCtx sig g (SField _ f : slots) xs kos (e : es) env cko (SlotsField kf de rest) =
     case recognizeLogicalHasTypeWithCtx sig g e (substParamsD Zero env f) cko de of
         Nothing -> Nothing
         Just lde -> case recognizeLogicalSlotsWithCtx sig g slots xs kos es (ArgTy (reflect e) : env) cko rest of
             Nothing -> Nothing
-            Just lrest -> Just (LSlotsField lde lrest)
+            Just lrest -> Just (LSlotsField kf lde lrest)
 
 recognizeLogicalAltsWithCtx ::
-    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
     CtxKindOk sig g ->
-    AltsOk sig g q alts cs ts r ->
-    Maybe (LogicalAltsOk sig g q alts cs ts r)
-recognizeLogicalAltsWithCtx _ _ _ [] [] _ _ _ AltsNil = Just LAltsNil
-recognizeLogicalAltsWithCtx sig g q (alt : alts) (MkCon _ : cs) ts r cko (AltsCons sm d rest) =
+    AltsOk sig g q alts cs ts hr r ->
+    Maybe (LogicalAltsOk sig g q alts cs ts hr r)
+recognizeLogicalAltsWithCtx _ _ _ [] [] _ _ _ _ AltsNil = Just LAltsNil
+recognizeLogicalAltsWithCtx sig g q (alt : alts) (MkCon _ : cs) ts hr r cko (AltsCons sm d rest) =
     case typeOfD sig g alt d of
         Is altTyW -> case recognizeLogicalHasTypeWithCtx sig g alt altTyW cko d of
             Nothing -> Nothing
-            Just ld -> case recognizeLogicalAltsWithCtx sig g q alts cs ts r cko rest of
+            Just ld -> case recognizeLogicalAltsWithCtx sig g q alts cs ts hr r cko rest of
                 Nothing -> Nothing
                 Just lrest -> Just (LAltsCons sm ld lrest)
 
@@ -3386,13 +3395,17 @@ recognizeLogicalHasTypeWithCtx sig g (EVar x) a cko (TyVarTR l) =
         Just lk -> Just (LTyVarTR l lk)
 recognizeLogicalHasTypeWithCtx _ _ (EMatch _) TMatchability _ TyMatch = Just LTyMatch
 recognizeLogicalHasTypeWithCtx _ _ (ELit _) _ _ TyLit = Just LTyLit
-recognizeLogicalHasTypeWithCtx sig g (ELam _ _ a body) _ cko (TyLam kmp ka dBody fr) =
-    case recognizeLogicalKind0 sig g a ka of
+recognizeLogicalHasTypeWithCtx sig g (ELam _ _ a body) (S.TArr _ _ _ h1 h2 _ _) cko (TyLam kmp _ ka dBody fr rt2) =
+    case eqTy h1 typeHeadLifted of
         Nothing -> Nothing
-        Just lka -> case typeOfD sig (ETerm a : g) body dBody of
-            Is b -> case recognizeLogicalHasTypeWithCtx sig (ETerm a : g) body b (CKOTerm ka cko) dBody of
-                Nothing -> Nothing
-                Just ldBody -> Just (LTyLam kmp lka ldBody fr)
+        Just Refl -> case recognizeLogicalKind0 sig g a ka of
+            Nothing -> Nothing
+            Just lka -> case typeOfD sig (ETerm a : g) body dBody of
+                Is b -> case recognizeLogicalHasTypeWithCtx sig (ETerm a : g) body b (CKOTerm ka cko) dBody of
+                    Nothing -> Nothing
+                    Just ldBody -> case recognizeLogicalRuntime0H sig g h2 (lowerTy b) rt2 of
+                        Nothing -> Nothing
+                        Just lrt2 -> Just (LTyLam kmp lka ldBody fr lrt2)
 recognizeLogicalHasTypeWithCtx sig g (ELamR _ _ _ a body) _ cko (TyLamR kmp ka kb dBody) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
@@ -3418,27 +3431,31 @@ recognizeLogicalHasTypeWithCtx sig g (EApp f arg) _ cko (TyAppR df dArg) =
                 Just ldf -> case recognizeLogicalHasTypeWithCtx sig g arg aTy cko dArg of
                     Nothing -> Nothing
                     Just ldArg -> Just (LTyAppR ldf ldArg)
-recognizeLogicalHasTypeWithCtx sig g (ETLam _ (KTy (TPrim p)) body) _ cko (TyTLam WfKPrimIndex kb dBody) =
-    case typeOfD sig (EType (KTy (TPrim p)) : g) body dBody of
-        Is b -> case recognizeLogicalKind0 sig (EType (KTy (TPrim p)) : g) b kb of
+recognizeLogicalHasTypeWithCtx sig g (ETLam _ (KTy (KClassVal h) a) body) _ cko (TyTLam (WfKTy _ ka) kb dBody) =
+    case eqTy h typeHeadLifted of
+        Just Refl -> case recognizeLogicalKind0 sig g a ka of
             Nothing -> Nothing
-            Just lkb -> case recognizeLogicalHasTypeWithCtx sig (EType (KTy (TPrim p)) : g) body b (CKOType cko) dBody of
-                Nothing -> Nothing
-                Just ldBody -> Just (LTyTLamIdx LWIKPrim lkb ldBody)
-recognizeLogicalHasTypeWithCtx sig g (ETLam _ (KTy a) body) _ cko (TyTLam (WfKTy ka) kb dBody) =
-    case recognizeLogicalKind0 sig g a ka of
-        Nothing -> Nothing
-        Just lka -> case typeOfD sig (EType (KTy a) : g) body dBody of
-            Is b -> case recognizeLogicalKind0 sig (EType (KTy a) : g) b kb of
-                Nothing -> Nothing
-                Just lkb -> case recognizeLogicalHasTypeWithCtx sig (EType (KTy a) : g) body b (CKOType cko) dBody of
+            Just lka -> case typeOfD sig (EType (KTy (KClassVal h) a) : g) body dBody of
+                Is b -> case recognizeLogicalKind0 sig (EType (KTy (KClassVal h) a) : g) b kb of
                     Nothing -> Nothing
-                    Just ldBody -> Just (LTyTLamIdx (LWIKTy lka) lkb ldBody)
+                    Just lkb -> case recognizeLogicalHasTypeWithCtx sig (EType (KTy (KClassVal h) a) : g) body b (CKOType cko) dBody of
+                        Nothing -> Nothing
+                        Just ldBody -> Just (LTyTLamIdx (LWIKTy lka) lkb ldBody)
+        Nothing -> case a of
+            TPrim p -> case eqTy h (S.TTypeHead SortType (primRepTy p)) of
+                Just Refl -> case typeOfD sig (EType (KTy (KClassVal h) (TPrim p)) : g) body dBody of
+                    Is b -> case recognizeLogicalKind0 sig (EType (KTy (KClassVal h) (TPrim p)) : g) b kb of
+                        Nothing -> Nothing
+                        Just lkb -> case recognizeLogicalHasTypeWithCtx sig (EType (KTy (KClassVal h) (TPrim p)) : g) body b (CKOType cko) dBody of
+                            Nothing -> Nothing
+                            Just ldBody -> Just (LTyTLamIdx (LWIKPrim (Is p)) lkb ldBody)
+                Nothing -> Nothing
+            _ -> Nothing
 recognizeLogicalHasTypeWithCtx _ _ (ETLam _ _ _) _ _ (TyTLam _ _ _) = Nothing
 recognizeLogicalHasTypeWithCtx sig g (ETApp f _) _ cko (TyTApp df kt) =
     case typeOfD sig g f df of
         Is fTy -> case fTy of
-            TAll _ _ (KTy _) _ -> case recognizeLogicalHasTypeWithCtx sig g f fTy cko df of
+            TAll _ _ (KTy (KClassVal _) _) _ -> case recognizeLogicalHasTypeWithCtx sig g f fTy cko df of
                 Nothing -> Nothing
                 Just ldf -> Just (LTyTAppIdx ldf kt)
             _ -> Nothing
@@ -3466,20 +3483,30 @@ recognizeLogicalHasTypeWithCtx sig g (ECoAppR f _) _ cko (TyCoAppR df drco) =
         Is fTy -> case recognizeLogicalHasTypeWithCtx sig g f fTy cko df of
             Nothing -> Nothing
             Just ldf -> Just (LTyCoAppR ldf drco)
-recognizeLogicalHasTypeWithCtx sig g (ECast e _) t2 cko (TyCast de dco kt2) =
+recognizeLogicalHasTypeWithCtx sig g (ECast e _) t2 cko (TyCast de dco (RuntimeType _ kt2)) =
     case typeOfD sig g e de of
         Is t1 -> case recognizeLogicalHasTypeWithCtx sig g e t1 cko de of
             Nothing -> Nothing
-            Just lde -> case recognizeLogicalKind0 sig g t2 kt2 of
-                Nothing -> Nothing
-                Just lkt2 -> Just (LTyCast lde dco lkt2)
-recognizeLogicalHasTypeWithCtx sig g (ECastR e _) t2 cko (TyCastR de drco kt2) =
+            Just lde -> case kindOfD sig g t2 kt2 of
+                Is (KTy KClassSort hr) -> case eqTy hr typeHeadLifted of
+                    Just Refl -> case recognizeLogicalKind0 sig g t2 kt2 of
+                        Nothing -> Nothing
+                        Just lkt2 -> Just (LTyCast lde dco lkt2)
+                    Nothing -> case t2 of
+                        TPrim p -> Just (LTyCastPrim lde dco (Is p))
+                        _ -> Nothing
+recognizeLogicalHasTypeWithCtx sig g (ECastR e _) t2 cko (TyCastR de drco (RuntimeType _ kt2)) =
     case typeOfD sig g e de of
         Is t1 -> case recognizeLogicalHasTypeWithCtx sig g e t1 cko de of
             Nothing -> Nothing
-            Just lde -> case recognizeLogicalKind0 sig g t2 kt2 of
-                Nothing -> Nothing
-                Just lkt2 -> Just (LTyCastR lde drco lkt2)
+            Just lde -> case kindOfD sig g t2 kt2 of
+                Is (KTy KClassSort hr) -> case eqTy hr typeHeadLifted of
+                    Just Refl -> case recognizeLogicalKind0 sig g t2 kt2 of
+                        Nothing -> Nothing
+                        Just lkt2 -> Just (LTyCastR lde drco lkt2)
+                    Nothing -> case t2 of
+                        TPrim p -> Just (LTyCastRPrim lde drco (Is p))
+                        _ -> Nothing
 recognizeLogicalHasTypeWithCtx sig g (ECon _ _ ts _ xs kos es) _ cko (TyCon ld lc kar sok) = case ld of
     LookupAlg _ AlgCo -> Nothing
     LookupAlg ld' AlgInd -> case lookupVal sig ld' of
@@ -3499,20 +3526,21 @@ recognizeLogicalHasTypeWithCtx sig g (ECaseMatch e r m u) _ cko (TyCaseMatch de 
                 Just ldm -> case recognizeLogicalHasTypeWithCtx sig g u r cko du of
                     Nothing -> Nothing
                     Just ldu -> Just (LTyCaseMatch lde lrt ldm ldu)
-recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld kar rt aok) = case ld of
+recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld kar rt@(RuntimeType _ kRet) aok) = case ld of
     LookupAlg _ AlgCo -> Nothing
-    LookupAlg ld' AlgInd -> case typeOfD sig g e de of
-        it@(Is eTy) -> case conPartsKArgs ld' it kar of
-            Is2 _ ts -> case lookupVal sig ld' of
-                Is (MkDecl ks cs) -> case recognizeLogicalHasTypeWithCtx sig g e eTy cko de of
-                    Nothing -> Nothing
-                    Just lde -> case recognizeLogicalKArgs0 sig g ts ks [] kar of
+    LookupAlg ld' AlgInd -> case kindOfD sig g r kRet of
+        Is (KTy KClassSort hr) -> case typeOfD sig g e de of
+            it@(Is eTy) -> case conPartsKArgs ld' it kar of
+                Is2 _ ts -> case lookupVal sig ld' of
+                    Is (MkDecl ks cs) -> case recognizeLogicalHasTypeWithCtx sig g e eTy cko de of
                         Nothing -> Nothing
-                        Just lkar -> case recognizeLogicalRuntime0 sig g r rt of
+                        Just lde -> case recognizeLogicalKArgs0 sig g ts ks [] kar of
                             Nothing -> Nothing
-                            Just lrt -> case recognizeLogicalAltsWithCtx sig g q alts cs ts r cko aok of
+                            Just lkar -> case recognizeLogicalRuntime0H sig g hr r rt of
                                 Nothing -> Nothing
-                                Just laok -> Just (LTyCase kq lde ld' lkar lrt laok)
+                                Just lrt -> case recognizeLogicalAltsWithCtx sig g q alts cs ts hr r cko aok of
+                                    Nothing -> Nothing
+                                    Just laok -> Just (LTyCase kq lde ld' lkar lrt laok)
 recognizeLogicalHasTypeWithCtx sig g (ECaseR q i e _ r alts) _ cko (TyCaseR kq de ki dco ld kar kr aok) = case ld of
     LookupAlg _ AlgCo -> Nothing
     LookupAlg ld' AlgInd -> case typeOfD sig g e de of
@@ -3652,13 +3680,18 @@ recognizeNatClosureBody sig cr g (ECoApp f _) _ cko (TyCoApp df dco) =
         Is fTy -> case recognizeNatClosureBody sig cr g f fTy cko df of
             Nothing -> Nothing
             Just ldf -> Just (LTyCoApp ldf dco)
-recognizeNatClosureBody sig cr g (ECastR e _) t2 cko (TyCastR de drco kt2) =
+recognizeNatClosureBody sig cr g (ECastR e _) t2 cko (TyCastR de drco (RuntimeType _ kt2)) =
     case typeOfD sig g e de of
         Is t1 -> case recognizeNatClosureBody sig cr g e t1 cko de of
             Nothing -> Nothing
-            Just lde -> case recognizeLogicalKind0 sig g t2 kt2 of
-                Nothing -> Nothing
-                Just lkt2 -> Just (LTyCastR lde drco lkt2)
+            Just lde -> case kindOfD sig g t2 kt2 of
+                Is (KTy KClassSort hr) -> case eqTy hr typeHeadLifted of
+                    Just Refl -> case recognizeLogicalKind0 sig g t2 kt2 of
+                        Nothing -> Nothing
+                        Just lkt2 -> Just (LTyCastR lde drco lkt2)
+                    Nothing -> case t2 of
+                        TPrim p -> Just (LTyCastRPrim lde drco (Is p))
+                        _ -> Nothing
 recognizeNatClosureBody sig cr g (ELet _ a e b) _ cko (TyLet kmp ka de db fr letIdxOk) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
@@ -3683,9 +3716,9 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
     Nothing -> Nothing
     Just (MkNatFixParts dn a tm mp bs q r z tm2 mp2 a2 s) -> case fixArrow bs ty of
         Nothing -> Nothing
-        Just (MkFixArrow tmA mfA mpA cbs rB) -> case eqE (natFixN dn a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) e of
+        Just (MkFixArrow tmA mfA mpA h2A cbs rB) -> case eqE (natFixN dn a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) e of
             Nothing -> Nothing
-            Just Refl -> case eqTy (S.TArr tmA mfA mpA (TCon dn) (arrsTy cbs rB)) ty of
+            Just Refl -> case eqTy (S.TArr tmA mfA mpA typeHeadLifted h2A (TCon dn) (arrsTy cbs rB)) ty of
                 Nothing -> Nothing
                 Just Refl -> case lookupAt sig dn of
                     Nothing -> Nothing
@@ -3694,7 +3727,7 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                             Nothing -> Nothing
                             Just (MkIsNatDecl (Is m)) -> case recognizeLogicalKind0 sig g ty ka of
                                 Nothing -> Nothing
-                                Just kF -> case checkKind sig cr g (TCon dn) KType of
+                                Just kF -> case checkKind sig cr g (TCon dn) (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                     Nothing -> Nothing
                                     Just kx -> case telKindOk sig cr (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g) (CKOTerm kx cko) of
                                         Nothing -> Nothing
@@ -3704,9 +3737,9 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                                                 Nothing -> Nothing
                                                 Just Refl -> case recognizeLogicalHasTypeWithCtx sig (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) z zTy ckoZ dz of
                                                     Nothing -> Nothing
-                                                    Just lz -> case checkKind sig cr (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (TCon dn) KType of
+                                                    Just lz -> case checkKind sig cr (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (TCon dn) (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                                         Nothing -> Nothing
-                                                        Just kp -> case checkKind sig cr (ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) KType of
+                                                        Just kp -> case checkKind sig cr (ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                                             Nothing -> Nothing
                                                             Just kih -> case synth sig cr (ETerm (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) s of
                                                                 Nothing -> Nothing
@@ -3714,7 +3747,7 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                                                                     Nothing -> Nothing
                                                                     Just Refl -> case recognizeLogicalHasTypeWithCtx sig (ETerm (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) s sTy (CKOTerm kih (CKOTerm kp ckoZ)) ds of
                                                                         Nothing -> Nothing
-                                                                        Just ls -> Just (LTyFixNat (Is dn) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is r) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) ld d kF lz ls)
+                                                                        Just ls -> Just (LTyFixNat (Is dn) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is r) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) (Is h2A) ld d kF lz ls)
                         MkNewDecl _ _ -> Nothing
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
@@ -3728,10 +3761,10 @@ recognizeFixData ::
     HasKind sig g ty KType ->
     HasType sig g e ty ->
     Maybe (LogicalHasType sig g L0 e ty)
-recognizeFixData sig cr g e ty@(S.TArr _ _ _ domain _) kf df = do
+recognizeFixData sig cr g e ty@(S.TArr _ _ _ _ _ domain _) kf df = do
     MkDataFixParts a dom tm mp bs q r alts <- dataFixParts sig e
-    MkFixArrow tmA mfA mpA cbs b <- fixArrow bs ty
-    Refl <- eqTy ty (S.TArr tmA mfA mpA domain (arrsTy cbs b))
+    MkFixArrow tmA mfA mpA h2A cbs b <- fixArrow bs ty
+    Refl <- eqTy ty (S.TArr tmA mfA mpA typeHeadLifted h2A domain (arrsTy cbs b))
     let sourceBs = telLift (Succ Zero) cbs
     Refl <- eqE (dataFix a dom tm mp sourceBs q r alts) e
     case reveal (tConSpine domain) of
@@ -3740,12 +3773,12 @@ recognizeFixData sig cr g e ty@(S.TArr _ _ _ domain _) kf df = do
                 Just (Found (MkDecl ks cs) ld) -> do
                     shape <- checkFixAltsShape d domain (lamsLen Zero cbs) cs alts
                     lf <- recognizeLogicalKind0 sig g ty kf
-                    ka <- checkKind sig cr g domain KType
+                    ka <- checkKind sig cr g domain (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted))))
                     let kar = kindToKArgs domain Refl (Is ks) ld ka sp
                         ctx = telCtx sourceBs (ETerm domain : g)
                     lka <- recognizeLogicalKArgs0 sig g ts ks [] kar
                     premises <- recognizeStructuralPremises sig cr ctx (lamsLen (Succ Zero) cbs) (arrsTy cbs b) b alts
-                    pure (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df lf lka shape premises)
+                    pure (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) (Is h2A) ld df lf lka shape premises)
                 _ -> Nothing
         _ -> Nothing
 recognizeFixData _ _ _ _ _ _ _ = Nothing
@@ -3758,7 +3791,7 @@ recognizeStructuralFields ::
     Maybe (FieldKinds sig g bs)
 recognizeStructuralFields _ _ _ [] = Just FieldKindsEnd
 recognizeStructuralFields sig cr g (MkLamB _ _ a : bs) = do
-    ka <- checkKind sig cr g a KType
+    ka <- checkKind sig cr g a (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted))))
     la <- recognizeLogicalKind0 sig g a ka
     rest <- recognizeStructuralFields sig cr (ETerm a : g) bs
     pure (FieldKindsCons (LLiftedResult la) rest)
@@ -3809,7 +3842,7 @@ recognizeFixNatR sig cr g e ty cko ka d = case natFixPartsR e of
                             Nothing -> Nothing
                             Just (MkIsNatDecl (Is m)) -> case recognizeLogicalKind0 sig g ty ka of
                                 Nothing -> Nothing
-                                Just kF -> case checkKind sig cr g (TCon dn) KType of
+                                Just kF -> case checkKind sig cr g (TCon dn) (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                     Nothing -> Nothing
                                     Just kx -> case telKindOk sig cr (telLift Zero cbs) (ERet (TCon dn) : g) (CKORet kx cko) of
                                         Nothing -> Nothing
@@ -3821,10 +3854,10 @@ recognizeFixNatR sig cr g e ty cko ka d = case natFixPartsR e of
                                                     Just Refl -> case recognizeLogicalHasTypeWithCtx sig gz z zTy (CKOCoer ckoB) dz of
                                                         Nothing -> Nothing
                                                         Just lz -> case Is (telCtx (telLift Zero cbs) (ERet (TCon dn) : g)) of
-                                                            Is gb -> case checkKind sig cr gb (TCon dn) KType of
+                                                            Is gb -> case checkKind sig cr gb (TCon dn) (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                                                 Nothing -> Nothing
                                                                 Just kp -> case retIhTy (lamsLen Zero cbs) (arrsTy cbs rB) of
-                                                                    Is ih -> case checkKind sig cr (ECoer (S.shiftTy Zero i) (S.TPro dn (Succ Zero) [] [TVar Zero]) : ERet (TCon dn) : gb) ih KType of
+                                                                    Is ih -> case checkKind sig cr (ECoer (S.shiftTy Zero i) (S.TPro dn (Succ Zero) [] [TVar Zero]) : ERet (TCon dn) : gb) ih (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                                                                         Nothing -> Nothing
                                                                         Just kih -> case Is (retSuccCtx dn cbs i rB g) of
                                                                             Is gs -> case synth sig cr gs s of
@@ -3847,13 +3880,13 @@ ctxKindOk sig cr (en : g) = case ctxKindOk sig cr g of
     Just cko -> case en of
         ETerm a -> case a of
             TPrim _ -> Just (CKOTermPrim cko)
-            _ -> case checkKind sig cr g a KType of
+            _ -> case checkKind sig cr g a (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
                 Nothing -> Nothing
                 Just ka -> Just (CKOTerm ka cko)
-        ERet a -> case checkKind sig cr g a KType of
+        ERet a -> case checkKind sig cr g a (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
             Nothing -> Nothing
             Just ka -> Just (CKORet ka cko)
-        ETypeR a -> case checkKind sig cr g a KType of
+        ETypeR a -> case checkKind sig cr g a (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
             Nothing -> Nothing
             Just ka -> Just (CKOTypeR ka cko)
         EType _ -> Just (CKOType cko)
@@ -3865,7 +3898,7 @@ ctxKindOk sig cr (en : g) = case ctxKindOk sig cr g of
 -- | 'CtxKindOk' after the binders of a telescope.
 telKindOk :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (bs :: List LamB) (g :: List Entry) -> CtxKindOk sig g -> Maybe (CtxKindOk sig (telCtx bs g))
 telKindOk _ _ [] _ cko = Just cko
-telKindOk sig cr (MkLamB _ _ a : bs) g cko = case checkKind sig cr g a KType of
+telKindOk sig cr (MkLamB _ _ a : bs) g cko = case checkKind sig cr g a (KTy KClassSort (S.TTypeHead SortType (S.TRepBoxed (S.TLevVal LevLifted)))) of
     Nothing -> Nothing
     Just ka -> telKindOk sig cr bs (ETerm a : g) (CKOTerm ka cko)
 
@@ -3912,8 +3945,8 @@ checkWrapSlots sig rt tbl d ctx (SField _ f : post) rsig ntv (WfSlotsField _ _ k
                                 Reveal Nothing _ -> Nothing
                                 Reveal (Just inner) eqDesc ->
                                     Just (MkCheckedWrapSlots inner (WSOField dbt dbs vu eqDesc aet))
-checkWrapSlots sig rt tbl d ctx (SEx (KTy a) : rest) rsig ntv (WfSlotsEx _ _ restWf) =
-    case checkWrapSlots sig rt tbl d (EType (KTy a) : ctx) rest rsig (NTVTypeIdx ntv) restWf of
+checkWrapSlots sig rt tbl d ctx (SEx (KTy (KClassVal h) a) : rest) rsig ntv (WfSlotsEx _ _ restWf) =
+    case checkWrapSlots sig rt tbl d (EType (KTy (KClassVal h) a) : ctx) rest rsig (NTVTypeIdx ntv) restWf of
         Nothing -> Nothing
         Just (MkCheckedWrapSlots inner wso) -> Just (MkCheckedWrapSlots inner (WSOExIdx wso))
 checkWrapSlots sig rt tbl d ctx (SEq _ _ (MkEqn l r) : rest) rsig ntv (WfSlotsEq _ _ _ _ _ _ _ _ restWf) =
@@ -4233,7 +4266,7 @@ recognizeWrapField ::
     SysTSigOk sig rt tbl ->
     SlotsOk sig g slots xs kos [e1] env ->
     Maybe (RecognizedWrapField allowFix sig rt tbl modes g e1)
-recognizeWrapField af sig rt tbl modes g e1 ok (SlotsField de rest) = case allRestEmpty rest of
+recognizeWrapField af sig rt tbl modes g e1 ok (SlotsField _ de rest) = case allRestEmpty rest of
     Nothing -> Nothing
     Just Refl -> case typeOfD sig g e1 de of
         Is fTy -> case recognizeCore af sig rt tbl ok modes g e1 fTy de of
@@ -4251,7 +4284,7 @@ allRestEmpty (SlotsEq _ rest) = allRestEmpty rest
 allRestEmpty (SlotsEqR _ rest) = allRestEmpty rest
 allRestEmpty (SlotsSizeOrd _ rest) = allRestEmpty rest
 allRestEmpty (SlotsPrim _ _) = Nothing
-allRestEmpty (SlotsField _ _) = Nothing
+allRestEmpty (SlotsField _ _ _) = Nothing
 
 data RecognizedCore allowFix sig rt tbl modes g e ty where
     MkRecognizedCore ::
@@ -4263,7 +4296,7 @@ data RecognizedCore allowFix sig rt tbl modes g e ty where
 recognizeEnumAlts ::
     foreach (allowFix :: Bool) (sig :: Sig) (rt :: RoleTable) (tbl :: SysTSigTable) (modes :: List VarMode) (g :: List Entry) (alts :: List Expr) (ords :: List (List SlotTag)) (descR :: SysTTyDesc) ->
     SysTSigOk sig rt tbl ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     Maybe (EnumAltsFrag allowFix sig rt tbl modes g alts ords descR)
 recognizeEnumAlts _ _ _ _ _ _ [] [] _ _ AltsNil = Just EAFNil
 recognizeEnumAlts af sig rt tbl modes g (alt : alts) (ord : ords) descR ok (AltsCons _ dAlt rest) =
@@ -4479,7 +4512,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     EMatch _ -> case dh of
         TyMatch -> Just (MkRecognizedCore TDMatch Refl STF_Match)
     ELam tm _ a body -> case dh of
-        TyLam _ _ dBody _ -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
+        TyLam _ _ _ dBody _ _ -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
             Reveal Nothing _ -> Nothing
             Reveal (Just descA) _ -> case typeOfD sig (ETerm a : g) body dBody of
                 Is b -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ETerm a : g) body b dBody of
@@ -4499,22 +4532,21 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                             Just eqSk -> Just (MkRecognizedCore (TDArr tm descA descB) eqSk (STF_LamR (Is descA) (Is descB) coreB))
                             Nothing -> Nothing
     ETLam _ k body -> case k of
-        KTy kInner -> case dh of
-            TyTLam _ _ dBody -> case typeOfD sig (EType (KTy kInner) : g) body dBody of
-                Is b -> case recognizeCore af sig rt tbl ok (VMIrrel : modes) (EType (KTy kInner) : g) body b dBody of
+        KTy (KClassVal h) kInner -> case dh of
+            TyTLam _ _ dBody -> case typeOfD sig (EType (KTy (KClassVal h) kInner) : g) body dBody of
+                Is b -> case recognizeCore af sig rt tbl ok (VMIrrel : modes) (EType (KTy (KClassVal h) kInner) : g) body b dBody of
                     Nothing -> Nothing
                     Just (MkRecognizedCore descB _ coreB) ->
                         case decEqSkel (descToSkel (TDBox descB)) (skel0 sig rt ty) of
                             Just eqSk -> Just (MkRecognizedCore (TDBox descB) eqSk (STF_TLamIdx (Is descB) coreB))
                             Nothing -> Nothing
-        KType -> Nothing
-        KUnboxed _ -> Nothing
+        KTy KClassSort _ -> Nothing
         KFun _ _ _ -> Nothing
         KCoFun _ _ _ -> Nothing
     ETApp f _ -> case dh of
         TyTApp df _ -> case typeOfD sig g f df of
             Is fTy -> case fTy of
-                TAll _ _ (KTy _) _ -> case recognizeCore af sig rt tbl ok modes g f fTy df of
+                TAll _ _ (KTy (KClassVal _) _) _ -> case recognizeCore af sig rt tbl ok modes g f fTy df of
                     Nothing -> Nothing
                     Just (MkRecognizedCore (TDBox descB) _ coreF) ->
                         case decEqSkel (descToSkel descB) (skel0 sig rt ty) of
@@ -4565,8 +4597,6 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     Just (MkRecognizedCore desc eq1 coreE) ->
                         case eqSk of
                             Refl -> Just (MkRecognizedCore desc eq1 (STF_Cast Refl coreE))
-        TyCastSolo _ _ _ -> Nothing
-        TyCastPrim _ _ -> Nothing
     ECastR e1 _ -> case dh of
         TyCastR de _ _ -> case typeOfD sig g e1 de of
             Is t1 -> case decEqSkel (skel0 sig rt t1) (skel0 sig rt ty) of
@@ -4576,8 +4606,6 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     Just (MkRecognizedCore desc eq1 coreE) ->
                         case eqSk of
                             Refl -> Just (MkRecognizedCore desc eq1 (STF_CastR Refl coreE))
-        TyCastRSolo _ _ _ -> Nothing
-        TyCastRPrim _ _ -> Nothing
     ECon d i ts ord xs kos es -> case dh of
         TyCon ld lc _ sok -> case reveal (lookupDeclDesc tbl d) of
             Reveal Nothing _ -> Nothing
@@ -4595,7 +4623,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                 Zero -> case checkNatSConArgs ts ord xs kos es of
                                     Just (MkIsNatSConArgs e1) -> case lc of
                                         LThere LHere -> case sok of
-                                            SlotsField de1 SlotsNil ->
+                                            SlotsField _ de1 SlotsNil ->
                                                 case recognizeCore af sig rt tbl ok modes g e1 (TCon d) de1 of
                                                     Nothing -> Nothing
                                                     Just (MkRecognizedCore (TDNat d') _ core1) ->
@@ -4800,7 +4828,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                 Nothing -> Nothing
                 Just (PRS_Lam tm1 _ _ _ _ d _ altZ stepBody) ->
                     case dBody of
-                        TyLam _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLam _ _ dStep _) AltsNil))) _ ->
+                        TyLam _ _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLam _ _ _ dStep _ _) AltsNil))) _ _ ->
                             case reveal (lookupDeclDesc tbl d) of
                                 Reveal (Just SDNat) eqTbl ->
                                     case typeOfD sig (ETerm (TCon d) : ETerm funTy : g) altZ dZ of
@@ -4943,6 +4971,12 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     ESolo _ -> Nothing
     ECaseSolo _ _ -> Nothing
     EIntAdd _ _ _ -> Nothing
+    EPrimOp1 _ _ _ -> Nothing
+    EPrimOp2 _ _ _ _ -> Nothing
+    EUTuple _ _ _ -> Nothing
+    ECaseUTuple _ _ _ -> Nothing
+    EUSum _ _ _ _ -> Nothing
+    ECaseUSum _ _ _ -> Nothing
     ECaseLit _ _ _ _ _ -> Nothing
     ELit _ -> Nothing
     ETy _ -> Nothing

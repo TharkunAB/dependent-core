@@ -71,6 +71,8 @@ module DHCore.Dep.Surface.AST (
 
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), UnliftedRep (..))
+import DHCore.Dep.Prim.Ops (PrimOp1 (..), PrimOp2 (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth, MatchFlag (..), RetVis (..), SizeOrdRel (..), SizeSort (..), TermMode (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -197,8 +199,14 @@ data SKind
       SKType
     | -- | The kind of unboxed primitive types at a machine representation.
       SKUnboxed UnliftedRep
-    | -- | The kind of index terms of a given type.
+    | -- | Representation-indexed type or constraint classifier kind (@TYPE r@ or @CONSTRAINT r@).
+      SKTypeHead SortTyCon STy
+    | -- | General sort-classified kind @KSort h@ (@KTy KClassSort h@).
+      SKSort STy
+    | -- | The kind of index terms of a lifted value type.
       SKTy STy
+    | -- | General value-classified index kind @KTyHead h a@ (@KTy (KClassVal h) a@).
+      SKTyHead STy STy
     | -- | A dependent kind arrow with static matchability flag and named binder.
       SKFun MatchFlag Name SKind SKind
     | -- | A dependent kind arrow with arbitrary matchability type and named binder.
@@ -292,6 +300,32 @@ data STy
       STArrFlagMult STy STy STy STy
     | -- | Function arrow with explicit termination mode, matchability flag, and multiplicity.
       STArrMode TermMode STy STy STy STy
+    | -- | Function arrow with explicit termination mode, matchability, multiplicity, domain classifier, and codomain classifier.
+      STArrHead TermMode STy STy STy STy STy STy
+    | -- | Stratified super-sort @SORT@.
+      STSort
+    | -- | Representation-indexed classifier head @TYPE r@ or @CONSTRAINT r@ in type position.
+      STTypeHead SortTyCon STy
+    | -- | Lifted levity sort @Levity@.
+      STLevity
+    | -- | Concrete levity constructor @Lifted@ or @Unlifted@.
+      STLevVal LevityVal
+    | -- | Lifted runtime representation sort @RuntimeRep@.
+      STRuntimeRep
+    | -- | Boxed representation @BoxedRep l@.
+      STRepBoxed STy
+    | -- | Scalar unboxed representation.
+      STRepScalar ScalarRep
+    | -- | Unboxed tuple representation @TupleRep { rs }@.
+      STRepTuple (List STy)
+    | -- | Unboxed sum representation @SumRep { rs }@.
+      STRepSum (List STy)
+    | -- | Zero-bit state token type @State# s@.
+      STStatePrim STy
+    | -- | Unboxed tuple type @UTuple# { rs } { as }@.
+      STUnboxedTuple (List STy) (List STy)
+    | -- | Unboxed sum type @USum# { rs } { as }@.
+      STUnboxedSum (List STy) (List STy)
     | -- | Erased universal type @forall (x :: k). b@.
       STAll Name SKind STy
     | -- | Erased universal type with explicit matchability flag @forall [mf] (x :: k). b@.
@@ -459,6 +493,22 @@ data SCo
     | SCoSizeArr SCo SCo
     | SCoSizeArrDom SRCo
     | SCoSizeArrCod SCo
+    | SCoTypeHead SortTyCon SCo
+    | SCoTypeHeadRep SCo
+    | SCoRepBoxed SCo
+    | SCoRepBoxedLev SCo
+    | SCoRepTuple (List SCo)
+    | SCoRepTupleNth Nat SCo
+    | SCoRepSum (List SCo)
+    | SCoRepSumNth Nat SCo
+    | SCoStatePrim SCo
+    | SCoStatePrimDom SCo
+    | SCoUTuple (List SCo) (List SCo)
+    | SCoUTupleRepNth Nat SCo
+    | SCoUTupleElemNth Nat SCo
+    | SCoUSum (List SCo) (List SCo)
+    | SCoUSumRepNth Nat SCo
+    | SCoUSumElemNth Nat SCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
     | -- | Zero-trust fuel-bounded reduction of an expression in a type.
@@ -518,6 +568,10 @@ data SRCo
     | SRCoPiDMode TermMode RetVis RetVis SCo Name SCo SRCo
     | SRCoSizeArr SCo SRCo
     | SRCoSizeArrCod SRCo
+    | SRCoUTuple (List STy) (List SRCo)
+    | SRCoUTupleElem Nat SRCo
+    | SRCoUSum (List STy) (List SRCo)
+    | SRCoUSumElem Nat SRCo
     deriving (Eq, Show)
 
 -- | Role-tagged argument for 'SRCoCon'.
@@ -640,6 +694,12 @@ data SExpr
     | SELamR RetVis STy Name STy SExpr
     | SELamRMode TermMode RetVis STy Name STy SExpr
     | SEIntAdd IntWidth SExpr SExpr
+    | SEPrimOp1 IntWidth PrimOp1 SExpr
+    | SEPrimOp2 IntWidth PrimOp2 SExpr SExpr
+    | SEUTuple (List STy) (List STy) (List SExpr)
+    | SECaseUTuple SExpr STy SExpr
+    | SEUSum (List STy) (List STy) Nat SExpr
+    | SECaseUSum SExpr STy (List SExpr)
     | SESolo SExpr
     | SECaseSolo SExpr SExpr
     | SEApp SExpr SExpr

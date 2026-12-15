@@ -197,15 +197,21 @@ import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     Repl (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     matchableTy (..),
     unitBody (..),
     unmatchableTy (..),
@@ -677,7 +683,7 @@ supSlotTags (t : ts) = case supSlotTag t of Refl -> case supSlotTags ts of Refl 
 supKType :: SupKind KType
 supKType = Refl
 
-supKTy :: SupTy a -> SupKind (KTy a)
+supKTy :: SupTy a -> SupKind (KVal a)
 supKTy Refl = Refl
 
 supKFun :: SupTy m -> SupKind k1 -> SupKind k2 -> SupKind (KFun m k1 k2)
@@ -695,7 +701,7 @@ supTVar x = case supNat x of Refl -> Refl
 supTMatchability :: SupTy TMatchability
 supTMatchability = Refl
 
-supTArr :: SupTy mf -> SupTy a -> SupTy b -> SupTy (TArr ModeP mf TMultMany a b)
+supTArr :: SupTy mf -> SupTy a -> SupTy b -> SupTy (TArr ModeP mf TMultMany TypeHeadLifted TypeHeadLifted a b)
 supTArr Refl Refl Refl = Refl
 
 supTAll :: SupTy mf -> SupKind k -> SupTy b -> SupTy (TAll ModeP mf k b)
@@ -947,7 +953,7 @@ supMkNewDecl Refl Refl = Refl
 
 type MatchableTy = TTm (EMatch Matchable)
 type UnmatchableTy = TTm (EMatch Unmatchable)
-type UnitBodyTy = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+type UnitBodyTy = TMatchability
 
 supMatchableTy :: SupTy MatchableTy
 supMatchableTy = Refl
@@ -988,7 +994,7 @@ viewFieldMult (TVar _) _ = FMVUnsup Refl
 viewFieldMult TMatchability _ = FMVUnsup Refl
 viewFieldMult TMultiplicity _ = FMVUnsup Refl
 viewFieldMult (TMultMul _ _) _ = FMVUnsup Refl
-viewFieldMult (TArr _ _ _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TArr _ _ _ _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TAll _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TExists _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TPi _ _ _ _ _) _ = FMVUnsup Refl
@@ -1016,6 +1022,18 @@ viewFieldMult (TSizeLe _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TSizeSub _ _) _ = FMVUnsup Refl
 viewFieldMult (TDelayed _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TSizeArr _ _) _ = FMVUnsup Refl
+viewFieldMult TSort _ = FMVUnsup Refl
+viewFieldMult (TTypeHead _ _) _ = FMVUnsup Refl
+viewFieldMult TLevity _ = FMVUnsup Refl
+viewFieldMult (TLevVal _) _ = FMVUnsup Refl
+viewFieldMult TRuntimeRep _ = FMVUnsup Refl
+viewFieldMult (TRepBoxed _) _ = FMVUnsup Refl
+viewFieldMult (TRepScalar _) _ = FMVUnsup Refl
+viewFieldMult (TRepTuple _) _ = FMVUnsup Refl
+viewFieldMult (TRepSum _) _ = FMVUnsup Refl
+viewFieldMult (TStatePrim _) _ = FMVUnsup Refl
+viewFieldMult (TUnboxedTuple _ _) _ = FMVUnsup Refl
+viewFieldMult (TUnboxedSum _ _) _ = FMVUnsup Refl
 
 -- | Case split on whether 'ifMultMany' returns @ok@ or 'UnsupObj'.
 data MultManyView (mp :: Ty) (ok :: LFObj) where
@@ -1029,7 +1047,7 @@ viewMultMany TMatchability _ = MMVUnsup Refl
 viewMultMany TMultiplicity _ = MMVUnsup Refl
 viewMultMany TMultOne _ = MMVUnsup Refl
 viewMultMany (TMultMul _ _) _ = MMVUnsup Refl
-viewMultMany (TArr _ _ _ _ _) _ = MMVUnsup Refl
+viewMultMany (TArr _ _ _ _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TAll _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TExists _ _ _) _ = MMVUnsup Refl
 viewMultMany (TPi _ _ _ _ _) _ = MMVUnsup Refl
@@ -1057,6 +1075,18 @@ viewMultMany (TSizeLe _ _ _) _ = MMVUnsup Refl
 viewMultMany (TSizeSub _ _) _ = MMVUnsup Refl
 viewMultMany (TDelayed _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TSizeArr _ _) _ = MMVUnsup Refl
+viewMultMany TSort _ = MMVUnsup Refl
+viewMultMany (TTypeHead _ _) _ = MMVUnsup Refl
+viewMultMany TLevity _ = MMVUnsup Refl
+viewMultMany (TLevVal _) _ = MMVUnsup Refl
+viewMultMany TRuntimeRep _ = MMVUnsup Refl
+viewMultMany (TRepBoxed _) _ = MMVUnsup Refl
+viewMultMany (TRepScalar _) _ = MMVUnsup Refl
+viewMultMany (TRepTuple _) _ = MMVUnsup Refl
+viewMultMany (TRepSum _) _ = MMVUnsup Refl
+viewMultMany (TStatePrim _) _ = MMVUnsup Refl
+viewMultMany (TUnboxedTuple _ _) _ = MMVUnsup Refl
+viewMultMany (TUnboxedSum _ _) _ = MMVUnsup Refl
 
 -- | Case split on whether 'ifCoReflMultMany' returns @ok@ or 'UnsupObj'.
 data CoReflMultManyView (cpi :: Co) (ok :: LFObj) where
@@ -1132,20 +1162,206 @@ viewCoReflMultMany (CoDelayedFn _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeArr _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeArrDom _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSizeArrCod _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoTypeHead _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoTypeHeadRep _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepBoxed _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepBoxedLev _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepTuple _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepTupleNth _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepSum _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoRepSumNth _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoStatePrim _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoStatePrimDom _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUTuple _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUTupleRepNth _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUTupleElemNth _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUSum _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUSumRepNth _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoUSumElemNth _ _) _ = CRMMVUnsup Refl
+
+-- | Case split on whether 'ifTyLevLifted' returns @ok@ or 'UnsupObj'.
+data TyLevLiftedView (l :: Ty) (ok :: LFObj) where
+    TLLVLifted :: l :~: TLevVal LevLifted -> TyLevLiftedView l ok
+    TLLVUnsup :: ifTyLevLifted l ok :~: UnsupObj -> TyLevLiftedView l ok
+
+viewTyLevLifted :: foreach (l :: Ty) (ok :: LFObj) -> TyLevLiftedView l ok
+viewTyLevLifted (TLevVal LevLifted) _ = TLLVLifted Refl
+viewTyLevLifted (TLevVal LevUnlifted) _ = TLLVUnsup Refl
+viewTyLevLifted (TVar _) _ = TLLVUnsup Refl
+viewTyLevLifted TMatchability _ = TLLVUnsup Refl
+viewTyLevLifted TMultiplicity _ = TLLVUnsup Refl
+viewTyLevLifted TMultOne _ = TLLVUnsup Refl
+viewTyLevLifted TMultMany _ = TLLVUnsup Refl
+viewTyLevLifted (TMultMul _ _) _ = TLLVUnsup Refl
+viewTyLevLifted TSort _ = TLLVUnsup Refl
+viewTyLevLifted (TTypeHead _ _) _ = TLLVUnsup Refl
+viewTyLevLifted TLevity _ = TLLVUnsup Refl
+viewTyLevLifted TRuntimeRep _ = TLLVUnsup Refl
+viewTyLevLifted (TRepBoxed _) _ = TLLVUnsup Refl
+viewTyLevLifted (TRepScalar _) _ = TLLVUnsup Refl
+viewTyLevLifted (TRepTuple _) _ = TLLVUnsup Refl
+viewTyLevLifted (TRepSum _) _ = TLLVUnsup Refl
+viewTyLevLifted (TStatePrim _) _ = TLLVUnsup Refl
+viewTyLevLifted (TUnboxedTuple _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TUnboxedSum _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TArr _ _ _ _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TAll _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TExists _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TPi _ _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TCoArr _ _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TCoArrR _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TCon _) _ = TLLVUnsup Refl
+viewTyLevLifted (TFam _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (THidden _) _ = TLLVUnsup Refl
+viewTyLevLifted (TPrim _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSolo _) _ = TLLVUnsup Refl
+viewTyLevLifted (TApp _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TCast _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TCApp _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TPro _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TTm _) _ = TLLVUnsup Refl
+viewTyLevLifted TSize _ = TLLVUnsup Refl
+viewTyLevLifted TExtSize _ = TLLVUnsup Refl
+viewTyLevLifted TSize0 _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeUp _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeMax _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeFin _) _ = TLLVUnsup Refl
+viewTyLevLifted TSizeInfty _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeLt _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeLe _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeSub _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TDelayed _ _ _ _) _ = TLLVUnsup Refl
+viewTyLevLifted (TSizeArr _ _) _ = TLLVUnsup Refl
+
+-- | Case split on whether 'ifTyRepBoxedLifted' returns @ok@ or 'UnsupObj'.
+data TyRepBoxedLiftedView (r :: Ty) (ok :: LFObj) where
+    TRBLVLifted :: r :~: TRepBoxed (TLevVal LevLifted) -> TyRepBoxedLiftedView r ok
+    TRBLVUnsup :: ifTyRepBoxedLifted r ok :~: UnsupObj -> TyRepBoxedLiftedView r ok
+
+viewTyRepBoxedLifted :: foreach (r :: Ty) (ok :: LFObj) -> TyRepBoxedLiftedView r ok
+viewTyRepBoxedLifted (TRepBoxed l) ok = case viewTyLevLifted l ok of
+    TLLVLifted Refl -> TRBLVLifted Refl
+    TLLVUnsup eqU -> TRBLVUnsup eqU
+viewTyRepBoxedLifted (TVar _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TMatchability _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TMultiplicity _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TMultOne _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TMultMany _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TMultMul _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TSort _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TTypeHead _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TLevity _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TLevVal _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TRuntimeRep _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TRepScalar _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TRepTuple _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TRepSum _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TStatePrim _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TUnboxedTuple _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TUnboxedSum _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TArr _ _ _ _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TAll _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TExists _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TPi _ _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TCoArr _ _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TCoArrR _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TCon _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TFam _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (THidden _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TPrim _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSolo _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TApp _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TCast _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TCApp _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TPro _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TTm _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TSize _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TExtSize _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TSize0 _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeUp _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeMax _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeFin _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted TSizeInfty _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeLt _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeLe _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeSub _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TDelayed _ _ _ _) _ = TRBLVUnsup Refl
+viewTyRepBoxedLifted (TSizeArr _ _) _ = TRBLVUnsup Refl
+
+-- | Case split on whether 'ifTypeHeadLifted' returns @ok@ or 'UnsupObj'.
+data TypeHeadLiftedView (h :: Ty) (ok :: LFObj) where
+    THLVLifted :: h :~: TypeHeadLifted -> TypeHeadLiftedView h ok
+    THLVUnsup :: ifTypeHeadLifted h ok :~: UnsupObj -> TypeHeadLiftedView h ok
+
+viewTypeHeadLifted :: foreach (h :: Ty) (ok :: LFObj) -> TypeHeadLiftedView h ok
+viewTypeHeadLifted (TTypeHead SortConstraint _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TTypeHead SortType r) ok = case viewTyRepBoxedLifted r ok of
+    TRBLVLifted Refl -> THLVLifted Refl
+    TRBLVUnsup eqU -> THLVUnsup eqU
+viewTypeHeadLifted (TVar _) _ = THLVUnsup Refl
+viewTypeHeadLifted TMatchability _ = THLVUnsup Refl
+viewTypeHeadLifted TMultiplicity _ = THLVUnsup Refl
+viewTypeHeadLifted TMultOne _ = THLVUnsup Refl
+viewTypeHeadLifted TMultMany _ = THLVUnsup Refl
+viewTypeHeadLifted (TMultMul _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted TSort _ = THLVUnsup Refl
+viewTypeHeadLifted TLevity _ = THLVUnsup Refl
+viewTypeHeadLifted (TLevVal _) _ = THLVUnsup Refl
+viewTypeHeadLifted TRuntimeRep _ = THLVUnsup Refl
+viewTypeHeadLifted (TRepBoxed _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TRepScalar _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TRepTuple _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TRepSum _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TStatePrim _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TUnboxedTuple _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TUnboxedSum _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TArr _ _ _ _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TAll _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TExists _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TPi _ _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TCoArr _ _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TCoArrR _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TCon _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TFam _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (THidden _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TPrim _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSolo _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TApp _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TCast _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TCApp _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TPro _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TTm _) _ = THLVUnsup Refl
+viewTypeHeadLifted TSize _ = THLVUnsup Refl
+viewTypeHeadLifted TExtSize _ = THLVUnsup Refl
+viewTypeHeadLifted TSize0 _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeUp _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeMax _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeFin _) _ = THLVUnsup Refl
+viewTypeHeadLifted TSizeInfty _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeLt _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeLe _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeSub _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TDelayed _ _ _ _) _ = THLVUnsup Refl
+viewTypeHeadLifted (TSizeArr _ _) _ = THLVUnsup Refl
 
 -- | Left-inverse theorems (1 line per unsupported ctor, linear per supported ctor).
 decodeEncodeKindOnly :: foreach (k :: Kind) (k' :: Kind) -> decodeKind (encodeKind k) :~: Just k' -> k :~: k'
-decodeEncodeKindOnly KType _ eq = justInj eq
-decodeEncodeKindOnly (KUnboxed _) _ eq = case eq of {}
+decodeEncodeKindOnly (KTy KClassSort h) _ eq =
+    case viewTypeHeadLifted h (synCon SKType) of
+        THLVUnsup eqU -> case eqU of Refl -> case eq of {}
+        THLVLifted Refl -> justInj eq
 decodeEncodeKindOnly (KCoFun _ _ _) _ eq = case eq of {}
-decodeEncodeKindOnly (KTy a) _ eq =
-    case isMaybe (decodeTy (encodeTy a)) of
-        IsNothing eq1 -> case eq1 of Refl -> case eq of {}
-        IsJust a1 eq1 -> case eq1 of
-            Refl ->
-                case justInj eq of
+decodeEncodeKindOnly (KTy (KClassVal h) a) _ eq =
+    case viewTypeHeadLifted h (loApp1 SKTy (encodeTy a)) of
+        THLVUnsup eqU -> case eqU of Refl -> case eq of {}
+        THLVLifted Refl ->
+            case isMaybe (decodeTy (encodeTy a)) of
+                IsNothing eq1 -> case eq1 of Refl -> case eq of {}
+                IsJust a1 eq1 -> case eq1 of
                     Refl ->
-                        case decodeEncodeTyOnly a a1 eq1 of Refl -> Refl
+                        case justInj eq of
+                            Refl ->
+                                case decodeEncodeTyOnly a a1 eq1 of Refl -> Refl
 decodeEncodeKindOnly (KFun m k1 k2) _ eq =
     case isMaybe (decodeTy (encodeTy m)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
@@ -1187,30 +1403,36 @@ decodeEncodeKindsOnly (k : ks) _ eq =
 decodeEncodeTyOnly :: foreach (t :: Ty) (t' :: Ty) -> decodeTy (encodeTy t) :~: Just t' -> t :~: t'
 decodeEncodeTyOnly (TVar x) _ eq = case supNat x of Refl -> justInj eq
 decodeEncodeTyOnly TMatchability _ eq = justInj eq
-decodeEncodeTyOnly (TArr ModeL _ _ _ _) _ eq = case eq of {}
-decodeEncodeTyOnly (TArr ModeP mf mp a b) _ eq =
-    case viewMultMany mp (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b)) of
+decodeEncodeTyOnly (TArr ModeL _ _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TArr ModeP mf mp h1 h2 a b) _ eq =
+    case viewMultMany mp (ifTypeHeadLifted h1 (ifTypeHeadLifted h2 (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b)))) of
         MMVUnsup eqU -> case eqU of Refl -> case eq of {}
         MMVMany Refl ->
-            case isMaybe (decodeTy (encodeTy mf)) of
-                IsNothing eq1 -> case eq1 of Refl -> case eq of {}
-                IsJust mf1 eq1 -> case eq1 of
-                    Refl ->
-                        case isMaybe (decodeTy (encodeTy a)) of
-                            IsNothing eq2 -> case eq2 of Refl -> case eq of {}
-                            IsJust a1 eq2 -> case eq2 of
-                                Refl ->
-                                    case isMaybe (decodeTy (encodeTy b)) of
-                                        IsNothing eq3 -> case eq3 of Refl -> case eq of {}
-                                        IsJust b1 eq3 -> case eq3 of
-                                            Refl ->
-                                                case justInj eq of
-                                                    Refl ->
-                                                        case decodeEncodeTyOnly mf mf1 eq1 of
+            case viewTypeHeadLifted h1 (ifTypeHeadLifted h2 (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b))) of
+                THLVUnsup eqU1 -> case eqU1 of Refl -> case eq of {}
+                THLVLifted Refl ->
+                    case viewTypeHeadLifted h2 (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b)) of
+                        THLVUnsup eqU2 -> case eqU2 of Refl -> case eq of {}
+                        THLVLifted Refl ->
+                            case isMaybe (decodeTy (encodeTy mf)) of
+                                IsNothing eq1 -> case eq1 of Refl -> case eq of {}
+                                IsJust mf1 eq1 -> case eq1 of
+                                    Refl ->
+                                        case isMaybe (decodeTy (encodeTy a)) of
+                                            IsNothing eq2 -> case eq2 of Refl -> case eq of {}
+                                            IsJust a1 eq2 -> case eq2 of
+                                                Refl ->
+                                                    case isMaybe (decodeTy (encodeTy b)) of
+                                                        IsNothing eq3 -> case eq3 of Refl -> case eq of {}
+                                                        IsJust b1 eq3 -> case eq3 of
                                                             Refl ->
-                                                                case decodeEncodeTyOnly a a1 eq2 of
+                                                                case justInj eq of
                                                                     Refl ->
-                                                                        case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
+                                                                        case decodeEncodeTyOnly mf mf1 eq1 of
+                                                                            Refl ->
+                                                                                case decodeEncodeTyOnly a a1 eq2 of
+                                                                                    Refl ->
+                                                                                        case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
 decodeEncodeTyOnly (TAll ModeL _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TAll ModeP mf k b) _ eq =
     case isMaybe (decodeTy (encodeTy mf)) of
@@ -1368,6 +1590,18 @@ decodeEncodeTyOnly (TSizeLe _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeSub _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TDelayed _ _ _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TSizeArr _ _) _ eq = case eq of {}
+decodeEncodeTyOnly TSort _ eq = case eq of {}
+decodeEncodeTyOnly (TTypeHead _ _) _ eq = case eq of {}
+decodeEncodeTyOnly TLevity _ eq = case eq of {}
+decodeEncodeTyOnly (TLevVal _) _ eq = case eq of {}
+decodeEncodeTyOnly TRuntimeRep _ eq = case eq of {}
+decodeEncodeTyOnly (TRepBoxed _) _ eq = case eq of {}
+decodeEncodeTyOnly (TRepScalar _) _ eq = case eq of {}
+decodeEncodeTyOnly (TRepTuple _) _ eq = case eq of {}
+decodeEncodeTyOnly (TRepSum _) _ eq = case eq of {}
+decodeEncodeTyOnly (TStatePrim _) _ eq = case eq of {}
+decodeEncodeTyOnly (TUnboxedTuple _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TUnboxedSum _ _) _ eq = case eq of {}
 
 decodeEncodeTysOnly :: foreach (ts :: List Ty) (ts' :: List Ty) -> decodeTys (encodeTys ts) :~: Just ts' -> ts :~: ts'
 decodeEncodeTysOnly [] _ eq = justInj eq
@@ -1571,6 +1805,22 @@ decodeEncodeCoOnly (CoDelayedFn _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeArr _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeArrDom _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSizeArrCod _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoTypeHead _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoTypeHeadRep _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepBoxed _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepBoxedLev _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepTuple _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepTupleNth _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepSum _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoRepSumNth _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoStatePrim _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoStatePrimDom _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUTuple _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUTupleRepNth _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUTupleElemNth _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUSum _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUSumRepNth _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoUSumElemNth _ _) _ eq = case eq of {}
 
 decodeEncodeCosOnly :: foreach (cs :: List Co) (cs' :: List Co) -> decodeCos (encodeCos cs) :~: Just cs' -> cs :~: cs'
 decodeEncodeCosOnly [] _ eq = justInj eq
@@ -1709,6 +1959,10 @@ decodeEncodeRCoOnly (RCoField _ _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoSizeArr _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoSoloField _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoSizeArrCod _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoUTuple _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoUTupleElem _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoUSum _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoUSumElem _ _) _ eq = case eq of {}
 
 decodeEncodeRArgOnly :: foreach (a :: RArg) (a' :: RArg) -> decodeRArg (encodeRArg a) :~: Just a' -> a :~: a'
 decodeEncodeRArgOnly (RANom c) _ eq =
@@ -2146,6 +2400,12 @@ decodeEncodeExprOnly (EDelay _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EForce _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ECoerceSize _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ECloseCo _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EPrimOp1 _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EPrimOp2 _ _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EUTuple _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ECaseUTuple _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EUSum _ _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ECaseUSum _ _ _) _ eq = case eq of {}
 
 decodeEncodeExprsOnly :: foreach (es :: List Expr) (es' :: List Expr) -> decodeExprs (encodeExprs es) :~: Just es' -> es :~: es'
 decodeEncodeExprsOnly [] _ eq = justInj eq

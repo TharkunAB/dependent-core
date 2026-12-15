@@ -29,12 +29,12 @@ import GHC.List (List)
 
 -- | The unrestricted arrow from two ground domains to a ground result.
 type BinaryArrow tm1 tm2 a b d =
-    TArr tm1 (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TArr tm2 (TTm (EMatch Unmatchable)) TMultMany (TCon b) (TCon d))
+    TArr tm1 (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon a) (TArr tm2 (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon b) (TCon d))
 
 -- | Construct the binary arrow checked by the certificate.
 binaryArrow :: foreach (tm1 :: TermMode) (tm2 :: TermMode) (a :: Nat) (b :: Nat) (d :: Nat) -> Is (BinaryArrow tm1 tm2 a b d)
 binaryArrow tm1 tm2 a b d =
-    Is (TArr tm1 (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TArr tm2 (TTm (EMatch Unmatchable)) TMultMany (TCon b) (TCon d)))
+    Is (TArr tm1 (TTm (EMatch Unmatchable)) TMultMany typeHeadLifted typeHeadLifted (TCon a) (TArr tm2 (TTm (EMatch Unmatchable)) TMultMany typeHeadLifted typeHeadLifted (TCon b) (TCon d)))
 
 -- | A body whose result follows from the indicated argument premises.
 data BinaryBody sig (p :: TermMode) (q :: TermMode) (a :: Nat) (b :: Nat) (d :: Nat) (e :: Expr) where

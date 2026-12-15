@@ -35,11 +35,11 @@ import Data.Void (Void)
 type One = Succ Zero
 type Three = Succ (Succ One)
 type Flag = TMatchability
-type K = KTy Flag
+type K = KVal Flag
 type Schema = TExists ExplicitExists K Flag
 type M = EMatch Matchable
 type Witness = TTm M
-type Result = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany Flag Flag
+type Result = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted Flag Flag
 type Outer = EPack Schema Witness (ELet TMultMany Flag M M)
 type Loop = EFix Schema (EVar Zero)
 type Inner = EPack Schema (TVar One) (ELet TMultMany Flag (EVar Zero) (EVar Zero))
@@ -53,23 +53,25 @@ nested dp =
     enter
         (Push dp Base)
         ( Scope
-            (Is (KTy TMatchability))
+            (Is (kVal TMatchability))
             (Is TMatchability)
             ( TyPack
-                (KExists (WfKTy KMatchability) KMatchability)
-                (KVarT (EThere EHere))
+                (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability)
+                (KVarT (EThere EHere) (WKHeadVal (liftedResult KMatchability)))
                 (TyLet KMultMany KMatchability (TyVar EHere) (TyVar EHere) fTyTMatchability LetIndexMany)
             )
             ( TyLam
                 KMultMany
+                (ICRBoxed ICLev)
                 KMatchability
                 ( TyCaseMatch
                     (TyVar (EThere EHere))
-                    (LiftedResult KMatchability)
+                    (liftedResult KMatchability)
                     (TyVar (EThere EHere))
                     (TyVar (EThere (EThere (EThere EHere))))
                 )
                 fTyTMatchability
+                (liftedResult KMatchability)
             )
         )
 
@@ -77,13 +79,13 @@ finite :: Nested [] [] Result [Inner, Outer] Closure
 finite =
     nested
         ( TyPack
-            (KExists (WfKTy KMatchability) KMatchability)
-            (KTm TyMatch Refl)
+            (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability)
+            (KTm TyMatch (liftedResult KMatchability) Refl)
             (TyLet KMultMany KMatchability TyMatch TyMatch fTyTMatchability LetIndexMany)
         )
 
 diverging :: Nested [] [] Result [Inner, Loop] Closure
-diverging = nested (TyFix (KExists (WfKTy KMatchability) KMatchability) (TyVar EHere))
+diverging = nested (TyFix (KExists (WfKTy (KRepBoxed KLevVal) KMatchability) KMatchability) (TyVar EHere))
 
 type Q = RCon Zero Zero [] []
 type P = RLet Q Q

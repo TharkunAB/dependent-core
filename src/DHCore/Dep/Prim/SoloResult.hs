@@ -52,7 +52,15 @@ original index, scrutinee and coercions.
 
 -- | The lifted case result for a singleton with the given component type.
 soloResultThunkTy :: Ty -> Ty
-soloResultThunkTy field = TArr ModeP unmatchableTy TMultMany TMatchability (TSolo field)
+soloResultThunkTy field =
+    TArr
+        ModeP
+        unmatchableTy
+        TMultMany
+        (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        (TTypeHead SortType (TRepTuple [TRepBoxed (TLevVal LevLifted)]))
+        TMatchability
+        (TSolo field)
 
 -- | Delay the selected producer under a fresh binder.
 delaySoloResult :: Expr -> Expr
@@ -64,16 +72,31 @@ forceSoloResult e = EApp e (EMatch Matchable)
 
 -- | The new case result is lifted whenever its component type is lifted.
 kindSoloResultThunk :: HasKind sig g field KType -> HasKind sig g (soloResultThunkTy field) KType
-kindSoloResultThunk = KArrSolo (KTm TyMatch Refl) KMultMany KMatchability
+kindSoloResultThunk kf =
+    KArr
+        (KTm TyMatch (RuntimeType (KRepBoxed KLevVal) KMatchability) Refl)
+        KMultMany
+        (KRepBoxed KLevVal)
+        (KRepTuple (KRepTysCons (KRepBoxed KLevVal) KRepTysNil))
+        KMatchability
+        (KSolo kf)
 
 -- | Moving a typed producer under the new binder keeps its original type.
 typeDelaySoloResult ::
     foreach (sig :: Sig) (g :: List Entry) (field :: Ty) (body :: Expr) ->
+    HasKind sig g field KType ->
     HasType sig g body (TSolo field) ->
     HasType sig g (delaySoloResult body) (soloResultThunkTy field)
-typeDelaySoloResult sig g field body ht =
+typeDelaySoloResult sig g field body kf ht =
     case substShiftTy Zero (coerRepl (CoRefl unitBody)) (TSolo field) of
-        Refl -> TyLam KMultMany KMatchability (tyWk sig Zero g body InsZ ht) (freshShiftedTy Zero (TSolo field))
+        Refl ->
+            TyLam
+                KMultMany
+                (ICRBoxed ICLev)
+                KMatchability
+                (tyWk sig Zero g body InsZ ht)
+                (freshShiftedTy Zero (TSolo field))
+                (RuntimeType (KRepTuple (KRepTysCons (KRepBoxed KLevVal) KRepTysNil)) (KSolo kf))
 
 -- | Immediate application gives the original native result type.
 typeForceSoloResult ::

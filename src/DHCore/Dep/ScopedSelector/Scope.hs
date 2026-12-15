@@ -11,9 +11,9 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Context
 import DHCore.Dep.EraseThm.Step (RTerm (..), eraseTerm (..), substRTerm (..))
 import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy)
-import DHCore.Dep.Meta (applyGAlt)
+import DHCore.Dep.Meta (applyGAltH)
 import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness)
-import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), LookupAlg (..), galtTy (..), lookupAlgUnique, lookupVal)
+import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), LookupAlg (..), galtTyH (..), lookupAlgUnique, lookupVal)
 import DHCore.Dep.Step (Step (..), StepsTo, Value (..), applyOrd (..))
 import DHCore.Dep.StepLemmas (applyOrdSlotOrder)
 import DHCore.Dep.StrictFields
@@ -61,10 +61,10 @@ plug sig g e a r frame (Scope (Is k) (Is b) dp de) df =
                     Refl -> Scope (Is k) (Is b) dp (tySubst sig Zero (ETerm a2 : g2) g2 (RANom (CoRefl unitBody)) e f2 sub d2)
 
 -- | Select the actual alternative and type it at the constructor telescope.
-data Chosen sig g q alts i slots ts r where
-    Chosen :: Is alt -> Lookup alts i alt -> SlotMultsOk q slots (tyArgs (revTys ts)) pis -> HasType sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) -> Chosen sig g q alts i slots ts r
+data Chosen sig g q alts i slots ts hr r where
+    Chosen :: Is alt -> Lookup alts i alt -> SlotMultsOk q slots (tyArgs (revTys ts)) pis -> HasType sig g alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) -> Chosen sig g q alts i slots ts hr r
 
-choose :: foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts r -> Lookup cs i (MkCon slots) -> Chosen sig g q alts i slots ts r
+choose :: foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts hr r -> Lookup cs i (MkCon slots) -> Chosen sig g q alts i slots ts hr r
 choose [] AltsNil hit = case hit of {}
 choose (a : _) (AltsCons smOk da _) LHere = Chosen (Is a) LHere smOk da
 choose (_ : as) (AltsCons _ _ ds) (LThere h) = case choose as ds h of
@@ -87,21 +87,20 @@ observe ::
     FieldsReady ELit ord es ->
     Scope sig g p (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) (shiftTy Zero (shiftTy Zero r)) arms) r ->
     Selected sig g p (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) (shiftTy Zero (shiftTy Zero r)) arms) r
-observe sig g schema w d i ts ord xs kos es r arms ready (Scope (Is k) (Is b) dp (TyUnpackCase (Is hd) (Is args) _ (TyPack _ kw field) l ka kr da)) = case schema of
-    TExists _ ki _ -> case l of
-        LookupAlg l' alg -> case alg of
-            AlgInd -> case lookupVal sig l' of
-                Is (MkDecl ks cs) ->
-                    let ctx = ETerm b : EType k : g
-                        result = shiftTy Zero (shiftTy Zero r)
-                        alts = substEs Zero (typeRepl w) arms
-                     in observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (openCaseAtWitness sig ctx ki hd args ks cs w (ECon d i ts ord xs kos es) result arms kw field l ka kr da)
-            AlgCo -> case lookupVal sig l' of
-                Is (MkCoDecl ks cs) ->
-                    let ctx = ETerm b : EType k : g
-                        result = shiftTy Zero (shiftTy Zero r)
-                        alts = substEs Zero (typeRepl w) arms
-                     in observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (openCaseAtWitness sig ctx ki hd args ks cs w (ECon d i ts ord xs kos es) result arms kw field l ka kr da)
+observe sig g schema w d i ts ord xs kos es r arms ready (Scope (Is k) (Is b) dp (TyUnpackCase (Is hd) (Is args) _ (TyPack _ kw field) l ka kr@(RuntimeType _ kar) da)) = case schema of
+    TExists _ ki _ ->
+        let ctx = ETerm b : EType k : g
+            result = shiftTy Zero (shiftTy Zero r)
+            alts = substEs Zero (typeRepl w) arms
+         in case kindOfD sig ctx result kar of
+                Is (KTy KClassSort hr) -> case l of
+                    LookupAlg l' alg -> case alg of
+                        AlgInd -> case lookupVal sig l' of
+                            Is (MkDecl ks cs) ->
+                                observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (openCaseAtWitness sig ctx ki hd args ks cs w (ECon d i ts ord xs kos es) hr result arms kw field l ka kr da)
+                        AlgCo -> case lookupVal sig l' of
+                            Is (MkCoDecl ks cs) ->
+                                observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (openCaseAtWitness sig ctx ki hd args ks cs w (ECon d i ts ord xs kos es) hr result arms kw field l ka kr da)
 
 observeOpened ::
     foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (w :: Ty) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (r :: Ty) (arms :: List Expr) ->
@@ -115,30 +114,31 @@ observeOpened ::
     alts :~: substEs Zero (typeRepl w) arms ->
     HasType sig ctx (ECase TMultMany (ECon d i ts ord xs kos es) result alts) result ->
     Selected sig g p (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) (shiftTy Zero (shiftTy Zero r)) arms) r
-observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (TyCase _ (TyCon lc hit _ slotsOk) ld@(LookupAlg ld' _) argsK _ branches) =
-    case conPartsKArgs ld' (Is (tConApp d ts)) argsK of
-        Is2 hd2 ts2 -> case tConSpineConApp d ts of
-            Refl -> case tConSpineConApp hd2 ts2 of
-                Refl -> case lookupAlgUnique ld lc of
-                    AlgEq Refl Refl -> case lc of
-                        LookupAlg lc' AlgInd -> case lookupVal sig lc' of
-                            Is (MkDecl _ cons) -> case lookupVal cons hit of
-                                Is (MkCon slots) -> case choose alts branches hit of
-                                    Chosen (Is alt) at smOk dal -> case slotMultsPis TMultMany slots (tyArgs (revTys ts)) smOk of
-                                        Is pis -> case applyOrdSlotOrder slots alt xs kos es of
-                                            Refl ->
-                                                let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
-                                                    trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
-                                                 in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots pis xs kos es (tyArgs (revTys ts)) result dal slotsOk))
-                        LookupAlg lc' AlgCo -> case lookupVal sig lc' of
-                            Is (MkCoDecl _ cons) -> case lookupVal cons hit of
-                                Is (MkCon slots) -> case choose alts branches hit of
-                                    Chosen (Is alt) at smOk dal -> case slotMultsPis TMultMany slots (tyArgs (revTys ts)) smOk of
-                                        Is pis -> case applyOrdSlotOrder slots alt xs kos es of
-                                            Refl ->
-                                                let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
-                                                    trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
-                                                 in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots pis xs kos es (tyArgs (revTys ts)) result dal slotsOk))
+observeOpened sig g schema w d i ts ord xs kos es r arms ready (Is k) (Is b) dp ctx result alts Refl Refl Refl (TyCase _ (TyCon lc hit _ slotsOk) ld@(LookupAlg ld' _) argsK (RuntimeType _ kar) branches) =
+    case kindOfD sig ctx result kar of
+        Is (KTy KClassSort hr) -> case conPartsKArgs ld' (Is (tConApp d ts)) argsK of
+            Is2 hd2 ts2 -> case tConSpineConApp d ts of
+                Refl -> case tConSpineConApp hd2 ts2 of
+                    Refl -> case lookupAlgUnique ld lc of
+                        AlgEq Refl Refl -> case lc of
+                            LookupAlg lc' AlgInd -> case lookupVal sig lc' of
+                                Is (MkDecl _ cons) -> case lookupVal cons hit of
+                                    Is (MkCon slots) -> case choose alts branches hit of
+                                        Chosen (Is alt) at smOk dal -> case slotMultsPis TMultMany slots (tyArgs (revTys ts)) smOk of
+                                            Is pis -> case applyOrdSlotOrder slots alt xs kos es of
+                                                Refl ->
+                                                    let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
+                                                        trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
+                                                     in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAltH sig ctx alt slots pis xs kos es (tyArgs (revTys ts)) hr result dal slotsOk))
+                            LookupAlg lc' AlgCo -> case lookupVal sig lc' of
+                                Is (MkCoDecl _ cons) -> case lookupVal cons hit of
+                                    Is (MkCon slots) -> case choose alts branches hit of
+                                        Chosen (Is alt) at smOk dal -> case slotMultsPis TMultMany slots (tyArgs (revTys ts)) smOk of
+                                            Is pis -> case applyOrdSlotOrder slots alt xs kos es of
+                                                Refl ->
+                                                    let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
+                                                        trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
+                                                     in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAltH sig ctx alt slots pis xs kos es (tyArgs (revTys ts)) hr result dal slotsOk))
 
 -- | Close only the erased term, where the private type has no runtime representation.
 type ClosedR p e = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm e))

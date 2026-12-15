@@ -16,6 +16,7 @@ module DHCore.Dep.Lemmas (
     substShiftCos (..),
     substShiftKCo (..),
     substShiftRCo (..),
+    substShiftRCos (..),
     substShiftRArg (..),
     substShiftRArgs (..),
     substShiftSubMultCo (..),
@@ -32,6 +33,7 @@ module DHCore.Dep.Lemmas (
     shiftShiftCos (..),
     shiftShiftKCo (..),
     shiftShiftRCo (..),
+    shiftShiftRCos (..),
     shiftShiftRArg (..),
     shiftShiftRArgs (..),
     shiftShiftSubMultCo (..),
@@ -47,6 +49,7 @@ module DHCore.Dep.Lemmas (
     shiftSubstCos (..),
     shiftSubstKCo (..),
     shiftSubstRCo (..),
+    shiftSubstRCos (..),
     shiftSubstRArg (..),
     shiftSubstRArgs (..),
     shiftSubstSubMultCo (..),
@@ -62,6 +65,7 @@ module DHCore.Dep.Lemmas (
     shiftInstCos (..),
     shiftInstKCo (..),
     shiftInstRCo (..),
+    shiftInstRCos (..),
     shiftInstRArg (..),
     shiftInstRArgs (..),
     shiftInstSubMultCo (..),
@@ -77,6 +81,7 @@ module DHCore.Dep.Lemmas (
     substSubstCos (..),
     substSubstKCo (..),
     substSubstRCo (..),
+    substSubstRCos (..),
     substSubstRArg (..),
     substSubstRArgs (..),
     substSubstSubMultCo (..),
@@ -201,6 +206,12 @@ substShiftRCo c s t =
             Refl -> case toShiftRCo c t of
                 Refl -> substShift4 c (toDescRepl s) (toDescRCo t)
 
+-- | 'substShiftK' for a list of representational coercions.
+substShiftRCos :: foreach (c :: Nat) (s :: Repl) (t :: List RCo) -> substRCos c s (shiftRCos c t) :~: t
+substShiftRCos _ _ [] = Refl
+substShiftRCos c s (x : xs) = case substShiftRCo c s x of
+    Refl -> case substShiftRCos c s xs of Refl -> Refl
+
 -- | 'substShiftK' for 'RArg'.
 substShiftRArg :: foreach (c :: Nat) (s :: Repl) (t :: RArg) -> substRArg c s (shiftRArg c t) :~: t
 substShiftRArg c s t =
@@ -306,6 +317,12 @@ shiftShiftRCo :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: RCo) -> s
 shiftShiftRCo le t = case fromShift2RCo @(Succ c) @i t of
     Refl -> case fromShift2RCo @i @c t of
         Refl -> case shiftShift4 le (toDescRCo t) of Refl -> Refl
+
+-- | 'shiftShiftK' for a list of representational coercions.
+shiftShiftRCos :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: List RCo) -> shiftRCos (Succ c) (shiftRCos i t) :~: shiftRCos i (shiftRCos c t)
+shiftShiftRCos _ [] = Refl
+shiftShiftRCos le (x : xs) = case shiftShiftRCo le x of
+    Refl -> case shiftShiftRCos le xs of Refl -> Refl
 
 -- | 'shiftShiftK' for 'RArg'.
 shiftShiftRArg :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: RArg) -> shiftRArg (Succ c) (shiftRArg i t) :~: shiftRArg i (shiftRArg c t)
@@ -429,6 +446,12 @@ shiftSubstRCo i c le s t =
                     Refl -> case toShiftRCo i (substRCo c s t) of
                         Refl -> case toSubstRCo c s t of
                             Refl -> shiftSubst4 i c le (toDescRepl s) (toDescRCo t)
+
+-- | 'shiftSubstK' for a list of representational coercions.
+shiftSubstRCos :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: List RCo) -> substRCos (Succ c) (shiftRepl i s) (shiftRCos i t) :~: shiftRCos i (substRCos c s t)
+shiftSubstRCos _ _ _ _ [] = Refl
+shiftSubstRCos i c le s (x : xs) = case shiftSubstRCo i c le s x of
+    Refl -> case shiftSubstRCos i c le s xs of Refl -> Refl
 
 -- | 'shiftSubstK' for 'RArg'.
 shiftSubstRArg :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: RArg) -> substRArg (Succ c) (shiftRepl i s) (shiftRArg i t) :~: shiftRArg i (substRArg c s t)
@@ -579,6 +602,12 @@ shiftInstRCo j c le t b =
                     Refl -> case toShiftRepl c t of
                         Refl -> case toShiftRCo (Succ c) b of
                             Refl -> shiftInst4 j c le (toDescRepl t) (toDescRCo b)
+
+-- | 'shiftInstK' for a list of representational coercions.
+shiftInstRCos :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: List RCo) -> shiftRCos c (substRCos j t b) :~: substRCos j (shiftRepl c t) (shiftRCos (Succ c) b)
+shiftInstRCos _ _ _ _ [] = Refl
+shiftInstRCos j c le t (x : xs) = case shiftInstRCo j c le t x of
+    Refl -> case shiftInstRCos j c le t xs of Refl -> Refl
 
 -- | 'shiftInstK' for 'RArg'.
 shiftInstRArg :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: RArg) -> shiftRArg c (substRArg j t b) :~: substRArg j (shiftRepl c t) (shiftRArg (Succ c) b)
@@ -735,6 +764,12 @@ substSubstRCo j c le s t b =
                             Refl -> case toShiftRepl j s of
                                 Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescRCo b)
 
+-- | 'substSubstK' for a list of representational coercions.
+substSubstRCos :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: List RCo) -> substRCos c s (substRCos j t b) :~: substRCos j (substRepl c s t) (substRCos (Succ c) (shiftRepl j s) b)
+substSubstRCos _ _ _ _ _ [] = Refl
+substSubstRCos j c le s t (x : xs) = case substSubstRCo j c le s t x of
+    Refl -> case substSubstRCos j c le s t xs of Refl -> Refl
+
 -- | 'substSubstK' for 'RArg'.
 substSubstRArg :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: RArg) -> substRArg c s (substRArg j t b) :~: substRArg j (substRepl c s t) (substRArg (Succ c) (shiftRepl j s) b)
 substSubstRArg j c le s t b =
@@ -817,33 +852,29 @@ substSubstRepl j c le s t (Repl a k e) = case substSubstTy j c le s t a of
 
 -- | Shifting above index 0 commutes with 'castKindVar'.
 shiftCastKindVar :: foreach (c :: Nat) (k :: Kind) (kco :: KCo) -> shiftTy (Succ c) (castKindVar k kco) :~: castKindVar (shiftKind c k) (shiftKCo c kco)
-shiftCastKindVar _ KType _ = Refl
-shiftCastKindVar _ (KUnboxed _) _ = Refl
-shiftCastKindVar c (KTy _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVar c (KTy KClassSort _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVar c (KTy (KClassVal _) _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 shiftCastKindVar c (KFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 shiftCastKindVar c (KCoFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 
 -- | Substituting above index 0 commutes with 'castKindVar'.
 substCastKindVar :: foreach (c :: Nat) (s :: Repl) (k :: Kind) (kco :: KCo) -> substTy (Succ c) (shiftRepl Zero s) (castKindVar k kco) :~: castKindVar (substKind c s k) (substKCo c s kco)
-substCastKindVar _ _ KType _ = Refl
-substCastKindVar _ _ (KUnboxed _) _ = Refl
-substCastKindVar c s (KTy _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVar c s (KTy KClassSort _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVar c s (KTy (KClassVal _) _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVar c s (KFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVar c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 
 -- | Shifting above index 0 commutes with @typeRepl (castKindVar k kco)@.
 shiftCastKindVarRepl :: foreach (c :: Nat) (k :: Kind) (kco :: KCo) -> shiftRepl (Succ c) (typeRepl (castKindVar k kco)) :~: typeRepl (castKindVar (shiftKind c k) (shiftKCo c kco))
-shiftCastKindVarRepl _ KType _ = Refl
-shiftCastKindVarRepl _ (KUnboxed _) _ = Refl
-shiftCastKindVarRepl c (KTy _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVarRepl c (KTy KClassSort _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVarRepl c (KTy (KClassVal _) _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 shiftCastKindVarRepl c (KFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 shiftCastKindVarRepl c (KCoFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
 
 -- | Substituting above index 0 commutes with @typeRepl (castKindVar k kco)@.
 substCastKindVarRepl :: foreach (c :: Nat) (s :: Repl) (k :: Kind) (kco :: KCo) -> substRepl (Succ c) (shiftRepl Zero s) (typeRepl (castKindVar k kco)) :~: typeRepl (castKindVar (substKind c s k) (substKCo c s kco))
-substCastKindVarRepl _ _ KType _ = Refl
-substCastKindVarRepl _ _ (KUnboxed _) _ = Refl
-substCastKindVarRepl c s (KTy _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVarRepl c s (KTy KClassSort _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVarRepl c s (KTy (KClassVal _) _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVarRepl c s (KFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVarRepl c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 

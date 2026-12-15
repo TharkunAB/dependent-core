@@ -8,7 +8,7 @@ import DHCore.Dep.Prim (Binary (..))
 import DHCore.Dep.ScopedSelector.Demand
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), PrimLit (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), MatchFlag (..), PrimLit (..), SlotTag (..), TermMode (..), Ty (..), kType, tArrLifted)
 import Data.Nat.Dependent (Nat (..))
 
 firstDemandTests :: [(String, Bool)]
@@ -21,25 +21,25 @@ firstDemandTests =
         )
     ,
         ( "package supplies the lambda used for beta"
-        , case first [EPack (TExists ImplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) TMatchability (ELam ModeP TMultMany TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
+        , case first [EPack (TExists ImplicitExists kType (tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) TMatchability (ELam ModeP TMultMany TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
             FirstDemand (InApp Variable) (Head Innermost RVLam) -> True
             _ -> False
         )
     ,
         ( "case observes the constructor of an already-valued package"
-        , case first [EPack (TExists ImplicitExists KType TMatchability) TMatchability (EMatch Matchable)] (RCase (RVar Zero) [RAbsurd]) (RSCase ReadyEnd LHere) of
+        , case first [EPack (TExists ImplicitExists kType TMatchability) TMatchability (EMatch Matchable)] (RCase (RVar Zero) [RAbsurd]) (RSCase ReadyEnd LHere) of
             FirstDemand (InCase Variable) (Head Innermost (RVCon ReadyEnd)) -> True
             _ -> False
         )
     ,
         ( "nested eliminators demand the enclosing package cursor"
-        , case first [EMatch Unmatchable, EFix (TExists ImplicitExists KType TMatchability) (EVar Zero)] (RUnbox (RCoApp (RCaseR (RCaseLit (RVar (Succ (Succ Zero))) [] [] RAbsurd) []))) (RSUnboxCong (RSCoAppCong (RSCaseRScrut (RSCaseLitScrut RSFix)))) of
+        , case first [EMatch Unmatchable, EFix (TExists ImplicitExists kType TMatchability) (EVar Zero)] (RUnbox (RCoApp (RCaseR (RCaseLit (RVar (Succ (Succ Zero))) [] [] RAbsurd) []))) (RSUnboxCong (RSCoAppCong (RSCaseRScrut (RSCaseLitScrut RSFix)))) of
             FirstDemand (InUnbox (InCoApp (InCaseR (InCaseLit Variable)))) (Cursor (Enclosing Innermost) RSFix) -> True
             _ -> False
         )
     ,
         ( "strict constructor skips an erased and a lazy field"
-        , case first [EFix (TExists ImplicitExists KType TMatchability) (EVar Zero)] (RCon Zero Zero [TagTy, TagTm, TagPrim] [RVar Zero, RVar Zero]) (RSConField (FieldPastErased EraseTy (FieldPastLazy LazyTm (FieldHere RSFix)))) of
+        , case first [EFix (TExists ImplicitExists kType TMatchability) (EVar Zero)] (RCon Zero Zero [TagTy, TagTm, TagPrim] [RVar Zero, RVar Zero]) (RSConField (FieldPastErased EraseTy (FieldPastLazy LazyTm (FieldHere RSFix)))) of
             FirstDemand (InConstructor (PastErased EraseTy (PastLazy LazyTm (StrictHere Variable)))) (Cursor Innermost RSFix) -> True
             _ -> False
         )

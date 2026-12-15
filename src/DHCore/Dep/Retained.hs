@@ -14,13 +14,19 @@ module DHCore.Dep.Retained (
     retFunction (..),
     shiftFunView (..),
     substFunView (..),
+    mkRetFunH (..),
     mkRetFun (..),
+    RetFunViewH (..),
+    retFunViewH (..),
     RetFunView (..),
     retFunView (..),
     canonicalRetained (..),
     lowerFresh (..),
+    shiftRetFunH (..),
+    substRetFunH (..),
     shiftRetFun (..),
     substRetFun (..),
+    retFunctionH (..),
     retHeadTag (..),
 ) where
 
@@ -71,35 +77,51 @@ equalBool _ _ = Nothing
 -- | A term function endpoint with its termination mode, multiplicity, domain, and codomain under one binder.
 type FunView :: Ty -> TermMode -> Ty -> Ty -> Ty -> Type
 data FunView t tm mp a b where
-    OrdinaryFun :: FunView (TArr tm mf mp a t) tm mp a (shiftTy Zero t)
+    OrdinaryFun :: FunView (TArr tm mf mp h1 h2 a t) tm mp a (shiftTy Zero t)
     RetainedFun :: FunView (TPi tm vis mp a b) tm mp a b
 
--- | View a canonical retained endpoint. A lowered body is fresh at index zero.
+-- | View a canonical retained endpoint with explicit codomain classifier @h2@ when collapsed.
+type RetFunViewH :: TermMode -> RetVis -> Ty -> Ty -> Ty -> Ty -> Ty -> Type
+data RetFunViewH tm vis mp h2 a b t where
+    RequiredUnusedH :: FreshTy Zero b -> RetFunViewH tm Required mp h2 a b (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted h2 a (lowerTy b))
+    KeptRetainedH :: RetFunViewH tm vis mp h2 a b (TPi tm vis mp a b)
+
+-- | View a canonical lifted-codomain retained endpoint. A lowered body is fresh at index zero.
 type RetFunView :: TermMode -> RetVis -> Ty -> Ty -> Ty -> Ty -> Type
 data RetFunView tm vis mp a b t where
-    RequiredUnused :: FreshTy Zero b -> RetFunView tm Required mp a b (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+    RequiredUnused :: FreshTy Zero b -> RetFunView tm Required mp a b (TArr tm (TTm (EMatch Unmatchable)) mp TypeHeadLifted TypeHeadLifted a (lowerTy b))
     KeptRetained :: RetFunView tm vis mp a b (TPi tm vis mp a b)
 
--- | Build a function endpoint. Only an unused required binder collapses.
-mkRetFun :: TermMode -> RetVis -> Ty -> Ty -> Ty -> Ty
-mkRetFun tm Required pi a b = requiredFun tm pi a b (freshFlagTy Zero b)
-mkRetFun tm Specified pi a b = TPi tm Specified pi a b
-mkRetFun tm Inferred pi a b = TPi tm Inferred pi a b
-mkRetFun tm Dictionary pi a b = TPi tm Dictionary pi a b
+-- | Build a function endpoint with codomain classifier @h2@ when an unused required binder collapses.
+mkRetFunH :: TermMode -> RetVis -> Ty -> Ty -> Ty -> Ty -> Ty
+mkRetFunH tm Required pi h2 a b = requiredFunH tm pi h2 a b (freshFlagTy Zero b)
+mkRetFunH tm Specified pi _ a b = TPi tm Specified pi a b
+mkRetFunH tm Inferred pi _ a b = TPi tm Inferred pi a b
+mkRetFunH tm Dictionary pi _ a b = TPi tm Dictionary pi a b
 
 -- | Choose the form of a required binder from its freshness decision.
-requiredFun :: TermMode -> Ty -> Ty -> Ty -> Bool -> Ty
-requiredFun tm pi a b True = TArr tm (TTm (EMatch Unmatchable)) pi a (lowerTy b)
-requiredFun tm pi a b False = TPi tm Required pi a b
+requiredFunH :: TermMode -> Ty -> Ty -> Ty -> Ty -> Bool -> Ty
+requiredFunH tm pi h2 a b True = TArr tm (TTm (EMatch Unmatchable)) pi (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) h2 a (lowerTy b)
+requiredFunH tm pi _ a b False = TPi tm Required pi a b
 
--- | Recover the formation evidence for a canonical endpoint.
+-- | Build a lifted-codomain function endpoint. Only an unused required binder collapses.
+mkRetFun :: TermMode -> RetVis -> Ty -> Ty -> Ty -> Ty
+mkRetFun tm vis pi a b = mkRetFunH tm vis pi (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b
+
+-- | Recover the formation evidence for a canonical endpoint with codomain classifier @h2@.
+retFunViewH :: foreach (tm :: TermMode) (v :: RetVis) (pi :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) -> RetFunViewH tm v pi h2 a b (mkRetFunH tm v pi h2 a b)
+retFunViewH _ Required _ _ _ b = case freshDecisionTy Zero b of
+    ProvenFresh f -> RequiredUnusedH f
+    Mentioned _ -> KeptRetainedH
+retFunViewH _ Specified _ _ _ _ = KeptRetainedH
+retFunViewH _ Inferred _ _ _ _ = KeptRetainedH
+retFunViewH _ Dictionary _ _ _ _ = KeptRetainedH
+
+-- | Recover the formation evidence for a lifted-codomain canonical endpoint.
 retFunView :: foreach (tm :: TermMode) (v :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) -> RetFunView tm v pi a b (mkRetFun tm v pi a b)
-retFunView _ Required _ _ b = case freshDecisionTy Zero b of
-    ProvenFresh f -> RequiredUnused f
-    Mentioned _ -> KeptRetained
-retFunView _ Specified _ _ _ = KeptRetained
-retFunView _ Inferred _ _ _ = KeptRetained
-retFunView _ Dictionary _ _ _ = KeptRetained
+retFunView tm vis pi a b = case retFunViewH tm vis pi typeHeadLifted a b of
+    RequiredUnusedH f -> RequiredUnused f
+    KeptRetainedH -> KeptRetained
 
 -- | Check the Core Lint invariant for a raw retained function type.
 canonicalRetained :: foreach (tm :: TermMode) (vis :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) -> Maybe (mkRetFun tm vis pi a b :~: TPi tm vis pi a b)
@@ -132,35 +154,44 @@ recoverShiftFresh :: foreach (c :: Nat) (b :: Ty) -> FreshTy Zero (shiftTy (Succ
 recoverShiftFresh c b fresh = case substShiftTy (Succ c) (Repl TMatchability (RANom (CoRefl TMatchability)) (EMatch Unmatchable)) b of
     Refl -> freshSubstTy (Succ c) (shiftTy (Succ c) b) ltZeroSucc (freshShiftedRepl (Repl TMatchability (RANom (CoRefl TMatchability)) (EMatch Unmatchable))) fresh
 
+-- | Moving outer variables preserves 'mkRetFunH'.
+shiftRetFunH ::
+    foreach (c :: Nat) (tm :: TermMode) (v :: RetVis) (pi :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
+    shiftTy c (mkRetFunH tm v pi h2 a b) :~: mkRetFunH tm v (shiftTy c pi) (shiftTy c h2) (shiftTy c a) (shiftTy (Succ c) b)
+shiftRetFunH _ _ Specified _ _ _ _ = Refl
+shiftRetFunH _ _ Inferred _ _ _ _ = Refl
+shiftRetFunH _ _ Dictionary _ _ _ _ = Refl
+shiftRetFunH c _ Required _ _ _ b = case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
+    Refl -> case freshDecisionTy Zero b of
+        Mentioned _ -> Refl
+        ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of Refl -> Refl
+
 -- | Moving outer variables leaves the use of the retained binder unchanged.
 shiftRetFun ::
     foreach (c :: Nat) (tm :: TermMode) (v :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) ->
     shiftTy c (mkRetFun tm v pi a b) :~: mkRetFun tm v (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)
-shiftRetFun _ _ Specified _ _ _ = Refl
-shiftRetFun _ _ Inferred _ _ _ = Refl
-shiftRetFun _ _ Dictionary _ _ _ = Refl
-shiftRetFun c tm Required pi a b =
-    case eqTy (shiftTy c (mkRetFun tm Required pi a b)) (mkRetFun tm Required (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)) of
-        Just Refl -> Refl
-        Nothing -> case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
-            Refl -> case freshDecisionTy Zero b of
-                Mentioned _ -> Refl
-                ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of Refl -> Refl
+shiftRetFun c tm v pi a b = shiftRetFunH c tm v pi typeHeadLifted a b
 
--- | Substitution in the outer context preserves the retained binder's use.
-substRetFun ::
-    foreach (c :: Nat) (s :: Repl) (tm :: TermMode) (v :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) ->
-    substTy c s (mkRetFun tm v pi a b) :~: mkRetFun tm v (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
-substRetFun _ _ _ Specified _ _ _ = Refl
-substRetFun _ _ _ Inferred _ _ _ = Refl
-substRetFun _ _ _ Dictionary _ _ _ = Refl
-substRetFun c s tm Required pi a b =
-    case eqTy (substTy c s (mkRetFun tm Required pi a b)) (mkRetFun tm Required (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)) of
+-- | Substitution in the outer context preserves 'mkRetFunH'.
+substRetFunH ::
+    foreach (c :: Nat) (s :: Repl) (tm :: TermMode) (v :: RetVis) (pi :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) ->
+    substTy c s (mkRetFunH tm v pi h2 a b) :~: mkRetFunH tm v (substTy c s pi) (substTy c s h2) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
+substRetFunH _ _ _ Specified _ _ _ _ = Refl
+substRetFunH _ _ _ Inferred _ _ _ _ = Refl
+substRetFunH _ _ _ Dictionary _ _ _ _ = Refl
+substRetFunH c s tm Required pi h2 a b =
+    case eqTy (substTy c s (mkRetFunH tm Required pi h2 a b)) (mkRetFunH tm Required (substTy c s pi) (substTy c s h2) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)) of
         Just Refl -> Refl
         Nothing -> case sameFresh (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl s)) (unsubstFreshTy Zero (Succ c) (shiftRepl Zero s) b ltZeroSucc) (freshDecisionTy Zero b) (freshDecisionTy Zero (substTy (Succ c) (shiftRepl Zero s) b)) of
             Refl -> case freshDecisionTy Zero b of
                 Mentioned _ -> Refl
                 ProvenFresh _ -> case substSubstTy Zero c LEZero s (coerRepl (CoRefl unitBody)) b of Refl -> Refl
+
+-- | Substitution in the outer context preserves the retained binder's use.
+substRetFun ::
+    foreach (c :: Nat) (s :: Repl) (tm :: TermMode) (v :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) ->
+    substTy c s (mkRetFun tm v pi a b) :~: mkRetFun tm v (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
+substRetFun c s tm v pi a b = substRetFunH c s tm v pi typeHeadLifted a b
 
 -- | Retain the termination mode, multiplicity, domain, and scoped codomain of a function.
 data SomeFun (t :: Ty) where
@@ -168,22 +199,26 @@ data SomeFun (t :: Ty) where
 
 -- | Decide whether an endpoint denotes a term function.
 someFun :: foreach (t :: Ty) -> Maybe (SomeFun t)
-someFun (TArr tm _ pi a b) = Just (SomeFun tm pi a (shiftTy Zero b) OrdinaryFun)
+someFun (TArr tm _ pi _ _ a b) = Just (SomeFun tm pi a (shiftTy Zero b) OrdinaryFun)
 someFun (TPi tm _ pi a b) = Just (SomeFun tm pi a b RetainedFun)
 someFun _ = Nothing
 
+-- | A normalized retained endpoint with codomain classifier @h2@ has its original scoped codomain.
+retFunctionH :: foreach (tm :: TermMode) (vis :: RetVis) (pi :: Ty) (h2 :: Ty) (a :: Ty) (b :: Ty) -> FunView (mkRetFunH tm vis pi h2 a b) tm pi a b
+retFunctionH tm vis pi h2 a b = case retFunViewH tm vis pi h2 a b of
+    RequiredUnusedH fresh -> case lowerFresh b fresh of Refl -> OrdinaryFun
+    KeptRetainedH -> RetainedFun
+
 -- | A normalized retained endpoint has its original scoped codomain.
 retFunction :: foreach (tm :: TermMode) (vis :: RetVis) (pi :: Ty) (a :: Ty) (b :: Ty) -> FunView (mkRetFun tm vis pi a b) tm pi a b
-retFunction tm vis pi a b = case retFunView tm vis pi a b of
-    RequiredUnused fresh -> case lowerFresh b fresh of Refl -> OrdinaryFun
-    KeptRetained -> RetainedFun
+retFunction tm vis pi a b = retFunctionH tm vis pi typeHeadLifted a b
 
 -- | Moving outer variables preserves the function view.
 shiftFunView :: foreach (c :: Nat) (t :: Ty) -> FunView t tm mp a b -> FunView (shiftTy c t) tm (shiftTy c mp) (shiftTy c a) (shiftTy (Succ c) b)
-shiftFunView c (TArr _ _ _ _ b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of Refl -> OrdinaryFun
+shiftFunView c (TArr _ _ _ _ _ _ b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of Refl -> OrdinaryFun
 shiftFunView _ (TPi _ _ _ _ _) RetainedFun = RetainedFun
 
 -- | Substitution in the outer scope preserves the function view.
 substFunView :: foreach (c :: Nat) (s :: Repl) (t :: Ty) -> FunView t tm mp a b -> FunView (substTy c s t) tm (substTy c s mp) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
-substFunView c s (TArr _ _ _ _ b) OrdinaryFun = case shiftSubstTy Zero c LEZero s b of Refl -> OrdinaryFun
+substFunView c s (TArr _ _ _ _ _ _ b) OrdinaryFun = case shiftSubstTy Zero c LEZero s b of Refl -> OrdinaryFun
 substFunView _ _ (TPi _ _ _ _ _) RetainedFun = RetainedFun

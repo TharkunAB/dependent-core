@@ -57,7 +57,7 @@ import GHC.List (List)
 
 -- | Extend the substitution with an ordinary term.
 bindArg :: Expr -> SubList -> SubList
-bindArg e sl = SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e sl
+bindArg e sl = SLCons (RANom (CoRefl TMatchability)) e sl
 
 -- | Bind the constructor arguments from left to right.
 bindArgs :: List Expr -> SubList -> SubList
@@ -191,7 +191,7 @@ lenBindArgs ::
     lenSL (bindArgs es sl) :~: lamsLen (lenSL sl) bs
 lenBindArgs _ [] [] NoArgs = Refl
 lenBindArgs sl (_ : bs) (e : es) (OneArg rest) =
-    lenBindArgs (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e sl) bs es rest
+    lenBindArgs (SLCons (RANom (CoRefl TMatchability)) e sl) bs es rest
 
 -- | Locate an ordinary alternative under the fixed point and argument binders.
 selectFixBranchAt ::

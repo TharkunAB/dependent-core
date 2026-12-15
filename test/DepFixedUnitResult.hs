@@ -25,7 +25,7 @@ boolean, nativeUnit, orderPred, workerTy :: Ty
 boolean = TCon Zero
 nativeUnit = TPrim PUnit
 orderPred = TSizeLe SortSize TSize0 TSize0
-workerTy = TArr ModeP unmatchableTy TMultMany boolean (TArr ModeP unmatchableTy TMultMany boolean nativeUnit)
+workerTy = TArr ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted boolean (TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (TRepTuple [])) boolean nativeUnit)
 
 false, true, literalUnit, loopBool, loopUnit :: Expr
 false = ECon Zero Zero [] [] [] [] []
@@ -82,9 +82,9 @@ fixedUnitResultTests =
     , ("a unit default branch rejects nonempty literal keys", reject (ECaseLit literalUnit boolean [LUnit] [false] true))
     , ("nominal and representational reflexive unit casts preserve the value", acceptsUnitCasts)
     , ("nominal and representational casts do not identify unit with size evidence", rejectsEvidenceCasts)
-    , ("the kernel does not admit a unit domain for an ordinary arrow or lambda", rejectsUnitDomain)
+    , ("unit has concrete ZeroBitRep for ordinary lambda, while lifted-only binders reject it", unitBinderRules)
     , ("unit does not introduce size evidence or validate a raw size-evidence context", rejectsSizeIntro)
-    , ("a kinded size arrow at unit cannot consume genuine size evidence", rejectsSizeElim)
+    , ("a kinded size arrow rejects unit and accepts genuine size evidence", rejectsSizeElim)
     ]
   where
     reject e = isNothing (checkClosed sig e)
@@ -100,7 +100,7 @@ fixedUnitResultTests =
          in agrees nativeUnit (markedCall probe false true) (Just literalUnit)
                 && agrees nativeUnit (markedCall probe true false) Nothing
     demandsSoloProducer =
-        let producerTy = TArr ModeP unmatchableTy TMultMany boolean (TSolo boolean)
+        let producerTy = TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (TRepTuple [liftedRepTy])) boolean (TSolo boolean)
             loopSolo = EApp (EFix producerTy (EVar Zero)) true
          in agrees nativeUnit (unitSoloCase loopSolo (ELam ModeP TMultMany boolean (delaySoloResult literalUnit))) Nothing
     preservesCapture =
@@ -110,21 +110,26 @@ fixedUnitResultTests =
         agrees nativeUnit (ECast literalUnit (CoRefl nativeUnit)) (Just (ECastR literalUnit (RCoSub (CoRefl nativeUnit))))
             && agrees nativeUnit (ECastR literalUnit (RCoRefl nativeUnit)) (Just (ECastR literalUnit (RCoRefl nativeUnit)))
     rejectsEvidenceCasts =
-        isJust (checkKind sig NoRoles [] nativeUnit (KUnboxed ZeroBitRep))
-            && isJust (checkKind sig NoRoles [] orderPred (KUnboxed ZeroBitRep))
+        isJust (checkKind sig NoRoles [] nativeUnit (kTypeRep (TRepTuple [])))
+            && isJust (checkKind sig NoRoles [] orderPred (kConstraintRep (TRepTuple [])))
             && reject (ECast literalUnit (CoRefl orderPred))
             && reject (ECastR literalUnit (RCoRefl orderPred))
-    rejectsUnitDomain =
-        isNothing (checkKind sig NoRoles [] (TArr ModeP unmatchableTy TMultMany nativeUnit nativeUnit) KType)
-            && reject (ELam ModeP TMultMany nativeUnit literalUnit)
+    unitBinderRules =
+        let unitHead = TTypeHead SortType (TRepTuple [])
+            unitFun = TArr ModeP unmatchableTy TMultMany unitHead unitHead nativeUnit nativeUnit
+         in isNothing (checkKind sig NoRoles [] (tArrLifted ModeP unmatchableTy TMultMany nativeUnit nativeUnit) kType)
+                && isJust (checkKind sig NoRoles [] unitFun kType)
+                && isJust (check sig NoRoles [] (ELam ModeP TMultMany nativeUnit literalUnit) unitFun)
+                && reject (ELamR ModeP Required TMultMany nativeUnit literalUnit)
+                && reject (ELet TMultMany nativeUnit literalUnit literalUnit)
     rejectsSizeIntro =
         reject (ESizeOrdLam nativeUnit true)
-            && isNothing (checkKind sig NoRoles [ESizeOrd nativeUnit] boolean KType)
+            && isNothing (checkKind sig NoRoles [ESizeOrd nativeUnit] boolean kType)
             && isNothing (sizeOrdSynth sig NoRoles [ESizeOrd nativeUnit] (SOrdVar Zero))
     rejectsSizeElim =
         let call = ESizeOrdApp (EVar Zero) (SOrdReflLe SortSize TSize0)
             fake = TSizeArr nativeUnit boolean
             actual = TSizeArr orderPred boolean
-         in isJust (checkKind sig NoRoles [] fake KType)
+         in isNothing (checkKind sig NoRoles [] fake kType)
                 && isNothing (check sig NoRoles [ETerm fake] call boolean)
                 && isJust (check sig NoRoles [ETerm actual] call boolean)

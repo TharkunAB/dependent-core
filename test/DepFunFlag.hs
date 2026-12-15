@@ -18,10 +18,10 @@ import DepFunDomain (domainTests)
 
 -- H :: Type -> Type. The field of D m hides a witness of kind KFun m Type Type.
 sig :: Sig
-sig = [MkDecl [KType] [], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
+sig = [MkDecl [kType] [], MkDecl [kVal TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
 
 schema :: Ty -> Ty
-schema m = TExists ExplicitExists (KFun m KType KType) TMatchability
+schema m = TExists ExplicitExists (KFun m kType kType) TMatchability
 
 redex :: Expr
 redex = EApp (ELam ModeP TMultMany TMatchability (EMatch Matchable)) (EMatch Unmatchable)
@@ -30,7 +30,7 @@ flagCo :: Co
 flagCo = CoSym (CoStep redex (EMatch Matchable))
 
 forward :: Co
-forward = CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl TMatchability)
+forward = CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl kType) (KCoRefl kType)) (CoRefl TMatchability)
 
 sourcePackage :: Expr
 sourcePackage = EPack (schema matchableTy) (TCon Zero) (EMatch Unmatchable)
@@ -45,9 +45,9 @@ recovered s fc = case wfSig s of
         let cr = checkRolesOf s ws
          in case coSynth s cr [] fc of
                 Just (CoSynth m1 m2 df) ->
-                    case (checkKind s cr [] (TAll ModeP unmatchableTy (KFun m1 KType KType) TMatchability) KType, checkKind s cr [] (TAll ModeP unmatchableTy (KFun m2 KType KType) TMatchability) KType, checkKind s cr [] (TCon Zero) (KFun m1 KType KType)) of
-                        (Just kl, Just kh, Just kw) -> case transportFunFlag s m1 m2 fc KType KType TMatchability (TCon Zero) (EMatch Unmatchable) ws df KMatchability kl kh kw TyMatch of
-                            PackageView (Is w2) (Is e2) kw2 de2 Refl -> kindSize kw2 > 0 && derivSize de2 > 0 && eraseTerm e2 == eraseTerm (ECastR sourcePackage fieldCo) && isJust (checkKind s cr [] w2 (KFun m2 KType KType))
+                    case (checkKind s cr [] (TAll ModeP unmatchableTy (KFun m1 kType kType) TMatchability) kType, checkKind s cr [] (TAll ModeP unmatchableTy (KFun m2 kType kType) TMatchability) kType, checkKind s cr [] (TCon Zero) (KFun m1 kType kType)) of
+                        (Just kl, Just kh, Just kw) -> case transportFunFlag s m1 m2 fc kType kType TMatchability (TCon Zero) (EMatch Unmatchable) ws df KMatchability kl kh kw TyMatch of
+                            PackageView (Is w2) (Is e2) kw2 de2 Refl -> kindSize kw2 > 0 && derivSize de2 > 0 && eraseTerm e2 == eraseTerm (ECastR sourcePackage fieldCo) && isJust (checkKind s cr [] w2 (KFun m2 kType kType))
                         _ -> False
                 Nothing -> False
     Nothing -> False
@@ -59,7 +59,7 @@ generalField s co = case checkRCoClosed s co of
         let cr = checkRolesOf s ws
             w = TCon Zero
             e = EMatch Unmatchable
-         in case (check s cr [] (EPack l w e) l, checkKind s cr [] r KType) of
+         in case (check s cr [] (EPack l w e) l, checkKind s cr [] r kType) of
                 (Just dp, Just target) -> case transportPackageValue s f k1 b1 k2 b2 w e co ws VMatch dp target gamma of
                     PackageView (Is (TCast (TCon Zero) (KCoAllDom (RCoPackPush _ _ _ _)))) (Is e2) kw de Refl ->
                         kindSize kw > 0 && derivSize de > 0 && eraseTerm e2 == eraseTerm e
@@ -69,7 +69,7 @@ generalField s co = case checkRCoClosed s co of
 
 checksAt :: Ty -> Bool
 checksAt target = case wfSig sig of
-    Just ws -> isJust (check sig (checkRolesOf sig ws) [] (ECastR (ETLam ModeP (KFun matchableTy KType KType) (EMatch Unmatchable)) (RCoSub forward)) target)
+    Just ws -> isJust (check sig (checkRolesOf sig ws) [] (ECastR (ETLam ModeP (KFun matchableTy kType kType) (EMatch Unmatchable)) (RCoSub forward)) target)
     Nothing -> False
 
 -- | Recheck the target witness and suspended field after applying both coercions.
@@ -82,7 +82,7 @@ appliedTransport s m fco aco = case wfSig s of
                     let source = TApp w1 a1
                         target = TApp w2 a2
                         original = ECon Zero Zero [a1] [] [] [] []
-                     in case (checkKind s cr [] w2 (KFun m KType KType), checkKind s cr [] source KType, checkKind s cr [] target KType, check s cr [] original source) of
+                     in case (checkKind s cr [] w2 (KFun m kType kType), checkKind s cr [] source kType, checkKind s cr [] target kType, check s cr [] original source) of
                             (Just kw2, Just kl, Just kh, Just de) ->
                                 case transportApplied w2 a2 original fco aco kw2 df da kl kh de of
                                     PackageView (Is w) (Is e) kw' de' Refl ->
@@ -93,10 +93,10 @@ appliedTransport s m fco aco = case wfSig s of
 
 -- H has a constructor at every lifted argument. The field of D m hides H.
 appliedSig :: Sig
-appliedSig = [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (appliedSchema (TVar Zero))]]]
+appliedSig = [MkDecl [kType] [MkCon []], MkDecl [kVal TMatchability] [MkCon [SField TMultMany (appliedSchema (TVar Zero))]]]
 
 appliedSchema :: Ty -> Ty
-appliedSchema m = TExists ExplicitExists (KFun m KType KType) (TApp (TVar Zero) TMatchability)
+appliedSchema m = TExists ExplicitExists (KFun m kType kType) (TApp (TVar Zero) TMatchability)
 
 appliedPackage :: Expr
 appliedPackage = EPack (appliedSchema matchableTy) (TCon Zero) (ECon Zero Zero [TMatchability] [] [] [] [])
@@ -139,20 +139,20 @@ endpointsAt c l r = case checkRCoClosed appliedSig c of
 
 -- The body of the nested forall uses the binder whose function kind changes.
 nestedPoly :: Ty -> Ty
-nestedPoly m = TAll ModeP unmatchableTy (KFun m KType KType) (TApp (TVar Zero) TMatchability)
+nestedPoly m = TAll ModeP unmatchableTy (KFun m kType kType) (TApp (TVar Zero) TMatchability)
 
 nestedSchema :: Ty -> Ty
-nestedSchema m = TExists ExplicitExists KType (nestedPoly (shiftTy Zero m))
+nestedSchema m = TExists ExplicitExists kType (nestedPoly (shiftTy Zero m))
 
 nestedSig :: Sig
-nestedSig = [MkDecl [KTy TMatchability] [MkCon [SField TMultMany (nestedSchema (TVar Zero))]]]
+nestedSig = [MkDecl [kVal TMatchability] [MkCon [SField TMultMany (nestedSchema (TVar Zero))]]]
 
 nestedProof :: Co
 nestedProof =
-    let kco = KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)
+    let kco = KCoFunK flagCo (KCoRefl kType) (KCoRefl kType)
         rhsHead = CoGReflFun (TVar Zero) (KCoSym (shiftKCo Zero kco))
         adjusted = CoAllD ModeP (CoRefl unmatchableTy) kco (CoRefl (TApp (TVar Zero) TMatchability))
-        bridge = CoAll ModeP unmatchableTy (KFun (TTm redex) KType KType) (CoApp (CoSym rhsHead) (CoRefl TMatchability))
+        bridge = CoAll ModeP unmatchableTy (KFun (TTm redex) kType kType) (CoApp (CoSym rhsHead) (CoRefl TMatchability))
      in CoTrans adjusted bridge
 
 nestedPackage :: Bool
@@ -186,7 +186,7 @@ funFlagTests =
            , ("forward kind conversion recovers the target witness and payload", recovered sig flagCo)
            ,
                ( "applied package transport changes a nominal datatype argument"
-               , appliedTransport [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] []] matchableTy (RCoRefl (TCon Zero)) (CoCon (Succ Zero) [flagCo])
+               , appliedTransport [MkDecl [kType] [MkCon []], MkDecl [kVal TMatchability] []] matchableTy (RCoRefl (TCon Zero)) (CoCon (Succ Zero) [flagCo])
                )
            , ("higher-kinded GRefl recovers both witness endpoints", endpointsAt headPath (TCon Zero) (TCast (TCon Zero) witnessPath))
            , ("application coherence recovers both field types", endpointsAt (RCoApp headPath (CoRefl TMatchability)) (TApp (TCon Zero) TMatchability) (TApp (TCast (TCon Zero) witnessPath) TMatchability))
@@ -208,14 +208,14 @@ funFlagTests =
                     _ -> False
                )
            , ("an algebraic package with a divergent quantified payload transports without forcing", nestedPackage)
-           , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
-           , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TApp (TVar Zero) (TTm (EMatch Matchable)))))))))
+           , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl kType) (KCoRefl kType)) (CoRefl (TPrim PInt)))))))
+           , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl kType) (KCoRefl kType)) (CoRefl (TApp (TVar Zero) (TTm (EMatch Matchable)))))))))
            , ("private field replay uses the target package witness at a changed function kind", privateApplied)
            , ("arbitrary projected package field adapts the original witness", generalField sig fieldCo)
-           , ("constant-body forall accepts the changed flag", checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
-           , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
-           , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))
-           , ("constant-body forall rejects a binder-dependent body", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) KType KType) (TApp (TVar Zero) TMatchability))))
-           , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
-           , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl TMatchability) (KCoRefl KType) (KCoRefl KType)) (CoRefl TMatchability))))))
+           , ("constant-body forall accepts the changed flag", checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) kType kType) TMatchability))
+           , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) (kVal TMatchability) kType) TMatchability)))
+           , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) kType (kVal TMatchability)) TMatchability)))
+           , ("constant-body forall rejects a binder-dependent body", not (checksAt (TAll ModeP unmatchableTy (KFun (TTm redex) kType kType) (TApp (TVar Zero) TMatchability))))
+           , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl kType) (KCoRefl kType)) (CoRefl (TPrim PInt)))))))
+           , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl TMatchability) (KCoRefl kType) (KCoRefl kType)) (CoRefl TMatchability))))))
            ]

@@ -26,15 +26,20 @@ module DHCore.Dep.EraseThm.CallByNeed.Dev (
     devRCaseRHit (..),
     devRCaseR (..),
     devRCaseLit (..),
+    devRPrimOp1Hit (..),
+    devRPrimOp1 (..),
+    devRPrimOp2Hit (..),
+    devRPrimOp2 (..),
     devR (..),
     devRs (..),
 ) where
 
-import DHCore.Dep.EraseThm.Runtime (RTerm (..), intOfR (..), substRTerm (..))
+import DHCore.Dep.EraseThm.Runtime (RTerm (..), intOfR (..), litOfR (..), substRTerm (..))
 import DHCore.Dep.EraseThm.Step (rApplyOrd (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
-import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
+import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2, evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Syntax (SlotTag (..))
 import Data.Nat.Dependent (Nat (..))
@@ -128,12 +133,34 @@ devRCaseR False e alts = RCaseR e alts
 devRCaseR True (RCon d i ord es) alts = devRCaseRHit (nthMaybe alts i) d i ord es alts
 devRCaseR True e alts = RCaseR e alts
 
--- | Contract a literal case only when the original scrutinee was a literal.
--- | Develop both operands and contract only a ready source addition.
+{- | Contract a literal case only when the original scrutinee was a literal.
+| Develop both operands and contract only a ready source addition.
+-}
 devRIntAdd :: Maybe Signed -> Maybe Signed -> IntWidth -> RTerm -> RTerm -> RTerm
 devRIntAdd (Just a) (Just b) w _ _ = RLit (LInt (addMachineInt w a b))
 devRIntAdd Nothing _ w a b = RIntAdd w a b
 devRIntAdd (Just _) Nothing w a b = RIntAdd w a b
+
+-- | Contract a unary primitive operation when literal evaluation succeeds.
+devRPrimOp1Hit :: Maybe PrimLit -> IntWidth -> PrimOp1 -> RTerm -> RTerm
+devRPrimOp1Hit (Just res) _ _ _ = RLit res
+devRPrimOp1Hit Nothing w op a = RPrimOp1 w op a
+
+-- | Develop the operand and contract only a ready source unary primitive operation.
+devRPrimOp1 :: Maybe PrimLit -> IntWidth -> PrimOp1 -> RTerm -> RTerm
+devRPrimOp1 (Just l) w op a = devRPrimOp1Hit (evalPrimOp1Lit w op l) w op a
+devRPrimOp1 Nothing w op a = RPrimOp1 w op a
+
+-- | Contract a binary primitive operation when literal evaluation succeeds.
+devRPrimOp2Hit :: Maybe PrimLit -> IntWidth -> PrimOp2 -> RTerm -> RTerm -> RTerm
+devRPrimOp2Hit (Just res) _ _ _ _ = RLit res
+devRPrimOp2Hit Nothing w op a b = RPrimOp2 w op a b
+
+-- | Develop both operands and contract only a ready source binary primitive operation.
+devRPrimOp2 :: Maybe PrimLit -> Maybe PrimLit -> IntWidth -> PrimOp2 -> RTerm -> RTerm -> RTerm
+devRPrimOp2 (Just l1) (Just l2) w op a b = devRPrimOp2Hit (evalPrimOp2Lit w op l1 l2) w op a b
+devRPrimOp2 Nothing _ w op a b = RPrimOp2 w op a b
+devRPrimOp2 (Just _) Nothing w op a b = RPrimOp2 w op a b
 
 devRCaseLit :: Bool -> RTerm -> List PrimLit -> List RTerm -> RTerm -> RTerm
 devRCaseLit False e keys arms def = RCaseLit e keys arms def
@@ -155,6 +182,8 @@ devR (RCaseR e alts) = devRCaseR (isRConReady e) (devR e) (devRs alts)
 devR (RLet e b) = substRTerm Zero (devR e) (devR b)
 devR (RFix e) = substRTerm Zero (RFix (devR e)) (devR e)
 devR (RIntAdd w a b) = devRIntAdd (intOfR a) (intOfR b) w (devR a) (devR b)
+devR (RPrimOp1 w op a) = devRPrimOp1 (litOfR a) w op (devR a)
+devR (RPrimOp2 w op a b) = devRPrimOp2 (litOfR a) (litOfR b) w op (devR a) (devR b)
 devR (RCaseLit e keys arms def) = devRCaseLit (isRLit e) (devR e) keys (devRs arms) (devR def)
 devR (RLit l) = RLit l
 devR RAbsurd = RAbsurd

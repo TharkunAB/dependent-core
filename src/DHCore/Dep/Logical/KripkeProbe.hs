@@ -66,7 +66,7 @@ import DHCore.Dep.Logical.Wk (
  )
 import DHCore.Dep.Sig (Is (..), Lookup, RoleTable, Sig)
 import DHCore.Dep.Step (Star (..), StepsTo)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), RArg, SlotTag, Ty (..), instTm (..))
+import DHCore.Dep.Syntax (Expr (..), KType, Kind (..), RArg, SlotTag, Ty (..), instTm (..))
 import DHCore.Dep.Typing (Entry (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -684,7 +684,7 @@ data Red1K sig rt t g e where
           Red0K sig rt (skel0 sig rt a) g' u ->
           Red1K sig rt (wkTyAt w Zero b) g' (EApp (wkEAt w Zero lam) u)
         ) ->
-        Red1K sig rt (TArr tm mf mp a b) g e
+        Red1K sig rt (TArr tm mf mp h1 h2 a b) g e
     R1PiK ::
         Is lam ->
         StepsTo sig g e lam ->
@@ -891,7 +891,7 @@ reify1K ::
     Red1K sig rt t g e ->
     NfK sig g e
 reify1K sig rt _ t _ _ (R1BaseK r) = NfReductK (escape0K sig rt (skel0 sig rt t) r)
-reify1K sig rt laws (TArr _ _ _ a b) g wf (R1ArrK il st ka fn) =
+reify1K sig rt laws (TArr _ _ _ _ _ a b) g wf (R1ArrK il st ka fn) =
     NfFunK
         il
         st

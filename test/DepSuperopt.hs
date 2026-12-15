@@ -44,16 +44,22 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Step (Value (..))
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldsReady (..))
 import DHCore.Dep.Superopt
+import DHCore.Dep.Superopt.Syntax (efixReflSig (..), keepBotSig (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    kType,
+    kVal,
     tConApp,
  )
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -103,13 +109,13 @@ superSig :: Sig
 superSig =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [KTy natTy] [MkCon [SField TMultMany boolTy]]
+    , MkDecl [kVal natTy] [MkCon [SField TMultMany boolTy]]
     , MkDecl
-        [KType, KTy natTy]
-        [ MkCon [SEq (KTy natTy) (KTy natTy) (MkEqn (TVar n0) proZ)]
-        , MkCon [SEx (KTy natTy), SEq (KTy natTy) (KTy natTy) (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
+        [kType, kVal natTy]
+        [ MkCon [SEq (kVal natTy) (kVal natTy) (MkEqn (TVar n0) proZ)]
+        , MkCon [SEx (kVal natTy), SEq (kVal natTy) (kVal natTy) (MkEqn (TVar n1) (proS (TVar n0))), SField TMultMany (TVar n3), SField TMultMany (vecTy (TVar n4) (TVar n2))]
         ]
-    , MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
+    , MkDecl [kType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
     , MkDecl [] [MkCon [], MkCon [], MkCon []]
     ]
 
@@ -143,10 +149,10 @@ headVExpr :: Expr
 headVExpr =
     ETLam
         ModeP
-        KType
+        kType
         ( ETLam
             ModeP
-            (KTy natTy)
+            (kVal natTy)
             ( ELam
                 ModeP
                 TMultMany
@@ -161,7 +167,7 @@ headVExpr =
                         (ELet TMultMany (TVar n3) (EAbsurd (TVar n3) (CoVar n0)) (EVar n0))
                     , ETLam
                         ModeP
-                        (KTy natTy)
+                        (kVal natTy)
                         ( ECoLam
                             (proS (TVar n2))
                             (proS (TVar n0))
@@ -185,10 +191,10 @@ retagExpr :: Expr
 retagExpr =
     ETLam
         ModeP
-        (KTy natTy)
+        (kVal natTy)
         ( ETLam
             ModeP
-            (KTy natTy)
+            (kVal natTy)
             ( ELam
                 ModeP
                 TMultMany
@@ -207,10 +213,10 @@ retagNonIdExpr :: Expr
 retagNonIdExpr =
     ETLam
         ModeP
-        (KTy natTy)
+        (kVal natTy)
         ( ETLam
             ModeP
-            (KTy natTy)
+            (kVal natTy)
             ( ELam
                 ModeP
                 TMultMany

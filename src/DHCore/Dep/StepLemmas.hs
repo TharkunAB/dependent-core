@@ -96,6 +96,12 @@ module DHCore.Dep.StepLemmas (
     substFixBody (..),
     lookupShiftE (..),
     lookupSubstE (..),
+    lookupShiftTy (..),
+    lookupSubstTy (..),
+    shiftUTupleAltTy (..),
+    substUTupleAltTy (..),
+    shiftCastUTupleElems (..),
+    substCastUTupleElems (..),
     shiftParamsKindU (..),
     shiftParamsU (..),
     shiftParamsListU (..),
@@ -251,6 +257,12 @@ substReflect _ _ _ (ECoerceSize _ _) = Refl
 substReflect _ _ _ (ECloseCo _ _) = Refl
 substReflect _ _ _ (ECaseMatch _ _ _ _) = Refl
 substReflect _ _ _ (EIntAdd _ _ _) = Refl
+substReflect _ _ _ (EPrimOp1 _ _ _) = Refl
+substReflect _ _ _ (EPrimOp2 _ _ _ _) = Refl
+substReflect _ _ _ (EUTuple _ _ _) = Refl
+substReflect _ _ _ (ECaseUTuple _ _ _) = Refl
+substReflect _ _ _ (EUSum _ _ _ _) = Refl
+substReflect _ _ _ (ECaseUSum _ _ _) = Refl
 substReflect _ _ _ (ECaseLit _ _ _ _ _) = Refl
 substReflect _ _ _ (ECase _ _ _ _) = Refl
 substReflect _ _ _ (ECaseR _ _ _ _ _ _) = Refl
@@ -381,12 +393,24 @@ shiftTConSpineAcc _ (TSizeLe _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TSizeSub _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TDelayed _ _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TSizeArr _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ TSort _ eq = case eq of {}
+shiftTConSpineAcc _ (TTypeHead _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ TLevity _ eq = case eq of {}
+shiftTConSpineAcc _ (TLevVal _) _ eq = case eq of {}
+shiftTConSpineAcc _ TRuntimeRep _ eq = case eq of {}
+shiftTConSpineAcc _ (TRepBoxed _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TRepScalar _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TRepTuple _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TRepSum _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TStatePrim _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TUnboxedTuple _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TUnboxedSum _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TPrim _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TSolo _) _ eq = case eq of {}
 shiftTConSpineAcc _ (THidden _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TFam _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TExists _ _ _) _ eq = case eq of {}
-shiftTConSpineAcc _ (TArr _ _ _ _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TAll _ _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TPi _ _ _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TCoArr _ _ _ _ _) _ eq = case eq of {}
@@ -421,12 +445,24 @@ substTConSpineAcc _ _ (TSizeLe _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TSizeSub _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TDelayed _ _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TSizeArr _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ TSort _ eq = case eq of {}
+substTConSpineAcc _ _ (TTypeHead _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ TLevity _ eq = case eq of {}
+substTConSpineAcc _ _ (TLevVal _) _ eq = case eq of {}
+substTConSpineAcc _ _ TRuntimeRep _ eq = case eq of {}
+substTConSpineAcc _ _ (TRepBoxed _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TRepScalar _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TRepTuple _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TRepSum _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TStatePrim _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TUnboxedTuple _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TUnboxedSum _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TPrim _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TSolo _) _ eq = case eq of {}
 substTConSpineAcc _ _ (THidden _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TFam _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TExists _ _ _) _ eq = case eq of {}
-substTConSpineAcc _ _ (TArr _ _ _ _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TAll _ _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TPi _ _ _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TCoArr _ _ _ _ _) _ eq = case eq of {}
@@ -479,10 +515,22 @@ shiftTConSpineCastAcc _ (TSizeLe _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TSizeSub _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TDelayed _ _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TSizeArr _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ TSort _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TTypeHead _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ TLevity _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TLevVal _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ TRuntimeRep _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TRepBoxed _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TRepScalar _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TRepTuple _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TRepSum _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TStatePrim _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TUnboxedTuple _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TUnboxedSum _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TPrim _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TSolo _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TExists _ _ _) _ eq = case eq of {}
-shiftTConSpineCastAcc _ (TArr _ _ _ _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TAll _ _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TPi _ _ _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TCoArr _ _ _ _ _) _ eq = case eq of {}
@@ -519,10 +567,22 @@ substTConSpineCastAcc _ _ (TSizeLe _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TSizeSub _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TDelayed _ _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TSizeArr _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ TSort _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TTypeHead _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ TLevity _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TLevVal _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ TRuntimeRep _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TRepBoxed _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TRepScalar _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TRepTuple _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TRepSum _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TStatePrim _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TUnboxedTuple _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TUnboxedSum _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TPrim _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TSolo _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TExists _ _ _) _ eq = case eq of {}
-substTConSpineCastAcc _ _ (TArr _ _ _ _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TArr _ _ _ _ _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TAll _ _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TPi _ _ _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TCoArr _ _ _ _ _) _ eq = case eq of {}
@@ -693,13 +753,15 @@ shiftKPushXs ::
     foreach (c :: Nat) (slots :: List Slot) (acc :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     shiftTys c (kpushXs slots acc xs kos es) :~: kpushXs slots (shiftCo c acc) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
 shiftKPushXs _ [] _ _ _ _ = Refl
-shiftKPushXs c (SEx KType : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
-shiftKPushXs c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
-shiftKPushXs _ (SEx KType : _) _ [] _ _ = Refl
-shiftKPushXs _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-shiftKPushXs c (SEx (KTy _) : slots) acc (x : xs) kos es = case shiftUnreflect c x of
+shiftKPushXs c (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> case shiftKPushXs c slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
+    False -> case shiftKPushXs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
+shiftKPushXs _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+shiftKPushXs c (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = case shiftUnreflect c x of
     Refl -> case shiftKPushXs c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es of Refl -> Refl
-shiftKPushXs _ (SEx (KTy _) : _) _ [] _ _ = Refl
+shiftKPushXs _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 shiftKPushXs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 shiftKPushXs _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushXs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
@@ -725,13 +787,15 @@ substKPushXs ::
     substTys c (cohEvidence k0 e0) (kpushXs slots acc xs kos es)
         :~: kpushXs slots (substCo c (cohEvidence k0 e0) acc) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es)
 substKPushXs _ _ _ _ [] _ _ _ _ = Refl
-substKPushXs c k0 e0 ur (SEx KType : slots) acc (x : xs) kos es = case substKPushXs c k0 e0 ur slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
-substKPushXs c k0 e0 ur (SEx (KUnboxed _) : slots) acc (x : xs) kos es = case substKPushXs c k0 e0 ur slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
-substKPushXs _ _ _ _ (SEx KType : _) _ [] _ _ = Refl
-substKPushXs _ _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-substKPushXs c k0 e0 ur (SEx (KTy _) : slots) acc (x : xs) kos es = case substUnreflect c k0 e0 x ur of
+substKPushXs c k0 e0 ur (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> case substKPushXs c k0 e0 ur slots (CoInst acc (CoRefl x)) xs kos es of Refl -> Refl
+    False -> case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
+substKPushXs _ _ _ _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+substKPushXs c k0 e0 ur (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = case substUnreflect c k0 e0 x ur of
     Refl -> case substKPushXs c k0 e0 ur slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es of Refl -> Refl
-substKPushXs _ _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
+substKPushXs _ _ _ _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 substKPushXs c k0 e0 ur (SEx (KFun _ _ _) : slots) acc (x : xs) kos es =
     case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 substKPushXs _ _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
@@ -756,12 +820,14 @@ shiftKPushKos ::
     foreach (c :: Nat) (slots :: List Slot) (acc :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     shiftRArgs c (kpushKos slots acc xs kos es) :~: kpushKos slots (shiftCo c acc) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
 shiftKPushKos _ [] _ _ _ _ = Refl
-shiftKPushKos c (SEx KType : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoRefl x)) xs kos es
-shiftKPushKos c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoRefl x)) xs kos es
-shiftKPushKos _ (SEx KType : _) _ [] _ _ = Refl
-shiftKPushKos _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-shiftKPushKos c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
-shiftKPushKos _ (SEx (KTy _) : _) _ [] _ _ = Refl
+shiftKPushKos c (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> shiftKPushKos c slots (CoInst acc (CoRefl x)) xs kos es
+    False -> shiftKPushKos c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
+shiftKPushKos _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+shiftKPushKos c (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
+shiftKPushKos _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 shiftKPushKos c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushKos _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushKos c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
@@ -788,12 +854,14 @@ substKPushKos ::
     substRArgs c (cohEvidence k0 e0) (kpushKos slots acc xs kos es)
         :~: kpushKos slots (substCo c (cohEvidence k0 e0) acc) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es)
 substKPushKos _ _ _ [] _ _ _ _ = Refl
-substKPushKos c k0 e0 (SEx KType : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
-substKPushKos c k0 e0 (SEx (KUnboxed _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
-substKPushKos _ _ _ (SEx KType : _) _ [] _ _ = Refl
-substKPushKos _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-substKPushKos c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
-substKPushKos _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
+substKPushKos c k0 e0 (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> substKPushKos c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
+    False -> substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
+substKPushKos _ _ _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+substKPushKos c k0 e0 (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
+substKPushKos _ _ _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 substKPushKos c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushKos _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 substKPushKos c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
@@ -819,12 +887,14 @@ shiftKPushEs ::
     foreach (c :: Nat) (slots :: List Slot) (acc :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     shiftEs c (kpushEs slots acc xs kos es) :~: kpushEs slots (shiftCo c acc) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
 shiftKPushEs _ [] _ _ _ _ = Refl
-shiftKPushEs c (SEx KType : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoRefl x)) xs kos es
-shiftKPushEs c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoRefl x)) xs kos es
-shiftKPushEs _ (SEx KType : _) _ [] _ _ = Refl
-shiftKPushEs _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-shiftKPushEs c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
-shiftKPushEs _ (SEx (KTy _) : _) _ [] _ _ = Refl
+shiftKPushEs c (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> shiftKPushEs c slots (CoInst acc (CoRefl x)) xs kos es
+    False -> shiftKPushEs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
+shiftKPushEs _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+shiftKPushEs c (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
+shiftKPushEs _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 shiftKPushEs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushEs _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushEs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
@@ -848,12 +918,14 @@ substKPushEs ::
     substEs c (cohEvidence k0 e0) (kpushEs slots acc xs kos es)
         :~: kpushEs slots (substCo c (cohEvidence k0 e0) acc) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es)
 substKPushEs _ _ _ [] _ _ _ _ = Refl
-substKPushEs c k0 e0 (SEx KType : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
-substKPushEs c k0 e0 (SEx (KUnboxed _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
-substKPushEs _ _ _ (SEx KType : _) _ [] _ _ = Refl
-substKPushEs _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-substKPushEs c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
-substKPushEs _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
+substKPushEs c k0 e0 (SEx (KTy KClassSort h) : slots) acc (x : xs) kos es = case isLiftedTypeHead h of
+    True -> substKPushEs c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
+    False -> substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
+substKPushEs _ _ _ (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+substKPushEs c k0 e0 (SEx (KTy (KClassVal _) _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
+substKPushEs _ _ _ (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 substKPushEs c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushEs _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 substKPushEs c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
@@ -1038,12 +1110,14 @@ applyOrdSlotOrder ::
     foreach (slots :: List Slot) (f :: Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     applyOrd (slotOrder slots) f xs kos es :~: applySlots slots f xs kos es
 applyOrdSlotOrder [] _ _ _ _ = Refl
-applyOrdSlotOrder (SEx KType : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
-applyOrdSlotOrder (SEx (KUnboxed _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
-applyOrdSlotOrder (SEx KType : _) _ [] _ _ = Refl
-applyOrdSlotOrder (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-applyOrdSlotOrder (SEx (KTy _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
-applyOrdSlotOrder (SEx (KTy _) : _) _ [] _ _ = Refl
+applyOrdSlotOrder (SEx (KTy KClassSort h) : slots) f (x : xs) kos es = case isLiftedTypeHead h of
+    True -> applyOrdSlotOrder slots (ETApp f x) xs kos es
+    False -> applyOrdSlotOrder slots (ETApp f x) xs kos es
+applyOrdSlotOrder (SEx (KTy KClassSort h) : _) _ [] _ _ = case isLiftedTypeHead h of
+    True -> Refl
+    False -> Refl
+applyOrdSlotOrder (SEx (KTy (KClassVal _) _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
+applyOrdSlotOrder (SEx (KTy (KClassVal _) _) : _) _ [] _ _ = Refl
 applyOrdSlotOrder (SEx (KFun _ _ _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
 applyOrdSlotOrder (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 applyOrdSlotOrder (SEx (KCoFun _ _ _) : slots) f (x : xs) kos es = applyOrdSlotOrder slots (ETApp f x) xs kos es
@@ -1066,22 +1140,22 @@ applySlotsFields ::
     SlotsOk sig g slots [] [] es env ->
     applySlots slots f [] [] es :~: applyArgs f es
 applySlotsFields [] _ [] FieldsOfNil SlotsNil = Refl
-applySlotsFields (SField _ _ : slots) f (e : es) (FieldsOfCons fs) (SlotsField _ rest) = applySlotsFields slots (EApp f e) es fs rest
+applySlotsFields (SField _ _ : slots) f (e : es) (FieldsOfCons fs) (SlotsField _ _ rest) = applySlotsFields slots (EApp f e) es fs rest
 
 -- | The tagged representationally pushed existentials at the tags of a telescope are its pushed existentials.
 pushXsOrdRSlotOrder ::
     foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (xs0 :: List Ty) (kos0 :: List RArg) (es0 :: List Expr) ->
     pushXsOrdR (slotOrder slots) j rco xs k xs0 kos0 es0 :~: pushXsR slots j rco xs k xs0 kos0 es0
 pushXsOrdRSlotOrder [] _ _ _ _ _ _ _ = Refl
-pushXsOrdRSlotOrder (SEx KType : slots) j rco (_ : xs) k xs0 kos0 es0 = case pushXsOrdRSlotOrder slots j rco xs k xs0 kos0 es0 of
+pushXsOrdRSlotOrder (SEx (KTy KClassSort h) : slots) j rco (_ : xs) k xs0 kos0 es0 = case isLiftedTypeHead h of
+    True -> case pushXsOrdRSlotOrder slots j rco xs k xs0 kos0 es0 of Refl -> Refl
+    False -> case pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0 of Refl -> Refl
+pushXsOrdRSlotOrder (SEx (KTy KClassSort h) : slots) j rco [] k xs0 kos0 es0 = case isLiftedTypeHead h of
+    True -> pushXsOrdRSlotOrder slots j rco [] k xs0 kos0 es0
+    False -> pushXsOrdRSlotOrder slots j rco [] (Succ k) xs0 kos0 es0
+pushXsOrdRSlotOrder (SEx (KTy (KClassVal _) _) : slots) j rco (_ : xs) k xs0 kos0 es0 = case pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0 of
     Refl -> Refl
-pushXsOrdRSlotOrder (SEx (KUnboxed _) : slots) j rco (_ : xs) k xs0 kos0 es0 = case pushXsOrdRSlotOrder slots j rco xs k xs0 kos0 es0 of
-    Refl -> Refl
-pushXsOrdRSlotOrder (SEx KType : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] k xs0 kos0 es0
-pushXsOrdRSlotOrder (SEx (KUnboxed _) : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] k xs0 kos0 es0
-pushXsOrdRSlotOrder (SEx (KTy _) : slots) j rco (_ : xs) k xs0 kos0 es0 = case pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0 of
-    Refl -> Refl
-pushXsOrdRSlotOrder (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] (Succ k) xs0 kos0 es0
+pushXsOrdRSlotOrder (SEx (KTy (KClassVal _) _) : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdRSlotOrder (SEx (KFun _ _ _) : slots) j rco (_ : xs) k xs0 kos0 es0 = case pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0 of
     Refl -> Refl
 pushXsOrdRSlotOrder (SEx (KFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] (Succ k) xs0 kos0 es0
@@ -1099,9 +1173,10 @@ pushKosOrdRSlotOrder ::
     foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
     pushKosOrdR (slotOrder slots) j rco xs k kos es kos0 es0 :~: pushKosR slots j rco xs k kos es kos0 es0
 pushKosOrdRSlotOrder [] _ _ _ _ _ _ _ _ = Refl
-pushKosOrdRSlotOrder (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs k kos es kos0 es0
-pushKosOrdRSlotOrder (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs k kos es kos0 es0
-pushKosOrdRSlotOrder (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
+pushKosOrdRSlotOrder (SEx (KTy KClassSort h) : slots) j rco xs k kos es kos0 es0 = case isLiftedTypeHead h of
+    True -> pushKosOrdRSlotOrder slots j rco xs k kos es kos0 es0
+    False -> pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
+pushKosOrdRSlotOrder (SEx (KTy (KClassVal _) _) : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushKosOrdRSlotOrder (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushKosOrdRSlotOrder (SEx (KCoFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushKosOrdRSlotOrder (SEq _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
@@ -1130,9 +1205,10 @@ pushEsOrdRSlotOrder ::
     foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
     pushEsOrdR (slotOrder slots) j rco xs k kos es kos0 es0 :~: pushEsR slots j rco xs k kos es kos0 es0
 pushEsOrdRSlotOrder [] _ _ _ _ _ _ _ _ = Refl
-pushEsOrdRSlotOrder (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs k kos es kos0 es0
-pushEsOrdRSlotOrder (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs k kos es kos0 es0
-pushEsOrdRSlotOrder (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
+pushEsOrdRSlotOrder (SEx (KTy KClassSort h) : slots) j rco xs k kos es kos0 es0 = case isLiftedTypeHead h of
+    True -> pushEsOrdRSlotOrder slots j rco xs k kos es kos0 es0
+    False -> pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
+pushEsOrdRSlotOrder (SEx (KTy (KClassVal _) _) : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushEsOrdRSlotOrder (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushEsOrdRSlotOrder (SEx (KCoFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0
 pushEsOrdRSlotOrder (SEq _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
@@ -1231,6 +1307,60 @@ lookupShiftE c (LThere l) = LThere (lookupShiftE c l)
 lookupSubstE :: foreach (c :: Nat) (s :: Repl) -> Lookup xs i x -> Lookup (substEs c s xs) i (substE c s x)
 lookupSubstE _ _ LHere = LHere
 lookupSubstE c s (LThere l) = LThere (lookupSubstE c s l)
+
+-- | A lookup moves into a shifted list of types.
+lookupShiftTy :: foreach (c :: Nat) -> Lookup xs i x -> Lookup (shiftTys c xs) i (shiftTy c x)
+lookupShiftTy _ LHere = LHere
+lookupShiftTy c (LThere l) = LThere (lookupShiftTy c l)
+
+-- | A lookup moves into a substituted list of types.
+lookupSubstTy :: foreach (c :: Nat) (s :: Repl) -> Lookup xs i x -> Lookup (substTys c s xs) i (substTy c s x)
+lookupSubstTy _ _ LHere = LHere
+lookupSubstTy c s (LThere l) = LThere (lookupSubstTy c s l)
+
+-- | Shifting commutes with 'utupleAltHead'.
+shiftUTupleAltHead :: foreach (c :: Nat) (reps :: List Ty) (hr :: Ty) -> shiftTy c (utupleAltHead reps hr) :~: utupleAltHead (shiftTys c reps) (shiftTy c hr)
+shiftUTupleAltHead _ [] _ = Refl
+shiftUTupleAltHead _ (_ : _) _ = Refl
+
+-- | Substitution commutes with 'utupleAltHead'.
+substUTupleAltHead :: foreach (c :: Nat) (s :: Repl) (reps :: List Ty) (hr :: Ty) -> substTy c s (utupleAltHead reps hr) :~: utupleAltHead (substTys c s reps) (substTy c s hr)
+substUTupleAltHead _ _ [] _ = Refl
+substUTupleAltHead _ _ (_ : _) _ = Refl
+
+-- | Shifting commutes with 'utupleAltTy'.
+shiftUTupleAltTy ::
+    foreach (c :: Nat) (reps :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    shiftTy c (utupleAltTy reps ts hr r) :~: utupleAltTy (shiftTys c reps) (shiftTys c ts) (shiftTy c hr) (shiftTy c r)
+shiftUTupleAltTy _ [] [] _ _ = Refl
+shiftUTupleAltTy _ [] (_ : _) _ _ = Refl
+shiftUTupleAltTy _ (_ : _) [] _ _ = Refl
+shiftUTupleAltTy c (_ : reps) (_ : ts) hr r = case shiftUTupleAltHead c reps hr of
+    Refl -> case shiftUTupleAltTy c reps ts hr r of Refl -> Refl
+
+-- | Substitution commutes with 'utupleAltTy'.
+substUTupleAltTy ::
+    foreach (c :: Nat) (s :: Repl) (reps :: List Ty) (ts :: List Ty) (hr :: Ty) (r :: Ty) ->
+    substTy c s (utupleAltTy reps ts hr r) :~: utupleAltTy (substTys c s reps) (substTys c s ts) (substTy c s hr) (substTy c s r)
+substUTupleAltTy _ _ [] [] _ _ = Refl
+substUTupleAltTy _ _ [] (_ : _) _ _ = Refl
+substUTupleAltTy _ _ (_ : _) [] _ _ = Refl
+substUTupleAltTy c s (_ : reps) (_ : ts) hr r = case substUTupleAltHead c s reps hr of
+    Refl -> case substUTupleAltTy c s reps ts hr r of Refl -> Refl
+
+-- | Shifting commutes with 'castUTupleElems'.
+shiftCastUTupleElems ::
+    foreach (c :: Nat) (i :: Nat) (rco :: RCo) (es :: List Expr) ->
+    shiftEs c (castUTupleElems i rco es) :~: castUTupleElems i (shiftRCo c rco) (shiftEs c es)
+shiftCastUTupleElems _ _ _ [] = Refl
+shiftCastUTupleElems c i rco (_ : es) = case shiftCastUTupleElems c (Succ i) rco es of Refl -> Refl
+
+-- | Substitution commutes with 'castUTupleElems'.
+substCastUTupleElems ::
+    foreach (c :: Nat) (s :: Repl) (i :: Nat) (rco :: RCo) (es :: List Expr) ->
+    substEs c s (castUTupleElems i rco es) :~: castUTupleElems i (substRCo c s rco) (substEs c s es)
+substCastUTupleElems _ _ _ _ [] = Refl
+substCastUTupleElems c s i rco (_ : es) = case substCastUTupleElems c s (Succ i) rco es of Refl -> Refl
 
 -- | Shifting commutes with the right-hand body cast of 'CoAllD' and 'RCoAllD'.
 shiftAllDRightStep ::
@@ -1669,14 +1799,20 @@ shiftInstSlotAtEnv ::
     instSlotAt slots k env xs kos es :~: Just t ->
     instSlotAt slots k (shiftArgs c env) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) :~: Just (shiftTy c t)
 shiftInstSlotAtEnv _ [] _ _ _ _ _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEx KType : slots) k env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
-shiftInstSlotAtEnv c (SEx (KUnboxed _) : slots) k env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
-shiftInstSlotAtEnv _ (SEx KType : _) _ _ [] _ _ eq = case eq of {}
-shiftInstSlotAtEnv _ (SEx (KUnboxed _) : _) _ _ [] _ _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEx (KTy f) : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
+shiftInstSlotAtEnv c (SEx (KTy KClassSort h) : slots) k env xs kos es eq = case isLiftedTypeHead h of
+    True -> case xs of
+        (x : xs') -> shiftInstSlotAtEnv c slots k (ArgTy x : env) xs' kos es eq
+        [] -> case eq of {}
+    False -> case k of
+        Zero -> case eq of
+            Refl -> case shiftParamsDTy Zero c env h of Refl -> Refl
+        Succ k' -> case xs of
+            (x : xs') -> shiftInstSlotAtEnv c slots k' (ArgTy x : env) xs' kos es eq
+            [] -> case eq of {}
+shiftInstSlotAtEnv c (SEx (KTy (KClassVal _) f) : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
-shiftInstSlotAtEnv _ (SEx (KTy _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx (KTy (KClassVal _) _) : slots) (Succ k) env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
+shiftInstSlotAtEnv _ (SEx (KTy (KClassVal _) _) : _) (Succ _) _ [] _ _ eq = case eq of {}
 shiftInstSlotAtEnv c (SEx (KFun m k1 k2) : _) Zero env _ _ _ Refl = case shiftParamsDK Zero c env (KFun m k1 k2) of
     Refl -> Refl
 shiftInstSlotAtEnv c (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
@@ -1737,14 +1873,20 @@ substInstSlotAtEnv ::
     instSlotAt slots k env xs kos es :~: Just t ->
     instSlotAt slots k (substArgs c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
 substInstSlotAtEnv _ _ _ _ [] _ _ _ _ _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEx KType : slots) k env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
-substInstSlotAtEnv c k0 e0 ur (SEx (KUnboxed _) : slots) k env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
-substInstSlotAtEnv _ _ _ _ (SEx KType : _) _ _ [] _ _ eq = case eq of {}
-substInstSlotAtEnv _ _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEx (KTy f) : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy KClassSort h) : slots) k env xs kos es eq = case isLiftedTypeHead h of
+    True -> case xs of
+        (x : xs') -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs' kos es eq
+        [] -> case eq of {}
+    False -> case k of
+        Zero -> case eq of
+            Refl -> case substParamsDUTy Zero c k0 e0 ur env h of Refl -> Refl
+        Succ k' -> case xs of
+            (x : xs') -> substInstSlotAtEnv c k0 e0 ur slots k' (ArgTy x : env) xs' kos es eq
+            [] -> case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy (KClassVal _) f) : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
-substInstSlotAtEnv _ _ _ _ (SEx (KTy _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy (KClassVal _) _) : slots) (Succ k) env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEx (KTy (KClassVal _) _) : _) (Succ _) _ [] _ _ eq = case eq of {}
 substInstSlotAtEnv c k0 e0 ur (SEx (KFun m k1 k2) : _) Zero env _ _ _ Refl = case substParamsDUK Zero c k0 e0 ur env (KFun m k1 k2) of
     Refl -> Refl
 substInstSlotAtEnv c k0 e0 ur (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
@@ -2028,17 +2170,15 @@ substWitnessInst c k0 e0 w b ur = case substSubstTy Zero c LEZero (cohEvidence k
 
 -- | Weakening preserves the cast selected by the outer kind tag.
 shiftPackWitness :: foreach (c :: Nat) (k :: Kind) (w :: Ty) (co :: RCo) -> shiftTy c (adjustPackWitness k w co) :~: adjustPackWitness (shiftKind c k) (shiftTy c w) (shiftRCo c co)
-shiftPackWitness _ KType _ _ = Refl
-shiftPackWitness _ (KUnboxed _) _ _ = Refl
-shiftPackWitness c (KTy _) w _ = case shiftUnreflect c w of Refl -> Refl
+shiftPackWitness _ (KTy KClassSort _) _ _ = Refl
+shiftPackWitness c (KTy (KClassVal _) _) w _ = case shiftUnreflect c w of Refl -> Refl
 shiftPackWitness _ (KFun _ _ _) _ _ = Refl
 shiftPackWitness _ (KCoFun _ _ _) _ _ = Refl
 
 -- | Coherent substitution preserves the cast selected by the outer kind tag.
 substPackWitness :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) -> unreflect (reflect e0) :~: e0 -> substTy c (cohEvidence k0 e0) (adjustPackWitness k w co) :~: adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co)
-substPackWitness _ _ _ KType _ _ _ = Refl
-substPackWitness _ _ _ (KUnboxed _) _ _ _ = Refl
-substPackWitness c k0 e0 (KTy _) w _ ur = case substUnreflect c k0 e0 w ur of Refl -> Refl
+substPackWitness _ _ _ (KTy KClassSort _) _ _ _ = Refl
+substPackWitness c k0 e0 (KTy (KClassVal _) _) w _ ur = case substUnreflect c k0 e0 w ur of Refl -> Refl
 substPackWitness _ _ _ (KFun _ _ _) _ _ _ = Refl
 substPackWitness _ _ _ (KCoFun _ _ _) _ _ _ = Refl
 
@@ -2209,7 +2349,19 @@ shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeLe s i j) = case shiftParamsDTy Zero c
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeSub a b) = case shiftParamsDTy Zero c envLo (TSizeSub a b) of Refl -> Refl
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TDelayed s mf i f) = case shiftParamsDTy Zero c envLo (TDelayed s mf i f) of Refl -> Refl
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TSizeArr p b) = case shiftParamsDTy Zero c envLo (TSizeArr p b) of Refl -> Refl
-shiftLiftSizeMonoEv c _ _ envLo _ _ (TArr tm mf mp a b) = case shiftParamsDTy Zero c envLo (TArr tm mf mp a b) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TSort = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TTypeHead s r) = case shiftParamsDTy Zero c envLo (TTypeHead s r) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TLevity = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ (TLevVal _) = Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ TRuntimeRep = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TRepBoxed l) = case shiftParamsDTy Zero c envLo (TRepBoxed l) of Refl -> Refl
+shiftLiftSizeMonoEv _ _ _ _ _ _ (TRepScalar _) = Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TRepTuple rs) = case shiftParamsDTy Zero c envLo (TRepTuple rs) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TRepSum rs) = case shiftParamsDTy Zero c envLo (TRepSum rs) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TStatePrim s) = case shiftParamsDTy Zero c envLo (TStatePrim s) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TUnboxedTuple rs ts) = case shiftParamsDTy Zero c envLo (TUnboxedTuple rs ts) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TUnboxedSum rs ts) = case shiftParamsDTy Zero c envLo (TUnboxedSum rs ts) of Refl -> Refl
+shiftLiftSizeMonoEv c _ _ envLo _ _ (TArr tm mf mp h1 h2 a b) = case shiftParamsDTy Zero c envLo (TArr tm mf mp h1 h2 a b) of Refl -> Refl
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TAll tm mf k b) = case shiftParamsDTy Zero c envLo (TAll tm mf k b) of Refl -> Refl
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TExists fl k b) = case shiftParamsDTy Zero c envLo (TExists fl k b) of Refl -> Refl
 shiftLiftSizeMonoEv c _ _ envLo _ _ (TPi tm vis mp a b) = case shiftParamsDTy Zero c envLo (TPi tm vis mp a b) of Refl -> Refl
@@ -2263,7 +2415,19 @@ substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeLe s i j) = case substParamsD
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeSub a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeSub a b) of Refl -> Refl
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TDelayed s mf i f) = case substParamsDUTy Zero c k0 e0 ur envLo (TDelayed s mf i f) of Refl -> Refl
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TSizeArr p b) = case substParamsDUTy Zero c k0 e0 ur envLo (TSizeArr p b) of Refl -> Refl
-substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TArr tm mf mp a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TArr tm mf mp a b) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TSort = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TTypeHead s r) = case substParamsDUTy Zero c k0 e0 ur envLo (TTypeHead s r) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TLevity = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ (TLevVal _) = Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ TRuntimeRep = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TRepBoxed l) = case substParamsDUTy Zero c k0 e0 ur envLo (TRepBoxed l) of Refl -> Refl
+substLiftSizeMonoEv _ _ _ _ _ _ _ _ _ (TRepScalar _) = Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TRepTuple rs) = case substParamsDUTy Zero c k0 e0 ur envLo (TRepTuple rs) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TRepSum rs) = case substParamsDUTy Zero c k0 e0 ur envLo (TRepSum rs) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TStatePrim s) = case substParamsDUTy Zero c k0 e0 ur envLo (TStatePrim s) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TUnboxedTuple rs ts) = case substParamsDUTy Zero c k0 e0 ur envLo (TUnboxedTuple rs ts) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TUnboxedSum rs ts) = case substParamsDUTy Zero c k0 e0 ur envLo (TUnboxedSum rs ts) of Refl -> Refl
+substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TArr tm mf mp h1 h2 a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TArr tm mf mp h1 h2 a b) of Refl -> Refl
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TAll tm mf k b) = case substParamsDUTy Zero c k0 e0 ur envLo (TAll tm mf k b) of Refl -> Refl
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TExists fl k b) = case substParamsDUTy Zero c k0 e0 ur envLo (TExists fl k b) of Refl -> Refl
 substLiftSizeMonoEv c k0 e0 ur _ _ envLo _ _ (TPi tm vis mp a b) = case substParamsDUTy Zero c k0 e0 ur envLo (TPi tm vis mp a b) of Refl -> Refl
@@ -2307,8 +2471,8 @@ shiftPushSizeSubTy ::
     foreach (c :: Nat) (sig :: Sig) (x :: Nat) (dir :: VarianceDir) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (f :: Ty) ->
     shiftSizeSub c (pushSizeSubTy sig x dir envA envB ev f)
         :~: pushSizeSubTy sig x dir (shiftArgs c envA) (shiftArgs c envB) (shiftSizeOrd c ev) f
-shiftPushSizeSubTy c sig x dir envA envB ev (TArr tm mf mp a b) = case freshFlagTy x (TArr tm mf mp a b) of
-    True -> case shiftParamsDTy Zero c envA (TArr tm mf mp a b) of Refl -> Refl
+shiftPushSizeSubTy c sig x dir envA envB ev (TArr tm mf mp h1 h2 a b) = case freshFlagTy x (TArr tm mf mp h1 h2 a b) of
+    True -> case shiftParamsDTy Zero c envA (TArr tm mf mp h1 h2 a b) of Refl -> Refl
     False ->
         case shiftParamsDTy Zero c envA mf of
             Refl -> case shiftParamsDTy Zero c envA mp of
@@ -2365,6 +2529,18 @@ shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeLt s i j) = case shiftParamsDTy Zero c
 shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeLe s i j) = case shiftParamsDTy Zero c envA (TSizeLe s i j) of Refl -> Refl
 shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeSub a b) = case shiftParamsDTy Zero c envA (TSizeSub a b) of Refl -> Refl
 shiftPushSizeSubTy c _ _ _ envA _ _ (TSizeArr p b) = case shiftParamsDTy Zero c envA (TSizeArr p b) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TSort = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TTypeHead s r) = case shiftParamsDTy Zero c envA (TTypeHead s r) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TLevity = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ (TLevVal _) = Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ TRuntimeRep = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TRepBoxed l) = case shiftParamsDTy Zero c envA (TRepBoxed l) of Refl -> Refl
+shiftPushSizeSubTy _ _ _ _ _ _ _ (TRepScalar _) = Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TRepTuple rs) = case shiftParamsDTy Zero c envA (TRepTuple rs) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TRepSum rs) = case shiftParamsDTy Zero c envA (TRepSum rs) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TStatePrim s) = case shiftParamsDTy Zero c envA (TStatePrim s) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TUnboxedTuple rs ts) = case shiftParamsDTy Zero c envA (TUnboxedTuple rs ts) of Refl -> Refl
+shiftPushSizeSubTy c _ _ _ envA _ _ (TUnboxedSum rs ts) = case shiftParamsDTy Zero c envA (TUnboxedSum rs ts) of Refl -> Refl
 shiftPushSizeSubTy c _ _ _ envA _ _ (TAll tm mf k b) = case shiftParamsDTy Zero c envA (TAll tm mf k b) of Refl -> Refl
 shiftPushSizeSubTy c _ _ _ envA _ _ (TExists fl k b) = case shiftParamsDTy Zero c envA (TExists fl k b) of Refl -> Refl
 shiftPushSizeSubTy c _ _ _ envA _ _ (TPi tm vis mp a b) = case shiftParamsDTy Zero c envA (TPi tm vis mp a b) of Refl -> Refl
@@ -2387,8 +2563,8 @@ substPushSizeSubTy ::
     foreach (sig :: Sig) (x :: Nat) (dir :: VarianceDir) (envA :: List Arg) (envB :: List Arg) (ev :: SizeOrdEv) (f :: Ty) ->
     substSizeSub c (cohEvidence k0 e0) (pushSizeSubTy sig x dir envA envB ev f)
         :~: pushSizeSubTy sig x dir (substArgs c (cohEvidence k0 e0) envA) (substArgs c (cohEvidence k0 e0) envB) (substSizeOrd c (cohEvidence k0 e0) ev) f
-substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev (TArr tm mf mp a b) = case freshFlagTy x (TArr tm mf mp a b) of
-    True -> case substParamsDUTy Zero c k0 e0 ur envA (TArr tm mf mp a b) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur sig x dir envA envB ev (TArr tm mf mp h1 h2 a b) = case freshFlagTy x (TArr tm mf mp h1 h2 a b) of
+    True -> case substParamsDUTy Zero c k0 e0 ur envA (TArr tm mf mp h1 h2 a b) of Refl -> Refl
     False ->
         case substParamsDUTy Zero c k0 e0 ur envA mf of
             Refl -> case substParamsDUTy Zero c k0 e0 ur envA mp of
@@ -2445,6 +2621,18 @@ substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeLt s i j) = case substParamsD
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeLe s i j) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeLe s i j) of Refl -> Refl
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeSub a b) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeSub a b) of Refl -> Refl
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TSizeArr p b) = case substParamsDUTy Zero c k0 e0 ur envA (TSizeArr p b) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TSort = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TTypeHead s r) = case substParamsDUTy Zero c k0 e0 ur envA (TTypeHead s r) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TLevity = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ (TLevVal _) = Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ TRuntimeRep = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TRepBoxed l) = case substParamsDUTy Zero c k0 e0 ur envA (TRepBoxed l) of Refl -> Refl
+substPushSizeSubTy _ _ _ _ _ _ _ _ _ _ (TRepScalar _) = Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TRepTuple rs) = case substParamsDUTy Zero c k0 e0 ur envA (TRepTuple rs) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TRepSum rs) = case substParamsDUTy Zero c k0 e0 ur envA (TRepSum rs) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TStatePrim s) = case substParamsDUTy Zero c k0 e0 ur envA (TStatePrim s) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TUnboxedTuple rs ts) = case substParamsDUTy Zero c k0 e0 ur envA (TUnboxedTuple rs ts) of Refl -> Refl
+substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TUnboxedSum rs ts) = case substParamsDUTy Zero c k0 e0 ur envA (TUnboxedSum rs ts) of Refl -> Refl
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TAll tm mf k b) = case substParamsDUTy Zero c k0 e0 ur envA (TAll tm mf k b) of Refl -> Refl
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TExists fl k b) = case substParamsDUTy Zero c k0 e0 ur envA (TExists fl k b) of Refl -> Refl
 substPushSizeSubTy c k0 e0 ur _ _ _ envA _ _ (TPi tm vis mp a b) = case substParamsDUTy Zero c k0 e0 ur envA (TPi tm vis mp a b) of Refl -> Refl

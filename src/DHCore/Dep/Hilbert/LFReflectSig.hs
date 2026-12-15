@@ -2252,13 +2252,50 @@ judgeRuleFam JWfKFun =
 -- HasKind
 judgeRuleFam JKVarT =
     -- g:2 x:1 k:0
-    piSorts [FCtx, FNat, FKind] (lpi (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SEType (LOVar Zero))) (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STVar (LOVar (Succ (Succ Zero)))) (LOVar (Succ Zero))))
+    -- p1: LookupEntry g x (EType k)
+    -- p2: WfKind g k
+    piSorts
+        [FCtx, FNat, FKind]
+        ( lpi
+            (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SEType (LOVar Zero)))
+            ( lpi
+                (famWfKind (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)))
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 STVar (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero))))
+            )
+        )
 judgeRuleFam JKVarTR =
-    piSorts [FCtx, FNat, FTy] (lpi (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SETypeR (LOVar Zero))) (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STVar (LOVar (Succ (Succ Zero)))) (loApp1 SKTy (LOVar (Succ Zero)))))
+    -- g:2 x:1 a:0
+    piSorts
+        [FCtx, FNat, FTy]
+        ( lpi
+            (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SETypeR (LOVar Zero)))
+            ( lpi
+                (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)) (synCon SKType))
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 STVar (LOVar (Succ (Succ (Succ Zero))))) (loApp1 SKTy (LOVar (Succ (Succ Zero)))))
+            )
+        )
 judgeRuleFam JKVarR =
-    piSorts [FCtx, FNat, FTy] (lpi (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SERet (LOVar Zero))) (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STVar (LOVar (Succ (Succ Zero)))) (loApp1 SKTy (LOVar (Succ Zero)))))
+    -- g:2 x:1 a:0
+    piSorts
+        [FCtx, FNat, FTy]
+        ( lpi
+            (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SERet (LOVar Zero)))
+            ( lpi
+                (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)) (synCon SKType))
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 STVar (LOVar (Succ (Succ (Succ Zero))))) (loApp1 SKTy (LOVar (Succ (Succ Zero)))))
+            )
+        )
 judgeRuleFam JKVarO =
-    piSorts [FCtx, FNat, FTy] (lpi (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SETerm (LOVar Zero))) (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STVar (LOVar (Succ (Succ Zero)))) (loApp1 SKTy (LOVar (Succ Zero)))))
+    -- g:2 x:1 a:0
+    piSorts
+        [FCtx, FNat, FTy]
+        ( lpi
+            (famLookupEntry (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (loApp1 SETerm (LOVar Zero)))
+            ( lpi
+                (famHasKind (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)) (synCon SKType))
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 STVar (LOVar (Succ (Succ (Succ Zero))))) (loApp1 SKTy (LOVar (Succ (Succ Zero)))))
+            )
+        )
 judgeRuleFam JKMatchability =
     piSorts [FCtx] (famHasKind (LOVar Zero) (synCon STMatchability) (synCon SKType))
 judgeRuleFam JKArr =
@@ -2412,13 +2449,20 @@ judgeRuleFam JKTm =
     -- p1: RelCtx g rg
     -- p2: HasType rg e a
     -- p3: Reflect e (TTm e)
+    -- p4: HasKind g a KType
     piSorts
         [FCtx, FCtx, FExpr, FTy]
         ( lpi
             (famRelCtx (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))))
             ( lpi
                 (famHasType (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)))
-                (lpi (famReflect (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STTm (LOVar (Succ (Succ (Succ Zero)))))) (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp1 STTm (LOVar (Succ (Succ (Succ (Succ Zero)))))) (loApp1 SKTy (LOVar (Succ (Succ (Succ Zero)))))))
+                ( lpi
+                    (famReflect (LOVar (Succ (Succ (Succ Zero)))) (loApp1 STTm (LOVar (Succ (Succ (Succ Zero))))))
+                    ( lpi
+                        (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero)))) (synCon SKType))
+                        (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp1 STTm (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp1 SKTy (LOVar (Succ (Succ (Succ (Succ Zero)))))))
+                    )
+                )
             )
         )
 -- KArgs / KFields / CoArgs
@@ -2445,19 +2489,27 @@ judgeRuleFam JKArgsCons =
 judgeRuleFam JKFieldsNil =
     piSorts [FCtx, FArgs] (famKFields (LOVar (Succ Zero)) (synCon STysNil) (synCon STysNil) (LOVar Zero))
 judgeRuleFam JKFieldsCons =
-    -- g:6 t:5 fs:4 ft:3 fts:2 env:1 ft':0
+    -- g:7 t:6 fs:5 ft:4 fts:3 env:2 ft':1 rg:0
     -- p1: SubstParamsD 0 env ft ft'
     -- p2: HasKind g t (KTy ft')
     -- p3: KFields g fs fts (ArgTy t : env)
+    -- p4: RelCtx g rg
+    -- p5: HasKind rg ft' KType
     piSorts
-        [FCtx, FTy, FTys, FTy, FTys, FArgs, FTy]
+        [FCtx, FTy, FTys, FTy, FTys, FArgs, FTy, FCtx]
         ( lpi
-            (famSubstParamsD (synCon SZero) (LOVar (Succ Zero)) (LOVar (Succ (Succ (Succ Zero)))) (LOVar Zero))
+            (famSubstParamsD (synCon SZero) (LOVar (Succ (Succ Zero))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ Zero)))
             ( lpi
-                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp1 SKTy (LOVar (Succ Zero))))
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp1 SKTy (LOVar (Succ (Succ Zero)))))
                 ( lpi
-                    (famKFields (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp2 SArgsCons (loApp1 SArgTy (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ Zero))))))
-                    (famKFields (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 STysCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp2 STysCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                    (famKFields (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (loApp2 SArgsCons (loApp1 SArgTy (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))))
+                    ( lpi
+                        (famRelCtx (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ Zero)))))
+                        ( lpi
+                            (famHasKind (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (synCon SKType))
+                            (famKFields (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (loApp2 STysCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (loApp2 STysCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                        )
+                    )
                 )
             )
         )
@@ -2741,22 +2793,30 @@ judgeRuleFam JSlotsEqR =
             )
         )
 judgeRuleFam JSlotsField =
-    -- m:10 g:9 f:8 slots:7 xs:6 kos:5 e:4 es:3 env:2 f':1 re:0
+    -- m:11 g:10 f:9 slots:8 xs:7 kos:6 e:5 es:4 env:3 f':2 re:1 rg:0
     -- p1: SubstParamsD 0 env f f'
     -- p2: HasType g e f'
     -- p3: Reflect e re
     -- p4: SlotsOk g slots xs kos es (ArgTy re : env)
+    -- p5: RelCtx g rg
+    -- p6: HasKind rg f' KType
     piSorts
-        [FBool, FCtx, FTy, FSlots, FTys, FRArgs, FExpr, FExprs, FArgs, FTy, FTy]
+        [FBool, FCtx, FTy, FSlots, FTys, FRArgs, FExpr, FExprs, FArgs, FTy, FTy, FCtx]
         ( lpi
-            (famSubstParamsD (synCon SZero) (LOVar (Succ (Succ Zero))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ Zero)))
+            (famSubstParamsD (synCon SZero) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ Zero))))
             ( lpi
-                (famHasType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ Zero))))
+                (famHasType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ Zero)))))
                 ( lpi
-                    (famReflect (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ Zero))))
+                    (famReflect (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ Zero)))))
                     ( lpi
-                        (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp2 SArgsCons (loApp1 SArgTy (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))))
-                        (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 SExprsCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                        (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp2 SArgsCons (loApp1 SArgTy (LOVar (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                        ( lpi
+                            (famRelCtx (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            ( lpi
+                                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (synCon SKType))
+                                (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero)))))))))))))))))) (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero)))))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero)))))))))))))) (loApp2 SExprsCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Zero))))))))))))
+                            )
+                        )
                     )
                 )
             )
@@ -2836,6 +2896,7 @@ judgeRuleFam JTyLam =
     -- p2: HasType (ETerm a : g) e b
     -- p3: FreshFlagTy 0 b True
     -- p4: SubstTy 0 lowerRepl b b'
+    -- p5: HasKind g b' KType
     piSorts
         [FCtx, FTy, FExpr, FTy, FTy]
         ( lpi
@@ -2846,7 +2907,10 @@ judgeRuleFam JTyLam =
                     (famFreshFlagTy (synCon SZero) (LOVar (Succ (Succ (Succ Zero)))) (synCon SBoolTrue))
                     ( lpi
                         (famSubstTy (synCon SZero) (encConst ECLowerRepl) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))))
-                        (famHasType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp2 SELam (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp3 STArr (encConst ECUnmatchableTy) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))))
+                        ( lpi
+                            (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (synCon SKType))
+                            (famHasType (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 SELam (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp3 STArr (encConst ECUnmatchableTy) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                        )
                     )
                 )
             )

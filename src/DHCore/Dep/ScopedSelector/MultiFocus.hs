@@ -64,6 +64,7 @@ import DHCore.Dep.EraseThm.Step (
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
+import DHCore.Dep.Prim.Ops (evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..), closeStep, closeValue)
 import DHCore.Dep.ScopedSelector.Demand (
@@ -93,6 +94,8 @@ import DHCore.Dep.ScopedSelector.Focus (
     dropBindersListCons,
     dropBindersListNil,
     dropBindersLit,
+    dropBindersPrimOp1,
+    dropBindersPrimOp2,
     dropBindersUnbox,
     eraseCtx (..),
     eraseFieldCtx (..),
@@ -261,6 +264,11 @@ rFieldStepTarget (x : es) (FieldPastLazy _ st) = case rFieldStepTarget es st of
     Is fs -> Is (x : fs)
 rFieldStepTarget es (FieldPastErased _ st) = rFieldStepTarget es st
 
+-- | Extract the evaluated literal from an equality proof.
+justPrimLitVal :: foreach (m :: Maybe PrimLit) -> m :~: Just res -> Is res
+justPrimLitVal (Just res) Refl = Is res
+justPrimLitVal Nothing eq = case eq of {}
+
 -- | Compute the retained reduct of any 'RStep'.
 rStepTarget :: foreach (a :: RTerm) -> RStep a b -> Is b
 rStepTarget (RCon d i ord es) (RSConField fs) = case rFieldStepTarget es fs of
@@ -277,6 +285,13 @@ rStepTarget (RCoApp f) (RSCoAppCong st) = case rStepTarget f st of
 rStepTarget (RIntAdd w a b) (RSIntAddLeft st) = case rStepTarget a st of Is a' -> Is (RIntAdd w a' b)
 rStepTarget (RIntAdd w a b) (RSIntAddRight st) = case rStepTarget b st of Is b' -> Is (RIntAdd w a b')
 rStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) RSIntAddValues = Is (RLit (LInt (addMachineInt w a b)))
+rStepTarget (RPrimOp1 w op a) (RSPrimOp1Arg st) = case rStepTarget a st of Is a' -> Is (RPrimOp1 w op a')
+rStepTarget (RPrimOp1 w op (RLit l)) (RSPrimOp1Val eq) = case justPrimLitVal (evalPrimOp1Lit w op l) eq of
+    Is res -> Is (RLit res)
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Left st) = case rStepTarget a st of Is a' -> Is (RPrimOp2 w op a' b)
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Right st) = case rStepTarget b st of Is b' -> Is (RPrimOp2 w op a b')
+rStepTarget (RPrimOp2 w op (RLit l1) (RLit l2)) (RSPrimOp2Val eq) = case justPrimLitVal (evalPrimOp2Lit w op l1 l2) eq of
+    Is res -> Is (RLit res)
 rStepTarget (RCaseLit e ks arms def) (RSCaseLitScrut st) = case rStepTarget e st of
     Is e' -> Is (RCaseLit e' ks arms def)
 rStepTarget (RCaseLit (RLit l) ks arms def) RSLitCase =
@@ -379,6 +394,8 @@ releaseAnyHeadBound sig r ps n i p parents ws frames bound sel parentFrames rv =
         D.Let -> case rv of {}
         D.Fix -> case rv of {}
         D.IntAdd -> case rv of {}
+        D.PrimOp1 -> case rv of {}
+        D.PrimOp2 -> case rv of {}
         D.CaseLit -> case rv of {}
         D.Absurd -> case rv of {}
         D.Lam -> releaseOpenReady sig r ps i p parents ws frames sel RVLam
@@ -482,6 +499,25 @@ closeFramesIntAdd (p : ps) w a b =
         (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd a))
         (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd b))
 
+closeFramesPrimOp1 ::
+    foreach (ps :: List Expr) (w :: IntWidth) (op :: PrimOp1) (a :: RTerm) ->
+    closeFrames ps (RPrimOp1 w op a) :~: RPrimOp1 w op (closeFrames ps a)
+closeFramesPrimOp1 [] _ _ _ = Refl
+closeFramesPrimOp1 (p : ps) w op a =
+    closeFramesPrimOp1 ps w op (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd a))
+
+closeFramesPrimOp2 ::
+    foreach (ps :: List Expr) (w :: IntWidth) (op :: PrimOp2) (a :: RTerm) (b :: RTerm) ->
+    closeFrames ps (RPrimOp2 w op a b) :~: RPrimOp2 w op (closeFrames ps a) (closeFrames ps b)
+closeFramesPrimOp2 [] _ _ _ _ = Refl
+closeFramesPrimOp2 (p : ps) w op a b =
+    closeFramesPrimOp2
+        ps
+        w
+        op
+        (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd a))
+        (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd b))
+
 closeFramesApp :: foreach (ps :: List Expr) (f :: RTerm) (a :: RTerm) -> closeFrames ps (RApp f a) :~: RApp (closeFrames ps f) (closeFrames ps a)
 closeFramesApp [] _ _ = Refl
 closeFramesApp (p : ps) f a =
@@ -567,8 +603,13 @@ runtimeAtFramesAt :: Nat -> List Expr -> Context -> RTerm -> RTerm
 runtimeAtFramesAt _ _ Hole h = h
 runtimeAtFramesAt k ps (CtxIntAddLeft w q b) h = RIntAdd w (runtimeAtFramesAt k ps q h) (closeFrames ps (dropBindersAt Zero k (eraseTerm b)))
 runtimeAtFramesAt k ps (CtxIntAddRight w a q) h = RIntAdd w (closeFrames ps (dropBindersAt Zero k (eraseTerm a))) (runtimeAtFramesAt k ps q h)
+runtimeAtFramesAt k ps (CtxPrimOp1Arg w op q) h = RPrimOp1 w op (runtimeAtFramesAt k ps q h)
+runtimeAtFramesAt k ps (CtxPrimOp2Left w op q b) h = RPrimOp2 w op (runtimeAtFramesAt k ps q h) (closeFrames ps (dropBindersAt Zero k (eraseTerm b)))
+runtimeAtFramesAt k ps (CtxPrimOp2Right w op a q) h = RPrimOp2 w op (closeFrames ps (dropBindersAt Zero k (eraseTerm a))) (runtimeAtFramesAt k ps q h)
 runtimeAtFramesAt k ps (Fun q arg) h = RApp (runtimeAtFramesAt k ps q h) (closeFrames ps (dropBindersAt Zero k (eraseTerm arg)))
 runtimeAtFramesAt k ps (Solo q arg) h = RApp (runtimeAtFramesAt k ps q h) (closeFrames ps (dropBindersAt Zero k (eraseTerm arg)))
+runtimeAtFramesAt k ps (UTuple q _ arm) h = RApp (runtimeAtFramesAt k ps q h) (closeFrames ps (dropBindersAt Zero k (eraseTerm arm)))
+runtimeAtFramesAt k ps (USum q _ arms) h = RCase (runtimeAtFramesAt k ps q h) (closeFramesList ps (dropBindersListAt Zero k (eraseTerms arms)))
 runtimeAtFramesAt k ps (CtxTApp q _) h = RUnbox (runtimeAtFramesAt k ps q h)
 runtimeAtFramesAt k ps (CtxCoApp q _) h = RCoApp (runtimeAtFramesAt k ps q h)
 runtimeAtFramesAt k ps (CtxCoAppR q _) h = RCoApp (runtimeAtFramesAt k ps q h)
@@ -636,6 +677,18 @@ closeEraseCtxAt ps k (CtxIntAddRight w a q) h =
     case dropBindersIntAdd Zero k w (eraseTerm a) (eraseCtx q h) of
         Refl -> case closeFramesIntAdd ps w (dropBindersAt Zero k (eraseTerm a)) (dropBindersAt Zero k (eraseCtx q h)) of
             Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
+closeEraseCtxAt ps k (CtxPrimOp1Arg w op q) h =
+    case dropBindersPrimOp1 Zero k w op (eraseCtx q h) of
+        Refl -> case closeFramesPrimOp1 ps w op (dropBindersAt Zero k (eraseCtx q h)) of
+            Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
+closeEraseCtxAt ps k (CtxPrimOp2Left w op q b) h =
+    case dropBindersPrimOp2 Zero k w op (eraseCtx q h) (eraseTerm b) of
+        Refl -> case closeFramesPrimOp2 ps w op (dropBindersAt Zero k (eraseCtx q h)) (dropBindersAt Zero k (eraseTerm b)) of
+            Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
+closeEraseCtxAt ps k (CtxPrimOp2Right w op a q) h =
+    case dropBindersPrimOp2 Zero k w op (eraseTerm a) (eraseCtx q h) of
+        Refl -> case closeFramesPrimOp2 ps w op (dropBindersAt Zero k (eraseTerm a)) (dropBindersAt Zero k (eraseCtx q h)) of
+            Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
 closeEraseCtxAt ps k (Fun q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
         Refl -> case closeFramesApp ps (dropBindersAt Zero k (eraseCtx q h)) (dropBindersAt Zero k (eraseTerm arg)) of
@@ -643,6 +696,14 @@ closeEraseCtxAt ps k (Fun q arg) h =
 closeEraseCtxAt ps k (Solo q arg) h =
     case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arg) of
         Refl -> case closeFramesApp ps (dropBindersAt Zero k (eraseCtx q h)) (dropBindersAt Zero k (eraseTerm arg)) of
+            Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
+closeEraseCtxAt ps k (UTuple q _ arm) h =
+    case dropBindersApp Zero k (eraseCtx q h) (eraseTerm arm) of
+        Refl -> case closeFramesApp ps (dropBindersAt Zero k (eraseCtx q h)) (dropBindersAt Zero k (eraseTerm arm)) of
+            Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
+closeEraseCtxAt ps k (USum q _ arms) h =
+    case dropBindersCase Zero k (eraseCtx q h) (eraseTerms arms) of
+        Refl -> case closeFramesCase ps (dropBindersAt Zero k (eraseCtx q h)) (dropBindersListAt Zero k (eraseTerms arms)) of
             Refl -> case closeEraseCtxAt ps k q h of Refl -> Refl
 closeEraseCtxAt ps k (CtxTApp q _) h =
     case dropBindersUnbox Zero k (eraseCtx q h) of
@@ -789,8 +850,15 @@ runtimeStepFramesAt k ps (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLe
 runtimeStepFramesAt k ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
     case dropBindersLit Zero k (LInt n) of
         Refl -> case closeFramesLit ps (LInt n) of Refl -> RSIntAddRight (runtimeStepFramesAt k ps q rq st)
+runtimeStepFramesAt k ps (CtxPrimOp1Arg _ _ q) (CRPrimOp1Arg rq) st = RSPrimOp1Arg (runtimeStepFramesAt k ps q rq st)
+runtimeStepFramesAt k ps (CtxPrimOp2Left _ _ q _) (CRPrimOp2Left rq) st = RSPrimOp2Left (runtimeStepFramesAt k ps q rq st)
+runtimeStepFramesAt k ps (CtxPrimOp2Right _ _ _ q) (CRPrimOp2Right (Is l) Refl rq) st =
+    case dropBindersLit Zero k l of
+        Refl -> case closeFramesLit ps l of Refl -> RSPrimOp2Right (runtimeStepFramesAt k ps q rq st)
 runtimeStepFramesAt k ps (Fun q _) (CRFun rq) st = RSAppL (runtimeStepFramesAt k ps q rq st)
 runtimeStepFramesAt k ps (Solo q _) (CRSolo rq) st = RSAppL (runtimeStepFramesAt k ps q rq st)
+runtimeStepFramesAt k ps (UTuple q _ _) (CRUTuple rq) st = RSAppL (runtimeStepFramesAt k ps q rq st)
+runtimeStepFramesAt k ps (USum q _ _) (CRUSum rq) st = RSCaseScrut (runtimeStepFramesAt k ps q rq st)
 runtimeStepFramesAt k ps (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStepFramesAt k ps q rq st)
 runtimeStepFramesAt k ps (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepFramesAt k ps q rq st)
 runtimeStepFramesAt k ps (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStepFramesAt k ps q rq st)
@@ -855,8 +923,13 @@ ctxValueFramesAt ::
 ctxValueFramesAt _ _ Hole CRHole v = v
 ctxValueFramesAt _ _ (CtxIntAddLeft _ _ _) (CRIntAddLeft _) v = case v of {}
 ctxValueFramesAt _ _ (CtxIntAddRight _ _ _) (CRIntAddRight _ _ _) v = case v of {}
+ctxValueFramesAt _ _ (CtxPrimOp1Arg _ _ _) (CRPrimOp1Arg _) v = case v of {}
+ctxValueFramesAt _ _ (CtxPrimOp2Left _ _ _ _) (CRPrimOp2Left _) v = case v of {}
+ctxValueFramesAt _ _ (CtxPrimOp2Right _ _ _ _) (CRPrimOp2Right _ _ _) v = case v of {}
 ctxValueFramesAt _ _ (Fun _ _) (CRFun _) v = case v of {}
 ctxValueFramesAt _ _ (Solo _ _) (CRSolo _) v = case v of {}
+ctxValueFramesAt _ _ (UTuple _ _ _) (CRUTuple _) v = case v of {}
+ctxValueFramesAt _ _ (USum _ _ _) (CRUSum _) v = case v of {}
 ctxValueFramesAt _ _ (CtxTApp _ _) (CRTApp _) v = case v of {}
 ctxValueFramesAt _ _ (CtxCoApp _ _) (CRCoApp _) v = case v of {}
 ctxValueFramesAt _ _ (CtxCoAppR _ _) (CRCoAppR _) v = case v of {}
@@ -959,12 +1032,32 @@ invertRuntimeStepAt k ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) s
                 RSIntAddLeft sa -> case sa of {}
                 RSIntAddRight sb -> invertRuntimeStepAt k ps q rq sb
                 RSIntAddValues -> HoleValue (ctxValueFramesAt k ps q rq RVLit)
+invertRuntimeStepAt k ps (CtxPrimOp1Arg _ _ q) (CRPrimOp1Arg rq) st = case st of
+    RSPrimOp1Arg sa -> invertRuntimeStepAt k ps q rq sa
+    RSPrimOp1Val _ -> HoleValue (ctxValueFramesAt k ps q rq RVLit)
+invertRuntimeStepAt k ps (CtxPrimOp2Left _ _ q _) (CRPrimOp2Left rq) st = case st of
+    RSPrimOp2Left sa -> invertRuntimeStepAt k ps q rq sa
+    RSPrimOp2Right _ -> HoleValue (ctxValueFramesAt k ps q rq RVLit)
+    RSPrimOp2Val _ -> HoleValue (ctxValueFramesAt k ps q rq RVLit)
+invertRuntimeStepAt k ps (CtxPrimOp2Right _ _ _ q) (CRPrimOp2Right (Is l) Refl rq) st =
+    case dropBindersLit Zero k l of
+        Refl -> case closeFramesLit ps l of
+            Refl -> case st of
+                RSPrimOp2Left sa -> case sa of {}
+                RSPrimOp2Right sb -> invertRuntimeStepAt k ps q rq sb
+                RSPrimOp2Val _ -> HoleValue (ctxValueFramesAt k ps q rq RVLit)
 invertRuntimeStepAt k ps (Fun q _) (CRFun rq) st = case st of
     RSAppL st' -> invertRuntimeStepAt k ps q rq st'
     RSBeta -> HoleValue (ctxValueFramesAt k ps q rq RVLam)
 invertRuntimeStepAt k ps (Solo q _) (CRSolo rq) st = case st of
     RSAppL st' -> invertRuntimeStepAt k ps q rq st'
     RSBeta -> HoleValue (ctxValueFramesAt k ps q rq RVLam)
+invertRuntimeStepAt k ps (UTuple q _ _) (CRUTuple rq) st = case st of
+    RSAppL st' -> invertRuntimeStepAt k ps q rq st'
+    RSBeta -> HoleValue (ctxValueFramesAt k ps q rq RVLam)
+invertRuntimeStepAt k ps (USum q _ _) (CRUSum rq) st = case st of
+    RSCaseScrut st' -> invertRuntimeStepAt k ps q rq st'
+    RSCase ready _ -> HoleValue (ctxValueFramesAt k ps q rq (RVCon ready))
 invertRuntimeStepAt k ps (CtxTApp q _) (CRTApp rq) st = case st of
     RSUnboxCong st' -> invertRuntimeStepAt k ps q rq st'
     RSUnbox -> HoleValue (ctxValueFramesAt k ps q rq RVBox)
@@ -1051,9 +1144,19 @@ sameSiblingsFramesAt k ps ps' c rW rO (CtxIntAddLeft _ q _) r0 r1 h eq = case eq
     Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFramesAt k ps ps' c rW rO (CtxIntAddRight _ _ q) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFramesAt k ps ps' c rW rO (CtxPrimOp1Arg _ _ q) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFramesAt k ps ps' c rW rO (CtxPrimOp2Left _ _ q _) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFramesAt k ps ps' c rW rO (CtxPrimOp2Right _ _ _ q) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFramesAt k ps ps' c rW rO (Fun q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFramesAt k ps ps' c rW rO (Solo q _) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFramesAt k ps ps' c rW rO (UTuple q _ _) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFramesAt k ps ps' c rW rO (USum q _ _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFramesAt k ps ps' c rW rO (CtxTApp q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFramesAt k ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
@@ -1566,6 +1669,8 @@ releaseDirectValue sig r ps local frameT ty e i p parents parentLocal t0 f k a c
         D.Let -> case rv of {}
         D.Fix -> case rv of {}
         D.IntAdd -> case rv of {}
+        D.PrimOp1 -> case rv of {}
+        D.PrimOp2 -> case rv of {}
         D.CaseLit -> case rv of {}
         D.Absurd -> case rv of {}
         D.Lam -> releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q ws sp parentFrames de eqFill rq dp dcur trace RVLam
@@ -2022,7 +2127,7 @@ activeBinding _ (At (Term l)) = SomeBinding l NTETerm
 activeBinding _ (At (Retained l)) = SomeBinding l NTERet
 activeBinding _ (At (RelevantType l)) = SomeBinding l NTETypeR
 activeBinding g (Through _ _ sub) = activeBinding g sub
-activeBinding g (UnderCloseCo _ sub) = case activeBinding (EType (KTy TSize) : g) sub of
+activeBinding g (UnderCloseCo _ sub) = case activeBinding (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) sub of
     SomeBinding (EThere l) nte -> case lookupEntryVal g l of
         Is en0 -> SomeBinding l (unShiftNotType en0 nte)
 

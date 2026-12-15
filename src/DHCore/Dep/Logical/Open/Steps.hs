@@ -273,13 +273,14 @@ readyKpushEs ::
     FieldsReady ELit (slotOrder slots) es ->
     FieldsReady ELit (slotOrder slots) (kpushEs slots c xs kos es)
 readyKpushEs [] _ [] [] [] SlotsNil ReadyEnd = ReadyEnd
-readyKpushEs (SEx KType : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (readyKpushEs slots (CoInst c (CoRefl x)) xs kos es ok r)
-    ReadyLazy lz _ -> case lz of {}
-readyKpushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
-    ReadyErased EraseTy r -> ReadyErased EraseTy (readyKpushEs slots (CoInst c (CoRefl x)) xs kos es ok r)
-    ReadyLazy lz _ -> case lz of {}
-readyKpushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
+readyKpushEs (SEx (KTy KClassSort h) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case isLiftedTypeHead h of
+    True -> case rdy of
+        ReadyErased EraseTy r -> ReadyErased EraseTy (readyKpushEs slots (CoInst c (CoRefl x)) xs kos es ok r)
+        ReadyLazy lz _ -> case lz of {}
+    False -> case rdy of
+        ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es ok r)
+        ReadyLazy lz _ -> case lz of {}
+readyKpushEs (SEx (KTy (KClassVal _) _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
     ReadyErased EraseTyK r -> ReadyErased EraseTyK (readyKpushEs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
@@ -301,7 +302,7 @@ readyKpushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ ok) rdy = cas
     ReadyPrim r -> ReadyPrim (readyKpushEs slots c xs kos es ok r)
     ReadyErased er _ -> case er of {}
     ReadyLazy lz _ -> case lz of {}
-readyKpushEs (SField _ _ : slots) c xs kos (e : es) (SlotsField _ ok) rdy = case rdy of
+readyKpushEs (SField _ _ : slots) c xs kos (e : es) (SlotsField _ _ ok) rdy = case rdy of
     ReadyLazy LazyTm r -> ReadyLazy LazyTm (readyKpushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es ok r)
     ReadyErased er _ -> case er of {}
 

@@ -70,6 +70,8 @@ import DHCore.Dep.Indexed.Syntax qualified as I
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Prim (PrimTy (..), litType (..))
+import DHCore.Dep.Prim.Ops (primOp1ResTy (..), primOp2ResTy (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Retained (RetFunView (..), mkRetFun (..), retFunView)
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..), lookupVal)
 import DHCore.Dep.Syntax (
@@ -78,6 +80,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
     MatchFlag (..),
     PackMarker,
@@ -121,19 +124,29 @@ import DHCore.Dep.Typing (
     Entry (..),
     HasKind (..),
     HasTypeM (..),
+    IsConcreteLev (..),
+    IsConcreteRep (..),
+    IsConcreteReps (..),
+    IsRepIndexTy (..),
     KArgs (..),
     KCoHas (..),
     KFields (..),
+    KRepTys (..),
+    KUTupleTys (..),
     LitBranchesM (..),
     LookupEntry (..),
     PackedWitness (..),
     RCoArgs (..),
     RCoHas (..),
+    RCoList (..),
     RuntimeType (..),
     SizeOrdHas (..),
     SizeSubHas (..),
     SlotsOkM (..),
+    SomeRuntimeType (..),
     SubMultHas (..),
+    USumAltsOkM (..),
+    UTupleExprsOkM (..),
     WfKind (..),
     WfSig,
     lenCtx (..),
@@ -318,9 +331,8 @@ relEntryRawScoped :: forall {n :: Nat} en. WfEntryRawScoped n en -> WfEntryRawSc
 relEntryRawScoped (WERType (I.ImageK (Is k') Refl)) = relKindEntry k'
   where
     relKindEntry :: foreach (kv :: I.Kind (I.Bounds n n)) -> WfEntryRawScoped n (relEntry (EType (I.forgetK kv)))
-    relKindEntry I.KType = WERType (I.ImageK (Is I.KType) Refl)
-    relKindEntry (I.KUnboxed rep) = WERType (I.ImageK (Is (I.KUnboxed rep)) Refl)
-    relKindEntry (I.KTy a') = WERRelevant (I.ImageTy (Is a') Refl)
+    relKindEntry (I.KTy I.IKClassSort h') = WERType (I.ImageK (Is (I.KTy I.IKClassSort h')) Refl)
+    relKindEntry (I.KTy (I.IKClassVal _) a') = WERRelevant (I.ImageTy (Is a') Refl)
     relKindEntry (I.KFun m' k1' k2') = WERType (I.ImageK (Is (I.KFun m' k1' k2')) Refl)
     relKindEntry (I.KCoFun t1' t2' k') = WERType (I.ImageK (Is (I.KCoFun t1' t2' k')) Refl)
 relEntryRawScoped (WERTerm a) = WERTerm a
@@ -432,7 +444,20 @@ mkRetFunImage ::
 mkRetFunImage tm vis mp a b (I.ImageTy (Is mp') Refl) (I.ImageTy (Is a') Refl) bImg@(I.ImageTy (Is b') Refl) =
     case retFunView tm vis mp a b of
         RequiredUnused _ -> case lowerTyImage bImg of
-            I.ImageTy (Is lb') Refl -> I.ImageTy (Is (I.TArr tm (I.TTm (I.EMatch Unmatchable)) mp' a' lb')) Refl
+            I.ImageTy (Is lb') Refl ->
+                I.ImageTy
+                    ( Is
+                        ( I.TArr
+                            tm
+                            (I.TTm (I.EMatch Unmatchable))
+                            mp'
+                            (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                            (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                            a'
+                            lb'
+                        )
+                    )
+                    Refl
         KeptRetained -> I.ImageTy (Is (I.TPi tm vis mp' a' b')) Refl
 
 -- | Finite 'PackMarker' image.
@@ -449,9 +474,8 @@ adjustPackWitnessImage ::
 adjustPackWitnessImage (I.ImageK (Is k2') Refl) (I.ImageTy (Is w') Refl) (I.ImageRCo (Is m') Refl) = go k2'
   where
     go :: foreach (kv :: I.Kind (I.Bounds d n)) -> I.ImageTy (I.Bounds d n) (adjustPackWitness (I.forgetK kv) (I.forgetTy w') (I.forgetRCo m'))
-    go I.KType = I.ImageTy (Is w') Refl
-    go (I.KUnboxed _) = I.ImageTy (Is w') Refl
-    go (I.KTy _) = case IR.forgetUnreflect w' of
+    go (I.KTy I.IKClassSort _) = I.ImageTy (Is (I.TCast w' (I.KCoAllDom m'))) Refl
+    go (I.KTy (I.IKClassVal _) _) = case IR.forgetUnreflect w' of
         Refl -> I.ImageTy (Is (I.TTm (I.ECast (IR.unreflect w') (I.CoKindDom (I.KCoAllDom m'))))) Refl
     go (I.KFun _ _ _) = I.ImageTy (Is (I.TCast w' (I.KCoAllDom m'))) Refl
     go (I.KCoFun _ _ _) = I.ImageTy (Is (I.TCast w' (I.KCoAllDom m'))) Refl
@@ -487,8 +511,20 @@ isOtherTy (TSizeLe _ _ _) = True
 isOtherTy (TSizeSub _ _) = True
 isOtherTy (TDelayed _ _ _ _) = False
 isOtherTy (TSizeArr _ _) = False
+isOtherTy TSort = True
+isOtherTy (TTypeHead _ _) = True
+isOtherTy TLevity = True
+isOtherTy (TLevVal _) = True
+isOtherTy TRuntimeRep = True
+isOtherTy (TRepBoxed _) = True
+isOtherTy (TRepScalar _) = True
+isOtherTy (TRepTuple _) = True
+isOtherTy (TRepSum _) = True
+isOtherTy (TStatePrim _) = True
+isOtherTy (TUnboxedTuple _ _) = True
+isOtherTy (TUnboxedSum _ _) = True
 isOtherTy (THidden _) = True
-isOtherTy (TArr _ _ _ _ _) = False
+isOtherTy (TArr _ _ _ _ _ _ _) = False
 isOtherTy (TAll _ _ _ _) = False
 isOtherTy (TExists _ _ _) = False
 isOtherTy (TPi _ _ _ _ _) = False
@@ -506,7 +542,7 @@ isOtherTy (TTm _) = True
 -- | Exhaustive head view of a scoped 'I.ImageTy'.
 data ImageTyView d n t where
     IVApp :: I.ImageTy (I.Bounds d n) f -> I.ImageTy (I.Bounds d n) a -> ImageTyView d n (TApp f a)
-    IVArr :: I.ImageTy (I.Bounds d n) b -> ImageTyView d n (TArr tm mf mp a b)
+    IVArr :: I.ImageTy (I.Bounds d n) b -> ImageTyView d n (TArr tm mf mp h1 h2 a b)
     IVAll :: I.ImageTy (I.Bounds (Succ d) (Succ n)) b -> ImageTyView d n (TAll tm mf k b)
     IVExists :: I.ImageK (I.Bounds d n) k -> I.ImageTy (I.Bounds (Succ d) (Succ n)) b -> ImageTyView d n (TExists flag k b)
     IVPi :: I.ImageTy (I.Bounds (Succ d) (Succ n)) b -> ImageTyView d n (TPi tm vis mp a b)
@@ -540,8 +576,20 @@ viewImageTy (I.ImageTy (Is v) Refl) = case v of
     I.TSizeSub _ _ -> IVOther Refl
     I.TDelayed _ _ _ f' -> IVDelayed (I.ImageTy (Is f') Refl)
     I.TSizeArr _ r' -> IVSizeArr (I.ImageTy (Is r') Refl)
+    I.TSort -> IVOther Refl
+    I.TTypeHead _ _ -> IVOther Refl
+    I.TLevity -> IVOther Refl
+    I.TLevVal _ -> IVOther Refl
+    I.TRuntimeRep -> IVOther Refl
+    I.TRepBoxed _ -> IVOther Refl
+    I.TRepScalar _ -> IVOther Refl
+    I.TRepTuple _ -> IVOther Refl
+    I.TRepSum _ -> IVOther Refl
+    I.TStatePrim _ -> IVOther Refl
+    I.TUnboxedTuple _ _ -> IVOther Refl
+    I.TUnboxedSum _ _ -> IVOther Refl
     I.THidden _ -> IVOther Refl
-    I.TArr _ _ _ _ b' -> IVArr (I.ImageTy (Is b') Refl)
+    I.TArr _ _ _ _ _ _ b' -> IVArr (I.ImageTy (Is b') Refl)
     I.TAll _ _ _ b' -> IVAll (I.ImageTy (Is b') Refl)
     I.TExists _ k' b' -> IVExists (I.ImageK (Is k') Refl) (I.ImageTy (Is b') Refl)
     I.TPi _ _ _ _ b' -> IVPi (I.ImageTy (Is b') Refl)
@@ -571,6 +619,12 @@ isOtherExpr ESizeInfty = True
 isOtherExpr (ELam _ _ _ _) = True
 isOtherExpr (ELamR _ _ _ _ _) = True
 isOtherExpr (EIntAdd _ _ _) = True
+isOtherExpr (EPrimOp1 _ _ _) = True
+isOtherExpr (EPrimOp2 _ _ _ _) = True
+isOtherExpr (EUTuple _ _ _) = True
+isOtherExpr (ECaseUTuple _ _ _) = True
+isOtherExpr (EUSum _ _ _ _) = True
+isOtherExpr (ECaseUSum _ _ _) = True
 isOtherExpr (ESolo _) = True
 isOtherExpr (ECaseSolo _ _) = True
 isOtherExpr (EApp _ _) = False
@@ -635,6 +689,12 @@ viewImageE (I.ImageE (Is v) Refl) = case v of
     I.ELam _ _ _ _ -> IVEOther Refl
     I.ELamR _ _ _ _ _ -> IVEOther Refl
     I.EIntAdd _ _ _ -> IVEOther Refl
+    I.EPrimOp1 _ _ _ -> IVEOther Refl
+    I.EPrimOp2 _ _ _ _ -> IVEOther Refl
+    I.EUTuple _ _ _ -> IVEOther Refl
+    I.ECaseUTuple _ _ _ -> IVEOther Refl
+    I.EUSum _ _ _ _ -> IVEOther Refl
+    I.ECaseUSum _ _ _ -> IVEOther Refl
     I.ESolo _ -> IVEOther Refl
     I.ECaseSolo _ _ -> IVEOther Refl
     I.EApp f' _ -> IVEApp (I.ImageE (Is f') Refl)
@@ -679,7 +739,7 @@ invImageTApp img = case viewImageTy img of
     IVApp f' a' -> (f', a')
     IVOther eq -> case eq of {}
 
-invImageTArrCod :: I.ImageTy (I.Bounds d n) (TArr tm mf mp a b) -> I.ImageTy (I.Bounds d n) b
+invImageTArrCod :: I.ImageTy (I.Bounds d n) (TArr tm mf mp h1 h2 a b) -> I.ImageTy (I.Bounds d n) b
 invImageTArrCod img = case viewImageTy img of
     IVArr b' -> b'
     IVOther eq -> case eq of {}
@@ -825,10 +885,13 @@ wfKindRawScopedWith ::
     WfCtxRawScoped g ->
     WfKind sig g k ->
     I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k
-wfKindRawScopedWith _ _ KType _ WfKType = I.ImageK (Is I.KType) Refl
-wfKindRawScopedWith _ _ (KTy (TPrim p)) _ WfKPrimIndex = I.ImageK (Is (I.KTy (I.TPrim p))) Refl
-wfKindRawScopedWith sig g (KTy a) wgc (WfKTy ha) = case hasKindRawScopedWith sig g a wgc ha of
-    I.ImageTy (Is a') Refl -> I.ImageK (Is (I.KTy a')) Refl
+wfKindRawScopedWith sig g (KTy KClassSort (TTypeHead s r)) wgc (WfKTypeHead hr) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> I.ImageK (Is (I.KTy I.IKClassSort (I.TTypeHead s r'))) Refl
+wfKindRawScopedWith sig g (KTy (KClassVal (TTypeHead s r)) a) wgc (WfKTy hr ha) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> case hasKindRawScopedWith sig g a wgc ha of
+            I.ImageTy (Is a') Refl -> I.ImageK (Is (I.KTy (I.IKClassVal (I.TTypeHead s r')) a')) Refl
 wfKindRawScopedWith sig g (KFun m k1 k2) wgc (WfKFun hm wk1 wk2 _) =
     case hasKindRawScopedWith sig g m wgc hm of
         I.ImageTy (Is m') Refl -> case wfKindRawScopedWith sig g k1 wgc wk1 of
@@ -843,12 +906,123 @@ wfKindRawScopedWith sig g (KCoFun t1 t2 k) wgc (WfKCoFun ht1 ht2 wk _) =
 runtimeRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
     WfCtxRawScoped g ->
-    RuntimeType sig g t ->
+    RuntimeType sig g h t ->
     I.ImageTy (I.Bounds (lenCtx g) (lenCtx g)) t
-runtimeRawScopedWith sig g t wgc (LiftedResult h) = hasKindRawScopedWith sig g t wgc h
-runtimeRawScopedWith sig g (TSolo f) wgc (SoloResult hf) = case hasKindRawScopedWith sig g f wgc hf of
-    I.ImageTy (Is f') Refl -> I.ImageTy (Is (I.TSolo f')) Refl
-runtimeRawScopedWith _ _ (TPrim p) _ PrimitiveResult = I.ImageTy (Is (I.TPrim p)) Refl
+runtimeRawScopedWith sig g t wgc (RuntimeType _ ka) = hasKindRawScopedWith sig g t wgc ka
+
+runtimeHeadRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
+    WfCtxRawScoped g ->
+    RuntimeType sig g h t ->
+    I.ImageTy (I.Bounds (lenCtx g) (lenCtx g)) h
+runtimeHeadRawScopedWith sig g t wgc (RuntimeType kr ka) =
+    case kindOfD sig g t ka of
+        Is (KTy KClassSort (TTypeHead s r)) ->
+            case hasKindRawScopedWith sig g r wgc kr of
+                I.ImageTy (Is r') Refl -> I.ImageTy (Is (I.TTypeHead s r')) Refl
+
+concreteRepRawScoped ::
+    foreach (d :: Nat) (n :: Nat) (r0 :: Ty) ->
+    IsConcreteRep r0 ->
+    I.ImageTy (I.Bounds d n) r0
+concreteRepRawScoped d n r0 cr = case cr of
+    ICRBoxed cl -> case cl of
+        ICLev -> case r0 of
+            TRepBoxed (TLevVal lv) -> I.ImageTy (Is (I.TRepBoxed (I.TLevVal lv))) Refl
+    ICRScalar -> case r0 of
+        TRepScalar sr -> I.ImageTy (Is (I.TRepScalar sr)) Refl
+    ICRTuple crs -> case r0 of
+        TRepTuple rs -> case concreteRepsRawScoped d n rs crs of
+            I.ImageTys (Is rs') Refl -> I.ImageTy (Is (I.TRepTuple rs')) Refl
+    ICRSum crs -> case r0 of
+        TRepSum rs -> case concreteRepsRawScoped d n rs crs of
+            I.ImageTys (Is rs') Refl -> I.ImageTy (Is (I.TRepSum rs')) Refl
+
+concreteRepsRawScoped ::
+    foreach (d :: Nat) (n :: Nat) (rs0 :: List Ty) ->
+    IsConcreteReps rs0 ->
+    I.ImageTys (I.Bounds d n) rs0
+concreteRepsRawScoped d n rs0 crs0 = case crs0 of
+    ICRsNil -> case rs0 of
+        [] -> I.ImageTys (Is []) Refl
+    ICRsCons cr crs -> case rs0 of
+        r : rs -> case concreteRepRawScoped d n r cr of
+            I.ImageTy (Is r') Refl -> case concreteRepsRawScoped d n rs crs of
+                I.ImageTys (Is rs') Refl -> I.ImageTys (Is (r' : rs')) Refl
+
+krepTysRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) ->
+    WfCtxRawScoped g ->
+    KRepTys sig g rs ->
+    I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) rs
+krepTysRawScopedWith _ _ [] _ KRepTysNil = I.ImageTys (Is []) Refl
+krepTysRawScopedWith sig g (r : rs) wgc (KRepTysCons hr rest) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> case krepTysRawScopedWith sig g rs wgc rest of
+            I.ImageTys (Is rs') Refl -> I.ImageTys (Is (r' : rs')) Refl
+
+kutupleRepsRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) ->
+    WfCtxRawScoped g ->
+    KUTupleTys sig g rs ts ->
+    I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) rs
+kutupleRepsRawScopedWith _ _ [] _ KUTupleTysNil = I.ImageTys (Is []) Refl
+kutupleRepsRawScopedWith sig g (r : rs) wgc (KUTupleTysCons hr _ rest) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> case kutupleRepsRawScopedWith sig g rs wgc rest of
+            I.ImageTys (Is rs') Refl -> I.ImageTys (Is (r' : rs')) Refl
+
+kutupleTysRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) (ts :: List Ty) ->
+    WfCtxRawScoped g ->
+    KUTupleTys sig g rs ts ->
+    Tuple2 (I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) rs) (I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) ts)
+kutupleTysRawScopedWith _ _ [] [] _ KUTupleTysNil = (I.ImageTys (Is []) Refl, I.ImageTys (Is []) Refl)
+kutupleTysRawScopedWith sig g (r : rs) (t : ts) wgc (KUTupleTysCons hr ht rest) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> case hasKindRawScopedWith sig g t wgc ht of
+            I.ImageTy (Is t') Refl -> case kutupleTysRawScopedWith sig g rs ts wgc rest of
+                (I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl) ->
+                    (I.ImageTys (Is (r' : rs')) Refl, I.ImageTys (Is (t' : ts')) Refl)
+
+utupleExprsRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) (ts :: List Ty) (es :: List Expr) ->
+    WfCtxRawScoped g ->
+    UTupleExprsOkM em sig g rs ts es ->
+    Tuple2
+        (Tuple2 (I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) rs) (I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) ts))
+        (I.ImageEs (I.Bounds (lenCtx g) (lenCtx g)) es)
+utupleExprsRawScopedWith _ _ [] [] [] _ UTupleNil =
+    ((I.ImageTys (Is []) Refl, I.ImageTys (Is []) Refl), I.ImageEs (Is []) Refl)
+utupleExprsRawScopedWith sig g (r : rs) (t : ts) (e : es) wgc (UTupleCons hr ht de rest) =
+    case hasKindRawScopedWith sig g r wgc hr of
+        I.ImageTy (Is r') Refl -> case hasKindRawScopedWith sig g t wgc ht of
+            I.ImageTy (Is t') Refl -> case hasTypeRawScopedWith sig g e wgc de of
+                HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case utupleExprsRawScopedWith sig g rs ts es wgc rest of
+                    ((I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl), I.ImageEs (Is es') Refl) ->
+                        ((I.ImageTys (Is (r' : rs')) Refl, I.ImageTys (Is (t' : ts')) Refl), I.ImageEs (Is (e' : es')) Refl)
+
+usumAltsRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
+    WfCtxRawScoped g ->
+    USumAltsOkM em sig g rs ts hr r arms ->
+    I.ImageEs (I.Bounds (lenCtx g) (lenCtx g)) arms
+usumAltsRawScopedWith _ _ [] _ USumAltsNil = I.ImageEs (Is []) Refl
+usumAltsRawScopedWith sig g (arm : arms) wgc (USumAltsCons da rest) =
+    case hasTypeRawScopedWith sig g arm wgc da of
+        HasTypeRawScoped (I.ImageE (Is arm') Refl) _ -> case usumAltsRawScopedWith sig g arms wgc rest of
+            I.ImageEs (Is arms') Refl -> I.ImageEs (Is (arm' : arms')) Refl
+
+rcoListRawScopedWith ::
+    foreach (sig :: Sig) (g :: List Entry) (rcs :: List RCo) ->
+    WfCtxRawScoped g ->
+    RCoList sig g rcs ts1 ts2 ->
+    I.ImageRCos (I.Bounds (lenCtx g) (lenCtx g)) rcs
+rcoListRawScopedWith _ _ [] _ RCoListNil = I.ImageRCos (Is []) Refl
+rcoListRawScopedWith sig g (rc : rcs) wgc (RCoListCons dr rest) =
+    case rcoRawScopedWith sig g rc wgc dr of
+        I.ImageRCo (Is rc') Refl -> case rcoListRawScopedWith sig g rcs wgc rest of
+            I.ImageRCos (Is rcs') Refl -> I.ImageRCos (Is (rc' : rcs')) Refl
 
 kargsRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) ->
@@ -867,7 +1041,7 @@ kfieldsRawScopedWith ::
     KFields sig g fs fts env ->
     I.ImageTys (I.Bounds (lenCtx g) (lenCtx g)) fs
 kfieldsRawScopedWith _ _ [] _ KFieldsNil = I.ImageTys (Is []) Refl
-kfieldsRawScopedWith sig g (f : fs) wgc (KFieldsCons hf rest) =
+kfieldsRawScopedWith sig g (f : fs) wgc (KFieldsCons _ hf rest) =
     case hasKindRawScopedWith sig g f wgc hf of
         I.ImageTy (Is f') Refl -> case kfieldsRawScopedWith sig g fs wgc rest of
             I.ImageTys (Is fs') Refl -> I.ImageTys (Is (f' : fs')) Refl
@@ -877,10 +1051,10 @@ hasKindRawScopedWith ::
     WfCtxRawScoped g ->
     HasKind sig g t k ->
     I.ImageTy (I.Bounds (lenCtx g) (lenCtx g)) t
-hasKindRawScopedWith _ _ (TVar _) _ (KVarT l) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
-hasKindRawScopedWith _ _ (TVar _) _ (KVarTR l) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
-hasKindRawScopedWith _ _ (TVar _) _ (KVarR l) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
-hasKindRawScopedWith _ _ (TVar _) _ (KVarO l) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
+hasKindRawScopedWith _ _ (TVar _) _ (KVarT l _) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
+hasKindRawScopedWith _ _ (TVar _) _ (KVarTR l _) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
+hasKindRawScopedWith _ _ (TVar _) _ (KVarR l _) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
+hasKindRawScopedWith _ _ (TVar _) _ (KVarO l _) = case lookupEntryPos l of I.Position i -> I.ImageTy (Is (I.TVar i)) Refl
 hasKindRawScopedWith sig g (THidden pkg) wgc (KHidden _ dp) = case lenRelCtxRaw g of
     Refl -> case hasTypeRawScopedWith sig (relCtx g) pkg (relCtxRawScoped g wgc) dp of
         HasTypeRawScoped (I.ImageE (Is pkg') Refl) _ -> I.ImageTy (Is (I.THidden pkg')) Refl
@@ -891,17 +1065,24 @@ hasKindRawScopedWith sig g (TFam f args) wgc (KIdxFamily _ ka _) = case kargsRaw
 hasKindRawScopedWith _ _ (TPrim p) _ KPrim = I.ImageTy (Is (I.TPrim p)) Refl
 hasKindRawScopedWith sig g (TSolo f) wgc (KSolo hf) = case hasKindRawScopedWith sig g f wgc hf of
     I.ImageTy (Is f') Refl -> I.ImageTy (Is (I.TSolo f')) Refl
-hasKindRawScopedWith sig g (TArr tm mf mp a (TSolo f)) wgc (KArrSolo hmf hmp ha hf) =
-    case hasKindRawScopedWith sig g mf wgc hmf of
-        I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g mp wgc hmp of
-            I.ImageTy (Is mp') Refl -> case hasKindRawScopedWith sig g a wgc ha of
-                I.ImageTy (Is a') Refl -> case hasKindRawScopedWith sig g f wgc hf of
-                    I.ImageTy (Is f') Refl -> I.ImageTy (Is (I.TArr tm mf' mp' a' (I.TSolo f'))) Refl
-hasKindRawScopedWith sig g (TArr tm mf mp a (TPrim p)) wgc (KArrPrim hmf hmp ha) =
-    case hasKindRawScopedWith sig g mf wgc hmf of
-        I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g mp wgc hmp of
-            I.ImageTy (Is mp') Refl -> case hasKindRawScopedWith sig g a wgc ha of
-                I.ImageTy (Is a') Refl -> I.ImageTy (Is (I.TArr tm mf' mp' a' (I.TPrim p))) Refl
+hasKindRawScopedWith sig g (TTypeHead s r) wgc (KTypeHead hr) = case hasKindRawScopedWith sig g r wgc hr of
+    I.ImageTy (Is r') Refl -> I.ImageTy (Is (I.TTypeHead s r')) Refl
+hasKindRawScopedWith _ _ TLevity _ KLevity = I.ImageTy (Is I.TLevity) Refl
+hasKindRawScopedWith _ _ (TLevVal l) _ KLevVal = I.ImageTy (Is (I.TLevVal l)) Refl
+hasKindRawScopedWith _ _ TRuntimeRep _ KRuntimeRep = I.ImageTy (Is I.TRuntimeRep) Refl
+hasKindRawScopedWith sig g (TRepBoxed l) wgc (KRepBoxed hl) = case hasKindRawScopedWith sig g l wgc hl of
+    I.ImageTy (Is l') Refl -> I.ImageTy (Is (I.TRepBoxed l')) Refl
+hasKindRawScopedWith _ _ (TRepScalar sr) _ KRepScalar = I.ImageTy (Is (I.TRepScalar sr)) Refl
+hasKindRawScopedWith sig g (TRepTuple rs) wgc (KRepTuple krs) = case krepTysRawScopedWith sig g rs wgc krs of
+    I.ImageTys (Is rs') Refl -> I.ImageTy (Is (I.TRepTuple rs')) Refl
+hasKindRawScopedWith sig g (TRepSum rs) wgc (KRepSum krs) = case krepTysRawScopedWith sig g rs wgc krs of
+    I.ImageTys (Is rs') Refl -> I.ImageTy (Is (I.TRepSum rs')) Refl
+hasKindRawScopedWith sig g (TStatePrim s) wgc (KStatePrim hs) = case hasKindRawScopedWith sig g s wgc hs of
+    I.ImageTy (Is s') Refl -> I.ImageTy (Is (I.TStatePrim s')) Refl
+hasKindRawScopedWith sig g (TUnboxedTuple rs ts) wgc (KUTuple kts) = case kutupleTysRawScopedWith sig g rs ts wgc kts of
+    (I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl) -> I.ImageTy (Is (I.TUnboxedTuple rs' ts')) Refl
+hasKindRawScopedWith sig g (TUnboxedSum rs ts) wgc (KUSum kts) = case kutupleTysRawScopedWith sig g rs ts wgc kts of
+    (I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl) -> I.ImageTy (Is (I.TUnboxedSum rs' ts')) Refl
 hasKindRawScopedWith _ _ TMatchability _ KMatchability = I.ImageTy (Is I.TMatchability) Refl
 hasKindRawScopedWith _ _ TMultiplicity _ KMultiplicity = I.ImageTy (Is I.TMultiplicity) Refl
 hasKindRawScopedWith _ _ TMultOne _ KMultOne = I.ImageTy (Is I.TMultOne) Refl
@@ -943,12 +1124,14 @@ hasKindRawScopedWith sig g (TSizeArr p b) wgc (KSizeArr hp hb) =
     case hasKindRawScopedWith sig g p wgc hp of
         I.ImageTy (Is p') Refl -> case hasKindRawScopedWith sig g b wgc hb of
             I.ImageTy (Is b') Refl -> I.ImageTy (Is (I.TSizeArr p' b')) Refl
-hasKindRawScopedWith sig g (TArr tm mf mp a b) wgc (KArr hmf hmp ha hb) =
+hasKindRawScopedWith sig g (TArr tm mf mp (TTypeHead s1 r1) (TTypeHead s2 r2) a b) wgc (KArr hmf hmp hr1 hr2 ha hb) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g mp wgc hmp of
-            I.ImageTy (Is mp') Refl -> case hasKindRawScopedWith sig g a wgc ha of
-                I.ImageTy (Is a') Refl -> case hasKindRawScopedWith sig g b wgc hb of
-                    I.ImageTy (Is b') Refl -> I.ImageTy (Is (I.TArr tm mf' mp' a' b')) Refl
+            I.ImageTy (Is mp') Refl -> case hasKindRawScopedWith sig g r1 wgc hr1 of
+                I.ImageTy (Is r1') Refl -> case hasKindRawScopedWith sig g r2 wgc hr2 of
+                    I.ImageTy (Is r2') Refl -> case hasKindRawScopedWith sig g a wgc ha of
+                        I.ImageTy (Is a') Refl -> case hasKindRawScopedWith sig g b wgc hb of
+                            I.ImageTy (Is b') Refl -> I.ImageTy (Is (I.TArr tm mf' mp' (I.TTypeHead s1 r1') (I.TTypeHead s2 r2') a' b')) Refl
 hasKindRawScopedWith sig g (TAll tm mf k b) wgc (KAll hmf wk hb) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case wfKindRawScopedWith sig g k wgc wk of
@@ -993,7 +1176,7 @@ hasKindRawScopedWith sig g (TPro d i ts fs) wgc (KPro _ kts _ _ kfs) =
     case kargsRawScopedWith sig g ts wgc kts of
         I.ImageTys (Is ts') Refl -> case kfieldsRawScopedWith sig g fs wgc kfs of
             I.ImageTys (Is fs') Refl -> I.ImageTy (Is (I.TPro d i ts' fs')) Refl
-hasKindRawScopedWith sig g (TTm e) wgc (KTm de _) = case lenRelCtxRaw g of
+hasKindRawScopedWith sig g (TTm e) wgc (KTm de _ _) = case lenRelCtxRaw g of
     Refl -> case hasTypeRawScopedWith sig (relCtx g) e (relCtxRawScoped g wgc) de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> I.ImageTy (Is (I.TTm e')) Refl
 
@@ -1011,6 +1194,8 @@ kcoRawScopedWith sig g (KCoTrans kc1 kc2) wgc (KCTrans d1 d2) =
         I.ImageKCo (Is kc1') Refl -> case kcoRawScopedWith sig g kc2 wgc d2 of
             I.ImageKCo (Is kc2') Refl -> I.ImageKCo (Is (I.KCoTrans kc1' kc2')) Refl
 kcoRawScopedWith sig g (KCoTy co) wgc (KCTy _ _ d) = case coRawScopedWith sig g co wgc d of
+    I.ImageCo (Is co') Refl -> I.ImageKCo (Is (I.KCoTy co')) Refl
+kcoRawScopedWith sig g (KCoTy co) wgc (KCTySort _ _ d) = case coRawScopedWith sig g co wgc d of
     I.ImageCo (Is co') Refl -> I.ImageKCo (Is (I.KCoTy co')) Refl
 kcoRawScopedWith sig g (KCoFunK cm kc1 kc2) wgc (KCFun _ dcm _ _ dkc1 wk1 _ _ _ _ _ dkc2) =
     case coRawScopedWith sig g cm wgc dcm of
@@ -1049,6 +1234,9 @@ coRawScopedWith ::
     WfCtxRawScoped g ->
     CoHas sig g co t1 t2 ->
     I.ImageCo (I.Bounds (lenCtx g) (lenCtx g)) co
+coRawScopedWith sig g (CoKindDom kco) wgc (CKindDomSort dkco) =
+    case kcoRawScopedWith sig g kco wgc dkco of
+        I.ImageKCo (Is kco') Refl -> I.ImageCo (Is (I.CoKindDom kco')) Refl
 coRawScopedWith sig g (CoRefl t) wgc (CRefl ht) = case hasKindRawScopedWith sig g t wgc ht of
     I.ImageTy (Is t') Refl -> I.ImageCo (Is (I.CoRefl t')) Refl
 coRawScopedWith sig g (CoSym c) wgc (CSym d) = case coRawScopedWith sig g c wgc d of
@@ -1201,7 +1389,7 @@ coRawScopedWith sig g (CoPiDom c) wgc (CPiDom d) = case coRawScopedWith sig g c 
     I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoPiDom c')) Refl
 coRawScopedWith sig g (CoDom c) wgc (CDom _ _ d) = case coRawScopedWith sig g c wgc d of
     I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoDom c')) Refl
-coRawScopedWith sig g (CoCod c) wgc (CCod d _ _ _) = case coRawScopedWith sig g c wgc d of
+coRawScopedWith sig g (CoCod c) wgc (CCod d) = case coRawScopedWith sig g c wgc d of
     I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoCod c')) Refl
 coRawScopedWith sig g (CoInst c arg) wgc (CInst dc darg _ _) =
     case coRawScopedWith sig g c wgc dc of
@@ -1234,7 +1422,7 @@ coRawScopedWith sig g (CoCoArrR r) wgc (CCoArrR d) = case rcoRawScopedWith sig g
     I.ImageRCo (Is r') Refl -> I.ImageCo (Is (I.CoCoArrR r')) Refl
 coRawScopedWith sig g (CoKindDom kco) wgc (CKindDom d) = case kcoRawScopedWith sig g kco wgc d of
     I.ImageKCo (Is kco') Refl -> I.ImageCo (Is (I.CoKindDom kco')) Refl
-coRawScopedWith sig g (CoLam tm mp ca cb) wgc (CLam hmp dca ha1 _ dcb _ _ _ _) =
+coRawScopedWith sig g (CoLam tm mp ca cb) wgc (CLam hmp dca _ _ ha1 _ dcb _ _ _ _ _ _) =
     case hasKindRawScopedWith sig g mp wgc hmp of
         I.ImageTy (Is mp') Refl -> case coRawScopedWith sig g ca wgc dca of
             I.ImageCo (Is ca') Refl -> case coEnds sig g ca dca of
@@ -1337,6 +1525,42 @@ coRawScopedWith sig g (CoSizeArrDom r) wgc (CSizeArrDom d) = case rcoRawScopedWi
     I.ImageRCo (Is r') Refl -> I.ImageCo (Is (I.CoSizeArrDom r')) Refl
 coRawScopedWith sig g (CoSizeArrCod c) wgc (CSizeArrCod d) = case coRawScopedWith sig g c wgc d of
     I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoSizeArrCod c')) Refl
+coRawScopedWith sig g (CoTypeHead s c) wgc (CTypeHead d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoTypeHead s c')) Refl
+coRawScopedWith sig g (CoTypeHeadRep c) wgc (CTypeHeadRep d) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoTypeHeadRep c')) Refl
+coRawScopedWith sig g (CoRepBoxed c) wgc (CRepBoxed d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoRepBoxed c')) Refl
+coRawScopedWith sig g (CoRepBoxedLev c) wgc (CRepBoxedLev d) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoRepBoxedLev c')) Refl
+coRawScopedWith sig g (CoRepTuple cs) wgc (CRepTuple dcs _ _) = case coArgsRawScopedWith sig g cs wgc dcs of
+    I.ImageCos (Is cs') Refl -> I.ImageCo (Is (I.CoRepTuple cs')) Refl
+coRawScopedWith sig g (CoRepTupleNth i c) wgc (CRepTupleNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoRepTupleNth i c')) Refl
+coRawScopedWith sig g (CoRepSum cs) wgc (CRepSum dcs _ _) = case coArgsRawScopedWith sig g cs wgc dcs of
+    I.ImageCos (Is cs') Refl -> I.ImageCo (Is (I.CoRepSum cs')) Refl
+coRawScopedWith sig g (CoRepSumNth i c) wgc (CRepSumNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoRepSumNth i c')) Refl
+coRawScopedWith sig g (CoStatePrim c) wgc (CStatePrim d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoStatePrim c')) Refl
+coRawScopedWith sig g (CoStatePrimDom c) wgc (CStatePrimDom d) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoStatePrimDom c')) Refl
+coRawScopedWith sig g (CoUTuple cs1 cs2) wgc (CUTuple d1 d2 _ _) =
+    case coArgsRawScopedWith sig g cs1 wgc d1 of
+        I.ImageCos (Is cs1') Refl -> case coArgsRawScopedWith sig g cs2 wgc d2 of
+            I.ImageCos (Is cs2') Refl -> I.ImageCo (Is (I.CoUTuple cs1' cs2')) Refl
+coRawScopedWith sig g (CoUTupleRepNth i c) wgc (CUTupleRepNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoUTupleRepNth i c')) Refl
+coRawScopedWith sig g (CoUTupleElemNth i c) wgc (CUTupleElemNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoUTupleElemNth i c')) Refl
+coRawScopedWith sig g (CoUSum cs1 cs2) wgc (CUSum d1 d2 _ _) =
+    case coArgsRawScopedWith sig g cs1 wgc d1 of
+        I.ImageCos (Is cs1') Refl -> case coArgsRawScopedWith sig g cs2 wgc d2 of
+            I.ImageCos (Is cs2') Refl -> I.ImageCo (Is (I.CoUSum cs1' cs2')) Refl
+coRawScopedWith sig g (CoUSumRepNth i c) wgc (CUSumRepNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoUSumRepNth i c')) Refl
+coRawScopedWith sig g (CoUSumElemNth i c) wgc (CUSumElemNth d _ _) = case coRawScopedWith sig g c wgc d of
+    I.ImageCo (Is c') Refl -> I.ImageCo (Is (I.CoUSumElemNth i c')) Refl
 
 rcoArgsRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) ->
@@ -1508,6 +1732,18 @@ rcoRawScopedWith sig g (RCoSizeArr c r) wgc (RCSizeArr dc dr _ _ _ _) =
             I.ImageRCo (Is r') Refl -> I.ImageRCo (Is (I.RCoSizeArr c' r')) Refl
 rcoRawScopedWith sig g (RCoSizeArrCod r) wgc (RCSizeArrCod d) = case rcoRawScopedWith sig g r wgc d of
     I.ImageRCo (Is r') Refl -> I.ImageRCo (Is (I.RCoSizeArrCod r')) Refl
+rcoRawScopedWith sig g (RCoUTuple rs rcs) wgc (RCUTuple drcs k1 _) =
+    case rcoListRawScopedWith sig g rcs wgc drcs of
+        I.ImageRCos (Is rcs') Refl -> case kutupleRepsRawScopedWith sig g rs wgc k1 of
+            I.ImageTys (Is rs') Refl -> I.ImageRCo (Is (I.RCoUTuple rs' rcs')) Refl
+rcoRawScopedWith sig g (RCoUTupleElem i r) wgc (RCUTupleElem d _ _) = case rcoRawScopedWith sig g r wgc d of
+    I.ImageRCo (Is r') Refl -> I.ImageRCo (Is (I.RCoUTupleElem i r')) Refl
+rcoRawScopedWith sig g (RCoUSum rs rcs) wgc (RCUSum drcs k1 _) =
+    case rcoListRawScopedWith sig g rcs wgc drcs of
+        I.ImageRCos (Is rcs') Refl -> case kutupleRepsRawScopedWith sig g rs wgc k1 of
+            I.ImageTys (Is rs') Refl -> I.ImageRCo (Is (I.RCoUSum rs' rcs')) Refl
+rcoRawScopedWith sig g (RCoUSumElem i r) wgc (RCUSumElem d _ _) = case rcoRawScopedWith sig g r wgc d of
+    I.ImageRCo (Is r') Refl -> I.ImageRCo (Is (I.RCoUSumElem i r')) Refl
 
 data SlotsRawScoped g xs kos es where
     SlotsRawScoped ::
@@ -1548,7 +1784,7 @@ slotsRawScopedWith sig g xs kos (e : es) wgc (SlotsPrim de rest) =
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case slotsRawScopedWith sig g xs kos es wgc rest of
             SlotsRawScoped xsImg kosImg (I.ImageEs (Is es') Refl) ->
                 SlotsRawScoped xsImg kosImg (I.ImageEs (Is (e' : es')) Refl)
-slotsRawScopedWith sig g xs kos (e : es) wgc (SlotsField de rest) =
+slotsRawScopedWith sig g xs kos (e : es) wgc (SlotsField _ de rest) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case slotsRawScopedWith sig g xs kos es wgc rest of
             SlotsRawScoped xsImg kosImg (I.ImageEs (Is es') Refl) ->
@@ -1557,7 +1793,7 @@ slotsRawScopedWith sig g xs kos (e : es) wgc (SlotsField de rest) =
 altsRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
     WfCtxRawScoped g ->
-    AltsOkM em sig g q alts cs ts r ->
+    AltsOkM em sig g q alts cs ts hr r ->
     I.ImageEs (I.Bounds (lenCtx g) (lenCtx g)) alts
 altsRawScopedWith _ _ [] _ AltsNil = I.ImageEs (Is []) Refl
 altsRawScopedWith sig g (alt : alts) wgc (AltsCons _ d rest) =
@@ -1599,31 +1835,35 @@ subMultRawScopedWith ::
     SubMultRawScoped g sc t2
 subMultRawScopedWith _ _ (SMCoRefl _) _ t1Img@(I.ImageTy (Is t1') Refl) SMRefl =
     SubMultRawScoped (I.ImageSubMultCo (Is (I.SMCoRefl t1')) Refl) t1Img
-subMultRawScopedWith sig g (SMCoOne tm mf w a b) wgc _ (SMOne hmf hw ha hb) =
+subMultRawScopedWith sig g (SMCoOne tm mf w a b) wgc _ (SMOne hmf hw ra rb) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g w wgc hw of
-            I.ImageTy (Is w') Refl -> case hasKindRawScopedWith sig g a wgc ha of
-                I.ImageTy (Is a') Refl -> case runtimeRawScopedWith sig g b wgc hb of
-                    I.ImageTy (Is b') Refl ->
-                        SubMultRawScoped
-                            (I.ImageSubMultCo (Is (I.SMCoOne tm mf' w' a' b')) Refl)
-                            (I.ImageTy (Is (I.TArr tm mf' w' a' b')) Refl)
-subMultRawScopedWith sig g (SMCoArr tm mf mp sc1 sc2) wgc _ (SMArr hmf hmp _ ha2 hb1 _ d1 d2) =
+            I.ImageTy (Is w') Refl -> case runtimeHeadRawScopedWith sig g a wgc ra of
+                I.ImageTy (Is h1') Refl -> case runtimeHeadRawScopedWith sig g b wgc rb of
+                    I.ImageTy (Is h2') Refl -> case runtimeRawScopedWith sig g a wgc ra of
+                        I.ImageTy (Is a') Refl -> case runtimeRawScopedWith sig g b wgc rb of
+                            I.ImageTy (Is b') Refl ->
+                                SubMultRawScoped
+                                    (I.ImageSubMultCo (Is (I.SMCoOne tm mf' w' a' b')) Refl)
+                                    (I.ImageTy (Is (I.TArr tm mf' w' h1' h2' a' b')) Refl)
+subMultRawScopedWith sig g (SMCoArr tm mf mp sc1 sc2) wgc _ (SMArr hmf hmp _ ra2 rb1 _ d1 d2) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g mp wgc hmp of
             I.ImageTy (Is mp') Refl -> case subMultEnds sig g sc1 d1 of
                 Is2 a2 _ -> case subMultEnds sig g sc2 d2 of
                     Is2 b1 _ ->
-                        let a2Img = hasKindRawScopedWith sig g a2 wgc ha2
-                            b1Img = runtimeRawScopedWith sig g b1 wgc hb1
-                         in case subMultRawScopedWith sig g sc1 wgc a2Img d1 of
-                                SubMultRawScoped (I.ImageSubMultCo (Is sc1') Refl) _ -> case subMultRawScopedWith sig g sc2 wgc b1Img d2 of
-                                    SubMultRawScoped (I.ImageSubMultCo (Is sc2') Refl) (I.ImageTy (Is b2') Refl) ->
-                                        case a2Img of
-                                            I.ImageTy (Is a2') Refl ->
-                                                SubMultRawScoped
-                                                    (I.ImageSubMultCo (Is (I.SMCoArr tm mf' mp' sc1' sc2')) Refl)
-                                                    (I.ImageTy (Is (I.TArr tm mf' mp' a2' b2')) Refl)
+                        let a2Img = runtimeRawScopedWith sig g a2 wgc ra2
+                            b1Img = runtimeRawScopedWith sig g b1 wgc rb1
+                         in case runtimeHeadRawScopedWith sig g a2 wgc ra2 of
+                                I.ImageTy (Is h1') Refl -> case runtimeHeadRawScopedWith sig g b1 wgc rb1 of
+                                    I.ImageTy (Is h2') Refl -> case subMultRawScopedWith sig g sc1 wgc a2Img d1 of
+                                        SubMultRawScoped (I.ImageSubMultCo (Is sc1') Refl) _ -> case subMultRawScopedWith sig g sc2 wgc b1Img d2 of
+                                            SubMultRawScoped (I.ImageSubMultCo (Is sc2') Refl) (I.ImageTy (Is b2') Refl) ->
+                                                case a2Img of
+                                                    I.ImageTy (Is a2') Refl ->
+                                                        SubMultRawScoped
+                                                            (I.ImageSubMultCo (Is (I.SMCoArr tm mf' mp' sc1' sc2')) Refl)
+                                                            (I.ImageTy (Is (I.TArr tm mf' mp' h1' h2' a2' b2')) Refl)
 subMultRawScopedWith sig g (SMCoAll tm mf k sc) wgc t1Img (SMAll hmf wk _ _ dsc) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case wfKindRawScopedWith sig g k wgc wk of
@@ -1768,7 +2008,20 @@ sizeSubRawScopedWith sig g (SubFun tm mf mp s1 s2) wgc (SSubFun hmf hmp _ ha2 _ 
                                 I.ImageTy (Is a2') Refl ->
                                     SizeSubRawScoped
                                         (I.ImageSizeSub (Is (I.SubFun tm mf' mp' s1' s2')) Refl)
-                                        (I.ImageTy (Is (I.TArr tm mf' mp' a2' b2')) Refl)
+                                        ( I.ImageTy
+                                            ( Is
+                                                ( I.TArr
+                                                    tm
+                                                    mf'
+                                                    mp'
+                                                    (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                                                    (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                                                    a2'
+                                                    b2'
+                                                )
+                                            )
+                                            Refl
+                                        )
 sizeSubRawScopedWith sig g (SubDelay s i k f h le pw) wgc (SSubDelay _ hmf2 hi hk hf hh dle dpw) =
     case kindOfD sig g h hh of
         Is kh -> case kh of
@@ -1782,11 +2035,14 @@ sizeSubRawScopedWith sig g (SubDelay s i k f h le pw) wgc (SSubDelay _ hmf2 hi h
                                         I.ImageTy (Is ks') Refl ->
                                             case sizeSubRawScopedWith
                                                 sig
-                                                (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+                                                ( ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k))
+                                                    : EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize)
+                                                    : g
+                                                )
                                                 pw
                                                 ( WCRExtend
                                                     (WERSizeOrd (I.ImageTy (Is (I.TSizeLt s (I.TVar FZ) ks')) Refl))
-                                                    (WCRExtend (WERType (I.ImageK (Is (I.KTy I.TSize)) Refl)) wgc)
+                                                    (WCRExtend (WERType (I.ImageK (Is (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) I.TSize)) Refl)) wgc)
                                                 )
                                                 dpw of
                                                 SizeSubRawScoped (I.ImageSizeSub (Is pw') Refl) _ ->
@@ -1875,7 +2131,20 @@ closeCoTargetRawScopedWith sig g (CCTArr tm mf mp a tgt) wgc (CCTOkArr hmf hmp h
                     CloseCoTargetRawScoped (ImageCloseCoTarget (Is tgt') Refl) (I.ImageTy (Is r') Refl) ->
                         CloseCoTargetRawScoped
                             (ImageCloseCoTarget (Is (I.CCTArr tm mf' mp' a' tgt')) Refl)
-                            (I.ImageTy (Is (I.TArr tm mf' mp' a' r')) Refl)
+                            ( I.ImageTy
+                                ( Is
+                                    ( I.TArr
+                                        tm
+                                        mf'
+                                        mp'
+                                        (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                                        (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                                        a'
+                                        r'
+                                    )
+                                )
+                                Refl
+                            )
 
 hasTypeRawScopedWith ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -1898,7 +2167,19 @@ hasTypeRawScopedWith sig g (ETy (TFam f args)) wgc (TyIdxFamily ld ka kr) =
                 HasTypeRawScoped
                     (I.ImageE (Is (I.ETy (I.TFam f args'))) Refl)
                     (hasKindRawScopedWith sig g (substParams (revTys args) res) wgc kr)
-hasTypeRawScopedWith _ _ (ETy _) _ d = case d of {}
+hasTypeRawScopedWith sig g (ETy t) wgc (TyRepIndex ri kt) =
+    case hasKindRawScopedWith sig g t wgc kt of
+        I.ImageTy (Is t') Refl -> case ri of
+            IRILevVal -> case kt of
+                KLevVal -> HasTypeRawScoped (I.ImageE (Is (I.ETy t')) Refl) (I.ImageTy (Is I.TLevity) Refl)
+            IRIRepBoxed -> case kt of
+                KRepBoxed _ -> HasTypeRawScoped (I.ImageE (Is (I.ETy t')) Refl) (I.ImageTy (Is I.TRuntimeRep) Refl)
+            IRIRepScalar -> case kt of
+                KRepScalar -> HasTypeRawScoped (I.ImageE (Is (I.ETy t')) Refl) (I.ImageTy (Is I.TRuntimeRep) Refl)
+            IRIRepTuple -> case kt of
+                KRepTuple _ -> HasTypeRawScoped (I.ImageE (Is (I.ETy t')) Refl) (I.ImageTy (Is I.TRuntimeRep) Refl)
+            IRIRepSum -> case kt of
+                KRepSum _ -> HasTypeRawScoped (I.ImageE (Is (I.ETy t')) Refl) (I.ImageTy (Is I.TRuntimeRep) Refl)
 hasTypeRawScopedWith _ _ (EMatch m) _ TyMatch = HasTypeRawScoped (I.ImageE (Is (I.EMatch m)) Refl) (I.ImageTy (Is I.TMatchability) Refl)
 hasTypeRawScopedWith _ _ EMultOne _ TyMultOne = HasTypeRawScoped (I.ImageE (Is I.EMultOne) Refl) (I.ImageTy (Is I.TMultiplicity) Refl)
 hasTypeRawScopedWith _ _ EMultMany _ TyMultMany = HasTypeRawScoped (I.ImageE (Is I.EMultMany) Refl) (I.ImageTy (Is I.TMultiplicity) Refl)
@@ -1919,15 +2200,19 @@ hasTypeRawScopedWith sig g (ESizeFin i) wgc (TySizeFin di) = case hasTypeRawScop
     HasTypeRawScoped (I.ImageE (Is i') Refl) _ -> HasTypeRawScoped (I.ImageE (Is (I.ESizeFin i')) Refl) (I.ImageTy (Is I.TExtSize) Refl)
 hasTypeRawScopedWith _ _ ESizeInfty _ TySizeInfty = HasTypeRawScoped (I.ImageE (Is I.ESizeInfty) Refl) (I.ImageTy (Is I.TExtSize) Refl)
 hasTypeRawScopedWith _ _ (ELit l) _ TyLit = HasTypeRawScoped (I.ImageE (Is (I.ELit l)) Refl) (I.ImageTy (Is (I.TPrim (litType l))) Refl)
-hasTypeRawScopedWith sig g (ELam tm mp a body) wgc (TyLam hmp ha db _) =
+hasTypeRawScopedWith sig g (ELam tm mp a body) wgc (TyLam hmp cr ha db _ rb) =
     case hasKindRawScopedWith sig g mp wgc hmp of
         I.ImageTy (Is mp') Refl -> case hasKindRawScopedWith sig g a wgc ha of
-            aImg@(I.ImageTy (Is a') Refl) -> case hasTypeRawScopedWith sig (ETerm a : g) body (WCRExtend (WERTerm aImg) wgc) db of
-                HasTypeRawScoped (I.ImageE (Is body') Refl) bImg -> case lowerTyImage bImg of
-                    I.ImageTy (Is lb') Refl ->
-                        HasTypeRawScoped
-                            (I.ImageE (Is (I.ELam tm mp' a' body')) Refl)
-                            (I.ImageTy (Is (I.TArr tm (I.TTm (I.EMatch Unmatchable)) mp' a' lb')) Refl)
+            aImg@(I.ImageTy (Is a') Refl) -> case kindOfD sig g a ha of
+                Is (KTy KClassSort (TTypeHead s1 r1)) -> case concreteRepRawScoped (lenCtx g) (lenCtx g) r1 cr of
+                    I.ImageTy (Is r1') Refl -> case typeOfD sig (ETerm a : g) body db of
+                        Is b -> case runtimeHeadRawScopedWith sig g (lowerTy b) wgc rb of
+                            I.ImageTy (Is h2') Refl -> case hasTypeRawScopedWith sig (ETerm a : g) body (WCRExtend (WERTerm aImg) wgc) db of
+                                HasTypeRawScoped (I.ImageE (Is body') Refl) bImg -> case lowerTyImage bImg of
+                                    I.ImageTy (Is lb') Refl ->
+                                        HasTypeRawScoped
+                                            (I.ImageE (Is (I.ELam tm mp' a' body')) Refl)
+                                            (I.ImageTy (Is (I.TArr tm (I.TTm (I.EMatch Unmatchable)) mp' (I.TTypeHead s1 r1') h2' a' lb')) Refl)
 hasTypeRawScopedWith sig g (ELamR tm vis mp a body) wgc (TyLamR hmp ha hb db) =
     case hasKindRawScopedWith sig g mp wgc hmp of
         mpImg@(I.ImageTy (Is mp') Refl) -> case hasKindRawScopedWith sig g a wgc ha of
@@ -2088,38 +2373,16 @@ hasTypeRawScopedWith sig g (ECoAppR f co) wgc (TyCoAppR df dco) =
         HasTypeRawScoped (I.ImageE (Is f') Refl) fnImg -> case rcoRawScopedWith sig g co wgc dco of
             coImg@(I.ImageRCo (Is co') Refl) ->
                 HasTypeRawScoped (I.ImageE (Is (I.ECoAppR f' co')) Refl) (instRCoImage (invImageTCoArrRBody fnImg) coImg)
-hasTypeRawScopedWith sig g (ECast e co) wgc (TyCastPrim de dco) =
+hasTypeRawScopedWith sig g (ECast e co) wgc (TyCast de dco rt2) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case coRawScopedWith sig g co wgc dco of
             I.ImageCo (Is co') Refl -> case coEnds sig g co dco of
-                Is2 _ (TPrim p) -> HasTypeRawScoped (I.ImageE (Is (I.ECast e' co')) Refl) (I.ImageTy (Is (I.TPrim p)) Refl)
-hasTypeRawScopedWith sig g (ECast e co) wgc (TyCast de dco ht2) =
-    case hasTypeRawScopedWith sig g e wgc de of
-        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case coRawScopedWith sig g co wgc dco of
-            I.ImageCo (Is co') Refl -> case coEnds sig g co dco of
-                Is2 _ t2 -> HasTypeRawScoped (I.ImageE (Is (I.ECast e' co')) Refl) (hasKindRawScopedWith sig g t2 wgc ht2)
-hasTypeRawScopedWith sig g (ECast e co) wgc (TyCastSolo de dco hf) =
-    case hasTypeRawScopedWith sig g e wgc de of
-        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case coRawScopedWith sig g co wgc dco of
-            I.ImageCo (Is co') Refl -> case coEnds sig g co dco of
-                Is2 _ (TSolo f) -> case hasKindRawScopedWith sig g f wgc hf of
-                    I.ImageTy (Is f') Refl -> HasTypeRawScoped (I.ImageE (Is (I.ECast e' co')) Refl) (I.ImageTy (Is (I.TSolo f')) Refl)
-hasTypeRawScopedWith sig g (ECastR e rco) wgc (TyCastRSolo de drco hf) =
+                Is2 _ t2 -> HasTypeRawScoped (I.ImageE (Is (I.ECast e' co')) Refl) (runtimeRawScopedWith sig g t2 wgc rt2)
+hasTypeRawScopedWith sig g (ECastR e rco) wgc (TyCastR de drco rt2) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case rcoRawScopedWith sig g rco wgc drco of
             I.ImageRCo (Is rco') Refl -> case rcoEnds sig g rco drco of
-                Is2 _ (TSolo f) -> case hasKindRawScopedWith sig g f wgc hf of
-                    I.ImageTy (Is f') Refl -> HasTypeRawScoped (I.ImageE (Is (I.ECastR e' rco')) Refl) (I.ImageTy (Is (I.TSolo f')) Refl)
-hasTypeRawScopedWith sig g (ECastR e rco) wgc (TyCastRPrim de drco) =
-    case hasTypeRawScopedWith sig g e wgc de of
-        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case rcoRawScopedWith sig g rco wgc drco of
-            I.ImageRCo (Is rco') Refl -> case rcoEnds sig g rco drco of
-                Is2 _ (TPrim p) -> HasTypeRawScoped (I.ImageE (Is (I.ECastR e' rco')) Refl) (I.ImageTy (Is (I.TPrim p)) Refl)
-hasTypeRawScopedWith sig g (ECastR e rco) wgc (TyCastR de drco ht2) =
-    case hasTypeRawScopedWith sig g e wgc de of
-        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case rcoRawScopedWith sig g rco wgc drco of
-            I.ImageRCo (Is rco') Refl -> case rcoEnds sig g rco drco of
-                Is2 _ t2 -> HasTypeRawScoped (I.ImageE (Is (I.ECastR e' rco')) Refl) (hasKindRawScopedWith sig g t2 wgc ht2)
+                Is2 _ t2 -> HasTypeRawScoped (I.ImageE (Is (I.ECastR e' rco')) Refl) (runtimeRawScopedWith sig g t2 wgc rt2)
 hasTypeRawScopedWith sig g (ESubMult e sc) wgc (TySubMult de dsc) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) t1Img -> case subMultRawScopedWith sig g sc wgc t1Img dsc of
@@ -2146,12 +2409,42 @@ hasTypeRawScopedWith sig g (ECaseSolo e arm) wgc (TyCaseSolo _ de da hr) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case hasTypeRawScopedWith sig g arm wgc da of
             HasTypeRawScoped (I.ImageE (Is arm') Refl) _ -> case typeOfD sig g arm da of
-                Is (TArr _ _ _ _ r) -> HasTypeRawScoped (I.ImageE (Is (I.ECaseSolo e' arm')) Refl) (hasKindRawScopedWith sig g r wgc hr)
+                Is (TArr _ _ _ _ _ _ r) -> HasTypeRawScoped (I.ImageE (Is (I.ECaseSolo e' arm')) Refl) (runtimeRawScopedWith sig g r wgc hr)
 hasTypeRawScopedWith sig g (EIntAdd w a b) wgc (TyIntAdd da db) =
     case hasTypeRawScopedWith sig g a wgc da of
         HasTypeRawScoped (I.ImageE (Is a') Refl) _ -> case hasTypeRawScopedWith sig g b wgc db of
             HasTypeRawScoped (I.ImageE (Is b') Refl) _ ->
                 HasTypeRawScoped (I.ImageE (Is (I.EIntAdd w a' b')) Refl) (I.ImageTy (Is (I.TPrim PInt)) Refl)
+hasTypeRawScopedWith sig g (EPrimOp1 w op a) wgc (TyPrimOp1 da) =
+    case hasTypeRawScopedWith sig g a wgc da of
+        HasTypeRawScoped (I.ImageE (Is a') Refl) _ ->
+            HasTypeRawScoped (I.ImageE (Is (I.EPrimOp1 w op a')) Refl) (I.ImageTy (Is (I.TPrim (primOp1ResTy op))) Refl)
+hasTypeRawScopedWith sig g (EPrimOp2 w op a b) wgc (TyPrimOp2 da db) =
+    case hasTypeRawScopedWith sig g a wgc da of
+        HasTypeRawScoped (I.ImageE (Is a') Refl) _ -> case hasTypeRawScopedWith sig g b wgc db of
+            HasTypeRawScoped (I.ImageE (Is b') Refl) _ ->
+                HasTypeRawScoped (I.ImageE (Is (I.EPrimOp2 w op a' b')) Refl) (I.ImageTy (Is (I.TPrim (primOp2ResTy op))) Refl)
+hasTypeRawScopedWith sig g (EUTuple rs ts es) wgc (TyUTuple uts) =
+    case utupleExprsRawScopedWith sig g rs ts es wgc uts of
+        ((I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl), I.ImageEs (Is es') Refl) ->
+            HasTypeRawScoped (I.ImageE (Is (I.EUTuple rs' ts' es')) Refl) (I.ImageTy (Is (I.TUnboxedTuple rs' ts')) Refl)
+hasTypeRawScopedWith sig g (ECaseUTuple e r arm) wgc (TyCaseUTuple de _ hr da) =
+    case hasTypeRawScopedWith sig g e wgc de of
+        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case runtimeRawScopedWith sig g r wgc hr of
+            rImg@(I.ImageTy (Is r') Refl) -> case hasTypeRawScopedWith sig g arm wgc da of
+                HasTypeRawScoped (I.ImageE (Is arm') Refl) _ ->
+                    HasTypeRawScoped (I.ImageE (Is (I.ECaseUTuple e' r' arm')) Refl) rImg
+hasTypeRawScopedWith sig g (EUSum rs ts i e) wgc (TyUSum kts _ de) =
+    case kutupleTysRawScopedWith sig g rs ts wgc kts of
+        (I.ImageTys (Is rs') Refl, I.ImageTys (Is ts') Refl) -> case hasTypeRawScopedWith sig g e wgc de of
+            HasTypeRawScoped (I.ImageE (Is e') Refl) _ ->
+                HasTypeRawScoped (I.ImageE (Is (I.EUSum rs' ts' i e')) Refl) (I.ImageTy (Is (I.TUnboxedSum rs' ts')) Refl)
+hasTypeRawScopedWith sig g (ECaseUSum e r arms) wgc (TyCaseUSum de _ hr da) =
+    case hasTypeRawScopedWith sig g e wgc de of
+        HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case runtimeRawScopedWith sig g r wgc hr of
+            rImg@(I.ImageTy (Is r') Refl) -> case usumAltsRawScopedWith sig g arms wgc da of
+                I.ImageEs (Is arms') Refl ->
+                    HasTypeRawScoped (I.ImageE (Is (I.ECaseUSum e' r' arms')) Refl) rImg
 hasTypeRawScopedWith sig g (ECaseLit e r ks arms def) wgc (TyCaseLit de hr _ ds df) =
     case hasTypeRawScopedWith sig g e wgc de of
         HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> case runtimeRawScopedWith sig g r wgc hr of
@@ -2188,7 +2481,7 @@ hasTypeRawScopedWith sig g (EFix a e) wgc (TyFix ha de) =
         aImg@(I.ImageTy (Is a') Refl) -> case hasTypeRawScopedWith sig (ETerm a : g) e (WCRExtend (WERTerm aImg) wgc) de of
             HasTypeRawScoped (I.ImageE (Is e') Refl) _ -> HasTypeRawScoped (I.ImageE (Is (I.EFix a' e')) Refl) aImg
 hasTypeRawScopedWith sig g (EAbsurd r co) wgc (TyAbsurd dco _ hr) =
-    case hasKindRawScopedWith sig g r wgc hr of
+    case runtimeRawScopedWith sig g r wgc hr of
         rImg@(I.ImageTy (Is r') Refl) -> case coRawScopedWith sig g co wgc dco of
             I.ImageCo (Is co') Refl -> HasTypeRawScoped (I.ImageE (Is (I.EAbsurd r' co')) Refl) rImg
 hasTypeRawScopedWith sig g (ESizeOrdLam p e) wgc (TySizeOrdLam _ hp (Is r) hr de) =
@@ -2238,8 +2531,13 @@ hasTypeRawScopedWith sig g (ECoerceSize e sc) wgc (TyCoerceSize de dsc) =
 hasTypeRawScopedWith sig g (ECloseCo tgt body) wgc (TyCloseCo dok db) =
     case closeCoTargetRawScopedWith sig g tgt wgc dok of
         CloseCoTargetRawScoped (ImageCloseCoTarget (Is tgt') Refl) rImg ->
-            let wgc' = WCRExtend (WERType (I.ImageK (Is (I.KTy I.TSize)) Refl)) wgc
-             in case hasTypeRawScopedWith sig (EType (KTy TSize) : g) body wgc' db of
+            let wgc' = WCRExtend (WERType (I.ImageK (Is (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) I.TSize)) Refl)) wgc
+             in case hasTypeRawScopedWith
+                    sig
+                    (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g)
+                    body
+                    wgc'
+                    db of
                     HasTypeRawScoped (I.ImageE (Is body') Refl) _ ->
                         HasTypeRawScoped (I.ImageE (Is (I.ECloseCo tgt' body')) Refl) rImg
 
@@ -2253,24 +2551,21 @@ wfCtxRawScoped _ [] EmptyCtx = WCREmpty
 wfCtxRawScoped sig (EType k : g) (ExtendCtx (TypeEntry wk) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERType (wfKindRawScopedWith sig g k wgc wk)) wgc
-wfCtxRawScoped sig (ETerm a : g) (ExtendCtx (TermEntry rt) wg) =
+wfCtxRawScoped sig (ETerm a : g) (ExtendCtx (TermEntry (SomeRuntimeType rt)) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERTerm (runtimeRawScopedWith sig g a wgc rt)) wgc
-wfCtxRawScoped sig (ERet a : g) (ExtendCtx (RetEntry rt) wg) =
+wfCtxRawScoped sig (ERet a : g) (ExtendCtx (RetEntry (SomeRuntimeType rt)) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERRet (runtimeRawScopedWith sig g a wgc rt)) wgc
-wfCtxRawScoped sig (ETypeR a : g) (ExtendCtx (RelevantEntry rt) wg) =
+wfCtxRawScoped sig (ETypeR a : g) (ExtendCtx (RelevantEntry (SomeRuntimeType rt)) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERRelevant (runtimeRawScopedWith sig g a wgc rt)) wgc
 wfCtxRawScoped sig (ECoer t1 t2 : g) (ExtendCtx (NomEntry h1 h2) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERNom (hasKindRawScopedWith sig g t1 wgc h1) (hasKindRawScopedWith sig g t2 wgc h2)) wgc
-wfCtxRawScoped sig (ECoerR t1 t2 : g) (ExtendCtx (RepEntry h1 h2) wg) =
+wfCtxRawScoped sig (ECoerR t1 t2 : g) (ExtendCtx (RepEntry r1 r2) wg) =
     let wgc = wfCtxRawScoped sig g wg
-     in WCRExtend (WERRep (hasKindRawScopedWith sig g t1 wgc h1) (hasKindRawScopedWith sig g t2 wgc h2)) wgc
-wfCtxRawScoped sig (ECoerR (TPrim p) (TPrim q) : g) (ExtendCtx (RepPrimEntry _) wg) =
-    let wgc = wfCtxRawScoped sig g wg
-     in WCRExtend (WERRep (I.ImageTy (Is (I.TPrim p)) Refl) (I.ImageTy (Is (I.TPrim q)) Refl)) wgc
+     in WCRExtend (WERRep (runtimeRawScopedWith sig g t1 wgc r1) (runtimeRawScopedWith sig g t2 wgc r2)) wgc
 wfCtxRawScoped sig (ESizeOrd p : g) (ExtendCtx (SizeOrdEntry _ hp) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERSizeOrd (hasKindRawScopedWith sig g p wgc hp)) wgc
@@ -2366,9 +2661,7 @@ wfResultKindRawScoped ::
     WfResultKind sig g k ->
     I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k
 wfResultKindRawScoped sig g k wgc (WRKBind wk) = wfKindRawScopedWith sig g k wgc wk
-wfResultKindRawScoped _ _ (KUnboxed rep) _ WRKUnboxed = I.ImageK (Is (I.KUnboxed rep)) Refl
-wfResultKindRawScoped sig g (KTy (TSolo f)) wgc (WRKSoloIndex hf) = case hasKindRawScopedWith sig g f wgc hf of
-    I.ImageTy (Is f') Refl -> I.ImageK (Is (I.KTy (I.TSolo f'))) Refl
+wfResultKindRawScoped _ _ (KTy KClassSort TSort) _ WRKSort = I.ImageK (Is (I.KTy I.IKClassSort I.TSort)) Refl
 
 -- | Combined raw scoping of a type and its output kind via C.43 ('kindRegularity').
 hasKindBothRawScoped ::

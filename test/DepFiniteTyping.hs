@@ -4,23 +4,23 @@
 module DepFiniteTyping (finiteTypingTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), InferredIn (..), checkIn, extendTermContext, synthIn, synthInContext)
-import qualified DHCore.Dep.Context as RC
-import qualified DHCore.Dep.EraseThm as E
+import DHCore.Dep.Context qualified as RC
+import DHCore.Dep.EraseThm qualified as E
 import DHCore.Dep.Force (derivSize)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as C
-import qualified DHCore.Dep.Indexed.Context.Action as A
-import qualified DHCore.Dep.Indexed.Erasure as IE
-import qualified DHCore.Dep.Indexed.Params as P
-import qualified DHCore.Dep.Indexed.Reflect as F
-import qualified DHCore.Dep.Indexed.Typing as T
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as C
+import DHCore.Dep.Indexed.Context.Action qualified as A
+import DHCore.Dep.Indexed.Erasure qualified as IE
+import DHCore.Dep.Indexed.Params qualified as P
+import DHCore.Dep.Indexed.Reflect qualified as F
+import DHCore.Dep.Indexed.Typing qualified as T
 import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Prim (PrimTy (PInt))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..))
-import qualified DHCore.Dep.Subst as Raw
-import qualified DHCore.Dep.Syntax as R
-import qualified DHCore.Dep.Typing as Raw
+import DHCore.Dep.Subst qualified as Raw
+import DHCore.Dep.Syntax qualified as R
+import DHCore.Dep.Typing qualified as Raw
 import Data.Fin.Dependent (Fin (..))
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
@@ -48,7 +48,7 @@ finiteTypingTests =
     ]
 
 lookupDepends :: Bool
-lookupDepends = case C.lookupEntry (C.Extend (C.TermVar (I.TVar FZ)) (C.Extend (C.TypeVar I.KType) C.Empty)) FZ of
+lookupDepends = case C.lookupEntry (C.Extend (C.TermVar (I.TVar FZ)) (C.Extend (C.TypeVar (I.KTy I.IKClassSort (I.TTypeHead R.SortType (I.TRepBoxed (I.TLevVal R.LevLifted))))) C.Empty)) FZ of
     C.Found (Is en) _ -> C.forgetEntry en == Raw.ETerm (R.TVar (Succ Zero))
 
 inferLocal :: Bool
@@ -57,7 +57,7 @@ inferLocal = case synthIn [] NoRoles (C.Extend (C.TermVar I.TMatchability) C.Emp
     Nothing -> False
 
 weakened :: Bool
-weakened = derivSize (T.weakenTyping [] FZ C.Empty (C.Extend (C.TypeVar I.KType) C.Empty) (I.EMatch R.Matchable) I.TMatchability A.InsertHere Raw.TyMatch) > 0
+weakened = derivSize (T.weakenTyping [] FZ C.Empty (C.Extend (C.TypeVar (I.KTy I.IKClassSort (I.TTypeHead R.SortType (I.TRepBoxed (I.TLevVal R.LevLifted))))) C.Empty) (I.EMatch R.Matchable) I.TMatchability A.InsertHere Raw.TyMatch) > 0
 
 substituted :: Bool
 substituted = case F.unitAt of
@@ -114,7 +114,7 @@ nestedInsertion :: Bool
 nestedInsertion = insertBelow (C.TermVar (I.TVar FZ))
   where
     insertBelow :: C.Entry (Succ Zero) -> Bool
-    insertBelow en = case A.forgetInsertion (A.InsertUnder (Is FZ) (Is en) (A.InsertHere :: A.Insertion FZ (C.Extend (C.TypeVar I.KType) C.Empty) (C.Extend (C.TermVar I.TMatchability) (C.Extend (C.TypeVar I.KType) C.Empty)) (Raw.ETerm R.TMatchability))) of
+    insertBelow en = case A.forgetInsertion (A.InsertUnder (Is FZ) (Is en) (A.InsertHere :: A.Insertion FZ (C.Extend (C.TypeVar (I.KTy I.IKClassSort (I.TTypeHead R.SortType (I.TRepBoxed (I.TLevVal R.LevLifted))))) C.Empty) (C.Extend (C.TermVar I.TMatchability) (C.Extend (C.TypeVar (I.KTy I.IKClassSort (I.TTypeHead R.SortType (I.TRepBoxed (I.TLevVal R.LevLifted))))) C.Empty)) (Raw.ETerm R.TMatchability))) of
         RC.InsS RC.InsZ -> C.forgetEntry (C.weakenEntry FZ en) == Raw.ETerm (R.TVar (Succ Zero))
 
 nestedSubstitution :: Bool

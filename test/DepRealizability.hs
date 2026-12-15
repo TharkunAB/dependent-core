@@ -52,7 +52,7 @@ import DHCore.Dep.Hilbert.SystemTCompileCore (sysTNormalizes)
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (descToTTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (TCon, TMultMany, TTm))
-import qualified DHCore.Dep.Syntax as S
+import DHCore.Dep.Syntax qualified as S
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -206,7 +206,7 @@ natTyR :: Ty
 natTyR = TCon Zero
 
 arrR :: Ty -> Ty -> Ty
-arrR = S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany
+arrR = S.tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany
 
 zR :: Expr
 zR = ECon Zero Zero [] [] [] [] []

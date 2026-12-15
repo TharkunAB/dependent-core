@@ -7,7 +7,7 @@
 module DHCore.Dep.ScopedSelector.Occurrence (Binding (..), Active (..), Edge (..), Field (..), active, erasedPath) where
 
 import DHCore.Dep.EraseThm.Step (RTerm (..), eraseTerm (..), eraseTerms (..), substRTerm (..), substRTerms (..))
-import DHCore.Dep.Prim (Signed)
+import DHCore.Dep.Prim (PrimLit, Signed)
 import DHCore.Dep.ScopedSelector.Demand (InField (..), Path (..))
 import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), slotOrder (..))
 import DHCore.Dep.StrictFields
@@ -53,6 +53,11 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     SoloScrut :: Edge sig g (ECaseSolo e arm) e
     IntAddLeft :: Edge sig g (EIntAdd w a b) a
     IntAddRight :: Is (n :: Signed) -> eraseTerm a :~: RLit (LInt n) -> Edge sig g (EIntAdd w a b) b
+    PrimOp1Arg :: Edge sig g (EPrimOp1 w op a) a
+    PrimOp2Left :: Edge sig g (EPrimOp2 w op a b) a
+    PrimOp2Right :: Is (l :: PrimLit) -> eraseTerm a :~: RLit l -> Edge sig g (EPrimOp2 w op a b) b
+    UTupleScrut :: Edge sig g (ECaseUTuple e r arm) e
+    USumScrut :: Edge sig g (ECaseUSum e r arms) e
     LiteralScrut :: Edge sig g (ECaseLit e r ks as d) e
     CaseScrut :: Edge sig g (ECase q e r as) e
     RetainedScrut :: Edge sig g (ECaseR q t e k r as) e
@@ -62,7 +67,7 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
 data Active sig g (e :: Expr) (a :: Ty) (i :: Nat) where
     At :: Binding g i a -> Active sig g (EVar i) a i
     Through :: HasType sig g e a -> Edge sig g e sub -> Active sig g sub t i -> Active sig g e a i
-    UnderCloseCo :: HasType sig g (ECloseCo tgt body) a -> Active sig (EType (KTy TSize) : g) body t (Succ i) -> Active sig g (ECloseCo tgt body) a i
+    UnderCloseCo :: HasType sig g (ECloseCo tgt body) a -> Active sig (EType (KVal TSize) : g) body t (Succ i) -> Active sig g (ECloseCo tgt body) a i
 
 substInField :: InField ord es (Succ i) -> InField ord (substRTerms Zero RAbsurd es) i
 substInField (StrictHere p) = StrictHere (substPath p)
@@ -79,6 +84,9 @@ substPath (InCase p) = InCase (substPath p)
 substPath (InCaseR p) = InCaseR (substPath p)
 substPath (InIntAddLeft p) = InIntAddLeft (substPath p)
 substPath (InIntAddRight p) = InIntAddRight (substPath p)
+substPath (InPrimOp1Arg p) = InPrimOp1Arg (substPath p)
+substPath (InPrimOp2Left p) = InPrimOp2Left (substPath p)
+substPath (InPrimOp2Right p) = InPrimOp2Right (substPath p)
 substPath (InCaseLit p) = InCaseLit (substPath p)
 substPath (InConstructor inf) = InConstructor (substInField inf)
 
@@ -98,6 +106,8 @@ unsubstLit (RCaseR _ _) eq = case eq of {}
 unsubstLit (RLet _ _) eq = case eq of {}
 unsubstLit (RFix _) eq = case eq of {}
 unsubstLit (RIntAdd _ _ _) eq = case eq of {}
+unsubstLit (RPrimOp1 _ _ _) eq = case eq of {}
+unsubstLit (RPrimOp2 _ _ _ _) eq = case eq of {}
 unsubstLit (RCaseLit _ _ _ _) eq = case eq of {}
 unsubstLit RAbsurd eq = case eq of {}
 
@@ -125,6 +135,10 @@ unsubstPath (RFix _) p = case p of {}
 unsubstPath (RIntAdd _ a _) (InIntAddLeft p) = InIntAddLeft (unsubstPath a p)
 unsubstPath (RIntAdd _ a b) (InIntAddRight p) = case unsubstLit a Refl of
     Refl -> InIntAddRight (unsubstPath b p)
+unsubstPath (RPrimOp1 _ _ a) (InPrimOp1Arg p) = InPrimOp1Arg (unsubstPath a p)
+unsubstPath (RPrimOp2 _ _ a _) (InPrimOp2Left p) = InPrimOp2Left (unsubstPath a p)
+unsubstPath (RPrimOp2 _ _ a b) (InPrimOp2Right p) = case unsubstLit a Refl of
+    Refl -> InPrimOp2Right (unsubstPath b p)
 unsubstPath (RCaseLit f _ _ _) (InCaseLit p) = InCaseLit (unsubstPath f p)
 unsubstPath (RLit _) p = case p of {}
 unsubstPath RAbsurd p = case p of {}
@@ -157,6 +171,11 @@ edgePath MatchScrut = InCase
 edgePath SoloScrut = InApp
 edgePath IntAddLeft = InIntAddLeft
 edgePath (IntAddRight _ Refl) = InIntAddRight
+edgePath PrimOp1Arg = InPrimOp1Arg
+edgePath PrimOp2Left = InPrimOp2Left
+edgePath (PrimOp2Right _ Refl) = InPrimOp2Right
+edgePath UTupleScrut = InApp
+edgePath USumScrut = InCase
 edgePath LiteralScrut = InCaseLit
 edgePath CaseScrut = InCase
 edgePath RetainedScrut = InCaseR
@@ -193,15 +212,16 @@ skipL t (Found f a) = Found (AfterLazy t f) a
 selectedField :: foreach (sig :: Sig) (slots :: List Slot) (es :: List Expr) -> SlotsOk sig g slots xs ks es env -> InField (slotOrder slots) (eraseTerms es) i -> SelectedField sig g (slotOrder slots) es i
 selectedField _ [] _ SlotsNil path = case path of {}
 selectedField sig (SEx k : slots) es (SlotsEx _ rest) path = case k of
-    KType -> skipE EraseTy (selectedField sig slots es rest (pastE EraseTy path))
-    KUnboxed _ -> skipE EraseTy (selectedField sig slots es rest (pastE EraseTy path))
-    KTy _ -> skipE EraseTyK (selectedField sig slots es rest (pastE EraseTyK path))
+    KTy KClassSort h -> case isLiftedTypeHead h of
+        True -> skipE EraseTy (selectedField sig slots es rest (pastE EraseTy path))
+        False -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
+    KTy (KClassVal _) _ -> skipE EraseTyK (selectedField sig slots es rest (pastE EraseTyK path))
     KFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
     KCoFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
 selectedField sig (SEq _ _ _ : slots) es (SlotsEq _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SEqR _ : slots) es (SlotsEqR _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SSizeOrd _ _ _ _ : slots) es (SlotsSizeOrd _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
-selectedField sig (SField _ _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
+selectedField sig (SField _ _ : slots) (_ : es) (SlotsField _ _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
 selectedField sig (SPrimField _ : slots) (e : es) (SlotsPrim d rest) path = case path of
     StrictHere p -> Found Selected (active sig e d p)
     PastLiteral q -> case selectedField sig slots es rest q of
@@ -250,11 +270,7 @@ active sig (ETApp f _) d@(TyTApp df _) (InUnbox p) = Through d TypeFunction (act
 active sig (ECoApp f _) d@(TyCoApp df _) (InCoApp p) = Through d CoFunction (active sig f df p)
 active sig (ECoAppR f _) d@(TyCoAppR df _) (InCoApp p) = Through d RepCoFunction (active sig f df p)
 active sig (ECast e _) d@(TyCast df _ _) p = Through d NomCast (active sig e df p)
-active sig (ECast e _) d@(TyCastPrim df _) p = Through d NomCast (active sig e df p)
-active sig (ECast e _) d@(TyCastSolo df _ _) p = Through d NomCast (active sig e df p)
 active sig (ECastR e _) d@(TyCastR df _ _) p = Through d RepCast (active sig e df p)
-active sig (ECastR e _) d@(TyCastRPrim df _) p = Through d RepCast (active sig e df p)
-active sig (ECastR e _) d@(TyCastRSolo df _ _) p = Through d RepCast (active sig e df p)
 active sig (ESubMult e _) d@(TySubMult df _) p = Through d SubMultCast (active sig e df p)
 active sig (EPack _ _ e) d@(TyPack _ _ df) p = Through d Payload (active sig e df p)
 active sig (EPrivateField _ _ cur) d@(TyPrivateField _ _ _ df _) p = Through d PrivateCursor (active sig cur df p)
@@ -267,6 +283,14 @@ active sig (ECaseSolo e _) d@(TyCaseSolo _ df _ _) (InApp p) = Through d SoloScr
 active sig (EIntAdd _ a _) d@(TyIntAdd da _) (InIntAddLeft p) = Through d IntAddLeft (active sig a da p)
 active sig (EIntAdd _ a b) d@(TyIntAdd _ db) (InIntAddRight p) = case eraseTerm a of
     RLit (LInt n) -> Through d (IntAddRight (Is n) Refl) (active sig b db p)
+active sig (EPrimOp1 _ _ a) d@(TyPrimOp1 da) (InPrimOp1Arg p) = Through d PrimOp1Arg (active sig a da p)
+active sig (EPrimOp2 _ _ a _) d@(TyPrimOp2 da _) (InPrimOp2Left p) = Through d PrimOp2Left (active sig a da p)
+active sig (EPrimOp2 _ _ a b) d@(TyPrimOp2 _ db) (InPrimOp2Right p) = case eraseTerm a of
+    RLit l -> Through d (PrimOp2Right (Is l) Refl) (active sig b db p)
+active _ (EUTuple _ _ _) _ p = case p of {}
+active sig (ECaseUTuple e _ _) d@(TyCaseUTuple de _ _ _) (InApp p) = Through d UTupleScrut (active sig e de p)
+active _ (EUSum _ _ _ _) _ (InConstructor p) = case pastL LazyTm p of {}
+active sig (ECaseUSum e _ _) d@(TyCaseUSum de _ _ _) (InCase p) = Through d USumScrut (active sig e de p)
 active sig (ECaseLit e _ _ _ _) d@(TyCaseLit df _ _ _ _) (InCaseLit p) = Through d LiteralScrut (active sig e df p)
 active sig (ECase _ e _ _) d@(TyCase _ df _ _ _ _) (InCase p) = Through d CaseScrut (active sig e df p)
 active sig (ECaseR _ _ e _ _ _) d@(TyCaseR _ df _ _ _ _ _ _) (InCaseR p) = Through d RetainedScrut (active sig e df p)

@@ -72,6 +72,7 @@ import DHCore.Dep.EraseThm.CallByNeed (
     answerSameHead,
     flatten (..),
     flattenAnswer,
+    justLitVal,
     lookupAlt,
     lookupShift,
     lookupSubst,
@@ -109,9 +110,12 @@ import DHCore.Dep.EraseThm.CallByNeed.Mark (
  )
 import DHCore.Dep.EraseThm.Runtime (
     RIntSource (..),
+    RLitSource (..),
+    RTerm (..),
     intOfR (..),
     intSourceR,
-    RTerm (..),
+    litOfR (..),
+    litSourceR,
     shiftRTerm (..),
     shiftRTerms (..),
     substRTerm (..),
@@ -121,6 +125,7 @@ import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, substSubstRTerm)
 import DHCore.Dep.EraseThm.Step (RStep (..), RStepsTo, RValue (..), rApplyOrd (..), rValueNoStep)
 import DHCore.Dep.Prim (PrimLit (..))
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
+import DHCore.Dep.Prim.Ops (evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.StrictFields (
@@ -177,6 +182,8 @@ data NotLit (e :: RTerm) where
     NLLet :: NotLit (RLet e b)
     NLFix :: NotLit (RFix e)
     NLIntAdd :: NotLit (RIntAdd w a b)
+    NLPrimOp1 :: NotLit (RPrimOp1 w op a)
+    NLPrimOp2 :: NotLit (RPrimOp2 w op a b)
     NLCaseLit :: NotLit (RCaseLit e keys arms def)
     NLAbsurd :: NotLit RAbsurd
 
@@ -197,6 +204,9 @@ data ParRInt a b where
     PRIFix :: ParR e e' -> ParRInt (RFix e) (RFix e')
     PRIIntAddLeft :: intOfR a :~: Nothing -> ParRInt a a' -> ParR b b' -> ParRInt (RIntAdd w a b) (RIntAdd w a' b')
     PRIIntAddRight :: ParRInt b b' -> ParRInt (RIntAdd w (RLit (LInt a)) b) (RIntAdd w (RLit (LInt a)) b')
+    PRIPrimOp1 :: ParRInt a a' -> ParRInt (RPrimOp1 w op a) (RPrimOp1 w op a')
+    PRIPrimOp2Left :: litOfR a :~: Nothing -> ParRInt a a' -> ParR b b' -> ParRInt (RPrimOp2 w op a b) (RPrimOp2 w op a' b')
+    PRIPrimOp2Right :: ParRInt b b' -> ParRInt (RPrimOp2 w op (RLit l) b) (RPrimOp2 w op (RLit l) b')
     PRICaseLit ::
         ParRInt e e' ->
         ParRs arms arms' ->
@@ -240,6 +250,9 @@ parRIntToParR (PRILet pe pb) = PRLet pe pb
 parRIntToParR (PRIFix pe) = PRFix pe
 parRIntToParR (PRIIntAddLeft _ pa pb) = PRIntAdd (parRIntToParR pa) pb
 parRIntToParR (PRIIntAddRight pb) = PRIntAdd PRLit (parRIntToParR pb)
+parRIntToParR (PRIPrimOp1 pa) = PRPrimOp1 (parRIntToParR pa)
+parRIntToParR (PRIPrimOp2Left _ pa pb) = PRPrimOp2 (parRIntToParR pa) pb
+parRIntToParR (PRIPrimOp2Right pb) = PRPrimOp2 PRLit (parRIntToParR pb)
 parRIntToParR (PRICaseLit pe parms pdef) = PRCaseLit (parRIntToParR pe) parms pdef
 parRIntToParR PRILit = PRLit
 parRIntToParR PRIAbsurd = PRAbsurd
@@ -301,6 +314,9 @@ parRIntValueBack (PRILet _ _) rv = case rv of {}
 parRIntValueBack (PRIFix _) rv = case rv of {}
 parRIntValueBack (PRIIntAddLeft _ _ _) rv = case rv of {}
 parRIntValueBack (PRIIntAddRight _) rv = case rv of {}
+parRIntValueBack (PRIPrimOp1 _) rv = case rv of {}
+parRIntValueBack (PRIPrimOp2Left _ _ _) rv = case rv of {}
+parRIntValueBack (PRIPrimOp2Right _) rv = case rv of {}
 parRIntValueBack (PRICaseLit _ _ _) rv = case rv of {}
 parRIntValueBack PRIAbsurd rv = case rv of {}
 
@@ -536,6 +552,10 @@ data ParRM m a b where
     PRMLam :: ParRM m b b' -> ParRM (MBind m) (RLam b) (RLam b')
     PRMIntAdd :: ParRM ml a a' -> ParRM mr b b' -> ParRM (MBin ml mr) (RIntAdd w a b) (RIntAdd w a' b')
     PRMIntAddValues :: ParRM (MRedConst MConst) (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) (RLit (LInt (addMachineInt w a b)))
+    PRMPrimOp1 :: ParRM ma a a' -> ParRM (MUnary ma) (RPrimOp1 w op a) (RPrimOp1 w op a')
+    PRMPrimOp1Val :: evalPrimOp1Lit w op l :~: Just res -> ParRM (MRedConst MConst) (RPrimOp1 w op (RLit l)) (RLit res)
+    PRMPrimOp2 :: ParRM ml a a' -> ParRM mr b b' -> ParRM (MBin ml mr) (RPrimOp2 w op a b) (RPrimOp2 w op a' b')
+    PRMPrimOp2Val :: evalPrimOp2Lit w op l1 l2 :~: Just res -> ParRM (MRedConst MConst) (RPrimOp2 w op (RLit l1) (RLit l2)) (RLit res)
     PRMApp :: ParRM mf f f' -> ParRM ma a a' -> ParRM (MBin mf ma) (RApp f a) (RApp f' a')
     PRMBox :: ParRM m b b' -> ParRM (MBind m) (RBox b) (RBox b')
     PRMUnbox :: ParRM m e e' -> ParRM (MUnary m) (RUnbox e) (RUnbox e')
@@ -585,6 +605,10 @@ parRMToParR PRMVar = PRVar
 parRMToParR (PRMLam p) = PRLam (parRMToParR p)
 parRMToParR (PRMIntAdd pa pb) = PRIntAdd (parRMToParR pa) (parRMToParR pb)
 parRMToParR PRMIntAddValues = PRIntAddValues
+parRMToParR (PRMPrimOp1 pa) = PRPrimOp1 (parRMToParR pa)
+parRMToParR (PRMPrimOp1Val eq) = PRPrimOp1Val eq
+parRMToParR (PRMPrimOp2 pa pb) = PRPrimOp2 (parRMToParR pa) (parRMToParR pb)
+parRMToParR (PRMPrimOp2Val eq) = PRPrimOp2Val eq
 parRMToParR (PRMApp pf pa) = PRApp (parRMToParR pf) (parRMToParR pa)
 parRMToParR (PRMBox p) = PRBox (parRMToParR p)
 parRMToParR (PRMUnbox p) = PRUnbox (parRMToParR p)
@@ -624,6 +648,11 @@ parRToMark (RLam b) (PRLam p) = case parRToMark b p of
 parRToMark (RIntAdd _ f a) (PRIntAdd pf pa) = case parRToMark f pf of
     MarkedParR (Is mf) pmf -> case parRToMark a pa of
         MarkedParR (Is ma) pma -> MarkedParR (Is (MBin mf ma)) (PRMIntAdd pmf pma)
+parRToMark (RPrimOp1 _ _ a) (PRPrimOp1 pa) = case parRToMark a pa of
+    MarkedParR (Is ma) pma -> MarkedParR (Is (MUnary ma)) (PRMPrimOp1 pma)
+parRToMark (RPrimOp2 _ _ f a) (PRPrimOp2 pf pa) = case parRToMark f pf of
+    MarkedParR (Is mf) pmf -> case parRToMark a pa of
+        MarkedParR (Is ma) pma -> MarkedParR (Is (MBin mf ma)) (PRMPrimOp2 pmf pma)
 parRToMark (RApp f a) (PRApp pf pa) = case parRToMark f pf of
     MarkedParR (Is mf) pmf -> case parRToMark a pa of
         MarkedParR (Is ma) pma -> MarkedParR (Is (MBin mf ma)) (PRMApp pmf pma)
@@ -672,6 +701,8 @@ parRToMark (RCaseR (RCon _ _ _ es) alts) (PRCaseRRed ready pes hit palt) =
             MarkedParRs (Is mes) pmes -> case parRToMark alt palt of
                 MarkedParR (Is malt) pmalt -> MarkedParR (Is (MRedCase malt mes)) (PRMCaseRRed ready pmes hit pmalt)
 parRToMark (RIntAdd _ _ _) PRIntAddValues = MarkedParR (Is (MRedConst MConst)) PRMIntAddValues
+parRToMark (RPrimOp1 _ _ _) (PRPrimOp1Val eq) = MarkedParR (Is (MRedConst MConst)) (PRMPrimOp1Val eq)
+parRToMark (RPrimOp2 _ _ _ _) (PRPrimOp2Val eq) = MarkedParR (Is (MRedConst MConst)) (PRMPrimOp2Val eq)
 parRToMark (RCaseLit (RLit l) keys arms def) (PRCaseLitRed parm) =
     case parRToMark (branchAt (findLit l keys) arms def) parm of
         MarkedParR (Is marm) pmarm -> MarkedParR (Is (MRedConst marm)) (PRMCaseLitRed pmarm)
@@ -708,6 +739,16 @@ parRMShift c m a b p = case p of
             RIntAdd _ f1 a1 -> case b of
                 RIntAdd _ f2 a2 -> PRMIntAdd (parRMShift c mf f1 f2 pf) (parRMShift c ma a1 a2 pa)
     PRMIntAddValues -> case a of RIntAdd _ (RLit (LInt _)) (RLit (LInt _)) -> PRMIntAddValues
+    PRMPrimOp1 pa -> case m of
+        MUnary ma -> case a of
+            RPrimOp1 _ _ a1 -> case b of
+                RPrimOp1 _ _ a2 -> PRMPrimOp1 (parRMShift c ma a1 a2 pa)
+    PRMPrimOp1Val eq -> case a of RPrimOp1 _ _ (RLit _) -> PRMPrimOp1Val eq
+    PRMPrimOp2 pf pa -> case m of
+        MBin mf ma -> case a of
+            RPrimOp2 _ _ f1 a1 -> case b of
+                RPrimOp2 _ _ f2 a2 -> PRMPrimOp2 (parRMShift c mf f1 f2 pf) (parRMShift c ma a1 a2 pa)
+    PRMPrimOp2Val eq -> case a of RPrimOp2 _ _ (RLit _) (RLit _) -> PRMPrimOp2Val eq
     PRMApp pf pa -> case m of
         MBin mf ma -> case a of
             RApp f1 a1 -> case b of
@@ -839,6 +880,16 @@ parRMSubst c ms s1 s2 m a b ps p = case p of
             RIntAdd _ f1 a1 -> case b of
                 RIntAdd _ f2 a2 -> PRMIntAdd (parRMSubst c ms s1 s2 mf f1 f2 ps pf) (parRMSubst c ms s1 s2 ma a1 a2 ps pa)
     PRMIntAddValues -> case a of RIntAdd _ (RLit (LInt _)) (RLit (LInt _)) -> PRMIntAddValues
+    PRMPrimOp1 pa -> case m of
+        MUnary ma -> case a of
+            RPrimOp1 _ _ a1 -> case b of
+                RPrimOp1 _ _ a2 -> PRMPrimOp1 (parRMSubst c ms s1 s2 ma a1 a2 ps pa)
+    PRMPrimOp1Val eq -> case a of RPrimOp1 _ _ (RLit _) -> PRMPrimOp1Val eq
+    PRMPrimOp2 pf pa -> case m of
+        MBin mf ma -> case a of
+            RPrimOp2 _ _ f1 a1 -> case b of
+                RPrimOp2 _ _ f2 a2 -> PRMPrimOp2 (parRMSubst c ms s1 s2 mf f1 f2 ps pf) (parRMSubst c ms s1 s2 ma a1 a2 ps pa)
+    PRMPrimOp2Val eq -> case a of RPrimOp2 _ _ (RLit _) (RLit _) -> PRMPrimOp2Val eq
     PRMApp pf pa -> case m of
         MBin mf ma -> case a of
             RApp f1 a1 -> case b of
@@ -1083,6 +1134,8 @@ splitParRMFields (TagPrim : ord) (m : ms) (x : xs) (x' : xs') (PRMsCons pm pms) 
     RLet _ _ -> splitPrimHead ord m ms x xs x' xs' NLLet pm pms
     RFix _ -> splitPrimHead ord m ms x xs x' xs' NLFix pm pms
     RIntAdd _ _ _ -> splitPrimHead ord m ms x xs x' xs' NLIntAdd pm pms
+    RPrimOp1 _ _ _ -> splitPrimHead ord m ms x xs x' xs' NLPrimOp1 pm pms
+    RPrimOp2 _ _ _ _ -> splitPrimHead ord m ms x xs x' xs' NLPrimOp2 pm pms
     RCaseLit _ _ _ _ -> splitPrimHead ord m ms x xs x' xs' NLCaseLit pm pms
     RAbsurd -> splitPrimHead ord m ms x xs x' xs' NLAbsurd pm pms
 
@@ -1123,6 +1176,27 @@ splitParRM (MBin ml mr) (RIntAdd w a b) (RIntAdd _ a' b') (PRMIntAdd pa pb) =
                     PMSStep (Is (RIntAdd w a b1)) (Is (MBin MConst mr1)) (RSIntAddRight st) (PRMIntAdd PRMLit p1) (LESucc lt)
 splitParRM (MRedConst MConst) (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) _ PRMIntAddValues =
     PMSStep (Is (RLit (LInt (addMachineInt w a b)))) (Is MConst) RSIntAddValues PRMLit (LESucc (LESucc LEZero))
+splitParRM (MUnary ma) (RPrimOp1 w op a) (RPrimOp1 _ _ a') (PRMPrimOp1 pa) = case splitParRM ma a a' pa of
+    PMSInt piA -> PMSInt (PRIPrimOp1 piA)
+    PMSStep (Is a1) (Is ma1) st p1 lt ->
+        PMSStep (Is (RPrimOp1 w op a1)) (Is (MUnary ma1)) (RSPrimOp1Arg st) (PRMPrimOp1 p1) lt
+splitParRM (MRedConst MConst) (RPrimOp1 w op (RLit l)) _ (PRMPrimOp1Val eq) =
+    case justLitVal (evalPrimOp1Lit w op l) eq of
+        Is res -> PMSStep (Is (RLit res)) (Is MConst) (RSPrimOp1Val eq) PRMLit (LESucc (LESucc LEZero))
+splitParRM (MBin ml mr) (RPrimOp2 w op a b) (RPrimOp2 _ _ a' b') (PRMPrimOp2 pa pb) =
+    case litSourceR a of
+        RSourceNotLit other -> case splitParRM ml a a' pa of
+            PMSInt piA -> PMSInt (PRIPrimOp2Left other piA (parRMToParR pb))
+            PMSStep (Is a1) (Is ml1) st p1 lt ->
+                PMSStep (Is (RPrimOp2 w op a1 b)) (Is (MBin ml1 mr)) (RSPrimOp2Left st) (PRMPrimOp2 p1 pb) (addLtR (markWeight [] ml) lt (markWeight [] mr))
+        RSourceLit -> case pa of
+            PRMLit -> case splitParRM mr b b' pb of
+                PMSInt piB -> PMSInt (PRIPrimOp2Right piB)
+                PMSStep (Is b1) (Is mr1) st p1 lt ->
+                    PMSStep (Is (RPrimOp2 w op a b1)) (Is (MBin MConst mr1)) (RSPrimOp2Right st) (PRMPrimOp2 PRMLit p1) (LESucc lt)
+splitParRM (MRedConst MConst) (RPrimOp2 w op (RLit l1) (RLit l2)) _ (PRMPrimOp2Val eq) =
+    case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+        Is res -> PMSStep (Is (RLit res)) (Is MConst) (RSPrimOp2Val eq) PRMLit (LESucc (LESucc LEZero))
 splitParRM (MBin mf ma) (RApp f a) (RApp f' _) (PRMApp pf pa) = case splitParRM mf f f' pf of
     PMSInt pfInt -> PMSInt (PRIApp pfInt (parRMToParR pa))
     PMSStep (Is f1) (Is mf1) st pf1 lt ->
@@ -1291,6 +1365,13 @@ rStepTarget (RCoApp f) (RSCoAppCong st) = case rStepTarget f st of Is f' -> Is (
 rStepTarget (RIntAdd w a b) (RSIntAddLeft s) = case rStepTarget a s of Is a' -> Is (RIntAdd w a' b)
 rStepTarget (RIntAdd w a b) (RSIntAddRight s) = case rStepTarget b s of Is b' -> Is (RIntAdd w a b')
 rStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) RSIntAddValues = Is (RLit (LInt (addMachineInt w a b)))
+rStepTarget (RPrimOp1 w op a) (RSPrimOp1Arg s) = case rStepTarget a s of Is a' -> Is (RPrimOp1 w op a')
+rStepTarget (RPrimOp1 w op (RLit l)) (RSPrimOp1Val eq) = case justLitVal (evalPrimOp1Lit w op l) eq of
+    Is res -> Is (RLit res)
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Left s) = case rStepTarget a s of Is a' -> Is (RPrimOp2 w op a' b)
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Right s) = case rStepTarget b s of Is b' -> Is (RPrimOp2 w op a b')
+rStepTarget (RPrimOp2 w op (RLit l1) (RLit l2)) (RSPrimOp2Val eq) = case justLitVal (evalPrimOp2Lit w op l1 l2) eq of
+    Is res -> Is (RLit res)
 rStepTarget (RCaseLit e keys arms def) (RSCaseLitScrut st) = case rStepTarget e st of
     Is e' -> Is (RCaseLit e' keys arms def)
 rStepTarget (RCaseLit (RLit l) keys arms def) RSLitCase =
@@ -1430,6 +1511,32 @@ postponeInt (RIntAdd w a b) middle target p st = case p of
                 RSIntAddValues -> case parRIntLitBack pb of
                     Refl -> case b of
                         RLit (LInt m) -> PostponeResult (Is (RLit (LInt (addMachineInt w n m)))) RSIntAddValues PRLit
+postponeInt (RPrimOp1 w op a) middle target (PRIPrimOp1 pa) st = case middle of
+    RPrimOp1 _ _ a' -> case st of
+        RSPrimOp1Arg s -> case target of
+            RPrimOp1 _ _ a'' -> case postponeInt a a' a'' pa s of
+                PostponeResult (Is m) sm pm -> PostponeResult (Is (RPrimOp1 w op m)) (RSPrimOp1Arg sm) (PRPrimOp1 pm)
+        RSPrimOp1Val eq -> case parRIntLitBack pa of
+            Refl -> case target of
+                RLit res -> PostponeResult (Is (RLit res)) (RSPrimOp1Val eq) PRLit
+postponeInt (RPrimOp2 w op a b) middle target p st = case p of
+    PRIPrimOp2Left absent pa pb -> case middle of
+        RPrimOp2 _ _ a' _ -> case st of
+            RSPrimOp2Left s -> case target of
+                RPrimOp2 _ _ a'' _ -> case postponeInt a a' a'' pa s of
+                    PostponeResult (Is m) sm pm -> PostponeResult (Is (RPrimOp2 w op m b)) (RSPrimOp2Left sm) (PRPrimOp2 pm pb)
+            RSPrimOp2Right _ -> case parRIntLitBack pa of Refl -> case absent of {}
+            RSPrimOp2Val _ -> case parRIntLitBack pa of Refl -> case absent of {}
+    PRIPrimOp2Right pb -> case a of
+        RLit l -> case middle of
+            RPrimOp2 _ _ _ b' -> case st of
+                RSPrimOp2Left s -> case rValueNoStep RVLit s of {}
+                RSPrimOp2Right s -> case target of
+                    RPrimOp2 _ _ _ b'' -> case postponeInt b b' b'' pb s of
+                        PostponeResult (Is m) sm pm -> PostponeResult (Is (RPrimOp2 w op (RLit l) m)) (RSPrimOp2Right sm) (PRPrimOp2 PRLit pm)
+                RSPrimOp2Val eq -> case parRIntLitBack pb of
+                    Refl -> case target of
+                        RLit res -> PostponeResult (Is (RLit res)) (RSPrimOp2Val eq) PRLit
 postponeInt (RCaseLit e keys arms def) (RCaseLit e' _ _ _) (RCaseLit e'' _ _ _) (PRICaseLit pe parms pdef) (RSCaseLitScrut st) =
     case postponeInt e e' e'' pe st of
         PostponeResult (Is m) stm pm -> PostponeResult (Is (RCaseLit m keys arms def)) (RSCaseLitScrut stm) (PRCaseLit pm parms pdef)

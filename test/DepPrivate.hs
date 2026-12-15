@@ -13,7 +13,7 @@ import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
 
 schema :: Ty
-schema = TExists ExplicitExists KType TMatchability
+schema = TExists ExplicitExists kType TMatchability
 
 packed :: Expr
 packed = EPack schema TMatchability (EMatch Matchable)
@@ -59,21 +59,21 @@ privateBoundary = case wfSig [] of
     Nothing -> False
     Just ws ->
         let cr = checkRolesOf [] ws
-            indexPackage = TExists ImplicitExists (KTy TMatchability) TMatchability
+            indexPackage = TExists ImplicitExists (kVal TMatchability) TMatchability
             indexValue = EPack indexPackage (TTm (EMatch Matchable)) (EMatch Unmatchable)
-         in isNothing (checkKind [] cr [] (THidden original) KType)
-                && isNothing (checkKind [] cr [] (THidden original) (KTy TMatchability))
+         in isNothing (checkKind [] cr [] (THidden original) kType)
+                && isNothing (checkKind [] cr [] (THidden original) (kVal TMatchability))
                 && isNothing (checkClosed [] (EPrivateField schema original packed))
                 && isNothing (checkRCoClosed [] (RCoReplay TMatchability TMatchability original packed))
                 && isNothing (checkClosed [] (EUnpack TMultMany indexPackage indexValue TMatchability (EVar Zero)))
                 && isNothing (stepOf [] cr (EUnpack TMultMany indexPackage indexValue TMatchability (EVar Zero)))
-                && isNothing (stepOf [] cr (EUnpack TMultMany (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
+                && isNothing (stepOf [] cr (EUnpack TMultMany (TExists ExplicitExists (kPrim PInt) TMatchability) packed TMatchability (EVar Zero)))
 
 -- | Repacking the later occurrence must replay its own let after the first real observation.
 observedAgain :: Bool
 observedAgain =
-    let sg = [MkDecl [KTy TMatchability] [MkCon [SField TMultMany TMatchability]]]
-        sch = TExists ExplicitExists (KTy TMatchability) (TApp (TCon Zero) (TVar Zero))
+    let sg = [MkDecl [kVal TMatchability] [MkCon [SField TMultMany TMatchability]]]
+        sch = TExists ExplicitExists (kVal TMatchability) (TApp (TCon Zero) (TVar Zero))
         w = matchableTy
         x = ECon Zero Zero [w] [TagTm] [] [] [EMatch Matchable]
         end = EPack sch w x

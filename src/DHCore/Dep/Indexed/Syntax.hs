@@ -48,14 +48,22 @@ finiteBound :: forall n. foreach (i :: Fin n) -> LTNat (finToNat i) n
 finiteBound FZ = ltZeroSucc
 finiteBound (FS i) = LESucc (finiteBound i)
 
+-- | The scope-indexed form of 'R.KTyClass'.
+type KTyClass :: Scope -> Type
+data KTyClass s where
+    IKClassSort :: KTyClass (Bounds d n)
+    IKClassVal :: Ty (Bounds d n) -> KTyClass (Bounds d n)
+
 -- | The scope-indexed form of 'R.Kind'.
 type Kind :: Scope -> Type
 data Kind s where
-    KType :: Kind (Bounds d n)
-    KUnboxed :: R.UnliftedRep -> Kind (Bounds d n)
-    KTy :: Ty (Bounds d n) -> Kind (Bounds d n)
+    KTy :: KTyClass (Bounds d n) -> Ty (Bounds d n) -> Kind (Bounds d n)
     KFun :: Ty (Bounds d n) -> Kind (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Kind (Bounds d n)
     KCoFun :: Ty (Bounds d n) -> Ty (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Kind (Bounds d n)
+
+-- | Scope-indexed lifted type kind @Type = TYPE LiftedRep@.
+kType :: forall {d :: Nat} {n :: Nat}. Kind (Bounds d n)
+kType = KTy IKClassSort (TTypeHead R.SortType (TRepBoxed (TLevVal R.LevLifted)))
 
 -- | The scope-indexed form of 'R.Ty'.
 type Ty :: Scope -> Type
@@ -79,8 +87,20 @@ data Ty s where
     TSizeSub :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TDelayed :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TSizeArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSort :: Ty (Bounds d n)
+    TTypeHead :: R.SortTyCon -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TLevity :: Ty (Bounds d n)
+    TLevVal :: R.LevityVal -> Ty (Bounds d n)
+    TRuntimeRep :: Ty (Bounds d n)
+    TRepBoxed :: Ty (Bounds d n) -> Ty (Bounds d n)
+    TRepScalar :: R.ScalarRep -> Ty (Bounds d n)
+    TRepTuple :: List (Ty (Bounds d n)) -> Ty (Bounds d n)
+    TRepSum :: List (Ty (Bounds d n)) -> Ty (Bounds d n)
+    TStatePrim :: Ty (Bounds d n) -> Ty (Bounds d n)
+    TUnboxedTuple :: List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
+    TUnboxedSum :: List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
     THidden :: Expr (Bounds d n) -> Ty (Bounds d n)
-    TArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TAll :: R.TermMode -> Ty (Bounds d n) -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TExists :: R.ExistsFlag -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TPi :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
@@ -163,6 +183,22 @@ data Co s where
     CoCoLam :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoFix :: Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoLet :: Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoTypeHead :: R.SortTyCon -> Co (Bounds d n) -> Co (Bounds d n)
+    CoTypeHeadRep :: Co (Bounds d n) -> Co (Bounds d n)
+    CoRepBoxed :: Co (Bounds d n) -> Co (Bounds d n)
+    CoRepBoxedLev :: Co (Bounds d n) -> Co (Bounds d n)
+    CoRepTuple :: List (Co (Bounds d n)) -> Co (Bounds d n)
+    CoRepTupleNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
+    CoRepSum :: List (Co (Bounds d n)) -> Co (Bounds d n)
+    CoRepSumNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
+    CoStatePrim :: Co (Bounds d n) -> Co (Bounds d n)
+    CoStatePrimDom :: Co (Bounds d n) -> Co (Bounds d n)
+    CoUTuple :: List (Co (Bounds d n)) -> List (Co (Bounds d n)) -> Co (Bounds d n)
+    CoUTupleRepNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
+    CoUTupleElemNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
+    CoUSum :: List (Co (Bounds d n)) -> List (Co (Bounds d n)) -> Co (Bounds d n)
+    CoUSumRepNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
+    CoUSumElemNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
     CoAbsurd :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
 
 -- | The scope-indexed form of 'R.KCo'.
@@ -213,6 +249,10 @@ data RCo s where
     RCoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoSizeArr :: Co (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoSizeArrCod :: RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoUTuple :: List (Ty (Bounds d n)) -> List (RCo (Bounds d n)) -> RCo (Bounds d n)
+    RCoUTupleElem :: Nat -> RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoUSum :: List (Ty (Bounds d n)) -> List (RCo (Bounds d n)) -> RCo (Bounds d n)
+    RCoUSumElem :: Nat -> RCo (Bounds d n) -> RCo (Bounds d n)
 
 -- | The scope-indexed form of 'R.RArg'.
 type RArg :: Scope -> Type
@@ -307,6 +347,12 @@ data Expr s where
     ELam :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ELamR :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EIntAdd :: R.IntWidth -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EPrimOp1 :: R.IntWidth -> R.PrimOp1 -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EPrimOp2 :: R.IntWidth -> R.PrimOp2 -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EUTuple :: List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
+    ECaseUTuple :: Expr (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EUSum :: List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Nat -> Expr (Bounds d n) -> Expr (Bounds d n)
+    ECaseUSum :: Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
     ESolo :: Expr (Bounds d n) -> Expr (Bounds d n)
     ECaseSolo :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EApp :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
@@ -346,11 +392,14 @@ data Expr s where
     ETy :: Ty (Bounds d n) -> Expr (Bounds d n)
     EAbsurd :: Ty (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
 
+-- | Forget the finite bounds of KTyClass.
+forgetKTyClass :: forall {s :: Scope}. KTyClass s -> R.KTyClass
+forgetKTyClass IKClassSort = R.KClassSort
+forgetKTyClass (IKClassVal h) = R.KClassVal (forgetTy h)
+
 -- | Forget the finite bounds of K.
 forgetK :: forall {s :: Scope}. Kind s -> R.Kind
-forgetK KType = R.KType
-forgetK (KUnboxed x0) = R.KUnboxed x0
-forgetK (KTy x0) = R.KTy (forgetTy x0)
+forgetK (KTy cls x0) = R.KTy (forgetKTyClass cls) (forgetTy x0)
 forgetK (KFun x0 x1 x2) = R.KFun (forgetTy x0) (forgetK x1) (forgetK x2)
 forgetK (KCoFun x0 x1 x2) = R.KCoFun (forgetTy x0) (forgetTy x1) (forgetK x2)
 
@@ -375,8 +424,20 @@ forgetTy (TSizeLe s x0 x1) = R.TSizeLe s (forgetTy x0) (forgetTy x1)
 forgetTy (TSizeSub x0 x1) = R.TSizeSub (forgetTy x0) (forgetTy x1)
 forgetTy (TDelayed s x0 x1 x2) = R.TDelayed s (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TSizeArr x0 x1) = R.TSizeArr (forgetTy x0) (forgetTy x1)
+forgetTy TSort = R.TSort
+forgetTy (TTypeHead s x0) = R.TTypeHead s (forgetTy x0)
+forgetTy TLevity = R.TLevity
+forgetTy (TLevVal l) = R.TLevVal l
+forgetTy TRuntimeRep = R.TRuntimeRep
+forgetTy (TRepBoxed x0) = R.TRepBoxed (forgetTy x0)
+forgetTy (TRepScalar sr) = R.TRepScalar sr
+forgetTy (TRepTuple xs) = R.TRepTuple (forgetTys xs)
+forgetTy (TRepSum xs) = R.TRepSum (forgetTys xs)
+forgetTy (TStatePrim x0) = R.TStatePrim (forgetTy x0)
+forgetTy (TUnboxedTuple rs ts) = R.TUnboxedTuple (forgetTys rs) (forgetTys ts)
+forgetTy (TUnboxedSum rs ts) = R.TUnboxedSum (forgetTys rs) (forgetTys ts)
 forgetTy (THidden x0) = R.THidden (forgetE x0)
-forgetTy (TArr tm x0 x1 x2 x3) = R.TArr tm (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3)
+forgetTy (TArr tm x0 x1 h1 h2 x2 x3) = R.TArr tm (forgetTy x0) (forgetTy x1) (forgetTy h1) (forgetTy h2) (forgetTy x2) (forgetTy x3)
 forgetTy (TAll tm x0 x1 x2) = R.TAll tm (forgetTy x0) (forgetK x1) (forgetTy x2)
 forgetTy (TExists x0 x1 x2) = R.TExists x0 (forgetK x1) (forgetTy x2)
 forgetTy (TPi tm x0 x1 x2 x3) = R.TPi tm x0 (forgetTy x1) (forgetTy x2) (forgetTy x3)
@@ -458,6 +519,22 @@ forgetCo (CoTLam tm x0 x1) = R.CoTLam tm (forgetKCo x0) (forgetCo x1)
 forgetCo (CoCoLam x0 x1 x2) = R.CoCoLam (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoFix x0 x1) = R.CoFix (forgetCo x0) (forgetCo x1)
 forgetCo (CoLet x0 x1 x2 x3) = R.CoLet (forgetTy x0) (forgetCo x1) (forgetCo x2) (forgetCo x3)
+forgetCo (CoTypeHead s x0) = R.CoTypeHead s (forgetCo x0)
+forgetCo (CoTypeHeadRep x0) = R.CoTypeHeadRep (forgetCo x0)
+forgetCo (CoRepBoxed x0) = R.CoRepBoxed (forgetCo x0)
+forgetCo (CoRepBoxedLev x0) = R.CoRepBoxedLev (forgetCo x0)
+forgetCo (CoRepTuple xs) = R.CoRepTuple (forgetCos xs)
+forgetCo (CoRepTupleNth n x0) = R.CoRepTupleNth n (forgetCo x0)
+forgetCo (CoRepSum xs) = R.CoRepSum (forgetCos xs)
+forgetCo (CoRepSumNth n x0) = R.CoRepSumNth n (forgetCo x0)
+forgetCo (CoStatePrim x0) = R.CoStatePrim (forgetCo x0)
+forgetCo (CoStatePrimDom x0) = R.CoStatePrimDom (forgetCo x0)
+forgetCo (CoUTuple xs ys) = R.CoUTuple (forgetCos xs) (forgetCos ys)
+forgetCo (CoUTupleRepNth n x0) = R.CoUTupleRepNth n (forgetCo x0)
+forgetCo (CoUTupleElemNth n x0) = R.CoUTupleElemNth n (forgetCo x0)
+forgetCo (CoUSum xs ys) = R.CoUSum (forgetCos xs) (forgetCos ys)
+forgetCo (CoUSumRepNth n x0) = R.CoUSumRepNth n (forgetCo x0)
+forgetCo (CoUSumElemNth n x0) = R.CoUSumElemNth n (forgetCo x0)
 forgetCo (CoAbsurd x0 x1 x2) = R.CoAbsurd (forgetCo x0) (forgetCo x1) (forgetCo x2)
 
 -- | Forget the finite bounds of KCo.
@@ -506,6 +583,10 @@ forgetRCo (RCoRCoInst x0 x1) = R.RCoRCoInst (forgetRCo x0) (forgetRCo x1)
 forgetRCo (RCoField x0 x1 x2 x3 x4 x5) = R.RCoField x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetRCo x5)
 forgetRCo (RCoSizeArr x0 x1) = R.RCoSizeArr (forgetCo x0) (forgetRCo x1)
 forgetRCo (RCoSizeArrCod x0) = R.RCoSizeArrCod (forgetRCo x0)
+forgetRCo (RCoUTuple rs rcos) = R.RCoUTuple (forgetTys rs) (forgetRCos rcos)
+forgetRCo (RCoUTupleElem n x0) = R.RCoUTupleElem n (forgetRCo x0)
+forgetRCo (RCoUSum rs rcos) = R.RCoUSum (forgetTys rs) (forgetRCos rcos)
+forgetRCo (RCoUSumElem n x0) = R.RCoUSumElem n (forgetRCo x0)
 
 -- | Forget the finite bounds of RArg.
 forgetRArg :: forall {s :: Scope}. RArg s -> R.RArg
@@ -603,6 +684,12 @@ forgetE ESizeInfty = R.ESizeInfty
 forgetE (ELam tm x0 x1 x2) = R.ELam tm (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (ELamR tm x0 x1 x2 x3) = R.ELamR tm x0 (forgetTy x1) (forgetTy x2) (forgetE x3)
 forgetE (EIntAdd w a b) = R.EIntAdd w (forgetE a) (forgetE b)
+forgetE (EPrimOp1 w op a) = R.EPrimOp1 w op (forgetE a)
+forgetE (EPrimOp2 w op a b) = R.EPrimOp2 w op (forgetE a) (forgetE b)
+forgetE (EUTuple rs ts es) = R.EUTuple (forgetTys rs) (forgetTys ts) (forgetEs es)
+forgetE (ECaseUTuple e r arm) = R.ECaseUTuple (forgetE e) (forgetTy r) (forgetE arm)
+forgetE (EUSum rs ts i e) = R.EUSum (forgetTys rs) (forgetTys ts) i (forgetE e)
+forgetE (ECaseUSum e r alts) = R.ECaseUSum (forgetE e) (forgetTy r) (forgetEs alts)
 forgetE (ESolo e) = R.ESolo (forgetE e)
 forgetE (ECaseSolo e arm) = R.ECaseSolo (forgetE e) (forgetE arm)
 forgetE (EApp x0 x1) = R.EApp (forgetE x0) (forgetE x1)
@@ -651,6 +738,11 @@ forgetTys (x : xs) = forgetTy x : forgetTys xs
 forgetCos :: forall {s :: Scope}. List (Co s) -> List R.Co
 forgetCos [] = []
 forgetCos (x : xs) = forgetCo x : forgetCos xs
+
+-- | Forget the finite bounds of RCos.
+forgetRCos :: forall {s :: Scope}. List (RCo s) -> List R.RCo
+forgetRCos [] = []
+forgetRCos (x : xs) = forgetRCo x : forgetRCos xs
 
 -- | Forget the finite bounds of RArgs.
 forgetRArgs :: forall {s :: Scope}. List (RArg s) -> List R.RArg
@@ -722,6 +814,11 @@ type ImageCos :: Scope -> List R.Co -> Type
 data ImageCos s raw where
     ImageCos :: Is (v :: List (Co s)) -> forgetCos v :~: raw -> ImageCos s raw
 
+-- | A scoped value that forgets to the given raw RCos.
+type ImageRCos :: Scope -> List R.RCo -> Type
+data ImageRCos s raw where
+    ImageRCos :: Is (v :: List (RCo s)) -> forgetRCos v :~: raw -> ImageRCos s raw
+
 -- | A scoped value that forgets to the given raw RArgs.
 type ImageRArgs :: Scope -> List R.RArg -> Type
 data ImageRArgs s raw where
@@ -739,13 +836,11 @@ type ScopedK d n = ImageK (Bounds d n)
 type ScopedTy d n = ImageTy (Bounds d n)
 
 -- | Select the bounded type carried by an index kind.
-indexTypeScope :: ImageK (Bounds d n) (R.KTy t) -> ImageTy (Bounds d n) t
+indexTypeScope :: ImageK (Bounds d n) (R.KTy cls t) -> ImageTy (Bounds d n) t
 indexTypeScope (ImageK (Is k) eq) = scopedIndex k eq
 
 -- | Extract the type carried by a bounded index kind.
-scopedIndex :: foreach (k :: Kind (Bounds d n)) -> forgetK k :~: R.KTy t -> ImageTy (Bounds d n) t
-scopedIndex (KTy t) Refl = ImageTy (Is t) Refl
-scopedIndex KType eq = case eq of {}
-scopedIndex (KUnboxed _) eq = case eq of {}
+scopedIndex :: foreach (k :: Kind (Bounds d n)) -> forgetK k :~: R.KTy cls t -> ImageTy (Bounds d n) t
+scopedIndex (KTy _ t) Refl = ImageTy (Is t) Refl
 scopedIndex (KFun _ _ _) eq = case eq of {}
 scopedIndex (KCoFun _ _ _) eq = case eq of {}

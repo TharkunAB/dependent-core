@@ -61,7 +61,7 @@ fieldAnnotation n pre w f ambient a =
             Refl -> case scrutineeDepth pre w of
                 Refl -> dropTyF Zero Zero pre dummy w dummy f SLNil (actTyAt n (Succ (lenSL pre)) ambient a)
   where
-    dummy = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    dummy = RANom (CoRefl TMatchability)
 
 -- | Extend the source closing substitution by all bound constructor fields.
 closeDataFields ::

@@ -52,7 +52,7 @@ selectType :: foreach (t :: Ty) (k :: Kind) -> WfResultKind sig ps k -> HasKind 
 selectType t k wrk h = Schema (TCoArr k k t t TMatchability) (KCoArr wrk wrk h h KMatchability)
 
 typeBinder :: foreach (k :: Kind) -> WfKind sig ps k -> Schema sig (EType k : ps) -> Schema sig ps
-typeBinder k wk (Schema body h) = Schema (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk h)
+typeBinder k wk (Schema body h) = Schema (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wk h)
 
 coerBinder :: foreach (k1 :: Kind) (k2 :: Kind) (l :: Ty) (r :: Ty) -> WfResultKind sig ps k1 -> WfResultKind sig ps k2 -> HasKind sig ps l k1 -> HasKind sig ps r k2 -> Schema sig (ECoer l r : ps) -> Schema sig ps
 coerBinder k1 k2 l r wrk1 wrk2 kl kr (Schema body h) = Schema (TCoArr k1 k2 l r body) (KCoArr wrk1 wrk2 kl kr h)
@@ -61,11 +61,11 @@ termBinder :: foreach (a :: Ty) -> HasKind sig ps a KType -> Schema sig (ERet a 
 termBinder a ka (Schema body h) = Schema (TPi ModeP Specified TMultMany a body) (KPi Refl KMultMany ka h)
 
 sizeSortWfResultKind :: foreach (s :: SizeSort) -> WfResultKind sig ps (sizeSortKind s)
-sizeSortWfResultKind SortSize = WRKBind (WfKTy KSize)
-sizeSortWfResultKind SortExtSize = WRKBind (WfKTy KExtSize)
+sizeSortWfResultKind SortSize = WRKBind (wfKTyLifted KSize)
+sizeSortWfResultKind SortExtSize = WRKBind (wfKTyLifted KExtSize)
 
 sizeOrdLeftWfResultKind :: foreach (rel :: SizeOrdRel) (s :: SizeSort) -> WfResultKind sig ps (sizeOrdLeftKind rel s)
-sizeOrdLeftWfResultKind SizeLt _ = WRKBind (WfKTy KSize)
+sizeOrdLeftWfResultKind SizeLt _ = WRKBind (wfKTyLifted KSize)
 sizeOrdLeftWfResultKind SizeLe s = sizeSortWfResultKind s
 
 -- | Close only the type, nominal equality, and retained term slots before the requested field.
@@ -73,21 +73,19 @@ slotSchema :: foreach (slots :: List Slot) -> SlotAt slots k f r -> WfSlots sig 
 slotSchema [] sa _ = case sa of {}
 slotSchema (SEx k : slots) sa (WfSlotsEx wk _ rest) = case sa of
     SAExTThere s -> typeBinder k wk (slotSchema slots s rest)
-    SAExUThere _ -> case wk of {}
     SAExKThere s -> typeBinder k wk (slotSchema slots s rest)
     SAExArrThere _ s -> typeBinder k wk (slotSchema slots s rest)
-    SAExKHere -> case k of
-        KTy a -> case wk of
-            WfKTy ka -> selectType a KType (WRKBind WfKType) ka
-            WfKPrimIndex -> case a of TPrim p -> selectType (TPrim p) (KUnboxed (primRep p)) WRKUnboxed KPrim
-    SAExArrHere _ -> selectType (TAll ModeP (TTm (EMatch Unmatchable)) k unitBody) KType (WRKBind WfKType) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
+    SAExKHere -> case wk of
+        WfKTy kr ka -> case k of
+            KTy (KClassVal (TTypeHead s rep)) a -> selectType a (KTy KClassSort (TTypeHead s rep)) (WRKBind (WfKTypeHead kr)) ka
+    SAExArrHere _ -> selectType (TAll ModeP (TTm (EMatch Unmatchable)) k unitBody) kType (WRKBind wfKType) (KAll (KTm TyMatch (liftedResult KMatchability) Refl) wk KMatchability)
 slotSchema (SEq k1 k2 (MkEqn l r) : slots) sa (WfSlotsEq wrk1 wrk2 kl kr _ _ _ _ rest) = case sa of
     SAEqL -> selectType l k1 wrk1 kl
     SAEqR -> selectType r k2 wrk2 kr
     SAEqThere s -> coerBinder k1 k2 l r wrk1 wrk2 kl kr (slotSchema slots s rest)
 slotSchema (SEqR (MkEqn l r) : slots) sa (WfSlotsEqR kl kr _ _ rest) = case sa of
-    SAEqLRep -> selectType l KType (WRKBind WfKType) kl
-    SAEqRRep -> selectType r KType (WRKBind WfKType) kr
+    SAEqLRep -> selectType l kType (WRKBind wfKType) kl
+    SAEqRRep -> selectType r kType (WRKBind wfKType) kr
     SAEqThereRep s -> slotSchema slots s rest
 slotSchema (SPrimField _ : slots) (SAPrimThere s) (WfSlotsPrim rest) = slotSchema slots s rest
 slotSchema (SSizeOrd rel s l r : slots) sa (WfSlotsSizeOrd kl kr _ _ rest) = case sa of
@@ -95,7 +93,7 @@ slotSchema (SSizeOrd rel s l r : slots) sa (WfSlotsSizeOrd kl kr _ _ rest) = cas
     SASizeOrdR -> selectType r (sizeSortKind s) (sizeSortWfResultKind s) kr
     SASizeOrdThere s' -> slotSchema slots s' rest
 slotSchema (SField _ f : slots) sa (WfSlotsField _ _ kf _ rest) = case sa of
-    SAFieldHere -> selectType f KType (WRKBind WfKType) kf
+    SAFieldHere -> selectType f kType (WRKBind wfKType) kf
     SAFieldThere s -> termBinder f kf (slotSchema slots s rest)
 
 -- | A projection for a type or term binder in the original constructor.
@@ -124,7 +122,6 @@ prefix sig g (SEx _ : slots) env (x : xs) kos es sa (SlotsEx kx rest) at =
             SAExKHere -> EndInputs
             SAExArrHere _ -> EndInputs
             SAExTThere s -> more s Nothing (\i r p -> at i r (SAExTThere p))
-            SAExUThere s -> more s Nothing (\i r p -> at i r (SAExUThere p))
             SAExKThere s -> more s (at Zero RNom SAExKHere) (\i r p -> at (Succ i) r (SAExKThere p))
             SAExArrThere hk s -> more s (at Zero RNom (SAExArrHere hk)) (\i r p -> at (Succ i) r (SAExArrThere hk p))
 prefix sig g (SEq _ _ (MkEqn l r) : slots) env xs (RANom c : kos) es sa (SlotsEq dc rest) at = case sa of
@@ -148,7 +145,7 @@ prefix sig g (SSizeOrd _ _ _ _ : slots) env xs (RASizeOrd _ : kos) es sa (SlotsS
     SASizeOrdL -> EndInputs
     SASizeOrdR -> EndInputs
     SASizeOrdThere s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ (Succ i)) r (SASizeOrdThere p))
-prefix sig g (SField _ f : slots) env xs kos (e : es) sa (SlotsField de rest) at = case sa of
+prefix sig g (SField _ f : slots) env xs kos (e : es) sa (SlotsField _ de rest) at = case sa of
     SAFieldHere -> EndInputs
     SAFieldThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldHere) (prefix sig g slots (ArgTy (reflect e) : env) xs kos es s rest (\i r p -> at (Succ i) r (SAFieldThere p)))
 
@@ -160,36 +157,33 @@ data Witness sig g k where
 data ValueAt (m :: EvalMode) sig g a where
     ValueAt :: foreach (e :: Expr) -> HasTypeM m sig g e a -> ValueAt m sig g a
 
--- | Check both runtime representations of an inserted term-index cast.
-indexSort :: foreach (a :: Ty) -> WfKind sig g (KTy a) -> Kind
-indexSort a wk = case wk of
-    WfKTy _ -> KType
-    WfKPrimIndex -> case a of TPrim p -> KUnboxed (primRep p)
-
-indexWitness :: foreach (g :: List Entry) (a :: Ty) (b :: Ty) (x :: Ty) (c :: Co) -> WfKind sig g (KTy a) -> WfKind sig g (KTy b) -> HasKind sig g x (KTy a) -> CoHas sig g c a b -> Maybe (Witness sig g (KTy b))
-indexWitness g a b x c wa wb kx dc =
-    if sameSort (indexSort a wa) (indexSort b wb)
-        then
-            let value = unreflectTyping g x kx
-                claim = relWkCo g dc
-                e = ECast (unreflect x) c
-             in case wb of
-                    WfKTy kb -> Just (Witness (TTm e) (KTm (TyCast value claim (relWkKind g kb)) Refl))
-                    WfKPrimIndex -> Just (Witness (TTm e) (KTm (TyCastPrim value claim) Refl))
-        else Nothing
-
--- | Compare runtime sorts before constructing the destination cast.
-sameSort :: Kind -> Kind -> Bool
-sameSort a b = case eqKind a b of
-    Just Refl -> True
-    Nothing -> False
+-- | Transport a term-index witness along a nominal type equality.
+indexWitness ::
+    foreach (g :: List Entry) (h1 :: Ty) (a :: Ty) (h2 :: Ty) (b :: Ty) (x :: Ty) (c :: Co) ->
+    WfKind sig g (KTy (KClassVal h1) a) ->
+    WfKind sig g (KTy (KClassVal h2) b) ->
+    HasKind sig g x (KTy (KClassVal h1) a) ->
+    CoHas sig g c a b ->
+    Maybe (Witness sig g (KTy (KClassVal h2) b))
+indexWitness g _ _ _ _ x c _ (WfKTy kr2 kb) kx dc =
+    let value = unreflectTyping g x kx
+        claim = relWkCo g dc
+        rt2 = RuntimeType (relWkKind g kr2) (relWkKind g kb)
+     in Just (Witness (TTm (ECast (unreflect x) c)) (KTm (TyCast value claim rt2) rt2 Refl))
 
 castWitness :: foreach (g :: List Entry) (k :: Kind) (j :: Kind) (x :: Ty) -> WfKind sig g k -> WfKind sig g j -> HasKind sig g x k -> Maybe (Projection sig g) -> Maybe (Witness sig g j)
 castWitness g k j x wa wb kx cast = case cast of
     Nothing -> eqKind k j >>=? \Refl -> Just (Witness x kx)
     Just (NomProjection (Is c) (Is2 l r) d) -> case k of
-        KTy a -> case j of
-            KTy b -> eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> indexWitness g a b x c wa wb kx d
+        KTy (KClassVal h1) a -> case j of
+            KTy (KClassVal h2) b -> eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> indexWitness g h1 a h2 b x c wa wb kx d
+            _ -> Nothing
+        KTy KClassSort _ -> case j of
+            KTy KClassSort _ -> case l of
+                TAll _ _ lk _ -> case r of
+                    TAll _ _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKType kx (KCAllDom (RCSub d))))
+                    _ -> Nothing
+                _ -> Nothing
             _ -> Nothing
         KFun _ _ _ -> case j of
             KFun _ _ _ -> case l of
@@ -205,13 +199,12 @@ castWitness g k j x wa wb kx cast = case cast of
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing
-        _ -> Nothing
     Just (RepProjection _ _ _) -> Nothing
 
 castValue :: foreach (a :: Ty) (b :: Ty) (e :: Expr) -> HasTypeM m sig g e a -> HasKind sig g b KType -> Maybe (Projection sig g) -> Maybe (ValueAt m sig g b)
 castValue a b e de _ Nothing = eqTy a b >>=? \Refl -> Just (ValueAt e de)
-castValue a b e de kb (Just (NomProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECast e c) (TyCast de d kb))
-castValue a b e de kb (Just (RepProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECastR e c) (TyCastR de d kb))
+castValue a b e de kb (Just (NomProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECast e c) (TyCast de d (liftedResult kb)))
+castValue a b e de kb (Just (RepProjection (Is c) (Is2 l r) d)) = eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just (ValueAt (ECastR e c) (TyCastR de d (liftedResult kb)))
 
 -- | A nominal coercion after transport to its destination endpoints.
 data CoAt sig g l r where

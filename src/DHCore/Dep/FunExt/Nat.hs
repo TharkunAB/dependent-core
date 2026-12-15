@@ -14,7 +14,7 @@ import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.FunExt.Tree (ConstructorTree (..))
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Sig (FieldsOf (..), Lookup (..), lookupAlgInd)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), Ty (..), reflect (..))
+import DHCore.Dep.Syntax (Expr (..), KVal, Kind (..), SlotTag (..), Ty (..), reflect (..))
 import DHCore.Dep.Typing (HasKind (..), HasType, HasTypeM (..), KArgs (..), KFields (..), SlotsOk, SlotsOkM (..))
 import Data.List.Dependent.All (All (..))
 import Data.Nat.Dependent (Nat (..))
@@ -31,16 +31,16 @@ natValueHasType ::
     HasType sig [] (natValue d n) (TCon d)
 natValueHasType Zero decl = TyCon (lookupAlgInd decl) LHere KArgsNil SlotsNil
 natValueHasType (Succ n) decl =
-    TyCon (lookupAlgInd decl) (LThere LHere) KArgsNil (SlotsField (natValueHasType n decl) SlotsNil)
+    TyCon (lookupAlgInd decl) (LThere LHere) KArgsNil (SlotsField (KCon decl) (natValueHasType n decl) SlotsNil)
 
 -- | The reflected numeral has the declared index kind in the empty context.
 natValueHasKind ::
     foreach (n :: Nat) ->
     Lookup sig d (NatDecl m d) ->
-    HasKind sig [] (reflect (natValue d n)) (KTy (TCon d))
+    HasKind sig [] (reflect (natValue d n)) (KVal (TCon d))
 natValueHasKind Zero decl = KPro (lookupAlgInd decl) KArgsNil LHere FieldsOfNil KFieldsNil
 natValueHasKind (Succ n) decl =
-    KPro (lookupAlgInd decl) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (natValueHasKind n decl) KFieldsNil)
+    KPro (lookupAlgInd decl) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KCon decl) (natValueHasKind n decl) KFieldsNil)
 
 -- | The numeral's erasure has one constructor level for zero and one for each successor.
 natValueTree :: foreach (d :: Nat) (n :: Nat) -> ConstructorTree (Succ n) (eraseE (natValue d n))

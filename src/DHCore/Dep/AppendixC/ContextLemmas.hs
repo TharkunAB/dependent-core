@@ -25,6 +25,7 @@ module DHCore.Dep.AppendixC.ContextLemmas (
     relIdem (..),
     rxWfKind (..),
     rxRuntime (..),
+    rxSomeRuntime (..),
     rxWfEntry (..),
     rxWfCtx (..),
     dropCtx (..),
@@ -39,11 +40,11 @@ module DHCore.Dep.AppendixC.ContextLemmas (
 
 import DHCore.Dep.Context (Insert (..), Is2 (..), Relax (..), insertRel, relaxAll, relaxRel)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), indexRuntime, lookupEntryWf)
-import DHCore.Dep.Rel (rxKind)
-import DHCore.Dep.Subst (SubstAt, SubstAtM (..), hitKE, hitOf, kindSubst, runtimeSubst, wfKindSubst)
+import DHCore.Dep.Rel (rxKind, rxRuntime)
+import DHCore.Dep.Subst (SubstAt, SubstAtM (..), hitKE, hitOf, kindSubst, runtimeSubst, someRuntimeSubst, wfKindSubst)
 import DHCore.Dep.Syntax (Expr, RArg, Ty (..), cohEvidence (..))
-import DHCore.Dep.Typing (Entry (..), LookupEntry, RuntimeType (..), Sig, WfKind (..), isSizeOrdPredShift, isSizeOrdPredSubst, relCtx (..), relEntry (..), shiftEntry (..), substEntry (..))
-import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)
+import DHCore.Dep.Typing (Entry (..), LookupEntry, Sig, SomeRuntimeType (..), WfKind (..), isSizeOrdPredShift, isSizeOrdPredSubst, relCtx (..), relEntry (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Weaken (kindWk, runtimeWk, someRuntimeWk, wfKindWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -100,27 +101,23 @@ relIdem g = case relaxRel (relaxAll g) of
 
 -- | Kind well-formedness is preserved under partial context relaxation.
 rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
-rxWfKind _ WfKType = WfKType
-rxWfKind _ WfKPrimIndex = WfKPrimIndex
-rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
+rxWfKind r (WfKTypeHead kr) = WfKTypeHead (rxKind r kr)
+rxWfKind r (WfKTy kr ka) = WfKTy (rxKind r kr) (rxKind r ka)
 rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
 rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWfKind (RSame r) wk2) trk
 
--- | Runtime sorts are preserved under partial context relaxation.
-rxRuntime :: Relax g g' -> RuntimeType sig g t -> RuntimeType sig g' t
-rxRuntime r (LiftedResult ka) = LiftedResult (rxKind r ka)
-rxRuntime _ PrimitiveResult = PrimitiveResult
-rxRuntime r (SoloResult ka) = SoloResult (rxKind r ka)
+-- | Existential runtime sorts are preserved under partial context relaxation.
+rxSomeRuntime :: Relax g g' -> SomeRuntimeType sig g t -> SomeRuntimeType sig g' t
+rxSomeRuntime r (SomeRuntimeType rt) = SomeRuntimeType (rxRuntime r rt)
 
 -- | An entry well-formedness proof transfers across partial context relaxation.
 rxWfEntry :: Relax g g' -> WfEntry sig g en -> WfEntry sig g' en
 rxWfEntry r (TypeEntry wk) = TypeEntry (rxWfKind r wk)
-rxWfEntry r (TermEntry ka) = TermEntry (rxRuntime r ka)
-rxWfEntry r (RetEntry ka) = RetEntry (rxRuntime r ka)
-rxWfEntry r (RelevantEntry ka) = RelevantEntry (rxRuntime r ka)
+rxWfEntry r (TermEntry ka) = TermEntry (rxSomeRuntime r ka)
+rxWfEntry r (RetEntry ka) = RetEntry (rxSomeRuntime r ka)
+rxWfEntry r (RelevantEntry ka) = RelevantEntry (rxSomeRuntime r ka)
 rxWfEntry r (NomEntry ka kb) = NomEntry (rxKind r ka) (rxKind r kb)
-rxWfEntry r (RepEntry ka kb) = RepEntry (rxKind r ka) (rxKind r kb)
-rxWfEntry _ (RepPrimEntry eq) = RepPrimEntry eq
+rxWfEntry r (RepEntry ka kb) = RepEntry (rxRuntime r ka) (rxRuntime r kb)
 rxWfEntry r (SizeOrdEntry ord kp) = SizeOrdEntry ord (rxKind r kp)
 rxWfEntry r (SizeSubEntry ka kb) = SizeSubEntry (rxKind r ka) (rxKind r kb)
 
@@ -128,7 +125,7 @@ rxWfEntry r (SizeSubEntry ka kb) = SizeSubEntry (rxKind r ka) (rxKind r kb)
 rxWfCtx :: Relax g g' -> WfCtx sig g -> WfCtx sig g'
 rxWfCtx RNil EmptyCtx = EmptyCtx
 rxWfCtx (RSame r) (ExtendCtx we wg) = ExtendCtx (rxWfEntry r we) (rxWfCtx r wg)
-rxWfCtx (RRel r) (ExtendCtx (TypeEntry wk) wg) = ExtendCtx (RelevantEntry (rxRuntime r (indexRuntime wk))) (rxWfCtx r wg)
+rxWfCtx (RRel r) (ExtendCtx (TypeEntry wk) wg) = ExtendCtx (RelevantEntry (rxSomeRuntime r (indexRuntime wk))) (rxWfCtx r wg)
 
 {- | Drop the @c@ most recent entries of a context, exposing the prefix
 context at insertion position @c@.
@@ -166,12 +163,11 @@ wfEntryWk ::
     WfEntry sig g en ->
     WfEntry sig g' (shiftEntry c en)
 wfEntryWk sig c g (EType k) ins (TypeEntry wk) = TypeEntry (wfKindWk sig c g k ins wk)
-wfEntryWk sig c g (ETerm a) ins (TermEntry ka) = TermEntry (runtimeWk sig c g a ins ka)
-wfEntryWk sig c g (ERet a) ins (RetEntry ka) = RetEntry (runtimeWk sig c g a ins ka)
-wfEntryWk sig c g (ETypeR a) ins (RelevantEntry ka) = RelevantEntry (runtimeWk sig c g a ins ka)
+wfEntryWk sig c g (ETerm a) ins (TermEntry ka) = TermEntry (someRuntimeWk sig c g a ins ka)
+wfEntryWk sig c g (ERet a) ins (RetEntry ka) = RetEntry (someRuntimeWk sig c g a ins ka)
+wfEntryWk sig c g (ETypeR a) ins (RelevantEntry ka) = RelevantEntry (someRuntimeWk sig c g a ins ka)
 wfEntryWk sig c g (ECoer a b) ins (NomEntry ka kb) = NomEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
-wfEntryWk sig c g (ECoerR a b) ins (RepEntry ka kb) = RepEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
-wfEntryWk _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+wfEntryWk sig c g (ECoerR a b) ins (RepEntry ka kb) = RepEntry (runtimeWk sig c g a ins ka) (runtimeWk sig c g b ins kb)
 wfEntryWk sig c g (ESizeOrd p) ins (SizeOrdEntry ord kp) =
     SizeOrdEntry (isSizeOrdPredShift @c ord) (kindWk sig c g p ins kp)
 wfEntryWk sig c g (ESizeSub a b) ins (SizeSubEntry ka kb) =
@@ -197,14 +193,13 @@ wfEntrySubst ::
     WfEntry sig g en ->
     WfEntry sig g' (substEntry c (cohEvidence k0 e0) en)
 wfEntrySubst sig c g g' k0 e0 (EType k) sub (TypeEntry wk) = TypeEntry (wfKindSubst sig c g g' k0 e0 k sub wk)
-wfEntrySubst sig c g g' k0 e0 (ETerm a) sub (TermEntry ka) = TermEntry (runtimeSubst sig c g g' k0 e0 a sub ka)
-wfEntrySubst sig c g g' k0 e0 (ERet a) sub (RetEntry ka) = RetEntry (runtimeSubst sig c g g' k0 e0 a sub ka)
-wfEntrySubst sig c g g' k0 e0 (ETypeR a) sub (RelevantEntry ka) = RelevantEntry (runtimeSubst sig c g g' k0 e0 a sub ka)
+wfEntrySubst sig c g g' k0 e0 (ETerm a) sub (TermEntry ka) = TermEntry (someRuntimeSubst sig c g g' k0 e0 a sub ka)
+wfEntrySubst sig c g g' k0 e0 (ERet a) sub (RetEntry ka) = RetEntry (someRuntimeSubst sig c g g' k0 e0 a sub ka)
+wfEntrySubst sig c g g' k0 e0 (ETypeR a) sub (RelevantEntry ka) = RelevantEntry (someRuntimeSubst sig c g g' k0 e0 a sub ka)
 wfEntrySubst sig c g g' k0 e0 (ECoer a b) sub (NomEntry ka kb) =
     NomEntry (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 wfEntrySubst sig c g g' k0 e0 (ECoerR a b) sub (RepEntry ka kb) =
-    RepEntry (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
-wfEntrySubst _ _ _ _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+    RepEntry (runtimeSubst sig c g g' k0 e0 a sub ka) (runtimeSubst sig c g g' k0 e0 b sub kb)
 wfEntrySubst sig c g g' k0 e0 (ESizeOrd p) sub (SizeOrdEntry ord kp) =
     SizeOrdEntry (isSizeOrdPredSubst @c @(cohEvidence k0 e0) ord) (kindSubst sig c g g' k0 e0 p sub kp)
 wfEntrySubst sig c g g' k0 e0 (ESizeSub a b) sub (SizeSubEntry ka kb) =

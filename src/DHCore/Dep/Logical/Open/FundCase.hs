@@ -93,7 +93,7 @@ litSemSubO ::
     SemSub sig rt gt (SLCons (RANom (CoRefl unitBody)) (ELit l) sl) (ETerm (TPrim (litType l)) : g)
 litSemSubO gt sl l ss = case actTyAtPrim (lenEntries gt) Zero sl (litType l) of
     Refl -> case primFromTagTag (litType l) of
-        Refl -> SSCons ss (SemHitO (HitTerm (Is (ELit l)) TyLit) LTHTerm (SPTerm (R1Base LPrimitiveResult (PVBare (Is l) Refl StarRefl))))
+        Refl -> SSCons ss (SemHitO (HitTerm (Is (ELit l)) TyLit) LTHTerm (SPTerm (R1Base (LPrimitiveResult (Is (litType l))) (PVBare (Is l) Refl StarRefl))))
 
 {- | The branch of a literal case at the literal @l@: the semantic
 substitution extended by the literal, at the same target.
@@ -172,7 +172,6 @@ fundCaseLitO sig rt ws gt g sl lvl p e r ks arms def wd ss de re ihDef ihLits =
                                         ( SLitCaseCast
                                             ( case preserveSteps sig gt ws (actEAt (lenEntries gt) Zero sl e) (ECastR (ELit l) r0) (hasTypeSubstList sig gt g sl [] e (semSubToSubOk ss) (logicalToHasType sig de)) st of
                                                 TyCastR TyLit h _ -> h
-                                                TyCastRPrim TyLit h -> h
                                             )
                                         )
                                     )

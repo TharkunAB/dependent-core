@@ -95,7 +95,7 @@ retLamsRed sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB sl body _ (RT
                     ( \(Is u) dApp ru -> case dApp of
                         TyAppR dLam _ -> case dLam of {}
                         TyApp dLam du -> case dLam of
-                            TyLam _ _ _ _ ->
+                            TyLam _ _ _ _ _ _ ->
                                 red0Expand
                                     sig
                                     rt
@@ -108,7 +108,7 @@ retLamsRed sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB sl body _ (RT
                                         bs
                                         sks
                                         skB
-                                        (SLCons (RANom (CoRefl unitBody)) u sl)
+                                        (SLCons (RANom (CoRefl TMatchability)) u sl)
                                         body
                                         (preserve sig ws (EApp lam u) dApp SBeta)
                                         (h (Is u) du ru)
@@ -152,7 +152,7 @@ fixNatRedR sig rt ws d m lNat sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s tmA
             Is lbs -> case Is (ELamR tm vis mp (TCon d) (lamsE lbs cas)) of
                 Is rawLam -> case actEAtFix Zero Zero sl a rawLam of
                     Refl -> case Is (actEAt Zero Zero sl (EFix a rawLam)) of
-                        Is f -> case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+                        Is f -> case Is (RANom (CoRefl TMatchability)) of
                             Is k -> case Is (SLCons k f sl) of
                                 Is unf -> case actEAtLamR Zero Zero unf tm vis mp (TCon d) (lamsE lbs cas) of
                                     Refl -> case actTyAtTCon Zero Zero unf d of

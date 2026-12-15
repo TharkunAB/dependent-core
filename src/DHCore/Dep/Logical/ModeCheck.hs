@@ -90,6 +90,7 @@ import DHCore.Dep.Context (
  )
 import DHCore.Dep.Logical.Universe (SmallExistsKind (..), noSmallExistsKType)
 import DHCore.Dep.Prim (PrimTy (PInt), litType (..))
+import DHCore.Dep.Prim.Ops (primOp1ArgTy (..), primOp1ResTy (..), primOp2Arg1Ty (..), primOp2Arg2Ty (..), primOp2ResTy (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (
     AlgDecl (..),
@@ -108,10 +109,15 @@ import DHCore.Dep.Step (Eq2 (..), PackedWitness (..), kindUnique)
 import DHCore.Dep.Step qualified as Step
 import DHCore.Dep.Syntax (
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     closeCoBodyTy (..),
     closeCoInftyTy (..),
     instCo (..),
@@ -123,6 +129,7 @@ import DHCore.Dep.Syntax (
     shiftTy (..),
     substParams (..),
     tConApp (..),
+    utupleAltTy (..),
  )
 import DHCore.Dep.Typing (
     AltsOkM (..),
@@ -135,12 +142,17 @@ import DHCore.Dep.Typing (
     HasTypeM (..),
     KArgs (..),
     KFields (..),
+    KRepTys (..),
+    KUTupleTys (..),
     LitBranchesM (..),
     LookupEntry,
     RCoHas,
+    RuntimeType (..),
     SizeSubHas,
     SlotsOkM (..),
     SubMultHas,
+    USumAltsOkM (..),
+    UTupleExprsOkM (..),
     WfKind (..),
     relCtx (..),
  )
@@ -245,7 +257,7 @@ data ExistsModeOk k m where
 
 -- | Decide whether existential binder kind @k@ is admissible at termination mode @m@.
 decExistsModeOk :: foreach (k :: Kind) (m :: TermMode) -> Maybe (ExistsModeOk k m)
-decExistsModeOk (KTy _) _ = Just (EMOkIdx SmallExistsIdx)
+decExistsModeOk (KTy (KClassVal _) _) _ = Just (EMOkIdx SmallExistsIdx)
 decExistsModeOk _ m = case decTermModeGe ModeP m of
     Nothing -> Nothing
     Just gP -> Just (EMOkProg gP)
@@ -255,20 +267,18 @@ noExistsTypeInLogicalMode :: ExistsModeOk KType ModeL -> Void
 noExistsTypeInLogicalMode (EMOkIdx s) = noSmallExistsKType s
 noExistsTypeInLogicalMode (EMOkProg g) = notProgGeLogical g
 
--- | Witness that a kind @k@ is not a term-index kind @KTy a@.
+-- | Witness that a kind @k@ is not a term-index kind @KTy (KClassVal h) a@.
 type NonIdxKind :: Kind -> Type
 data NonIdxKind k where
-    NIKType :: NonIdxKind KType
-    NIKUnboxed :: NonIdxKind (KUnboxed rep)
+    NIKSort :: NonIdxKind (KTy KClassSort h)
     NIKFun :: NonIdxKind (KFun m k1 k2)
     NIKCoFun :: NonIdxKind (KCoFun t1 t2 k)
 
 -- | Mode-checked kind verifying any embedded 'TTm'/'THidden' expressions at mode @m@.
 type KindModeOk :: Sig -> List Entry -> ModeCtx -> TermMode -> Kind -> Type
 data KindModeOk sig g ms m k where
-    KMType :: KindModeOk sig g ms m KType
-    KMUnboxed :: KindModeOk sig g ms m (KUnboxed rep)
-    KMTy :: TyModeOk sig g ms m a -> KindModeOk sig g ms m (KTy a)
+    KMSort :: TyModeOk sig g ms m r -> KindModeOk sig g ms m (KTy KClassSort (TTypeHead s r))
+    KMTy :: TyModeOk sig g ms m r -> TyModeOk sig g ms m a -> KindModeOk sig g ms m (KTy (KClassVal (TTypeHead s r)) a)
     KMFun ::
         TyModeOk sig g ms m mf ->
         KindModeOk sig g ms m k1 ->
@@ -315,12 +325,25 @@ data TyModeOk sig g ms m t where
     TMSizeSub :: TyModeOk sig g ms m a -> TyModeOk sig g ms m b -> TyModeOk sig g ms m (TSizeSub a b)
     TMDelayed :: TyModeOk sig g ms m mf -> TyModeOk sig g ms m i -> TyModeOk sig g ms m f -> TyModeOk sig g ms m (TDelayed s mf i f)
     TMSizeArr :: TyModeOk sig g ms m p -> TyModeOk sig g ms m b -> TyModeOk sig g ms m (TSizeArr p b)
+    TMTypeHead :: TyModeOk sig g ms m r -> TyModeOk sig g ms m (TTypeHead s r)
+    TMLevity :: TyModeOk sig g ms m TLevity
+    TMLevVal :: TyModeOk sig g ms m (TLevVal lv)
+    TMRuntimeRep :: TyModeOk sig g ms m TRuntimeRep
+    TMRepBoxed :: TyModeOk sig g ms m l -> TyModeOk sig g ms m (TRepBoxed l)
+    TMRepScalar :: TyModeOk sig g ms m (TRepScalar sr)
+    TMRepTuple :: TysModeOk sig g ms m rs -> TyModeOk sig g ms m (TRepTuple rs)
+    TMRepSum :: TysModeOk sig g ms m rs -> TyModeOk sig g ms m (TRepSum rs)
+    TMStatePrim :: TyModeOk sig g ms m s -> TyModeOk sig g ms m (TStatePrim s)
+    TMUTuple :: TysModeOk sig g ms m rs -> TysModeOk sig g ms m ts -> TyModeOk sig g ms m (TUnboxedTuple rs ts)
+    TMUSum :: TysModeOk sig g ms m rs -> TysModeOk sig g ms m ts -> TyModeOk sig g ms m (TUnboxedSum rs ts)
     TMArr ::
         TyModeOk sig g ms m mf ->
         TyModeOk sig g ms m mp ->
+        TyModeOk sig g ms m r1 ->
+        TyModeOk sig g ms m r2 ->
         TyModeOk sig g ms m a ->
         TyModeOk sig g ms m b ->
-        TyModeOk sig g ms m (TArr tm mf mp a b)
+        TyModeOk sig g ms m (TArr tm mf mp (TTypeHead s1 r1) (TTypeHead s2 r2) a b)
     TMAll ::
         TyModeOk sig g ms m mf ->
         KindModeOk sig g ms m k ->
@@ -467,8 +490,23 @@ data SoloArmModeOk sig g ms m arm r where
         SoloArmModeOk sig g ms m (ELam tm mp a body) (lowerTy b)
     SoloArmProg ::
         TermModeGe ModeP m ->
-        ModeSideOk sig g ms ModeP arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+        ModeSideOk sig g ms ModeP arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted h field r) ->
         SoloArmModeOk sig g ms m arm r
+
+-- | Mode-checked elements of an unboxed tuple at 'ModeP'.
+type UTupleModeOk :: Sig -> List Entry -> ModeCtx -> List Ty -> List Expr -> Type
+data UTupleModeOk sig g ms ts es where
+    UTMNil :: UTupleModeOk sig g ms [] []
+    UTMCons :: ModeSideOk sig g ms ModeP e t -> UTupleModeOk sig g ms ts es -> UTupleModeOk sig g ms (t : ts) (e : es)
+
+-- | Mode-checked arms of an unboxed sum case at 'ModeP'.
+type USumAltsModeOk :: Sig -> List Entry -> ModeCtx -> List Ty -> List Ty -> Ty -> Ty -> List Expr -> Type
+data USumAltsModeOk sig g ms rs ts hr r arms where
+    USAMNil :: USumAltsModeOk sig g ms [] [] hr r []
+    USAMCons ::
+        ModeSideOk sig g ms ModeP arm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType rep) hr t r) ->
+        USumAltsModeOk sig g ms rs ts hr r arms ->
+        USumAltsModeOk sig g ms (rep : rs) (t : ts) hr r (arm : arms)
 
 -- | Adjoint termination-mode side-judgment @ModeSideOk sig g ms m e a@.
 type ModeSideOk :: Sig -> List Entry -> ModeCtx -> TermMode -> Expr -> Ty -> Type
@@ -492,6 +530,33 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m a (TPrim PInt) ->
         ModeSideOk sig g ms m b (TPrim PInt) ->
         ModeSideOk sig g ms m (EIntAdd w a b) (TPrim PInt)
+    MSPrimOp1 ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP a (TPrim (primOp1ArgTy op)) ->
+        ModeSideOk sig g ms m (EPrimOp1 w op a) (TPrim (primOp1ResTy op))
+    MSPrimOp2 ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP a (TPrim (primOp2Arg1Ty op)) ->
+        ModeSideOk sig g ms ModeP b (TPrim (primOp2Arg2Ty op)) ->
+        ModeSideOk sig g ms m (EPrimOp2 w op a b) (TPrim (primOp2ResTy op))
+    MSUTuple ::
+        TermModeGe ModeP m ->
+        UTupleModeOk sig g ms ts es ->
+        ModeSideOk sig g ms m (EUTuple rs ts es) (TUnboxedTuple rs ts)
+    MSCaseUTuple ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP e (TUnboxedTuple rs ts) ->
+        ModeSideOk sig g ms ModeP arm (utupleAltTy rs ts hr r) ->
+        ModeSideOk sig g ms m (ECaseUTuple e r arm) r
+    MSUSum ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP e t ->
+        ModeSideOk sig g ms m (EUSum rs ts i e) (TUnboxedSum rs ts)
+    MSCaseUSum ::
+        TermModeGe ModeP m ->
+        ModeSideOk sig g ms ModeP e (TUnboxedSum rs ts) ->
+        USumAltsModeOk sig g ms rs ts hr r arms ->
+        ModeSideOk sig g ms m (ECaseUSum e r arms) r
     MSLit :: ModeSideOk sig g ms m (ELit l) (TPrim (litType l))
     MSSize0 :: TermModeGe ModeP m -> ModeSideOk sig g ms m ESize0 TSize
     MSSizeUp :: TermModeGe ModeP m -> ModeSideOk sig g ms ModeP i TSize -> ModeSideOk sig g ms m (ESizeUp i) TSize
@@ -503,8 +568,10 @@ data ModeSideOk sig g ms m e a where
     MSSizeFin :: TermModeGe ModeP m -> ModeSideOk sig g ms ModeP i TSize -> ModeSideOk sig g ms m (ESizeFin i) TExtSize
     MSSizeInfty :: TermModeGe ModeP m -> ModeSideOk sig g ms m ESizeInfty TExtSize
     MSLam ::
+        HasKind sig g a (KTy KClassSort (TTypeHead s1 r1)) ->
+        RuntimeType sig g (TTypeHead s2 r2) (lowerTy b) ->
         ModeSideOk sig (ETerm a : g) (tm : ms) tm body b ->
-        ModeSideOk sig g ms m (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        ModeSideOk sig g ms m (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp (TTypeHead s1 r1) (TTypeHead s2 r2) a (lowerTy b))
     MSLamR ::
         ModeSideOk sig (ERet a : g) (tm : ms) tm body b ->
         ModeSideOk sig g ms m (ELamR tm vis mp a body) (mkRetFun tm vis mp a b)
@@ -513,7 +580,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (ETLam tm k body) (TAll tm (TTm (EMatch Unmatchable)) k b)
     MSApp ::
         TermModeGe tm m ->
-        ModeSideOk sig g ms m f (TArr tm mf mp a b) ->
+        ModeSideOk sig g ms m f (TArr tm mf mp h1 h2 a b) ->
         ModeSideOk sig g ms tm arg a ->
         ModeSideOk sig g ms m (EApp f arg) b
     MSAppR ::
@@ -652,14 +719,14 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r
     MSDelay ::
         TermModeGe ModeP m ->
-        HasKind sig g f (KFun mf (KTy TSize) KType) ->
+        HasKind sig g f (KFun mf (KVal TSize) KType) ->
         ModeSideOk
             sig
             g
             ms
             ModeP
             body
-            (TAll tm mfa (KTy TSize) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero)))) ->
+            (TAll tm mfa (KVal TSize) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero)))) ->
         ModeSideOk sig g ms m (EDelay s i f body) (TDelayed s mf i f)
     MSForce ::
         TermModeGe ModeP m ->
@@ -672,7 +739,7 @@ data ModeSideOk sig g ms m e a where
         ModeSideOk sig g ms m (ECoerceSize e sc) b
     MSCloseCo ::
         TermModeGe ModeP m ->
-        ModeSideOk sig (EType (KTy TSize) : g) (ModeP : ms) ModeP body (closeCoBodyTy tgt) ->
+        ModeSideOk sig (EType (KVal TSize) : g) (ModeP : ms) ModeP body (closeCoBodyTy tgt) ->
         ModeSideOk sig g ms m (ECloseCo tgt body) (closeCoInftyTy tgt)
     MSSizeOrdLam ::
         TermModeGe ModeP m ->
@@ -732,11 +799,14 @@ checkKindModeOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (k :: Kind) ->
     WfKind sig g k ->
     Maybe (KindModeOk sig g ms m k)
-checkKindModeOk _ _ _ _ KType WfKType = Just KMType
-checkKindModeOk _ _ _ _ (KTy (TPrim _)) WfKPrimIndex = Just (KMTy TMPrim)
-checkKindModeOk sig g ms m (KTy a) (WfKTy ka) = case checkTyModeOk sig g ms m a ka of
+checkKindModeOk sig g ms m (KTy KClassSort (TTypeHead _ r)) (WfKTypeHead kr) = case checkTyModeOk sig g ms m r kr of
     Nothing -> Nothing
-    Just ma -> Just (KMTy ma)
+    Just mr -> Just (KMSort mr)
+checkKindModeOk sig g ms m (KTy (KClassVal (TTypeHead _ r)) a) (WfKTy kr ka) = case checkTyModeOk sig g ms m r kr of
+    Nothing -> Nothing
+    Just mr -> case checkTyModeOk sig g ms m a ka of
+        Nothing -> Nothing
+        Just ma -> Just (KMTy mr ma)
 checkKindModeOk sig g ms m (KFun mf k1 k2) (WfKFun kmf wk1 wk2 _) = case checkTyModeOk sig g ms m mf kmf of
     Nothing -> Nothing
     Just mmf -> case checkKindModeOk sig g ms m k1 wk1 of
@@ -781,6 +851,39 @@ Verifies every embedded 'TTm' or 'THidden' expression at mode @m@ in
 @relCtx g@, every index variable at mode @xm >= m@, and every 'TExists'
 binder via 'ExistsModeOk'.
 -}
+checkKRepTysModeOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (rs :: List Ty) ->
+    KRepTys sig g rs ->
+    Maybe (TysModeOk sig g ms m rs)
+checkKRepTysModeOk _ _ _ _ [] KRepTysNil = Just TMsNil
+checkKRepTysModeOk sig g ms m (r : rs) (KRepTysCons kr rest) = case checkTyModeOk sig g ms m r kr of
+    Nothing -> Nothing
+    Just mr -> case checkKRepTysModeOk sig g ms m rs rest of
+        Nothing -> Nothing
+        Just mrs -> Just (TMsCons mr mrs)
+
+checkKUTupleRepsModeOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (rs :: List Ty) (ts :: List Ty) ->
+    KUTupleTys sig g rs ts ->
+    Maybe (TysModeOk sig g ms m rs)
+checkKUTupleRepsModeOk _ _ _ _ [] [] KUTupleTysNil = Just TMsNil
+checkKUTupleRepsModeOk sig g ms m (r : rs) (_ : ts) (KUTupleTysCons kr _ rest) = case checkTyModeOk sig g ms m r kr of
+    Nothing -> Nothing
+    Just mr -> case checkKUTupleRepsModeOk sig g ms m rs ts rest of
+        Nothing -> Nothing
+        Just mrs -> Just (TMsCons mr mrs)
+
+checkKUTupleTysModeOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (rs :: List Ty) (ts :: List Ty) ->
+    KUTupleTys sig g rs ts ->
+    Maybe (TysModeOk sig g ms m ts)
+checkKUTupleTysModeOk _ _ _ _ [] [] KUTupleTysNil = Just TMsNil
+checkKUTupleTysModeOk sig g ms m (_ : rs) (t : ts) (KUTupleTysCons _ kt rest) = case checkTyModeOk sig g ms m t kt of
+    Nothing -> Nothing
+    Just mt -> case checkKUTupleTysModeOk sig g ms m rs ts rest of
+        Nothing -> Nothing
+        Just mts -> Just (TMsCons mt mts)
+
 checkTyModeOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (t :: Ty) ->
     HasKind sig g t k ->
@@ -788,11 +891,10 @@ checkTyModeOk ::
 checkTyModeOk sig g ms m (TVar x) dk = case dk of
     KVarT l -> case kindOfD sig g (TVar x) (KVarT l) of
         Is k -> case k of
-            KType -> Just (TMVarType l NIKType)
-            KUnboxed _ -> Just (TMVarType l NIKUnboxed)
+            KTy KClassSort _ -> Just (TMVarType l NIKSort)
             KFun _ _ _ -> Just (TMVarType l NIKFun)
             KCoFun _ _ _ -> Just (TMVarType l NIKCoFun)
-            KTy _ -> case checkVarMode ms x m of
+            KTy (KClassVal _) _ -> case checkVarMode ms x m of
                 Nothing -> Nothing
                 Just (MkCheckedVarMode lm gxm) -> Just (TMVarIdx lm gxm)
     KVarTR _ -> case checkVarMode ms x m of
@@ -870,33 +972,49 @@ checkTyModeOk sig g ms m (TSizeArr p b) (KSizeArr kp kb) = case checkTyModeOk si
     Just mp -> case checkTyModeOk sig g ms m b kb of
         Nothing -> Nothing
         Just mb -> Just (TMSizeArr mp mb)
-checkTyModeOk sig g ms m (TArr _ mf mp a b) dk = case dk of
-    KArr kmf kmp ka kb -> case checkTyModeOk sig g ms m mf kmf of
+checkTyModeOk sig g ms m (TTypeHead _ r) (KTypeHead kr) = case checkTyModeOk sig g ms m r kr of
+    Nothing -> Nothing
+    Just mr -> Just (TMTypeHead mr)
+checkTyModeOk _ _ _ _ TLevity KLevity = Just TMLevity
+checkTyModeOk _ _ _ _ (TLevVal _) KLevVal = Just TMLevVal
+checkTyModeOk _ _ _ _ TRuntimeRep KRuntimeRep = Just TMRuntimeRep
+checkTyModeOk sig g ms m (TRepBoxed l) (KRepBoxed kl) = case checkTyModeOk sig g ms m l kl of
+    Nothing -> Nothing
+    Just ml -> Just (TMRepBoxed ml)
+checkTyModeOk _ _ _ _ (TRepScalar _) KRepScalar = Just TMRepScalar
+checkTyModeOk sig g ms m (TRepTuple rs) (KRepTuple krs) = case checkKRepTysModeOk sig g ms m rs krs of
+    Nothing -> Nothing
+    Just mrs -> Just (TMRepTuple mrs)
+checkTyModeOk sig g ms m (TRepSum rs) (KRepSum krs) = case checkKRepTysModeOk sig g ms m rs krs of
+    Nothing -> Nothing
+    Just mrs -> Just (TMRepSum mrs)
+checkTyModeOk sig g ms m (TStatePrim s) (KStatePrim ks) = case checkTyModeOk sig g ms m s ks of
+    Nothing -> Nothing
+    Just msOk -> Just (TMStatePrim msOk)
+checkTyModeOk sig g ms m (TUnboxedTuple rs ts) (KUTuple kuts) = case checkKUTupleRepsModeOk sig g ms m rs ts kuts of
+    Nothing -> Nothing
+    Just mrs -> case checkKUTupleTysModeOk sig g ms m rs ts kuts of
+        Nothing -> Nothing
+        Just mts -> Just (TMUTuple mrs mts)
+checkTyModeOk sig g ms m (TUnboxedSum rs ts) (KUSum kuts) = case checkKUTupleRepsModeOk sig g ms m rs ts kuts of
+    Nothing -> Nothing
+    Just mrs -> case checkKUTupleTysModeOk sig g ms m rs ts kuts of
+        Nothing -> Nothing
+        Just mts -> Just (TMUSum mrs mts)
+checkTyModeOk sig g ms m (TArr _ mf mp (TTypeHead _ r1) (TTypeHead _ r2) a b) (KArr kmf kmp kr1 kr2 ka kb) =
+    case checkTyModeOk sig g ms m mf kmf of
         Nothing -> Nothing
         Just mmf -> case checkTyModeOk sig g ms m mp kmp of
             Nothing -> Nothing
-            Just mmp -> case checkTyModeOk sig g ms m a ka of
+            Just mmp -> case checkTyModeOk sig g ms m r1 kr1 of
                 Nothing -> Nothing
-                Just ma -> case checkTyModeOk sig g ms m b kb of
+                Just mr1 -> case checkTyModeOk sig g ms m r2 kr2 of
                     Nothing -> Nothing
-                    Just mb -> Just (TMArr mmf mmp ma mb)
-    KArrPrim kmf kmp ka -> case checkTyModeOk sig g ms m mf kmf of
-        Nothing -> Nothing
-        Just mmf -> case checkTyModeOk sig g ms m mp kmp of
-            Nothing -> Nothing
-            Just mmp -> case checkTyModeOk sig g ms m a ka of
-                Nothing -> Nothing
-                Just ma -> Just (TMArr mmf mmp ma TMPrim)
-    KArrSolo kmf kmp ka kf -> case b of
-        TSolo field -> case checkTyModeOk sig g ms m mf kmf of
-            Nothing -> Nothing
-            Just mmf -> case checkTyModeOk sig g ms m mp kmp of
-                Nothing -> Nothing
-                Just mmp -> case checkTyModeOk sig g ms m a ka of
-                    Nothing -> Nothing
-                    Just ma -> case checkTyModeOk sig g ms m field kf of
+                    Just mr2 -> case checkTyModeOk sig g ms m a ka of
                         Nothing -> Nothing
-                        Just mfield -> Just (TMArr mmf mmp ma (TMSolo mfield))
+                        Just ma -> case checkTyModeOk sig g ms m b kb of
+                            Nothing -> Nothing
+                            Just mb -> Just (TMArr mmf mmp mr1 mr2 ma mb)
 checkTyModeOk sig g ms m (TAll _ mf k b) (KAll kmf wk kb) = case checkTyModeOk sig g ms m mf kmf of
     Nothing -> Nothing
     Just mmf -> case checkKindModeOk sig g ms m k wk of
@@ -980,7 +1098,7 @@ checkSlotsModeOk sig g ms m (SPrimField _ : slots) (e : es) (SlotsPrim de rest) 
     Just me -> case checkSlotsModeOk sig g ms m slots es rest of
         Nothing -> Nothing
         Just r -> Just (SMPrim me r)
-checkSlotsModeOk sig g ms m (SField _ _ : slots) (e : es) (SlotsField de rest) = case checkModeSideOkM sig g ms m e de of
+checkSlotsModeOk sig g ms m (SField _ _ : slots) (e : es) (SlotsField _ de rest) = case checkModeSideOkM sig g ms m e de of
     Nothing -> Nothing
     Just me -> case checkSlotsModeOk sig g ms m slots es rest of
         Nothing -> Nothing
@@ -1026,14 +1144,14 @@ checkAltArmModeOk sig g ms m (SSizeOrd _ _ _ _ : slots) alt dAlt = case alt of
     _ -> checkAltArmProg sig g ms m alt dAlt
 checkAltArmModeOk sig g ms m (SPrimField _ : slots) alt dAlt = case alt of
     ELam _ _ a body -> case dAlt of
-        TyLam _ _ db _ ->
+        TyLam _ _ _ db _ _ ->
             case checkAltArmModeOk sig (ETerm a : g) (m : ms) m slots body db of
                 Nothing -> Nothing
                 Just r -> Just (AltArmPrim r)
     _ -> checkAltArmProg sig g ms m alt dAlt
 checkAltArmModeOk sig g ms m (SField _ _ : slots) alt dAlt = case alt of
     ELam _ _ a body -> case dAlt of
-        TyLam _ _ db _ ->
+        TyLam _ _ _ db _ _ ->
             case checkAltArmModeOk sig (ETerm a : g) (m : ms) m slots body db of
                 Nothing -> Nothing
                 Just r -> Just (AltArmField r)
@@ -1129,11 +1247,11 @@ checkLitBranchesModeOk sig g ms m (arm : arms) (LBCons dArm rest) =
 -- | Check a 'ECaseSolo' arm, peeling its field lambda at ambient mode @m@.
 checkSoloArmModeOk ::
     foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (m :: TermMode) (arm :: Expr) ->
-    HasTypeM em sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+    HasTypeM em sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q TypeHeadLifted h field r) ->
     Maybe (SoloArmModeOk sig g ms m arm r)
 checkSoloArmModeOk sig g ms m arm dArm = case arm of
     ELam _ _ a body -> case dArm of
-        TyLam _ _ db _ ->
+        TyLam _ _ _ db _ _ ->
             case checkModeSideOkM sig (ETerm a : g) (m : ms) m body db of
                 Nothing -> Nothing
                 Just mb -> Just (SoloArmLam mb)
@@ -1142,6 +1260,28 @@ checkSoloArmModeOk sig g ms m arm dArm = case arm of
         Just gP -> case checkModeSideOkM sig g ms ModeP arm dArm of
             Nothing -> Nothing
             Just ma -> Just (SoloArmProg gP ma)
+
+checkUTupleModeOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (es :: List Expr) ->
+    UTupleExprsOkM em sig g rs ts es ->
+    Maybe (UTupleModeOk sig g ms ts es)
+checkUTupleModeOk _ _ _ [] UTupleNil = Just UTMNil
+checkUTupleModeOk sig g ms (e : es) (UTupleCons _ _ de rest) = case checkModeSideOkM sig g ms ModeP e de of
+    Nothing -> Nothing
+    Just me -> case checkUTupleModeOk sig g ms es rest of
+        Nothing -> Nothing
+        Just mrest -> Just (UTMCons me mrest)
+
+checkUSumAltsModeOk ::
+    foreach (sig :: Sig) (g :: List Entry) (ms :: ModeCtx) (arms :: List Expr) ->
+    USumAltsOkM em sig g rs ts hr r arms ->
+    Maybe (USumAltsModeOk sig g ms rs ts hr r arms)
+checkUSumAltsModeOk _ _ _ [] USumAltsNil = Just USAMNil
+checkUSumAltsModeOk sig g ms (arm : arms) (USumAltsCons da rest) = case checkModeSideOkM sig g ms ModeP arm da of
+    Nothing -> Nothing
+    Just ma -> case checkUSumAltsModeOk sig g ms arms rest of
+        Nothing -> Nothing
+        Just mrest -> Just (USAMCons ma mrest)
 
 -- | Single-pass termination-mode checker driven structurally by 'HasTypeM'.
 checkModeSideOkM ::
@@ -1181,6 +1321,48 @@ checkModeSideOkM sig g ms m e d = case e of
             Just ma -> case checkModeSideOkM sig g ms m b db of
                 Nothing -> Nothing
                 Just mb -> Just (MSIntAdd ma mb)
+    EPrimOp1 _ _ a -> case d of
+        TyPrimOp1 da -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkModeSideOkM sig g ms ModeP a da of
+                Nothing -> Nothing
+                Just ma -> Just (MSPrimOp1 gP ma)
+    EPrimOp2 _ _ a b -> case d of
+        TyPrimOp2 da db -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkModeSideOkM sig g ms ModeP a da of
+                Nothing -> Nothing
+                Just ma -> case checkModeSideOkM sig g ms ModeP b db of
+                    Nothing -> Nothing
+                    Just mb -> Just (MSPrimOp2 gP ma mb)
+    EUTuple _ _ es -> case d of
+        TyUTuple dus -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkUTupleModeOk sig g ms es dus of
+                Nothing -> Nothing
+                Just mus -> Just (MSUTuple gP mus)
+    ECaseUTuple e0 _ arm -> case d of
+        TyCaseUTuple de _ _ darm -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkModeSideOkM sig g ms ModeP e0 de of
+                Nothing -> Nothing
+                Just me -> case checkModeSideOkM sig g ms ModeP arm darm of
+                    Nothing -> Nothing
+                    Just marm -> Just (MSCaseUTuple gP me marm)
+    EUSum _ _ _ e0 -> case d of
+        TyUSum _ _ de -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkModeSideOkM sig g ms ModeP e0 de of
+                Nothing -> Nothing
+                Just me -> Just (MSUSum gP me)
+    ECaseUSum e0 _ arms -> case d of
+        TyCaseUSum de _ _ darms -> case decTermModeGe ModeP m of
+            Nothing -> Nothing
+            Just gP -> case checkModeSideOkM sig g ms ModeP e0 de of
+                Nothing -> Nothing
+                Just me -> case checkUSumAltsModeOk sig g ms arms darms of
+                    Nothing -> Nothing
+                    Just marms -> Just (MSCaseUSum gP me marms)
     ELit _ -> case d of TyLit -> Just MSLit
     ESize0 -> case d of
         TySize0 -> case decTermModeGe ModeP m of
@@ -1211,9 +1393,9 @@ checkModeSideOkM sig g ms m e d = case e of
             Nothing -> Nothing
             Just gP -> Just (MSSizeInfty gP)
     ELam tm _ a body -> case d of
-        TyLam _ _ db _ -> case checkModeSideOkM sig (ETerm a : g) (tm : ms) tm body db of
+        TyLam _ _ ka db _ rt -> case checkModeSideOkM sig (ETerm a : g) (tm : ms) tm body db of
             Nothing -> Nothing
-            Just mb -> Just (MSLam mb)
+            Just mb -> Just (MSLam ka rt mb)
     ELamR tm _ _ a body -> case d of
         TyLamR _ _ _ db -> case checkModeSideOkM sig (ERet a : g) (tm : ms) tm body db of
             Nothing -> Nothing
@@ -1268,20 +1450,8 @@ checkModeSideOkM sig g ms m e d = case e of
         TyCast de co _ -> case checkModeSideOkM sig g ms m e0 de of
             Nothing -> Nothing
             Just me -> Just (MSCast co me)
-        TyCastPrim de co -> case checkModeSideOkM sig g ms m e0 de of
-            Nothing -> Nothing
-            Just me -> Just (MSCast co me)
-        TyCastSolo de co _ -> case checkModeSideOkM sig g ms m e0 de of
-            Nothing -> Nothing
-            Just me -> Just (MSCast co me)
     ECastR e0 _ -> case d of
         TyCastR de rco _ -> case checkModeSideOkM sig g ms m e0 de of
-            Nothing -> Nothing
-            Just me -> Just (MSCastR rco me)
-        TyCastRPrim de rco -> case checkModeSideOkM sig g ms m e0 de of
-            Nothing -> Nothing
-            Just me -> Just (MSCastR rco me)
-        TyCastRSolo de rco _ -> case checkModeSideOkM sig g ms m e0 de of
             Nothing -> Nothing
             Just me -> Just (MSCastR rco me)
     ESubMult e0 _ -> case d of
@@ -1461,7 +1631,7 @@ checkModeSideOkM sig g ms m e d = case e of
     ECloseCo _ body -> case d of
         TyCloseCo _ db -> case decTermModeGe ModeP m of
             Nothing -> Nothing
-            Just gP -> case checkModeSideOkM sig (EType (KTy TSize) : g) (ModeP : ms) ModeP body db of
+            Just gP -> case checkModeSideOkM sig (EType (KVal TSize) : g) (ModeP : ms) ModeP body db of
                 Nothing -> Nothing
                 Just mb -> Just (MSCloseCo gP mb)
     ESizeOrdLam p body -> case d of
@@ -1552,13 +1722,22 @@ modeSideTyEq TyMultOne MSMultOne = Refl
 modeSideTyEq TyMultMany MSMultMany = Refl
 modeSideTyEq (TyMultMul _ _) (MSMultMul _ _) = Refl
 modeSideTyEq (TyIntAdd _ _) (MSIntAdd _ _) = Refl
+modeSideTyEq (TyPrimOp1 _) (MSPrimOp1 _ _) = Refl
+modeSideTyEq (TyPrimOp2 _ _) (MSPrimOp2 _ _ _) = Refl
+modeSideTyEq (TyUTuple _) (MSUTuple _ _) = Refl
+modeSideTyEq (TyCaseUTuple _ _ _ _) (MSCaseUTuple _ _ _) = Refl
+modeSideTyEq (TyUSum _ _ _) (MSUSum _ _) = Refl
+modeSideTyEq (TyCaseUSum _ _ _ _) (MSCaseUSum _ _ _) = Refl
 modeSideTyEq TyLit MSLit = Refl
 modeSideTyEq TySize0 (MSSize0 _) = Refl
 modeSideTyEq (TySizeUp _) (MSSizeUp _ _) = Refl
 modeSideTyEq (TySizeMax _ _) (MSSizeMax _ _ _) = Refl
 modeSideTyEq (TySizeFin _) (MSSizeFin _ _) = Refl
 modeSideTyEq TySizeInfty (MSSizeInfty _) = Refl
-modeSideTyEq (TyLam _ _ db1 _) (MSLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
+modeSideTyEq (TyLam _ _ ka1 db1 _ (RuntimeType _ kb1)) (MSLam ka2 (RuntimeType _ kb2) mb2) =
+    case kindUnique ka1 ka2 of
+        Refl -> case modeSideTyEq db1 mb2 of
+            Refl -> case kindUnique kb1 kb2 of Refl -> Refl
 modeSideTyEq (TyLamR _ _ _ db1) (MSLamR mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
 modeSideTyEq (TyTLam _ _ db1) (MSTLam mb2) = case modeSideTyEq db1 mb2 of Refl -> Refl
 modeSideTyEq (TyApp df1 _) (MSApp _ mf2 _) = case modeSideTyEq df1 mf2 of Refl -> Refl
@@ -1574,17 +1753,13 @@ modeSideTyEq (TyCoLamR _ _ _ db1) (MSCoLamR mb2) = case modeSideTyEq db1 mb2 of 
 modeSideTyEq (TyCoApp df1 _) (MSCoApp mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
 modeSideTyEq (TyCoAppR df1 _) (MSCoAppR mf2) = case modeSideTyEq df1 mf2 of Refl -> Refl
 modeSideTyEq (TyCast _ co1 _) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
-modeSideTyEq (TyCastPrim _ co1) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
-modeSideTyEq (TyCastSolo _ co1 _) (MSCast co2 _) = case coUnique co1 co2 of CoEndsEq _ eq -> eq
 modeSideTyEq (TyCastR _ rco1 _) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-modeSideTyEq (TyCastRPrim _ rco1) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
-modeSideTyEq (TyCastRSolo _ rco1 _) (MSCastR rco2 _) = case rcoUnique rco1 rco2 of CoEndsEq _ eq -> eq
 modeSideTyEq (TySubMult _ sc1) (MSSubMult sc2 _) = case subMultUnique sc1 sc2 of CoEndsEq _ eq -> eq
 modeSideTyEq (TyCon _ _ _ _) (MSCon _ _ _ _ _) = Refl
 modeSideTyEq (TySolo _ de1) (MSSolo me2) = case modeSideTyEq de1 me2 of Refl -> Refl
 modeSideTyEq (TyCaseSolo _ _ da1 _) (MSCaseSolo _ sarm2) = case sarm2 of
     SoloArmLam mb2 -> case da1 of
-        TyLam _ _ db1 _ -> case modeSideTyEq db1 mb2 of Refl -> Refl
+        TyLam _ _ _ db1 _ _ -> case modeSideTyEq db1 mb2 of Refl -> Refl
     SoloArmProg _ ma2 -> case modeSideTyEq da1 ma2 of Refl -> Refl
 modeSideTyEq (TyCaseMatch _ _ _ _) (MSCaseMatch _ _ _) = Refl
 modeSideTyEq (TyCaseLit _ _ _ _ _) (MSCaseLit _ _ _) = Refl

@@ -18,6 +18,7 @@ module DHCore.Dep.AlmostDevoid (
     DevoidCos (..),
     DevoidKCo (..),
     DevoidRCo (..),
+    DevoidRCos (..),
     DevoidRArg (..),
     DevoidRArgs (..),
     AlmostDevoidZero,
@@ -30,30 +31,35 @@ module DHCore.Dep.AlmostDevoid (
     devoidCosEmpty,
     devoidKEmpty,
     devoidREmpty,
+    devoidRCosEmpty,
     devoidRArgEmpty,
     devoidRArgsEmpty,
     devoidUnion,
     devoidCosUnion,
     devoidKUnion,
     devoidRUnion,
+    devoidRCosUnion,
     devoidRArgUnion,
     devoidRArgsUnion,
     devoidShift,
     devoidCosShift,
     devoidKShift,
     devoidRShift,
+    devoidRCosShift,
     devoidRArgShift,
     devoidRArgsShift,
     devoidShiftWith,
     devoidCosShiftWith,
     devoidKShiftWith,
     devoidRShiftWith,
+    devoidRCosShiftWith,
     devoidRArgShiftWith,
     devoidRArgsShiftWith,
     devoidUnshift,
     devoidCosUnshift,
     devoidKUnshift,
     devoidRUnshift,
+    devoidRCosUnshift,
     devoidRArgUnshift,
     devoidRArgsUnshift,
     replCoShift,
@@ -64,12 +70,14 @@ module DHCore.Dep.AlmostDevoid (
     devoidCosSubst,
     devoidKSubst,
     devoidRSubst,
+    devoidRCosSubst,
     devoidRArgSubst,
     devoidRArgsSubst,
     devoidDec,
     devoidCosDec,
     devoidKDec,
     devoidRDec,
+    devoidRCosDec,
     devoidRArgDec,
     devoidRArgsDec,
 ) where
@@ -115,6 +123,7 @@ import DHCore.Dep.Syntax (
     shiftRArg (..),
     shiftRArgs (..),
     shiftRCo (..),
+    shiftRCos (..),
     shiftRepl (..),
     substCo (..),
     substCoVar (..),
@@ -124,6 +133,7 @@ import DHCore.Dep.Syntax (
     substRArgs (..),
     substRCo (..),
     substRCoVar (..),
+    substRCos (..),
  )
 import DHCore.Dep.Syntax.Desc (toDescE (..), toDescRepl (..), toDescTy (..))
 import DHCore.Dep.Syntax.DescLaws (toShiftE, toShiftRepl, toShiftTy, toSubstE, toSubstTy)
@@ -237,6 +247,22 @@ data DevoidCo m co where
     DCSizeArr :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeArr c1 c2)
     DCSizeArrDom :: DevoidRCo m rco -> DevoidCo m (CoSizeArrDom rco)
     DCSizeArrCod :: DevoidCo m co -> DevoidCo m (CoSizeArrCod co)
+    DCTypeHead :: DevoidCo m co -> DevoidCo m (CoTypeHead s co)
+    DCTypeHeadRep :: DevoidCo m co -> DevoidCo m (CoTypeHeadRep co)
+    DCRepBoxed :: DevoidCo m co -> DevoidCo m (CoRepBoxed co)
+    DCRepBoxedLev :: DevoidCo m co -> DevoidCo m (CoRepBoxedLev co)
+    DCRepTuple :: DevoidCos m cs -> DevoidCo m (CoRepTuple cs)
+    DCRepTupleNth :: DevoidCo m co -> DevoidCo m (CoRepTupleNth n co)
+    DCRepSum :: DevoidCos m cs -> DevoidCo m (CoRepSum cs)
+    DCRepSumNth :: DevoidCo m co -> DevoidCo m (CoRepSumNth n co)
+    DCStatePrim :: DevoidCo m co -> DevoidCo m (CoStatePrim co)
+    DCStatePrimDom :: DevoidCo m co -> DevoidCo m (CoStatePrimDom co)
+    DCUTuple :: DevoidCos m cs1 -> DevoidCos m cs2 -> DevoidCo m (CoUTuple cs1 cs2)
+    DCUTupleRepNth :: DevoidCo m co -> DevoidCo m (CoUTupleRepNth n co)
+    DCUTupleElemNth :: DevoidCo m co -> DevoidCo m (CoUTupleElemNth n co)
+    DCUSum :: DevoidCos m cs1 -> DevoidCos m cs2 -> DevoidCo m (CoUSum cs1 cs2)
+    DCUSumRepNth :: DevoidCo m co -> DevoidCo m (CoUSumRepNth n co)
+    DCUSumElemNth :: DevoidCo m co -> DevoidCo m (CoUSumElemNth n co)
 
 -- | 'DevoidCo' on each coercion of a list.
 type DevoidCos :: List Bool -> List Co -> Type
@@ -292,6 +318,16 @@ data DevoidRCo m rco where
     DRCField :: DevoidRArgs m kos -> DevoidRCo m rco -> DevoidRCo m (RCoField j k xs kos es rco)
     DRCSizeArr :: DevoidCo m c1 -> DevoidRCo m r2 -> DevoidRCo m (RCoSizeArr c1 r2)
     DRCSizeArrCod :: DevoidRCo m rco -> DevoidRCo m (RCoSizeArrCod rco)
+    DRCUTuple :: DevoidRCos m rcos -> DevoidRCo m (RCoUTuple rs rcos)
+    DRCUTupleElem :: DevoidRCo m rco -> DevoidRCo m (RCoUTupleElem n rco)
+    DRCUSum :: DevoidRCos m rcos -> DevoidRCo m (RCoUSum rs rcos)
+    DRCUSumElem :: DevoidRCo m rco -> DevoidRCo m (RCoUSumElem n rco)
+
+-- | 'DevoidRCo' on each representational coercion of a list.
+type DevoidRCos :: List Bool -> List RCo -> Type
+data DevoidRCos m rs where
+    DRCsNil :: DevoidRCos m []
+    DRCsCons :: DevoidRCo m r -> DevoidRCos m rs -> DevoidRCos m (r : rs)
 
 -- | 'DevoidCo' / 'DevoidRCo' on one role-tagged argument.
 type DevoidRArg :: List Bool -> RArg -> Type
@@ -391,6 +427,22 @@ devoidAllFalse m (CoDelayedFn rco) af = DCDelayedFn (devoidRAllFalse m rco af)
 devoidAllFalse m (CoSizeArr c1 c2) af = DCSizeArr (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
 devoidAllFalse m (CoSizeArrDom rco) af = DCSizeArrDom (devoidRAllFalse m rco af)
 devoidAllFalse m (CoSizeArrCod co) af = DCSizeArrCod (devoidAllFalse m co af)
+devoidAllFalse m (CoTypeHead _ co) af = DCTypeHead (devoidAllFalse m co af)
+devoidAllFalse m (CoTypeHeadRep co) af = DCTypeHeadRep (devoidAllFalse m co af)
+devoidAllFalse m (CoRepBoxed co) af = DCRepBoxed (devoidAllFalse m co af)
+devoidAllFalse m (CoRepBoxedLev co) af = DCRepBoxedLev (devoidAllFalse m co af)
+devoidAllFalse m (CoRepTupleNth _ co) af = DCRepTupleNth (devoidAllFalse m co af)
+devoidAllFalse m (CoRepSumNth _ co) af = DCRepSumNth (devoidAllFalse m co af)
+devoidAllFalse m (CoStatePrim co) af = DCStatePrim (devoidAllFalse m co af)
+devoidAllFalse m (CoStatePrimDom co) af = DCStatePrimDom (devoidAllFalse m co af)
+devoidAllFalse m (CoUTupleRepNth _ co) af = DCUTupleRepNth (devoidAllFalse m co af)
+devoidAllFalse m (CoUTupleElemNth _ co) af = DCUTupleElemNth (devoidAllFalse m co af)
+devoidAllFalse m (CoUSumRepNth _ co) af = DCUSumRepNth (devoidAllFalse m co af)
+devoidAllFalse m (CoUSumElemNth _ co) af = DCUSumElemNth (devoidAllFalse m co af)
+devoidAllFalse m (CoRepTuple cs) af = DCRepTuple (devoidCosAllFalse m cs af)
+devoidAllFalse m (CoRepSum cs) af = DCRepSum (devoidCosAllFalse m cs af)
+devoidAllFalse m (CoUTuple cs1 cs2) af = DCUTuple (devoidCosAllFalse m cs1 af) (devoidCosAllFalse m cs2 af)
+devoidAllFalse m (CoUSum cs1 cs2) af = DCUSum (devoidCosAllFalse m cs1 af) (devoidCosAllFalse m cs2 af)
 
 -- | Every coercion list is devoid of an all-false mask.
 devoidCosAllFalse :: foreach (m :: List Bool) (cs :: List Co) -> AllFalseMask m -> DevoidCos m cs
@@ -446,6 +498,14 @@ devoidRAllFalse m (RCoRCoInst rco r2) af = DRCRCoInst (devoidRAllFalse m rco af)
 devoidRAllFalse m (RCoField _ _ _ kos _ rco) af = DRCField (devoidRArgsAllFalse m kos af) (devoidRAllFalse m rco af)
 devoidRAllFalse m (RCoSizeArr c1 r2) af = DRCSizeArr (devoidAllFalse m c1 af) (devoidRAllFalse m r2 af)
 devoidRAllFalse m (RCoSizeArrCod rco) af = DRCSizeArrCod (devoidRAllFalse m rco af)
+devoidRAllFalse m (RCoUTuple _ rcos) af = DRCUTuple (devoidRCosAllFalse m rcos af)
+devoidRAllFalse m (RCoUTupleElem _ rco) af = DRCUTupleElem (devoidRAllFalse m rco af)
+devoidRAllFalse m (RCoUSum _ rcos) af = DRCUSum (devoidRCosAllFalse m rcos af)
+devoidRAllFalse m (RCoUSumElem _ rco) af = DRCUSumElem (devoidRAllFalse m rco af)
+
+devoidRCosAllFalse :: foreach (m :: List Bool) (rs :: List RCo) -> AllFalseMask m -> DevoidRCos m rs
+devoidRCosAllFalse _ [] _ = DRCsNil
+devoidRCosAllFalse m (r : rs) af = DRCsCons (devoidRAllFalse m r af) (devoidRCosAllFalse m rs af)
 
 -- | Every role-tagged argument is devoid of an all-false mask.
 devoidRArgAllFalse :: foreach (m :: List Bool) (rarg :: RArg) -> AllFalseMask m -> DevoidRArg m rarg
@@ -475,6 +535,10 @@ devoidKEmpty kco = devoidKAllFalse [] kco AFNil
 -- | Every representational coercion is devoid of the empty mask.
 devoidREmpty :: foreach (rco :: RCo) -> DevoidRCo [] rco
 devoidREmpty rco = devoidRAllFalse [] rco AFNil
+
+-- | Every list of representational coercions is devoid under the empty mask.
+devoidRCosEmpty :: foreach (rs :: List RCo) -> DevoidRCos [] rs
+devoidRCosEmpty rs = devoidRCosAllFalse [] rs AFNil
 
 -- | Every role-tagged argument is devoid of the empty mask.
 devoidRArgEmpty :: foreach (rarg :: RArg) -> DevoidRArg [] rarg
@@ -581,6 +645,22 @@ devoidUnion m1 m2 (CoDelayedFn rco) (DCDelayedFn d1) (DCDelayedFn d2) = DCDelaye
 devoidUnion m1 m2 (CoSizeArr c1 c2) (DCSizeArr a1 b1) (DCSizeArr a2 b2) = DCSizeArr (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
 devoidUnion m1 m2 (CoSizeArrDom rco) (DCSizeArrDom d1) (DCSizeArrDom d2) = DCSizeArrDom (devoidRUnion m1 m2 rco d1 d2)
 devoidUnion m1 m2 (CoSizeArrCod co) (DCSizeArrCod d1) (DCSizeArrCod d2) = DCSizeArrCod (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoTypeHead _ co) (DCTypeHead d1) (DCTypeHead d2) = DCTypeHead (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoTypeHeadRep co) (DCTypeHeadRep d1) (DCTypeHeadRep d2) = DCTypeHeadRep (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoRepBoxed co) (DCRepBoxed d1) (DCRepBoxed d2) = DCRepBoxed (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoRepBoxedLev co) (DCRepBoxedLev d1) (DCRepBoxedLev d2) = DCRepBoxedLev (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoRepTupleNth _ co) (DCRepTupleNth d1) (DCRepTupleNth d2) = DCRepTupleNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoRepSumNth _ co) (DCRepSumNth d1) (DCRepSumNth d2) = DCRepSumNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoStatePrim co) (DCStatePrim d1) (DCStatePrim d2) = DCStatePrim (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoStatePrimDom co) (DCStatePrimDom d1) (DCStatePrimDom d2) = DCStatePrimDom (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoUTupleRepNth _ co) (DCUTupleRepNth d1) (DCUTupleRepNth d2) = DCUTupleRepNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoUTupleElemNth _ co) (DCUTupleElemNth d1) (DCUTupleElemNth d2) = DCUTupleElemNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoUSumRepNth _ co) (DCUSumRepNth d1) (DCUSumRepNth d2) = DCUSumRepNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoUSumElemNth _ co) (DCUSumElemNth d1) (DCUSumElemNth d2) = DCUSumElemNth (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoRepTuple cs) (DCRepTuple d1) (DCRepTuple d2) = DCRepTuple (devoidCosUnion m1 m2 cs d1 d2)
+devoidUnion m1 m2 (CoRepSum cs) (DCRepSum d1) (DCRepSum d2) = DCRepSum (devoidCosUnion m1 m2 cs d1 d2)
+devoidUnion m1 m2 (CoUTuple cs1 cs2) (DCUTuple d1a d1b) (DCUTuple d2a d2b) = DCUTuple (devoidCosUnion m1 m2 cs1 d1a d2a) (devoidCosUnion m1 m2 cs2 d1b d2b)
+devoidUnion m1 m2 (CoUSum cs1 cs2) (DCUSum d1a d1b) (DCUSum d2a d2b) = DCUSum (devoidCosUnion m1 m2 cs1 d1a d2a) (devoidCosUnion m1 m2 cs2 d1b d2b)
 
 -- | Combine two almost-devoid proofs on a coercion list.
 devoidCosUnion ::
@@ -659,6 +739,24 @@ devoidRUnion m1 m2 (RCoSizeArr c1 r2) (DRCSizeArr a1 b1) (DRCSizeArr a2 b2) =
     DRCSizeArr (devoidUnion m1 m2 c1 a1 a2) (devoidRUnion m1 m2 r2 b1 b2)
 devoidRUnion m1 m2 (RCoSizeArrCod rco) (DRCSizeArrCod d1) (DRCSizeArrCod d2) =
     DRCSizeArrCod (devoidRUnion m1 m2 rco d1 d2)
+devoidRUnion m1 m2 (RCoUTuple _ rcos) (DRCUTuple d1) (DRCUTuple d2) =
+    DRCUTuple (devoidRCosUnion m1 m2 rcos d1 d2)
+devoidRUnion m1 m2 (RCoUTupleElem _ rco) (DRCUTupleElem d1) (DRCUTupleElem d2) =
+    DRCUTupleElem (devoidRUnion m1 m2 rco d1 d2)
+devoidRUnion m1 m2 (RCoUSum _ rcos) (DRCUSum d1) (DRCUSum d2) =
+    DRCUSum (devoidRCosUnion m1 m2 rcos d1 d2)
+devoidRUnion m1 m2 (RCoUSumElem _ rco) (DRCUSumElem d1) (DRCUSumElem d2) =
+    DRCUSumElem (devoidRUnion m1 m2 rco d1 d2)
+
+-- | Combine two 'DevoidRCos' witnesses by mask union.
+devoidRCosUnion ::
+    foreach (m1 :: List Bool) (m2 :: List Bool) (rs :: List RCo) ->
+    DevoidRCos m1 rs ->
+    DevoidRCos m2 rs ->
+    DevoidRCos (orMask m1 m2) rs
+devoidRCosUnion _ _ [] DRCsNil DRCsNil = DRCsNil
+devoidRCosUnion m1 m2 (r : rs) (DRCsCons d1 ds1) (DRCsCons d2 ds2) =
+    DRCsCons (devoidRUnion m1 m2 r d1 d2) (devoidRCosUnion m1 m2 rs ds1 ds2)
 
 -- | Combine two almost-devoid proofs on a role-tagged argument.
 devoidRArgUnion ::
@@ -766,6 +864,22 @@ devoidShift c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRShift c 
 devoidShift c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidShift c m c1 d1) (devoidShift c m c2 d2)
 devoidShift c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRShift c m rco d)
 devoidShift c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidShift c m co d)
+devoidShift c m (CoTypeHead _ co) (DCTypeHead d) = DCTypeHead (devoidShift c m co d)
+devoidShift c m (CoTypeHeadRep co) (DCTypeHeadRep d) = DCTypeHeadRep (devoidShift c m co d)
+devoidShift c m (CoRepBoxed co) (DCRepBoxed d) = DCRepBoxed (devoidShift c m co d)
+devoidShift c m (CoRepBoxedLev co) (DCRepBoxedLev d) = DCRepBoxedLev (devoidShift c m co d)
+devoidShift c m (CoRepTupleNth _ co) (DCRepTupleNth d) = DCRepTupleNth (devoidShift c m co d)
+devoidShift c m (CoRepSumNth _ co) (DCRepSumNth d) = DCRepSumNth (devoidShift c m co d)
+devoidShift c m (CoStatePrim co) (DCStatePrim d) = DCStatePrim (devoidShift c m co d)
+devoidShift c m (CoStatePrimDom co) (DCStatePrimDom d) = DCStatePrimDom (devoidShift c m co d)
+devoidShift c m (CoUTupleRepNth _ co) (DCUTupleRepNth d) = DCUTupleRepNth (devoidShift c m co d)
+devoidShift c m (CoUTupleElemNth _ co) (DCUTupleElemNth d) = DCUTupleElemNth (devoidShift c m co d)
+devoidShift c m (CoUSumRepNth _ co) (DCUSumRepNth d) = DCUSumRepNth (devoidShift c m co d)
+devoidShift c m (CoUSumElemNth _ co) (DCUSumElemNth d) = DCUSumElemNth (devoidShift c m co d)
+devoidShift c m (CoRepTuple cs) (DCRepTuple d) = DCRepTuple (devoidCosShift c m cs d)
+devoidShift c m (CoRepSum cs) (DCRepSum d) = DCRepSum (devoidCosShift c m cs d)
+devoidShift c m (CoUTuple cs1 cs2) (DCUTuple d1 d2) = DCUTuple (devoidCosShift c m cs1 d1) (devoidCosShift c m cs2 d2)
+devoidShift c m (CoUSum cs1 cs2) (DCUSum d1 d2) = DCUSum (devoidCosShift c m cs1 d1) (devoidCosShift c m cs2 d2)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMask'.
 devoidCosShift ::
@@ -833,6 +947,23 @@ devoidRShift c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
     DRCSizeArr (devoidShift c m c1 d1) (devoidRShift c m r2 d2)
 devoidRShift c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
     DRCSizeArrCod (devoidRShift c m rco d)
+devoidRShift c m (RCoUTuple _ rcos) (DRCUTuple d) =
+    DRCUTuple (devoidRCosShift c m rcos d)
+devoidRShift c m (RCoUTupleElem _ rco) (DRCUTupleElem d) =
+    DRCUTupleElem (devoidRShift c m rco d)
+devoidRShift c m (RCoUSum _ rcos) (DRCUSum d) =
+    DRCUSum (devoidRCosShift c m rcos d)
+devoidRShift c m (RCoUSumElem _ rco) (DRCUSumElem d) =
+    DRCUSumElem (devoidRShift c m rco d)
+
+-- | Shifting preserves 'DevoidRCos' with 'insertMask'.
+devoidRCosShift ::
+    foreach (c :: Nat) (m :: List Bool) (rs :: List RCo) ->
+    DevoidRCos m rs ->
+    DevoidRCos (insertMask c m) (shiftRCos c rs)
+devoidRCosShift _ _ [] DRCsNil = DRCsNil
+devoidRCosShift c m (r : rs) (DRCsCons d ds) =
+    DRCsCons (devoidRShift c m r d) (devoidRCosShift c m rs ds)
 
 -- | Shifting preserves 'DevoidRArg' with 'insertMask'.
 devoidRArgShift ::
@@ -941,6 +1072,22 @@ devoidShiftWith b c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRSh
 devoidShiftWith b c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
 devoidShiftWith b c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRShiftWith b c m rco d)
 devoidShiftWith b c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoTypeHead _ co) (DCTypeHead d) = DCTypeHead (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoTypeHeadRep co) (DCTypeHeadRep d) = DCTypeHeadRep (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoRepBoxed co) (DCRepBoxed d) = DCRepBoxed (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoRepBoxedLev co) (DCRepBoxedLev d) = DCRepBoxedLev (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoRepTupleNth _ co) (DCRepTupleNth d) = DCRepTupleNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoRepSumNth _ co) (DCRepSumNth d) = DCRepSumNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoStatePrim co) (DCStatePrim d) = DCStatePrim (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoStatePrimDom co) (DCStatePrimDom d) = DCStatePrimDom (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoUTupleRepNth _ co) (DCUTupleRepNth d) = DCUTupleRepNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoUTupleElemNth _ co) (DCUTupleElemNth d) = DCUTupleElemNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoUSumRepNth _ co) (DCUSumRepNth d) = DCUSumRepNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoUSumElemNth _ co) (DCUSumElemNth d) = DCUSumElemNth (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoRepTuple cs) (DCRepTuple d) = DCRepTuple (devoidCosShiftWith b c m cs d)
+devoidShiftWith b c m (CoRepSum cs) (DCRepSum d) = DCRepSum (devoidCosShiftWith b c m cs d)
+devoidShiftWith b c m (CoUTuple cs1 cs2) (DCUTuple d1 d2) = DCUTuple (devoidCosShiftWith b c m cs1 d1) (devoidCosShiftWith b c m cs2 d2)
+devoidShiftWith b c m (CoUSum cs1 cs2) (DCUSum d1 d2) = DCUSum (devoidCosShiftWith b c m cs1 d1) (devoidCosShiftWith b c m cs2 d2)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMaskWith'.
 devoidCosShiftWith ::
@@ -1009,6 +1156,23 @@ devoidRShiftWith b c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
     DRCSizeArr (devoidShiftWith b c m c1 d1) (devoidRShiftWith b c m r2 d2)
 devoidRShiftWith b c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
     DRCSizeArrCod (devoidRShiftWith b c m rco d)
+devoidRShiftWith b c m (RCoUTuple _ rcos) (DRCUTuple d) =
+    DRCUTuple (devoidRCosShiftWith b c m rcos d)
+devoidRShiftWith b c m (RCoUTupleElem _ rco) (DRCUTupleElem d) =
+    DRCUTupleElem (devoidRShiftWith b c m rco d)
+devoidRShiftWith b c m (RCoUSum _ rcos) (DRCUSum d) =
+    DRCUSum (devoidRCosShiftWith b c m rcos d)
+devoidRShiftWith b c m (RCoUSumElem _ rco) (DRCUSumElem d) =
+    DRCUSumElem (devoidRShiftWith b c m rco d)
+
+-- | Shifting preserves 'DevoidRCos' with 'insertMaskWith'.
+devoidRCosShiftWith ::
+    foreach (b :: Bool) (c :: Nat) (m :: List Bool) (rs :: List RCo) ->
+    DevoidRCos m rs ->
+    DevoidRCos (insertMaskWith b c m) (shiftRCos c rs)
+devoidRCosShiftWith _ _ _ [] DRCsNil = DRCsNil
+devoidRCosShiftWith b c m (r : rs) (DRCsCons d ds) =
+    DRCsCons (devoidRShiftWith b c m r d) (devoidRCosShiftWith b c m rs ds)
 
 -- | Shifting preserves 'DevoidRArg' with 'insertMaskWith'.
 devoidRArgShiftWith ::
@@ -1118,6 +1282,22 @@ devoidUnshift c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRUnshif
 devoidUnshift c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
 devoidUnshift c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRUnshift c m rco d)
 devoidUnshift c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidUnshift c m co d)
+devoidUnshift c m (CoTypeHead _ co) (DCTypeHead d) = DCTypeHead (devoidUnshift c m co d)
+devoidUnshift c m (CoTypeHeadRep co) (DCTypeHeadRep d) = DCTypeHeadRep (devoidUnshift c m co d)
+devoidUnshift c m (CoRepBoxed co) (DCRepBoxed d) = DCRepBoxed (devoidUnshift c m co d)
+devoidUnshift c m (CoRepBoxedLev co) (DCRepBoxedLev d) = DCRepBoxedLev (devoidUnshift c m co d)
+devoidUnshift c m (CoRepTupleNth _ co) (DCRepTupleNth d) = DCRepTupleNth (devoidUnshift c m co d)
+devoidUnshift c m (CoRepSumNth _ co) (DCRepSumNth d) = DCRepSumNth (devoidUnshift c m co d)
+devoidUnshift c m (CoStatePrim co) (DCStatePrim d) = DCStatePrim (devoidUnshift c m co d)
+devoidUnshift c m (CoStatePrimDom co) (DCStatePrimDom d) = DCStatePrimDom (devoidUnshift c m co d)
+devoidUnshift c m (CoUTupleRepNth _ co) (DCUTupleRepNth d) = DCUTupleRepNth (devoidUnshift c m co d)
+devoidUnshift c m (CoUTupleElemNth _ co) (DCUTupleElemNth d) = DCUTupleElemNth (devoidUnshift c m co d)
+devoidUnshift c m (CoUSumRepNth _ co) (DCUSumRepNth d) = DCUSumRepNth (devoidUnshift c m co d)
+devoidUnshift c m (CoUSumElemNth _ co) (DCUSumElemNth d) = DCUSumElemNth (devoidUnshift c m co d)
+devoidUnshift c m (CoRepTuple cs) (DCRepTuple d) = DCRepTuple (devoidCosUnshift c m cs d)
+devoidUnshift c m (CoRepSum cs) (DCRepSum d) = DCRepSum (devoidCosUnshift c m cs d)
+devoidUnshift c m (CoUTuple cs1 cs2) (DCUTuple d1 d2) = DCUTuple (devoidCosUnshift c m cs1 d1) (devoidCosUnshift c m cs2 d2)
+devoidUnshift c m (CoUSum cs1 cs2) (DCUSum d1 d2) = DCUSum (devoidCosUnshift c m cs1 d1) (devoidCosUnshift c m cs2 d2)
 
 -- | Strengthening reverses 'devoidCosShift'.
 devoidCosUnshift ::
@@ -1186,6 +1366,23 @@ devoidRUnshift c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
     DRCSizeArr (devoidUnshift c m c1 d1) (devoidRUnshift c m r2 d2)
 devoidRUnshift c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
     DRCSizeArrCod (devoidRUnshift c m rco d)
+devoidRUnshift c m (RCoUTuple _ rcos) (DRCUTuple d) =
+    DRCUTuple (devoidRCosUnshift c m rcos d)
+devoidRUnshift c m (RCoUTupleElem _ rco) (DRCUTupleElem d) =
+    DRCUTupleElem (devoidRUnshift c m rco d)
+devoidRUnshift c m (RCoUSum _ rcos) (DRCUSum d) =
+    DRCUSum (devoidRCosUnshift c m rcos d)
+devoidRUnshift c m (RCoUSumElem _ rco) (DRCUSumElem d) =
+    DRCUSumElem (devoidRUnshift c m rco d)
+
+-- | Unshifting preserves 'DevoidRCos'.
+devoidRCosUnshift ::
+    foreach (c :: Nat) (m :: List Bool) (rs :: List RCo) ->
+    DevoidRCos (insertMask c m) (shiftRCos c rs) ->
+    DevoidRCos m rs
+devoidRCosUnshift _ _ [] DRCsNil = DRCsNil
+devoidRCosUnshift c m (r : rs) (DRCsCons d ds) =
+    DRCsCons (devoidRUnshift c m r d) (devoidRCosUnshift c m rs ds)
 
 -- | Strengthening reverses 'devoidRArgShift'.
 devoidRArgUnshift ::
@@ -1493,6 +1690,22 @@ devoidSubst c m s (CoSizeArr c1 c2) replacement (DCSizeArr d1 d2) =
     DCSizeArr (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
 devoidSubst c m s (CoSizeArrDom rco) replacement (DCSizeArrDom d) = DCSizeArrDom (devoidRSubst c m s rco replacement d)
 devoidSubst c m s (CoSizeArrCod co) replacement (DCSizeArrCod d) = DCSizeArrCod (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoTypeHead _ co) replacement (DCTypeHead d) = DCTypeHead (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoTypeHeadRep co) replacement (DCTypeHeadRep d) = DCTypeHeadRep (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoRepBoxed co) replacement (DCRepBoxed d) = DCRepBoxed (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoRepBoxedLev co) replacement (DCRepBoxedLev d) = DCRepBoxedLev (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoRepTupleNth _ co) replacement (DCRepTupleNth d) = DCRepTupleNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoRepSumNth _ co) replacement (DCRepSumNth d) = DCRepSumNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoStatePrim co) replacement (DCStatePrim d) = DCStatePrim (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoStatePrimDom co) replacement (DCStatePrimDom d) = DCStatePrimDom (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoUTupleRepNth _ co) replacement (DCUTupleRepNth d) = DCUTupleRepNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoUTupleElemNth _ co) replacement (DCUTupleElemNth d) = DCUTupleElemNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoUSumRepNth _ co) replacement (DCUSumRepNth d) = DCUSumRepNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoUSumElemNth _ co) replacement (DCUSumElemNth d) = DCUSumElemNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoRepTuple cs) replacement (DCRepTuple d) = DCRepTuple (devoidCosSubst c m s cs replacement d)
+devoidSubst c m s (CoRepSum cs) replacement (DCRepSum d) = DCRepSum (devoidCosSubst c m s cs replacement d)
+devoidSubst c m s (CoUTuple cs1 cs2) replacement (DCUTuple d1 d2) = DCUTuple (devoidCosSubst c m s cs1 replacement d1) (devoidCosSubst c m s cs2 replacement d2)
+devoidSubst c m s (CoUSum cs1 cs2) replacement (DCUSum d1 d2) = DCUSum (devoidCosSubst c m s cs1 replacement d1) (devoidCosSubst c m s cs2 replacement d2)
 
 -- | Substitution preserves 'DevoidCos'.
 devoidCosSubst ::
@@ -1629,6 +1842,24 @@ devoidRSubst c m s (RCoSizeArr c1 r2) replacement (DRCSizeArr d1 d2) =
     DRCSizeArr (devoidSubst c m s c1 replacement d1) (devoidRSubst c m s r2 replacement d2)
 devoidRSubst c m s (RCoSizeArrCod rco) replacement (DRCSizeArrCod d) =
     DRCSizeArrCod (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoUTuple _ rcos) replacement (DRCUTuple d) =
+    DRCUTuple (devoidRCosSubst c m s rcos replacement d)
+devoidRSubst c m s (RCoUTupleElem _ rco) replacement (DRCUTupleElem d) =
+    DRCUTupleElem (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoUSum _ rcos) replacement (DRCUSum d) =
+    DRCUSum (devoidRCosSubst c m s rcos replacement d)
+devoidRSubst c m s (RCoUSumElem _ rco) replacement (DRCUSumElem d) =
+    DRCUSumElem (devoidRSubst c m s rco replacement d)
+
+-- | Substitution preserves 'DevoidRCos'.
+devoidRCosSubst ::
+    foreach (c :: Nat) (m :: List Bool) (s :: Repl) (rs :: List RCo) ->
+    DevoidReplacement (deleteMask c m) s ->
+    DevoidRCos m rs ->
+    DevoidRCos (deleteMask c m) (substRCos c s rs)
+devoidRCosSubst _ _ _ [] _ DRCsNil = DRCsNil
+devoidRCosSubst c m s (r : rs) replacement (DRCsCons d ds) =
+    DRCsCons (devoidRSubst c m s r replacement d) (devoidRCosSubst c m s rs replacement ds)
 
 -- | Substitution preserves 'DevoidRArg'.
 devoidRArgSubst ::
@@ -1735,6 +1966,22 @@ devoidDec m (CoDelayedFn rco) = devoidRDec m rco >>=? \d -> Just (DCDelayedFn d)
 devoidDec m (CoSizeArr c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeArr d1 d2)
 devoidDec m (CoSizeArrDom rco) = devoidRDec m rco >>=? \d -> Just (DCSizeArrDom d)
 devoidDec m (CoSizeArrCod co) = devoidDec m co >>=? \d -> Just (DCSizeArrCod d)
+devoidDec m (CoTypeHead _ co) = devoidDec m co >>=? \d -> Just (DCTypeHead d)
+devoidDec m (CoTypeHeadRep co) = devoidDec m co >>=? \d -> Just (DCTypeHeadRep d)
+devoidDec m (CoRepBoxed co) = devoidDec m co >>=? \d -> Just (DCRepBoxed d)
+devoidDec m (CoRepBoxedLev co) = devoidDec m co >>=? \d -> Just (DCRepBoxedLev d)
+devoidDec m (CoRepTupleNth _ co) = devoidDec m co >>=? \d -> Just (DCRepTupleNth d)
+devoidDec m (CoRepSumNth _ co) = devoidDec m co >>=? \d -> Just (DCRepSumNth d)
+devoidDec m (CoStatePrim co) = devoidDec m co >>=? \d -> Just (DCStatePrim d)
+devoidDec m (CoStatePrimDom co) = devoidDec m co >>=? \d -> Just (DCStatePrimDom d)
+devoidDec m (CoUTupleRepNth _ co) = devoidDec m co >>=? \d -> Just (DCUTupleRepNth d)
+devoidDec m (CoUTupleElemNth _ co) = devoidDec m co >>=? \d -> Just (DCUTupleElemNth d)
+devoidDec m (CoUSumRepNth _ co) = devoidDec m co >>=? \d -> Just (DCUSumRepNth d)
+devoidDec m (CoUSumElemNth _ co) = devoidDec m co >>=? \d -> Just (DCUSumElemNth d)
+devoidDec m (CoRepTuple cs) = devoidCosDec m cs >>=? \d -> Just (DCRepTuple d)
+devoidDec m (CoRepSum cs) = devoidCosDec m cs >>=? \d -> Just (DCRepSum d)
+devoidDec m (CoUTuple cs1 cs2) = devoidCosDec m cs1 >>=? \d1 -> devoidCosDec m cs2 >>=? \d2 -> Just (DCUTuple d1 d2)
+devoidDec m (CoUSum cs1 cs2) = devoidCosDec m cs1 >>=? \d1 -> devoidCosDec m cs2 >>=? \d2 -> Just (DCUSum d1 d2)
 
 -- | Decide 'DevoidCos' on a list of nominal coercions.
 devoidCosDec :: foreach (m :: List Bool) (cs :: List Co) -> Maybe (DevoidCos m cs)
@@ -1790,6 +2037,15 @@ devoidRDec m (RCoRCoInst rco r2) = devoidRDec m rco >>=? \d1 -> devoidRDec m r2 
 devoidRDec m (RCoField _ _ _ kos _ rco) = devoidRArgsDec m kos >>=? \dkos -> devoidRDec m rco >>=? \drco -> Just (DRCField dkos drco)
 devoidRDec m (RCoSizeArr c1 r2) = devoidDec m c1 >>=? \d1 -> devoidRDec m r2 >>=? \d2 -> Just (DRCSizeArr d1 d2)
 devoidRDec m (RCoSizeArrCod rco) = devoidRDec m rco >>=? \d -> Just (DRCSizeArrCod d)
+devoidRDec m (RCoUTuple _ rcos) = devoidRCosDec m rcos >>=? \d -> Just (DRCUTuple d)
+devoidRDec m (RCoUTupleElem _ rco) = devoidRDec m rco >>=? \d -> Just (DRCUTupleElem d)
+devoidRDec m (RCoUSum _ rcos) = devoidRCosDec m rcos >>=? \d -> Just (DRCUSum d)
+devoidRDec m (RCoUSumElem _ rco) = devoidRDec m rco >>=? \d -> Just (DRCUSumElem d)
+
+-- | Decide 'DevoidRCos' on a list of representational coercions.
+devoidRCosDec :: foreach (m :: List Bool) (rs :: List RCo) -> Maybe (DevoidRCos m rs)
+devoidRCosDec _ [] = Just DRCsNil
+devoidRCosDec m (r : rs) = devoidRDec m r >>=? \d -> devoidRCosDec m rs >>=? \ds -> Just (DRCsCons d ds)
 
 -- | Decide 'DevoidRArg' on a role-tagged argument.
 devoidRArgDec :: foreach (m :: List Bool) (rarg :: RArg) -> Maybe (DevoidRArg m rarg)

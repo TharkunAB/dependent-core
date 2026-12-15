@@ -39,14 +39,33 @@ import GHC.Tuple (Unit)
 fixtureSig :: Sig
 fixtureSig =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
     , MkDecl
-        [KTy (TCon Zero), KTy (TCon Zero)]
+        [ KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))
+        ]
+        [ MkCon
+            [ SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                (MkEqn (TVar Zero) (TVar (Succ Zero)))
+            ]
+        ]
+    , MkDecl
+        [ KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)
+        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero)
+        ]
         [ MkCon
             [ SField TMultMany (TCon Zero)
             , SField TMultMany (TCon Zero)
-            , SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
-            , SEq (KTy (TCon Zero)) (KTy (TCon Zero)) (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
+            , SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
+            , SEq
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon Zero))
+                (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
             ]
         ]
     ]
@@ -95,7 +114,7 @@ testWorld :: foreach (f :: Expr) (x :: Expr) (y :: Expr) -> LogicalWfSig fixture
 testWorld f x y (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) expect =
     let roles = checkedRolesOf fixtureSig ws
         payload = tConApp pair [lhs x, lhs y]
-     in case checkKind fixtureSig roles [ERet (TCon Zero), ERet (TCon Zero)] payload KType of
+     in case checkKind fixtureSig roles [ERet (TCon Zero), ERet (TCon Zero)] payload kType of
             Nothing -> fail "Pair payload type does not kind-check"
             Just kp -> case recognizeLogicalKind0 fixtureSig [ERet (TCon Zero), ERet (TCon Zero)] payload kp of
                 Nothing -> fail "Pair payload type cannot enter the logical world"

@@ -46,8 +46,10 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Is (..), Sig, Slot (..),
 import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
+    LevityVal (..),
     RArg (..),
     SlotTag (..),
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -102,7 +104,7 @@ tyToMult (TVar x) = Just (MVar x)
 tyToMult (TMultMul p q) = liftMultMul (tyToMult p) (tyToMult q)
 tyToMult TMatchability = Nothing
 tyToMult TMultiplicity = Nothing
-tyToMult (TArr _ _ _ _ _) = Nothing
+tyToMult (TArr _ _ _ _ _ _ _) = Nothing
 tyToMult (TAll _ _ _ _) = Nothing
 tyToMult (TExists _ _ _) = Nothing
 tyToMult (TPi _ _ _ _ _) = Nothing
@@ -130,6 +132,18 @@ tyToMult (TSizeLe _ _ _) = Nothing
 tyToMult (TSizeSub _ _) = Nothing
 tyToMult (TDelayed _ _ _ _) = Nothing
 tyToMult (TSizeArr _ _) = Nothing
+tyToMult TSort = Nothing
+tyToMult (TTypeHead _ _) = Nothing
+tyToMult TLevity = Nothing
+tyToMult (TLevVal _) = Nothing
+tyToMult TRuntimeRep = Nothing
+tyToMult (TRepBoxed _) = Nothing
+tyToMult (TRepScalar _) = Nothing
+tyToMult (TRepTuple _) = Nothing
+tyToMult (TRepSum _) = Nothing
+tyToMult (TStatePrim _) = Nothing
+tyToMult (TUnboxedTuple _ _) = Nothing
+tyToMult (TUnboxedSum _ _) = Nothing
 
 -- | Embed a syntactic 'Mult' back into a kernel 'Ty'.
 multToTy :: Mult -> Ty
@@ -179,8 +193,8 @@ tyToMultAt _ _ = Nothing
 -- | Syntactic left endpoint of a 'SubMultCo'.
 subMultCoLhs :: SubMultCo -> Ty
 subMultCoLhs (SMCoRefl t) = t
-subMultCoLhs (SMCoOne tm mf _ a b) = TArr tm mf TMultOne a b
-subMultCoLhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (subMultCoRhs sc1) (subMultCoLhs sc2)
+subMultCoLhs (SMCoOne tm mf _ a b) = TArr tm mf TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b
+subMultCoLhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (subMultCoRhs sc1) (subMultCoLhs sc2)
 subMultCoLhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoLhs sc)
 subMultCoLhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoLhs sc)
 subMultCoLhs (SMCoTrans sc1 _) = subMultCoLhs sc1
@@ -188,8 +202,8 @@ subMultCoLhs (SMCoTrans sc1 _) = subMultCoLhs sc1
 -- | Syntactic right endpoint of a 'SubMultCo'.
 subMultCoRhs :: SubMultCo -> Ty
 subMultCoRhs (SMCoRefl t) = t
-subMultCoRhs (SMCoOne tm mf w a b) = TArr tm mf w a b
-subMultCoRhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (subMultCoLhs sc1) (subMultCoRhs sc2)
+subMultCoRhs (SMCoOne tm mf w a b) = TArr tm mf w (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b
+subMultCoRhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (subMultCoLhs sc1) (subMultCoRhs sc2)
 subMultCoRhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoRhs sc)
 subMultCoRhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoRhs sc)
 subMultCoRhs (SMCoTrans _ sc2) = subMultCoRhs sc2
@@ -234,7 +248,19 @@ eraseMultTy fuel sig depth t = case t of
     TSizeSub _ _ -> Just LBase
     TDelayed _ _ _ _ -> Just LBase
     TSizeArr _ _ -> Just LBase
-    TArr _ _ mp a b -> case tyToMultAt depth mp of
+    TSort -> Just LBase
+    TTypeHead _ _ -> Just LBase
+    TLevity -> Just LBase
+    TLevVal _ -> Just LBase
+    TRuntimeRep -> Just LBase
+    TRepBoxed _ -> Just LBase
+    TRepScalar _ -> Just LBase
+    TRepTuple _ -> Just LBase
+    TRepSum _ -> Just LBase
+    TStatePrim _ -> Just LBase
+    TUnboxedTuple _ _ -> Nothing
+    TUnboxedSum _ _ -> Nothing
+    TArr _ _ mp _ _ a b -> case tyToMultAt depth mp of
         Just m -> case eraseMultTy fuel sig depth a of
             Just la -> case eraseMultTy fuel sig depth b of
                 Just lb -> Just (LArr m la lb)

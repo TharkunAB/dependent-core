@@ -17,7 +17,7 @@ positionFormationChecks =
         idxA = Succ tag
         idxB = Succ idxA
         rigid = TCon (Succ idxB)
-        fn = KFun matchableTy KType (KFun matchableTy KType KType)
+        fn = KFun matchableTy kType (KFun matchableTy kType kType)
         kindArgs = [fn, fn]
         ctx = [EType fn, EType fn]
         con d = foldl TApp (TCon d)
@@ -31,10 +31,10 @@ positionFormationChecks =
         y = TVar z
         sig =
             [ MkFamilyDecl kindArgs ClosedEquations [MkFamilyRule kindArgs [Capture, Capture] (rhs x y)]
-            , MkDecl [KTy TMatchability, KTy TMatchability] []
-            , MkDecl (kindArgs ++ [KTy (rhs rigid x)]) []
-            , MkDecl (kindArgs ++ [KTy (rhs x rigid)]) []
-            , MkDecl [KType, KType] []
+            , MkDecl [kVal TMatchability, kVal TMatchability] []
+            , MkDecl (kindArgs ++ [kVal (rhs rigid x)]) []
+            , MkDecl (kindArgs ++ [kVal (rhs x rigid)]) []
+            , MkDecl [kType, kType] []
             ]
      in [ ("reject separate rigid argument positions without a plan: the declaration kind depends on itself", isNothing (wfSig sig))
         , ("reject a checked intermediate declaration instance: the declaration kind depends on itself", isNothing (wfSigPlan sig [Instance ctx (rhs rigid x)]))

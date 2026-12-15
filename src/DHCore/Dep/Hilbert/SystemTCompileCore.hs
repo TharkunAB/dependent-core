@@ -142,6 +142,7 @@ import DHCore.Dep.Hilbert.SystemT (HaltsNat (..), HasSysT (..), IsNumeral (..), 
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc (..), TOpen (..), closeRAt (..), closeTO (..), descToTTy (..), natToRCon (..), natToTOpen (..), shiftRTermN (..), unwrapR (..), wrapFinishAlt (..), wrapUnwrapAlt (..))
 import DHCore.Dep.Prim (PrimLit (LInt))
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
+import DHCore.Dep.Prim.Ops (evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (MatchFlag (..), SlotTag (..), matchFlagTag (..))
@@ -737,6 +738,10 @@ rAdeqRStepsFwd desc u r1 r2 (StarStep st rest) ad =
     case rStepTarget r1 st of
         Reveal mid Refl -> rAdeqRStepsFwd desc u mid r2 rest (rAdeqRStepFwd desc u r1 mid st ad)
 
+-- | Extract a primitive literal from a proven 'Just' result.
+justPrimLit :: foreach (m :: Maybe PrimLit) -> m :~: Just res -> Inspect res
+justPrimLit (Just x) Refl = Reveal x Refl
+
 -- | Recover the retained right endpoint of a single 'RStep'.
 rStepTarget :: forall {b :: RTerm}. foreach (a :: RTerm) -> RStep a b -> Inspect b
 rStepTarget (RApp (RLam b) e) RSBeta = Reveal (substRTerm Zero e b) Refl
@@ -751,6 +756,18 @@ rStepTarget (RIntAdd w a b) (RSIntAddRight st) =
     case rStepTarget b st of Reveal b' Refl -> Reveal (RIntAdd w a b') Refl
 rStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) RSIntAddValues =
     Reveal (RLit (LInt (addMachineInt w a b))) Refl
+rStepTarget (RPrimOp1 w op a) (RSPrimOp1Arg st) =
+    case rStepTarget a st of Reveal a' Refl -> Reveal (RPrimOp1 w op a') Refl
+rStepTarget (RPrimOp1 w op (RLit l)) (RSPrimOp1Val eq) =
+    case justPrimLit (evalPrimOp1Lit w op l) eq of
+        Reveal res Refl -> Reveal (RLit res) Refl
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Left st) =
+    case rStepTarget a st of Reveal a' Refl -> Reveal (RPrimOp2 w op a' b) Refl
+rStepTarget (RPrimOp2 w op a b) (RSPrimOp2Right st) =
+    case rStepTarget b st of Reveal b' Refl -> Reveal (RPrimOp2 w op a b') Refl
+rStepTarget (RPrimOp2 w op (RLit l1) (RLit l2)) (RSPrimOp2Val eq) =
+    case justPrimLit (evalPrimOp2Lit w op l1 l2) eq of
+        Reveal res Refl -> Reveal (RLit res) Refl
 rStepTarget (RCaseLit e ks arms def) (RSCaseLitScrut st) =
     case rStepTarget e st of Reveal e' Refl -> Reveal (RCaseLit e' ks arms def) Refl
 rStepTarget (RCaseLit (RLit l) ks arms def) RSLitCase =

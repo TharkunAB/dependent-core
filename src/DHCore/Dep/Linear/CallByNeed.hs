@@ -2293,6 +2293,12 @@ focusDecompAt (NCIntAddLeft w q b) pre (NCRIntAddLeft ready) d = case d of
     NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCIntAddLeft w q b) pre (NCRIntAddLeft ready) d')
 focusDecompAt (NCIntAddRight w a q) pre (NCRIntAddRight ready) d = case d of
     NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCIntAddRight w a q) pre (NCRIntAddRight ready) d')
+focusDecompAt (NCPrimOp1 w op q) pre (NCRPrimOp1 ready) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCPrimOp1 w op q) pre (NCRPrimOp1 ready) d')
+focusDecompAt (NCPrimOp2Left w op q b) pre (NCRPrimOp2Left ready) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCPrimOp2Left w op q b) pre (NCRPrimOp2Left ready) d')
+focusDecompAt (NCPrimOp2Right w op a q) pre (NCRPrimOp2Right ready) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCPrimOp2Right w op a q) pre (NCRPrimOp2Right ready) d')
 focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d = case d of
     NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d')
     NUCaseLit (Is m) (Is arms) (Is def) ds da ->

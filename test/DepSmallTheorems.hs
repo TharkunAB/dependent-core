@@ -31,16 +31,19 @@ import DHCore.Dep.Logical.SortedSubstAll (instCoSorted, instRCoSorted, instTmSor
 import DHCore.Dep.Logical.SortedSubstKernel (substSortedTy, termReplSorted, typeReplSorted)
 import DHCore.Dep.Logical.SubActionCompE (actEComp, actRArgComp)
 import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift)
-import DHCore.Dep.Logical.Subst (subOkVar)
 import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
 import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp, actTyAtInstCo, actTyAtInstRCo, actTyAtInstTm, actTyAtInstTy, actTyAtLower, actTyAtRetFun)
 import DHCore.Dep.Logical.SubActionWk (actEntryShift, actTyShiftSL)
-import DHCore.Dep.Logical.Subst (closeToSubOk, logicalHasTypeSubstList)
+import DHCore.Dep.Logical.Subst (
+    closeToSubOk,
+    logicalHasTypeSubstList,
+    subOkVar,
+ )
 import DHCore.Dep.Logical.SubstCompose (compSubLogTerms, compSubOk)
 import DHCore.Dep.Logical.SubstId (hitWk, idSub, idSubLogTerms, wkSub, wkSubLogTerms)
 import DHCore.Dep.Logical.SubstTyping (logicalAltsOkSubst, logicalAltsROkSubst, logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst)
 import DHCore.Dep.Logical.Weaken (logicalAltsOkWk, logicalAltsROkWk, logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOkWk)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), SlotTag (..), TermMode (..), Ty (..), kType, tArrLifted)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -95,7 +98,7 @@ fixShapeTests =
     , ("D1 shape accepts a cast around rec pred", accepts (shapeOf (var 0) (suc (EApp (ECast (EApp (var 3) (var 0)) (CoRefl natArr)) (var 1)))) (suc (EApp (ECast (var 0) (CoRefl natArr)) (var 2))))
     , ("D1 shape accepts ECastR (rec pred) g", accepts (shapeOf (var 0) (suc (EApp (ECastR (EApp (var 3) (var 0)) (RCoRefl natArr)) (var 1)))) (suc (EApp (ECastR (var 0) (RCoRefl natArr)) (var 2))))
     , ("D1 shape accepts rec pred under a term binder", accepts (shapeOf (var 0) (ELam ModeP TMultMany natT underCall)) (ELam ModeP TMultMany natT underIh))
-    , ("D1 shape accepts rec pred under a type binder", accepts (shapeOf (var 0) (ETLam ModeP KType underCall)) (ETLam ModeP KType underIh))
+    , ("D1 shape accepts rec pred under a type binder", accepts (shapeOf (var 0) (ETLam ModeP kType underCall)) (ETLam ModeP kType underIh))
     , ("D1 shape accepts rec pred under a coercion binder", accepts (shapeOf (var 0) (ECoLam natT natT underCall)) (ECoLam natT natT underIh))
     , ("D1 shape accepts rec pred in the ECaseR index (TVar ih)", accepts (shapeOf (var 0) (ECaseR TMultMany (TTm (EApp (var 3) (var 0))) (EApp (var 3) (var 0)) (CoRefl natT) natT [var 1])) (ECaseR TMultMany (TVar Zero) (var 0) (CoRefl natT) natT [var 2]))
     , ("D1 shape rejects rec x", rejects (shapeOf (var 0) (suc (EApp (EApp (var 3) (var 2)) (var 1)))))
@@ -123,7 +126,7 @@ fixShapeTests =
     ]
   where
     natT = TCon Zero
-    arr = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany
+    arr = tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany
     natArr = arr natT natT
     funT = arr natT natArr
     suc p = ECon Zero (Succ Zero) [] [TagTm] [] [] [p]

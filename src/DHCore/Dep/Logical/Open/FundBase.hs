@@ -17,23 +17,26 @@ module DHCore.Dep.Logical.Open.FundBase (
     semSubVar,
     semSubExt,
     logicalRuntimeSubstList,
+    logicalRuntimeHSubstList,
 ) where
 
 import DHCore.Dep.Context
 import DHCore.Dep.Lemmas (substShiftE (..))
-import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..))
+import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..), shiftEN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.Open.Relation (RedAtO, World (..))
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemSub (..), semSubWk, wkActEntry, wkSL (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actEntryAt (..), actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actEAtShift, actEAtVarZero, actEntryAtShift, actTyAtPrim)
 import DHCore.Dep.Logical.Subst (SubOk (..), actEntryAtCons (..), actPreOff (..), ctxAppend (..))
 import DHCore.Dep.Logical.SubstCompose (actKindType, logicalKindSubstList)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType (..), LogicalRuntimeTypeH (..))
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), wkEntryAt (..))
+import DHCore.Dep.Meta (substPrimRepTy)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
+import DHCore.Dep.Weaken (shiftPrimRepTy)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -89,15 +92,15 @@ type FundIH sig rt g lvl e a =
     FundRes sig rt gt sl lvl e a
 
 -- | 'LogicalAltsOk' with the result of each alternative. See Note [The open fundamental theorem].
-type AltsIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
-data AltsIH sig rt gt sl g q alts cs ts r where
-    AIHNil :: AltsIH sig rt gt sl g q [] [] ts r
+type AltsIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Ty -> Type
+data AltsIH sig rt gt sl g q alts cs ts hr r where
+    AIHNil :: AltsIH sig rt gt sl g q [] [] ts hr r
     AIHCons ::
         SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
-        LogicalHasType sig g L0 alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        FundRes sig rt gt sl L0 alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
-        AltsIH sig rt gt sl g q alts cs ts r ->
-        AltsIH sig rt gt sl g q (alt : alts) (MkCon slots : cs) ts r
+        LogicalHasType sig g L0 alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        FundRes sig rt gt sl L0 alt (galtTyH slots pis (tyArgs (revTys ts)) hr r) ->
+        AltsIH sig rt gt sl g q alts cs ts hr r ->
+        AltsIH sig rt gt sl g q (alt : alts) (MkCon slots : cs) ts hr r
 
 -- | 'LogicalAltsROk' with the result of each alternative. See Note [The open fundamental theorem].
 type AltsRIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
@@ -116,9 +119,9 @@ type SlotsIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> List 
 data SlotsIH sig rt gt sl g slots xs kos es env where
     SIHNil :: SlotsIH sig rt gt sl g [] [] [] [] env
     SIHExIdx ::
-        HasKind sig g x (substParamsKindD Zero env (KTy a)) ->
+        HasKind sig g x (substParamsKindD Zero env (KTy (KClassVal h) a)) ->
         SlotsIH sig rt gt sl g slots xs kos es (ArgTy x : env) ->
-        SlotsIH sig rt gt sl g (SEx (KTy a) : slots) (x : xs) kos es env
+        SlotsIH sig rt gt sl g (SEx (KTy (KClassVal h) a) : slots) (x : xs) kos es env
     SIHEq ::
         CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env r) ->
         SlotsIH sig rt gt sl g slots xs kos es (ArgCo ko : env) ->
@@ -203,6 +206,36 @@ logicalRuntimeSubstList ::
 logicalRuntimeSubstList sig gt g sl pre t so (LLiftedResult kt) =
     case actKindType (lenEntries gt) (lenEntries pre) sl of
         Refl -> LLiftedResult (logicalKindSubstList sig gt g sl pre t so kt)
-logicalRuntimeSubstList _ gt _ sl pre (TPrim p) _ LPrimitiveResult =
+logicalRuntimeSubstList _ gt _ sl pre (TPrim p) _ (LPrimitiveResult ip) =
     case actTyAtPrim (lenEntries gt) (lenEntries pre) sl p of
-        Refl -> LPrimitiveResult
+        Refl -> LPrimitiveResult ip
+
+-- | The list action on 'LogicalRuntimeTypeH'.
+logicalRuntimeHSubstList ::
+    forall lvl hr.
+    foreach (sig :: Sig) (gt :: List Entry) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (t :: Ty) ->
+    SubOk sig gt sl g ->
+    LogicalRuntimeTypeH sig (ctxAppend pre g) lvl hr t ->
+    LogicalRuntimeTypeH sig (ctxAppend (actPreOff (lenEntries gt) Zero sl pre) gt) lvl (actTyAt (lenEntries gt) (lenEntries pre) sl hr) (actTyAt (lenEntries gt) (lenEntries pre) sl t)
+logicalRuntimeHSubstList sig gt g sl pre t so (LLiftedResultH kt) =
+    case actKindType (lenEntries gt) (lenEntries pre) sl of
+        Refl -> case actTyAtTypeHeadLifted (lenEntries gt) (lenEntries pre) sl of
+            Refl -> LLiftedResultH (logicalKindSubstList sig gt g sl pre t so kt)
+logicalRuntimeHSubstList _ gt _ sl pre (TPrim p) _ (LPrimitiveResultH ip) =
+    case actTyAtPrim (lenEntries gt) (lenEntries pre) sl p of
+        Refl -> case actTyAtPrimRep (lenEntries gt) (lenEntries pre) sl p of
+            Refl -> LPrimitiveResultH ip
+
+-- | 'actTyAt' fixes 'TypeHeadLifted'.
+actTyAtTypeHeadLifted :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actTyAt n c sl TypeHeadLifted :~: TypeHeadLifted
+actTyAtTypeHeadLifted Zero _ SLNil = Refl
+actTyAtTypeHeadLifted (Succ n) c SLNil = case actTyAtTypeHeadLifted n c SLNil of Refl -> Refl
+actTyAtTypeHeadLifted n c (SLCons _ _ rest) = case actTyAtTypeHeadLifted n (Succ c) rest of Refl -> Refl
+
+-- | 'actTyAt' fixes @TTypeHead SortType (primRepTy p)@.
+actTyAtPrimRep :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (p :: PrimTy) -> actTyAt n c sl (TTypeHead SortType (primRepTy p)) :~: TTypeHead SortType (primRepTy p)
+actTyAtPrimRep Zero _ SLNil _ = Refl
+actTyAtPrimRep (Succ n) c SLNil p = case actTyAtPrimRep n c SLNil p of
+    Refl -> case shiftPrimRepTy c p of Refl -> Refl
+actTyAtPrimRep n c (SLCons k0 e0 rest) p = case actTyAtPrimRep n (Succ c) rest p of
+    Refl -> case substPrimRepTy c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) p of Refl -> Refl

@@ -60,6 +60,7 @@ import DHCore.Dep.Erase (
     eraseInstTm,
     eraseInstTy,
     eraseKind (..),
+    eraseNomTys (..),
     eraseShiftTy,
     eraseSubstTy,
     eraseTy (..),
@@ -71,11 +72,12 @@ import DHCore.Dep.Erase (
     shiftUN (..),
     wrapULams (..),
  )
-import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
+import DHCore.Dep.EraseThm.Runtime (RTerm (..), rApplyArgs (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.LocalContext (LookedUpWf (..), WfCtx (..), WfEntry (..), lookupEntryWfWith)
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), LookupAlg (..), Slot (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step (PackedWitness (..), witnessOfPack)
@@ -84,6 +86,8 @@ import DHCore.Dep.Syntax (
     CloseCoTarget (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -95,6 +99,7 @@ import DHCore.Dep.Syntax (
     appendTys (..),
     applyTyArgs (..),
     closeCoInftyTy (..),
+    isLiftedTypeHead (..),
     lowerTy (..),
     revTys (..),
     shiftTy (..),
@@ -112,8 +117,11 @@ import DHCore.Dep.Typing (
     HasKind (..),
     HasType,
     HasTypeM (..),
+    IsRepIndexTy (..),
     KArgs (..),
     KFields (..),
+    KRepTys (..),
+    KUTupleTys (..),
     LitBranches,
     LitBranchesM (..),
     Lookup (..),
@@ -123,7 +131,12 @@ import DHCore.Dep.Typing (
     SizeSubHas (..),
     SlotsOk,
     SlotsOkM (..),
+    SomeRuntimeType (..),
     SubMultHas (..),
+    USumAltsOk,
+    USumAltsOkM (..),
+    UTupleExprsOk,
+    UTupleExprsOkM (..),
     WfCon (..),
     WfCons (..),
     WfDecls (..),
@@ -135,11 +148,13 @@ import DHCore.Dep.Typing (
     WfResultKind (..),
     WfSig,
     WfSlots (..),
+    isConcreteRepKind,
     lenCtx (..),
+    liftedResult,
     paramCtx (..),
     relCtx (..),
  )
-import DHCore.Dep.Untyped (U (..), shiftU (..), shiftUs (..), substShiftU, substU (..), substUs (..))
+import DHCore.Dep.Untyped (U (..), applyU (..), shiftU (..), shiftUs (..), substShiftU, substU (..), substUs (..))
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -179,6 +194,8 @@ data ScopedRTerm n r where
     SRVar :: LTNat x n -> ScopedRTerm n (RVar x)
     SRLam :: ScopedRTerm (Succ n) b -> ScopedRTerm n (RLam b)
     SRIntAdd :: ScopedRTerm n a -> ScopedRTerm n b -> ScopedRTerm n (RIntAdd w a b)
+    SRPrimOp1 :: ScopedRTerm n a -> ScopedRTerm n (RPrimOp1 w op a)
+    SRPrimOp2 :: ScopedRTerm n a -> ScopedRTerm n b -> ScopedRTerm n (RPrimOp2 w op a b)
     SRApp :: ScopedRTerm n f -> ScopedRTerm n a -> ScopedRTerm n (RApp f a)
     SRBox :: ScopedRTerm (Succ n) b -> ScopedRTerm n (RBox b)
     SRUnbox :: ScopedRTerm n e -> ScopedRTerm n (RUnbox e)
@@ -221,6 +238,8 @@ scopedRTermShift :: foreach (c :: Nat) (r :: RTerm) -> ScopedRTerm n r -> Scoped
 scopedRTermShift c (RVar x) (SRVar lt) = SRVar (shiftVarBound c x lt)
 scopedRTermShift c (RLam b) (SRLam sb) = SRLam (scopedRTermShift (Succ c) b sb)
 scopedRTermShift c (RIntAdd _ f a) (SRIntAdd sf sa) = SRIntAdd (scopedRTermShift c f sf) (scopedRTermShift c a sa)
+scopedRTermShift c (RPrimOp1 _ _ a) (SRPrimOp1 sa) = SRPrimOp1 (scopedRTermShift c a sa)
+scopedRTermShift c (RPrimOp2 _ _ f a) (SRPrimOp2 sf sa) = SRPrimOp2 (scopedRTermShift c f sf) (scopedRTermShift c a sa)
 scopedRTermShift c (RApp f a) (SRApp sf sa) = SRApp (scopedRTermShift c f sf) (scopedRTermShift c a sa)
 scopedRTermShift c (RBox b) (SRBox sb) = SRBox (scopedRTermShift (Succ c) b sb)
 scopedRTermShift c (RUnbox e) (SRUnbox se) = SRUnbox (scopedRTermShift c e se)
@@ -276,6 +295,10 @@ scopedRTermSubst c n s (RLam b) le ss (SRLam sb) =
     SRLam (scopedRTermSubst (Succ c) (Succ n) (shiftRTerm Zero s) b (LESucc le) (scopedRTermShift Zero s ss) sb)
 scopedRTermSubst c n s (RIntAdd _ f a) le ss (SRIntAdd sf sa) =
     SRIntAdd (scopedRTermSubst c n s f le ss sf) (scopedRTermSubst c n s a le ss sa)
+scopedRTermSubst c n s (RPrimOp1 _ _ a) le ss (SRPrimOp1 sa) =
+    SRPrimOp1 (scopedRTermSubst c n s a le ss sa)
+scopedRTermSubst c n s (RPrimOp2 _ _ f a) le ss (SRPrimOp2 sf sa) =
+    SRPrimOp2 (scopedRTermSubst c n s f le ss sf) (scopedRTermSubst c n s a le ss sa)
 scopedRTermSubst c n s (RApp f a) le ss (SRApp sf sa) =
     SRApp (scopedRTermSubst c n s f le ss sf) (scopedRTermSubst c n s a le ss sa)
 scopedRTermSubst c n s (RBox b) le ss (SRBox sb) =
@@ -314,6 +337,31 @@ scopedRTermsSubst _ _ _ [] _ _ SRsNil = SRsNil
 scopedRTermsSubst c n s (r : rs) le ss (SRsCons sr srs) =
     SRsCons (scopedRTermSubst c n s r le ss sr) (scopedRTermsSubst c n s rs le ss srs)
 
+-- | Curried 'rApplyArgs' preserves 'ScopedRTerm'.
+scopedRApplyArgs ::
+    foreach (f :: RTerm) (as :: List RTerm) ->
+    ScopedRTerm n f ->
+    ScopedRTerms n as ->
+    ScopedRTerm n (rApplyArgs f as)
+scopedRApplyArgs _ [] sf SRsNil = sf
+scopedRApplyArgs f (a : as) sf (SRsCons sa sas) = scopedRApplyArgs (RApp f a) as (SRApp sf sa) sas
+
+-- | Runtime-erased scoping on unboxed tuple elements.
+utupleEraseScoped ::
+    foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) ->
+    UTupleExprsOk sig g rs ts es ->
+    ScopedRTerms (lenCtx g) (eraseTerms es)
+utupleEraseScoped _ _ [] UTupleNil = SRsNil
+utupleEraseScoped sig g (e : es) (UTupleCons _ _ de rest) = SRsCons (eraseTermScoped sig g e de) (utupleEraseScoped sig g es rest)
+
+-- | Runtime-erased scoping on unboxed sum alternatives.
+usumAltsEraseScoped ::
+    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
+    USumAltsOk sig g rs ts hr r arms ->
+    ScopedRTerms (lenCtx g) (eraseTerms arms)
+usumAltsEraseScoped _ _ [] USumAltsNil = SRsNil
+usumAltsEraseScoped sig g (arm : arms) (USumAltsCons da rest) = SRsCons (eraseTermScoped sig g arm da) (usumAltsEraseScoped sig g arms rest)
+
 -- | Lemma C.12 (runtime erasure): every well-typed expression erases to a well-scoped 'RTerm'.
 eraseTermScoped ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
@@ -328,13 +376,23 @@ eraseTermScoped _ _ EMultMany TyMultMany = SRCon SRsNil
 eraseTermScoped sig g (EMultMul p q) (TyMultMul dp dq) =
     SRCon (SRsCons (eraseTermScoped sig g p dp) (SRsCons (eraseTermScoped sig g q dq) SRsNil))
 eraseTermScoped _ _ (ELit _) TyLit = SRLit
-eraseTermScoped sig g (ELam _ _ a body) (TyLam _ _ db _) = SRLam (eraseTermScoped sig (ETerm a : g) body db)
+eraseTermScoped sig g (ELam _ _ a body) (TyLam _ _ _ db _ _) = SRLam (eraseTermScoped sig (ETerm a : g) body db)
 eraseTermScoped sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SRLam (eraseTermScoped sig (ERet a : g) body db)
 eraseTermScoped sig g (ESolo e) (TySolo _ de) =
     SRLam (SRApp (SRVar ltZeroSucc) (scopedRTermShift Zero (eraseTerm e) (eraseTermScoped sig g e de)))
 eraseTermScoped sig g (ECaseSolo e arm) (TyCaseSolo _ de da _) =
     SRApp (eraseTermScoped sig g e de) (eraseTermScoped sig g arm da)
 eraseTermScoped sig g (EIntAdd _ f e) (TyIntAdd df de) = SRIntAdd (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
+eraseTermScoped sig g (EPrimOp1 _ _ a) (TyPrimOp1 da) = SRPrimOp1 (eraseTermScoped sig g a da)
+eraseTermScoped sig g (EPrimOp2 _ _ a b) (TyPrimOp2 da db) = SRPrimOp2 (eraseTermScoped sig g a da) (eraseTermScoped sig g b db)
+eraseTermScoped sig g (EUTuple _ _ es) (TyUTuple uts) =
+    SRLam (scopedRApplyArgs (RVar Zero) (shiftRTerms Zero (eraseTerms es)) (SRVar ltZeroSucc) (scopedRTermsShift Zero (eraseTerms es) (utupleEraseScoped sig g es uts)))
+eraseTermScoped sig g (ECaseUTuple e _ arm) (TyCaseUTuple de _ _ da) =
+    SRApp (eraseTermScoped sig g e de) (eraseTermScoped sig g arm da)
+eraseTermScoped sig g (EUSum _ _ _ e) (TyUSum _ _ de) =
+    SRCon (SRsCons (eraseTermScoped sig g e de) SRsNil)
+eraseTermScoped sig g (ECaseUSum e _ arms) (TyCaseUSum de _ _ da) =
+    SRCase (eraseTermScoped sig g e de) (usumAltsEraseScoped sig g arms da)
 eraseTermScoped sig g (EApp f e) (TyApp df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (EApp f e) (TyAppR df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (ETLam _ k body) (TyTLam _ _ db) = SRBox (eraseTermScoped sig (EType k : g) body db)
@@ -382,11 +440,7 @@ eraseTermScoped sig g (EUnpackPack _ (TExists _ k b) _ payload body) (TyUnpackPa
         (scopedRTermSubst (Succ Zero) (Succ (lenCtx g)) RAbsurd (eraseTerm body) (LESucc LEZero) SRAbsurd (eraseTermScoped sig (ETerm b : EType k : g) body db))
 eraseTermScoped sig g (ECoApp f _) (TyCoApp df _) = SRCoApp (eraseTermScoped sig g f df)
 eraseTermScoped sig g (ECoAppR f _) (TyCoAppR df _) = SRCoApp (eraseTermScoped sig g f df)
-eraseTermScoped sig g (ECast e _) (TyCastSolo de _ _) = eraseTermScoped sig g e de
-eraseTermScoped sig g (ECastR e _) (TyCastRSolo de _ _) = eraseTermScoped sig g e de
-eraseTermScoped sig g (ECast e _) (TyCastPrim de _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECast e _) (TyCast de _ _) = eraseTermScoped sig g e de
-eraseTermScoped sig g (ECastR e _) (TyCastRPrim de _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECastR e _) (TyCastR de _ _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ESubMult e _) (TySubMult de _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECon _ _ _ _ _ _ es) (TyCon _ _ _ ok) = SRCon (slotsEraseScoped sig g es ok)
@@ -416,13 +470,13 @@ eraseTermScoped sig g (EDelay _ _ _ body) (TyDelay _ _ _ db) = SRBox (scopedRTer
 eraseTermScoped sig g (EForce _ _ d) (TyForce dd _ _) = SRCoApp (SRUnbox (SRUnbox (eraseTermScoped sig g d dd)))
 eraseTermScoped sig g (ECoerceSize e _) (TyCoerceSize de _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECloseCo _ body) (TyCloseCo _ db) =
-    scopedRTermSubst Zero (lenCtx g) RAbsurd (eraseTerm body) LEZero SRAbsurd (eraseTermScoped sig (EType (KTy TSize) : g) body db)
+    scopedRTermSubst Zero (lenCtx g) RAbsurd (eraseTerm body) LEZero SRAbsurd (eraseTermScoped sig (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) body db)
 eraseTermScoped _ _ (ETy _) d = case d of {}
 
 -- | Runtime-erased scoping on ordinary case alternatives.
 altsEraseScoped ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts hr r ->
     ScopedRTerms (lenCtx g) (eraseTerms alts)
 altsEraseScoped _ _ [] AltsNil = SRsNil
 altsEraseScoped sig g (alt : alts) (AltsCons _ d ds) = SRsCons (eraseTermScoped sig g alt d) (altsEraseScoped sig g alts ds)
@@ -447,7 +501,7 @@ slotsEraseScoped sig g es (SlotsEq _ rest) = slotsEraseScoped sig g es rest
 slotsEraseScoped sig g es (SlotsEqR _ rest) = slotsEraseScoped sig g es rest
 slotsEraseScoped sig g es (SlotsSizeOrd _ rest) = slotsEraseScoped sig g es rest
 slotsEraseScoped sig g (e : es) (SlotsPrim de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
-slotsEraseScoped sig g (e : es) (SlotsField de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
+slotsEraseScoped sig g (e : es) (SlotsField _ de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
 
 -- | Runtime-erased scoping on literal case branches.
 litBranchesEraseScoped ::
@@ -472,6 +526,10 @@ data ScopedU n u where
     SUVis :: ScopedU n (UVisibility v)
     SULam :: ScopedU (Succ n) b -> ScopedU n (ULam b)
     SUIntAdd :: ScopedU n a -> ScopedU n b -> ScopedU n (UIntAdd w a b)
+    SUPrimOp1 :: ScopedU n a -> ScopedU n (UPrimOp1 w op a)
+    SUPrimOp2 :: ScopedU n a -> ScopedU n b -> ScopedU n (UPrimOp2 w op a b)
+    SUUSum :: ScopedU n e -> ScopedU n (UUSum tag e)
+    SUCaseUSum :: ScopedU n e -> ScopedUs n arms -> ScopedU n (UCaseUSum e arms)
     SUApp :: ScopedU n f -> ScopedU n a -> ScopedU n (UApp f a)
     SUPack :: ScopedU n w -> ScopedU n x -> ScopedU n (UPack w x)
     SUOpen :: ScopedU n p -> ScopedU (Succ (Succ n)) b -> ScopedU n (UOpen p b)
@@ -494,18 +552,11 @@ data ScopedUs n us where
 
 -- | The erased coercion marker is closed (scoped in every bound @n@).
 scopedUBullet :: ScopedU n (eraseTy unitBody)
-scopedUBullet =
-    SUNode
-        ( SUsCons
-            (SUNom (SUCon SUsNil))
-            ( SUsCons
-                (SUNode SUsNil)
-                ( SUsCons
-                    (SUBind (SUNode (SUsCons SUVis (SUsCons (SUNom (SUCon SUsNil)) (SUsCons (SUNom (SUNode SUsNil)) (SUsCons (SUVar ltZeroSucc) (SUsCons (SUBind (SUVar (LESucc ltZeroSucc))) SUsNil)))))))
-                    SUsNil
-                )
-            )
-        )
+scopedUBullet = SUNode SUsNil
+
+-- | The erased lifted type head @Type = TYPE (BoxedRep Lifted)@ is closed.
+scopedULiftedHead :: ScopedU n (eraseTy (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+scopedULiftedHead = SUNode (SUsCons (SUNom (SUNode (SUsCons (SUNom (SUNode SUsNil)) SUsNil))) SUsNil)
 
 -- | Shifting preserves 'ScopedU' into @Succ n@.
 scopedUShift :: foreach (c :: Nat) (u :: U) -> ScopedU n u -> ScopedU (Succ n) (shiftU c u)
@@ -514,6 +565,10 @@ scopedUShift _ (ULit _) SULit = SULit
 scopedUShift _ (UVisibility _) SUVis = SUVis
 scopedUShift c (ULam b) (SULam sb) = SULam (scopedUShift (Succ c) b sb)
 scopedUShift c (UIntAdd _ f a) (SUIntAdd sf sa) = SUIntAdd (scopedUShift c f sf) (scopedUShift c a sa)
+scopedUShift c (UPrimOp1 _ _ a) (SUPrimOp1 sa) = SUPrimOp1 (scopedUShift c a sa)
+scopedUShift c (UPrimOp2 _ _ f a) (SUPrimOp2 sf sa) = SUPrimOp2 (scopedUShift c f sf) (scopedUShift c a sa)
+scopedUShift c (UUSum _ e) (SUUSum se) = SUUSum (scopedUShift c e se)
+scopedUShift c (UCaseUSum e arms) (SUCaseUSum se sal) = SUCaseUSum (scopedUShift c e se) (scopedUsShift c arms sal)
 scopedUShift c (UApp f a) (SUApp sf sa) = SUApp (scopedUShift c f sf) (scopedUShift c a sa)
 scopedUShift c (UPack w x) (SUPack sw sx) = SUPack (scopedUShift c w sw) (scopedUShift c x sx)
 scopedUShift c (UOpen p b) (SUOpen sp sb) = SUOpen (scopedUShift c p sp) (scopedUShift (Succ (Succ c)) b sb)
@@ -559,6 +614,14 @@ scopedUSubst c n s (ULam b) le ss (SULam sb) =
     SULam (scopedUSubst (Succ c) (Succ n) (shiftU Zero s) b (LESucc le) (scopedUShift Zero s ss) sb)
 scopedUSubst c n s (UIntAdd _ f a) le ss (SUIntAdd sf sa) =
     SUIntAdd (scopedUSubst c n s f le ss sf) (scopedUSubst c n s a le ss sa)
+scopedUSubst c n s (UPrimOp1 _ _ a) le ss (SUPrimOp1 sa) =
+    SUPrimOp1 (scopedUSubst c n s a le ss sa)
+scopedUSubst c n s (UPrimOp2 _ _ f a) le ss (SUPrimOp2 sf sa) =
+    SUPrimOp2 (scopedUSubst c n s f le ss sf) (scopedUSubst c n s a le ss sa)
+scopedUSubst c n s (UUSum _ e) le ss (SUUSum se) =
+    SUUSum (scopedUSubst c n s e le ss se)
+scopedUSubst c n s (UCaseUSum e arms) le ss (SUCaseUSum se sal) =
+    SUCaseUSum (scopedUSubst c n s e le ss se) (scopedUsSubst c n s arms le ss sal)
 scopedUSubst c n s (UApp f a) le ss (SUApp sf sa) =
     SUApp (scopedUSubst c n s f le ss sf) (scopedUSubst c n s a le ss sa)
 scopedUSubst c n s (UPack w x) le ss (SUPack sw sx) =
@@ -636,14 +699,86 @@ type TyScopedU :: List Entry -> Expr -> Ty -> Type
 data TyScopedU g e a where
     TyScopedU :: ScopedU (lenCtx g) (eraseE e) -> ScopedU (lenCtx g) (eraseTy a) -> TyScopedU g e a
 
+-- | Curried 'applyU' preserves 'ScopedU'.
+scopedUApplyU ::
+    foreach (f :: U) (as :: List U) ->
+    ScopedU n f ->
+    ScopedUs n as ->
+    ScopedU n (applyU f as)
+scopedUApplyU _ [] sf SUsNil = sf
+scopedUApplyU f (a : as) sf (SUsCons sa sas) = scopedUApplyU (UApp f a) as (SUApp sf sa) sas
+
 -- | Coercion-erased scoping of a runtime result sort.
 runtimeScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
-    RuntimeType sig g t ->
+    RuntimeType sig g h t ->
     ScopedU (lenCtx g) (eraseTy t)
-runtimeScopedU sig g t (LiftedResult hk) = kindTyScopedU sig g t hk
-runtimeScopedU sig g (TSolo a) (SoloResult ka) = kindTyScopedU sig g (TSolo a) (KSolo ka)
-runtimeScopedU _ _ (TPrim _) PrimitiveResult = SUNode SUsNil
+runtimeScopedU sig g t (RuntimeType _ hk) = kindTyScopedU sig g t hk
+
+-- | Coercion-erased scoping of the classifier head of a 'RuntimeType'.
+runtimeHeadScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
+    RuntimeType sig g h t ->
+    ScopedU (lenCtx g) (eraseTy h)
+runtimeHeadScopedU sig g t (RuntimeType kr ka) = case kindOfD sig g t ka of
+    Is (KTy KClassSort (TTypeHead _ r)) ->
+        SUNode (SUsCons (SUNom (kindTyScopedU sig g r kr)) SUsNil)
+
+-- | Coercion-erased scoping of a 'KRepTys' list under 'eraseNomTys'.
+krepTysNomScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) ->
+    KRepTys sig g rs ->
+    ScopedUs (lenCtx g) (eraseNomTys rs)
+krepTysNomScopedU _ _ [] KRepTysNil = SUsNil
+krepTysNomScopedU sig g (r : rs) (KRepTysCons kr rest) = SUsCons (SUNom (kindTyScopedU sig g r kr)) (krepTysNomScopedU sig g rs rest)
+
+-- | Coercion-erased scoping of the representation list of 'KUTupleTys'.
+kutupleRepsScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) ->
+    KUTupleTys sig g rs ts ->
+    ScopedUs (lenCtx g) (eraseTys rs)
+kutupleRepsScopedU _ _ [] KUTupleTysNil = SUsNil
+kutupleRepsScopedU sig g (r : rs) (KUTupleTysCons kr _ rest) = SUsCons (kindTyScopedU sig g r kr) (kutupleRepsScopedU sig g rs rest)
+
+-- | Coercion-erased scoping of the element type list of 'KUTupleTys'.
+kutupleTysScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) ->
+    KUTupleTys sig g rs ts ->
+    ScopedUs (lenCtx g) (eraseTys ts)
+kutupleTysScopedU _ _ [] KUTupleTysNil = SUsNil
+kutupleTysScopedU sig g (t : ts) (KUTupleTysCons _ kt rest) = SUsCons (kindTyScopedU sig g t kt) (kutupleTysScopedU sig g ts rest)
+
+-- | Coercion-erased scoping on unboxed tuple expressions.
+utupleExprsScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) ->
+    UTupleExprsOkM m sig g rs ts es ->
+    ScopedUs (lenCtx g) (eraseEs es)
+utupleExprsScopedU _ _ [] UTupleNil = SUsNil
+utupleExprsScopedU sig g (e : es) (UTupleCons _ _ de rest) = SUsCons (tyExprScopedU sig g e de) (utupleExprsScopedU sig g es rest)
+
+-- | Coercion-erased scoping on unboxed tuple representation list from 'UTupleExprsOkM'.
+utupleExprsRepsScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (rs :: List Ty) ->
+    UTupleExprsOkM m sig g rs ts es ->
+    ScopedUs (lenCtx g) (eraseTys rs)
+utupleExprsRepsScopedU _ _ [] UTupleNil = SUsNil
+utupleExprsRepsScopedU sig g (r : rs) (UTupleCons kr _ _ rest) = SUsCons (kindTyScopedU sig g r kr) (utupleExprsRepsScopedU sig g rs rest)
+
+-- | Coercion-erased scoping on unboxed tuple type list from 'UTupleExprsOkM'.
+utupleExprsTysScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) ->
+    UTupleExprsOkM m sig g rs ts es ->
+    ScopedUs (lenCtx g) (eraseTys ts)
+utupleExprsTysScopedU _ _ [] UTupleNil = SUsNil
+utupleExprsTysScopedU sig g (t : ts) (UTupleCons _ kt _ rest) = SUsCons (kindTyScopedU sig g t kt) (utupleExprsTysScopedU sig g ts rest)
+
+-- | Coercion-erased scoping on unboxed sum alternatives.
+usumAltsExprScopedU ::
+    foreach (sig :: Sig) (g :: List Entry) (arms :: List Expr) ->
+    USumAltsOkM m sig g rs ts hr r arms ->
+    ScopedUs (lenCtx g) (eraseEs arms)
+usumAltsExprScopedU _ _ [] USumAltsNil = SUsNil
+usumAltsExprScopedU sig g (arm : arms) (USumAltsCons da rest) = SUsCons (tyExprScopedU sig g arm da) (usumAltsExprScopedU sig g arms rest)
 
 -- | Coercion-erased scoping of a 'WfEntry' in @g@.
 wfEntryScopedU ::
@@ -651,12 +786,11 @@ wfEntryScopedU ::
     WfEntry sig g en ->
     WfEntryScopedU (lenCtx g) en
 wfEntryScopedU sig g (EType k) (TypeEntry wk) = SEType (wfKindScopedU sig g k wk)
-wfEntryScopedU sig g (ETerm a) (TermEntry r) = SETerm (runtimeScopedU sig g a r)
-wfEntryScopedU sig g (ERet a) (RetEntry r) = SERet (runtimeScopedU sig g a r)
-wfEntryScopedU sig g (ETypeR a) (RelevantEntry r) = SETypeR (runtimeScopedU sig g a r)
+wfEntryScopedU sig g (ETerm a) (TermEntry (SomeRuntimeType r)) = SETerm (runtimeScopedU sig g a r)
+wfEntryScopedU sig g (ERet a) (RetEntry (SomeRuntimeType r)) = SERet (runtimeScopedU sig g a r)
+wfEntryScopedU sig g (ETypeR a) (RelevantEntry (SomeRuntimeType r)) = SETypeR (runtimeScopedU sig g a r)
 wfEntryScopedU sig g (ECoer a b) (NomEntry ka kb) = SECoer (kindTyScopedU sig g a ka) (kindTyScopedU sig g b kb)
-wfEntryScopedU sig g (ECoerR a b) (RepEntry ka kb) = SECoerR (kindTyScopedU sig g a ka) (kindTyScopedU sig g b kb)
-wfEntryScopedU _ _ (ECoerR (TPrim _) (TPrim _)) (RepPrimEntry _) = SECoerR (SUNode SUsNil) (SUNode SUsNil)
+wfEntryScopedU sig g (ECoerR a b) (RepEntry ka kb) = SECoerR (runtimeScopedU sig g a ka) (runtimeScopedU sig g b kb)
 wfEntryScopedU sig g (ESizeOrd p) (SizeOrdEntry _ kp) = SESizeOrd (kindTyScopedU sig g p kp)
 wfEntryScopedU sig g (ESizeSub a b) (SizeSubEntry ka kb) = SESizeSub (kindTyScopedU sig g a ka) (kindTyScopedU sig g b kb)
 
@@ -673,9 +807,10 @@ wfKindScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (k :: Kind) ->
     WfKind sig g k ->
     ScopedU (lenCtx g) (eraseKind k)
-wfKindScopedU _ _ KType WfKType = SUNode SUsNil
-wfKindScopedU _ _ (KTy (TPrim _)) WfKPrimIndex = SUNode (SUsCons (SUNom (SUNode SUsNil)) SUsNil)
-wfKindScopedU sig g (KTy a) (WfKTy ka) = SUNode (SUsCons (SUNom (kindTyScopedU sig g a ka)) SUsNil)
+wfKindScopedU sig g (KTy KClassSort (TTypeHead _ r)) (WfKTypeHead kr) =
+    SUNode (SUsCons (SUNom (SUNode (SUsCons (SUNom (kindTyScopedU sig g r kr)) SUsNil))) SUsNil)
+wfKindScopedU sig g (KTy (KClassVal (TTypeHead _ r)) a) (WfKTy kr ka) =
+    SUNode (SUsCons (SUNom (SUNode (SUsCons (SUNom (kindTyScopedU sig g r kr)) SUsNil))) (SUsCons (SUNom (kindTyScopedU sig g a ka)) SUsNil))
 wfKindScopedU sig g (KFun m k1 k2) (WfKFun km wk1 wk2 _) =
     SUNode
         ( SUsCons
@@ -695,43 +830,36 @@ wfResultKindScopedU ::
     WfResultKind sig g k ->
     ScopedU (lenCtx g) (eraseKind k)
 wfResultKindScopedU sig g k (WRKBind wk) = wfKindScopedU sig g k wk
-wfResultKindScopedU _ _ (KUnboxed _) WRKUnboxed = SUNode SUsNil
-wfResultKindScopedU sig g (KTy (TSolo a)) (WRKSoloIndex ka) =
-    SUNode (SUsCons (SUNom (SUNode (SUsCons (kindTyScopedU sig g a ka) SUsNil))) SUsNil)
+wfResultKindScopedU _ _ (KTy KClassSort TSort) WRKSort = SUNode (SUsCons (SUNom (SUNode SUsNil)) SUsNil)
 
 -- | Lemma C.12 part 1 (kinding subject, coercion-erased): @eraseTy t@ is scoped in @lenCtx g@.
 kindTyScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
     HasKind sig g t k ->
     ScopedU (lenCtx g) (eraseTy t)
-kindTyScopedU _ _ (TVar _) (KVarT l) = SUVar (lookupEntryLtLen l)
-kindTyScopedU _ _ (TVar _) (KVarTR l) = SUVar (lookupEntryLtLen l)
-kindTyScopedU _ _ (TVar _) (KVarR l) = SUVar (lookupEntryLtLen l)
-kindTyScopedU _ _ (TVar _) (KVarO l) = SUVar (lookupEntryLtLen l)
+kindTyScopedU _ _ (TVar _) (KVarT l _) = SUVar (lookupEntryLtLen l)
+kindTyScopedU _ _ (TVar _) (KVarTR l _) = SUVar (lookupEntryLtLen l)
+kindTyScopedU _ _ (TVar _) (KVarR l _) = SUVar (lookupEntryLtLen l)
+kindTyScopedU _ _ (TVar _) (KVarO l _) = SUVar (lookupEntryLtLen l)
 kindTyScopedU sig g (THidden p) (KHidden _ dp) = case lenRelCtx g of
     Refl -> SUOpen (tyExprScopedU sig (relCtx g) p dp) (SUVar (LESucc ltZeroSucc))
 kindTyScopedU sig g (TFam _ args) (KFamily _ ka) = SUFam (kargsScopedU sig g args ka)
 kindTyScopedU sig g (TFam _ args) (KIdxFamily _ ka _) = SUFam (kargsScopedU sig g args ka)
 kindTyScopedU sig g (TSolo a) (KSolo ka) = SUNode (SUsCons (kindTyScopedU sig g a ka) SUsNil)
-kindTyScopedU sig g (TArr _ m mp a (TSolo b)) (KArrSolo km kmp ka kb) =
-    SUNode
-        ( SUsCons
-            SUVis
-            ( SUsCons
-                (SUNom (kindTyScopedU sig g m km))
-                (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (TSolo b)) (kindTyScopedU sig g (TSolo b) (KSolo kb)))) SUsNil)))
-            )
-        )
 kindTyScopedU _ _ (TPrim _) KPrim = SUNode SUsNil
-kindTyScopedU sig g (TArr _ m mp a (TPrim _)) (KArrPrim km kmp ka) =
-    SUNode
-        ( SUsCons
-            SUVis
-            ( SUsCons
-                (SUNom (kindTyScopedU sig g m km))
-                (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (SUNode SUsNil)) SUsNil)))
-            )
-        )
+kindTyScopedU sig g (TTypeHead _ r) (KTypeHead kr) = SUNode (SUsCons (SUNom (kindTyScopedU sig g r kr)) SUsNil)
+kindTyScopedU _ _ TLevity KLevity = SUNode SUsNil
+kindTyScopedU _ _ (TLevVal _) KLevVal = SUNode SUsNil
+kindTyScopedU _ _ TRuntimeRep KRuntimeRep = SUNode SUsNil
+kindTyScopedU sig g (TRepBoxed l) (KRepBoxed kl) = SUNode (SUsCons (SUNom (kindTyScopedU sig g l kl)) SUsNil)
+kindTyScopedU _ _ (TRepScalar _) KRepScalar = SUNode SUsNil
+kindTyScopedU sig g (TRepTuple rs) (KRepTuple krs) = SUNode (krepTysNomScopedU sig g rs krs)
+kindTyScopedU sig g (TRepSum rs) (KRepSum krs) = SUNode (krepTysNomScopedU sig g rs krs)
+kindTyScopedU sig g (TStatePrim s) (KStatePrim ks) = SUNode (SUsCons (SUNom (kindTyScopedU sig g s ks)) SUsNil)
+kindTyScopedU sig g (TUnboxedTuple rs ts) (KUTuple kts) =
+    SUNode (SUsCons (SUNom (SUNode (kutupleRepsScopedU sig g rs kts))) (SUsCons (SUNode (kutupleTysScopedU sig g ts kts)) SUsNil))
+kindTyScopedU sig g (TUnboxedSum rs ts) (KUSum kts) =
+    SUNode (SUsCons (SUNom (SUNode (kutupleRepsScopedU sig g rs kts))) (SUsCons (SUNode (kutupleTysScopedU sig g ts kts)) SUsNil))
 kindTyScopedU _ _ TMatchability KMatchability = SUNode SUsNil
 kindTyScopedU _ _ TMultiplicity KMultiplicity = SUNode SUsNil
 kindTyScopedU _ _ TMultOne KMultOne = SUNode SUsNil
@@ -756,7 +884,7 @@ kindTyScopedU sig g (TDelayed _ mf i f) (KDelayed kmf ki kf) =
     SUNode (SUsCons (SUNom (kindTyScopedU sig g mf kmf)) (SUsCons (SUNom (kindTyScopedU sig g i ki)) (SUsCons (SUNom (kindTyScopedU sig g f kf)) SUsNil)))
 kindTyScopedU sig g (TSizeArr p b) (KSizeArr kp kb) =
     SUNode (SUsCons (SUNom (kindTyScopedU sig g p kp)) (SUsCons (kindTyScopedU sig g b kb) SUsNil))
-kindTyScopedU sig g (TArr _ m mp a b) (KArr km kmp ka kb) =
+kindTyScopedU sig g (TArr _ m mp (TTypeHead _ r1) (TTypeHead _ r2) a b) (KArr km kmp kr1 kr2 ka kb) =
     SUNode
         ( SUsCons
             SUVis
@@ -764,7 +892,13 @@ kindTyScopedU sig g (TArr _ m mp a b) (KArr km kmp ka kb) =
                 (SUNom (kindTyScopedU sig g m km))
                 ( SUsCons
                     (SUNom (kindTyScopedU sig g mp kmp))
-                    (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy b) (kindTyScopedU sig g b kb))) SUsNil))
+                    ( SUsCons
+                        (SUNom (SUNode (SUsCons (SUNom (kindTyScopedU sig g r1 kr1)) SUsNil)))
+                        ( SUsCons
+                            (SUNom (SUNode (SUsCons (SUNom (kindTyScopedU sig g r2 kr2)) SUsNil)))
+                            (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy b) (kindTyScopedU sig g b kb))) SUsNil))
+                        )
+                    )
                 )
             )
         )
@@ -782,7 +916,16 @@ kindTyScopedU sig g (TPi _ _ mp a b) (KPi _ kmp ka kb) =
             SUVis
             ( SUsCons
                 (SUNom (SUCon SUsNil))
-                (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b kb)) SUsNil)))
+                ( SUsCons
+                    (SUNom (kindTyScopedU sig g mp kmp))
+                    ( SUsCons
+                        (SUNom scopedULiftedHead)
+                        ( SUsCons
+                            (SUNom scopedULiftedHead)
+                            (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b kb)) SUsNil))
+                        )
+                    )
+                )
             )
         )
 kindTyScopedU sig g (TCoArr k1 k2 t1 t2 b) (KCoArr wrk1 wrk2 kt1 kt2 kb) =
@@ -808,7 +951,7 @@ kindTyScopedU sig g (TApp f a) (KApp hf ha _) = SUTyApp (kindTyScopedU sig g f h
 kindTyScopedU sig g (TCApp f _) (KCApp hf _ _) = SUTyApp (kindTyScopedU sig g f hf) scopedUBullet
 kindTyScopedU sig g (TCast t _) (KCast _ ht _) = kindTyScopedU sig g t ht
 kindTyScopedU sig g (TPro _ _ _ fs) (KPro _ _ _ _ kf) = SUCon (kfieldsScopedU sig g fs kf)
-kindTyScopedU sig g (TTm e) (KTm de _) = case lenRelCtx g of
+kindTyScopedU sig g (TTm e) (KTm de _ _) = case lenRelCtx g of
     Refl -> tyExprScopedU sig (relCtx g) e de
 
 -- | Coercion-erased scoping on 'KArgs'.
@@ -825,7 +968,7 @@ kfieldsScopedU ::
     KFields sig g fs fts env ->
     ScopedUs (lenCtx g) (eraseTys fs)
 kfieldsScopedU _ _ [] KFieldsNil = SUsNil
-kfieldsScopedU sig g (f : fs) (KFieldsCons hk kf) = SUsCons (kindTyScopedU sig g f hk) (kfieldsScopedU sig g fs kf)
+kfieldsScopedU sig g (f : fs) (KFieldsCons _ hk kf) = SUsCons (kindTyScopedU sig g f hk) (kfieldsScopedU sig g fs kf)
 
 -- | Coercion-erased scoping on constructor telescope arguments ('conArgsUOrd').
 slotsScopedU ::
@@ -834,9 +977,10 @@ slotsScopedU ::
     ScopedUs (lenCtx g) (conArgsUOrd (slotOrder slots) xs kos es)
 slotsScopedU _ _ [] [] [] [] SlotsNil = SUsNil
 slotsScopedU sig g (SEx k : slots) (x : xs) kos es (SlotsEx kx rest) = case k of
-    KType -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
-    KUnboxed _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
-    KTy _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
+    KTy KClassSort h -> case isLiftedTypeHead h of
+        True -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
+        False -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
+    KTy (KClassVal _) _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
     KFun _ _ _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
     KCoFun _ _ _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
 slotsScopedU sig g (SEq _ _ _ : slots) xs (_ : kos) es (SlotsEq _ rest) =
@@ -847,13 +991,13 @@ slotsScopedU sig g (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es (SlotsSizeOrd _ re
     SUsCons scopedUBullet (slotsScopedU sig g slots xs kos es rest)
 slotsScopedU sig g (SPrimField _ : slots) xs kos (e : es) (SlotsPrim de rest) =
     SUsCons (SULam (scopedUShift Zero (eraseE e) (tyExprScopedU sig g e de))) (slotsScopedU sig g slots xs kos es rest)
-slotsScopedU sig g (SField _ _ : slots) xs kos (e : es) (SlotsField de rest) =
+slotsScopedU sig g (SField _ _ : slots) xs kos (e : es) (SlotsField _ de rest) =
     SUsCons (tyExprScopedU sig g e de) (slotsScopedU sig g slots xs kos es rest)
 
 -- | Coercion-erased scoping on ordinary case alternatives.
 altsExprScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) ->
-    AltsOkM m sig g q alts cs ts r ->
+    AltsOkM m sig g q alts cs ts hr r ->
     ScopedUs (lenCtx g) (eraseEs alts)
 altsExprScopedU _ _ [] AltsNil = SUsNil
 altsExprScopedU sig g (alt : alts) (AltsCons _ d ds) = SUsCons (tyExprScopedU sig g alt d) (altsExprScopedU sig g alts ds)
@@ -889,13 +1033,23 @@ tyExprScopedU _ _ EMultMany TyMultMany = SUNode SUsNil
 tyExprScopedU sig g (EMultMul p q) (TyMultMul dp dq) =
     SUNode (SUsCons (SUNom (tyExprScopedU sig g p dp)) (SUsCons (SUNom (tyExprScopedU sig g q dq)) SUsNil))
 tyExprScopedU _ _ (ELit _) TyLit = SULit
-tyExprScopedU sig g (ELam _ _ a body) (TyLam _ _ db _) = SULam (tyExprScopedU sig (ETerm a : g) body db)
+tyExprScopedU sig g (ELam _ _ a body) (TyLam _ _ _ db _ _) = SULam (tyExprScopedU sig (ETerm a : g) body db)
 tyExprScopedU sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SULam (tyExprScopedU sig (ERet a : g) body db)
 tyExprScopedU sig g (ESolo e) (TySolo _ de) =
     SULam (SUApp (SUVar ltZeroSucc) (scopedUShift Zero (eraseE e) (tyExprScopedU sig g e de)))
 tyExprScopedU sig g (ECaseSolo e arm) (TyCaseSolo _ de da _) =
     SUApp (tyExprScopedU sig g e de) (tyExprScopedU sig g arm da)
 tyExprScopedU sig g (EIntAdd _ f e) (TyIntAdd df de) = SUIntAdd (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
+tyExprScopedU sig g (EPrimOp1 _ _ a) (TyPrimOp1 da) = SUPrimOp1 (tyExprScopedU sig g a da)
+tyExprScopedU sig g (EPrimOp2 _ _ a b) (TyPrimOp2 da db) = SUPrimOp2 (tyExprScopedU sig g a da) (tyExprScopedU sig g b db)
+tyExprScopedU sig g (EUTuple _ _ es) (TyUTuple uts) =
+    SULam (scopedUApplyU (UVar Zero) (shiftUs Zero (eraseEs es)) (SUVar ltZeroSucc) (scopedUsShift Zero (eraseEs es) (utupleExprsScopedU sig g es uts)))
+tyExprScopedU sig g (ECaseUTuple e _ arm) (TyCaseUTuple de _ _ da) =
+    SUApp (tyExprScopedU sig g e de) (tyExprScopedU sig g arm da)
+tyExprScopedU sig g (EUSum _ _ _ e) (TyUSum _ _ de) =
+    SUUSum (tyExprScopedU sig g e de)
+tyExprScopedU sig g (ECaseUSum e _ arms) (TyCaseUSum de _ _ da) =
+    SUCaseUSum (tyExprScopedU sig g e de) (usumAltsExprScopedU sig g arms da)
 tyExprScopedU sig g (EApp f e) (TyApp df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (EApp f e) (TyAppR df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (ETLam _ k body) (TyTLam _ _ db) = SULam (tyExprScopedU sig (EType k : g) body db)
@@ -942,11 +1096,7 @@ tyExprScopedU sig g (EUnpackPack _ (TExists _ k b) w payload body) (TyUnpackPack
         (tyExprScopedU sig g payload de)
 tyExprScopedU sig g (ECoApp f _) (TyCoApp df _) = SUApp (tyExprScopedU sig g f df) scopedUBullet
 tyExprScopedU sig g (ECoAppR f _) (TyCoAppR df _) = SUApp (tyExprScopedU sig g f df) scopedUBullet
-tyExprScopedU sig g (ECast e _) (TyCastSolo de _ _) = tyExprScopedU sig g e de
-tyExprScopedU sig g (ECastR e _) (TyCastRSolo de _ _) = tyExprScopedU sig g e de
-tyExprScopedU sig g (ECast e _) (TyCastPrim de _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECast e _) (TyCast de _ _) = tyExprScopedU sig g e de
-tyExprScopedU sig g (ECastR e _) (TyCastRPrim de _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECastR e _) (TyCastR de _ _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ESubMult e _) (TySubMult de _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECon _ _ _ _ xs kos es) (TyCon (LookupAlg ld alg) lc _ ok) = case alg of
@@ -983,9 +1133,9 @@ tyExprScopedU sig g (EDelay _ _ _ body) (TyDelay _ _ _ db) = tyExprScopedU sig g
 tyExprScopedU sig g (EForce j _ d) (TyForce dd kj _) = SUApp (SUApp (tyExprScopedU sig g d dd) (kindTyScopedU sig g j kj)) scopedUBullet
 tyExprScopedU sig g (ECoerceSize e _) (TyCoerceSize de _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECloseCo tgt body) (TyCloseCo _ db) =
-    eraseCloseCoUScopedU (lenCtx g) tgt (eraseE body) (tyExprScopedU sig (EType (KTy TSize) : g) body db)
+    eraseCloseCoUScopedU (lenCtx g) tgt (eraseE body) (tyExprScopedU sig (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) : g) body db)
 tyExprScopedU sig g (ETy (TFam _ args)) (TyIdxFamily _ ka _) = SUFam (kargsScopedU sig g args ka)
-tyExprScopedU _ _ (ETy _) d = case d of {}
+tyExprScopedU sig g (ETy t) (TyRepIndex _ kt) = kindTyScopedU sig g t kt
 
 wrapULamsScopedU ::
     foreach (m :: Nat) (n :: Nat) (u :: U) ->
@@ -1111,7 +1261,7 @@ subMultTargetScopedU ::
     ScopedU (lenCtx g) (eraseTy t1) ->
     ScopedU (lenCtx g) (eraseTy t2)
 subMultTargetScopedU _ _ (SMCoRefl _) SMRefl st1 = st1
-subMultTargetScopedU sig g (SMCoOne _ mf w a b) (SMOne kmf kw ka rb) _ =
+subMultTargetScopedU sig g (SMCoOne _ mf w a b) (SMOne kmf kw ra rb) _ =
     SUNode
         ( SUsCons
             SUVis
@@ -1119,11 +1269,17 @@ subMultTargetScopedU sig g (SMCoOne _ mf w a b) (SMOne kmf kw ka rb) _ =
                 (SUNom (kindTyScopedU sig g mf kmf))
                 ( SUsCons
                     (SUNom (kindTyScopedU sig g w kw))
-                    (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy b) (runtimeScopedU sig g b rb))) SUsNil))
+                    ( SUsCons
+                        (SUNom (runtimeHeadScopedU sig g a ra))
+                        ( SUsCons
+                            (SUNom (runtimeHeadScopedU sig g b rb))
+                            (SUsCons (runtimeScopedU sig g a ra) (SUsCons (SUBind (scopedUShift Zero (eraseTy b) (runtimeScopedU sig g b rb))) SUsNil))
+                        )
+                    )
                 )
             )
         )
-subMultTargetScopedU sig g (SMCoArr _ mf mp sc1 sc2) (SMArr kmf kmp _ ka2 _ rb2 d1 d2) _ = case subMultEnds sig g sc1 d1 of
+subMultTargetScopedU sig g (SMCoArr _ mf mp sc1 sc2) (SMArr kmf kmp _ ra2 _ rb2 d1 d2) _ = case subMultEnds sig g sc1 d1 of
     Is2 a2 _ -> case subMultEnds sig g sc2 d2 of
         Is2 _ b2 ->
             SUNode
@@ -1133,7 +1289,13 @@ subMultTargetScopedU sig g (SMCoArr _ mf mp sc1 sc2) (SMArr kmf kmp _ ka2 _ rb2 
                         (SUNom (kindTyScopedU sig g mf kmf))
                         ( SUsCons
                             (SUNom (kindTyScopedU sig g mp kmp))
-                            (SUsCons (kindTyScopedU sig g a2 ka2) (SUsCons (SUBind (scopedUShift Zero (eraseTy b2) (runtimeScopedU sig g b2 rb2))) SUsNil))
+                            ( SUsCons
+                                (SUNom (runtimeHeadScopedU sig g a2 ra2))
+                                ( SUsCons
+                                    (SUNom (runtimeHeadScopedU sig g b2 rb2))
+                                    (SUsCons (runtimeScopedU sig g a2 ra2) (SUsCons (SUBind (scopedUShift Zero (eraseTy b2) (runtimeScopedU sig g b2 rb2))) SUsNil))
+                                )
+                            )
                         )
                     )
                 )
@@ -1153,7 +1315,13 @@ subMultTargetScopedU sig g (SMCoPi _ _ mp a sc) (SMPi _ _ kmp ka _ kb2 d) _ = ca
                     (SUNom (SUCon SUsNil))
                     ( SUsCons
                         (SUNom (kindTyScopedU sig g mp kmp))
-                        (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b2 kb2)) SUsNil))
+                        ( SUsCons
+                            (SUNom scopedULiftedHead)
+                            ( SUsCons
+                                (SUNom scopedULiftedHead)
+                                (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b2 kb2)) SUsNil))
+                            )
+                        )
                     )
                 )
             )
@@ -1179,39 +1347,93 @@ tyTypeScopedU ::
     HasTypeM m sig g e a ->
     ScopedU (lenCtx g) (eraseTy a)
 tyTypeScopedU sig g (EVar _) wg (TyVar l) = case lookupEntryWfWith sig g wg l of
-    LookedUpWf (Is (ETerm a)) (TermEntry r) -> runtimeScopedU sig g a r
+    LookedUpWf (Is (ETerm a)) (TermEntry (SomeRuntimeType r)) -> runtimeScopedU sig g a r
 tyTypeScopedU sig g (EVar _) wg (TyVarR l) = case lookupEntryWfWith sig g wg l of
-    LookedUpWf (Is (ERet a)) (RetEntry r) -> runtimeScopedU sig g a r
+    LookedUpWf (Is (ERet a)) (RetEntry (SomeRuntimeType r)) -> runtimeScopedU sig g a r
 tyTypeScopedU sig g (EVar _) wg (TyVarTR l) = case lookupEntryWfWith sig g wg l of
-    LookedUpWf (Is (ETypeR a)) (RelevantEntry r) -> runtimeScopedU sig g a r
+    LookedUpWf (Is (ETypeR a)) (RelevantEntry (SomeRuntimeType r)) -> runtimeScopedU sig g a r
 tyTypeScopedU _ _ (EMatch _) _ TyMatch = SUNode SUsNil
 tyTypeScopedU _ _ EMultOne _ TyMultOne = SUNode SUsNil
 tyTypeScopedU _ _ EMultMany _ TyMultMany = SUNode SUsNil
 tyTypeScopedU _ _ (EMultMul _ _) _ (TyMultMul _ _) = SUNode SUsNil
 tyTypeScopedU _ _ (ELit _) _ TyLit = SUNode SUsNil
-tyTypeScopedU sig g (ELam _ mp a body) wg (TyLam kmp ka db _) =
+tyTypeScopedU sig g (ELam _ mp a body) wg (TyLam kmp cr ka db _ rb) =
     let smp = kindTyScopedU sig g mp kmp
         sa = kindTyScopedU sig g a ka
-        sb = tyTypeScopedU sig (ETerm a : g) body (ExtendCtx (TermEntry (LiftedResult ka)) wg) db
-     in case typeOfD sig (ETerm a : g) body db of
-            Is b -> case eraseSubstTy Zero (RANom (CoRefl unitBody)) (ETy unitBody) b of
-                Refl ->
-                    let sl = scopedUSubst Zero (lenCtx g) (eraseTy unitBody) (eraseTy b) LEZero scopedUBullet sb
-                     in SUNode (SUsCons SUVis (SUsCons (SUNom (SUCon SUsNil)) (SUsCons (SUNom smp) (SUsCons sa (SUsCons (SUBind (scopedUShift Zero (eraseTy (lowerTy b)) sl)) SUsNil)))))
+     in case kindOfD sig g a ka of
+            Is (KTy KClassSort (TTypeHead _ r1)) ->
+                let kr1 = isConcreteRepKind cr
+                    sh1 = runtimeHeadScopedU sig g a (RuntimeType kr1 ka)
+                    sb = tyTypeScopedU sig (ETerm a : g) body (ExtendCtx (TermEntry (SomeRuntimeType (RuntimeType kr1 ka))) wg) db
+                 in case typeOfD sig (ETerm a : g) body db of
+                        Is b ->
+                            let sh2 = runtimeHeadScopedU sig g (lowerTy b) rb
+                             in case eraseSubstTy Zero (RANom (CoRefl unitBody)) (ETy unitBody) b of
+                                    Refl ->
+                                        let sl = scopedUSubst Zero (lenCtx g) (eraseTy unitBody) (eraseTy b) LEZero scopedUBullet sb
+                                         in SUNode
+                                                ( SUsCons
+                                                    SUVis
+                                                    ( SUsCons
+                                                        (SUNom (SUCon SUsNil))
+                                                        ( SUsCons
+                                                            (SUNom smp)
+                                                            ( SUsCons
+                                                                (SUNom sh1)
+                                                                ( SUsCons
+                                                                    (SUNom sh2)
+                                                                    (SUsCons sa (SUsCons (SUBind (scopedUShift Zero (eraseTy (lowerTy b)) sl)) SUsNil))
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
 tyTypeScopedU sig g (ELamR tm vis mp a body) _ (TyLamR kmp ka kb db) = case typeOfD sig (ERet a : g) body db of
     Is b -> case retFunView tm vis mp a b of
         KeptRetained ->
-            SUNode (SUsCons SUVis (SUsCons (SUNom (SUCon SUsNil)) (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b kb)) SUsNil)))))
+            SUNode
+                ( SUsCons
+                    SUVis
+                    ( SUsCons
+                        (SUNom (SUCon SUsNil))
+                        ( SUsCons
+                            (SUNom (kindTyScopedU sig g mp kmp))
+                            ( SUsCons
+                                (SUNom scopedULiftedHead)
+                                ( SUsCons
+                                    (SUNom scopedULiftedHead)
+                                    (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (kindTyScopedU sig (ERet a : g) b kb)) SUsNil))
+                                )
+                            )
+                        )
+                    )
+                )
         RequiredUnused _ -> case eraseSubstTy Zero (RANom (CoRefl unitBody)) (ETy unitBody) b of
             Refl ->
                 let sl = scopedUSubst Zero (lenCtx g) (eraseTy unitBody) (eraseTy b) LEZero scopedUBullet (kindTyScopedU sig (ERet a : g) b kb)
-                 in SUNode (SUsCons SUVis (SUsCons (SUNom (SUCon SUsNil)) (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (lowerTy b)) sl)) SUsNil)))))
+                 in SUNode
+                        ( SUsCons
+                            SUVis
+                            ( SUsCons
+                                (SUNom (SUCon SUsNil))
+                                ( SUsCons
+                                    (SUNom (kindTyScopedU sig g mp kmp))
+                                    ( SUsCons
+                                        (SUNom scopedULiftedHead)
+                                        ( SUsCons
+                                            (SUNom scopedULiftedHead)
+                                            (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (lowerTy b)) sl)) SUsNil))
+                                        )
+                                    )
+                                )
+                            )
+                        )
 tyTypeScopedU sig g (EApp f _) wg (TyApp df _) = case typeOfD sig g f df of
-    Is (TArr _ _ _ _ b) -> case tyTypeScopedU sig g f wg df of
-        SUNode (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))))) -> scopedUUnshiftZero (lenCtx g) (eraseTy b) sb
+    Is (TArr _ _ _ _ _ _ b) -> case tyTypeScopedU sig g f wg df of
+        SUNode (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))))))) -> scopedUUnshiftZero (lenCtx g) (eraseTy b) sb
 tyTypeScopedU sig g (EApp f e) wg (TyAppR df de) = case typeOfD sig g f df of
     Is (TPi _ _ _ _ b) -> case tyTypeScopedU sig g f wg df of
-        SUNode (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))))) -> case eraseInstTm b e of
+        SUNode (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))))))) -> case eraseInstTm b e of
             Refl -> scopedUSubst Zero (lenCtx g) (eraseE e) (eraseTy b) LEZero (tyExprScopedU sig g e de) sb
 tyTypeScopedU sig g (ETLam _ k body) _ (TyTLam wk kb db) = case typeOfD sig (EType k : g) body db of
     Is b -> SUNode (SUsCons (SUNom (SUCon SUsNil)) (SUsCons (wfKindScopedU sig g k wk) (SUsCons (SUBind (kindTyScopedU sig (EType k : g) b kb)) SUsNil)))
@@ -1243,7 +1465,7 @@ tyTypeScopedU sig g (ECoLamR t1 t2 body) _ (TyCoLamR k1 k2 kb db) = case typeOfD
             )
 tyTypeScopedU sig g (EPack schema _ _) _ (TyPack ks _ _) = kindTyScopedU sig g schema ks
 tyTypeScopedU sig g (EUnpack _ (TExists _ k b) _ r body) wg (TyUnpack _ _ (KExists wk kb) _ db) =
-    let srr = tyTypeScopedU sig (ETerm b : EType k : g) body (ExtendCtx (TermEntry (LiftedResult kb)) (ExtendCtx (TypeEntry wk) wg)) db
+    let srr = tyTypeScopedU sig (ETerm b : EType k : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kb))) (ExtendCtx (TypeEntry wk) wg)) db
      in case eraseShiftTy Zero (shiftTy Zero r) of
             Refl -> case eraseShiftTy Zero r of
                 Refl -> scopedUUnshiftZero (lenCtx g) (eraseTy r) (scopedUUnshiftZero (Succ (lenCtx g)) (shiftU Zero (eraseTy r)) srr)
@@ -1267,7 +1489,7 @@ tyTypeScopedU sig g (EObservedField schema@(TExists _ _ b) _ terminal) wg (TyObs
 tyTypeScopedU sig g (EUnpackNested _ _ r _) _ (TyUnpackNested _ _ _ _ _ _ kr _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (EUnpackCase _ _ r _) _ (TyUnpackCase _ _ _ _ _ _ kr _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (EUnpackPack _ (TExists _ k b) _ _ body) wg (TyUnpackPack _ (Is r) (TyPack (KExists wk kb) _ _) db) =
-    let srr = tyTypeScopedU sig (ETerm b : EType k : g) body (ExtendCtx (TermEntry (LiftedResult kb)) (ExtendCtx (TypeEntry wk) wg)) db
+    let srr = tyTypeScopedU sig (ETerm b : EType k : g) body (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult kb))) (ExtendCtx (TypeEntry wk) wg)) db
      in case eraseShiftTy Zero (shiftTy Zero r) of
             Refl -> case eraseShiftTy Zero r of
                 Refl -> scopedUUnshiftZero (lenCtx g) (eraseTy r) (scopedUUnshiftZero (Succ (lenCtx g)) (shiftU Zero (eraseTy r)) srr)
@@ -1279,16 +1501,10 @@ tyTypeScopedU sig g (ECoAppR f co) wg (TyCoAppR df _) = case typeOfD sig g f df 
     Is (TCoArrR _ _ b) -> case tyTypeScopedU sig g f wg df of
         SUNode (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))) -> case eraseInstRCo b co of
             Refl -> scopedUSubst Zero (lenCtx g) (eraseTy unitBody) (eraseTy b) LEZero scopedUBullet sb
-tyTypeScopedU sig g (ECast _ co) _ (TyCastSolo _ dc kf) = case coEnds sig g co dc of
-    Is2 _ t -> kindTyScopedU sig g t (KSolo kf)
-tyTypeScopedU sig g (ECastR _ co) _ (TyCastRSolo _ dc kf) = case rcoEnds sig g co dc of
-    Is2 _ t -> kindTyScopedU sig g t (KSolo kf)
-tyTypeScopedU _ _ (ECast _ _) _ (TyCastPrim _ _) = SUNode SUsNil
-tyTypeScopedU sig g (ECast _ co) _ (TyCast _ dco kt) = case coEnds sig g co dco of
-    Is2 _ t2 -> kindTyScopedU sig g t2 kt
-tyTypeScopedU _ _ (ECastR _ _) _ (TyCastRPrim _ _) = SUNode SUsNil
-tyTypeScopedU sig g (ECastR _ rco) _ (TyCastR _ drco kt) = case rcoEnds sig g rco drco of
-    Is2 _ t2 -> kindTyScopedU sig g t2 kt
+tyTypeScopedU sig g (ECast _ co) _ (TyCast _ dco rt) = case coEnds sig g co dco of
+    Is2 _ t2 -> runtimeScopedU sig g t2 rt
+tyTypeScopedU sig g (ECastR _ rco) _ (TyCastR _ drco rt) = case rcoEnds sig g rco drco of
+    Is2 _ t2 -> runtimeScopedU sig g t2 rt
 tyTypeScopedU sig g (ESubMult e sc) wg (TySubMult de dsc) =
     subMultTargetScopedU sig g sc dsc (tyTypeScopedU sig g e wg de)
 tyTypeScopedU sig g (ECon d _ ts _ _ _ _) _ (TyCon _ _ ka _) = scopedUApplyTyArgs (TCon d) ts (SUNode SUsNil) (kargsScopedU sig g ts ka)
@@ -1296,8 +1512,16 @@ tyTypeScopedU sig g (ECaseMatch _ r _ _) _ (TyCaseMatch _ kr _ _) = runtimeScope
 tyTypeScopedU sig g (ESolo e) _ (TySolo ka de) = case typeOfD sig g e de of
     Is a -> kindTyScopedU sig g (TSolo a) (KSolo ka)
 tyTypeScopedU sig g (ECaseSolo _ arm) _ (TyCaseSolo _ _ da kr) = case typeOfD sig g arm da of
-    Is (TArr _ _ _ _ r) -> kindTyScopedU sig g r kr
+    Is (TArr _ _ _ _ _ _ r) -> runtimeScopedU sig g r kr
 tyTypeScopedU _ _ (EIntAdd _ _ _) _ TyIntAdd{} = SUNode SUsNil
+tyTypeScopedU _ _ (EPrimOp1 _ _ _) _ TyPrimOp1{} = SUNode SUsNil
+tyTypeScopedU _ _ (EPrimOp2 _ _ _ _) _ TyPrimOp2{} = SUNode SUsNil
+tyTypeScopedU sig g (EUTuple rs ts _) _ (TyUTuple uts) =
+    SUNode (SUsCons (SUNom (SUNode (utupleExprsRepsScopedU sig g rs uts))) (SUsCons (SUNode (utupleExprsTysScopedU sig g ts uts)) SUsNil))
+tyTypeScopedU sig g (ECaseUTuple _ r _) _ (TyCaseUTuple _ _ hr _) = runtimeScopedU sig g r hr
+tyTypeScopedU sig g (EUSum rs ts _ _) _ (TyUSum kts _ _) =
+    SUNode (SUsCons (SUNom (SUNode (kutupleRepsScopedU sig g rs kts))) (SUsCons (SUNode (kutupleTysScopedU sig g ts kts)) SUsNil))
+tyTypeScopedU sig g (ECaseUSum _ r _) _ (TyCaseUSum _ _ hr _) = runtimeScopedU sig g r hr
 tyTypeScopedU sig g (ECaseLit _ r _ _ _) _ (TyCaseLit _ kr _ _ _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (ECase _ _ r _) _ (TyCase _ _ _ _ kr _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (ECaseR _ _ _ _ r _) _ (TyCaseR _ _ _ _ _ _ kr _) = kindTyScopedU sig g r kr
@@ -1311,9 +1535,9 @@ tyTypeScopedU sig g (ELet _ a _ b) wg (TyLet _ ka _ db _ _) = case typeOfD sig (
                 (eraseTy r)
                 LEZero
                 scopedUBullet
-                (tyTypeScopedU sig (ETerm a : g) b (ExtendCtx (TermEntry (LiftedResult ka)) wg) db)
+                (tyTypeScopedU sig (ETerm a : g) b (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult ka))) wg) db)
 tyTypeScopedU sig g (EFix a _) _ (TyFix ka _) = kindTyScopedU sig g a ka
-tyTypeScopedU sig g (EAbsurd r _) _ (TyAbsurd _ _ kr) = kindTyScopedU sig g r kr
+tyTypeScopedU sig g (EAbsurd r _) _ (TyAbsurd _ _ kr) = runtimeScopedU sig g r kr
 tyTypeScopedU _ _ ESize0 _ TySize0 = SUNode SUsNil
 tyTypeScopedU _ _ (ESizeUp _) _ (TySizeUp _) = SUNode SUsNil
 tyTypeScopedU _ _ (ESizeMax _ _) _ (TySizeMax _ _) = SUNode SUsNil
@@ -1337,7 +1561,12 @@ tyTypeScopedU sig g (ECoerceSize _ sc) wg (TyCoerceSize _ dsc) = sizeSubTargetSc
 tyTypeScopedU sig g (ECloseCo tgt _) _ (TyCloseCo dok _) = closeCoTargetScopedU sig g tgt dok
 tyTypeScopedU sig g (ETy (TFam _ args)) _ (TyIdxFamily l _ kr) = case lookupVal sig l of
     Is (MkIdxFamilyDecl _ res _ _) -> kindTyScopedU sig g (substParams (revTys args) res) kr
-tyTypeScopedU _ _ (ETy _) _ d = case d of {}
+tyTypeScopedU _ _ (ETy _) _ (TyRepIndex ri kt) = case ri of
+    IRILevVal -> case kt of KLevVal -> SUNode SUsNil
+    IRIRepBoxed -> case kt of KRepBoxed _ -> SUNode SUsNil
+    IRIRepScalar -> case kt of KRepScalar -> SUNode SUsNil
+    IRIRepTuple -> case kt of KRepTuple _ -> SUNode SUsNil
+    IRIRepSum -> case kt of KRepSum _ -> SUNode SUsNil
 
 closeCoTargetScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (tgt :: CloseCoTarget) ->
@@ -1355,7 +1584,13 @@ closeCoTargetScopedU sig g (CCTArr _ mf mp a tgt) (CCTOkArr kmf kmp ka dok) =
                 (SUNom (kindTyScopedU sig g mf kmf))
                 ( SUsCons
                     (SUNom (kindTyScopedU sig g mp kmp))
-                    (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (closeCoInftyTy tgt)) (closeCoTargetScopedU sig g tgt dok))) SUsNil))
+                    ( SUsCons
+                        (SUNom scopedULiftedHead)
+                        ( SUsCons
+                            (SUNom scopedULiftedHead)
+                            (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (closeCoInftyTy tgt)) (closeCoTargetScopedU sig g tgt dok))) SUsNil))
+                        )
+                    )
                 )
             )
         )
@@ -1382,7 +1617,13 @@ sizeSubTargetScopedU sig g (SubFun _ mf mp s1 s2) wg (SSubFun km kmp _ ka2 _ _ d
                         (SUNom (kindTyScopedU sig g mf km))
                         ( SUsCons
                             (SUNom (kindTyScopedU sig g mp kmp))
-                            (SUsCons (kindTyScopedU sig g a2 ka2) (SUsCons (SUBind (scopedUShift Zero (eraseTy b2) (sizeSubTargetScopedU sig g s2 wg d2))) SUsNil))
+                            ( SUsCons
+                                (SUNom scopedULiftedHead)
+                                ( SUsCons
+                                    (SUNom scopedULiftedHead)
+                                    (SUsCons (kindTyScopedU sig g a2 ka2) (SUsCons (SUBind (scopedUShift Zero (eraseTy b2) (sizeSubTargetScopedU sig g s2 wg d2))) SUsNil))
+                                )
+                            )
                         )
                     )
                 )

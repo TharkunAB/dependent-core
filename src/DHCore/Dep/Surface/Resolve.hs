@@ -84,6 +84,8 @@ module DHCore.Dep.Surface.Resolve (
     findResolvedAlt (..),
     orderResolvedAltsAcc (..),
     orderResolvedAlts (..),
+    unliftedRepToTy (..),
+    surfaceHeadOf (..),
     resKind (..),
     resTy (..),
     resTys (..),
@@ -91,6 +93,7 @@ module DHCore.Dep.Surface.Resolve (
     resCo (..),
     resCos (..),
     resRCo (..),
+    resRCos (..),
     resRArg (..),
     resRArgs (..),
     resSubMultCo (..),
@@ -112,6 +115,8 @@ module DHCore.Dep.Surface.Resolve (
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagTy (..))
+import DHCore.Dep.Prim (UnliftedRep (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..), caseFieldMult (..), galtTy (..))
 import DHCore.Dep.Surface.AST
@@ -123,6 +128,7 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -136,6 +142,7 @@ import DHCore.Dep.Syntax (
     Ty (..),
     applyArgs (..),
     coerRepl (..),
+    primRepTy (..),
     reflect (..),
     repRepl (..),
     revTys (..),
@@ -263,7 +270,10 @@ data CheckOk = CheckOk
 slotTagOf :: SSlot -> SlotTag
 slotTagOf (SSEx _ SKType) = TagTy
 slotTagOf (SSEx _ (SKUnboxed _)) = TagTy
+slotTagOf (SSEx _ (SKTypeHead _ _)) = TagTy
+slotTagOf (SSEx _ (SKSort _)) = TagTy
 slotTagOf (SSEx _ (SKTy _)) = TagTyK
+slotTagOf (SSEx _ (SKTyHead _ _)) = TagTyK
 slotTagOf (SSEx _ (SKFun _ _ _ _)) = TagTyArr
 slotTagOf (SSEx _ (SKFunTy _ _ _ _)) = TagTyArr
 slotTagOf (SSEx _ (SKCoFun _ _ _ _)) = TagTyArr
@@ -499,7 +509,7 @@ wrapCaseAltBody q (SSizeOrd rel s l rt : slots) env r body =
      in ESizeOrdLam p' (wrapCaseAltBody (shiftTy Zero q) slots env' (shiftTy Zero r) body)
 wrapCaseAltBody q (SPrimField p : slots) env r body =
     let env' = shiftArgs Zero env
-        argTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)
+        argTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p)
      in ELam ModeP TMultMany argTy (wrapCaseAltBody (shiftTy Zero q) slots env' (shiftTy Zero r) body)
 wrapCaseAltBody q (SField fieldPi f : slots) env r body =
     let mp' = caseFieldMult q (substParamsD Zero env fieldPi)
@@ -727,15 +737,52 @@ matchFlagTy :: MatchFlag -> Ty
 matchFlagTy Matchable = TTm (EMatch Matchable)
 matchFlagTy Unmatchable = TTm (EMatch Unmatchable)
 
+unliftedRepToTy :: UnliftedRep -> Ty
+unliftedRepToTy IntRep = TRepScalar SIntRep
+unliftedRepToTy WordRep = TRepScalar SWordRep
+unliftedRepToTy FloatRep = TRepScalar SFloatRep
+unliftedRepToTy DoubleRep = TRepScalar SDoubleRep
+unliftedRepToTy BoxedUnliftedRep = TRepBoxed (TLevVal LevUnlifted)
+unliftedRepToTy ZeroBitRep = TRepTuple []
+unliftedRepToTy LiftedSoloRep = TRepTuple [TRepBoxed (TLevVal LevLifted)]
+unliftedRepToTy AddrRep = TRepScalar SAddrRep
+unliftedRepToTy Int8Rep = TRepScalar SInt8Rep
+unliftedRepToTy Int16Rep = TRepScalar SInt16Rep
+unliftedRepToTy Int32Rep = TRepScalar SInt32Rep
+unliftedRepToTy Int64Rep = TRepScalar SInt64Rep
+unliftedRepToTy Word8Rep = TRepScalar SWord8Rep
+unliftedRepToTy Word16Rep = TRepScalar SWord16Rep
+unliftedRepToTy Word32Rep = TRepScalar SWord32Rep
+unliftedRepToTy Word64Rep = TRepScalar SWord64Rep
+
+surfaceHeadOf :: Ty -> Ty
+surfaceHeadOf (TPrim p) = TTypeHead SortType (primRepTy p)
+surfaceHeadOf (TSolo _) = TTypeHead SortType (TRepTuple [TRepBoxed (TLevVal LevLifted)])
+surfaceHeadOf (TStatePrim _) = TTypeHead SortType (TRepTuple [])
+surfaceHeadOf (TUnboxedTuple rs _) = TTypeHead SortType (TRepTuple rs)
+surfaceHeadOf (TUnboxedSum rs _) = TTypeHead SortType (TRepSum rs)
+surfaceHeadOf _ = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+
 -- | Partitioned resolved constructor arguments.
 data ConArgsRes = MkConArgsRes (List Ty) (List RArg) (List Expr)
 
 resKind :: ResEnv -> SKind -> ElabResult Kind
-resKind _ SKType = ElabOk KType
-resKind _ (SKUnboxed rep) = ElabOk (KUnboxed rep)
+resKind _ SKType = ElabOk (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+resKind _ (SKUnboxed rep) = ElabOk (KTy KClassSort (TTypeHead SortType (unliftedRepToTy rep)))
+resKind env (SKTypeHead s sr) = case resTy env sr of
+    ElabErr err -> ElabErr err
+    ElabOk r -> ElabOk (KTy KClassSort (TTypeHead s r))
+resKind env (SKSort sh) = case resTy env sh of
+    ElabErr err -> ElabErr err
+    ElabOk h -> ElabOk (KTy KClassSort h)
 resKind env (SKTy st) = case resTy env st of
     ElabErr err -> ElabErr err
-    ElabOk t -> ElabOk (KTy t)
+    ElabOk t -> ElabOk (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t)
+resKind env (SKTyHead sh st) = case resTy env sh of
+    ElabErr err -> ElabErr err
+    ElabOk h -> case resTy env st of
+        ElabErr err -> ElabErr err
+        ElabOk t -> ElabOk (KTy (KClassVal h) t)
 resKind env (SKFun mf nm sk1 sk2) = case resKind env sk1 of
     ElabErr err -> ElabErr err
     ElabOk k1 -> case resKind (envPush nm env) sk2 of
@@ -781,26 +828,26 @@ resTy env (STArr sa sb) = case resTy env sa of
     ElabErr err -> ElabErr err
     ElabOk a -> case resTy env sb of
         ElabErr err -> ElabErr err
-        ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany a b)
+        ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resTy env (STArrM sa sb) = case resTy env sa of
     ElabErr err -> ElabErr err
     ElabOk a -> case resTy env sb of
         ElabErr err -> ElabErr err
-        ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Matchable)) TMultMany a b)
+        ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Matchable)) TMultMany (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resTy env (STArrFlag smf sa sb) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env sa of
         ElabErr err -> ElabErr err
         ElabOk a -> case resTy env sb of
             ElabErr err -> ElabErr err
-            ElabOk b -> ElabOk (TArr ModeP mf TMultMany a b)
+            ElabOk b -> ElabOk (TArr ModeP mf TMultMany (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resTy env (STArrMult smp sa sb) = case resTy env smp of
     ElabErr err -> ElabErr err
     ElabOk mp -> case resTy env sa of
         ElabErr err -> ElabErr err
         ElabOk a -> case resTy env sb of
             ElabErr err -> ElabErr err
-            ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Unmatchable)) mp a b)
+            ElabOk b -> ElabOk (TArr ModeP (TTm (EMatch Unmatchable)) mp (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resTy env (STArrFlagMult smf smp sa sb) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env smp of
@@ -809,7 +856,7 @@ resTy env (STArrFlagMult smf smp sa sb) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk a -> case resTy env sb of
                 ElabErr err -> ElabErr err
-                ElabOk b -> ElabOk (TArr ModeP mf mp a b)
+                ElabOk b -> ElabOk (TArr ModeP mf mp (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resTy env (STArrMode tm smf smp sa sb) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env smp of
@@ -818,7 +865,50 @@ resTy env (STArrMode tm smf smp sa sb) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk a -> case resTy env sb of
                 ElabErr err -> ElabErr err
-                ElabOk b -> ElabOk (TArr tm mf mp a b)
+                ElabOk b -> ElabOk (TArr tm mf mp (surfaceHeadOf a) (surfaceHeadOf b) a b)
+resTy env (STArrHead tm smf smp sh1 sh2 sa sb) = case resTy env smf of
+    ElabErr err -> ElabErr err
+    ElabOk mf -> case resTy env smp of
+        ElabErr err -> ElabErr err
+        ElabOk mp -> case resTy env sh1 of
+            ElabErr err -> ElabErr err
+            ElabOk h1 -> case resTy env sh2 of
+                ElabErr err -> ElabErr err
+                ElabOk h2 -> case resTy env sa of
+                    ElabErr err -> ElabErr err
+                    ElabOk a -> case resTy env sb of
+                        ElabErr err -> ElabErr err
+                        ElabOk b -> ElabOk (TArr tm mf mp h1 h2 a b)
+resTy _ STSort = ElabOk TSort
+resTy env (STTypeHead s sr) = case resTy env sr of
+    ElabErr err -> ElabErr err
+    ElabOk r -> ElabOk (TTypeHead s r)
+resTy _ STLevity = ElabOk TLevity
+resTy _ (STLevVal v) = ElabOk (TLevVal v)
+resTy _ STRuntimeRep = ElabOk TRuntimeRep
+resTy env (STRepBoxed sl) = case resTy env sl of
+    ElabErr err -> ElabErr err
+    ElabOk l -> ElabOk (TRepBoxed l)
+resTy _ (STRepScalar s) = ElabOk (TRepScalar s)
+resTy env (STRepTuple srs) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> ElabOk (TRepTuple rs)
+resTy env (STRepSum srs) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> ElabOk (TRepSum rs)
+resTy env (STStatePrim ss) = case resTy env ss of
+    ElabErr err -> ElabErr err
+    ElabOk s -> ElabOk (TStatePrim s)
+resTy env (STUnboxedTuple srs sas) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resTys env sas of
+        ElabErr err -> ElabErr err
+        ElabOk as -> ElabOk (TUnboxedTuple rs as)
+resTy env (STUnboxedSum srs sas) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resTys env sas of
+        ElabErr err -> ElabErr err
+        ElabOk as -> ElabOk (TUnboxedSum rs as)
 resTy env (STAll nm sk sb) = case resKind env sk of
     ElabErr err -> ElabErr err
     ElabOk k -> case resTy (envPush nm env) sb of
@@ -1475,6 +1565,58 @@ resCo env (SCoSizeArrDom sr) = case resRCo env sr of
 resCo env (SCoSizeArrCod sc) = case resCo env sc of
     ElabErr err -> ElabErr err
     ElabOk c -> ElabOk (CoSizeArrCod c)
+resCo env (SCoTypeHead s sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoTypeHead s c)
+resCo env (SCoTypeHeadRep sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoTypeHeadRep c)
+resCo env (SCoRepBoxed sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoRepBoxed c)
+resCo env (SCoRepBoxedLev sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoRepBoxedLev c)
+resCo env (SCoRepTuple scs) = case resCos env scs of
+    ElabErr err -> ElabErr err
+    ElabOk cs -> ElabOk (CoRepTuple cs)
+resCo env (SCoRepTupleNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoRepTupleNth k c)
+resCo env (SCoRepSum scs) = case resCos env scs of
+    ElabErr err -> ElabErr err
+    ElabOk cs -> ElabOk (CoRepSum cs)
+resCo env (SCoRepSumNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoRepSumNth k c)
+resCo env (SCoStatePrim sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoStatePrim c)
+resCo env (SCoStatePrimDom sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoStatePrimDom c)
+resCo env (SCoUTuple scrs scas) = case resCos env scrs of
+    ElabErr err -> ElabErr err
+    ElabOk crs -> case resCos env scas of
+        ElabErr err -> ElabErr err
+        ElabOk cas -> ElabOk (CoUTuple crs cas)
+resCo env (SCoUTupleRepNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoUTupleRepNth k c)
+resCo env (SCoUTupleElemNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoUTupleElemNth k c)
+resCo env (SCoUSum scrs scas) = case resCos env scrs of
+    ElabErr err -> ElabErr err
+    ElabOk crs -> case resCos env scas of
+        ElabErr err -> ElabErr err
+        ElabOk cas -> ElabOk (CoUSum crs cas)
+resCo env (SCoUSumRepNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoUSumRepNth k c)
+resCo env (SCoUSumElemNth k sc) = case resCo env sc of
+    ElabErr err -> ElabErr err
+    ElabOk c -> ElabOk (CoUSumElemNth k c)
 resCo env@(MkResEnv _ scope) (SCoUnfold nm sargs) = case lookupVar nm scope of
     Nothing -> ElabErr (ErrUnknownVar nm)
     Just (MkFoundVar (Succ eqIdx) (HasTrans ty0 body0)) -> case resExprs env sargs of
@@ -1736,6 +1878,30 @@ resRCo env (SRCoSizeArr sc sr) = case resCo env sc of
 resRCo env (SRCoSizeArrCod sr) = case resRCo env sr of
     ElabErr err -> ElabErr err
     ElabOk r -> ElabOk (RCoSizeArrCod r)
+resRCo env (SRCoUTuple srs srcos) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resRCos env srcos of
+        ElabErr err -> ElabErr err
+        ElabOk rcos -> ElabOk (RCoUTuple rs rcos)
+resRCo env (SRCoUTupleElem k sr) = case resRCo env sr of
+    ElabErr err -> ElabErr err
+    ElabOk r -> ElabOk (RCoUTupleElem k r)
+resRCo env (SRCoUSum srs srcos) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resRCos env srcos of
+        ElabErr err -> ElabErr err
+        ElabOk rcos -> ElabOk (RCoUSum rs rcos)
+resRCo env (SRCoUSumElem k sr) = case resRCo env sr of
+    ElabErr err -> ElabErr err
+    ElabOk r -> ElabOk (RCoUSumElem k r)
+
+resRCos :: ResEnv -> List SRCo -> ElabResult (List RCo)
+resRCos _ [] = ElabOk []
+resRCos env (r : rs) = case resRCo env r of
+    ElabErr err -> ElabErr err
+    ElabOk r' -> case resRCos env rs of
+        ElabErr err -> ElabErr err
+        ElabOk rs' -> ElabOk (r' : rs')
 
 resRArg :: ResEnv -> SRArg -> ElabResult RArg
 resRArg env (SRANom sc) = case resCo env sc of
@@ -2204,6 +2370,42 @@ resExpr env (SEIntAdd width sl sr) = case resExpr env sl of
     ElabOk left -> case resExpr env sr of
         ElabErr err -> ElabErr err
         ElabOk right -> ElabOk (EIntAdd width left right)
+resExpr env (SEPrimOp1 width op sa) = case resExpr env sa of
+    ElabErr err -> ElabErr err
+    ElabOk a -> ElabOk (EPrimOp1 width op a)
+resExpr env (SEPrimOp2 width op sa sb) = case resExpr env sa of
+    ElabErr err -> ElabErr err
+    ElabOk a -> case resExpr env sb of
+        ElabErr err -> ElabErr err
+        ElabOk b -> ElabOk (EPrimOp2 width op a b)
+resExpr env (SEUTuple srs sas ses) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resTys env sas of
+        ElabErr err -> ElabErr err
+        ElabOk as -> case resExprs env ses of
+            ElabErr err -> ElabErr err
+            ElabOk es -> ElabOk (EUTuple rs as es)
+resExpr env (SECaseUTuple sscrut sresTy sarm) = case resExpr env sscrut of
+    ElabErr err -> ElabErr err
+    ElabOk scrut -> case resTy env sresTy of
+        ElabErr err -> ElabErr err
+        ElabOk resTy' -> case resExpr env sarm of
+            ElabErr err -> ElabErr err
+            ElabOk arm -> ElabOk (ECaseUTuple scrut resTy' arm)
+resExpr env (SEUSum srs sas idx se) = case resTys env srs of
+    ElabErr err -> ElabErr err
+    ElabOk rs -> case resTys env sas of
+        ElabErr err -> ElabErr err
+        ElabOk as -> case resExpr env se of
+            ElabErr err -> ElabErr err
+            ElabOk e -> ElabOk (EUSum rs as idx e)
+resExpr env (SECaseUSum sscrut sresTy sarms) = case resExpr env sscrut of
+    ElabErr err -> ElabErr err
+    ElabOk scrut -> case resTy env sresTy of
+        ElabErr err -> ElabErr err
+        ElabOk resTy' -> case resExprs env sarms of
+            ElabErr err -> ElabErr err
+            ElabOk arms -> ElabOk (ECaseUSum scrut resTy' arms)
 resExpr env (SEApp sf sa) = case resExpr env sf of
     ElabErr err -> ElabErr err
     ElabOk f -> case resExpr env sa of

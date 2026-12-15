@@ -13,7 +13,7 @@ import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), WkOk (..), wkEAt (..), wkEntr
 import DHCore.Dep.Logical.WkStep (stepWkOk)
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Step (CtxAgree (..), Step, stepUniqueAgree)
-import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Syntax qualified as R
 import DHCore.Dep.Typing (Entry (..), lenCtx (..), shiftEntry (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -130,7 +130,7 @@ liftStep ::
     Step sig g (forgetE source) target ->
     ImageE (Bounds n n) target
 liftStep n sig g Refl sc source target st =
-    case scopedWkEnd g sc (EType R.KType) of
+    case scopedWkEnd g sc (EType (R.KTy R.KClassSort (R.TTypeHead R.SortType (R.TRepBoxed (R.TLevVal R.LevLifted))))) of
         MkScopedWkEnd wo ag ->
             case wkEndShiftE g Zero (forgetE source) of
                 Refl -> case wkEndShiftE g Zero target of

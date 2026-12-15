@@ -113,7 +113,7 @@ trailLambdaO sig rt g sl (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB branch (T
 
 -- | The kernel derives the argument type from the lambda's annotation.
 argOfLambda :: HasType sig g (EApp (ELam tm mp a b) u) r -> HasType sig g u a
-argOfLambda (TyApp (TyLam _ _ _ _) du) = du
+argOfLambda (TyApp (TyLam _ _ _ _ _ _) du) = du
 argOfLambda (TyAppR dLam _) = case dLam of {}
 
 -- | The singleton-list action is the action on one coercion argument.
@@ -240,7 +240,7 @@ openTrailSub sig rt rsig g home root src start ambient ys v f (MkLamB _ _ a : bs
         World we _ _ _ -> case worldWk wd of
             Is w -> case worldTarget start wd of
                 Is next ->
-                    let dummy = RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                    let dummy = RANom (CoRefl TMatchability)
                         now = appSL ys (bindArg v ambient)
                         aSrc = shiftTyN (Succ (lenSL ys)) a
                         aNow = actTyAt (lenEntries start) Zero now aSrc

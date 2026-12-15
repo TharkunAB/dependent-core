@@ -69,7 +69,7 @@ import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Subst (Hit, HitM (..), SubstAt, SubstAtM (..), under (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
-import DHCore.Dep.Typing
+import DHCore.Dep.Typing hiding (SLTCons, SLTNil)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))

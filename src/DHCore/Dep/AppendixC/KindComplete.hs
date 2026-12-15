@@ -68,6 +68,7 @@ import DHCore.Dep.Complete.KindHelpers (
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Fresh (FreshTy (..))
 import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Roles (LeastRoles (..), ListLE (..), RoleLe (..))
 import DHCore.Dep.Sig (
     AlgDecl (..),
@@ -85,12 +86,16 @@ import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
     Expr (..),
+    KTyClass (..),
+    KType,
+    KVal,
     Kind (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     TermMode (..),
     Ty (..),
+    TypeHeadLifted,
     applyTyArgs (..),
  )
 import DHCore.Dep.Typing (
@@ -100,6 +105,8 @@ import DHCore.Dep.Typing (
     FieldsOf (..),
     HasKind (..),
     HasTypeM (..),
+    IsConcreteLev (..),
+    IsConcreteRep (..),
     KArgs (..),
     KFields (..),
     LookupEntry (..),
@@ -125,12 +132,15 @@ import DHCore.Dep.Typing (
     WfCon (..),
     WfCons (..),
     WfDecls (..),
-    WfKind (..),
+    WfKindValHead (..),
     WfKinds (..),
     WfNew (..),
     WfResultKind (..),
     WfSig,
     WfSlots (..),
+    liftedResult,
+    wfKTyLifted,
+    wfKType,
  )
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
@@ -171,8 +181,9 @@ GHC's role system:
      ('c62LamBoxLeastRoles', 'c62CastRBoxLeastRoles').
   3. Explicit endpoint kinds on 'TCoArr' and 'SEq', explicit matchability
      flags on 'TDelayed', 'SameKindTag' on 'CCod', 'MatchHeads' on
-     'CAppL'/'CAppR', and 'NoTopPrim' for 'CKindDom' keep kind equality
-     observable through erasure across every elimination form.
+     'CAppL'/'CAppR', and the explicit classifier 'KTyClass' on 'KTy' keep
+     kind equality observable through erasure across every elimination form,
+     including levity-polymorphic 'TTypeHead' kinds.
 -}
 
 --------------------------------------------------------------------------------
@@ -209,10 +220,13 @@ c62BoxSig =
     MkDecl [] (MkCon [] : [])
         : MkNewDecl [] (TCon Zero)
         : MkDecl
-            (KType : [])
+            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) : [])
             ( MkCon
                 ( SField TMultMany (TVar Zero)
-                    : SEq (KTy (TVar (Succ Zero))) (KTy (TVar (Succ Zero))) (MkEqn (TVar Zero) (TVar Zero))
+                    : SEq
+                        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)))
+                        (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero)))
+                        (MkEqn (TVar Zero) (TVar Zero))
                     : []
                 )
                 : []
@@ -226,8 +240,11 @@ c62BoxRT = [] : [] : (RNom : []) : []
 -- | Well-formedness proof for 'c62BoxSig'.
 c62BoxWfSig :: WfSig c62BoxSig
 c62BoxWfSig =
-    let kBoxIdx :: I.ImageK (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero))) (KTy (TVar (Succ Zero)))
-        kBoxIdx = I.ImageK (Is (I.KTy (I.TVar (FS FZ)) :: I.Kind (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero))))) Refl
+    let kBoxIdx :: I.ImageK (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero))) (KVal (TVar (Succ Zero)))
+        kBoxIdx =
+            I.ImageK
+                (Is (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TVar (FS FZ)) :: I.Kind (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero)))))
+                Refl
         tBoxIdx :: I.ImageTy (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero))) (TVar Zero)
         tBoxIdx = I.ImageTy (Is (I.TVar FZ :: I.Ty (I.Bounds (Succ (Succ Zero)) (Succ (Succ Zero))))) Refl
      in WfDeclsCons
@@ -236,19 +253,19 @@ c62BoxWfSig =
             ( WfDeclsNew
                 (WfNew WfKindsNil (KCon LHere) (I.ImageTy (Is (I.TCon Zero :: I.Ty (I.Bounds Zero Zero))) Refl))
                 ( WfDeclsCons
-                    (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+                    (WfKindsCons wfKType (I.ImageK (Is (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
                     ( WfConsCons
                         ( WfCon
                             ( WfSlotsField
                                 KMultMany
                                 (I.ImageTy (Is (I.TMultMany :: I.Ty (I.Bounds (Succ Zero) (Succ Zero)))) Refl)
-                                (KVarT EHere)
+                                (KVarT EHere WKHeadSort)
                                 (I.ImageTy (Is (I.TVar FZ :: I.Ty (I.Bounds (Succ Zero) (Succ Zero)))) Refl)
                                 ( WfSlotsEq
-                                    (WRKBind (WfKTy (KVarT (EThere EHere))))
-                                    (WRKBind (WfKTy (KVarT (EThere EHere))))
-                                    (KVarR EHere)
-                                    (KVarR EHere)
+                                    (WRKBind (wfKTyLifted (KVarT (EThere EHere) WKHeadSort)))
+                                    (WRKBind (wfKTyLifted (KVarT (EThere EHere) WKHeadSort)))
+                                    (KVarR EHere (liftedResult (KVarT (EThere EHere) WKHeadSort)))
+                                    (KVarR EHere (liftedResult (KVarT (EThere EHere) WKHeadSort)))
                                     kBoxIdx
                                     kBoxIdx
                                     tBoxIdx
@@ -266,46 +283,47 @@ c62BoxWfSig =
 -- | Soundness of 'c62BoxRT' for 'c62BoxSig' under strengthened 'RSField'.
 c62BoxRolesSig :: RolesSig c62BoxSig c62BoxRT
 c62BoxRolesSig =
-    RolesDecl
-        RKNil
-        (RCCons RSNil RCNil)
-        ( RolesNew
+    let rtLifted = RTTypeHead (RTRepBoxed RTLevVal)
+     in RolesDecl
             RKNil
-            RTCon
-            ( RolesDecl
-                (RKCons RKType RKNil)
-                ( RCCons
-                    ( RSField
-                        RTMultMany
-                        (RTVar LHere RGNom)
-                        ( RSEq
-                            (RKTy (RTVar (LThere LHere) RGNom))
-                            (RKTy (RTVar (LThere LHere) RGNom))
+            (RCCons RSNil RCNil)
+            ( RolesNew
+                RKNil
+                RTCon
+                ( RolesDecl
+                    (RKCons (RKTySort rtLifted) RKNil)
+                    ( RCCons
+                        ( RSField
+                            RTMultMany
                             (RTVar LHere RGNom)
-                            (RTVar LHere RGNom)
-                            RSNil
+                            ( RSEq
+                                (RKTyVal rtLifted (RTVar (LThere LHere) RGNom))
+                                (RKTyVal rtLifted (RTVar (LThere LHere) RGNom))
+                                (RTVar LHere RGNom)
+                                (RTVar LHere RGNom)
+                                RSNil
+                            )
                         )
+                        RCNil
                     )
-                    RCNil
+                    RolesNil
                 )
-                RolesNil
             )
-        )
 
 -- | Under strengthened 'RSField', @Box@ cannot accept representational role @[RRep]@.
 c62BoxRepUnsound :: RolesSig c62BoxSig ([] : [] : (RRep : []) : []) -> r
 c62BoxRepUnsound rs = case rs of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSField _ (RTVar LHere rge) _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSField _ (RTVar LHere rge) _) RCNil) RolesNil)) ->
         case rge of {}
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSField _ (RTDApp ld ra) _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSField _ (RTDApp ld ra) _) RCNil) RolesNil)) ->
         roleArgsConNotVar ld ra Refl
 
 -- | 'c62BoxRT' (@[[], [], [RNom]]@) is the least sound role table of 'c62BoxSig'.
 c62BoxLeastRoles :: LeastRoles c62BoxSig c62BoxRT
 c62BoxLeastRoles = MkLeastRoles c62BoxRolesSig $ \rs' -> case rs' of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSField _ (RTVar LHere rge) _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSField _ (RTVar LHere rge) _) RCNil) RolesNil)) ->
         ListLECons ListLENil (ListLECons ListLENil (ListLECons (ListLECons (MkRoleLe rge) ListLENil) ListLENil))
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSField _ (RTDApp ld ra) _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSField _ (RTDApp ld ra) _) RCNil) RolesNil)) ->
         roleArgsConNotVar ld ra Refl
 
 -- | Value @MkUnit :: Unit@.
@@ -320,8 +338,8 @@ c62BoxUnitRCo = RCoCon (Succ (Succ Zero)) (RANom (CoRefl (TCon Zero)) : [])
 c62BoxUnitFieldCoTerm :: Co
 c62BoxUnitFieldCoTerm = CoFieldR Zero (Succ Zero) [] (RANom (CoRefl (TPro Zero Zero [] [])) : []) (c62UnitVal : []) c62BoxUnitRCo
 
--- | Closed kinding @TPro Zero Zero [] [] :: KTy Unit@ in 'c62BoxSig'.
-c62BoxUnitKind :: HasKind c62BoxSig [] (TPro Zero Zero [] []) (KTy (TCon Zero))
+-- | Closed kinding @TPro Zero Zero [] [] :: KVal Unit@ in 'c62BoxSig'.
+c62BoxUnitKind :: HasKind c62BoxSig [] (TPro Zero Zero [] []) (KVal (TCon Zero))
 c62BoxUnitKind = KPro (LookupAlg LHere AlgInd) KArgsNil LHere FieldsOfNil KFieldsNil
 
 -- | Closed 'CFieldR' derivation on @Box Unit@ in 'c62BoxSig'.
@@ -339,14 +357,14 @@ c62BoxUnitFieldCo =
                 c62BoxSig
                 []
                 ( SField TMultMany (TVar Zero)
-                    : SEq (KTy (TVar (Succ Zero))) (KTy (TVar (Succ Zero))) (MkEqn (TVar Zero) (TVar Zero))
+                    : SEq (KVal (TVar (Succ Zero))) (KVal (TVar (Succ Zero))) (MkEqn (TVar Zero) (TVar Zero))
                     : []
                 )
                 []
                 (RANom (CoRefl (TPro Zero Zero [] [])) : [])
                 (c62UnitVal : [])
                 (ArgTy (TCon Zero) : [])
-        dSlots = SlotsField dUnit (SlotsEq (CRefl c62BoxUnitKind) SlotsNil)
+        dSlots = SlotsField (KCon LHere) dUnit (SlotsEq (CRefl c62BoxUnitKind) SlotsNil)
      in CFieldR
             dBoxRCo
             Refl
@@ -367,15 +385,16 @@ c62BoxUnitFieldCo =
 -}
 c62LamBoxSig :: Sig
 c62LamBoxSig =
-    let lamTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TCon Zero)
+    let lifted = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+        lamTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany lifted lifted (TVar Zero) (TCon Zero)
      in MkDecl [] (MkCon [] : [])
             : MkNewDecl [] (TCon Zero)
             : MkDecl
-                (KType : [])
+                (KTy KClassSort lifted : [])
                 ( MkCon
                     ( SEq
-                        (KTy lamTy)
-                        (KTy lamTy)
+                        (KTy (KClassVal lifted) lamTy)
+                        (KTy (KClassVal lifted) lamTy)
                         ( MkEqn
                             (TTm (ELam ModeP TMultMany (TVar Zero) c62UnitVal))
                             (TTm (ELam ModeP TMultMany (TVar Zero) c62UnitVal))
@@ -393,31 +412,44 @@ c62LamBoxRT = [] : [] : (RNom : []) : []
 -- | Well-formedness proof for 'c62LamBoxSig'.
 c62LamBoxWfSig :: WfSig c62LamBoxSig
 c62LamBoxWfSig =
-    let hkLamTy :: HasKind c62LamBoxSig (EType KType : []) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TCon Zero)) KType
-        hkLamTy = KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KCon LHere)
+    let hkLamTy :: HasKind c62LamBoxSig (EType KType : []) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TCon Zero)) KType
+        hkLamTy = KArr (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KVarT EHere WKHeadSort) (KCon LHere)
         hkLam ::
             HasKind
                 c62LamBoxSig
                 (EType KType : [])
                 (TTm (ELam ModeP TMultMany (TVar Zero) c62UnitVal))
-                (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TCon Zero)))
+                (KVal (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TCon Zero)))
         hkLam =
             KTm
                 ( TyLam
                     KMultMany
-                    (KVarT EHere)
+                    (ICRBoxed ICLev)
+                    (KVarT EHere WKHeadSort)
                     (TyCon (LookupAlg LHere AlgInd) LHere KArgsNil SlotsNil)
                     (FreshTyFlag Zero (TCon Zero) Refl)
+                    (liftedResult (KCon LHere))
                 )
+                (liftedResult hkLamTy)
                 Refl
         kLamImg ::
             I.ImageK
                 (I.Bounds (Succ Zero) (Succ Zero))
-                (KTy (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TCon Zero)))
+                (KVal (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TVar Zero) (TCon Zero)))
         kLamImg =
             I.ImageK
                 ( Is
-                    ( I.KTy (I.TArr ModeP (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TVar FZ) (I.TCon Zero)) ::
+                    ( I.KTy
+                        (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))))
+                        ( I.TArr
+                            ModeP
+                            (I.TTm (I.EMatch Unmatchable))
+                            I.TMultMany
+                            (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                            (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))
+                            (I.TVar FZ)
+                            (I.TCon Zero)
+                        ) ::
                         I.Kind (I.Bounds (Succ Zero) (Succ Zero))
                     )
                 )
@@ -430,9 +462,9 @@ c62LamBoxWfSig =
             ( WfDeclsNew
                 (WfNew WfKindsNil (KCon LHere) (I.ImageTy (Is (I.TCon Zero :: I.Ty (I.Bounds Zero Zero))) Refl))
                 ( WfDeclsCons
-                    (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+                    (WfKindsCons wfKType (I.ImageK (Is (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
                     ( WfConsCons
-                        (WfCon (WfSlotsEq (WRKBind (WfKTy hkLamTy)) (WRKBind (WfKTy hkLamTy)) hkLam hkLam kLamImg kLamImg lamImg lamImg WfSlotsNil))
+                        (WfCon (WfSlotsEq (WRKBind (wfKTyLifted hkLamTy)) (WRKBind (wfKTyLifted hkLamTy)) hkLam hkLam kLamImg kLamImg lamImg lamImg WfSlotsNil))
                         WfConsNil
                     )
                     WfDeclsNil
@@ -442,7 +474,8 @@ c62LamBoxWfSig =
 -- | Soundness of 'c62LamBoxRT' for 'c62LamBoxSig' under strengthened 'RELam'.
 c62LamBoxRolesSig :: RolesSig c62LamBoxSig c62LamBoxRT
 c62LamBoxRolesSig =
-    let rkLam = RKTy (RTArr (RTTm REMatch) RTMultMany (RTVar LHere RGNom) RTCon)
+    let rtLifted = RTTypeHead (RTRepBoxed RTLevVal)
+        rkLam = RKTyVal rtLifted (RTArr (RTTm REMatch) RTMultMany rtLifted rtLifted (RTVar LHere RGNom) RTCon)
      in RolesDecl
             RKNil
             (RCCons RSNil RCNil)
@@ -450,7 +483,7 @@ c62LamBoxRolesSig =
                 RKNil
                 RTCon
                 ( RolesDecl
-                    (RKCons RKType RKNil)
+                    (RKCons (RKTySort rtLifted) RKNil)
                     ( RCCons
                         ( RSEq
                             rkLam
@@ -468,31 +501,31 @@ c62LamBoxRolesSig =
 -- | Under strengthened 'RELam', @LamBox@ cannot accept phantom role @[RPhant]@.
 c62LamBoxPhantUnsound :: RolesSig c62LamBoxSig ([] : [] : (RPhant : []) : []) -> r
 c62LamBoxPhantUnsound rs = case rs of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
         case rge of {}
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
         roleArgsConNotTm ld ra Refl
 
 -- | Under strengthened 'RELam', @LamBox@ cannot accept representational role @[RRep]@.
 c62LamBoxRepUnsound :: RolesSig c62LamBoxSig ([] : [] : (RRep : []) : []) -> r
 c62LamBoxRepUnsound rs = case rs of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
         case rge of {}
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
         roleArgsConNotTm ld ra Refl
 
 -- | 'c62LamBoxRT' (@[[], [], [RNom]]@) is the least sound role table of 'c62LamBoxSig'.
 c62LamBoxLeastRoles :: LeastRoles c62LamBoxSig c62LamBoxRT
 c62LamBoxLeastRoles = MkLeastRoles c62LamBoxRolesSig $ \rs' -> case rs' of
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTVar LHere rge) _)) _ _) RCNil) RolesNil)) ->
         ListLECons ListLENil (ListLECons ListLENil (ListLECons (ListLECons (MkRoleLe rge) ListLENil) ListLENil))
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RELam _ (RTDApp ld ra) _)) _ _) RCNil) RolesNil)) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
+    RolesDecl RKNil _ (RolesNew RKNil _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil)) ->
         roleArgsConNotTm ld ra Refl
 
 -- | Representational cast expression used in 'c62CastRBoxSig'.
@@ -508,9 +541,10 @@ c62CastRBoxExpr =
 -}
 c62CastRBoxSig :: Sig
 c62CastRBoxSig =
-    let phantA = TApp (TCon Zero) (TVar Zero)
-     in MkDecl (KType : []) (MkCon [] : [])
-            : MkDecl (KType : []) (MkCon (SEq (KTy phantA) (KTy phantA) (MkEqn (TTm c62CastRBoxExpr) (TTm c62CastRBoxExpr)) : []) : [])
+    let lifted = TTypeHead SortType (TRepBoxed (TLevVal LevLifted))
+        phantA = TApp (TCon Zero) (TVar Zero)
+     in MkDecl (KTy KClassSort lifted : []) (MkCon [] : [])
+            : MkDecl (KTy KClassSort lifted : []) (MkCon (SEq (KTy (KClassVal lifted) phantA) (KTy (KClassVal lifted) phantA) (MkEqn (TTm c62CastRBoxExpr) (TTm c62CastRBoxExpr)) : []) : [])
             : []
 
 -- | Least sound role table of 'c62CastRBoxSig': @Phant@ is @[RPhant]@ and @CastRBox@ is @[RNom]@.
@@ -520,7 +554,8 @@ c62CastRBoxRT = (RPhant : []) : (RNom : []) : []
 -- | Soundness of 'c62CastRBoxRT' for 'c62CastRBoxSig' under strengthened 'RECastR'/'RoleRCo'.
 c62CastRBoxRolesSig :: RolesSig c62CastRBoxSig c62CastRBoxRT
 c62CastRBoxRolesSig =
-    let rkPhant = RKTy (RTDApp LHere (RACons (RTVar LHere RGNom) RANil))
+    let rtLifted = RTTypeHead (RTRepBoxed RTLevVal)
+        rkPhant = RKTyVal rtLifted (RTDApp LHere (RACons (RTVar LHere RGNom) RANil))
         rCast =
             RTTm
                 ( RECastR
@@ -528,10 +563,10 @@ c62CastRBoxRolesSig =
                     (RRCCon (RRAPhant RTMatchability (RTVar LHere RGNom) RRANil))
                 )
      in RolesDecl
-            (RKCons RKType RKNil)
+            (RKCons (RKTySort rtLifted) RKNil)
             (RCCons RSNil RCNil)
             ( RolesDecl
-                (RKCons RKType RKNil)
+                (RKCons (RKTySort rtLifted) RKNil)
                 (RCCons (RSEq rkPhant rkPhant rCast rCast RSNil) RCNil)
                 RolesNil
             )
@@ -542,7 +577,7 @@ c62CastRBoxWfSig =
     let hkPhantMatch :: HasKind c62CastRBoxSig (EType KType : []) (TApp (TCon Zero) TMatchability) KType
         hkPhantMatch = KApp (KCon LHere) KMatchability TRKType
         hkPhantA :: HasKind c62CastRBoxSig (EType KType : []) (TApp (TCon Zero) (TVar Zero)) KType
-        hkPhantA = KApp (KCon LHere) (KVarT EHere) TRKType
+        hkPhantA = KApp (KCon LHere) (KVarT EHere WKHeadSort) TRKType
         dPhantRCo ::
             RCoHas
                 c62CastRBoxSig
@@ -564,15 +599,15 @@ c62CastRBoxWfSig =
                 c62CastRBoxSig
                 (EType KType : [])
                 (TTm c62CastRBoxExpr)
-                (KTy (TApp (TCon Zero) (TVar Zero)))
-        hkCast = KTm (TyCastR dMkPhant dPhantRCo hkPhantA) Refl
+                (KVal (TApp (TCon Zero) (TVar Zero)))
+        hkCast = KTm (TyCastR dMkPhant dPhantRCo (liftedResult hkPhantA)) (liftedResult hkPhantA) Refl
         kPhantImg ::
             I.ImageK
                 (I.Bounds (Succ Zero) (Succ Zero))
-                (KTy (TApp (TCon Zero) (TVar Zero)))
+                (KVal (TApp (TCon Zero) (TVar Zero)))
         kPhantImg =
             I.ImageK
-                (Is (I.KTy (I.TApp (I.TCon Zero) (I.TVar FZ)) :: I.Kind (I.Bounds (Succ Zero) (Succ Zero))))
+                (Is (I.KTy (I.IKClassVal (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted)))) (I.TApp (I.TCon Zero) (I.TVar FZ)) :: I.Kind (I.Bounds (Succ Zero) (Succ Zero))))
                 Refl
         castImg ::
             I.ImageTy
@@ -590,12 +625,12 @@ c62CastRBoxWfSig =
                 )
                 Refl
      in WfDeclsCons
-            (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+            (WfKindsCons wfKType (I.ImageK (Is (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
             (WfConsCons (WfCon WfSlotsNil) WfConsNil)
             ( WfDeclsCons
-                (WfKindsCons WfKType (I.ImageK (Is (I.KType :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
+                (WfKindsCons wfKType (I.ImageK (Is (I.KTy I.IKClassSort (I.TTypeHead SortType (I.TRepBoxed (I.TLevVal LevLifted))) :: I.Kind (I.Bounds Zero Zero))) Refl) WfKindsNil)
                 ( WfConsCons
-                    (WfCon (WfSlotsEq (WRKBind (WfKTy hkPhantA)) (WRKBind (WfKTy hkPhantA)) hkCast hkCast kPhantImg kPhantImg castImg castImg WfSlotsNil))
+                    (WfCon (WfSlotsEq (WRKBind (wfKTyLifted hkPhantA)) (WRKBind (wfKTyLifted hkPhantA)) hkCast hkCast kPhantImg kPhantImg castImg castImg WfSlotsNil))
                     WfConsNil
                 )
                 WfDeclsNil
@@ -604,31 +639,31 @@ c62CastRBoxWfSig =
 -- | Under strengthened 'RECastR'/'RoleRCo', @CastRBox@ cannot accept phantom role @[RPhant]@.
 c62CastRBoxPhantUnsound :: RolesSig c62CastRBoxSig ((RPhant : []) : (RPhant : []) : []) -> r
 c62CastRBoxPhantUnsound rs = case rs of
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
         case rge of {}
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
         roleArgsConNotTm ld ra Refl
 
 -- | Under strengthened 'RECastR'/'RoleRCo', @CastRBox@ cannot accept representational role @[RRep]@.
 c62CastRBoxRepUnsound :: RolesSig c62CastRBoxSig ((RPhant : []) : (RRep : []) : []) -> r
 c62CastRBoxRepUnsound rs = case rs of
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
         case rge of {}
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
         roleArgsConNotTm ld ra Refl
 
 -- | 'c62CastRBoxRT' (@[[RPhant], [RNom]]@) is the least sound role table of 'c62CastRBoxSig'.
 c62CastRBoxLeastRoles :: LeastRoles c62CastRBoxSig c62CastRBoxRT
 c62CastRBoxLeastRoles = MkLeastRoles c62CastRBoxRolesSig $ \rs' -> case rs' of
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTVar LHere rge) RRANil)))) _ _) RCNil) RolesNil) ->
         ListLECons
             (ListLECons (MkRoleLe RGPhant) ListLENil)
             (ListLECons (ListLECons (MkRoleLe rge) ListLENil) ListLENil)
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTTm (RECastR _ (RRCCon (RRAPhant _ (RTDApp ld ra) RRANil)))) _ _) RCNil) RolesNil) ->
         roleArgsConNotVar ld ra Refl
-    RolesDecl (RKCons RKType RKNil) _ (RolesDecl (RKCons RKType RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
+    RolesDecl (RKCons (RKTySort _) RKNil) _ (RolesDecl (RKCons (RKTySort _) RKNil) (RCCons (RSEq _ _ (RTDApp ld ra) _ _) RCNil) RolesNil) ->
         roleArgsConNotTm ld ra Refl

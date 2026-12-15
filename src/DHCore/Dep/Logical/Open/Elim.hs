@@ -262,13 +262,14 @@ castPushFieldsNom ::
 castPushFieldsNom _ _ _ _ _ _ _ [] ok0 _ SlotsNil ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNil -> IFNil
-castPushFieldsNom sig g acc c (x : xs) kos es (SEx KType : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' rest ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KUnboxed _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' rest ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KTy _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
+castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KTy KClassSort h) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case isLiftedTypeHead h of
+    True -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' rest ifields
+        ReadyLazy lz _ -> case lz of {}
+    False -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
+        ReadyLazy lz _ -> case lz of {}
+castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KTy (KClassVal _) _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig g acc (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig g acc c (x : xs) kos es (SEx (KFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
@@ -290,7 +291,7 @@ castPushFieldsNom sig g acc c xs kos (_ : es) (SPrimField _ : slots) (SlotsPrim 
     ReadyPrim rdy' -> IFCons ip (castPushFieldsNom sig g acc c xs kos es slots ok0 rdy' rest irest)
     ReadyErased er _ -> case er of {}
     ReadyLazy lz _ -> case lz of {}
-castPushFieldsNom sig g acc c xs kos (e : es) (SField _ _ : slots) (SlotsField _ ok0) rdy (SlotsField dcast rest) (IFCons ip irest) = case rdy of
+castPushFieldsNom sig g acc c xs kos (e : es) (SField _ _ : slots) (SlotsField _ _ ok0) rdy (SlotsField _ dcast rest) (IFCons ip irest) = case rdy of
     ReadyErased er _ -> case er of {}
     ReadyLazy _ rdy' -> case nominalCastTyping dcast of
         NominalCastTyping de hco ->
@@ -311,13 +312,14 @@ castPushFieldsRep ::
 castPushFieldsRep _ _ _ _ _ _ _ _ _ _ _ [] ok0 _ SlotsNil ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNil -> IFNil
-castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx KType : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 slots ok0 rdy' rest ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KUnboxed _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 slots ok0 rdy' rest ifields
-    ReadyLazy lz _ -> case lz of {}
-castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KTy _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
+castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KTy KClassSort h) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case isLiftedTypeHead h of
+    True -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 slots ok0 rdy' rest ifields
+        ReadyLazy lz _ -> case lz of {}
+    False -> case rdy of
+        ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' rest ifields
+        ReadyLazy lz _ -> case lz of {}
+castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KTy (KClassVal _) _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es kos0 es0 slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SEx (KFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
@@ -348,9 +350,9 @@ castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SPrimField _ : slots) (
                 ReadyPrim rdy' -> IFCons ip (castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es' kos0 es0 slots ok0 rdy' rest irest)
                 ReadyErased er _ -> case er of {}
                 ReadyLazy lz _ -> case lz of {}
-castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SField _ _ : slots) (SlotsField _ ok0) rdy okNext ifields = case es of
+castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SField _ _ : slots) (SlotsField _ _ ok0) rdy okNext ifields = case es of
     e : es' -> case okNext of
-        SlotsField dcast rest -> case ifields of
+        SlotsField _ dcast rest -> case ifields of
             IFCons ip irest -> case rdy of
                 ReadyErased er _ -> case er of {}
                 ReadyLazy _ rdy' -> case repCastTyping dcast of
@@ -755,8 +757,8 @@ reify0 _ _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
 reify0 _ _ _ _ _ _ (SKArr _ _ _) _ _ (RedArrO _ av _) = arrValWhnf av
 reify0 _ _ _ _ _ _ (SKArr _ _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
 reify0 _ _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
-    BVBare (Is tm) (Is a) (Is b) st -> WhnfVal (ETLam tm (KTy a) b) st VTLam
-    BVCast (Is tm) (Is a) (Is b) (Is r0) st -> WhnfVal (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
+    BVBare (Is tm) (Is h) (Is a) (Is b) st -> WhnfVal (ETLam tm (KTy (KClassVal h) a) b) st VTLam
+    BVCast (Is tm) (Is h) (Is a) (Is b) (Is r0) st -> WhnfVal (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) st (VCastR (CRVLam LVTLam))
 reify0 _ _ _ _ _ _ (SKBox _) _ _ (RBNe nv) = neReachWhnf (forceNeVal CSNone nv)
 reify0 _ _ _ _ _ _ (SKCoArr _) _ _ (RedCoArrO _ cv _) = case cv of
     CAVBare (Is t1) (Is t2) (Is b) st -> WhnfVal (ECoLam t1 t2 b) st VCoLam
@@ -781,8 +783,8 @@ reify1 ::
     Red1O sig rt t g e ->
     Whnf sig g e
 reify1 sig rt g ws wg nc t e de (R1Base _ r0) = reify0 sig rt g ws wg nc (skel0 sig rt t) e de r0
-reify1 _ _ _ _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = WhnfVal (ETLam tm KType body) st VTLam
-reify1 _ _ _ _ _ _ (TAll _ _ (KTy a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = WhnfVal (ETLam tm (KTy a) body) st VTLam
+reify1 _ _ _ _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = WhnfVal (ETLam tm kType body) st VTLam
+reify1 _ _ _ _ _ _ (TAll _ _ (KTy (KClassVal h) a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = WhnfVal (ETLam tm (KTy (KClassVal h) a) body) st VTLam
 reify1 _ _ _ _ _ _ _ _ _ (R1Arr _ bav _ _) = case bav of
     BAVLam (Is tm) (Is mp) (Is a) (Is b) st -> WhnfVal (ELam tm mp a b) st VLam
     BAVLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st -> WhnfVal (ELamR tm vis mp a b) st VLamR
@@ -875,14 +877,14 @@ elimRedBox sig rt _ _ _ sB _ t _ (RBNe nv) = case forceNeVal CSNone nv of
     NeReach n st ne -> reflect0 sig rt sB (NVBase (ETApp n t) (NeTApp ne) (stepsTAppL st))
 elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
     case bv of
-        BVBare (Is tm) (Is a) (Is b) st ->
+        BVBare (Is tm) (Is h) (Is a) (Is b) st ->
             let stepsL = stepsTAppL st
-                dLam = preserveNcs sig g ws (ETApp f t) (ETApp (ETLam tm (KTy a) b) t) dtapp stepsL
+                dLam = preserveNcs sig g ws (ETApp f t) (ETApp (ETLam tm (KTy (KClassVal h) a) b) t) dtapp stepsL
              in red0Expand sig rt sB stepsL (fn wid (Is t) dLam)
-        BVCast (Is tm) (Is a) (Is b) (Is r0) st ->
+        BVCast (Is tm) (Is h) (Is a) (Is b) (Is r0) st ->
             let stepsL = stepsTAppL st
-                dCastApp = preserveNcs sig g ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp stepsL
-             in case progressOpen sig g ws (relWfCtx g (worldWfCtx sig wid)) (worldNoCoer wid) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dCastApp of
+                dCastApp = preserveNcs sig g ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) t) dtapp stepsL
+             in case progressOpen sig g ws (relWfCtx g (worldWfCtx sig wid)) (worldNoCoer wid) (ETApp (ECastR (ETLam tm (KTy (KClassVal h) a) b) r0) t) dCastApp of
                     OpenDone v -> case v of {}
                     OpenBlocked _ act -> tlamCastNoActive act
                     OpenNext _ stPush -> case stPush of
@@ -890,7 +892,7 @@ elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
                         SPushRTAppArr shk _ -> case shk of {}
                         SPushRTAppK _ ->
                             let stepsToPush = ncsTrans stepsL (ncsSingle Refl stPush)
-                                dPushed = preserveNcs sig g ws (ETApp f t) (ECastR (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t)) dtapp stepsToPush
+                                dPushed = preserveNcs sig g ws (ETApp f t) (ECastR (ETApp (ETLam tm (KTy (KClassVal h) a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t)) dtapp stepsToPush
                              in case repCastTyping dPushed of
                                     RepCastTyping dInner hrcoRes ->
                                         red0Expand
@@ -898,7 +900,7 @@ elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
                                             rt
                                             sB
                                             stepsToPush
-                                            (applyCastRep (castClosedRed0 sig rt sB g) (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn wid (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
+                                            (applyCastRep (castClosedRed0 sig rt sB g) (ETApp (ETLam tm (KTy (KClassVal h) a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn wid (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
 
 -- | Eliminate 'RedCoArrO' on a nominal coercion application @ECoApp f co@ at @g@.
 elimRedCoArr ::

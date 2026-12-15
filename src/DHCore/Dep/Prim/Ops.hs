@@ -20,6 +20,9 @@ module DHCore.Dep.Prim.Ops (
     bitsCount (..),
     ExtPrimTy (..),
     fromPrimTy (..),
+    toPrimTy (..),
+    toFromPrimTy,
+    fromToPrimTy,
     eqExtPrimTy,
     ExtUnliftedRep (..),
     fromUnliftedRep (..),
@@ -28,6 +31,11 @@ module DHCore.Dep.Prim.Ops (
     extPrimRepCompat,
     ExtPrimLit (..),
     fromPrimLit (..),
+    toPrimLit (..),
+    toFromPrimLit,
+    fromToPrimLit,
+    extLitTypeFrom,
+    litTypeTo,
     extLitType (..),
     eqExtPrimLit,
     extLitLT (..),
@@ -43,11 +51,16 @@ module DHCore.Dep.Prim.Ops (
     eqPrimOp1,
     primOp1Arg (..),
     primOp1Res (..),
+    primOp1ArgTy (..),
+    primOp1ResTy (..),
     PrimOp2 (..),
     eqPrimOp2,
     primOp2Arg1 (..),
     primOp2Arg2 (..),
     primOp2Res (..),
+    primOp2Arg1Ty (..),
+    primOp2Arg2Ty (..),
+    primOp2ResTy (..),
     toUnsignedBits (..),
     fromUnsignedBits (..),
     toSignedBits (..),
@@ -81,10 +94,16 @@ module DHCore.Dep.Prim.Ops (
     minusAddrW (..),
     evalPrimOp1 (..),
     evalPrimOp2 (..),
+    evalPrimOp1Lit (..),
+    evalPrimOp2Lit (..),
     Op1Eval (..),
     evalPrimOp1Ok,
     Op2Eval (..),
     evalPrimOp2Ok,
+    Op1LitEval (..),
+    evalPrimOp1LitOk,
+    Op2LitEval (..),
+    evalPrimOp2LitOk,
     HasLen (..),
     hasLenBitsCount,
     notBitsInvolutive,
@@ -133,6 +152,7 @@ import DHCore.Dep.Prim (
     Signed (..),
     UnliftedRep (..),
     codePointBits (..),
+    litType (..),
     primRep (..),
  )
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
@@ -215,9 +235,9 @@ doubleBelow n = Succ (plus n n)
 -- | Number of bits below the sign bit (7, 15, 31, or 63).
 bitsBelowSignW :: BitWidth -> Nat
 bitsBelowSignW W8 = doubleBelow (doubleBelow (doubleBelow Zero))
-bitsBelowSignW W16 = doubleBelow (bitsBelowSignW W8)
-bitsBelowSignW W32 = doubleBelow (bitsBelowSignW W16)
-bitsBelowSignW W64 = doubleBelow (bitsBelowSignW W32)
+bitsBelowSignW W16 = doubleBelow (doubleBelow (doubleBelow (doubleBelow Zero)))
+bitsBelowSignW W32 = doubleBelow (doubleBelow (doubleBelow (doubleBelow (doubleBelow Zero))))
+bitsBelowSignW W64 = doubleBelow (doubleBelow (doubleBelow (doubleBelow (doubleBelow (doubleBelow Zero)))))
 
 -- | Exact number of bits in a fixed width (8, 16, 32, or 64).
 bitsCount :: BitWidth -> Nat
@@ -252,6 +272,72 @@ fromPrimTy PFloat = EPFloat
 fromPrimTy PDouble = EPDouble
 fromPrimTy PByteArray = EPByteArray
 fromPrimTy PUnit = EPUnit
+fromPrimTy PAddr = EPAddr
+fromPrimTy PInt8 = EPInt8
+fromPrimTy PInt16 = EPInt16
+fromPrimTy PInt32 = EPInt32
+fromPrimTy PInt64 = EPInt64
+fromPrimTy PWord8 = EPWord8
+fromPrimTy PWord16 = EPWord16
+fromPrimTy PWord32 = EPWord32
+fromPrimTy PWord64 = EPWord64
+
+-- | Convert an 'ExtPrimTy' back to the kernel 'PrimTy'.
+toPrimTy :: ExtPrimTy -> PrimTy
+toPrimTy EPInt = PInt
+toPrimTy EPChar = PChar
+toPrimTy EPWord = PWord
+toPrimTy EPFloat = PFloat
+toPrimTy EPDouble = PDouble
+toPrimTy EPByteArray = PByteArray
+toPrimTy EPUnit = PUnit
+toPrimTy EPAddr = PAddr
+toPrimTy EPInt8 = PInt8
+toPrimTy EPInt16 = PInt16
+toPrimTy EPInt32 = PInt32
+toPrimTy EPInt64 = PInt64
+toPrimTy EPWord8 = PWord8
+toPrimTy EPWord16 = PWord16
+toPrimTy EPWord32 = PWord32
+toPrimTy EPWord64 = PWord64
+
+-- | Roundtrip: converting 'PrimTy' through 'ExtPrimTy' is the identity.
+toFromPrimTy :: foreach (p :: PrimTy) -> toPrimTy (fromPrimTy p) :~: p
+toFromPrimTy PInt = Refl
+toFromPrimTy PChar = Refl
+toFromPrimTy PWord = Refl
+toFromPrimTy PFloat = Refl
+toFromPrimTy PDouble = Refl
+toFromPrimTy PByteArray = Refl
+toFromPrimTy PUnit = Refl
+toFromPrimTy PAddr = Refl
+toFromPrimTy PInt8 = Refl
+toFromPrimTy PInt16 = Refl
+toFromPrimTy PInt32 = Refl
+toFromPrimTy PInt64 = Refl
+toFromPrimTy PWord8 = Refl
+toFromPrimTy PWord16 = Refl
+toFromPrimTy PWord32 = Refl
+toFromPrimTy PWord64 = Refl
+
+-- | Roundtrip: converting 'ExtPrimTy' through 'PrimTy' is the identity.
+fromToPrimTy :: foreach (p :: ExtPrimTy) -> fromPrimTy (toPrimTy p) :~: p
+fromToPrimTy EPInt = Refl
+fromToPrimTy EPChar = Refl
+fromToPrimTy EPWord = Refl
+fromToPrimTy EPFloat = Refl
+fromToPrimTy EPDouble = Refl
+fromToPrimTy EPByteArray = Refl
+fromToPrimTy EPUnit = Refl
+fromToPrimTy EPAddr = Refl
+fromToPrimTy EPInt8 = Refl
+fromToPrimTy EPInt16 = Refl
+fromToPrimTy EPInt32 = Refl
+fromToPrimTy EPInt64 = Refl
+fromToPrimTy EPWord8 = Refl
+fromToPrimTy EPWord16 = Refl
+fromToPrimTy EPWord32 = Refl
+fromToPrimTy EPWord64 = Refl
 
 -- | Select the signed fixed-width primitive type for a 'BitWidth'.
 intSTy :: BitWidth -> ExtPrimTy
@@ -316,6 +402,15 @@ fromUnliftedRep DoubleRep = EDoubleRep
 fromUnliftedRep BoxedUnliftedRep = EBoxedUnliftedRep
 fromUnliftedRep ZeroBitRep = EZeroBitRep
 fromUnliftedRep LiftedSoloRep = ELiftedSoloRep
+fromUnliftedRep AddrRep = EAddrRep
+fromUnliftedRep Int8Rep = EInt8Rep
+fromUnliftedRep Int16Rep = EInt16Rep
+fromUnliftedRep Int32Rep = EInt32Rep
+fromUnliftedRep Int64Rep = EInt64Rep
+fromUnliftedRep Word8Rep = EWord8Rep
+fromUnliftedRep Word16Rep = EWord16Rep
+fromUnliftedRep Word32Rep = EWord32Rep
+fromUnliftedRep Word64Rep = EWord64Rep
 
 -- | Runtime representation of each extended primitive type.
 extPrimRep :: ExtPrimTy -> ExtUnliftedRep
@@ -365,6 +460,15 @@ extPrimRepCompat PFloat = Refl
 extPrimRepCompat PDouble = Refl
 extPrimRepCompat PByteArray = Refl
 extPrimRepCompat PUnit = Refl
+extPrimRepCompat PAddr = Refl
+extPrimRepCompat PInt8 = Refl
+extPrimRepCompat PInt16 = Refl
+extPrimRepCompat PInt32 = Refl
+extPrimRepCompat PInt64 = Refl
+extPrimRepCompat PWord8 = Refl
+extPrimRepCompat PWord16 = Refl
+extPrimRepCompat PWord32 = Refl
+extPrimRepCompat PWord64 = Refl
 
 -- | Extended primitive literals, strictly extending 'PrimLit'.
 data ExtPrimLit
@@ -395,6 +499,110 @@ fromPrimLit (LFloat f) = ELFloat f
 fromPrimLit (LDouble d) = ELDouble d
 fromPrimLit (LBigNat b) = ELBigNat b
 fromPrimLit LUnit = ELUnit
+fromPrimLit (LAddr a) = ELAddr a
+fromPrimLit (LInt8 n) = ELInt8 n
+fromPrimLit (LInt16 n) = ELInt16 n
+fromPrimLit (LInt32 n) = ELInt32 n
+fromPrimLit (LInt64 n) = ELInt64 n
+fromPrimLit (LWord8 w) = ELWord8 w
+fromPrimLit (LWord16 w) = ELWord16 w
+fromPrimLit (LWord32 w) = ELWord32 w
+fromPrimLit (LWord64 w) = ELWord64 w
+
+-- | Convert an 'ExtPrimLit' back to the kernel 'PrimLit'.
+toPrimLit :: ExtPrimLit -> PrimLit
+toPrimLit (ELInt n) = LInt n
+toPrimLit (ELChar c) = LChar c
+toPrimLit (ELWord w) = LWord w
+toPrimLit (ELFloat f) = LFloat f
+toPrimLit (ELDouble d) = LDouble d
+toPrimLit (ELBigNat b) = LBigNat b
+toPrimLit ELUnit = LUnit
+toPrimLit (ELAddr a) = LAddr a
+toPrimLit (ELInt8 n) = LInt8 n
+toPrimLit (ELInt16 n) = LInt16 n
+toPrimLit (ELInt32 n) = LInt32 n
+toPrimLit (ELInt64 n) = LInt64 n
+toPrimLit (ELWord8 w) = LWord8 w
+toPrimLit (ELWord16 w) = LWord16 w
+toPrimLit (ELWord32 w) = LWord32 w
+toPrimLit (ELWord64 w) = LWord64 w
+
+-- | Roundtrip: converting 'PrimLit' through 'ExtPrimLit' is the identity.
+toFromPrimLit :: foreach (l :: PrimLit) -> toPrimLit (fromPrimLit l) :~: l
+toFromPrimLit (LInt _) = Refl
+toFromPrimLit (LChar _) = Refl
+toFromPrimLit (LWord _) = Refl
+toFromPrimLit (LFloat _) = Refl
+toFromPrimLit (LDouble _) = Refl
+toFromPrimLit (LBigNat _) = Refl
+toFromPrimLit LUnit = Refl
+toFromPrimLit (LAddr _) = Refl
+toFromPrimLit (LInt8 _) = Refl
+toFromPrimLit (LInt16 _) = Refl
+toFromPrimLit (LInt32 _) = Refl
+toFromPrimLit (LInt64 _) = Refl
+toFromPrimLit (LWord8 _) = Refl
+toFromPrimLit (LWord16 _) = Refl
+toFromPrimLit (LWord32 _) = Refl
+toFromPrimLit (LWord64 _) = Refl
+
+-- | Roundtrip: converting 'ExtPrimLit' through 'PrimLit' is the identity.
+fromToPrimLit :: foreach (l :: ExtPrimLit) -> fromPrimLit (toPrimLit l) :~: l
+fromToPrimLit (ELInt _) = Refl
+fromToPrimLit (ELChar _) = Refl
+fromToPrimLit (ELWord _) = Refl
+fromToPrimLit (ELFloat _) = Refl
+fromToPrimLit (ELDouble _) = Refl
+fromToPrimLit (ELBigNat _) = Refl
+fromToPrimLit ELUnit = Refl
+fromToPrimLit (ELAddr _) = Refl
+fromToPrimLit (ELInt8 _) = Refl
+fromToPrimLit (ELInt16 _) = Refl
+fromToPrimLit (ELInt32 _) = Refl
+fromToPrimLit (ELInt64 _) = Refl
+fromToPrimLit (ELWord8 _) = Refl
+fromToPrimLit (ELWord16 _) = Refl
+fromToPrimLit (ELWord32 _) = Refl
+fromToPrimLit (ELWord64 _) = Refl
+
+-- | 'fromPrimLit' preserves literal types.
+extLitTypeFrom :: foreach (l :: PrimLit) -> extLitType (fromPrimLit l) :~: fromPrimTy (litType l)
+extLitTypeFrom (LInt _) = Refl
+extLitTypeFrom (LChar _) = Refl
+extLitTypeFrom (LWord _) = Refl
+extLitTypeFrom (LFloat _) = Refl
+extLitTypeFrom (LDouble _) = Refl
+extLitTypeFrom (LBigNat _) = Refl
+extLitTypeFrom LUnit = Refl
+extLitTypeFrom (LAddr _) = Refl
+extLitTypeFrom (LInt8 _) = Refl
+extLitTypeFrom (LInt16 _) = Refl
+extLitTypeFrom (LInt32 _) = Refl
+extLitTypeFrom (LInt64 _) = Refl
+extLitTypeFrom (LWord8 _) = Refl
+extLitTypeFrom (LWord16 _) = Refl
+extLitTypeFrom (LWord32 _) = Refl
+extLitTypeFrom (LWord64 _) = Refl
+
+-- | 'toPrimLit' preserves literal types.
+litTypeTo :: foreach (l :: ExtPrimLit) -> litType (toPrimLit l) :~: toPrimTy (extLitType l)
+litTypeTo (ELInt _) = Refl
+litTypeTo (ELChar _) = Refl
+litTypeTo (ELWord _) = Refl
+litTypeTo (ELFloat _) = Refl
+litTypeTo (ELDouble _) = Refl
+litTypeTo (ELBigNat _) = Refl
+litTypeTo ELUnit = Refl
+litTypeTo (ELAddr _) = Refl
+litTypeTo (ELInt8 _) = Refl
+litTypeTo (ELInt16 _) = Refl
+litTypeTo (ELInt32 _) = Refl
+litTypeTo (ELInt64 _) = Refl
+litTypeTo (ELWord8 _) = Refl
+litTypeTo (ELWord16 _) = Refl
+litTypeTo (ELWord32 _) = Refl
+litTypeTo (ELWord64 _) = Refl
 
 -- | Null machine address literal (@nullAddr#@).
 nullAddrLit :: ExtPrimLit
@@ -870,22 +1078,12 @@ xorB :: Bool -> Bool -> Bool
 xorB False b = b
 xorB True b = not b
 
--- | Read the least significant bit of a 'BitReader'.
-readerLow :: BitReader -> Bool
-readerLow (MkBitReader inv carry BZero) = xorB inv carry
-readerLow (MkBitReader inv carry (B1 _)) = xorB inv (not carry)
-readerLow (MkBitReader inv carry (B2 _)) = xorB inv carry
-
--- | Advance a 'BitReader' to the next higher bit position.
-readerNext :: BitReader -> BitReader
-readerNext (MkBitReader inv _ BZero) = MkBitReader inv False BZero
-readerNext (MkBitReader inv carry (B1 n)) = MkBitReader inv carry n
-readerNext (MkBitReader inv _ (B2 n)) = MkBitReader inv True n
-
--- | Read @n@ LSB-first bits from a 'BitReader'.
+-- | Read @n@ LSB-first bits from a 'BitReader', matching on the magnitude so symbolic operands do not unroll at the type level.
 readBits :: Nat -> BitReader -> List Bool
 readBits Zero _ = []
-readBits (Succ n) r = readerLow r : readBits n (readerNext r)
+readBits (Succ n) (MkBitReader inv carry BZero) = xorB inv carry : readBits n (MkBitReader inv False BZero)
+readBits (Succ n) (MkBitReader inv carry (B1 m)) = xorB inv (not carry) : readBits n (MkBitReader inv carry m)
+readBits (Succ n) (MkBitReader inv carry (B2 m)) = xorB inv carry : readBits n (MkBitReader inv True m)
 
 -- | Read @n@ LSB-first bits of an unsigned bijective magnitude.
 toUnsignedBits :: Nat -> Binary -> List Bool
@@ -1080,12 +1278,15 @@ evalOrdering CmpGe _ = boolToIntLit True
 -- | Result of splitting an LSB-first bit vector into low and high segments.
 data BitSplit = BitSplit (List Bool) (List Bool)
 
+-- | Prepend one bit to the lower half of a 'BitSplit'.
+consBitSplit :: Bool -> BitSplit -> BitSplit
+consBitSplit x (BitSplit lo hi) = BitSplit (x : lo) hi
+
 -- | Split an LSB-first bit vector into its low @n@ bits and remaining high bits.
 splitBitsAt :: Nat -> List Bool -> BitSplit
 splitBitsAt Zero xs = BitSplit [] xs
 splitBitsAt (Succ _) [] = BitSplit [] []
-splitBitsAt (Succ n) (x : xs) = case splitBitsAt n xs of
-    BitSplit lo hi -> BitSplit (x : lo) hi
+splitBitsAt (Succ n) (x : xs) = consBitSplit x (splitBitsAt n xs)
 
 -- | True when every bit in a list is 'True'.
 allTrueBits :: List Bool -> Bool
@@ -1110,13 +1311,22 @@ appendBits (x : xs) ys = x : appendBits xs ys
 -- | Decoded IEEE-754 sign, exponent, and fraction bit fields.
 data IeeeFields = IeeeFields Bool (List Bool) (List Bool)
 
+-- | Read the first bit of a list, defaulting to 'False' when empty.
+headBitFalse :: List Bool -> Bool
+headBitFalse (s : _) = s
+headBitFalse [] = False
+
+-- | Build 'IeeeFields' from the exponent and sign split plus fraction bits.
+decodeIeeeFinish :: List Bool -> BitSplit -> IeeeFields
+decodeIeeeFinish frac (BitSplit ex signBits) = IeeeFields (headBitFalse signBits) ex frac
+
+-- | Split the exponent and sign after splitting off the fraction bits.
+decodeIeeeRest :: Nat -> BitSplit -> IeeeFields
+decodeIeeeRest expN (BitSplit frac rest) = decodeIeeeFinish frac (splitBitsAt expN rest)
+
 -- | Decode an LSB-first IEEE-754 bit vector with @fracN@ fraction and @expN@ exponent bits.
 decodeIeee :: Nat -> Nat -> List Bool -> IeeeFields
-decodeIeee fracN expN bits = case splitBitsAt fracN bits of
-    BitSplit frac rest -> case splitBitsAt expN rest of
-        BitSplit ex signBits -> case signBits of
-            (s : _) -> IeeeFields s ex frac
-            [] -> IeeeFields False ex frac
+decodeIeee fracN expN bits = decodeIeeeRest expN (splitBitsAt fracN bits)
 
 -- | Test whether decoded IEEE-754 fields encode a NaN (exponent all ones, nonzero fraction).
 ieeeIsNaN :: IeeeFields -> Bool
@@ -1126,54 +1336,60 @@ ieeeIsNaN (IeeeFields _ ex frac) = allTrueBits ex && anyTrueBits frac
 ieeeIsZero :: IeeeFields -> Bool
 ieeeIsZero (IeeeFields _ ex frac) = allFalseBits ex && allFalseBits frac
 
+-- | Return the IEEE-754 NaN comparison result.
+evalIeeeNaN :: CmpOp -> Signed
+evalIeeeNaN CmpNe = boolToIntLit True
+evalIeeeNaN _ = boolToIntLit False
+
+-- | Compare two non-NaN, non-both-zero IEEE-754 values by sign and magnitude.
+cmpIeeeSigns :: Bool -> Bool -> List Bool -> List Bool -> Ordering
+cmpIeeeSigns True False _ _ = LT
+cmpIeeeSigns False True _ _ = GT
+cmpIeeeSigns False False mag1 mag2 = cmpUnsignedBits mag1 mag2
+cmpIeeeSigns True True mag1 mag2 = cmpUnsignedBits mag2 mag1
+
+-- | Compare two non-NaN, non-both-zero decoded IEEE-754 values.
+evalIeeeCmpNonZero :: CmpOp -> IeeeFields -> IeeeFields -> Signed
+evalIeeeCmpNonZero op (IeeeFields s1 e1 f1) (IeeeFields s2 e2 f2) =
+    evalOrdering op (cmpIeeeSigns s1 s2 (appendBits f1 e1) (appendBits f2 e2))
+
+-- | Dispatch on whether both IEEE-754 operands are zero.
+evalIeeeCmpZero :: Bool -> CmpOp -> IeeeFields -> IeeeFields -> Signed
+evalIeeeCmpZero True op _ _ = evalOrdering op EQ
+evalIeeeCmpZero False op a b = evalIeeeCmpNonZero op a b
+
+-- | Dispatch on whether either IEEE-754 operand is NaN.
+evalIeeeCmpNaN :: Bool -> CmpOp -> IeeeFields -> IeeeFields -> Signed
+evalIeeeCmpNaN True op _ _ = evalIeeeNaN op
+evalIeeeCmpNaN False op a b = evalIeeeCmpZero (ieeeIsZero a && ieeeIsZero b) op a b
+
 -- | Bit-exact IEEE-754 comparison on decoded fields, returning @0#@ or @1#@.
 evalIeeeCmp :: CmpOp -> IeeeFields -> IeeeFields -> Signed
-evalIeeeCmp op a b =
-    if ieeeIsNaN a || ieeeIsNaN b
-        then case op of
-            CmpNe -> boolToIntLit True
-            _ -> boolToIntLit False
-        else
-            if ieeeIsZero a && ieeeIsZero b
-                then evalOrdering op EQ
-                else case (a, b) of
-                    (IeeeFields s1 e1 f1, IeeeFields s2 e2 f2) ->
-                        let mag1 = appendBits f1 e1
-                            mag2 = appendBits f2 e2
-                            ord = case (s1, s2) of
-                                (True, False) -> LT
-                                (False, True) -> GT
-                                (False, False) -> cmpUnsignedBits mag1 mag2
-                                (True, True) -> cmpUnsignedBits mag2 mag1
-                         in evalOrdering op ord
+evalIeeeCmp op a b = evalIeeeCmpNaN (ieeeIsNaN a || ieeeIsNaN b) op a b
 
--- | Bit count 23 for IEEE binary32 fraction.
-nat23 :: Nat
-nat23 = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))
-
--- | Bit count 52 for IEEE binary64 fraction.
-nat52 :: Nat
-nat52 = plus nat23 (plus nat23 (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
-
--- | Bit count 11 for IEEE binary64 exponent.
-nat11 :: Nat
-nat11 = Succ (Succ (Succ (bitsCount W8)))
-
--- | IEEE-754 bit-exact comparison of two @Float#@ literals.
+-- | IEEE-754 bit-exact comparison of two @Float#@ literals (23-bit fraction, 8-bit exponent).
 evalFloatCmp :: CmpOp -> Bits32 -> Bits32 -> Signed
 evalFloatCmp op (Bits32 a) (Bits32 b) =
     evalIeeeCmp
         op
-        (decodeIeee nat23 (bitsCount W8) (toUnsignedBits (bitsCount W32) a))
-        (decodeIeee nat23 (bitsCount W8) (toUnsignedBits (bitsCount W32) b))
+        (decodeIeee (plus (bitsCount W16) (bitsBelowSignW W8)) (bitsCount W8) (toUnsignedBits (bitsCount W32) a))
+        (decodeIeee (plus (bitsCount W16) (bitsBelowSignW W8)) (bitsCount W8) (toUnsignedBits (bitsCount W32) b))
 
--- | IEEE-754 bit-exact comparison of two @Double#@ literals.
+-- | IEEE-754 bit-exact comparison of two @Double#@ literals (52-bit fraction, 11-bit exponent).
 evalDoubleCmp :: CmpOp -> Bits64 -> Bits64 -> Signed
 evalDoubleCmp op (Bits64 a) (Bits64 b) =
     evalIeeeCmp
         op
-        (decodeIeee nat52 nat11 (toUnsignedBits (bitsCount W64) a))
-        (decodeIeee nat52 nat11 (toUnsignedBits (bitsCount W64) b))
+        ( decodeIeee
+            (plus (bitsCount W32) (plus (bitsCount W16) (Succ (Succ (Succ (Succ Zero))))))
+            (Succ (Succ (Succ (bitsCount W8))))
+            (toUnsignedBits (bitsCount W64) a)
+        )
+        ( decodeIeee
+            (plus (bitsCount W32) (plus (bitsCount W16) (Succ (Succ (Succ (Succ Zero))))))
+            (Succ (Succ (Succ (bitsCount W8))))
+            (toUnsignedBits (bitsCount W64) b)
+        )
 
 -- ---------------------------------------------------------------------------
 -- Width-indexed arithmetic, bitwise, and address helpers
@@ -1247,12 +1463,19 @@ mkWordSLit W64 b = ELWord64 b
 evalBinCmp :: CmpOp -> Binary -> Binary -> Signed
 evalBinCmp op a b = evalOrdering op (cmpBin a b)
 
+-- | Resolve ordering when @a < b@ is false.
+cmpBinGtEq :: Bool -> Ordering
+cmpBinGtEq True = GT
+cmpBinGtEq False = EQ
+
+-- | Resolve ordering from the @a < b@ and @b < a@ tests.
+cmpBinLt :: Bool -> Binary -> Binary -> Ordering
+cmpBinLt True _ _ = LT
+cmpBinLt False a b = cmpBinGtEq (binLT b a)
+
 -- | Compare two bijective magnitudes directly into an 'Ordering'.
 cmpBin :: Binary -> Binary -> Ordering
-cmpBin a b =
-    if binLT a b
-        then LT
-        else if binLT b a then GT else EQ
+cmpBin a b = cmpBinLt (binLT a b) a b
 
 -- | Evaluate a pure total unary primitive operation at target width @iw@.
 evalPrimOp1 :: IntWidth -> PrimOp1 -> ExtPrimLit -> Maybe ExtPrimLit
@@ -1512,6 +1735,110 @@ evalPrimOp2Ok _ (OpDoubleCmp _) v1 v2 Refl Refl = case v1 of
     ELDouble _ -> case v2 of
         ELDouble _ -> MkOp2Eval Refl Refl
 
+-- | Argument 'PrimTy' of a unary primop.
+primOp1ArgTy :: PrimOp1 -> PrimTy
+primOp1ArgTy op = toPrimTy (primOp1Arg op)
+
+-- | Result 'PrimTy' of a unary primop.
+primOp1ResTy :: PrimOp1 -> PrimTy
+primOp1ResTy op = toPrimTy (primOp1Res op)
+
+-- | First argument 'PrimTy' of a binary primop.
+primOp2Arg1Ty :: PrimOp2 -> PrimTy
+primOp2Arg1Ty op = toPrimTy (primOp2Arg1 op)
+
+-- | Second argument 'PrimTy' of a binary primop.
+primOp2Arg2Ty :: PrimOp2 -> PrimTy
+primOp2Arg2Ty op = toPrimTy (primOp2Arg2 op)
+
+-- | Result 'PrimTy' of a binary primop.
+primOp2ResTy :: PrimOp2 -> PrimTy
+primOp2ResTy op = toPrimTy (primOp2Res op)
+
+-- | Convert a 'Maybe ExtPrimLit' back to 'Maybe PrimLit'.
+maybeToPrimLit :: Maybe ExtPrimLit -> Maybe PrimLit
+maybeToPrimLit Nothing = Nothing
+maybeToPrimLit (Just r) = Just (toPrimLit r)
+
+-- | Evaluate a pure total unary primitive operation directly on kernel 'PrimLit'.
+evalPrimOp1Lit :: IntWidth -> PrimOp1 -> PrimLit -> Maybe PrimLit
+evalPrimOp1Lit iw op v = maybeToPrimLit (evalPrimOp1 iw op (fromPrimLit v))
+
+-- | Evaluate a pure total binary primitive operation directly on kernel 'PrimLit'.
+evalPrimOp2Lit :: IntWidth -> PrimOp2 -> PrimLit -> PrimLit -> Maybe PrimLit
+evalPrimOp2Lit iw op v1 v2 = maybeToPrimLit (evalPrimOp2 iw op (fromPrimLit v1) (fromPrimLit v2))
+
+-- | Witness that a unary primop succeeds on a kernel 'PrimLit' with its declared result type.
+type Op1LitEval :: IntWidth -> PrimOp1 -> PrimLit -> Type
+data Op1LitEval iw op v where
+    MkOp1LitEval ::
+        evalPrimOp1Lit iw op v :~: Just r ->
+        litType r :~: primOp1ResTy op ->
+        Op1LitEval iw op v
+
+-- | Witness that a binary primop succeeds on kernel 'PrimLit' operands with its declared result type.
+type Op2LitEval :: IntWidth -> PrimOp2 -> PrimLit -> PrimLit -> Type
+data Op2LitEval iw op v1 v2 where
+    MkOp2LitEval ::
+        evalPrimOp2Lit iw op v1 v2 :~: Just r ->
+        litType r :~: primOp2ResTy op ->
+        Op2LitEval iw op v1 v2
+
+-- | Helper converting a successful 'ExtPrimLit' evaluation into 'Op1LitEval'.
+finishOp1Lit ::
+    forall iw op v r.
+    foreach (m :: Maybe ExtPrimLit) ->
+    evalPrimOp1 iw op (fromPrimLit v) :~: m ->
+    m :~: Just r ->
+    extLitType r :~: primOp1Res op ->
+    Op1LitEval iw op v
+finishOp1Lit Nothing _ eq _ = case eq of {}
+finishOp1Lit (Just r') eq1 eq2 eqRes = case eq1 of
+    Refl -> case eq2 of
+        Refl -> case eqRes of
+            Refl -> case litTypeTo r' of
+                Refl -> MkOp1LitEval Refl Refl
+
+-- | Helper converting a successful 'ExtPrimLit' evaluation into 'Op2LitEval'.
+finishOp2Lit ::
+    forall iw op v1 v2 r.
+    foreach (m :: Maybe ExtPrimLit) ->
+    evalPrimOp2 iw op (fromPrimLit v1) (fromPrimLit v2) :~: m ->
+    m :~: Just r ->
+    extLitType r :~: primOp2Res op ->
+    Op2LitEval iw op v1 v2
+finishOp2Lit Nothing _ eq _ = case eq of {}
+finishOp2Lit (Just r') eq1 eq2 eqRes = case eq1 of
+    Refl -> case eq2 of
+        Refl -> case eqRes of
+            Refl -> case litTypeTo r' of
+                Refl -> MkOp2LitEval Refl Refl
+
+-- | Every well-typed unary primitive operation evaluates to a kernel literal of its declared result type.
+evalPrimOp1LitOk ::
+    foreach (iw :: IntWidth) (op :: PrimOp1) (v :: PrimLit) ->
+    litType v :~: primOp1ArgTy op ->
+    Op1LitEval iw op v
+evalPrimOp1LitOk iw op v eqArg =
+    case extLitTypeFrom v of
+        Refl -> case eqArg of
+            Refl -> case fromToPrimTy (primOp1Arg op) of
+                Refl -> case evalPrimOp1Ok iw op (fromPrimLit v) Refl of
+                    MkOp1Eval eqEval eqRes -> finishOp1Lit (evalPrimOp1 iw op (fromPrimLit v)) Refl eqEval eqRes
+
+-- | Every well-typed binary primitive operation evaluates to a kernel literal of its declared result type.
+evalPrimOp2LitOk ::
+    foreach (iw :: IntWidth) (op :: PrimOp2) (v1 :: PrimLit) (v2 :: PrimLit) ->
+    litType v1 :~: primOp2Arg1Ty op ->
+    litType v2 :~: primOp2Arg2Ty op ->
+    Op2LitEval iw op v1 v2
+evalPrimOp2LitOk iw op v1 v2 eq1 eq2 =
+    case (extLitTypeFrom v1, extLitTypeFrom v2) of
+        (Refl, Refl) -> case (eq1, eq2) of
+            (Refl, Refl) -> case (fromToPrimTy (primOp2Arg1 op), fromToPrimTy (primOp2Arg2 op)) of
+                (Refl, Refl) -> case evalPrimOp2Ok iw op (fromPrimLit v1) (fromPrimLit v2) Refl Refl of
+                    MkOp2Eval eqEval eqRes -> finishOp2Lit (evalPrimOp2 iw op (fromPrimLit v1) (fromPrimLit v2)) Refl eqEval eqRes
+
 -- ---------------------------------------------------------------------------
 -- Algebraic, order, resize, and torsor soundness proofs
 -- ---------------------------------------------------------------------------
@@ -1525,7 +1852,9 @@ data HasLen n bs where
 -- | Reading @n@ bits from any 'BitReader' produces a bit vector of exact length @n@.
 readBitsHasLen :: foreach (n :: Nat) (r :: BitReader) -> HasLen n (readBits n r)
 readBitsHasLen Zero _ = HasLenNil
-readBitsHasLen (Succ n) r = HasLenCons (readBitsHasLen n (readerNext r))
+readBitsHasLen (Succ n) (MkBitReader inv _ BZero) = HasLenCons (readBitsHasLen n (MkBitReader inv False BZero))
+readBitsHasLen (Succ n) (MkBitReader inv carry (B1 m)) = HasLenCons (readBitsHasLen n (MkBitReader inv carry m))
+readBitsHasLen (Succ n) (MkBitReader inv _ (B2 m)) = HasLenCons (readBitsHasLen n (MkBitReader inv True m))
 
 -- | Reading unsigned bits at width @w@ produces a bit vector of length @bitsCount w@.
 hasLenBitsCount :: foreach (w :: BitWidth) (b :: Binary) -> HasLen (bitsCount w) (toUnsignedBits (bitsCount w) b)
@@ -2011,22 +2340,11 @@ readPrependMag ::
     foreach (n :: Nat) (b :: Bool) (m :: Binary) ->
     readBits (Succ n) (MkBitReader False False (prependMagBit b m)) :~: b : readBits n (MkBitReader False False m)
 readPrependMag _ True _ = Refl
-readPrependMag n False m = case lowTwiceMag m of
-    Refl -> case nextTwiceMag n m of
-        Refl -> Refl
-
--- | Low bit of @twiceMag m@ with no pending carry is always 'False'.
-lowTwiceMag :: foreach (m :: Binary) -> readerLow (MkBitReader False False (twiceMag m)) :~: False
-lowTwiceMag BZero = Refl
-lowTwiceMag (B1 _) = Refl
-lowTwiceMag (B2 _) = Refl
-
--- | Advancing 'BitReader' across @twiceMag m@ equals reading @m@ with no pending carry.
-nextTwiceMag :: foreach (n :: Nat) (m :: Binary) -> readBits n (readerNext (MkBitReader False False (twiceMag m))) :~: readBits n (MkBitReader False False m)
-nextTwiceMag _ BZero = Refl
-nextTwiceMag n (B1 m) = readCarryTwiceMag n m
-nextTwiceMag Zero (B2 _) = Refl
-nextTwiceMag (Succ _) (B2 _) = Refl
+readPrependMag _ False BZero = Refl
+readPrependMag n False (B1 m) = case readCarryTwiceMag n m of
+    Refl -> Refl
+readPrependMag Zero False (B2 _) = Refl
+readPrependMag (Succ _) False (B2 _) = Refl
 
 -- | Reading @twiceMag m@ with incoming carry 'True' equals reading @B1 m@ without carry.
 readCarryTwiceMag ::
@@ -2060,22 +2378,11 @@ readPrependSigned ::
     toSignedBits (Succ n) (prependSignedBit b s) :~: b : toSignedBits n s
 readPrependSigned n b (Nonnegative m) = readPrependMag n b m
 readPrependSigned _ False (Negative _) = Refl
-readPrependSigned n True (Negative m) = case lowTwiceMagInv m of
-    Refl -> case nextTwiceMagInv n m of
-        Refl -> Refl
-
--- | Low bit of inverted @twiceMag m@ with no pending carry is always 'True'.
-lowTwiceMagInv :: foreach (m :: Binary) -> readerLow (MkBitReader True False (twiceMag m)) :~: True
-lowTwiceMagInv BZero = Refl
-lowTwiceMagInv (B1 _) = Refl
-lowTwiceMagInv (B2 _) = Refl
-
--- | Advancing inverted 'BitReader' across @twiceMag m@ equals reading inverted @m@.
-nextTwiceMagInv :: foreach (n :: Nat) (m :: Binary) -> readBits n (readerNext (MkBitReader True False (twiceMag m))) :~: readBits n (MkBitReader True False m)
-nextTwiceMagInv _ BZero = Refl
-nextTwiceMagInv n (B1 m) = readCarryTwiceMagInv n m
-nextTwiceMagInv Zero (B2 _) = Refl
-nextTwiceMagInv (Succ _) (B2 _) = Refl
+readPrependSigned _ True (Negative BZero) = Refl
+readPrependSigned n True (Negative (B1 m)) = case readCarryTwiceMagInv n m of
+    Refl -> Refl
+readPrependSigned Zero True (Negative (B2 _)) = Refl
+readPrependSigned (Succ _) True (Negative (B2 _)) = Refl
 
 -- | Reading inverted @twiceMag m@ with incoming carry 'True' equals reading inverted @B1 m@.
 readCarryTwiceMagInv ::

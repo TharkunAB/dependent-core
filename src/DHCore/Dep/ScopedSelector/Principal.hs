@@ -92,7 +92,7 @@ observe sig g ps e (Nested frames de) headRule = case frameContext sig g ps fram
 
 -- | Substitute the actual argument into the local typing derivation.
 reduce :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e r -> Principal sig e u -> HasType sig g u r
-reduce sig g (EApp (ELam _ _ a body) e) (TyApp (TyLam _ _ db fr) de) Apply =
+reduce sig g (EApp (ELam _ _ a body) e) (TyApp (TyLam _ _ _ db fr _) de) Apply =
     case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fr of
         Refl -> tySubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
 reduce _ _ (EApp (ELam _ _ _ _) _) (TyAppR df _) Apply = case df of {}
