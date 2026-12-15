@@ -1,42 +1,64 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns #-}
 
 -- | Agreement between the tier of a lambda binder and its saturated usage.
 module DHCore.Dep.Linear.TierUsage (
+    permUsageAllowed (..),
+    permUsageToInPermWeak,
+    permUsageToInPermContr,
     binderUsageAllowed,
     binderOkToUsage,
     binderUsageToOk,
     classifiedBinderUsage,
 ) where
 
+import DHCore.Dep.Adjoint.Mode (tierToPerm (..))
 import DHCore.Dep.Hilbert.Substructural (BinderOk (..), InTier (..))
 import DHCore.Dep.Hilbert.SubstructuralSyntax (countFreeP (..))
 import DHCore.Dep.Linear.Mult (Mult (..), Usage (..), countUsage (..))
+import Data.Logic.Adjoint.Mode.Dependent (InPerm (..), StructPerm (..), StructRule (..))
 import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 {- Note [Binder tiers and saturated usage]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A zero count needs weakening. A single use needs neither weakening nor
-contraction. More uses need contraction. The tier classifies a binder by
-these alternatives. The grade table uses the corresponding saturated
-grades. Call-site scaling requires a separate usage proof.
+A zero count needs weakening ('SRWeak'). A single use needs neither weakening
+nor contraction. More uses need contraction ('SRContr'). 'tierToPerm' maps each
+substructural 'Tier' to its exact 'StructPerm' subset of @{W, C}@ from
+"Data.Logic.Adjoint.Mode.Dependent", so 'binderUsageAllowed' factors directly
+through 'permUsageAllowed' and witnesses 'InPerm'. Call-site scaling requires
+a separate usage proof.
 -}
+
+-- | Test the closed grades permitted for a structural permission set.
+permUsageAllowed :: StructPerm -> Usage -> Bool
+permUsageAllowed (MkStructPerm w _) UZero = w
+permUsageAllowed _ (UMult MOne) = True
+permUsageAllowed (MkStructPerm _ c) (UMult MMany) = c
+permUsageAllowed _ _ = False
+
+-- | An allowed zero grade witnesses weakening permission ('InPerm SRWeak').
+permUsageToInPermWeak ::
+    foreach (p :: StructPerm) ->
+    permUsageAllowed p UZero :~: True ->
+    InPerm SRWeak p
+permUsageToInPermWeak (MkStructPerm True _) Refl = InPermWeak
+permUsageToInPermWeak (MkStructPerm False _) impossible = case impossible of {}
+
+-- | An allowed unrestricted grade witnesses contraction permission ('InPerm SRContr').
+permUsageToInPermContr ::
+    foreach (p :: StructPerm) ->
+    permUsageAllowed p (UMult MMany) :~: True ->
+    InPerm SRContr p
+permUsageToInPermContr (MkStructPerm _ True) Refl = InPermContr
+permUsageToInPermContr (MkStructPerm _ False) impossible = case impossible of {}
 
 -- | Test the closed grades permitted for a binder in the given tier.
 binderUsageAllowed :: Tier -> Usage -> Bool
-binderUsageAllowed TierBCI (UMult MOne) = True
-binderUsageAllowed TierBCK UZero = True
-binderUsageAllowed TierBCK (UMult MOne) = True
-binderUsageAllowed TierBCIW (UMult MOne) = True
-binderUsageAllowed TierBCIW (UMult MMany) = True
-binderUsageAllowed TierSK UZero = True
-binderUsageAllowed TierSK (UMult MOne) = True
-binderUsageAllowed TierSK (UMult MMany) = True
-binderUsageAllowed _ _ = False
+binderUsageAllowed tier u = permUsageAllowed (tierToPerm tier) u
 
 -- | A valid occurrence count has an allowed saturated grade.
 binderOkToUsage ::
