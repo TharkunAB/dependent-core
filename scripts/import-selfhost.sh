@@ -590,23 +590,18 @@ if [[ "$SELFHOST_JOBS" -le 1 ]]; then
   run_pool 1 || rc_pool=$?
   run_ctx_both || rc_ctx_both=$?
   run_ctx_omit || rc_ctx_omit=$?
-elif [[ "$SELFHOST_JOBS" -eq 2 ]]; then
-  run_ctx_both &
-  pid_ctx_both=$!
-  (
-    run_ctx_omit
-    run_pool 1
-  ) || rc_pool=$?
-  wait "$pid_ctx_both" || rc_ctx_both=$?
 else
-  # Start both Context profiles before the pool.
-  run_ctx_both &
-  pid_ctx_both=$!
-  run_ctx_omit &
-  pid_ctx_omit=$!
-  run_pool $((SELFHOST_JOBS - 2)) || rc_pool=$?
-  wait "$pid_ctx_both" || rc_ctx_both=$?
-  wait "$pid_ctx_omit" || rc_ctx_omit=$?
+  # Run both Context profiles sequentially on one dedicated lane so they do
+  # not compete for memory under tight cgroup limits, while the remaining
+  # lanes start the module pool immediately.
+  (
+    run_ctx_both || rc_ctx_both=$?
+    run_ctx_omit || rc_ctx_omit=$?
+    exit $((rc_ctx_both != 0 || rc_ctx_omit != 0 ? 1 : 0))
+  ) &
+  pid_ctx=$!
+  run_pool $((SELFHOST_JOBS - 1)) || rc_pool=$?
+  wait "$pid_ctx" || rc_ctx_both=$?
 fi
 
 for idx in $(seq -f '%03g' 0 89); do

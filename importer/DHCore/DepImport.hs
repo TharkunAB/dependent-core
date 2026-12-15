@@ -7864,7 +7864,56 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 _ -> Nothing
             , st
             )
-    let compact (sg, j, closedG) = do
+    mNonRec <- M $ \st ->
+        Right
+            ( case Map.lookup (idName f) (stSharedDefs st) of
+                Just sd
+                    | SKNonRec openBody <- sdKind sd
+                    , not (null (sdDeps sd))
+                    , Just deps <- mapM (lookupSharedCanon st) (sdDeps sd)
+                    , all (isClosedTy . sdTy) deps ->
+                        let indexed = [(d, sharedVarIndex d env) | d <- deps]
+                            unshared = [d | (d, Nothing) <- indexed]
+                            freeInEnv v =
+                                isNothing (bndOf v env)
+                                    && isNothing (installedTermSlot st env v)
+                                    && isNothing (bndOf v (stTopEnv st))
+                            depFree d = case sdKind d of
+                                SKGroupTuple sg -> all freeInEnv (sgIds sg)
+                                _ -> freeInEnv (sdId d)
+                         in if not (null unshared) && freeInEnv f && all depFree unshared
+                                then Just (openBody, indexed, unshared)
+                                else Nothing
+                _ -> Nothing
+            , st
+            )
+    let compactNonRec (openBody, indexed, unshared) = do
+            let k = length unshared
+                unsharedIdx = Map.fromList [(sdKey u, k - 1 - pos) | (pos, u) <- zip [0 ..] unshared]
+                symPairs =
+                    [ ( sdTy d
+                      , case mIdx of
+                            Just idx -> EVar (nat (idx + k))
+                            Nothing -> EVar (nat (unsharedIdx Map.! sdKey d))
+                      )
+                    | (d, mIdx) <- indexed
+                    ]
+                symHead = wrapAppLams symPairs openBody
+                scoped = reverse (map sharedBndClosed unshared) ++ env
+            sig <- currentSig
+            leftB <- reflect <$> applyCallArgs scoped (idType f) symHead args
+            rightB <- trTy scoped r
+            case joinCall sig leftB rightB of
+                Just cB0 -> do
+                    wB <- wrapCalc scoped (map (KTy . sdTy) unshared) cB0
+                    let closedArgs = map (reflect . sdClosed) unshared
+                        cB = case wB of
+                            Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w closedArgs)
+                            Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy . sdTy) cB0 unshared) closedArgs
+                    pure (Just cB)
+                Nothing | apart -> pure Nothing
+                Nothing -> failM "no open reduction for shared non-recursive helper"
+        compact (sg, j, closedG) = do
             let d = sgDecl sg
                 ids = sgIds sg
                 tys = sgParamTys sg
@@ -7978,6 +8027,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 case proved of
                     Right (Just evidence) -> pure (Just evidence)
                     _ -> legacy
+        _ | Just nonRec <- mNonRec -> compactNonRec nonRec
         _ -> legacy
 abstractFixAxiom _ _ _ _ _ = failM "not a source-table application"
 

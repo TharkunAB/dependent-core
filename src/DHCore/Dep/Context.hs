@@ -1688,21 +1688,23 @@ slotMultsPis ::
     foreach (q :: Ty) (slots :: List Slot) (env :: List Arg) ->
     SlotMultsOk q slots env pis ->
     Is pis
-slotMultsPis _ [] _ SlotMultsNil = Is []
-slotMultsPis q (SEx _ : slots) env (SlotMultsEx rest) =
-    slotMultsPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) rest
-slotMultsPis q (SEq _ : slots) env (SlotMultsEq rest) =
-    slotMultsPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) rest
-slotMultsPis q (SEqR _ : slots) env (SlotMultsEqR rest) =
-    slotMultsPis (shiftTy Zero q) slots (shiftArgs Zero env) rest
-slotMultsPis q (SPrimField _ : slots) env (SlotMultsPrim rest) =
-    slotMultsPis q slots env rest
-slotMultsPis q (SSizeOrd _ _ _ _ : slots) env (SlotMultsSizeOrd rest) =
-    slotMultsPis q slots env rest
-slotMultsPis q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
-    case multProdVal q (substParamsD Zero env fieldPi) mp of
-        Is altPi -> case slotMultsPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
-            Is pis -> Is (altPi : pis)
+slotMultsPis q slots env sm = case sm of
+    SlotMultsNil -> Is []
+    SlotMultsEx rest -> case slots of
+        SEx _ : slots' -> slotMultsPis (shiftTy Zero q) slots' (ArgTy (TVar Zero) : shiftArgs Zero env) rest
+    SlotMultsEq rest -> case slots of
+        SEq _ : slots' -> slotMultsPis (shiftTy Zero q) slots' (ArgCo (CoVar Zero) : shiftArgs Zero env) rest
+    SlotMultsEqR rest -> case slots of
+        SEqR _ : slots' -> slotMultsPis (shiftTy Zero q) slots' (shiftArgs Zero env) rest
+    SlotMultsPrim rest -> case slots of
+        SPrimField _ : slots' -> slotMultsPis q slots' env rest
+    SlotMultsSizeOrd rest -> case slots of
+        SSizeOrd _ _ _ _ : slots' -> slotMultsPis q slots' env rest
+    SlotMultsField mp rest -> case slots of
+        SField fieldPi _ : slots' ->
+            case multProdVal q (substParamsD Zero env fieldPi) mp of
+                Is altPi -> case slotMultsPis (shiftTy Zero q) slots' (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
+                    Is pis -> Is (altPi : pis)
 
 -- | Recover the retained alternative field multiplicities from 'FieldMultsOk'.
 fieldMultsPis ::
@@ -1710,11 +1712,13 @@ fieldMultsPis ::
     foreach (q :: Ty) (mpis :: List Ty) (env :: List Arg) ->
     FieldMultsOk q mpis env pis ->
     Is pis
-fieldMultsPis _ [] _ FieldMultsNil = Is []
-fieldMultsPis q (fieldPi : mpis) env (FieldMultsCons mp rest) =
-    case multProdVal q (substParamsD Zero env fieldPi) mp of
-        Is altPi -> case fieldMultsPis (shiftTy Zero q) mpis (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
-            Is pis -> Is (altPi : pis)
+fieldMultsPis q mpis env fm = case fm of
+    FieldMultsNil -> Is []
+    FieldMultsCons mp rest -> case mpis of
+        fieldPi : mpis' ->
+            case multProdVal q (substParamsD Zero env fieldPi) mp of
+                Is altPi -> case fieldMultsPis (shiftTy Zero q) mpis' (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
+                    Is pis -> Is (altPi : pis)
 
 -- | A shift moves into the kind of an entry.
 entryKindShift :: forall (c :: Nat). foreach (en :: Entry) -> entryKind (shiftEntry c en) :~: shiftKind c (entryKind en)
