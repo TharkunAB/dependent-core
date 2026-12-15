@@ -52,10 +52,8 @@ fi
 # _build caches seeded from another worktree from hitting Self-Recomp.
 # Pass -fwrite-totality so sibling dependent-libraries modules with TOTAL
 # pragmas (for example Data.Relation.WellFounded.Dependent) verify when
-# compiled from source.
-# Put DHCORE_LIB ahead of sibling libraries so local extensions in dhcore-lib
-# shadow older upstream copies in dependent-math until upstream releases catch up.
+# compiled from source. dhcore-lib is disjoint from dependent-math.
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
-  -fwrite-totality -i -i"$DHCORE_LIB" "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
+  -fwrite-totality -i "${dependencies[@]}" -i"$DHCORE_LIB" -i"$ROOT/src" -i"$ROOT/test" \
   -hidir "$build_dir/$tag" -odir "$build_dir/$tag" -gbcdir "$build_dir/$tag" \
   "${jobs_flag[@]}" "$@"
