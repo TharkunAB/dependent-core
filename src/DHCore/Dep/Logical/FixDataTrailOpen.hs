@@ -10,7 +10,7 @@ module DHCore.Dep.Logical.FixDataTrailOpen (TrailArgsO, TrailValuesO (..), OpenT
 import DHCore.Arith (plusZero)
 import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), bindArg (..), bindArgs (..))
 import DHCore.Dep.Logical.FixDataTrail (PairedTrail (..), TypedTrail (..), applyTrailLambda)
-import DHCore.Dep.Logical.FixNat (TelLeaf (..), appSL (..), arrDomKind, arrsTy (..), skArrs (..))
+import DHCore.Dep.Logical.FixNat (SkelB (..), TelLeaf (..), appSL (..), arrDomKind, arrsTy (..), skArrs (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..))
 import DHCore.Dep.Logical.Open.FixNatFund (InvRes (..), TelInv, invStep, skelsAct (..))
@@ -38,7 +38,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The worlds, terms, and relations of the ordinary argument applications.
-type TrailArgsO :: Sig -> RoleTable -> List Entry -> SubList -> List LamB -> List SkelTy -> List Entry -> SubList -> Type
+type TrailArgsO :: Sig -> RoleTable -> List Entry -> SubList -> List LamB -> List SkelB -> List Entry -> SubList -> Type
 data TrailArgsO sig rt g sl bs sks target final where
     TrailDoneO :: TrailArgsO sig rt g sl [] [] g sl
     TrailTermO ::
@@ -47,7 +47,7 @@ data TrailArgsO sig rt g sl bs sks target final where
         HasType sig g' u (actTyAt (lenEntries g') Zero (wkSL w sl) a) ->
         Red0O sig rt sk g' u ->
         TrailArgsO sig rt g' (bindArg u (wkSL w sl)) bs sks target final ->
-        TrailArgsO sig rt g sl (MkLamB tm mp a : bs) (sk : sks) target final
+        TrailArgsO sig rt g sl (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) target final
 
 -- | The logical leaf under the arguments supplied along the world chain.
 type TrailLeafO sig rt g sl bs sks skB branch =
@@ -57,12 +57,12 @@ type TrailLeafO sig rt g sl bs sks skB branch =
 
 -- | Build the open telescope relation from the related arguments at its leaf.
 trailTelO ::
-    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (branch :: Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (branch :: Expr) ->
     PairedTrail bs sks ->
     TrailLeafO sig rt g sl bs sks skB branch ->
     TelRedO sig rt bs sks skB g sl (LeafE branch)
 trailTelO _ _ g sl [] [] _ _ TrailEnd leaf = TROLeaf (leaf g sl TrailDoneO)
-trailTelO sig rt g sl (MkLamB _ _ _ : bs) (_ : sks) skB branch (TrailNext paired) leaf =
+trailTelO sig rt g sl (MkLamB _ _ _ : bs) (MkSkelB _ _ : sks) skB branch (TrailNext paired) leaf =
     TROCons
         ( \wd iu@(Is u) du ru -> case worldWk wd of
             Is w -> case worldTarget g wd of
@@ -82,11 +82,11 @@ trailTelO sig rt g sl (MkLamB _ _ _ : bs) (_ : sks) skB branch (TrailNext paired
 
 -- | Apply the open lambda relation, preserving each step of the world chain.
 trailLambdaO ::
-    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (branch :: Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (branch :: Expr) ->
     TelRedO sig rt bs sks skB g sl (LeafE branch) ->
     Red0O sig rt (skArrs sks skB) g (actEAt (lenEntries g) Zero sl (lamsE bs branch))
 trailLambdaO _ _ _ _ [] [] _ _ (TROLeaf r) = r
-trailLambdaO sig rt g sl (MkLamB tm mp a : bs) (_ : sks) skB branch (TROCons next) =
+trailLambdaO sig rt g sl (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB branch (TROCons next) =
     let body = lamsE bs branch
         n = lenEntries g
         mp' = actTyAt n Zero sl mp

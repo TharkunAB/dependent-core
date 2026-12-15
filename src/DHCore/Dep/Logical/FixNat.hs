@@ -18,6 +18,7 @@ module DHCore.Dep.Logical.FixNat (
     natLam (..),
     natFix (..),
     LamB (..),
+    SkelB (..),
     lamsE (..),
     shiftLamBs (..),
     lamsLen (..),
@@ -145,11 +146,15 @@ import DHCore.Dep.Logical.NbE (
     ClosedSteps,
     ConVal (..),
     DummyK,
-    InterpFields (..),
-    InterpPos (..),
-    MuData (..),
+    InterpFields,
+    InterpFieldsM (..),
+    InterpPos,
+    InterpPosM (..),
+    MuData,
+    MuDataM (..),
     Red0,
-    RedArr (..),
+    RedArr,
+    RedArrM (..),
     SubList (..),
     closeEAt (..),
     closeEAtApp (..),
@@ -184,6 +189,7 @@ import DHCore.Dep.Logical.Skeleton (
     lookupDeclAtSound (..),
     skel0 (..),
     skelUWithDropShift,
+    termModeFromTagTag,
  )
 import DHCore.Dep.Logical.SubAction (lenSL (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind (..), LogicalRuntimeType (..))
@@ -654,7 +660,7 @@ fixNatRed ::
     HasType sig [] (natFix d a tm mp q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) bty) ->
     NatZeroHyp sig rt d skB z ->
     NatSuccHyp sig rt d skB bty s ->
-    Red0 sig rt (SKArr (SKCon d []) skB) (natFix d a tm mp q r z tm2 mp2 a2 s)
+    Red0 sig rt (SKArr tmA (SKCon d []) skB) (natFix d a tm mp q r z tm2 mp2 a2 s)
 fixNatRed sig rt ws d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS =
     case substShiftE (Succ Zero) (shiftRepl Zero (termRepl (natFix d a tm mp q r z tm2 mp2 a2 s))) z of
         Refl ->
@@ -737,10 +743,14 @@ fixNatRed sig rt ws d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS =
 -- More leading lambdas (step 1b)
 --------------------------------------------------------------------------------
 
+-- | Mode-tagged argument skeleton in a curried arrow telescope.
+data SkelB = MkSkelB TermMode SkelTy
+    deriving (Eq, Show)
+
 -- | The skeleton of a curried function with the argument skeletons @sks@.
-skArrs :: List SkelTy -> SkelTy -> SkelTy
+skArrs :: List SkelB -> SkelTy -> SkelTy
 skArrs [] skB = skB
-skArrs (sk : sks) skB = SKArr sk (skArrs sks skB)
+skArrs (MkSkelB tm sk : sks) skB = SKArr tm sk (skArrs sks skB)
 
 -- | Append two closing lists.
 appSL :: SubList -> SubList -> SubList
@@ -754,7 +764,7 @@ data TelLeaf = LeafE Expr | LeafStep Nat Ty SkelTy Expr
 the leaf is reducible under the extended closing list @sl@. See Note
 [Recursor-shaped fixed points with more lambdas].
 -}
-type TelRed :: Sig -> RoleTable -> List LamB -> List SkelTy -> SkelTy -> SubList -> TelLeaf -> Type
+type TelRed :: Sig -> RoleTable -> List LamB -> List SkelB -> SkelTy -> SubList -> TelLeaf -> Type
 data TelRed sig rt bs sks skB sl leaf where
     TRLeaf ::
         Red0 sig rt skB (closeEAt Zero sl b) ->
@@ -777,10 +787,10 @@ data TelRed sig rt bs sks skB sl leaf where
           Red0 sig rt sk u ->
           TelRed sig rt bs sks skB (SLCons DummyK u sl) leaf
         ) ->
-        TelRed sig rt (MkLamB tm mp a : bs) (sk : sks) skB sl leaf
+        TelRed sig rt (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) skB sl leaf
 
 -- | The zero branch @z@ is reducible through the telescope for each related scrutinee @u@.
-type NatZeroHypN :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> Expr -> Type
+type NatZeroHypN :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> Expr -> Type
 type NatZeroHypN sig rt d bs sks skB z =
     forall (u :: Expr).
     Is u ->
@@ -789,7 +799,7 @@ type NatZeroHypN sig rt d bs sks skB z =
     TelRed sig rt bs sks skB (SLCons DummyK u SLNil) (LeafE z)
 
 -- | The step body @s@ is reducible through the telescope for each related scrutinee @u@.
-type NatSuccHypN :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> Ty -> Expr -> Type
+type NatSuccHypN :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> Ty -> Expr -> Type
 type NatSuccHypN sig rt d bs sks skB bty s =
     forall (u :: Expr).
     Is u ->
@@ -799,11 +809,11 @@ type NatSuccHypN sig rt d bs sks skB bty s =
 
 -- | A telescope of lambdas is reducible when its 'TelRed' holds (structural on the telescope).
 lamsRed ::
-    foreach (sig :: Sig) (rt :: RoleTable) (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (sl :: SubList) (b :: Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (sl :: SubList) (b :: Expr) ->
     TelRed sig rt bs sks skB sl (LeafE b) ->
     Red0 sig rt (skArrs sks skB) (closeEAt Zero sl (lamsE bs b))
 lamsRed _ _ [] _ _ _ _ (TRLeaf r0) = r0
-lamsRed sig rt (MkLamB tm mp a : bs) (_ : sks) skB sl b (TRCons h) =
+lamsRed sig rt (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB sl b (TRCons h) =
     case closeEAtLam Zero sl tm mp a (lamsE bs b) of
         Refl ->
             RedArr
@@ -956,11 +966,11 @@ fixNatRedN ::
     WfSig sig ->
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
-    foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (sks :: List SkelB) (skB :: SkelTy) ->
     HasType sig [] (natFixN d a tm mp bs q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) bty) ->
     NatZeroHypN sig rt d bs sks skB z ->
     NatSuccHypN sig rt d bs sks skB bty s ->
-    Red0 sig rt (SKArr (SKCon d []) (skArrs sks skB)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
+    Red0 sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
 fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
     case shiftReflect Zero (natFixN d a tm mp bs q r z tm2 mp2 a2 s) of
         Refl ->
@@ -1478,14 +1488,15 @@ closeTAtTCon _ SLNil _ = Refl
 closeTAtTCon c (SLCons _ _ rest) d = case closeTAtTCon (Succ c) rest d of Refl -> Refl
 
 -- | The skeleton of an arrow type.
-skel0Arr :: foreach (sig :: Sig) (rt :: RoleTable) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> skel0 sig rt (TArr tm mf mp a b) :~: SKArr (skel0 sig rt a) (skel0 sig rt b)
-skel0Arr sig rt _ _ _ _ b = case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
-    Refl -> Refl
+skel0Arr :: foreach (sig :: Sig) (rt :: RoleTable) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> skel0 sig rt (TArr tm mf mp a b) :~: SKArr tm (skel0 sig rt a) (skel0 sig rt b)
+skel0Arr sig rt tm _ _ _ b = case termModeFromTagTag tm of
+    Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
+        Refl -> Refl
 
 -- | The skeletons of the binder types of a telescope.
-skels :: Sig -> RoleTable -> List LamB -> List SkelTy
+skels :: Sig -> RoleTable -> List LamB -> List SkelB
 skels _ _ [] = []
-skels sig rt (MkLamB _ _ a : bs) = skel0 sig rt a : skels sig rt bs
+skels sig rt (MkLamB tm _ a : bs) = MkSkelB tm (skel0 sig rt a) : skels sig rt bs
 
 -- | The skeleton of the arrows over a list of binder types.
 skelArrsTy :: foreach (sig :: Sig) (rt :: RoleTable) (cbs :: List LamB) (r :: Ty) -> skel0 sig rt (arrsTy cbs r) :~: skArrs (skels sig rt cbs) (skel0 sig rt r)

@@ -200,7 +200,7 @@ castClosedRed0 :: foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) (g :: Lis
 castClosedRed0 sig _ SKMatch g = castClosedMatch sig g
 castClosedRed0 sig _ SKMult g = castClosedMult sig g
 castClosedRed0 sig _ (SKPrim _) g = castClosedPrim sig g
-castClosedRed0 sig _ (SKArr _ _) g = castClosedArr sig g
+castClosedRed0 sig _ (SKArr _ _ _) g = castClosedArr sig g
 castClosedRed0 sig _ (SKBox _) g = castClosedBox sig g
 castClosedRed0 sig _ (SKCoArr _) g = castClosedCoArr sig g
 castClosedRed0 sig _ (SKCoArrR _) g = castClosedCoArrR sig g
@@ -707,7 +707,7 @@ reflect0 :: foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) -> NeVal sig g 
 reflect0 _ _ SKMatch nv = MVNe nv
 reflect0 _ _ SKMult nv = MLVNe nv
 reflect0 _ _ (SKPrim _) nv = PVNe nv
-reflect0 _ _ (SKArr _ _) nv = RANe nv
+reflect0 _ _ (SKArr _ _ _) nv = RANe nv
 reflect0 _ _ (SKBox _) nv = RBNe nv
 reflect0 _ _ (SKCoArr _) nv = RCNe nv
 reflect0 _ _ (SKCoArrR _) nv = RCRNe nv
@@ -746,8 +746,8 @@ reify0 _ _ _ _ _ SKMult _ _ (MLVNe nv) = neReachWhnf (forceNeVal CSNone nv)
 reify0 _ _ _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = WhnfVal (ELit l) st VLit
 reify0 _ _ _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = WhnfVal (ECastR (ELit l) r0) st (VCastR CRVLit)
 reify0 _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-reify0 _ _ _ _ _ (SKArr _ _) _ _ (RedArrO _ av _) = arrValWhnf av
-reify0 _ _ _ _ _ (SKArr _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKArr _ _ _) _ _ (RedArrO _ av _) = arrValWhnf av
+reify0 _ _ _ _ _ (SKArr _ _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
 reify0 _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
     BVBare (Is tm) (Is a) (Is b) st -> WhnfVal (ETLam tm (KTy a) b) st VTLam
     BVCast (Is tm) (Is a) (Is b) (Is r0) st -> WhnfVal (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
@@ -798,7 +798,7 @@ elimRedArr ::
     World sig WkId g g ->
     foreach (sA :: SkelTy) (sB :: SkelTy) (f :: Expr) (u :: Expr) ->
     HasType sig g (EApp f u) res ->
-    Red0O sig rt (SKArr sA sB) g f ->
+    Red0O sig rt (SKArr tm sA sB) g f ->
     Red0O sig rt sA g u ->
     Red0O sig rt sB g (EApp f u)
 elimRedArr sig rt _ _ _ _ sB _ u _ (RANe nv) _ = case forceNeVal CSNone nv of

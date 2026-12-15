@@ -27,11 +27,11 @@ import DHCore.Dep.Logical.FixDataPremises (ChosenPremise (..), DataPremises, app
 import DHCore.Dep.Logical.FixDataSteps (UnfoldedDataFixAt, bindArg (..), bindArgs (..), bindArgsAppend, lenBindArgs, scrutineeLength, unfoldDataFixAt)
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt, dataFix (..), dataFixAlts (..))
 import DHCore.Dep.Logical.FixDataTrail (ClosedTrailArgsSub (..), PairedTrail (..), appendScrutinee, argOfArrow, closeTrailArgsSub, shiftLiftTrail)
-import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), arrsTyClose, closeCbs (..), lamsLenClose, lamsLenShift, lamsLenSucc, lamsLenTelLift, skArrs (..), skel0Arr, skelArrsTy, skels (..), telLiftClose)
+import DHCore.Dep.Logical.FixNat (SkelB, appSL (..), arrsTy (..), arrsTyClose, closeCbs (..), lamsLenClose, lamsLenShift, lamsLenSucc, lamsLenTelLift, skArrs (..), skel0Arr, skelArrsTy, skels (..), telLiftClose)
 import DHCore.Dep.Logical.FixNatAct (closeLamBsAct, lamsLenAct)
 import DHCore.Dep.Logical.FixNatFund (ClosedIH)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..), telCtx (..), telLift (..))
-import DHCore.Dep.Logical.NbE (ArrVal (..), CloseSub (..), InterpFields, MuData, Red0, Red0List, Red1 (..), RedArr (..), SemHit (..), SubList (..), closeE (..), closeEntryAtTerm, closeHasType, closeLogicalKArgs, closeLogicalRuntime, closeT (..), closeTAt (..), closeTAtArr, closeTAtConApp, closeTs (..), closeTsAtNil, skel0ConAppEq)
+import DHCore.Dep.Logical.NbE (ArrVal (..), CloseSub, CloseSubM (..), InterpFields, MuData, Red0, Red0List, Red1M (..), RedArrM (..), SemHitM (..), SubList (..), closeE (..), closeEntryAtTerm, closeHasType, closeLogicalKArgs, closeLogicalRuntime, closeT (..), closeTAt (..), closeTAtArr, closeTAtConApp, closeTs (..), closeTsAtNil, skel0ConAppEq)
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), preserveNcs)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Logical.Skeleton (CompiledSlotsRes (..), PosCode, SkelTy (..), declBases (..), declCodes (..), evalCompiledSlots, instOpenSkels (..), keepParamList (..), lenSig (..), skel0 (..), skelUsWith (..))
@@ -112,7 +112,7 @@ type ClosedTrailCase sig rt d args env codes f tm mp dom bs q r alts sks skB =
 -- | The recursive inputs come from the original datatype relation.
 reduceTrailDataC ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (args :: List Ty) (f :: Expr) (tm :: TermMode) (mp :: Ty) (dom :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (w :: Expr) ->
-    foreach (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (sks :: List SkelB) (skB :: SkelTy) ->
     WfSig sig ->
     PairedTrail (shiftLamBs (Succ Zero) bs) sks ->
     NonCastSteps sig [] f (UnfoldedDataFixAt f tm mp dom bs q r alts) ->

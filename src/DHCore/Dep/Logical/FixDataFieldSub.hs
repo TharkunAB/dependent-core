@@ -13,7 +13,7 @@ import DHCore.Dep.Logical.FixDataSteps (bindArg (..), bindArgs (..), bindArgsCon
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), shiftLamBs (..), telCtx (..))
-import DHCore.Dep.Logical.NbE (CloseSub (..), LogicalTypeHit (..), Red1 (..), SemHit (..), SubList (..), closeEntryAtTerm, closeLogicalRuntime, lenEntries (..))
+import DHCore.Dep.Logical.NbE (CloseSub, CloseSubM (..), LogicalTypeHit (..), Red1M (..), SemHitM (..), SubList (..), closeEntryAtTerm, closeLogicalRuntime, lenEntries (..))
 import DHCore.Dep.Logical.Open.FixNatN (dropTyF)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList)
 import DHCore.Dep.Logical.Open.Relation qualified as O

@@ -189,7 +189,7 @@ elimRelArr ::
     WfSig sig ->
     foreach (sA :: SkelTy) (sB :: SkelTy) (f :: Expr) (u :: Expr) (ru :: RTerm) ->
     HasType sig [] (EApp f u) res ->
-    RelE0 sig rt (SKArr sA sB) f rf ->
+    RelE0 sig rt (SKArr tm sA sB) f rf ->
     RelE0 sig rt sA u ru ->
     RelE0 sig rt sB (EApp f u) (RApp rf ru)
 elimRelArr sig rt ws sA sB f u ru dapp (RelArr av rst fn) relU =

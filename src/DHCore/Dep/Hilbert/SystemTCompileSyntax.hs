@@ -94,7 +94,7 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), substRTerm (..)
 import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
 import DHCore.Dep.Logical.Skeleton (SkelTy (..))
 import DHCore.Dep.Sig (Slot (..))
-import DHCore.Dep.Syntax (SlotTag (..))
+import DHCore.Dep.Syntax (SlotTag (..), TermMode (..))
 import Data.Logic.SystemT.Open.Dependent
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
@@ -155,7 +155,7 @@ data SysTTyDesc
     | TDEnum Nat Nat (List (List SlotTag))
     | TDMatch
     | TDWrap Nat (List SlotTag) SysTTyDesc
-    | TDArr SysTTyDesc SysTTyDesc
+    | TDArr TermMode SysTTyDesc SysTTyDesc
     | TDBox SysTTyDesc
     | TDCoArr SysTTyDesc
     | TDCoArrR SysTTyDesc
@@ -187,7 +187,7 @@ descToTTy (TDNat _) = TNat
 descToTTy (TDEnum _ _ _) = TNat
 descToTTy TDMatch = TNat
 descToTTy (TDWrap _ _ inner) = descToTTy inner
-descToTTy (TDArr a b) = TArr (descToTTy a) (descToTTy b)
+descToTTy (TDArr _ a b) = TArr (descToTTy a) (descToTTy b)
 descToTTy (TDBox b) = TArr TNat (descToTTy b)
 descToTTy (TDCoArr b) = TArr TNat (descToTTy b)
 descToTTy (TDCoArrR b) = TArr TNat (descToTTy b)
@@ -198,7 +198,7 @@ descToSkel (TDNat d) = SKCon d []
 descToSkel (TDEnum d _ _) = SKCon d []
 descToSkel TDMatch = SKMatch
 descToSkel (TDWrap d _ _) = SKCon d []
-descToSkel (TDArr a b) = SKArr (descToSkel a) (descToSkel b)
+descToSkel (TDArr tm a b) = SKArr tm (descToSkel a) (descToSkel b)
 descToSkel (TDBox b) = SKBox (descToSkel b)
 descToSkel (TDCoArr b) = SKCoArr (descToSkel b)
 descToSkel (TDCoArrR b) = SKCoArrR (descToSkel b)
@@ -217,14 +217,14 @@ declDescToTyDesc d (Just (SDEnum k ords)) = Just (TDEnum d k ords)
 declDescToTyDesc d (Just (SDWrap ord inner)) = Just (TDWrap d ord inner)
 
 -- | Combine two optional descriptors into 'TDArr'.
-skelToDescArr2 :: SysTTyDesc -> Maybe SysTTyDesc -> Maybe SysTTyDesc
-skelToDescArr2 _ Nothing = Nothing
-skelToDescArr2 da (Just db) = Just (TDArr da db)
+skelToDescArr2 :: TermMode -> SysTTyDesc -> Maybe SysTTyDesc -> Maybe SysTTyDesc
+skelToDescArr2 _ _ Nothing = Nothing
+skelToDescArr2 tm da (Just db) = Just (TDArr tm da db)
 
 -- | Sequencing helper for 'SKArr' in 'skelToDesc'.
-skelToDescArr :: SysTSigTable -> SkelTy -> Maybe SysTTyDesc -> Maybe SysTTyDesc
-skelToDescArr _ _ Nothing = Nothing
-skelToDescArr tbl b (Just da) = skelToDescArr2 da (skelToDesc tbl b)
+skelToDescArr :: TermMode -> SysTSigTable -> SkelTy -> Maybe SysTTyDesc -> Maybe SysTTyDesc
+skelToDescArr _ _ _ Nothing = Nothing
+skelToDescArr tm tbl b (Just da) = skelToDescArr2 tm da (skelToDesc tbl b)
 
 -- | Lift a body descriptor through 'TDBox'.
 skelToDescBox :: Maybe SysTTyDesc -> Maybe SysTTyDesc
@@ -251,7 +251,7 @@ skelToDesc :: SysTSigTable -> SkelTy -> Maybe SysTTyDesc
 skelToDesc _ SKMatch = Just TDMatch
 skelToDesc _ SKMult = Nothing
 skelToDesc _ (SKPrim _) = Nothing
-skelToDesc tbl (SKArr a b) = skelToDescArr tbl b (skelToDesc tbl a)
+skelToDesc tbl (SKArr tm a b) = skelToDescArr tm tbl b (skelToDesc tbl a)
 skelToDesc tbl (SKBox b) = skelToDescBox (skelToDesc tbl b)
 skelToDesc tbl (SKCoArr b) = skelToDescCoArr (skelToDesc tbl b)
 skelToDesc tbl (SKCoArrR b) = skelToDescCoArrR (skelToDesc tbl b)
@@ -277,7 +277,7 @@ wrapOneFieldSlot (SEx _) slots inner r = TDBox (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEq _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEqR _) slots inner r = TDCoArrR (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SSizeOrd _ _ _ _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
-wrapOneFieldSlot (SField _ _) slots inner r = TDArr inner (wrapSlotsDesc slots r)
+wrapOneFieldSlot (SField _ _) slots inner r = TDArr ModeP inner (wrapSlotsDesc slots r)
 wrapOneFieldSlot (SPrimField _) slots inner r = wrapOneFieldDesc slots inner r
 
 -- | Wrap a result descriptor with erased slots and one 'SField' of descriptor @inner@.

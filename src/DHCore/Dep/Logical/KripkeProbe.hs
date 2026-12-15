@@ -629,7 +629,7 @@ type InterpPosK :: Sig -> List (List Entry -> Expr -> Type) -> (List Entry -> Ex
 data InterpPosK sig env self code g e where
     IPBaseK :: Is n -> AtK sig env n g e -> InterpPosK sig env self (PCBase n) g e
     IPSelfK :: self g e -> InterpPosK sig env self PCSelf g e
-    IPArrK :: RedArrK sig (AtK sig env n) (InterpPosK sig env self cod) g e -> InterpPosK sig env self (PCArr n cod) g e
+    IPArrK :: RedArrK sig (AtK sig env n) (InterpPosK sig env self cod) g e -> InterpPosK sig env self (PCArr tm n cod) g e
 
 -- | Pointwise 'InterpPosK' across the fields of a constructor.
 type InterpFieldsK :: Sig -> List (List Entry -> Expr -> Type) -> (List Entry -> Expr -> Type) -> List PosCode -> List Entry -> List Expr -> Type
@@ -657,7 +657,7 @@ type family Red0K (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: List Entry -> 
     Red0K sig _ SKMatch = ReductK sig
     Red0K sig _ SKMult = ReductK sig
     Red0K sig _ (SKPrim _) = ReductK sig
-    Red0K sig rt (SKArr a b) = RedArrK sig (Red0K sig rt a) (Red0K sig rt b)
+    Red0K sig rt (SKArr _ a b) = RedArrK sig (Red0K sig rt a) (Red0K sig rt b)
     Red0K sig _ (SKBox _) = ReductK sig
     Red0K sig _ (SKCoArr _) = ReductK sig
     Red0K sig _ (SKCoArrR _) = ReductK sig
@@ -764,7 +764,7 @@ reflect0K ::
 reflect0K _ _ _ SKMatch ne = ReductK (neExprK ne) StarRefl
 reflect0K _ _ _ SKMult ne = ReductK (neExprK ne) StarRefl
 reflect0K _ _ _ (SKPrim _) ne = ReductK (neExprK ne) StarRefl
-reflect0K sig rt laws (SKArr _ b) ne =
+reflect0K sig rt laws (SKArr _ _ b) ne =
     RedArrK
         (neExprK ne)
         StarRefl
@@ -781,7 +781,7 @@ escape0K :: foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) -> Red0K sig rt
 escape0K _ _ SKMatch r = r
 escape0K _ _ SKMult r = r
 escape0K _ _ (SKPrim _) r = r
-escape0K _ _ (SKArr _ _) (RedArrK lam st _) = ReductK lam st
+escape0K _ _ (SKArr _ _ _) (RedArrK lam st _) = ReductK lam st
 escape0K _ _ (SKBox _) r = r
 escape0K _ _ (SKCoArr _) r = r
 escape0K _ _ (SKCoArrR _) r = r
@@ -854,7 +854,7 @@ monoRed0K ::
 monoRed0K _ _ laws SKMatch w _ wo r = monoReductK laws w wo r
 monoRed0K _ _ laws SKMult w _ wo r = monoReductK laws w wo r
 monoRed0K _ _ laws (SKPrim _) w _ wo r = monoReductK laws w wo r
-monoRed0K _ _ laws (SKArr _ _) w g wo r = monoRedArrK laws w g wo r
+monoRed0K _ _ laws (SKArr _ _ _) w g wo r = monoRedArrK laws w g wo r
 monoRed0K _ _ laws (SKBox _) w _ wo r = monoReductK laws w wo r
 monoRed0K _ _ laws (SKCoArr _) w _ wo r = monoReductK laws w wo r
 monoRed0K _ _ laws (SKCoArrR _) w _ wo r = monoReductK laws w wo r
@@ -931,7 +931,7 @@ mapInterpPosK ::
     InterpPosK sig env2 self2 code g e
 mapInterpPosK fwd _ _ (PCBase _) (IPBaseK n x) = IPBaseK n (fwd n x)
 mapInterpPosK _ _ h PCSelf (IPSelfK x) = IPSelfK (h x)
-mapInterpPosK fwd bwd h (PCArr n cod) (IPArrK r) =
+mapInterpPosK fwd bwd h (PCArr _ n cod) (IPArrK r) =
     IPArrK (mapRedArrK (\x -> bwd (Is n) x) (\x -> mapInterpPosK fwd bwd h cod x) r)
 mapInterpPosK _ _ _ (PCBox _) p = case p of {}
 mapInterpPosK _ _ _ (PCCoArr _) p = case p of {}

@@ -60,7 +60,7 @@ module DHCore.Dep.Logical.Subst (
 
 import DHCore.Dep.Context
 import DHCore.Dep.Lemmas (substShiftE (..))
-import DHCore.Dep.Logical.NbE (CloseSub (..), LogicalTypeHit (..), SemHit (..), SubList (..), lenEntries (..), lthWk (..), semHitToHit (..), semHitToLth (..), shiftEN (..), shiftEntryN (..), shiftRArgN (..))
+import DHCore.Dep.Logical.NbE (CloseSub, CloseSubM (..), LogicalTypeHit (..), SemHit, SemHitM (..), SubList (..), lenEntries (..), lthWk (..), semHitToHit (..), semHitToLth (..), shiftEN (..), shiftEntryN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.SubAction
 import DHCore.Dep.Logical.SubActionCon (actEAtShift, actEAtVarZero, actEntryAtShift)
 import DHCore.Dep.Logical.SubstTyping (LogicalSubHit (..), LogicalTermHit (..), logicalHasTypeSubst (..), lshWk (..))

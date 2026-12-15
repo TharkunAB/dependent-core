@@ -195,6 +195,13 @@ natTagSig =
     , MkDecl [KTy (TCon n0)] [MkCon [SField TMultMany (TCon n0)]]
     ]
 
+-- | Signature with Peano Nat (0) and ThunkBox (1) holding a suspended @%P@ arrow field.
+natThunkBoxSig :: Sig
+natThunkBoxSig =
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0))]]
+    ]
+
 -- | Closed @%L@ + @%1@ identity: @\(x %1 :: Nat) -> x@.
 linLogIdExpr :: Expr
 linLogIdExpr = ELam ModeL TMultOne (TCon n0) (EVar n0)
@@ -227,6 +234,41 @@ linLogDupExpr =
 suspendedProgInLogExpr :: Expr
 suspendedProgInLogExpr =
     ELam ModeL TMultMany (TCon n0) (ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0)))
+
+-- | Closed @%L@ function holding a suspended retained @%P@ lambda value.
+suspendedProgRetInLogExpr :: Expr
+suspendedProgRetInLogExpr =
+    ELam ModeL TMultMany (TCon n0) (ELamR ModeP Required TMultMany (TCon n0) (EFix (TCon n0) (EVar n0)))
+
+-- | Closed @%L@ application passing a suspended @%P@ thunk to a @%L@ function and returning @Z@.
+passSuspendedThunkToLogExpr :: Expr
+passSuspendedThunkToLogExpr =
+    EApp
+        (ELam ModeL TMultMany (TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)) (ECon n0 n0 [] [] [] [] []))
+        (ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0)))
+
+-- | Closed @%L@ case match on @MkThunkBox (\\(x :: Nat) %P -> fix y. y)@ returning @S Z@.
+thunkBoxMatchExpr :: Expr
+thunkBoxMatchExpr =
+    let thunkTy = TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)
+        thunk = ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
+        one = ECon n0 n1 [] [TagTm] [] [] [ECon n0 n0 [] [] [] [] []]
+     in ECase
+            TMultMany
+            (ECon n1 n0 [] [TagTm] [] [] [thunk])
+            (TCon n0)
+            [ELamR ModeP Required TMultMany thunkTy one]
+
+-- | Closed @%L@ case match on @MkThunkBox (\\(x :: Nat) %P -> fix y. y)@ projecting the suspended thunk.
+thunkBoxProjectExpr :: Expr
+thunkBoxProjectExpr =
+    let thunkTy = TArr ModeP uFlag TMultMany (TCon n0) (TCon n0)
+        thunk = ELam ModeP TMultMany (TCon n0) (EFix (TCon n0) (EVar n0))
+     in ECase
+            TMultMany
+            (ECon n1 n0 [] [TagTm] [] [] [thunk])
+            thunkTy
+            [ELamR ModeP Required TMultMany thunkTy (EVar n0)]
 
 -- | Closed @%L@ application attempting to call a @%P@ lambda inside @ModeL@.
 callProgInLogExpr :: Expr
@@ -565,17 +607,58 @@ adjointCoreTests =
             _ -> False
         )
     ,
-        ( "Adjoint.Check Layer 3: universe guard rejects Rank-2 impredicative term, suspended %P thunk, EFix, duplication, and MkCoDecl; consistency wired"
+        ( "Adjoint.Check Layer 4: suspended %P thunks inside %L pass AdjointLogicalOk at L0/L1 and normalize cleanly"
+        , case (wfSig natPairSig, checkLogicalSig natPairSig, wfSig natThunkBoxSig, checkLogicalSig natThunkBoxSig) of
+            (Just ws, Just lsig, Just wsB, Just lsigB) ->
+                let lws = mkLogicalWfSig natPairSig ws lsig
+                    lwsB = mkLogicalWfSig natThunkBoxSig wsB lsigB
+                    normBoth :: foreach (sig' :: Sig) -> LogicalWfSig sig' -> Expr -> Bool
+                    normBoth sig' lws' expr = case checkClosed sig' expr of
+                        Just (Checked _ ty ht) ->
+                            case (checkAdjointLogicalOkClosed sig' L0 expr ty ht, checkAdjointLogicalOkClosed sig' L1 expr ty ht) of
+                                (Just ad0, Just ad1) ->
+                                    case (adjointNormalize sig' expr ty lws' ad0, adjointNormalizeRuntime sig' expr ty lws' ad0, adjointNormalizeNeed sig' expr ty lws' ad0, adjointReifyClosed sig' expr ty lws' ad0) of
+                                        (NormalizesTo v0 _ _, RNormalizes rv0 _ _, NeedNormalizes nv0 _ _ _, NFValue nf0 _ _ _) ->
+                                            case adjointNormalize sig' expr ty lws' ad1 of
+                                                NormalizesTo v1 _ _ -> v0 == v1 && v0 == nf0 && rv0 == nv0
+                                _ -> False
+                        Nothing -> False
+                    okPass = case checkClosed natPairSig passSuspendedThunkToLogExpr of
+                        Just (Checked _ (TCon Zero) ht) -> case checkAdjointLogicalOkClosed natPairSig L0 passSuspendedThunkToLogExpr (TCon Zero) ht of
+                            Just ad -> case lookupAt natPairSig Zero of
+                                Just (Found (MkDecl [] cs) ld) -> case adjointCanonicalData natPairSig Zero [] cs [] passSuspendedThunkToLogExpr lws ld ad of
+                                    CanonicalData j _ _ _ _ _ _ -> j == n0
+                                _ -> False
+                            Nothing -> False
+                        _ -> False
+                    okBoxMatch = case checkClosed natThunkBoxSig thunkBoxMatchExpr of
+                        Just (Checked _ (TCon Zero) ht) -> case checkAdjointLogicalOkClosed natThunkBoxSig L0 thunkBoxMatchExpr (TCon Zero) ht of
+                            Just ad -> case lookupAt natThunkBoxSig Zero of
+                                Just (Found (MkDecl [] cs) ld) -> case adjointCanonicalData natThunkBoxSig Zero [] cs [] thunkBoxMatchExpr lwsB ld ad of
+                                    CanonicalData j _ _ _ _ _ _ -> j == n1
+                                _ -> False
+                            Nothing -> False
+                        _ -> False
+                 in normBoth natPairSig lws suspendedProgInLogExpr
+                        && normBoth natPairSig lws suspendedProgRetInLogExpr
+                        && okPass
+                        && okBoxMatch
+                        && normBoth natThunkBoxSig lwsB thunkBoxProjectExpr
+            _ -> False
+        )
+    ,
+        ( "Adjoint.Check Layer 3/4: universe guard rejects Rank-2 impredicative term, calling %P in %L, EFix, duplication, and MkCoDecl; consistency wired"
         , let okRank2 = case checkClosed natPairSig rank2ImpredExpr of
                 Just (Checked _ ty ht) ->
                     case (checkAdjointOkClosed natPairSig ModeL rank2ImpredExpr ht, checkAdjointLogicalOkClosed natPairSig L0 rank2ImpredExpr ty ht, checkAdjointLogicalOkClosed natPairSig L1 rank2ImpredExpr ty ht) of
                         (Just _, Nothing, Nothing) -> True
                         _ -> False
                 Nothing -> False
-              okThunkRej = case checkClosed natPairSig suspendedProgInLogExpr of
-                Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L1 suspendedProgInLogExpr ty ht of
-                    Nothing -> True
-                    Just _ -> False
+              okCallProgRej = case checkClosed natPairSig callProgInLogExpr of
+                Just (Checked _ ty ht) ->
+                    case (checkAdjointLogicalOkClosed natPairSig L0 callProgInLogExpr ty ht, checkAdjointLogicalOkClosed natPairSig L1 callProgInLogExpr ty ht) of
+                        (Nothing, Nothing) -> True
+                        _ -> False
                 Nothing -> False
               okFixRej = case checkClosed natPairSig fixInCaseExpr of
                 Just (Checked _ ty ht) -> case checkAdjointLogicalOkClosed natPairSig L0 fixInCaseExpr ty ht of
@@ -602,7 +685,7 @@ adjointCoreTests =
                         _rApp :: forall e. Is e -> AdjointLogicalOk VoidSig [] [] L1 e (tConApp Zero []) [] -> Bool
                         _rApp (Is e) d = adjointConsistentApp voidSig Zero [] [] e lws LHere d
                      in True
-           in okRank2 && okThunkRej && okFixRej && okDupRej && okCoRej && okConsistent
+           in okRank2 && okCallProgRej && okFixRej && okDupRej && okCoRej && okConsistent
         )
     ]
 

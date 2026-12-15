@@ -795,7 +795,7 @@ type InterpPosO :: Sig -> List (List Entry -> Expr -> Type) -> (List Entry -> Ex
 data InterpPosO sig env self code g e where
     IPBase :: Is n -> AtO sig env n g e -> InterpPosO sig env self (PCBase n) g e
     IPSelf :: self g e -> InterpPosO sig env self PCSelf g e
-    IPArr :: RedArrO sig (AtO sig env n) (InterpPosO sig env self cod) g e -> InterpPosO sig env self (PCArr n cod) g e
+    IPArr :: RedArrO sig (AtO sig env n) (InterpPosO sig env self cod) g e -> InterpPosO sig env self (PCArr tm n cod) g e
     IPBox :: RedBoxO sig (InterpPosO sig env self cod) g e -> InterpPosO sig env self (PCBox cod) g e
     IPCoArr :: RedCoArrO sig (InterpPosO sig env self cod) g e -> InterpPosO sig env self (PCCoArr cod) g e
     IPCoArrR :: RedCoArrRO sig (InterpPosO sig env self cod) g e -> InterpPosO sig env self (PCCoArrR cod) g e
@@ -826,7 +826,7 @@ type family Red0O (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: List Entry -> 
     Red0O sig _ SKMatch = RedMatchO sig
     Red0O sig _ SKMult = RedMultO sig
     Red0O sig _ (SKPrim p) = RedPrimO sig p
-    Red0O sig rt (SKArr a b) = RedArrO sig (Red0O sig rt a) (Red0O sig rt b)
+    Red0O sig rt (SKArr _ a b) = RedArrO sig (Red0O sig rt a) (Red0O sig rt b)
     Red0O sig rt (SKBox b) = RedBoxO sig (Red0O sig rt b)
     Red0O sig rt (SKCoArr b) = RedCoArrO sig (Red0O sig rt b)
     Red0O sig rt (SKCoArrR b) = RedCoArrRO sig (Red0O sig rt b)
@@ -1019,8 +1019,8 @@ red0Expand _ _ SKMult s (MLVNe nv) = MLVNe (expandNeVal s nv)
 red0Expand _ _ (SKPrim _) s (PVBare l eq st) = PVBare l eq (stepsTrans (ncsToSteps s) st)
 red0Expand _ _ (SKPrim _) s (PVCast l r0 eq st) = PVCast l r0 eq (stepsTrans (ncsToSteps s) st)
 red0Expand _ _ (SKPrim _) s (PVNe nv) = PVNe (expandNeVal s nv)
-red0Expand _ _ (SKArr _ _) s (RedArrO lam av fn) = RedArrO lam (expandArrVal (ncsToSteps s) av) fn
-red0Expand _ _ (SKArr _ _) s (RANe nv) = RANe (expandNeVal s nv)
+red0Expand _ _ (SKArr _ _ _) s (RedArrO lam av fn) = RedArrO lam (expandArrVal (ncsToSteps s) av) fn
+red0Expand _ _ (SKArr _ _ _) s (RANe nv) = RANe (expandNeVal s nv)
 red0Expand _ _ (SKBox _) s (RedBoxO lam bv fn) =
     RedBoxO lam (case bv of BVBare itm ia ib st -> BVBare itm ia ib (stepsTrans (ncsToSteps s) st); BVCast itm ia ib ir0 st -> BVCast itm ia ib ir0 (stepsTrans (ncsToSteps s) st)) fn
 red0Expand _ _ (SKBox _) s (RBNe nv) = RBNe (expandNeVal s nv)

@@ -10,7 +10,7 @@ import DHCore.Dep.Logical.FixDataApplication (ClosedCall (..), OpenCall (..))
 import DHCore.Dep.Logical.FixDataFields (actDropTy)
 import DHCore.Dep.Logical.FixDataSyntax (ihContext (..))
 import DHCore.Dep.Logical.FixNat (appSL (..), closeTAtAppendShift)
-import DHCore.Dep.Logical.NbE (CloseSub (..), LogicalTypeHit (..), Red1 (..), SemHit (..), SubList (..), closeEntryAtTerm, closeT (..), lenEntries (..))
+import DHCore.Dep.Logical.NbE (CloseSub, CloseSubM (..), LogicalTypeHit (..), Red1M (..), SemHitM (..), SubList (..), closeEntryAtTerm, closeT (..), lenEntries (..))
 import DHCore.Dep.Logical.Open.Relation qualified as O
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..))
 import DHCore.Dep.Logical.Skeleton (skel0 (..))

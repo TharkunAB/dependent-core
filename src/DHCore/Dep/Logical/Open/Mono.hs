@@ -410,7 +410,7 @@ monoRed0 ::
 monoRed0 sig _ SKMatch w g e wd r = monoMatchVal sig w g e wd r
 monoRed0 sig _ SKMult w g e wd r = monoMultVal sig w g e wd r
 monoRed0 sig _ (SKPrim _) w g e wd r = monoPrimVal sig w g e wd r
-monoRed0 sig _ (SKArr _ _) w g e wd r = monoRedArr sig w g e wd r
+monoRed0 sig _ (SKArr _ _ _) w g e wd r = monoRedArr sig w g e wd r
 monoRed0 sig _ (SKBox _) w g e wd r = monoRedBox sig w g e wd r
 monoRed0 sig _ (SKCoArr _) w g e wd r = monoRedCoArr sig w g e wd r
 monoRed0 sig _ (SKCoArrR _) w g e wd r = monoRedCoArrR sig w g e wd r

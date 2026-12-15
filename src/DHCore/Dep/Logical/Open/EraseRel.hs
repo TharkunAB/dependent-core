@@ -323,7 +323,7 @@ type InterpPosE :: Sig -> List (Expr -> RTerm -> Type) -> (Expr -> RTerm -> Type
 data InterpPosE sig env self code e r where
     IPBaseE :: Is n -> AtE sig env n e r -> InterpPosE sig env self (PCBase n) e r
     IPSelfE :: self e r -> InterpPosE sig env self PCSelf e r
-    IPArrE :: RelArr sig (AtE sig env n) (InterpPosE sig env self cod) e r -> InterpPosE sig env self (PCArr n cod) e r
+    IPArrE :: RelArr sig (AtE sig env n) (InterpPosE sig env self cod) e r -> InterpPosE sig env self (PCArr tm n cod) e r
     IPBoxE :: RelBox sig (InterpPosE sig env self cod) e r -> InterpPosE sig env self (PCBox cod) e r
     IPCoArrE :: RelCoArr sig (InterpPosE sig env self cod) e r -> InterpPosE sig env self (PCCoArr cod) e r
     IPCoArrRE :: RelCoArrR sig (InterpPosE sig env self cod) e r -> InterpPosE sig env self (PCCoArrR cod) e r
@@ -355,7 +355,7 @@ type family RelE0 (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: Expr -> RTerm 
     RelE0 sig _ SKMatch = RelMatch sig
     RelE0 sig _ SKMult = RelMult sig
     RelE0 sig _ (SKPrim p) = RelPrim sig p
-    RelE0 sig rt (SKArr a b) = RelArr sig (RelE0 sig rt a) (RelE0 sig rt b)
+    RelE0 sig rt (SKArr _ a b) = RelArr sig (RelE0 sig rt a) (RelE0 sig rt b)
     RelE0 sig rt (SKBox b) = RelBox sig (RelE0 sig rt b)
     RelE0 sig rt (SKCoArr b) = RelCoArr sig (RelE0 sig rt b)
     RelE0 sig rt (SKCoArrR b) = RelCoArrR sig (RelE0 sig rt b)
@@ -449,7 +449,7 @@ relCast sig _ SKMult e oc rel = case rel of
     RelMultMany sv rst -> RelMultMany (castSrcVal sig e oc NCBMultMany sv) rst
     RelMultMul ip iq sv rst -> RelMultMul ip iq (castSrcVal sig e oc (NCBMultMul ip iq) sv) rst
 relCast sig _ (SKPrim _) e oc (RelPrim il eq sv rst) = RelPrim il eq (castSrcVal sig e oc (NCBLit il) sv) rst
-relCast sig _ (SKArr _ _) e oc (RelArr av rst fn) = RelArr (castArrVal sig e oc av) rst fn
+relCast sig _ (SKArr _ _ _) e oc (RelArr av rst fn) = RelArr (castArrVal sig e oc av) rst fn
 relCast sig _ (SKBox _) e oc (RelBox bv rst fn) = RelBox (castBoxVal sig e oc bv) rst fn
 relCast sig _ (SKCoArr _) e oc (RelCoArr cv rst fn) = RelCoArr (castCoArrVal sig e oc cv) rst fn
 relCast sig _ (SKCoArrR _) e oc (RelCoArrR cv rst fn) = RelCoArrR (castCoArrRVal sig e oc cv) rst fn
@@ -468,7 +468,7 @@ relExpandS _ _ SKMult s rel = case rel of
     RelMultMany sv rst -> RelMultMany (expandSrcVal (ncsToSteps s) sv) rst
     RelMultMul ip iq sv rst -> RelMultMul ip iq (expandSrcVal (ncsToSteps s) sv) rst
 relExpandS _ _ (SKPrim _) s (RelPrim il eq sv rst) = RelPrim il eq (expandSrcVal (ncsToSteps s) sv) rst
-relExpandS _ _ (SKArr _ _) s (RelArr av rst fn) = RelArr (expandArrVal (ncsToSteps s) av) rst fn
+relExpandS _ _ (SKArr _ _ _) s (RelArr av rst fn) = RelArr (expandArrVal (ncsToSteps s) av) rst fn
 relExpandS _ _ (SKBox _) s (RelBox bv rst fn) =
     RelBox
         ( case bv of
@@ -508,7 +508,7 @@ relExpandR _ _ SKMult s rel = case rel of
     RelMultMany sv rst -> RelMultMany sv (starTrans s rst)
     RelMultMul ip iq sv rst -> RelMultMul ip iq sv (starTrans s rst)
 relExpandR _ _ (SKPrim _) s (RelPrim il eq sv rst) = RelPrim il eq sv (starTrans s rst)
-relExpandR _ _ (SKArr _ _) s (RelArr av rst fn) = RelArr av (starTrans s rst) fn
+relExpandR _ _ (SKArr _ _ _) s (RelArr av rst fn) = RelArr av (starTrans s rst) fn
 relExpandR _ _ (SKBox _) s (RelBox bv rst fn) = RelBox bv (starTrans s rst) fn
 relExpandR _ _ (SKCoArr _) s (RelCoArr cv rst fn) = RelCoArr cv (starTrans s rst) fn
 relExpandR _ _ (SKCoArrR _) s (RelCoArrR cv rst fn) = RelCoArrR cv (starTrans s rst) fn

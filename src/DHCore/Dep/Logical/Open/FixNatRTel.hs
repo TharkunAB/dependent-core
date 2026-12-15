@@ -16,7 +16,7 @@ module DHCore.Dep.Logical.Open.FixNatRTel (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNat (appSL (..), arrDomKind, arrsTy (..), lamsLen (..), shiftLamBs (..), skArrs (..), skel0Arr, telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (SkelB (..), appSL (..), arrDomKind, arrsTy (..), lamsLen (..), shiftLamBs (..), skArrs (..), skel0Arr, telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..))
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), lenEntries (..), tConAppAbsurd)
@@ -230,9 +230,9 @@ retTelO sig rt rsig g gt root skB cas (MkLamB _ _ a : cbs) rB gp g1 ys u f sl ka
         )
 
 -- | The skeletons of the trailing arguments with the retained index protected.
-skelsR :: Sig -> RoleTable -> Nat -> SubList -> List LamB -> List SkelTy
+skelsR :: Sig -> RoleTable -> Nat -> SubList -> List LamB -> List SkelB
 skelsR _ _ _ _ [] = []
-skelsR sig rt n sl (MkLamB _ _ a : bs) = skel0 sig rt (actTyAt n (Succ Zero) sl a) : skelsR sig rt n sl bs
+skelsR sig rt n sl (MkLamB tm _ a : bs) = MkSkelB tm (skel0 sig rt (actTyAt n (Succ Zero) sl a)) : skelsR sig rt n sl bs
 
 -- | The skeleton of the codomain of the retained fixed point.
 skelArrsR ::

@@ -17,7 +17,7 @@ import DHCore.Dep.Logical.FixDataSteps (StructuralBody, argsSteps, bindArg (..),
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt, dataFix (..), dataFixAlts (..))
 import DHCore.Dep.Logical.FixDataTrail (PairedTrail (..), TypedTrail (..))
 import DHCore.Dep.Logical.FixDataTrailOpen (TrailArgsO, TrailValuesO (..), trailLambdaO, trailTelO, trailTypingO, trailValuesO, wkTrailSub)
-import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), lamsLenShift, skArrs (..))
+import DHCore.Dep.Logical.FixNat (SkelB, appSL (..), arrsTy (..), lamsLenShift, skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actEAtVarLt)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..), telLift (..))
 import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..))
@@ -167,7 +167,7 @@ type TypedTrailLeafO sig rt g sl bs sks skB branch =
 -- | The case becomes reducible after the caller supplies the remaining arguments.
 trailCallO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (f :: Expr) (lam :: Expr) (w :: Expr) (sl :: SubList) (bs :: List LamB) (branch :: Expr) ->
-    foreach (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (sks :: List SkelB) (skB :: SkelTy) ->
     WfSig sig ->
     PairedTrail bs sks ->
     NonCastSteps sig g f lam ->
@@ -269,7 +269,7 @@ type OpenBuildLeaf sig rt g ambient root a tm mp dom bs q r alts sks skB leaf =
 -- | Unfold at the current world, preserving the trailing lambdas.
 buildCurriedTrailO ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (source :: List Entry) (ambient :: SubList) (domain :: Ty) (result :: Ty) ->
-    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
     WfSig sig ->
     RolesSig sig rt ->
     PairedTrail (shiftLamBs (Succ Zero) bs) sks ->
@@ -322,7 +322,7 @@ buildCurriedTrailO sig rt g source ambient domain result a dom tm mp bs q r alts
 
 -- | A neutral scrutinee blocks the case after the same beta steps as a constructor.
 neutralTrailLeaf ::
-    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (ambient :: SubList) (root :: Ty) (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (ambient :: SubList) (root :: Ty) (a :: Ty) (dom :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (sks :: List SkelB) (skB :: SkelTy) ->
     FixAltScope (lamsLen Zero bs) alts ->
     OpenBuildLeaf sig rt g ambient root a tm mp dom bs q r alts sks skB (OpenNeutralView sig)
 neutralTrailLeaf sig rt g ambient _ a dom tm mp bs q r alts _ skB scope wd (Is v) _ delayed final target given _ =

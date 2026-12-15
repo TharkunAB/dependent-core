@@ -11,10 +11,10 @@ module DHCore.Dep.Logical.FixNatRClosed (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNat (natCodes, natInd, skArrs (..))
+import DHCore.Dep.Logical.FixNat (SkelB (..), natCodes, natInd, skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actTyAtTCon)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), NatDecl, lamsE (..), lamsLen (..), natCaseR (..), natFixR (..), shiftLamBs (..))
-import DHCore.Dep.Logical.NbE (ArrVal (..), CastStack (..), ClosedSteps, DummyK, Red0, RedArr (..), SubList (..), appLamRArg, red0Expand)
+import DHCore.Dep.Logical.NbE (ArrVal (..), CastStack (..), ClosedSteps, DummyK, Red0, RedArrM (..), SubList (..), appLamRArg, red0Expand)
 import DHCore.Dep.Logical.Open.Steps (ncsSingle)
 import DHCore.Dep.Logical.Skeleton (SkelTy (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..))
@@ -33,7 +33,7 @@ relation accepts an argument that is typed and reducible. At the leaf
 the relation also needs the case typing, which supplies the starting
 coercion before the scrutinee steps.
 -}
-type RetTelRed :: Sig -> RoleTable -> List LamB -> List SkelTy -> SkelTy -> SubList -> Expr -> Type
+type RetTelRed :: Sig -> RoleTable -> List LamB -> List SkelB -> SkelTy -> SubList -> Expr -> Type
 data RetTelRed sig rt bs sks skB sl e where
     RTRLeaf ::
         (forall a. HasType sig [] (actEAt Zero Zero sl e) a -> Red0 sig rt skB (actEAt Zero Zero sl e)) ->
@@ -45,10 +45,10 @@ data RetTelRed sig rt bs sks skB sl e where
           Red0 sig rt sk u ->
           RetTelRed sig rt bs sks skB (SLCons DummyK u sl) e
         ) ->
-        RetTelRed sig rt (MkLamB tm mp a : bs) (sk : sks) skB sl e
+        RetTelRed sig rt (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) skB sl e
 
 -- | The telescope at a scrutinee that reaches zero.
-type ZeroTelR :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> SubList -> Expr -> Expr -> Type
+type ZeroTelR :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> SubList -> Expr -> Expr -> Type
 type ZeroTelR sig rt d bs sks skB sl f cas =
     forall (w :: Expr) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
     Is w ->
@@ -60,7 +60,7 @@ type ZeroTelR sig rt d bs sks skB sl f cas =
 {- | The telescope at a successor, with the result of the fixed point
 at its predecessor as the induction hypothesis.
 -}
-type SuccTelR :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> SubList -> Ty -> Expr -> Expr -> Type
+type SuccTelR :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> SubList -> Ty -> Expr -> Expr -> Type
 type SuccTelR sig rt d bs sks skB sl b f cas =
     forall (w :: Expr) (p :: Expr) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
     Is w ->
@@ -80,12 +80,12 @@ preservation gives the leaf its case typing after the beta steps.
 retLamsRed ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
-    foreach (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (sl :: SubList) (body :: Expr) ->
+    foreach (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (sl :: SubList) (body :: Expr) ->
     HasType sig [] (actEAt Zero Zero sl (lamsE bs body)) a ->
     RetTelRed sig rt bs sks skB sl body ->
     Red0 sig rt (skArrs sks skB) (actEAt Zero Zero sl (lamsE bs body))
 retLamsRed _ _ _ [] _ _ _ _ dBody (RTRLeaf h) = h dBody
-retLamsRed sig rt ws (MkLamB tm mp a : bs) (_ : sks) skB sl body _ (RTRCons h) =
+retLamsRed sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB sl body _ (RTRCons h) =
     case actEAtLam Zero Zero sl tm mp a (lamsE bs body) of
         Refl -> case Is (ELam tm (actTyAt Zero Zero sl mp) (actTyAt Zero Zero sl a) (actEAt Zero (Succ Zero) sl (lamsE bs body))) of
             Is lam ->
@@ -122,7 +122,7 @@ fixNatRedR ::
     foreach (d :: Nat) (m :: Ty) ->
     Lookup sig d (NatDecl m d) ->
     foreach (sl :: SubList) (a :: Ty) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (bs :: List LamB) (q :: Ty) (i :: Ty) (co :: Co) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (vis2 :: RetVis) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (visA :: RetVis) (mpA :: Ty) (b :: Ty) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (tmA :: TermMode) (visA :: RetVis) (mpA :: Ty) (b :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
     HasType sig [] (actEAt Zero Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s)) (actTyAt Zero Zero sl (TPi tmA visA mpA (TCon d) b)) ->
     ZeroTelR
         sig
@@ -145,7 +145,7 @@ fixNatRedR ::
         b
         (actEAt Zero Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s))
         (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) ->
-    Red0 sig rt (SKArr (SKCon d []) (skArrs sks skB)) (actEAt Zero Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s))
+    Red0 sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) (actEAt Zero Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s))
 fixNatRedR sig rt ws d m lNat sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s tmA visA mpA b sks skB dF hZ hS =
     case Is (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) of
         Is cas -> case Is (shiftLamBs (Succ Zero) bs) of

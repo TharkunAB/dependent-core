@@ -24,6 +24,7 @@ import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import DepAdjointCore (adjointCoreTests)
 import DepAdjointDependent (adjointDependentTests)
+import DepAdjointDual (adjointDualTests)
 import DepAdjointLogic (adjointLogicTests)
 import DepAppendixC (appendixCTests)
 import DepAsmLCCC (asmLCCCTests)
@@ -3042,10 +3043,12 @@ evalTests =
     , EvalTest "ordinary case returns a Word# from the selected constructor" (ECase TMultMany falseE (TPrim PWord) [ELit (wordLit 1), ELit (wordLit 17)]) (ELit (wordLit 17))
     , EvalTest "a strict DEFAULT preserves floating negative zero" (ECaseLit (ELit (doubleBits 0x8000000000000000)) (TPrim PDouble) [] [] (EVar n0)) (ELit (doubleBits 0x8000000000000000))
     , EvalTest "a strict DEFAULT preserves subnormal and NaN bits" (ECaseLit (ELit (floatBits 0x7fc00001)) (TPrim PFloat) [] [] (EVar n0)) (ELit (floatBits 0x7fc00001))
-    , EvalTest "32-bit machine Int addition wraps at the signed upper bound"
+    , EvalTest
+        "32-bit machine Int addition wraps at the signed upper bound"
         (EIntAdd Int32Bits (ELit (intLit 2147483647)) (ELit (intLit 1)))
         (ELit (intLit (-2147483648)))
-    , EvalTest "machine Int addition demands both operands through representational casts"
+    , EvalTest
+        "machine Int addition demands both operands through representational casts"
         (EIntAdd Int64Bits (ECastR (ELit (intLit 20)) (RCoRefl (TPrim PInt))) (ECastR (ELit (intLit 22)) (RCoRefl (TPrim PInt))))
         (ELit (intLit 42))
     , EvalTest "large unsigned case preserves the bound Word# field" (ECaseLit (ELit (wordLit 4294967295)) (TPrim PWord) [wordLit 1, wordLit 4294967295] [ELit (wordLit 0), EVar n0] (ELit (wordLit 2))) (ELit (wordLit 4294967295))
@@ -3878,7 +3881,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : adjointLogicTests ++ adjointDependentTests ++ adjointCoreTests ++ appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ logicalRealizabilityTests ++ combMorphismTests ++ assemblyTests ++ asmLCCCTests ++ toposTests ++ triposTests ++ geometricTests ++ sliceRelTests ++ kripkeTests ++ kripkeSubstTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : adjointLogicTests ++ adjointDependentTests ++ adjointCoreTests ++ adjointDualTests ++ appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ logicalRealizabilityTests ++ combMorphismTests ++ assemblyTests ++ asmLCCCTests ++ toposTests ++ triposTests ++ geometricTests ++ sliceRelTests ++ kripkeTests ++ kripkeSubstTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

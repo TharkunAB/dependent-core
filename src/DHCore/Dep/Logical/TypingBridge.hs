@@ -94,9 +94,10 @@ Meanwhile, "DHCore.Dep.Logical.Typing" remains a compact, self-contained
 reference presentation of the stratified logical sub-judgment. This module
 bridges the two directions outside the active pipeline:
 
-  1. 'logicalModeOkToLogicalHasType' translates every 'EIntAdd'-free
-     'LogicalModeOk' derivation structurally into 'LogicalHasType' (returning
-     'Nothing' only on 'EIntAdd', which 'LogicalHasType' omits).
+  1. 'logicalModeOkToLogicalHasType' translates every 'EIntAdd'-free and
+     suspended-'ModeP'-thunk-free 'LogicalModeOk' derivation structurally into
+     'LogicalHasType' (returning 'Nothing' only on 'EIntAdd', 'SSLamProg', and
+     'SSLamRProg', which 'LogicalHasType' omits).
   2. 'logicalHasTypeToLogicalModeOkClosed' translates closed 'ModeL',
      'EFix'-free 'LogicalHasType' derivations into 'LogicalModeOk' by
      embedding into 'HasType' via 'logicalToHasType' and running
@@ -306,12 +307,14 @@ stratToLogicalHasType sig g e ht s = case s of
                 Refl -> case stratToLogicalHasType sig (ETerm a : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyLam kmp ka lb fr)
+    SSLamProg _ _ _ -> Nothing
     SSLamR ka kb sb -> case e of
         ELamR _ _ _ a body -> case ht of
             TyLamR kmp _ _ db -> case stratSideTyEq db sb of
                 Refl -> case stratToLogicalHasType sig (ERet a : g) body db sb of
                     Nothing -> Nothing
                     Just lb -> Just (LTyLamR kmp ka kb lb)
+    SSLamRProg _ _ _ -> Nothing
     SSApp sf sa -> case e of
         EApp f arg -> case ht of
             TyApp df da -> case stratSideTyEq df sf of

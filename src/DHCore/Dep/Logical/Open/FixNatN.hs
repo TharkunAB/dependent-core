@@ -43,7 +43,7 @@ module DHCore.Dep.Logical.Open.FixNatN (
 import DHCore.Arith (LE (..), leRefl)
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Lemmas (substShiftE (..), substShiftTy (..), substSubstE (..))
-import DHCore.Dep.Logical.FixNat (LamB (..), NatDecl, TelLeaf (..), appSL (..), lamsE (..), lamsLen (..), natCaseN (..), natCodes (..), natFixN (..), shiftLamBs (..), skArrs (..))
+import DHCore.Dep.Logical.FixNat (LamB (..), NatDecl, SkelB (..), TelLeaf (..), appSL (..), lamsE (..), lamsLen (..), natCaseN (..), natCodes (..), natFixN (..), shiftLamBs (..), skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actReplAtTerm, actTyAtTCon)
 import DHCore.Dep.Logical.NbE (DummyK, SubList (..), lenEntries (..), shiftEN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), neWkOk (..))
@@ -264,7 +264,7 @@ natStepEqNO n ys w f sl p s =
 under the list @sl@. See Note [Open recursor-shaped fixed points with more
 lambdas].
 -}
-type TelRedO :: Sig -> RoleTable -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> TelLeaf -> Type
+type TelRedO :: Sig -> RoleTable -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> TelLeaf -> Type
 data TelRedO sig rt bs sks skB g sl leaf where
     TROLeaf ::
         Red0O sig rt skB g (actEAt (lenEntries g) Zero sl b) ->
@@ -288,10 +288,10 @@ data TelRedO sig rt bs sks skB g sl leaf where
           Red0O sig rt sk g' u ->
           TelRedO sig rt bs sks skB g' (SLCons DummyK u (wkSL w sl)) leaf
         ) ->
-        TelRedO sig rt (MkLamB tm mp a : bs) (sk : sks) skB g sl leaf
+        TelRedO sig rt (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) skB g sl leaf
 
 -- | The zero branch @z@ is reducible through the telescope at each world and for each related scrutinee @u@.
-type NatZeroHypNO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> Expr -> Type
+type NatZeroHypNO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> Expr -> Type
 type NatZeroHypNO sig rt d bs sks skB g sl z =
     forall (w :: Wk) (g' :: List Entry) (u :: Expr).
     World sig w g' g ->
@@ -301,7 +301,7 @@ type NatZeroHypNO sig rt d bs sks skB g sl z =
     TelRedO sig rt bs sks skB g' (SLCons DummyK u (wkSL w sl)) (LeafE z)
 
 -- | The step body @s@ is reducible through the telescope at each world and for each related scrutinee @u@.
-type NatSuccHypNO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> Ty -> List Entry -> SubList -> Expr -> Type
+type NatSuccHypNO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> Ty -> List Entry -> SubList -> Expr -> Type
 type NatSuccHypNO sig rt d bs sks skB bty g sl s =
     forall (w :: Wk) (g' :: List Entry) (u :: Expr).
     World sig w g' g ->
@@ -436,7 +436,7 @@ recursor-shaped fixed points with more lambdas].
 -}
 natTelO ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (b :: Ty) (skR :: SkelTy) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (nTot :: Nat) ->
-    foreach (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (g :: List Entry) (ys :: SubList) (w0 :: Expr) (f :: Expr) (sl :: SubList) ->
+    foreach (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (g :: List Entry) (ys :: SubList) (w0 :: Expr) (f :: Expr) (sl :: SubList) ->
     NatLeafO sig rt d b skR z s nTot g w0 f sl leaf ->
     lamsLen (lenSL ys) bs :~: nTot ->
     TelRedO sig rt bs sks skB g (appSL ys (SLCons DummyK w0 sl)) leaf ->
@@ -444,7 +444,7 @@ natTelO ::
 natTelO sig rt d b skR q r z tm2 mp2 a2 s _ [] _ skB g ys w0 f sl lf Refl tr = case tr of
     TROLeaf _ -> natLeafRedO sig rt d b skR q r z tm2 mp2 a2 s skB g ys w0 f sl lf tr
     TROStep _ -> natLeafRedO sig rt d b skR q r z tm2 mp2 a2 s skB g ys w0 f sl lf tr
-natTelO sig rt d b skR q r z tm2 mp2 a2 s nTot (MkLamB tm mp a : bs) (_ : sks) skB g ys w0 f sl lf eqN (TROCons h) =
+natTelO sig rt d b skR q r z tm2 mp2 a2 s nTot (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB g ys w0 f sl lf eqN (TROCons h) =
     case actEAtLam
         (lenEntries g)
         Zero
@@ -540,11 +540,11 @@ fixNatRedNO ::
     Lookup sig d (NatDecl m d) ->
     foreach (gt :: List Entry) (sl :: SubList) ->
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (b :: Ty) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) (b :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
     HasType sig gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) (actTyAt (lenEntries gt) Zero sl (TArr tmA mfA mpA (TCon d) b)) ->
     NatZeroHypNO sig rt d bs sks skB gt sl z ->
     NatSuccHypNO sig rt d bs sks skB (shiftTyN (Succ (Succ (lamsLen Zero bs))) b) gt sl s ->
-    Red0O sig rt (SKArr (SKCon d []) (skArrs sks skB)) gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s))
+    Red0O sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) gt (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s))
 fixNatRedNO sig rt ws d m lNat gt sl a tm mp bs q r z tm2 mp2 a2 s tmA mfA mpA b sks skB dF hZ hS =
     case actEAtFix (lenEntries gt) Zero sl a (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s))) of
         Refl -> case actEAtLam (lenEntries gt) Zero (SLCons (RANom (CoRefl unitBody)) (actEAt (lenEntries gt) Zero sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)) sl) tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)) of

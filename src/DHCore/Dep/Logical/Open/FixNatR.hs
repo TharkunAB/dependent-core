@@ -12,7 +12,7 @@ module DHCore.Dep.Logical.Open.FixNatR (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNat (natCodes, skArrs (..))
+import DHCore.Dep.Logical.FixNat (SkelB (..), natCodes, skArrs (..))
 import DHCore.Dep.Logical.FixNatAct (actEAtFix, actTyAtTCon)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), NatDecl, lamsE (..), lamsLen (..), natCaseR (..), natFixR (..), shiftLamBs (..))
 import DHCore.Dep.Logical.NbE (DummyK, SubList (..), lenEntries (..))
@@ -38,7 +38,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | Open counterpart of the typed telescope relation for a retained case.
-type RetTelRedO :: Sig -> RoleTable -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> Expr -> Type
+type RetTelRedO :: Sig -> RoleTable -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> Expr -> Type
 data RetTelRedO sig rt bs sks skB g sl e where
     RTROLeaf ::
         (forall a. HasType sig g (actEAt (lenEntries g) Zero sl e) a -> Red0O sig rt skB g (actEAt (lenEntries g) Zero sl e)) ->
@@ -51,10 +51,10 @@ data RetTelRedO sig rt bs sks skB g sl e where
           Red0O sig rt sk g' u ->
           RetTelRedO sig rt bs sks skB g' (SLCons DummyK u (wkSL w sl)) e
         ) ->
-        RetTelRedO sig rt (MkLamB tm mp a : bs) (sk : sks) skB g sl e
+        RetTelRedO sig rt (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) skB g sl e
 
 -- | The telescope at a scrutinee that reaches zero, in any target world.
-type ZeroTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> Expr -> Expr -> Type
+type ZeroTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> Expr -> Expr -> Type
 type ZeroTelRO sig rt d bs sks skB g sl f cas =
     forall (w :: Wk) (g' :: List Entry) (u :: Expr) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
     World sig w g' g ->
@@ -67,7 +67,7 @@ type ZeroTelRO sig rt d bs sks skB g sl f cas =
 {- | The telescope at a successor. The hypothesis has the function's
 retained codomain instantiated with the actual predecessor.
 -}
-type SuccTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> Ty -> Expr -> Expr -> Type
+type SuccTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> Ty -> Expr -> Expr -> Type
 type SuccTelRO sig rt d bs sks skB g sl b f cas =
     forall (w :: Wk) (g' :: List Entry) (u :: Expr) (p :: Expr) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
     World sig w g' g ->
@@ -85,7 +85,7 @@ type SuccTelRO sig rt d bs sks skB g sl b f cas =
 {- | The telescope at a neutral scrutinee. Its leaf reflects a stuck
 retained case; the semantic induction does not recur at this leaf.
 -}
-type NeutralTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelTy -> SkelTy -> List Entry -> SubList -> Expr -> Expr -> Type
+type NeutralTelRO :: Sig -> RoleTable -> Nat -> List LamB -> List SkelB -> SkelTy -> List Entry -> SubList -> Expr -> Expr -> Type
 type NeutralTelRO sig rt d bs sks skB g sl f cas =
     forall (w :: Wk) (g' :: List Entry) (u :: Expr).
     World sig w g' g ->
@@ -101,12 +101,12 @@ beta steps. Each argument can arrive at an extended world.
 retLamsRedO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
-    foreach (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (g :: List Entry) (sl :: SubList) (body :: Expr) ->
+    foreach (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (g :: List Entry) (sl :: SubList) (body :: Expr) ->
     HasType sig g (actEAt (lenEntries g) Zero sl (lamsE bs body)) a ->
     RetTelRedO sig rt bs sks skB g sl body ->
     Red0O sig rt (skArrs sks skB) g (actEAt (lenEntries g) Zero sl (lamsE bs body))
 retLamsRedO _ _ _ [] _ _ _ _ _ dBody (RTROLeaf h) = h dBody
-retLamsRedO sig rt ws (MkLamB tm mp a : bs) (_ : sks) skB g sl body _ (RTROCons h) =
+retLamsRedO sig rt ws (MkLamB tm mp a : bs) (MkSkelB _ _ : sks) skB g sl body _ (RTROCons h) =
     case actEAtLam (lenEntries g) Zero sl tm mp a (lamsE bs body) of
         Refl -> case Is (ELam tm (actTyAt (lenEntries g) Zero sl mp) (actTyAt (lenEntries g) Zero sl a) (actEAt (lenEntries g) (Succ Zero) sl (lamsE bs body))) of
             Is lam ->
@@ -152,12 +152,12 @@ fixNatRedRO ::
     Lookup sig d (NatDecl m d) ->
     foreach (g :: List Entry) (sl :: SubList) ->
     foreach (a :: Ty) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (bs :: List LamB) (q :: Ty) (i :: Ty) (co :: Co) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (vis2 :: RetVis) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
-    foreach (tmA :: TermMode) (visA :: RetVis) (mpA :: Ty) (b :: Ty) (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (tmA :: TermMode) (visA :: RetVis) (mpA :: Ty) (b :: Ty) (sks :: List SkelB) (skB :: SkelTy) ->
     HasType sig g (actEAt (lenEntries g) Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s)) (actTyAt (lenEntries g) Zero sl (TPi tmA visA mpA (TCon d) b)) ->
     ZeroTelRO sig rt d (shiftLamBs (Succ Zero) bs) sks skB g sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) ->
     SuccTelRO sig rt d (shiftLamBs (Succ Zero) bs) sks skB g sl b (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) ->
     NeutralTelRO sig rt d (shiftLamBs (Succ Zero) bs) sks skB g sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) ->
-    Red0O sig rt (SKArr (SKCon d []) (skArrs sks skB)) g (actEAt (lenEntries g) Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s))
+    Red0O sig rt (SKArr tmA (SKCon d []) (skArrs sks skB)) g (actEAt (lenEntries g) Zero sl (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s))
 fixNatRedRO sig rt ws d m lNat g sl a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s tmA visA mpA b sks skB dF hZ hS hN =
     case Is (natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) of
         Is f -> case Is (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s) of

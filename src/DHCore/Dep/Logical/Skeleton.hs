@@ -29,6 +29,12 @@ module DHCore.Dep.Logical.Skeleton (
     declResCodes (..),
     primFromTag (..),
     primFromTagTag (..),
+    termModeFromTag (..),
+    termModeFromTagTag (..),
+    galtSkel (..),
+    altRSkel (..),
+    galtSkelBounded,
+    altRSkelBounded,
 
     -- * Basic list and parameter utilities
     lenSig (..),
@@ -294,6 +300,7 @@ import DHCore.Dep.Syntax (
     tConApp (..),
     tConSpine (..),
     tConSpineAcc (..),
+    termModeTag (..),
     tyArgs (..),
  )
 import DHCore.Dep.Typing (
@@ -354,7 +361,7 @@ from coercion erasure ('eraseTy'):
 
   * Index terms (@KTy a@), phantom datatype parameters ('RPhant'), matchability
     metadata, and retained visibility flags are erased.
-  * 'TArr' and 'TPi' share @UNode 1 Zero@ and map to 'SKArr'.
+  * 'TArr' and 'TPi' share @UNode 1 (termModeTag tm)@ and map to @SKArr tm@.
   * Strictly acyclic newtypes ('MkNewDecl') unfold using fuel @lenSig sig@
     and 'maskParamList', ignoring index and phantom parameters.
 
@@ -388,7 +395,7 @@ data SkelTy
     = SKMatch
     | SKMult
     | SKPrim PrimTy
-    | SKArr SkelTy SkelTy
+    | SKArr TermMode SkelTy SkelTy
     | SKBox SkelTy
     | SKCoArr SkelTy
     | SKCoArrR SkelTy
@@ -401,7 +408,7 @@ data OpenSkel
     | OSMatch
     | OSMult
     | OSPrim PrimTy
-    | OSArr OpenSkel OpenSkel
+    | OSArr TermMode OpenSkel OpenSkel
     | OSBox OpenSkel
     | OSCoArr OpenSkel
     | OSCoArrR OpenSkel
@@ -412,7 +419,7 @@ data OpenSkel
 data PosCode
     = PCBase Nat
     | PCSelf
-    | PCArr Nat PosCode
+    | PCArr TermMode Nat PosCode
     | PCBox PosCode
     | PCCoArr PosCode
     | PCCoArrR PosCode
@@ -441,6 +448,36 @@ primFromTagTag PFloat = Refl
 primFromTagTag PDouble = Refl
 primFromTagTag PByteArray = Refl
 primFromTagTag PUnit = Refl
+
+-- | Left inverse of 'termModeTag'.
+termModeFromTag :: Nat -> TermMode
+termModeFromTag Zero = ModeP
+termModeFromTag (Succ _) = ModeL
+
+-- | 'termModeFromTag' recovers every 'TermMode' from 'termModeTag'.
+termModeFromTagTag :: foreach (tm :: TermMode) -> termModeFromTag (termModeTag tm) :~: tm
+termModeFromTagTag ModeP = Refl
+termModeFromTagTag ModeL = Refl
+
+{- | Mark the outer @slots@ spine arrows of a case-alternative skeleton as
+callable ('ModeL') without modifying field or result skeletons.
+-}
+galtSkel :: List Slot -> SkelTy -> SkelTy
+galtSkel [] s = s
+galtSkel (SEx _ : slots) (SKBox b) = SKBox (galtSkel slots b)
+galtSkel (SEq _ : slots) (SKCoArr b) = SKCoArr (galtSkel slots b)
+galtSkel (SEqR _ : slots) (SKCoArrR b) = SKCoArrR (galtSkel slots b)
+galtSkel (SPrimField _ : slots) (SKArr _ a b) = SKArr ModeL a (galtSkel slots b)
+galtSkel (SField _ _ : slots) (SKArr _ a b) = SKArr ModeL a (galtSkel slots b)
+galtSkel _ s = s
+
+{- | Mark the outer retained-case field spine arrows as callable ('ModeL')
+without modifying field or result skeletons.
+-}
+altRSkel :: List Ty -> SkelTy -> SkelTy
+altRSkel [] (SKCoArr b) = SKCoArr b
+altRSkel (_ : fs) (SKArr _ a b) = SKArr ModeL a (altRSkel fs b)
+altRSkel _ s = s
 
 -- | Number of declarations in a signature.
 lenSig :: Sig -> Nat
@@ -565,14 +602,14 @@ skelUSpine sig rt fuel env (UTyApp f a) acc = skelUSpine sig rt fuel env f (skel
 skelUSpine _ _ _ _ _ _ = SKMatch
 
 -- | Helper matching the body binder of an arrow node in 'skelUWith'.
-skelUArrBind :: Sig -> RoleTable -> Nat -> List SkelTy -> U -> U -> SkelTy
-skelUArrBind sig rt fuel env a (UBind b) = SKArr (skelUWith sig rt fuel env a) (skelUWith sig rt fuel (SKMatch : env) b)
-skelUArrBind _ _ _ _ _ _ = SKMatch
+skelUArrBind :: Sig -> RoleTable -> Nat -> List SkelTy -> Nat -> U -> U -> SkelTy
+skelUArrBind sig rt fuel env datum a (UBind b) = SKArr (termModeFromTag datum) (skelUWith sig rt fuel env a) (skelUWith sig rt fuel (SKMatch : env) b)
+skelUArrBind _ _ _ _ _ _ _ = SKMatch
 
 -- | Helper matching the 5-argument list spine of an arrow node in 'skelUWith'.
-skelUNode1 :: Sig -> RoleTable -> Nat -> List SkelTy -> List U -> SkelTy
-skelUNode1 sig rt fuel env (_ : _ : _ : a : b : []) = skelUArrBind sig rt fuel env a b
-skelUNode1 _ _ _ _ _ = SKMatch
+skelUNode1 :: Sig -> RoleTable -> Nat -> List SkelTy -> Nat -> List U -> SkelTy
+skelUNode1 sig rt fuel env datum (_ : _ : _ : a : b : []) = skelUArrBind sig rt fuel env datum a b
+skelUNode1 _ _ _ _ _ _ = SKMatch
 
 -- | Helper matching the kind and body binder of an index-forall node in 'skelUWith'.
 skelUBoxBind :: Sig -> RoleTable -> Nat -> List SkelTy -> U -> U -> SkelTy
@@ -610,7 +647,7 @@ skelUWith :: Sig -> RoleTable -> Nat -> List SkelTy -> U -> SkelTy
 skelUWith _ _ _ env (UVar x) = nthSkel env x
 skelUWith sig rt fuel _ (UNode Zero d []) = skelUDeclApp sig rt fuel d []
 skelUWith sig rt fuel env (UTyApp f a) = skelUSpine sig rt fuel env f [skelUWith sig rt fuel env a]
-skelUWith sig rt fuel env (UNode (Succ Zero) _ as) = skelUNode1 sig rt fuel env as
+skelUWith sig rt fuel env (UNode (Succ Zero) datum as) = skelUNode1 sig rt fuel env datum as
 skelUWith sig rt fuel env (UNode (Succ (Succ Zero)) _ as) = skelUNode2 sig rt fuel env as
 skelUWith sig rt fuel env (UNode (Succ (Succ (Succ (Succ Zero)))) Zero as) = skelUNode4 sig rt fuel env as
 skelUWith _ _ _ _ (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) datum []) =
@@ -646,7 +683,7 @@ instOpenSkel args (OSParam k) = nthSkel args k
 instOpenSkel _ OSMatch = SKMatch
 instOpenSkel _ OSMult = SKMult
 instOpenSkel _ (OSPrim p) = SKPrim p
-instOpenSkel args (OSArr a b) = SKArr (instOpenSkel args a) (instOpenSkel args b)
+instOpenSkel args (OSArr tm a b) = SKArr tm (instOpenSkel args a) (instOpenSkel args b)
 instOpenSkel args (OSBox b) = SKBox (instOpenSkel args b)
 instOpenSkel args (OSCoArr b) = SKCoArr (instOpenSkel args b)
 instOpenSkel args (OSCoArrR b) = SKCoArrR (instOpenSkel args b)
@@ -661,7 +698,7 @@ instOpenSkels args (o : os) = instOpenSkel args o : instOpenSkels args os
 evalPosCode :: List SkelTy -> SkelTy -> PosCode -> SkelTy
 evalPosCode bases _ (PCBase n) = nthSkel bases n
 evalPosCode _ self PCSelf = self
-evalPosCode bases self (PCArr n cod) = SKArr (nthSkel bases n) (evalPosCode bases self cod)
+evalPosCode bases self (PCArr tm n cod) = SKArr tm (nthSkel bases n) (evalPosCode bases self cod)
 evalPosCode bases self (PCBox cod) = SKBox (evalPosCode bases self cod)
 evalPosCode bases self (PCCoArr cod) = SKCoArr (evalPosCode bases self cod)
 evalPosCode bases self (PCCoArrR cod) = SKCoArrR (evalPosCode bases self cod)
@@ -725,14 +762,14 @@ openSkelUSpine sig rt fuel env (UTyApp f a) acc =
 openSkelUSpine _ _ _ _ _ _ = OSMatch
 
 -- | Helper matching the body binder of an arrow node in 'openSkelUWith'.
-openSkelUArrBind :: Sig -> RoleTable -> Nat -> KeptParamEnv -> U -> U -> OpenSkel
-openSkelUArrBind sig rt fuel env a (UBind b) = OSArr (openSkelUWith sig rt fuel env a) (openSkelUWith sig rt fuel (OSMatch : env) b)
-openSkelUArrBind _ _ _ _ _ _ = OSMatch
+openSkelUArrBind :: Sig -> RoleTable -> Nat -> KeptParamEnv -> Nat -> U -> U -> OpenSkel
+openSkelUArrBind sig rt fuel env datum a (UBind b) = OSArr (termModeFromTag datum) (openSkelUWith sig rt fuel env a) (openSkelUWith sig rt fuel (OSMatch : env) b)
+openSkelUArrBind _ _ _ _ _ _ _ = OSMatch
 
 -- | Helper matching the 5-argument list spine of an arrow node in 'openSkelUWith'.
-openSkelUNode1 :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List U -> OpenSkel
-openSkelUNode1 sig rt fuel env (_ : _ : _ : a : b : []) = openSkelUArrBind sig rt fuel env a b
-openSkelUNode1 _ _ _ _ _ = OSMatch
+openSkelUNode1 :: Sig -> RoleTable -> Nat -> KeptParamEnv -> Nat -> List U -> OpenSkel
+openSkelUNode1 sig rt fuel env datum (_ : _ : _ : a : b : []) = openSkelUArrBind sig rt fuel env datum a b
+openSkelUNode1 _ _ _ _ _ _ = OSMatch
 
 -- | Helper matching the kind and body binder of an index-forall node in 'openSkelUWith'.
 openSkelUBoxBind :: Sig -> RoleTable -> Nat -> KeptParamEnv -> U -> U -> OpenSkel
@@ -770,7 +807,7 @@ openSkelUWith :: Sig -> RoleTable -> Nat -> KeptParamEnv -> U -> OpenSkel
 openSkelUWith _ _ _ env (UVar x) = nthOpenSkel env x
 openSkelUWith sig rt fuel _ (UNode Zero d []) = openSkelUDeclApp sig rt fuel d []
 openSkelUWith sig rt fuel env (UTyApp f a) = openSkelUSpine sig rt fuel env f [openSkelUWith sig rt fuel env a]
-openSkelUWith sig rt fuel env (UNode (Succ Zero) _ as) = openSkelUNode1 sig rt fuel env as
+openSkelUWith sig rt fuel env (UNode (Succ Zero) datum as) = openSkelUNode1 sig rt fuel env datum as
 openSkelUWith sig rt fuel env (UNode (Succ (Succ Zero)) _ as) = openSkelUNode2 sig rt fuel env as
 openSkelUWith sig rt fuel env (UNode (Succ (Succ (Succ (Succ Zero)))) Zero as) = openSkelUNode4 sig rt fuel env as
 openSkelUWith _ _ _ _ (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) datum []) =
@@ -858,8 +895,8 @@ declResCodes :: CompiledDecl -> List (List PosCode)
 declResCodes (MkCompiledDecl _ codes) = codes
 
 -- | Wrap a 'PosCompileRes' code in 'PCArr'.
-wrapPosArr :: Nat -> PosCompileRes -> PosCompileRes
-wrapPosArr n (MkPosCompileRes bases cod) = MkPosCompileRes bases (PCArr n cod)
+wrapPosArr :: TermMode -> Nat -> PosCompileRes -> PosCompileRes
+wrapPosArr tm n (MkPosCompileRes bases cod) = MkPosCompileRes bases (PCArr tm n cod)
 
 -- | Wrap a 'PosCompileRes' code in 'PCBox'.
 wrapPosBox :: PosCompileRes -> PosCompileRes
@@ -893,10 +930,10 @@ compilePosTySelf sig rt d env bases t False =
 compilePosTySpine :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List OpenSkel -> Ty -> ConSpine -> PosCompileRes
 compilePosTySpine sig rt d env bases t (IsConSpine d' _) =
     compilePosTySelf sig rt d env bases t (eqNat d' d)
-compilePosTySpine sig rt d env bases (TArr _ _ _ a b) NoConSpine =
-    wrapPosArr (lenOpenSkels bases) (compilePosTy sig rt d env (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
-compilePosTySpine sig rt d env bases (TPi _ _ _ a b) NoConSpine =
-    wrapPosArr (lenOpenSkels bases) (compilePosTy sig rt d (OSMatch : env) (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
+compilePosTySpine sig rt d env bases (TArr tm _ _ a b) NoConSpine =
+    wrapPosArr tm (lenOpenSkels bases) (compilePosTy sig rt d env (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
+compilePosTySpine sig rt d env bases (TPi tm _ _ a b) NoConSpine =
+    wrapPosArr tm (lenOpenSkels bases) (compilePosTy sig rt d (OSMatch : env) (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
 compilePosTySpine sig rt d env bases (TAll _ _ (KTy _) b) NoConSpine =
     wrapPosBox (compilePosTy sig rt d (OSMatch : env) bases b)
 compilePosTySpine sig rt d env bases (TCoArr _ _ b) NoConSpine =
@@ -978,7 +1015,7 @@ data DeclBoundSkel bound s where
     DBSKMatch :: DeclBoundSkel bound SKMatch
     DBSKMult :: DeclBoundSkel bound SKMult
     DBSKPrim :: DeclBoundSkel bound (SKPrim p)
-    DBSKArr :: DeclBoundSkel bound a -> DeclBoundSkel bound b -> DeclBoundSkel bound (SKArr a b)
+    DBSKArr :: DeclBoundSkel bound a -> DeclBoundSkel bound b -> DeclBoundSkel bound (SKArr tm a b)
     DBSKBox :: DeclBoundSkel bound b -> DeclBoundSkel bound (SKBox b)
     DBSKCoArr :: DeclBoundSkel bound b -> DeclBoundSkel bound (SKCoArr b)
     DBSKCoArrR :: DeclBoundSkel bound b -> DeclBoundSkel bound (SKCoArrR b)
@@ -990,6 +1027,83 @@ data DeclBoundSkels bound ss where
     DBSKNil :: DeclBoundSkels bound []
     DBSKCons :: DeclBoundSkel bound s -> DeclBoundSkels bound ss -> DeclBoundSkels bound (s : ss)
 
+-- | 'galtSkel' preserves declaration-boundedness of a skeleton.
+galtSkelBounded ::
+    foreach (slots :: List Slot) (s :: SkelTy) ->
+    DeclBoundSkel bound s ->
+    DeclBoundSkel bound (galtSkel slots s)
+galtSkelBounded [] _ d = d
+galtSkelBounded (SEx _ : slots) s d = case s of
+    SKBox b -> case d of DBSKBox db -> DBSKBox (galtSkelBounded slots b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKArr _ _ _ -> d
+    SKCoArr _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+galtSkelBounded (SEq _ : slots) s d = case s of
+    SKCoArr b -> case d of DBSKCoArr db -> DBSKCoArr (galtSkelBounded slots b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKArr _ _ _ -> d
+    SKBox _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+galtSkelBounded (SEqR _ : slots) s d = case s of
+    SKCoArrR b -> case d of DBSKCoArrR db -> DBSKCoArrR (galtSkelBounded slots b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKArr _ _ _ -> d
+    SKBox _ -> d
+    SKCoArr _ -> d
+    SKCon _ _ -> d
+galtSkelBounded (SSizeOrd _ _ _ _ : _) _ d = d
+galtSkelBounded (SPrimField _ : slots) s d = case s of
+    SKArr _ _ b -> case d of DBSKArr da db -> DBSKArr da (galtSkelBounded slots b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKBox _ -> d
+    SKCoArr _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+galtSkelBounded (SField _ _ : slots) s d = case s of
+    SKArr _ _ b -> case d of DBSKArr da db -> DBSKArr da (galtSkelBounded slots b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKBox _ -> d
+    SKCoArr _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+
+-- | 'altRSkel' preserves declaration-boundedness of a skeleton.
+altRSkelBounded ::
+    foreach (fs :: List Ty) (s :: SkelTy) ->
+    DeclBoundSkel bound s ->
+    DeclBoundSkel bound (altRSkel fs s)
+altRSkelBounded [] s d = case s of
+    SKCoArr _ -> d
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKArr _ _ _ -> d
+    SKBox _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+altRSkelBounded (_ : fs) s d = case s of
+    SKArr _ _ b -> case d of DBSKArr da db -> DBSKArr da (altRSkelBounded fs b db)
+    SKMatch -> d
+    SKMult -> d
+    SKPrim _ -> d
+    SKBox _ -> d
+    SKCoArr _ -> d
+    SKCoArrR _ -> d
+    SKCon _ _ -> d
+
 -- | Witness that every 'OSCon d'' inside an 'OpenSkel' satisfies @d' < bound@.
 type DeclBoundOpenSkel :: Nat -> OpenSkel -> Type
 data DeclBoundOpenSkel bound os where
@@ -1000,7 +1114,7 @@ data DeclBoundOpenSkel bound os where
     DBOSArr ::
         DeclBoundOpenSkel bound a ->
         DeclBoundOpenSkel bound b ->
-        DeclBoundOpenSkel bound (OSArr a b)
+        DeclBoundOpenSkel bound (OSArr tm a b)
     DBOSBox ::
         DeclBoundOpenSkel bound b ->
         DeclBoundOpenSkel bound (OSBox b)
@@ -1029,7 +1143,7 @@ type DeclBoundPosCode :: List OpenSkel -> PosCode -> Type
 data DeclBoundPosCode bases code where
     DBPCBase :: Lookup bases n os -> DeclBoundPosCode bases (PCBase n)
     DBPCSelf :: DeclBoundPosCode bases PCSelf
-    DBPCArr :: Lookup bases n os -> DeclBoundPosCode bases cod -> DeclBoundPosCode bases (PCArr n cod)
+    DBPCArr :: Lookup bases n os -> DeclBoundPosCode bases cod -> DeclBoundPosCode bases (PCArr tm n cod)
     DBPCBox :: DeclBoundPosCode bases cod -> DeclBoundPosCode bases (PCBox cod)
     DBPCCoArr :: DeclBoundPosCode bases cod -> DeclBoundPosCode bases (PCCoArr cod)
     DBPCCoArrR :: DeclBoundPosCode bases cod -> DeclBoundPosCode bases (PCCoArrR cod)
@@ -2645,7 +2759,7 @@ skelUWithDropShift sig rt f pre s post (UNode t d as) = case t of
             case skelUWithDropShift sig rt f pre s post a of
                 Refl -> case skelUWithDropShift sig rt f (SKMatch : pre) s post b of
                     Refl -> Refl
-        _ -> skelNodeNonArrDropShift sig rt f pre s post as
+        _ -> skelNodeNonArrDropShift @d sig rt f pre s post as
     Succ (Succ Zero) -> case as of
         _ : UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ Zero) _ : UBind b : [] ->
             case skelUWithDropShift sig rt f (SKMatch : pre) s post b of
@@ -4821,7 +4935,7 @@ openSkelUWithDropShift sig rt f pre s post (UNode t d as) = case t of
     Zero -> case as of
         [] -> Refl
         _ : _ -> Refl
-    Succ Zero -> openSkelNode1DropShift sig rt f pre s post as
+    Succ Zero -> openSkelNode1DropShift sig rt f pre s post d as
     Succ (Succ Zero) -> openSkelNode2DropShift sig rt f pre s post as
     Succ (Succ (Succ Zero)) -> Refl
     Succ (Succ (Succ (Succ Zero))) -> case d of
@@ -4851,15 +4965,15 @@ openSkelUWithDropShift sig rt f pre s post (UNode t d as) = case t of
 
 -- | Helper for 'openSkelUWithDropShift' on tag 1 ('openSkelUNode1').
 openSkelNode1DropShift ::
-    foreach (sig :: Sig) (rt :: RoleTable) (f :: Nat) (pre :: List OpenSkel) (s :: OpenSkel) (post :: List OpenSkel) (as :: List U) ->
-    openSkelUNode1 sig rt f (appendOpenSkels pre (s : post)) (shiftUs (lenOpenSkels pre) as)
-        :~: openSkelUNode1 sig rt f (appendOpenSkels pre post) as
-openSkelNode1DropShift _ _ _ _ _ _ [] = Refl
-openSkelNode1DropShift _ _ _ _ _ _ [_] = Refl
-openSkelNode1DropShift _ _ _ _ _ _ [_, _] = Refl
-openSkelNode1DropShift _ _ _ _ _ _ [_, _, _] = Refl
-openSkelNode1DropShift _ _ _ _ _ _ [_, _, _, _] = Refl
-openSkelNode1DropShift sig rt f pre s post [_, _, _, a, b] = case b of
+    foreach (sig :: Sig) (rt :: RoleTable) (f :: Nat) (pre :: List OpenSkel) (s :: OpenSkel) (post :: List OpenSkel) (d :: Nat) (as :: List U) ->
+    openSkelUNode1 sig rt f (appendOpenSkels pre (s : post)) d (shiftUs (lenOpenSkels pre) as)
+        :~: openSkelUNode1 sig rt f (appendOpenSkels pre post) d as
+openSkelNode1DropShift _ _ _ _ _ _ _ [] = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ [_] = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ [_, _] = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _] = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ [_, _, _, _] = Refl
+openSkelNode1DropShift sig rt f pre s post _ [_, _, _, a, b] = case b of
     UBind body -> case openSkelUWithDropShift sig rt f pre s post a of
         Refl -> case openSkelUWithDropShift sig rt f (OSMatch : pre) s post body of
             Refl -> Refl
@@ -4880,7 +4994,7 @@ openSkelNode1DropShift sig rt f pre s post [_, _, _, a, b] = case b of
     UFix _ -> Refl
     UTyApp _ _ -> Refl
     UNode _ _ _ -> Refl
-openSkelNode1DropShift _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+openSkelNode1DropShift _ _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'openSkelUWithDropShift' on tag 2 ('openSkelUNode2').
 openSkelNode2DropShift ::
@@ -5629,7 +5743,7 @@ instOpenSkelCommute sig rt f args env (UNode t d as) = case t of
     Zero -> case as of
         [] -> instOpenSkelDeclCommute sig rt f args d []
         _ : _ -> Refl
-    Succ Zero -> instOpenNode1Commute sig rt f args env as
+    Succ Zero -> instOpenNode1Commute sig rt f args env d as
     Succ (Succ Zero) -> instOpenNode2Commute sig rt f args env as
     Succ (Succ (Succ Zero)) -> Refl
     Succ (Succ (Succ (Succ Zero))) -> case d of
@@ -5659,14 +5773,14 @@ instOpenSkelCommute sig rt f args env (UNode t d as) = case t of
 
 -- | Helper for 'instOpenSkelCommute' on arrow nodes (tag 1).
 instOpenNode1Commute ::
-    foreach (sig :: Sig) (rt :: RoleTable) (f :: Nat) (args :: List SkelTy) (env :: KeptParamEnv) (as :: List U) ->
-    instOpenSkel args (openSkelUNode1 sig rt f env as) :~: skelUNode1 sig rt f (instOpenSkels args env) as
-instOpenNode1Commute _ _ _ _ _ [] = Refl
-instOpenNode1Commute _ _ _ _ _ [_] = Refl
-instOpenNode1Commute _ _ _ _ _ [_, _] = Refl
-instOpenNode1Commute _ _ _ _ _ [_, _, _] = Refl
-instOpenNode1Commute _ _ _ _ _ [_, _, _, _] = Refl
-instOpenNode1Commute sig rt f args env [_, _, _, a, b] = case b of
+    foreach (sig :: Sig) (rt :: RoleTable) (f :: Nat) (args :: List SkelTy) (env :: KeptParamEnv) (d :: Nat) (as :: List U) ->
+    instOpenSkel args (openSkelUNode1 sig rt f env d as) :~: skelUNode1 sig rt f (instOpenSkels args env) d as
+instOpenNode1Commute _ _ _ _ _ _ [] = Refl
+instOpenNode1Commute _ _ _ _ _ _ [_] = Refl
+instOpenNode1Commute _ _ _ _ _ _ [_, _] = Refl
+instOpenNode1Commute _ _ _ _ _ _ [_, _, _] = Refl
+instOpenNode1Commute _ _ _ _ _ _ [_, _, _, _] = Refl
+instOpenNode1Commute sig rt f args env _ [_, _, _, a, b] = case b of
     UBind body -> case instOpenSkelCommute sig rt f args env a of
         Refl -> case instOpenSkelCommute sig rt f args (OSMatch : env) body of
             Refl -> Refl
@@ -5687,7 +5801,7 @@ instOpenNode1Commute sig rt f args env [_, _, _, a, b] = case b of
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
     UFix _ -> Refl
-instOpenNode1Commute _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
+instOpenNode1Commute _ _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) = Refl
 
 -- | Helper for 'instOpenSkelCommute' on index-forall nodes (tag 2).
 instOpenNode2Commute ::
@@ -6138,7 +6252,7 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                         Refl -> case uniformSelfKeepEq sig rt outEnv [] ks (rolesOf rt d) ts0 tsRec pse vargs0 usa of
                                                             Refl -> Refl
         SPArr _ _ da spb -> case t of
-            TArr _ _ _ a b -> case hk of
+            TArr tm _ _ a b -> case hk of
                 KArrSolo{} -> case spb of
                     SPBase db -> case db of {}
                     SPSelf eqSp _ -> case eqSp of {}
@@ -6210,9 +6324,9 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                                             pse
                                                                             dkenv
                                                                             (appendBoundedOpen bases [openSkelUWith sig rt d kenv (eraseTy a)] dbases (DBOSCons (openSkelUWithBounded sig rt ls d d d kenv a (leRefl d) (leRefl d) dkenv da) DBOSNil)) of
-                                                                            Refl -> Refl
+                                                                            Refl -> case termModeFromTagTag tm of Refl -> Refl
         SPPi _ da spb -> case t of
-            TPi _ _ _ a b -> case hk of
+            TPi tm _ _ a b -> case hk of
                 KPi _ _ ka kb -> case rty of
                     RTPhant -> case rge of {}
                     RTDApp ld' rargs -> rtdAppNotConSpine Refl ld' rargs
@@ -6278,7 +6392,7 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                                     (PSENothing (shiftParamSkelEnv sig rt pse))
                                                                     (DBOSCons DBOSMatch dkenv)
                                                                     (appendBoundedOpen bases [openSkelUWith sig rt d kenv (eraseTy a)] dbases (DBOSCons (openSkelUWithBounded sig rt ls d d d kenv a (leRefl d) (leRefl d) dkenv da) DBOSNil)) of
-                                                                    Refl -> Refl
+                                                                    Refl -> case termModeFromTagTag tm of Refl -> Refl
         SPAllIdx _ _ spb -> case t of
             TAll _ _ (KTy _) b -> case hk of
                 KAll _ _ kb -> case rty of

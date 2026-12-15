@@ -53,8 +53,10 @@ module DHCore.Dep.Logical.NbE (
 
     -- * Closing substitutions
     SubList (..),
-    CloseSub (..),
-    SemHit (..),
+    CloseSubM (..),
+    CloseSub,
+    SemHitM (..),
+    SemHit,
     semHitToHit (..),
     semHitToLth (..),
     closeEAt (..),
@@ -73,6 +75,8 @@ module DHCore.Dep.Logical.NbE (
     lenEntries (..),
 
     -- * Semantic domain (Level 0 and Level 1)
+    ProgSem (..),
+    CallableMode (..),
     At,
     MatchVal (..),
     RedMatch,
@@ -81,7 +85,8 @@ module DHCore.Dep.Logical.NbE (
     PrimVal (..),
     RedPrim,
     ArrVal (..),
-    RedArr (..),
+    RedArrM (..),
+    RedArr,
     BoxVal (..),
     RedBox (..),
     CoArrVal (..),
@@ -89,15 +94,25 @@ module DHCore.Dep.Logical.NbE (
     CoArrRVal (..),
     RedCoArrR (..),
     ConVal (..),
-    InterpPos (..),
-    InterpFields (..),
-    MuData (..),
+    InterpPosM (..),
+    InterpPos,
+    InterpFieldsM (..),
+    InterpFields,
+    MuDataM (..),
+    MuData,
+    Red0M,
     Red0,
+    Red0ListM,
     Red0List,
     BareArrVal (..),
-    Red1 (..),
+    Red1M (..),
+    Red1,
+    RedAtM,
     RedAt,
+    red0ExpandM,
     red0Expand (..),
+    red0ToGAltSkel,
+    red0ToAltRSkel,
     CastStack (..),
     wrapCS (..),
     DummyK,
@@ -159,16 +174,24 @@ module DHCore.Dep.Logical.NbE (
     fieldStepsDropCast (..),
     toInterpPos (..),
     fromInterpPos,
+    red0NormM,
     red0Norm (..),
     red1Norm (..),
     red1Expand (..),
     applyCastNom (..),
     applyCastRep (..),
+    castClosedRed0UncondM,
+    allCastClosedRed0M,
     allCastClosedRed0 (..),
+    castClosedRed0M,
     castClosedRed0 (..),
+    elimRedArrM,
     elimRedArr (..),
+    elimRedBoxM,
     elimRedBox (..),
+    elimRedCoArrM,
     elimRedCoArr (..),
+    elimRedCoArrRM,
     elimRedCoArrR (..),
     skelUWithBounded (..),
     skel0BoundedAny (..),
@@ -191,7 +214,8 @@ module DHCore.Dep.Logical.NbE (
     closeLogicalKind (..),
     closeLogicalRuntime (..),
     closeTAtShift (..),
-    CloseVarRes (..),
+    CloseVarResM (..),
+    CloseVarRes,
     closeVar (..),
     closeKAtType (..),
     closeKAtTy (..),
@@ -252,11 +276,15 @@ module DHCore.Dep.Logical.NbE (
     closeRArgsAtConsNom (..),
     closeRArgsAtConsRep (..),
     closeBranchAt (..),
-    BareMuData (..),
+    BareMuDataM (..),
+    BareMuData,
     muDataBareAtConApp (..),
+    applyRedGAltM,
     applyRedGAlt (..),
     sameLenCloseFieldPis (..),
+    applyRedAltM,
     applyRedAlt (..),
+    redAtExpandM,
     redAtExpand (..),
     LitScrutStep (..),
     litScrutStep (..),
@@ -322,9 +350,13 @@ import DHCore.Dep.Logical.Skeleton (
     SkelTy (..),
     SlotsCodeMatch (..),
     ValidU (..),
+    altRSkel (..),
+    altRSkelBounded,
     declBases (..),
     declCodes (..),
     evalPosCode (..),
+    galtSkel (..),
+    galtSkelBounded,
     instOpenSkel (..),
     instOpenSkels (..),
     keepParamList (..),
@@ -354,6 +386,7 @@ import DHCore.Dep.Logical.Skeleton (
     skelUWith (..),
     skelUWithDropShift,
     skelUsWith (..),
+    termModeFromTagTag,
     validUConAppEq,
     validUSubst,
  )
@@ -967,14 +1000,43 @@ data ArrVal sig e lam where
     AVCastLam :: Is tm -> Is mp -> Is a -> Is b -> Is r0 -> ClosedSteps sig e (ECastR (ELam tm mp a b) r0) -> ArrVal sig e (ELam tm mp a b)
     AVCastLamR :: Is tm -> Is vis -> Is mp -> Is a -> Is b -> Is r0 -> ClosedSteps sig e (ECastR (ELamR tm vis mp a b) r0) -> ArrVal sig e (ELamR tm vis mp a b)
 
--- | Non-recursive Level-0 semantic predicate for 'SKArr'.
-type RedArr :: Sig -> (Expr -> Type) -> (Expr -> Type) -> Expr -> Type
-data RedArr sig pa pb e where
+{- | Arrow semantics for programmatic ('ModeP') arrows inside Level-0 and
+Level-1 reducibility:
+
+  * 'ProgCallable': mode-agnostic reference NbE ("DHCore.Dep.Logical.Fundamental"),
+    where every arrow (including 'ModeP') is callable.
+  * 'ProgOpaque': adjoint @%L@ NbE ("DHCore.Dep.Logical.ModeFundamental"),
+    where 'ModeP' arrows are opaque WHNF thunks ('RedThunk', 'R1ArrThunk',
+    'R1PiThunk') matching the suspended box terms @box_D@ of Dependent Adjoint
+    Logic (Aram Hăvărneanu, "Adjoint Logic", manuscript, December 2026,
+    Definition 9.6; cf. Benton 1994 LNL right adjoint).
+-}
+data ProgSem
+    = ProgCallable
+    | ProgOpaque
+    deriving (Eq, Show)
+
+-- | Witness that an arrow of termination mode @tm@ is callable under arrow semantics @ps@.
+type CallableMode :: ProgSem -> TermMode -> Type
+data CallableMode ps tm where
+    CallAny :: CallableMode ProgCallable tm
+    CallLogical :: CallableMode ProgOpaque ModeL
+
+-- | Non-recursive Level-0 semantic predicate for 'SKArr', parameterized by 'ProgSem' and 'TermMode'.
+type RedArrM :: ProgSem -> Sig -> TermMode -> (Expr -> Type) -> (Expr -> Type) -> Expr -> Type
+data RedArrM ps sig tm pa pb e where
     RedArr ::
         Is lam ->
         ArrVal sig e lam ->
         (forall (u :: Expr) (res :: Ty). Is u -> HasType sig [] (EApp lam u) res -> pa u -> pb (EApp lam u)) ->
-        RedArr sig pa pb e
+        RedArrM ps sig tm pa pb e
+    RedThunk ::
+        Is lam ->
+        ArrVal sig e lam ->
+        RedArrM ProgOpaque sig ModeP pa pb e
+
+-- | Mode-agnostic callable Level-0 arrow predicate alias.
+type RedArr sig tm = RedArrM ProgCallable sig tm
 
 -- | Value witness for 'SKBox' pointing to the underlying bare index-type lambda.
 type BoxVal :: Sig -> Expr -> Expr -> Type
@@ -1301,39 +1363,47 @@ castClosedPrim sig =
                 CastToRep ir st' -> PVCast il ir eq st'
         )
 
--- | Zero-premise cast closure for 'RedArr'.
-castClosedArr :: foreach (sig :: Sig) -> CastClosed sig (RedArr sig pa pb)
+-- | Apply a nominal cast to an 'ArrVal'.
+castArrValNom ::
+    foreach (sig :: Sig) (e :: Expr) (co :: Co) ->
+    ArrVal sig e lam ->
+    ArrVal sig (ECast e co) lam
+castArrValNom sig e co av = case av of
+    AVBareLam itm imp ia ib st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTBare (NCBLam itm imp ia ib)) of
+        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
+    AVBareLamR itm ivis imp ia ib st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTBare (NCBLamR itm ivis imp ia ib)) of
+        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
+    AVCastLam itm imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTCast ir0 (NCBLam itm imp ia ib)) of
+        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
+    AVCastLamR itm ivis imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTCast ir0 (NCBLamR itm ivis imp ia ib)) of
+        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
+
+-- | Apply a representational cast to an 'ArrVal'.
+castArrValRep ::
+    foreach (sig :: Sig) (e :: Expr) (rco :: RCo) ->
+    ArrVal sig e lam ->
+    ArrVal sig (ECastR e rco) lam
+castArrValRep sig e rco av = case av of
+    AVBareLam itm imp ia ib st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTBare (NCBLam itm imp ia ib)) of
+        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
+    AVBareLamR itm ivis imp ia ib st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTBare (NCBLamR itm ivis imp ia ib)) of
+        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
+    AVCastLam itm imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTCast ir0 (NCBLam itm imp ia ib)) of
+        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
+    AVCastLamR itm ivis imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTCast ir0 (NCBLamR itm ivis imp ia ib)) of
+        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
+
+-- | Zero-premise cast closure for 'RedArrM'.
+castClosedArr :: foreach (sig :: Sig) -> CastClosed sig (RedArrM ps sig tm pa pb)
 castClosedArr sig =
     CastClosed
-        ( \(Is e) (Is co) _ _ _ (RedArr lam av fn) ->
-            RedArr
-                lam
-                ( case av of
-                    AVBareLam itm imp ia ib st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTBare (NCBLam itm imp ia ib)) of
-                        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
-                    AVBareLamR itm ivis imp ia ib st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTBare (NCBLamR itm ivis imp ia ib)) of
-                        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
-                    AVCastLam itm imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTCast ir0 (NCBLam itm imp ia ib)) of
-                        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
-                    AVCastLamR itm ivis imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCNom co) st (NCTCast ir0 (NCBLamR itm ivis imp ia ib)) of
-                        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
-                )
-                fn
+        ( \(Is e) (Is co) _ _ _ r -> case r of
+            RedArr lam av fn -> RedArr lam (castArrValNom sig e co av) fn
+            RedThunk lam av -> RedThunk lam (castArrValNom sig e co av)
         )
-        ( \(Is e) (Is rco) _ _ _ (RedArr lam av fn) ->
-            RedArr
-                lam
-                ( case av of
-                    AVBareLam itm imp ia ib st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTBare (NCBLam itm imp ia ib)) of
-                        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
-                    AVBareLamR itm ivis imp ia ib st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTBare (NCBLamR itm ivis imp ia ib)) of
-                        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
-                    AVCastLam itm imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTCast ir0 (NCBLam itm imp ia ib)) of
-                        CastToRep ir st' -> AVCastLam itm imp ia ib ir st'
-                    AVCastLamR itm ivis imp ia ib ir0 st -> case replaceCastStack sig e CSNone (OCRep rco) st (NCTCast ir0 (NCBLamR itm ivis imp ia ib)) of
-                        CastToRep ir st' -> AVCastLamR itm ivis imp ia ib ir st'
-                )
-                fn
+        ( \(Is e) (Is rco) _ _ _ r -> case r of
+            RedArr lam av fn -> RedArr lam (castArrValRep sig e rco av) fn
+            RedThunk lam av -> RedThunk lam (castArrValRep sig e rco av)
         )
 
 -- | Zero-premise cast closure for 'RedBox'.
@@ -1424,9 +1494,10 @@ expandArrVal s (AVBareLamR itm ivis imp ia ib st) = AVBareLamR itm ivis imp ia i
 expandArrVal s (AVCastLam itm imp ia ib ir0 st) = AVCastLam itm imp ia ib ir0 (stepsTrans s st)
 expandArrVal s (AVCastLamR itm ivis imp ia ib ir0 st) = AVCastLamR itm ivis imp ia ib ir0 (stepsTrans s st)
 
--- | Covariant functoriality of 'RedArr' in its codomain.
-mapRedArr :: (forall x. pb1 x -> pb2 x) -> RedArr sig pa pb1 e -> RedArr sig pa pb2 e
+-- | Covariant functoriality of 'RedArrM' in its codomain.
+mapRedArr :: (forall x. pb1 x -> pb2 x) -> RedArrM ps sig tm pa pb1 e -> RedArrM ps sig tm pa pb2 e
 mapRedArr f (RedArr lam av fn) = RedArr lam av (\iu d pu -> f (fn iu d pu))
+mapRedArr _ (RedThunk lam av) = RedThunk lam av
 
 -- | Covariant functoriality of 'RedBox' in its codomain.
 mapRedBox :: (forall x. pb1 x -> pb2 x) -> RedBox sig pb1 e -> RedBox sig pb2 e
@@ -1484,52 +1555,67 @@ expandConVal s (CVBare ncs rdy) = CVBare (ncsTrans s ncs) rdy
 expandConVal s (CVNom e0 c0 cv0 ncs) = CVNom e0 c0 cv0 (ncsTrans s ncs)
 expandConVal s (CVRep e0 r0 cv0 ncs) = CVRep e0 r0 cv0 (ncsTrans s ncs)
 
--- | Strictly positive interpretation of one 'PosCode' field.
-type InterpPos :: Sig -> List (Expr -> Type) -> (Expr -> Type) -> PosCode -> Expr -> Type
-data InterpPos sig env self code e where
-    IPBase :: Is n -> At sig env n e -> InterpPos sig env self (PCBase n) e
-    IPSelf :: self e -> InterpPos sig env self PCSelf e
-    IPArr :: RedArr sig (At sig env n) (InterpPos sig env self cod) e -> InterpPos sig env self (PCArr n cod) e
-    IPBox :: RedBox sig (InterpPos sig env self cod) e -> InterpPos sig env self (PCBox cod) e
-    IPCoArr :: RedCoArr sig (InterpPos sig env self cod) e -> InterpPos sig env self (PCCoArr cod) e
-    IPCoArrR :: RedCoArrR sig (InterpPos sig env self cod) e -> InterpPos sig env self (PCCoArrR cod) e
+-- | Strictly positive interpretation of one 'PosCode' field, parameterized by 'ProgSem'.
+type InterpPosM :: ProgSem -> Sig -> List (Expr -> Type) -> (Expr -> Type) -> PosCode -> Expr -> Type
+data InterpPosM ps sig env self code e where
+    IPBase :: Is n -> At sig env n e -> InterpPosM ps sig env self (PCBase n) e
+    IPSelf :: self e -> InterpPosM ps sig env self PCSelf e
+    IPArr :: RedArrM ps sig tm (At sig env n) (InterpPosM ps sig env self cod) e -> InterpPosM ps sig env self (PCArr tm n cod) e
+    IPBox :: RedBox sig (InterpPosM ps sig env self cod) e -> InterpPosM ps sig env self (PCBox cod) e
+    IPCoArr :: RedCoArr sig (InterpPosM ps sig env self cod) e -> InterpPosM ps sig env self (PCCoArr cod) e
+    IPCoArrR :: RedCoArrR sig (InterpPosM ps sig env self cod) e -> InterpPosM ps sig env self (PCCoArrR cod) e
 
--- | Pointwise 'InterpPos' across a constructor's runtime fields.
-type InterpFields :: Sig -> List (Expr -> Type) -> (Expr -> Type) -> List PosCode -> List Expr -> Type
-data InterpFields sig env self codes es where
-    IFNil :: InterpFields sig env self [] []
+-- | Mode-agnostic callable 'InterpPos' alias.
+type InterpPos = InterpPosM ProgCallable
+
+-- | Pointwise 'InterpPosM' across a constructor's runtime fields.
+type InterpFieldsM :: ProgSem -> Sig -> List (Expr -> Type) -> (Expr -> Type) -> List PosCode -> List Expr -> Type
+data InterpFieldsM ps sig env self codes es where
+    IFNil :: InterpFieldsM ps sig env self [] []
     IFCons ::
-        InterpPos sig env self code e ->
-        InterpFields sig env self codes es ->
-        InterpFields sig env self (code : codes) (e : es)
+        InterpPosM ps sig env self code e ->
+        InterpFieldsM ps sig env self codes es ->
+        InterpFieldsM ps sig env self (code : codes) (e : es)
 
--- | Strictly positive inductive semantic domain for algebraic datatype @d@.
-type MuData :: Sig -> RoleTable -> Nat -> List (Expr -> Type) -> List (List PosCode) -> Expr -> Type
-data MuData sig rt d env codes e where
+-- | Mode-agnostic callable 'InterpFields' alias.
+type InterpFields = InterpFieldsM ProgCallable
+
+-- | Strictly positive inductive semantic domain for algebraic datatype @d@, parameterized by 'ProgSem'.
+type MuDataM :: ProgSem -> Sig -> RoleTable -> Nat -> List (Expr -> Type) -> List (List PosCode) -> Expr -> Type
+data MuDataM ps sig rt d env codes e where
     MkMuData ::
-        forall sig rt d env codes e.
+        forall ps sig rt d env codes e.
         foreach (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (conCodes :: List PosCode) ->
         Lookup codes j conCodes ->
         ConVal sig d e j ts ord xs kos es ->
-        InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-        MuData sig rt d env codes e
+        InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+        MuDataM ps sig rt d env codes e
 
--- | Closed saturated Level-0 reducibility predicate family driven by 'SkelTy'.
-type family Red0 (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: Expr -> Type where
-    Red0 sig _ SKMatch = RedMatch sig
-    Red0 sig _ SKMult = RedMult sig
-    Red0 sig _ (SKPrim p) = RedPrim sig p
-    Red0 sig rt (SKArr a b) = RedArr sig (Red0 sig rt a) (Red0 sig rt b)
-    Red0 sig rt (SKBox b) = RedBox sig (Red0 sig rt b)
-    Red0 sig rt (SKCoArr b) = RedCoArr sig (Red0 sig rt b)
-    Red0 sig rt (SKCoArrR b) = RedCoArrR sig (Red0 sig rt b)
-    Red0 sig rt (SKCon d args) =
-        MuData sig rt d (Red0List sig rt (instOpenSkels args (declBases sig rt d))) (declCodes sig rt d)
+-- | Mode-agnostic callable 'MuData' alias.
+type MuData = MuDataM ProgCallable
 
--- | Map 'Red0' over a list of 'SkelTy's.
-type family Red0List (sig :: Sig) (rt :: RoleTable) (ss :: List SkelTy) :: List (Expr -> Type) where
-    Red0List _ _ [] = []
-    Red0List sig rt (s : ss) = Red0 sig rt s : Red0List sig rt ss
+-- | Closed saturated Level-0 reducibility predicate family driven by 'SkelTy' and 'ProgSem'.
+type family Red0M (ps :: ProgSem) (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: Expr -> Type where
+    Red0M _ sig _ SKMatch = RedMatch sig
+    Red0M _ sig _ SKMult = RedMult sig
+    Red0M _ sig _ (SKPrim p) = RedPrim sig p
+    Red0M ps sig rt (SKArr tm a b) = RedArrM ps sig tm (Red0M ps sig rt a) (Red0M ps sig rt b)
+    Red0M ps sig rt (SKBox b) = RedBox sig (Red0M ps sig rt b)
+    Red0M ps sig rt (SKCoArr b) = RedCoArr sig (Red0M ps sig rt b)
+    Red0M ps sig rt (SKCoArrR b) = RedCoArrR sig (Red0M ps sig rt b)
+    Red0M ps sig rt (SKCon d args) =
+        MuDataM ps sig rt d (Red0ListM ps sig rt (instOpenSkels args (declBases sig rt d))) (declCodes sig rt d)
+
+-- | Mode-agnostic callable Level-0 reducibility alias.
+type Red0 = Red0M ProgCallable
+
+-- | Map 'Red0M' over a list of 'SkelTy's.
+type family Red0ListM (ps :: ProgSem) (sig :: Sig) (rt :: RoleTable) (ss :: List SkelTy) :: List (Expr -> Type) where
+    Red0ListM _ _ _ [] = []
+    Red0ListM ps sig rt (s : ss) = Red0M ps sig rt s : Red0ListM ps sig rt ss
+
+-- | Mode-agnostic callable 'Red0List' alias.
+type Red0List = Red0ListM ProgCallable
 
 -- | Bare lambda value witness for Level-1 non-dependent function types @TArr mf mp a b@.
 type BareArrVal :: Sig -> Expr -> Expr -> Type
@@ -1542,13 +1628,13 @@ bareToArrVal :: BareArrVal sig e lam -> ArrVal sig e lam
 bareToArrVal (BAVLam itm imp ia ib st) = AVBareLam itm imp ia ib st
 bareToArrVal (BAVLamR itm ivis imp ia ib st) = AVBareLamR itm ivis imp ia ib st
 
--- | Strictly positive Level-1 reducibility GADT layered strictly above 'Red0'.
-type Red1 :: Sig -> RoleTable -> Ty -> Expr -> Type
-data Red1 sig rt t e where
+-- | Strictly positive Level-1 reducibility GADT layered strictly above 'Red0M'.
+type Red1M :: ProgSem -> Sig -> RoleTable -> Ty -> Expr -> Type
+data Red1M ps sig rt t e where
     R1Base ::
         LogicalRuntimeType sig [] L0 t ->
-        Red0 sig rt (skel0 sig rt t) e ->
-        Red1 sig rt t e
+        Red0M ps sig rt (skel0 sig rt t) e ->
+        Red1M ps sig rt t e
     R1AllType ::
         Is tm ->
         Is body ->
@@ -1557,9 +1643,9 @@ data Red1 sig rt t e where
           Is u ->
           LogicalKind sig [] L0 u KType ->
           HasType sig [] (ETApp (ETLam tm KType body) u) res ->
-          Red1 sig rt (instTy b u) (ETApp (ETLam tm KType body) u)
+          Red1M ps sig rt (instTy b u) (ETApp (ETLam tm KType body) u)
         ) ->
-        Red1 sig rt (TAll tm mf KType b) e
+        Red1M ps sig rt (TAll tm mf KType b) e
     R1AllIdx ::
         Is tm ->
         Is body ->
@@ -1568,9 +1654,9 @@ data Red1 sig rt t e where
           Is t ->
           HasKind sig [] t (KTy a) ->
           HasType sig [] (ETApp (ETLam tm (KTy a) body) t) res ->
-          Red1 sig rt (instTy b t) (ETApp (ETLam tm (KTy a) body) t)
+          Red1M ps sig rt (instTy b t) (ETApp (ETLam tm (KTy a) body) t)
         ) ->
-        Red1 sig rt (TAll tm mf (KTy a) b) e
+        Red1M ps sig rt (TAll tm mf (KTy a) b) e
     R1Arr ::
         Is lam ->
         BareArrVal sig e lam ->
@@ -1578,10 +1664,15 @@ data Red1 sig rt t e where
         ( forall (u :: Expr) (res :: Ty).
           Is u ->
           HasType sig [] (EApp lam u) res ->
-          Red0 sig rt (skel0 sig rt a) u ->
-          Red1 sig rt b (EApp lam u)
+          Red0M ps sig rt (skel0 sig rt a) u ->
+          Red1M ps sig rt b (EApp lam u)
         ) ->
-        Red1 sig rt (TArr tm mf mp a b) e
+        Red1M ps sig rt (TArr tm mf mp a b) e
+    R1ArrThunk ::
+        Is lam ->
+        BareArrVal sig e lam ->
+        LogicalKind sig [] L0 a KType ->
+        Red1M ProgOpaque sig rt (TArr ModeP mf mp a b) e
     R1Pi ::
         Is tm ->
         Is body ->
@@ -1590,10 +1681,15 @@ data Red1 sig rt t e where
         ( forall (u :: Expr) (res :: Ty).
           Is u ->
           HasType sig [] (EApp (ELamR tm vis mp a body) u) res ->
-          Red0 sig rt (skel0 sig rt a) u ->
-          Red1 sig rt (instTm b u) (EApp (ELamR tm vis mp a body) u)
+          Red0M ps sig rt (skel0 sig rt a) u ->
+          Red1M ps sig rt (instTm b u) (EApp (ELamR tm vis mp a body) u)
         ) ->
-        Red1 sig rt (TPi tm vis mp a b) e
+        Red1M ps sig rt (TPi tm vis mp a b) e
+    R1PiThunk ::
+        Is body ->
+        ClosedSteps sig e (ELamR ModeP vis mp a body) ->
+        LogicalKind sig [] L0 a KType ->
+        Red1M ProgOpaque sig rt (TPi ModeP vis mp a b) e
     R1CoArr ::
         Is body ->
         ClosedSteps sig e (ECoLam t1 t2 body) ->
@@ -1601,9 +1697,9 @@ data Red1 sig rt t e where
           Is co ->
           CoHas sig [] co t1 t2 ->
           HasType sig [] (ECoApp (ECoLam t1 t2 body) co) res ->
-          Red1 sig rt (instCo b co) (ECoApp (ECoLam t1 t2 body) co)
+          Red1M ps sig rt (instCo b co) (ECoApp (ECoLam t1 t2 body) co)
         ) ->
-        Red1 sig rt (TCoArr t1 t2 b) e
+        Red1M ps sig rt (TCoArr t1 t2 b) e
     R1CoArrR ::
         Is body ->
         ClosedSteps sig e (ECoLamR t1 t2 body) ->
@@ -1611,22 +1707,28 @@ data Red1 sig rt t e where
           Is rco ->
           RCoHas sig [] rco t1 t2 ->
           HasType sig [] (ECoAppR (ECoLamR t1 t2 body) rco) res ->
-          Red1 sig rt (instRCo b rco) (ECoAppR (ECoLamR t1 t2 body) rco)
+          Red1M ps sig rt (instRCo b rco) (ECoAppR (ECoLamR t1 t2 body) rco)
         ) ->
-        Red1 sig rt (TCoArrR t1 t2 b) e
+        Red1M ps sig rt (TCoArrR t1 t2 b) e
 
--- | Unified reducibility predicate indexed by 'Level'.
-type family RedAt (sig :: Sig) (rt :: RoleTable) (lvl :: Level) (t :: Ty) :: Expr -> Type where
-    RedAt sig rt L0 t = Red0 sig rt (skel0 sig rt t)
-    RedAt sig rt L1 t = Red1 sig rt t
+-- | Mode-agnostic callable Level-1 reducibility alias.
+type Red1 = Red1M ProgCallable
 
--- | Looking up @s@ at index @n@ in @ss@ identifies @At sig (Red0List sig rt ss) n@ with @Red0 sig rt s@.
+-- | Unified reducibility predicate indexed by 'ProgSem' and 'Level'.
+type family RedAtM (ps :: ProgSem) (sig :: Sig) (rt :: RoleTable) (lvl :: Level) (t :: Ty) :: Expr -> Type where
+    RedAtM ps sig rt L0 t = Red0M ps sig rt (skel0 sig rt t)
+    RedAtM ps sig rt L1 t = Red1M ps sig rt t
+
+-- | Mode-agnostic callable 'RedAt' alias.
+type RedAt = RedAtM ProgCallable
+
+-- | Looking up @s@ at index @n@ in @ss@ identifies @At sig (Red0ListM ps sig rt ss) n@ with @Red0M ps sig rt s@.
 atRed0List ::
-    forall sig rt ss n s.
+    forall ps sig rt ss n s.
     Lookup ss n s ->
-    PredEq (At sig (Red0List sig rt ss) n) (Red0 sig rt s)
+    PredEq (At sig (Red0ListM ps sig rt ss) n) (Red0M ps sig rt s)
 atRed0List LHere = PredRefl
-atRed0List (LThere l) = atRed0List @sig @rt l
+atRed0List (LThere l) = atRed0List @ps @sig @rt l
 
 -- | 'instOpenSkels' preserves 'Lookup'.
 lookupInstOpenSkels ::
@@ -1641,49 +1743,84 @@ lookupIdx :: Lookup xs n x -> Is n
 lookupIdx LHere = Is Zero
 lookupIdx (LThere l) = case lookupIdx l of Is n -> Is (Succ n)
 
--- | Convert 'Red0' at @evalPosCode@ into 'InterpPos' (structural on 'DeclBoundPosCode').
+-- | Convert 'Red0M' at @evalPosCode@ into 'InterpPosM' (structural on 'DeclBoundPosCode').
 toInterpPos ::
+    forall ps code e.
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (args :: List SkelTy) ->
     DeclBoundPosCode (declBases sig rt d) code ->
-    Red0 sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e ->
-    InterpPos sig (Red0List sig rt (instOpenSkels args (declBases sig rt d))) (Red0 sig rt (SKCon d args)) code e
+    Red0M ps sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e ->
+    InterpPosM ps sig (Red0ListM ps sig rt (instOpenSkels args (declBases sig rt d))) (Red0M ps sig rt (SKCon d args)) code e
 toInterpPos sig rt d args (DBPCBase l) r =
     case lookupIdx l of
         Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
-            Refl -> case atRed0List @sig @rt (lookupInstOpenSkels args l) of
+            Refl -> case atRed0List @ps @sig @rt (lookupInstOpenSkels args l) of
                 PredRefl -> IPBase (Is n) r
 toInterpPos _ _ _ _ DBPCSelf r = IPSelf r
 toInterpPos sig rt d args (DBPCArr l dcod) r =
     case lookupIdx l of
         Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
-            Refl -> case atRed0List @sig @rt (lookupInstOpenSkels args l) of
-                PredRefl -> IPArr (mapRedArr (toInterpPos sig rt d args dcod) r)
-toInterpPos sig rt d args (DBPCBox dcod) r = IPBox (mapRedBox (toInterpPos sig rt d args dcod) r)
-toInterpPos sig rt d args (DBPCCoArr dcod) r = IPCoArr (mapRedCoArr (toInterpPos sig rt d args dcod) r)
-toInterpPos sig rt d args (DBPCCoArrR dcod) r = IPCoArrR (mapRedCoArrR (toInterpPos sig rt d args dcod) r)
+            Refl -> case atRed0List @ps @sig @rt (lookupInstOpenSkels args l) of
+                PredRefl -> IPArr (mapRedArr (toInterpPos @ps sig rt d args dcod) r)
+toInterpPos sig rt d args (DBPCBox dcod) r = IPBox (mapRedBox (toInterpPos @ps sig rt d args dcod) r)
+toInterpPos sig rt d args (DBPCCoArr dcod) r = IPCoArr (mapRedCoArr (toInterpPos @ps sig rt d args dcod) r)
+toInterpPos sig rt d args (DBPCCoArrR dcod) r = IPCoArrR (mapRedCoArrR (toInterpPos @ps sig rt d args dcod) r)
 
--- | Convert 'InterpPos' back into 'Red0' at @evalPosCode@ (structural on 'DeclBoundPosCode').
+-- | Convert 'InterpPosM' back into 'Red0M' at @evalPosCode@ (structural on 'DeclBoundPosCode').
 fromInterpPos ::
+    forall ps code e.
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (args :: List SkelTy) ->
     DeclBoundPosCode (declBases sig rt d) code ->
-    InterpPos sig (Red0List sig rt (instOpenSkels args (declBases sig rt d))) (Red0 sig rt (SKCon d args)) code e ->
-    Red0 sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e
+    InterpPosM ps sig (Red0ListM ps sig rt (instOpenSkels args (declBases sig rt d))) (Red0M ps sig rt (SKCon d args)) code e ->
+    Red0M ps sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e
 fromInterpPos sig rt d args (DBPCBase l) (IPBase _ r) =
     case lookupIdx l of
         Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
-            Refl -> case atRed0List @sig @rt (lookupInstOpenSkels args l) of
+            Refl -> case atRed0List @ps @sig @rt (lookupInstOpenSkels args l) of
                 PredRefl -> r
 fromInterpPos _ _ _ _ DBPCSelf (IPSelf r) = r
 fromInterpPos sig rt d args (DBPCArr l dcod) (IPArr r) =
     case lookupIdx l of
         Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
-            Refl -> case atRed0List @sig @rt (lookupInstOpenSkels args l) of
-                PredRefl -> mapRedArr (fromInterpPos sig rt d args dcod) r
-fromInterpPos sig rt d args (DBPCBox dcod) (IPBox r) = mapRedBox (fromInterpPos sig rt d args dcod) r
-fromInterpPos sig rt d args (DBPCCoArr dcod) (IPCoArr r) = mapRedCoArr (fromInterpPos sig rt d args dcod) r
-fromInterpPos sig rt d args (DBPCCoArrR dcod) (IPCoArrR r) = mapRedCoArrR (fromInterpPos sig rt d args dcod) r
+            Refl -> case atRed0List @ps @sig @rt (lookupInstOpenSkels args l) of
+                PredRefl -> mapRedArr (fromInterpPos @ps sig rt d args dcod) r
+fromInterpPos sig rt d args (DBPCBox dcod) (IPBox r) = mapRedBox (fromInterpPos @ps sig rt d args dcod) r
+fromInterpPos sig rt d args (DBPCCoArr dcod) (IPCoArr r) = mapRedCoArr (fromInterpPos @ps sig rt d args dcod) r
+fromInterpPos sig rt d args (DBPCCoArrR dcod) (IPCoArrR r) = mapRedCoArrR (fromInterpPos @ps sig rt d args dcod) r
 
--- | Normalization of any 'Red0' witness (structural on 'SkelTy').
+-- | Normalization of any 'Red0M' witness (structural on 'SkelTy').
+red0NormM ::
+    forall ps a.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    foreach (s :: SkelTy) (e :: Expr) ->
+    HasType sig [] e a ->
+    Red0M ps sig rt s e ->
+    NormalizesTo sig e
+red0NormM _ _ _ SKMatch _ _ (MVBare (Is m) st) = NormalizesTo (EMatch m) st VMatch
+red0NormM _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = NormalizesTo (ECastR (EMatch m) r0) st (VCastR CRVMatch)
+red0NormM _ _ _ SKMult _ _ (MLVOneBare st) = NormalizesTo EMultOne st VMultOne
+red0NormM _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = NormalizesTo (ECastR EMultOne r0) st (VCastR CRVMultOne)
+red0NormM _ _ _ SKMult _ _ (MLVManyBare st) = NormalizesTo EMultMany st VMultMany
+red0NormM _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = NormalizesTo (ECastR EMultMany r0) st (VCastR CRVMultMany)
+red0NormM _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = NormalizesTo (EMultMul p q) st VMultMul
+red0NormM _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = NormalizesTo (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
+red0NormM _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = NormalizesTo (ELit l) st VLit
+red0NormM _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = NormalizesTo (ECastR (ELit l) r0) st (VCastR CRVLit)
+red0NormM _ _ _ (SKArr _ _ _) _ _ (RedArr _ av _) = normArrVal av
+red0NormM _ _ _ (SKArr _ _ _) _ _ (RedThunk _ av) = normArrVal av
+red0NormM _ _ _ (SKBox _) _ _ (RedBox _ bv _) = case bv of
+    BVBare (Is tm) (Is a) (Is b) st -> NormalizesTo (ETLam tm (KTy a) b) st VTLam
+    BVCast (Is tm) (Is a) (Is b) (Is r0) st -> NormalizesTo (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
+red0NormM _ _ _ (SKCoArr _) _ _ (RedCoArr _ cv _) = case cv of
+    CAVBare (Is t1) (Is t2) (Is b) st -> NormalizesTo (ECoLam t1 t2 b) st VCoLam
+    CAVCast (Is t1) (Is t2) (Is b) (Is r0) st -> NormalizesTo (ECastR (ECoLam t1 t2 b) r0) st (VCastR (CRVLam LVCoLam))
+red0NormM _ _ _ (SKCoArrR _) _ _ (RedCoArrR _ cv _) = case cv of
+    CARBare (Is t1) (Is t2) (Is b) st -> NormalizesTo (ECoLamR t1 t2 b) st VCoLamR
+    CARCast (Is t1) (Is t2) (Is b) (Is r0) st -> NormalizesTo (ECastR (ECoLamR t1 t2 b) r0) st (VCastR (CRVLam LVCoLamR))
+red0NormM sig _ ws (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
+    forceConValNorm sig d ws CSNone e j ts ord xs kos es de cv
+
+-- | Normalization of any 'ProgCallable' 'Red0' witness.
 red0Norm ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
@@ -1691,78 +1828,71 @@ red0Norm ::
     HasType sig [] e a ->
     Red0 sig rt s e ->
     NormalizesTo sig e
-red0Norm _ _ _ SKMatch _ _ (MVBare (Is m) st) = NormalizesTo (EMatch m) st VMatch
-red0Norm _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = NormalizesTo (ECastR (EMatch m) r0) st (VCastR CRVMatch)
-red0Norm _ _ _ SKMult _ _ (MLVOneBare st) = NormalizesTo EMultOne st VMultOne
-red0Norm _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = NormalizesTo (ECastR EMultOne r0) st (VCastR CRVMultOne)
-red0Norm _ _ _ SKMult _ _ (MLVManyBare st) = NormalizesTo EMultMany st VMultMany
-red0Norm _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = NormalizesTo (ECastR EMultMany r0) st (VCastR CRVMultMany)
-red0Norm _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = NormalizesTo (EMultMul p q) st VMultMul
-red0Norm _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = NormalizesTo (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
-red0Norm _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = NormalizesTo (ELit l) st VLit
-red0Norm _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = NormalizesTo (ECastR (ELit l) r0) st (VCastR CRVLit)
-red0Norm _ _ _ (SKArr _ _) _ _ (RedArr _ av _) = normArrVal av
-red0Norm _ _ _ (SKBox _) _ _ (RedBox _ bv _) = case bv of
-    BVBare (Is tm) (Is a) (Is b) st -> NormalizesTo (ETLam tm (KTy a) b) st VTLam
-    BVCast (Is tm) (Is a) (Is b) (Is r0) st -> NormalizesTo (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
-red0Norm _ _ _ (SKCoArr _) _ _ (RedCoArr _ cv _) = case cv of
-    CAVBare (Is t1) (Is t2) (Is b) st -> NormalizesTo (ECoLam t1 t2 b) st VCoLam
-    CAVCast (Is t1) (Is t2) (Is b) (Is r0) st -> NormalizesTo (ECastR (ECoLam t1 t2 b) r0) st (VCastR (CRVLam LVCoLam))
-red0Norm _ _ _ (SKCoArrR _) _ _ (RedCoArrR _ cv _) = case cv of
-    CARBare (Is t1) (Is t2) (Is b) st -> NormalizesTo (ECoLamR t1 t2 b) st VCoLamR
-    CARCast (Is t1) (Is t2) (Is b) (Is r0) st -> NormalizesTo (ECastR (ECoLamR t1 t2 b) r0) st (VCastR (CRVLam LVCoLamR))
-red0Norm sig _ ws (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
-    forceConValNorm sig d ws CSNone e j ts ord xs kos es de cv
+red0Norm = red0NormM @ProgCallable
 
--- | Backward expansion of any 'Red0' witness along a non-cast trace (structural on 'SkelTy').
+-- | Backward expansion of any 'Red0M' witness along a non-cast trace (structural on 'SkelTy').
+red0ExpandM ::
+    forall ps e1 e2.
+    foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
+    ClosedNonCast sig e1 e2 ->
+    Red0M ps sig rt s e2 ->
+    Red0M ps sig rt s e1
+red0ExpandM _ _ SKMatch s (MVBare m st) = MVBare m (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMatch s (MVCast m r0 st) = MVCast m r0 (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVOneBare st) = MLVOneBare (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVOneCast r0 st) = MLVOneCast r0 (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVManyBare st) = MLVManyBare (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVManyCast r0 st) = MLVManyCast r0 (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVMulBare ip iq st) = MLVMulBare ip iq (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ SKMult s (MLVMulCast ip iq r0 st) = MLVMulCast ip iq r0 (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ (SKPrim _) s (PVBare l eq st) = PVBare l eq (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ (SKPrim _) s (PVCast l r0 eq st) = PVCast l r0 eq (stepsTrans (ncsToSteps s) st)
+red0ExpandM _ _ (SKArr _ _ _) s (RedArr lam av fn) = RedArr lam (expandArrVal (ncsToSteps s) av) fn
+red0ExpandM _ _ (SKArr _ _ _) s (RedThunk lam av) = RedThunk lam (expandArrVal (ncsToSteps s) av)
+red0ExpandM _ _ (SKBox _) s (RedBox lam bv fn) =
+    RedBox lam (case bv of BVBare itm ia ib st -> BVBare itm ia ib (stepsTrans (ncsToSteps s) st); BVCast itm ia ib ir0 st -> BVCast itm ia ib ir0 (stepsTrans (ncsToSteps s) st)) fn
+red0ExpandM _ _ (SKCoArr _) s (RedCoArr lam cv fn) =
+    RedCoArr lam (case cv of CAVBare it1 it2 ib st -> CAVBare it1 it2 ib (stepsTrans (ncsToSteps s) st); CAVCast it1 it2 ib ir0 st -> CAVCast it1 it2 ib ir0 (stepsTrans (ncsToSteps s) st)) fn
+red0ExpandM _ _ (SKCoArrR _) s (RedCoArrR lam cv fn) =
+    RedCoArrR lam (case cv of CARBare it1 it2 ib st -> CARBare it1 it2 ib (stepsTrans (ncsToSteps s) st); CARCast it1 it2 ib ir0 st -> CARCast it1 it2 ib ir0 (stepsTrans (ncsToSteps s) st)) fn
+red0ExpandM _ _ (SKCon _ _) s (MkMuData j ts ord xs kos es codes lcode cv ifields) =
+    MkMuData j ts ord xs kos es codes lcode (expandConVal s cv) ifields
+
+-- | Backward expansion of any 'ProgCallable' 'Red0' witness along a non-cast trace.
 red0Expand ::
     foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
     ClosedNonCast sig e1 e2 ->
     Red0 sig rt s e2 ->
     Red0 sig rt s e1
-red0Expand _ _ SKMatch s (MVBare m st) = MVBare m (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMatch s (MVCast m r0 st) = MVCast m r0 (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVOneBare st) = MLVOneBare (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVOneCast r0 st) = MLVOneCast r0 (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVManyBare st) = MLVManyBare (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVManyCast r0 st) = MLVManyCast r0 (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVMulBare ip iq st) = MLVMulBare ip iq (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ SKMult s (MLVMulCast ip iq r0 st) = MLVMulCast ip iq r0 (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ (SKPrim _) s (PVBare l eq st) = PVBare l eq (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ (SKPrim _) s (PVCast l r0 eq st) = PVCast l r0 eq (stepsTrans (ncsToSteps s) st)
-red0Expand _ _ (SKArr _ _) s (RedArr lam av fn) = RedArr lam (expandArrVal (ncsToSteps s) av) fn
-red0Expand _ _ (SKBox _) s (RedBox lam bv fn) =
-    RedBox lam (case bv of BVBare itm ia ib st -> BVBare itm ia ib (stepsTrans (ncsToSteps s) st); BVCast itm ia ib ir0 st -> BVCast itm ia ib ir0 (stepsTrans (ncsToSteps s) st)) fn
-red0Expand _ _ (SKCoArr _) s (RedCoArr lam cv fn) =
-    RedCoArr lam (case cv of CAVBare it1 it2 ib st -> CAVBare it1 it2 ib (stepsTrans (ncsToSteps s) st); CAVCast it1 it2 ib ir0 st -> CAVCast it1 it2 ib ir0 (stepsTrans (ncsToSteps s) st)) fn
-red0Expand _ _ (SKCoArrR _) s (RedCoArrR lam cv fn) =
-    RedCoArrR lam (case cv of CARBare it1 it2 ib st -> CARBare it1 it2 ib (stepsTrans (ncsToSteps s) st); CARCast it1 it2 ib ir0 st -> CARCast it1 it2 ib ir0 (stepsTrans (ncsToSteps s) st)) fn
-red0Expand _ _ (SKCon _ _) s (MkMuData j ts ord xs kos es codes lcode cv ifields) =
-    MkMuData j ts ord xs kos es codes lcode (expandConVal s cv) ifields
+red0Expand = red0ExpandM @ProgCallable
 
--- | Normalization of any 'Red1' witness.
+-- | Normalization of any 'Red1M' witness.
 red1Norm ::
+    forall ps a.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     foreach (t :: Ty) (e :: Expr) ->
     HasType sig [] e a ->
-    Red1 sig rt t e ->
+    Red1M ps sig rt t e ->
     NormalizesTo sig e
-red1Norm sig rt ws t e de (R1Base _ r0) = red0Norm sig rt ws (skel0 sig rt t) e de r0
+red1Norm sig rt ws t e de (R1Base _ r0) = red0NormM @ps sig rt ws (skel0 sig rt t) e de r0
 red1Norm _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = NormalizesTo (ETLam tm KType body) st VTLam
 red1Norm _ _ _ (TAll _ _ (KTy a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = NormalizesTo (ETLam tm (KTy a) body) st VTLam
 red1Norm _ _ _ _ _ _ (R1Arr _ bav _ _) = normArrVal (bareToArrVal bav)
+red1Norm _ _ _ _ _ _ (R1ArrThunk _ bav _) = normArrVal (bareToArrVal bav)
 red1Norm _ _ _ (TPi _ vis mp a _) _ _ (R1Pi (Is tm) (Is body) st _ _) = NormalizesTo (ELamR tm vis mp a body) st VLamR
+red1Norm _ _ _ (TPi ModeP vis mp a _) _ _ (R1PiThunk (Is body) st _) = NormalizesTo (ELamR ModeP vis mp a body) st VLamR
 red1Norm _ _ _ (TCoArr t1 t2 _) _ _ (R1CoArr (Is body) st _) = NormalizesTo (ECoLam t1 t2 body) st VCoLam
 red1Norm _ _ _ (TCoArrR t1 t2 _) _ _ (R1CoArrR (Is body) st _) = NormalizesTo (ECoLamR t1 t2 body) st VCoLamR
 
--- | Backward expansion of any 'Red1' witness along a non-cast trace.
+-- | Backward expansion of any 'Red1M' witness along a non-cast trace.
 red1Expand ::
+    forall ps e1 e2.
     foreach (sig :: Sig) (rt :: RoleTable) (t :: Ty) ->
     ClosedNonCast sig e1 e2 ->
-    Red1 sig rt t e2 ->
-    Red1 sig rt t e1
-red1Expand sig rt t s (R1Base lrt r0) = R1Base lrt (red0Expand sig rt (skel0 sig rt t) s r0)
+    Red1M ps sig rt t e2 ->
+    Red1M ps sig rt t e1
+red1Expand sig rt t s (R1Base lrt r0) = R1Base lrt (red0ExpandM @ps sig rt (skel0 sig rt t) s r0)
 red1Expand _ _ _ s (R1AllType itm ibody st fn) = R1AllType itm ibody (stepsTrans (ncsToSteps s) st) fn
 red1Expand _ _ _ s (R1AllIdx itm ibody st fn) = R1AllIdx itm ibody (stepsTrans (ncsToSteps s) st) fn
 red1Expand _ _ _ s (R1Arr ilam bav ka fn) =
@@ -1774,9 +1904,101 @@ red1Expand _ _ _ s (R1Arr ilam bav ka fn) =
         )
         ka
         fn
+red1Expand _ _ _ s (R1ArrThunk ilam bav ka) =
+    R1ArrThunk
+        ilam
+        ( case bav of
+            BAVLam itm imp ia ib st -> BAVLam itm imp ia ib (stepsTrans (ncsToSteps s) st)
+            BAVLamR itm ivis imp ia ib st -> BAVLamR itm ivis imp ia ib (stepsTrans (ncsToSteps s) st)
+        )
+        ka
 red1Expand _ _ _ s (R1Pi itm ibody st ka fn) = R1Pi itm ibody (stepsTrans (ncsToSteps s) st) ka fn
+red1Expand _ _ _ s (R1PiThunk ibody st ka) = R1PiThunk ibody (stepsTrans (ncsToSteps s) st) ka
 red1Expand _ _ _ s (R1CoArr ibody st fn) = R1CoArr ibody (stepsTrans (ncsToSteps s) st) fn
 red1Expand _ _ _ s (R1CoArrR ibody st fn) = R1CoArrR ibody (stepsTrans (ncsToSteps s) st) fn
+
+-- | Convert a 'ProgCallable' Level-0 reducibility witness across 'galtSkel'.
+red0ToGAltSkel ::
+    foreach (sig :: Sig) (rt :: RoleTable) (slots :: List Slot) (s :: SkelTy) ->
+    Red0 sig rt s e ->
+    Red0 sig rt (galtSkel slots s) e
+red0ToGAltSkel _ _ [] _ r = r
+red0ToGAltSkel sig rt (SEx _ : slots) s r = case s of
+    SKBox b -> case r of
+        RedBox lam bv fn -> RedBox lam bv (\it d -> red0ToGAltSkel sig rt slots b (fn it d))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKArr _ _ _ -> r
+    SKCoArr _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
+red0ToGAltSkel sig rt (SEq _ : slots) s r = case s of
+    SKCoArr b -> case r of
+        RedCoArr lam cv fn -> RedCoArr lam cv (\ic d -> red0ToGAltSkel sig rt slots b (fn ic d))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKArr _ _ _ -> r
+    SKBox _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
+red0ToGAltSkel sig rt (SEqR _ : slots) s r = case s of
+    SKCoArrR b -> case r of
+        RedCoArrR lam cv fn -> RedCoArrR lam cv (\ic d -> red0ToGAltSkel sig rt slots b (fn ic d))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKArr _ _ _ -> r
+    SKBox _ -> r
+    SKCoArr _ -> r
+    SKCon _ _ -> r
+red0ToGAltSkel _ _ (SSizeOrd _ _ _ _ : _) _ r = r
+red0ToGAltSkel sig rt (SPrimField _ : slots) s r = case s of
+    SKArr _ _ b -> case r of
+        RedArr lam av fn -> RedArr lam av (\iu d ru -> red0ToGAltSkel sig rt slots b (fn iu d ru))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKBox _ -> r
+    SKCoArr _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
+red0ToGAltSkel sig rt (SField _ _ : slots) s r = case s of
+    SKArr _ _ b -> case r of
+        RedArr lam av fn -> RedArr lam av (\iu d ru -> red0ToGAltSkel sig rt slots b (fn iu d ru))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKBox _ -> r
+    SKCoArr _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
+
+-- | Convert a 'ProgCallable' Level-0 reducibility witness across 'altRSkel'.
+red0ToAltRSkel ::
+    foreach (sig :: Sig) (rt :: RoleTable) (fs :: List Ty) (s :: SkelTy) ->
+    Red0 sig rt s e ->
+    Red0 sig rt (altRSkel fs s) e
+red0ToAltRSkel _ _ [] s r = case s of
+    SKCoArr _ -> r
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKArr _ _ _ -> r
+    SKBox _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
+red0ToAltRSkel sig rt (_ : fs) s r = case s of
+    SKArr _ _ b -> case r of
+        RedArr lam av fn -> RedArr lam av (\iu d ru -> red0ToAltRSkel sig rt fs b (fn iu d ru))
+    SKMatch -> r
+    SKMult -> r
+    SKPrim _ -> r
+    SKBox _ -> r
+    SKCoArr _ -> r
+    SKCoArrR _ -> r
+    SKCon _ _ -> r
 
 --------------------------------------------------------------------------------
 -- Section 4: CastClosed for MuData / Red0 and Level-0 eliminators
@@ -1785,8 +2007,8 @@ red1Expand _ _ _ s (R1CoArrR ibody st fn) = R1CoArrR ibody (stepsTrans (ncsToSte
 -- | Pointwise 'CastClosed' lookup function for a list of semantic predicates (no datatype wrapper).
 type AllCastClosed sig ps = forall (n :: Nat). Is n -> CastClosed sig (At sig ps n)
 
--- | Zero-premise cast closure for 'MuData' via fused 'CVNom'/'CVRep' layers.
-castClosedMu :: CastClosed sig (MuData sig rt d env codes)
+-- | Zero-premise cast closure for 'MuDataM' via fused 'CVNom'/'CVRep' layers.
+castClosedMu :: CastClosed sig (MuDataM ps sig rt d env codes)
 castClosedMu =
     CastClosed
         (\(Is e) (Is co) _ _ _ (MkMuData j ts ord xs kos es codes lcode cv ifields) -> MkMuData j ts ord xs kos es codes lcode (CVNom e co cv NCSRefl) ifields)
@@ -1823,8 +2045,8 @@ castClosedPosNom ::
     HasType sig [] e t1 ->
     CoHas sig [] co t1 t2 ->
     HasType sig [] (ECast e co) t2 ->
-    InterpPos sig env (MuData sig rt d env codes) code e ->
-    InterpPos sig env (MuData sig rt d env codes) code (ECast e co)
+    InterpPosM ps sig env (MuDataM ps sig rt d env codes) code e ->
+    InterpPosM ps sig env (MuDataM ps sig rt d env codes) code (ECast e co)
 castClosedPosNom _ _ _ _ acc e co de hco dcast (IPBase (Is n) r) =
     IPBase (Is n) (applyCastNom (acc (Is n)) e co de hco dcast r)
 castClosedPosNom _ _ _ _ _ e co de hco dcast (IPSelf mu) =
@@ -1843,8 +2065,8 @@ castClosedPosRep ::
     HasType sig [] e t1 ->
     RCoHas sig [] rco t1 t2 ->
     HasType sig [] (ECastR e rco) t2 ->
-    InterpPos sig env (MuData sig rt d env codes) code e ->
-    InterpPos sig env (MuData sig rt d env codes) code (ECastR e rco)
+    InterpPosM ps sig env (MuDataM ps sig rt d env codes) code e ->
+    InterpPosM ps sig env (MuDataM ps sig rt d env codes) code (ECastR e rco)
 castClosedPosRep _ _ _ _ acc e rco de hrco dcast (IPBase (Is n) r) =
     IPBase (Is n) (applyCastRep (acc (Is n)) e rco de hrco dcast r)
 castClosedPosRep _ _ _ _ _ e rco de hrco dcast (IPSelf mu) =
@@ -1893,8 +2115,8 @@ castPushFieldsNom ::
     SlotsOk sig [] slots xs kos es slotEnvOrig ->
     FieldsReady ELit (slotOrder slots) es ->
     SlotsOk sig [] slots xs' kos' (kpushEs slots c xs kos es) slotEnv ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes (kpushEs slots c xs kos es)
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes (kpushEs slots c xs kos es)
 castPushFieldsNom _ _ _ _ _ _ _ _ _ [] ok0 _ SlotsNil ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNil -> IFNil
@@ -1943,8 +2165,8 @@ castPushFieldsRep ::
     SlotsOk sig [] slots xsOrig kos es slotEnvOrig ->
     FieldsReady ELit (slotOrder slots) es ->
     SlotsOk sig [] slots xs' kos' (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0) slotEnv ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0)
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0)
 castPushFieldsRep _ _ _ _ _ _ _ _ _ _ _ _ _ [] ok0 _ SlotsNil ifields = case ok0 of
     SlotsNil -> case ifields of
         IFNil -> IFNil
@@ -2010,16 +2232,19 @@ data ForcedConVal sig d e j ts ord xs kos es where
         FieldsReady ELit ord es ->
         ForcedConVal sig d e j ts ord xs kos es
 
--- | Evaluated 'MuData' after forcing any fused cast stack into either a bare constructor or a 'CastRValue'.
-type ForcedMuData :: Sig -> RoleTable -> Nat -> List (Expr -> Type) -> List (List PosCode) -> Expr -> Type
-data ForcedMuData sig rt d env codes e where
+-- | Evaluated 'MuDataM' after forcing any fused cast stack into either a bare constructor or a 'CastRValue'.
+type ForcedMuDataM :: ProgSem -> Sig -> RoleTable -> Nat -> List (Expr -> Type) -> List (List PosCode) -> Expr -> Type
+data ForcedMuDataM ps sig rt d env codes e where
     MkForcedMuData ::
-        forall sig rt d env codes e.
+        forall ps sig rt d env codes e.
         foreach (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (conCodes :: List PosCode) ->
         Lookup codes j conCodes ->
         ForcedConVal sig d e j ts ord xs kos es ->
-        InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-        ForcedMuData sig rt d env codes e
+        InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+        ForcedMuDataM ps sig rt d env codes e
+
+-- | Mode-agnostic callable 'ForcedMuData' alias.
+type ForcedMuData = ForcedMuDataM ProgCallable
 
 -- | Prepend closed reduction steps to a 'ForcedConVal'.
 prependForcedConVal ::
@@ -2029,11 +2254,11 @@ prependForcedConVal ::
 prependForcedConVal s (FCVBare st rdy) = FCVBare (stepsTrans s st) rdy
 prependForcedConVal s (FCVCast r0 st crv rdy) = FCVCast r0 (stepsTrans s st) crv rdy
 
--- | Prepend closed reduction steps to a 'ForcedMuData'.
+-- | Prepend closed reduction steps to a 'ForcedMuDataM'.
 prependForcedMuData ::
     ClosedSteps sig e1 e2 ->
-    ForcedMuData sig rt d env codes e2 ->
-    ForcedMuData sig rt d env codes e1
+    ForcedMuDataM ps sig rt d env codes e2 ->
+    ForcedMuDataM ps sig rt d env codes e1
 prependForcedMuData s (MkForcedMuData j ts ord xs kos es conCodes lcode fcv ifields) =
     MkForcedMuData j ts ord xs kos es conCodes lcode (prependForcedConVal s fcv) ifields
 
@@ -2128,7 +2353,7 @@ castClosedMuNomPush ::
     HasType sig [] (ECast (ECon d j ts (slotOrder slots) xs kos es) co) t2 ->
     Lookup codes j conCodes ->
     FieldsReady ELit (slotOrder slots) es ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes es ->
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
     Step sig [] (ECast (ECon d j ts (slotOrder slots) xs kos es) co) eNext ->
     CoHas sig [] co u1 u2 ->
     tConSpine u2 :~: IsConSpine d ts' ->
@@ -2141,7 +2366,7 @@ castClosedMuNomPush ::
                 (kpushXs slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
                 (kpushKos slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
                 (kpushEs slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es) ->
-    ForcedMuData sig rt d env codes (ECast e co)
+    ForcedMuDataM ps sig rt d env codes (ECast e co)
 castClosedMuNomPush sig rt d ws acc _ co j ts ks _ slots xs kos es conCodes _ ld lcon stepsToCast dcastV0 lcode ready' ifields stPush hco eqPush eqNext =
     case coEnds sig [] co hco of
         Is2 _ u2 -> case isConSpineVal (tConSpine u2) eqPush of
@@ -2175,12 +2400,12 @@ castClosedMuRepPush ::
     HasType sig [] (ECastR (ECon d j ts ord xs kos es) rco) t2 ->
     Lookup codes j conCodes ->
     FieldsReady ELit ord es ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes es ->
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
     Step sig [] (ECastR (ECon d j ts ord xs kos es) rco) eNext ->
     RCoHas sig [] rco u1 u2 ->
     tConSpine u2 :~: IsConSpine d ts' ->
     eNext :~: ECon d j ts' ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es) ->
-    ForcedMuData sig rt d env codes (ECastR (ECon d j ts ord xs kos es) rco)
+    ForcedMuDataM ps sig rt d env codes (ECastR (ECon d j ts ord xs kos es) rco)
 castClosedMuRepPush sig rt d ws acc rco j ts ord xs kos es conCodes _ dcastR lcode ready' ifields stPush hrco eqPush eqNext =
     case rcoEnds sig [] rco hrco of
         Is2 _ u2 -> case isConSpineVal (tConSpine u2) eqPush of
@@ -2204,7 +2429,7 @@ castClosedMuRepPush sig rt d ws acc rco j ts ord xs kos es conCodes _ dcastR lco
                                                 (FCVBare (stepsSingle stPush) (readyPushEsOrdR ord j rco xs Zero kos es kos es ready'))
                                                 (castPushFieldsRep sig rt d ws acc j rco xs Zero kos es kos es slots ok0 ready' okNext ifields)
 
--- | Force an unpacked 'MuData' under a pending 'CastStack' (structural on 'ConVal').
+-- | Force an unpacked 'MuDataM' under a pending 'CastStack' (structural on 'ConVal').
 forceMuDataCV ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) ->
     WfSig sig ->
@@ -2213,8 +2438,8 @@ forceMuDataCV ::
     HasType sig [] (wrapCS cs e) t ->
     Lookup codes j conCodes ->
     ConVal sig d e j ts ord xs kos es ->
-    InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-    ForcedMuData sig rt d env codes (wrapCS cs e)
+    InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+    ForcedMuDataM ps sig rt d env codes (wrapCS cs e)
 forceMuDataCV sig rt d ws acc cs e j ts ord xs kos es conCodes de lcode (CVBare ncs ready) ifields = case cs of
     CSNone ->
         MkForcedMuData j ts ord xs kos es conCodes lcode (FCVBare (ncsToSteps ncs) ready) ifields
@@ -2282,40 +2507,65 @@ forceMuDataCV sig rt d ws acc cs e j ts ord xs kos es conCodes de lcode (CVRep e
             de0 = preserveSteps sig ws (ECastR e r1) (ECastR e0 (RCoTrans r0 r1)) de steps0
          in prependForcedMuData steps0 (forceMuDataCV sig rt d ws acc (CSRep (RCoTrans r0 r1)) e0 j ts ord xs kos es conCodes de0 lcode cv0 ifields)
 
--- | Force a 'MuData' under a pending 'CastStack'.
+-- | Force a 'MuDataM' under a pending 'CastStack'.
 forceMuData ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) ->
     WfSig sig ->
     AllCastClosed sig env ->
     foreach (cs :: CastStack) (e :: Expr) ->
     HasType sig [] (wrapCS cs e) t ->
-    MuData sig rt d env codes e ->
-    ForcedMuData sig rt d env codes (wrapCS cs e)
+    MuDataM ps sig rt d env codes e ->
+    ForcedMuDataM ps sig rt d env codes (wrapCS cs e)
 forceMuData sig rt d ws acc cs e de (MkMuData j ts ord xs kos es conCodes lcode cv ifields) =
     forceMuDataCV sig rt d ws acc cs e j ts ord xs kos es conCodes de lcode cv ifields
 
 -- | Every Level-0 skeleton predicate satisfies 'CastClosed' unconditionally.
+castClosedRed0UncondM ::
+    forall ps.
+    foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
+    CastClosed sig (Red0M ps sig rt s)
+castClosedRed0UncondM sig _ SKMatch = castClosedMatch sig
+castClosedRed0UncondM sig _ SKMult = castClosedMult sig
+castClosedRed0UncondM sig _ (SKPrim _) = castClosedPrim sig
+castClosedRed0UncondM sig _ (SKArr _ _ _) = castClosedArr sig
+castClosedRed0UncondM sig _ (SKBox _) = castClosedBox sig
+castClosedRed0UncondM sig _ (SKCoArr _) = castClosedCoArr sig
+castClosedRed0UncondM sig _ (SKCoArrR _) = castClosedCoArrR sig
+castClosedRed0UncondM _ _ (SKCon _ _) = castClosedMu
+
+-- | Every 'ProgCallable' Level-0 skeleton predicate satisfies 'CastClosed' unconditionally.
 castClosedRed0Uncond ::
     foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
     CastClosed sig (Red0 sig rt s)
-castClosedRed0Uncond sig _ SKMatch = castClosedMatch sig
-castClosedRed0Uncond sig _ SKMult = castClosedMult sig
-castClosedRed0Uncond sig _ (SKPrim _) = castClosedPrim sig
-castClosedRed0Uncond sig _ (SKArr _ _) = castClosedArr sig
-castClosedRed0Uncond sig _ (SKBox _) = castClosedBox sig
-castClosedRed0Uncond sig _ (SKCoArr _) = castClosedCoArr sig
-castClosedRed0Uncond sig _ (SKCoArrR _) = castClosedCoArrR sig
-castClosedRed0Uncond _ _ (SKCon _ _) = castClosedMu
+castClosedRed0Uncond = castClosedRed0UncondM @ProgCallable
 
--- | Pointwise 'CastClosed' for any 'Red0List' (structural on the list).
+-- | Pointwise 'CastClosed' for any 'Red0ListM' (structural on the list).
+allCastClosedRed0M ::
+    forall ps.
+    foreach (sig :: Sig) (rt :: RoleTable) (ss :: List SkelTy) ->
+    AllCastClosed sig (Red0ListM ps sig rt ss)
+allCastClosedRed0M sig _ [] _ = castClosedMatch sig
+allCastClosedRed0M sig rt (s : _) (Is Zero) = castClosedRed0UncondM @ps sig rt s
+allCastClosedRed0M sig rt (_ : ss) (Is (Succ n)) = allCastClosedRed0M @ps sig rt ss (Is n)
+
+-- | Pointwise 'CastClosed' for any 'ProgCallable' 'Red0List'.
 allCastClosedRed0 ::
     foreach (sig :: Sig) (rt :: RoleTable) (ss :: List SkelTy) ->
     AllCastClosed sig (Red0List sig rt ss)
-allCastClosedRed0 sig _ [] _ = castClosedMatch sig
-allCastClosedRed0 sig rt (s : _) (Is Zero) = castClosedRed0Uncond sig rt s
-allCastClosedRed0 sig rt (_ : ss) (Is (Succ n)) = allCastClosedRed0 sig rt ss (Is n)
+allCastClosedRed0 = allCastClosedRed0M @ProgCallable
 
 -- | Every declaration-bounded 'SkelTy' satisfies 'CastClosed'.
+castClosedRed0M ::
+    forall ps.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (s :: SkelTy) ->
+    DeclBoundSkel (lenSig sig) s ->
+    CastClosed sig (Red0M ps sig rt s)
+castClosedRed0M sig rt _ _ s _ = castClosedRed0UncondM @ps sig rt s
+
+-- | Every declaration-bounded 'ProgCallable' 'SkelTy' satisfies 'CastClosed'.
 castClosedRed0 ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
@@ -2323,10 +2573,45 @@ castClosedRed0 ::
     foreach (s :: SkelTy) ->
     DeclBoundSkel (lenSig sig) s ->
     CastClosed sig (Red0 sig rt s)
-castClosedRed0 sig rt _ _ s _ = castClosedRed0Uncond sig rt s
+castClosedRed0 = castClosedRed0M @ProgCallable
+
+-- | Eliminate a callable 'RedArrM' on a closed application @EApp f u@, pushing casts through 'SPushRApp'/'SPushRAppR'.
+elimRedArrM ::
+    forall ps tm res.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    CallableMode ps tm ->
+    foreach (sA :: SkelTy) (sB :: SkelTy) (f :: Expr) (u :: Expr) ->
+    DeclBoundSkel (lenSig sig) sA ->
+    DeclBoundSkel (lenSig sig) sB ->
+    HasType sig [] (EApp f u) res ->
+    Red0M ps sig rt (SKArr tm sA sB) f ->
+    Red0M ps sig rt sA u ->
+    Red0M ps sig rt sB (EApp f u)
+elimRedArrM _ _ _ _ cm _ _ _ _ _ _ _ (RedThunk _ _) _ = case cm of {}
+elimRedArrM sig rt ws ls _ sA sB f u dbA dbB dapp (RedArr lam av fn) ru =
+    case av of
+        AVBareLam (Is tm) (Is mp) (Is a) (Is b) st ->
+            let stepsL = stepsAppL st
+                dLamApp = preserveNcs sig ws (EApp f u) (EApp (ELam tm mp a b) u) dapp stepsL
+             in red0ExpandM @ps sig rt sB stepsL (fn (Is u) dLamApp ru)
+        AVBareLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st ->
+            let stepsL = stepsAppL st
+                dLamApp = preserveNcs sig ws (EApp f u) (EApp (ELamR tm vis mp a b) u) dapp stepsL
+             in red0ExpandM @ps sig rt sB stepsL (fn (Is u) dLamApp ru)
+        AVCastLam (Is tm) (Is mp) (Is a) (Is b) (Is r0) st ->
+            let stepsToPush = ncsTrans (stepsAppL st) (ncsSingle Refl SPushRApp)
+                dPushed = preserveNcs sig ws (EApp f u) (ECastR (EApp (ELam tm mp a b) (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) dapp stepsToPush
+             in elimPushedApp @ps sig rt ws ls sA sB (ELam tm mp a b) u r0 dbA dbB dPushed fn ru stepsToPush
+        AVCastLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) (Is r0) st ->
+            let stepsToPush = ncsTrans (stepsAppL st) (ncsSingle Refl SPushRAppR)
+                dPushed = preserveNcs sig ws (EApp f u) (ECastR (EApp (ELamR tm vis mp a b) (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) dapp stepsToPush
+             in elimPushedApp @ps sig rt ws ls sA sB (ELamR tm vis mp a b) u r0 dbA dbB dPushed fn ru stepsToPush
 
 -- | Eliminate 'RedArr' on a closed application @EApp f u@, pushing casts through 'SPushRApp'/'SPushRAppR'.
 elimRedArr ::
+    forall tm res.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
@@ -2334,30 +2619,14 @@ elimRedArr ::
     DeclBoundSkel (lenSig sig) sA ->
     DeclBoundSkel (lenSig sig) sB ->
     HasType sig [] (EApp f u) res ->
-    Red0 sig rt (SKArr sA sB) f ->
+    Red0 sig rt (SKArr tm sA sB) f ->
     Red0 sig rt sA u ->
     Red0 sig rt sB (EApp f u)
-elimRedArr sig rt ws ls sA sB f u dbA dbB dapp (RedArr lam av fn) ru =
-    case av of
-        AVBareLam (Is tm) (Is mp) (Is a) (Is b) st ->
-            let stepsL = stepsAppL st
-                dLamApp = preserveNcs sig ws (EApp f u) (EApp (ELam tm mp a b) u) dapp stepsL
-             in red0Expand sig rt sB stepsL (fn (Is u) dLamApp ru)
-        AVBareLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st ->
-            let stepsL = stepsAppL st
-                dLamApp = preserveNcs sig ws (EApp f u) (EApp (ELamR tm vis mp a b) u) dapp stepsL
-             in red0Expand sig rt sB stepsL (fn (Is u) dLamApp ru)
-        AVCastLam (Is tm) (Is mp) (Is a) (Is b) (Is r0) st ->
-            let stepsToPush = ncsTrans (stepsAppL st) (ncsSingle Refl SPushRApp)
-                dPushed = preserveNcs sig ws (EApp f u) (ECastR (EApp (ELam tm mp a b) (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) dapp stepsToPush
-             in elimPushedApp sig rt ws ls sA sB (ELam tm mp a b) u r0 dbA dbB dPushed fn ru stepsToPush
-        AVCastLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) (Is r0) st ->
-            let stepsToPush = ncsTrans (stepsAppL st) (ncsSingle Refl SPushRAppR)
-                dPushed = preserveNcs sig ws (EApp f u) (ECastR (EApp (ELamR tm vis mp a b) (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) dapp stepsToPush
-             in elimPushedApp sig rt ws ls sA sB (ELamR tm vis mp a b) u r0 dbA dbB dPushed fn ru stepsToPush
+elimRedArr sig rt ws ls = elimRedArrM sig rt ws ls CallAny
 
 -- | Shared helper extracting cast evidence from a pushed function application @ECastR (EApp lam (ECastR u _)) _@.
 elimPushedApp ::
+    forall ps res orig.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
@@ -2365,10 +2634,10 @@ elimPushedApp ::
     DeclBoundSkel (lenSig sig) sA ->
     DeclBoundSkel (lenSig sig) sB ->
     HasType sig [] (ECastR (EApp lam (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) res ->
-    (forall (x :: Expr) (r :: Ty). Is x -> HasType sig [] (EApp lam x) r -> Red0 sig rt sA x -> Red0 sig rt sB (EApp lam x)) ->
-    Red0 sig rt sA u ->
+    (forall (x :: Expr) (r :: Ty). Is x -> HasType sig [] (EApp lam x) r -> Red0M ps sig rt sA x -> Red0M ps sig rt sB (EApp lam x)) ->
+    Red0M ps sig rt sA u ->
     ClosedNonCast sig orig (ECastR (EApp lam (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) ->
-    Red0 sig rt sB orig
+    Red0M ps sig rt sB orig
 elimPushedApp sig rt ws ls sA sB lam u r0 dbA dbB dPushed fn ru stepsToPush =
     case repCastTyping dPushed of
         RepCastTyping dInner hrcoRes -> elimPushedAppInner sig rt ws ls sA sB lam u r0 dbA dbB dInner hrcoRes dPushed fn ru stepsToPush
@@ -2383,37 +2652,38 @@ elimPushedApp sig rt ws ls sA sB lam u r0 dbA dbB dPushed fn ru stepsToPush =
         HasType sig' [] (EApp lam' (ECastR u' (RCoSym (RCoFunDom r0')))) res1 ->
         RCoHas sig' [] (RCoFunInst r0' u') res1 res2 ->
         HasType sig' [] (ECastR (EApp lam' (ECastR u' (RCoSym (RCoFunDom r0')))) (RCoFunInst r0' u')) res2 ->
-        (forall (x :: Expr) (r :: Ty). Is x -> HasType sig' [] (EApp lam' x) r -> Red0 sig' rt' sA' x -> Red0 sig' rt' sB' (EApp lam' x)) ->
-        Red0 sig' rt' sA' u' ->
+        (forall (x :: Expr) (r :: Ty). Is x -> HasType sig' [] (EApp lam' x) r -> Red0M ps sig' rt' sA' x -> Red0M ps sig' rt' sB' (EApp lam' x)) ->
+        Red0M ps sig' rt' sA' u' ->
         ClosedNonCast sig' orig' (ECastR (EApp lam' (ECastR u' (RCoSym (RCoFunDom r0')))) (RCoFunInst r0' u')) ->
-        Red0 sig' rt' sB' orig'
+        Red0M ps sig' rt' sB' orig'
     elimPushedAppInner sig' rt' ws' ls' sA' sB' lam' u' r0' dbA' dbB' dInner hrcoRes dP fn' ru' steps' =
-        let castArg :: HasType sig' [] (ECastR u' (RCoSym (RCoFunDom r0'))) dom -> Red0 sig' rt' sA' (ECastR u' (RCoSym (RCoFunDom r0')))
+        let castArg :: HasType sig' [] (ECastR u' (RCoSym (RCoFunDom r0'))) dom -> Red0M ps sig' rt' sA' (ECastR u' (RCoSym (RCoFunDom r0')))
             castArg duCast = case repCastTyping duCast of
-                RepCastTyping du hrcoDom -> applyCastRep (castClosedRed0 sig' rt' ws' ls' sA' dbA') u' (RCoSym (RCoFunDom r0')) du hrcoDom duCast ru'
+                RepCastTyping du hrcoDom -> applyCastRep (castClosedRed0M @ps sig' rt' ws' ls' sA' dbA') u' (RCoSym (RCoFunDom r0')) du hrcoDom duCast ru'
             ruCast' = case dInner of
                 TyApp _ duCast -> castArg duCast
                 TyAppR _ duCast -> castArg duCast
             rbInner = fn' (Is (ECastR u' (RCoSym (RCoFunDom r0')))) dInner ruCast'
-            rbPushed = applyCastRep (castClosedRed0 sig' rt' ws' ls' sB' dbB') (EApp lam' (ECastR u' (RCoSym (RCoFunDom r0')))) (RCoFunInst r0' u') dInner hrcoRes dP rbInner
-         in red0Expand sig' rt' sB' steps' rbPushed
+            rbPushed = applyCastRep (castClosedRed0M @ps sig' rt' ws' ls' sB' dbB') (EApp lam' (ECastR u' (RCoSym (RCoFunDom r0')))) (RCoFunInst r0' u') dInner hrcoRes dP rbInner
+         in red0ExpandM @ps sig' rt' sB' steps' rbPushed
 
 -- | Eliminate 'RedBox' on a closed index-type application @ETApp f t@.
-elimRedBox ::
+elimRedBoxM ::
+    forall ps res.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
     foreach (sB :: SkelTy) (f :: Expr) (t :: Ty) ->
     DeclBoundSkel (lenSig sig) sB ->
     HasType sig [] (ETApp f t) res ->
-    Red0 sig rt (SKBox sB) f ->
-    Red0 sig rt sB (ETApp f t)
-elimRedBox sig rt ws ls sB f t dbB dtapp (RedBox _ bv fn) =
+    Red0M ps sig rt (SKBox sB) f ->
+    Red0M ps sig rt sB (ETApp f t)
+elimRedBoxM sig rt ws ls sB f t dbB dtapp (RedBox _ bv fn) =
     case bv of
         BVBare (Is tm) (Is a) (Is b) st ->
             let stepsL = stepsTAppL st
                 dLam = preserveNcs sig ws (ETApp f t) (ETApp (ETLam tm (KTy a) b) t) dtapp stepsL
-             in red0Expand sig rt sB stepsL (fn (Is t) dLam)
+             in red0ExpandM @ps sig rt sB stepsL (fn (Is t) dLam)
         BVCast (Is tm) (Is a) (Is b) (Is r0) st ->
             let stepsL = stepsTAppL st
                 dCastApp = preserveNcs sig ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp stepsL
@@ -2427,14 +2697,55 @@ elimRedBox sig rt ws ls sB f t dbB dtapp (RedBox _ bv fn) =
                                 dPushed = preserveNcs sig ws (ETApp f t) (ECastR (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t)) dtapp stepsToPush
                              in case repCastTyping dPushed of
                                     RepCastTyping dInner hrcoRes ->
-                                        red0Expand
+                                        red0ExpandM @ps
                                             sig
                                             rt
                                             sB
                                             stepsToPush
-                                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
+                                            (applyCastRep (castClosedRed0M @ps sig rt ws ls sB dbB) (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
+
+-- | Eliminate 'ProgCallable' 'RedBox' on a closed index-type application @ETApp f t@.
+elimRedBox ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (sB :: SkelTy) (f :: Expr) (t :: Ty) ->
+    DeclBoundSkel (lenSig sig) sB ->
+    HasType sig [] (ETApp f t) res ->
+    Red0 sig rt (SKBox sB) f ->
+    Red0 sig rt sB (ETApp f t)
+elimRedBox = elimRedBoxM @ProgCallable
 
 -- | Eliminate 'RedCoArr' on a closed nominal coercion application @ECoApp f co@.
+elimRedCoArrM ::
+    forall ps res.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (sB :: SkelTy) (f :: Expr) (co :: Co) ->
+    DeclBoundSkel (lenSig sig) sB ->
+    HasType sig [] (ECoApp f co) res ->
+    Red0M ps sig rt (SKCoArr sB) f ->
+    Red0M ps sig rt sB (ECoApp f co)
+elimRedCoArrM sig rt ws ls sB f co dbB dcoapp (RedCoArr _ cv fn) =
+    case cv of
+        CAVBare (Is t1) (Is t2) (Is b) st ->
+            let stepsL = stepsCoAppL st
+                dLam = preserveNcs sig ws (ECoApp f co) (ECoApp (ECoLam t1 t2 b) co) dcoapp stepsL
+             in red0ExpandM @ps sig rt sB stepsL (fn (Is co) dLam)
+        CAVCast (Is t1) (Is t2) (Is b) (Is r0) st ->
+            let stepsToPush = ncsTrans (stepsCoAppL st) (ncsSingle Refl SPushRCoApp)
+                dPushed = preserveNcs sig ws (ECoApp f co) (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co)) dcoapp stepsToPush
+             in case repCastTyping dPushed of
+                    RepCastTyping dInner hrcoRes ->
+                        red0ExpandM @ps
+                            sig
+                            rt
+                            sB
+                            stepsToPush
+                            (applyCastRep (castClosedRed0M @ps sig rt ws ls sB dbB) (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co) dInner hrcoRes dPushed (fn (Is (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) dInner))
+
+-- | Eliminate 'ProgCallable' 'RedCoArr' on a closed nominal coercion application @ECoApp f co@.
 elimRedCoArr ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
@@ -2444,25 +2755,38 @@ elimRedCoArr ::
     HasType sig [] (ECoApp f co) res ->
     Red0 sig rt (SKCoArr sB) f ->
     Red0 sig rt sB (ECoApp f co)
-elimRedCoArr sig rt ws ls sB f co dbB dcoapp (RedCoArr _ cv fn) =
+elimRedCoArr = elimRedCoArrM @ProgCallable
+
+-- | Eliminate 'RedCoArrR' on a closed representational coercion application @ECoAppR f rco@.
+elimRedCoArrRM ::
+    forall ps res.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (sB :: SkelTy) (f :: Expr) (rco :: RCo) ->
+    DeclBoundSkel (lenSig sig) sB ->
+    HasType sig [] (ECoAppR f rco) res ->
+    Red0M ps sig rt (SKCoArrR sB) f ->
+    Red0M ps sig rt sB (ECoAppR f rco)
+elimRedCoArrRM sig rt ws ls sB f rco dbB dcoapp (RedCoArrR _ cv fn) =
     case cv of
-        CAVBare (Is t1) (Is t2) (Is b) st ->
-            let stepsL = stepsCoAppL st
-                dLam = preserveNcs sig ws (ECoApp f co) (ECoApp (ECoLam t1 t2 b) co) dcoapp stepsL
-             in red0Expand sig rt sB stepsL (fn (Is co) dLam)
-        CAVCast (Is t1) (Is t2) (Is b) (Is r0) st ->
-            let stepsToPush = ncsTrans (stepsCoAppL st) (ncsSingle Refl SPushRCoApp)
-                dPushed = preserveNcs sig ws (ECoApp f co) (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co)) dcoapp stepsToPush
+        CARBare (Is t1) (Is t2) (Is b) st ->
+            let stepsL = stepsCoAppRL st
+                dLam = preserveNcs sig ws (ECoAppR f rco) (ECoAppR (ECoLamR t1 t2 b) rco) dcoapp stepsL
+             in red0ExpandM @ps sig rt sB stepsL (fn (Is rco) dLam)
+        CARCast (Is t1) (Is t2) (Is b) (Is r0) st ->
+            let stepsToPush = ncsTrans (stepsCoAppRL st) (ncsSingle Refl SPushRCoAppR)
+                dPushed = preserveNcs sig ws (ECoAppR f rco) (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco)) dcoapp stepsToPush
              in case repCastTyping dPushed of
                     RepCastTyping dInner hrcoRes ->
-                        red0Expand
+                        red0ExpandM @ps
                             sig
                             rt
                             sB
                             stepsToPush
-                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co) dInner hrcoRes dPushed (fn (Is (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) dInner))
+                            (applyCastRep (castClosedRed0M @ps sig rt ws ls sB dbB) (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco) dInner hrcoRes dPushed (fn (Is (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) dInner))
 
--- | Eliminate 'RedCoArrR' on a closed representational coercion application @ECoAppR f rco@.
+-- | Eliminate 'ProgCallable' 'RedCoArrR' on a closed representational coercion application @ECoAppR f rco@.
 elimRedCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
@@ -2472,23 +2796,7 @@ elimRedCoArrR ::
     HasType sig [] (ECoAppR f rco) res ->
     Red0 sig rt (SKCoArrR sB) f ->
     Red0 sig rt sB (ECoAppR f rco)
-elimRedCoArrR sig rt ws ls sB f rco dbB dcoapp (RedCoArrR _ cv fn) =
-    case cv of
-        CARBare (Is t1) (Is t2) (Is b) st ->
-            let stepsL = stepsCoAppRL st
-                dLam = preserveNcs sig ws (ECoAppR f rco) (ECoAppR (ECoLamR t1 t2 b) rco) dcoapp stepsL
-             in red0Expand sig rt sB stepsL (fn (Is rco) dLam)
-        CARCast (Is t1) (Is t2) (Is b) (Is r0) st ->
-            let stepsToPush = ncsTrans (stepsCoAppRL st) (ncsSingle Refl SPushRCoAppR)
-                dPushed = preserveNcs sig ws (ECoAppR f rco) (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco)) dcoapp stepsToPush
-             in case repCastTyping dPushed of
-                    RepCastTyping dInner hrcoRes ->
-                        red0Expand
-                            sig
-                            rt
-                            sB
-                            stepsToPush
-                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco) dInner hrcoRes dPushed (fn (Is (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) dInner))
+elimRedCoArrR = elimRedCoArrRM @ProgCallable
 
 --------------------------------------------------------------------------------
 -- Section 5: Unconditional DeclBoundSkel, LogicalKind weakening/subst, Regularity, red1ToRed0
@@ -2691,7 +2999,7 @@ skelUWithBounded sig rt fuel env (UNode tag d as) dEnv = case tag of
     Zero -> case as of
         [] -> skelUDeclAppBounded sig rt fuel d [] DBSKNil
         _ : _ -> DBSKMatch
-    Succ Zero -> skelUNode1Bounded sig rt fuel env as dEnv
+    Succ Zero -> skelUNode1Bounded sig rt fuel env d as dEnv
     Succ (Succ Zero) -> skelUNode2Bounded sig rt fuel env as dEnv
     Succ (Succ (Succ Zero)) -> DBSKMatch
     Succ (Succ (Succ (Succ Zero))) -> case d of
@@ -2721,15 +3029,15 @@ skelUWithBounded sig rt fuel env (UNode tag d as) dEnv = case tag of
 
 -- | Helper for 'skelUWithBounded' on arrow nodes (tag 1).
 skelUNode1Bounded ::
-    foreach (sig :: Sig) (rt :: RoleTable) (fuel :: Nat) (env :: List SkelTy) (as :: List U) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (fuel :: Nat) (env :: List SkelTy) (datum :: Nat) (as :: List U) ->
     DeclBoundSkels (lenSig sig) env ->
-    DeclBoundSkel (lenSig sig) (skelUNode1 sig rt fuel env as)
-skelUNode1Bounded _ _ _ _ [] _ = DBSKMatch
-skelUNode1Bounded _ _ _ _ [_] _ = DBSKMatch
-skelUNode1Bounded _ _ _ _ [_, _] _ = DBSKMatch
-skelUNode1Bounded _ _ _ _ [_, _, _] _ = DBSKMatch
-skelUNode1Bounded _ _ _ _ [_, _, _, _] _ = DBSKMatch
-skelUNode1Bounded sig rt fuel env [_, _, _, a, b] dEnv = case b of
+    DeclBoundSkel (lenSig sig) (skelUNode1 sig rt fuel env datum as)
+skelUNode1Bounded _ _ _ _ _ [] _ = DBSKMatch
+skelUNode1Bounded _ _ _ _ _ [_] _ = DBSKMatch
+skelUNode1Bounded _ _ _ _ _ [_, _] _ = DBSKMatch
+skelUNode1Bounded _ _ _ _ _ [_, _, _] _ = DBSKMatch
+skelUNode1Bounded _ _ _ _ _ [_, _, _, _] _ = DBSKMatch
+skelUNode1Bounded sig rt fuel env _ [_, _, _, a, b] dEnv = case b of
     UBind body ->
         DBSKArr
             (skelUWithBounded sig rt fuel env a dEnv)
@@ -2751,7 +3059,7 @@ skelUNode1Bounded sig rt fuel env [_, _, _, a, b] dEnv = case b of
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch
-skelUNode1Bounded _ _ _ _ (_ : _ : _ : _ : _ : _ : _) _ = DBSKMatch
+skelUNode1Bounded _ _ _ _ _ (_ : _ : _ : _ : _ : _ : _) _ = DBSKMatch
 
 -- | Helper for 'skelUWithBounded' on index-forall nodes (tag 2).
 skelUNode2Bounded ::
@@ -3284,15 +3592,15 @@ appLamRArg sig tm vis mp a body (TyAppR (TyLamR _ _ _ dBody) dArg) =
         Is r -> case retFunView tm vis mp a r of
             KeptRetained -> dArg
 
--- | Project a Level-1 reducibility witness at a Level-0 type down to 'Red0' (purely structural on 'SkelTy').
+-- | Project a Level-1 reducibility witness at a Level-0 type down to 'Red0M' (purely structural on 'SkelTy').
 red1ToRed0 ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
     foreach (t :: Ty) (s :: SkelTy) (e :: Expr) ->
     s :~: skel0 sig rt t ->
     LogicalRuntimeType sig [] L0 t ->
-    Red1 sig rt t e ->
-    Red0 sig rt s e
+    Red1M ps sig rt t e ->
+    Red0M ps sig rt s e
 red1ToRed0 _ _ _ _ _ _ Refl _ (R1Base _ r0) = r0
 red1ToRed0 _ _ _ _ _ _ _ lrt (R1AllType _ _ _ _) = case lrt of
     LLiftedResult k -> case k of
@@ -3337,67 +3645,79 @@ red1ToRed0 sig rt rsig (TAll _ _ (KTy a) b) s _ eq lrt (R1AllIdx (Is tm) (Is bod
                                         (fn (Is u) ku dTApp)
                         )
             LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-red1ToRed0 sig rt rsig (TArr _ _ _ a b) s _ eq lrt (R1Arr (Is lam) bav _ fn) =
-    case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
-        Refl -> case eq of
-            Refl ->
-                let lrtB = case lrt of
-                        LLiftedResult k -> case k of
-                            LKArr _ _ _ kb -> LLiftedResult kb
-                            LKArrPrim _ _ _ -> LPrimitiveResult
-                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
-                 in RedArr
-                        (Is lam)
-                        (bareToArrVal bav)
-                        ( \(Is u) dApp ru ->
-                            red1ToRed0
-                                sig
-                                rt
-                                rsig
-                                b
-                                (skel0 sig rt b)
-                                (EApp lam u)
-                                Refl
-                                lrtB
-                                (fn (Is u) dApp ru)
-                        )
-red1ToRed0 sig rt rsig (TPi _ vis mp a b) s _ eq lrt (R1Pi (Is tm) (Is body) st _ fn) =
-    case lrt of
-        LLiftedResult k -> case k of
-            LKPi _ _ _ kb -> case eq of
+red1ToRed0 sig rt rsig (TArr tm _ _ a b) s _ eq lrt (R1Arr (Is lam) bav _ fn) =
+    case termModeFromTagTag tm of
+        Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
+            Refl -> case eq of
                 Refl ->
-                    RedArr
-                        (Is (ELamR tm vis mp a body))
-                        (AVBareLamR (Is tm) (Is vis) (Is mp) (Is a) (Is body) st)
-                        ( \(Is u) dApp ru ->
-                            let du = appLamRArg sig tm vis mp a body dApp
-                                vb = logicalKindToValidU sig rt rsig b (NTVRet NTVNil) kb
-                                kbInst =
-                                    logicalKindSubst
-                                        sig
-                                        Zero
-                                        [ERet a]
-                                        []
-                                        (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-                                        u
-                                        b
-                                        (SZ (Is (ERet a)) (HitRet (Is u) du))
-                                        LTHRet
-                                        kb
-                                eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
-                                    Refl -> case skelSubstIndex sig rt rsig u b (NTVRet NTVNil) kb of
-                                        Refl -> Refl
-                             in red1ToRed0
+                    let lrtB = case lrt of
+                            LLiftedResult k -> case k of
+                                LKArr _ _ _ kb -> LLiftedResult kb
+                                LKArrPrim _ _ _ -> LPrimitiveResult
+                                LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+                     in RedArr
+                            (Is lam)
+                            (bareToArrVal bav)
+                            ( \(Is u) dApp ru ->
+                                red1ToRed0
                                     sig
                                     rt
                                     rsig
-                                    (instTm b u)
-                                    (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
-                                    (EApp (ELamR tm vis mp a body) u)
-                                    eqSkel
-                                    (LLiftedResult kbInst)
+                                    b
+                                    (skel0 sig rt b)
+                                    (EApp lam u)
+                                    Refl
+                                    lrtB
                                     (fn (Is u) dApp ru)
-                        )
+                            )
+red1ToRed0 sig rt _ (TArr ModeP _ _ _ b) _ _ eq _ (R1ArrThunk (Is lam) bav _) =
+    case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
+        Refl -> case eq of
+            Refl -> RedThunk (Is lam) (bareToArrVal bav)
+red1ToRed0 sig rt rsig (TPi tm vis mp a b) s _ eq lrt (R1Pi (Is tm') (Is body) st _ fn) =
+    case termModeFromTagTag tm of
+        Refl -> case lrt of
+            LLiftedResult k -> case k of
+                LKPi _ _ _ kb -> case eq of
+                    Refl ->
+                        RedArr
+                            (Is (ELamR tm' vis mp a body))
+                            (AVBareLamR (Is tm') (Is vis) (Is mp) (Is a) (Is body) st)
+                            ( \(Is u) dApp ru ->
+                                let du = appLamRArg sig tm' vis mp a body dApp
+                                    vb = logicalKindToValidU sig rt rsig b (NTVRet NTVNil) kb
+                                    kbInst =
+                                        logicalKindSubst
+                                            sig
+                                            Zero
+                                            [ERet a]
+                                            []
+                                            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                            u
+                                            b
+                                            (SZ (Is (ERet a)) (HitRet (Is u) du))
+                                            LTHRet
+                                            kb
+                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                        Refl -> case skelSubstIndex sig rt rsig u b (NTVRet NTVNil) kb of
+                                            Refl -> Refl
+                                 in red1ToRed0
+                                        sig
+                                        rt
+                                        rsig
+                                        (instTm b u)
+                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                        (EApp (ELamR tm' vis mp a body) u)
+                                        eqSkel
+                                        (LLiftedResult kbInst)
+                                        (fn (Is u) dApp ru)
+                            )
+                LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+red1ToRed0 _ _ _ (TPi ModeP vis mp a _) _ _ eq lrt (R1PiThunk (Is body) st _) =
+    case lrt of
+        LLiftedResult k -> case k of
+            LKPi _ _ _ _ -> case eq of
+                Refl -> RedThunk (Is (ELamR ModeP vis mp a body)) (AVBareLamR (Is ModeP) (Is vis) (Is mp) (Is a) (Is body) st)
             LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 red1ToRed0 sig rt rsig (TCoArr t1 t2 b) s _ eq lrt (R1CoArr (Is body) st fn) =
     case lrt of
@@ -3669,44 +3989,47 @@ substPreCloseStep k0 e0 rest (_ : pre) =
         Refl -> case substPreCloseStep k0 e0 rest pre of
             Refl -> Refl
 
--- | Semantic replacement for one closed context entry in 'CloseSub'.
-type SemHit :: Sig -> RoleTable -> RArg -> Expr -> Entry -> Type
-data SemHit sig rt k0 e0 en where
+-- | Semantic replacement for one closed context entry in 'CloseSubM'.
+type SemHitM :: ProgSem -> Sig -> RoleTable -> RArg -> Expr -> Entry -> Type
+data SemHitM ps sig rt k0 e0 en where
     SHType ::
         Is t ->
         LogicalKind sig [] L0 t KType ->
-        SemHit sig rt DummyK (unreflect t) (EType KType)
+        SemHitM ps sig rt DummyK (unreflect t) (EType KType)
     SHIdx ::
         Is t ->
         HasKind sig [] t (KTy a) ->
-        SemHit sig rt DummyK (unreflect t) (EType (KTy a))
+        SemHitM ps sig rt DummyK (unreflect t) (EType (KTy a))
     SHTerm ::
         Is e ->
         HasType sig [] e a ->
-        Red1 sig rt a e ->
-        SemHit sig rt DummyK e (ETerm a)
+        Red1M ps sig rt a e ->
+        SemHitM ps sig rt DummyK e (ETerm a)
     SHRet ::
         Is e ->
         HasType sig [] e a ->
-        Red0 sig rt (skel0 sig rt a) e ->
-        SemHit sig rt DummyK e (ERet a)
+        Red0M ps sig rt (skel0 sig rt a) e ->
+        SemHitM ps sig rt DummyK e (ERet a)
     SHTypeR ::
         Is t ->
         HasKind sig [] t (KTy a) ->
         HasType sig [] (unreflect t) a ->
-        Red0 sig rt (skel0 sig rt a) (unreflect t) ->
-        SemHit sig rt DummyK (unreflect t) (ETypeR a)
+        Red0M ps sig rt (skel0 sig rt a) (unreflect t) ->
+        SemHitM ps sig rt DummyK (unreflect t) (ETypeR a)
     SHCoer ::
         Is co ->
         CoHas sig [] co t1 t2 ->
-        SemHit sig rt (RANom co) DummyE (ECoer t1 t2)
+        SemHitM ps sig rt (RANom co) DummyE (ECoer t1 t2)
     SHCoerR ::
         Is rco ->
         RCoHas sig [] rco t1 t2 ->
-        SemHit sig rt (RARep rco) DummyE (ECoerR t1 t2)
+        SemHitM ps sig rt (RARep rco) DummyE (ECoerR t1 t2)
 
--- | Extract the syntactic kernel 'Hit' from a 'SemHit'.
-semHitToHit :: foreach (sig :: Sig) -> SemHit sig rt k0 e0 en -> Hit sig [] k0 e0 en
+-- | Mode-agnostic callable 'SemHit' alias.
+type SemHit = SemHitM ProgCallable
+
+-- | Extract the syntactic kernel 'Hit' from a 'SemHitM'.
+semHitToHit :: foreach (sig :: Sig) -> SemHitM ps sig rt k0 e0 en -> Hit sig [] k0 e0 en
 semHitToHit sig (SHType (Is t) kt) = HitType (Is t) (logicalToHasKind sig kt)
 semHitToHit _ (SHIdx (Is t) kt) = HitType (Is t) kt
 semHitToHit _ (SHTerm (Is e) de _) = HitTerm (Is e) de
@@ -3715,8 +4038,8 @@ semHitToHit _ (SHTypeR (Is t) kt de _) = HitTypeR (Is t) kt de
 semHitToHit _ (SHCoer (Is co) hco) = HitCoer (Is co) hco
 semHitToHit _ (SHCoerR (Is rco) hrco) = HitRep (Is rco) hrco
 
--- | Extract the 'LogicalTypeHit' from a 'SemHit'.
-semHitToLth :: foreach (sig :: Sig) -> SemHit sig rt k0 e0 en -> LogicalTypeHit sig [] e0 en
+-- | Extract the 'LogicalTypeHit' from a 'SemHitM'.
+semHitToLth :: foreach (sig :: Sig) -> SemHitM ps sig rt k0 e0 en -> LogicalTypeHit sig [] e0 en
 semHitToLth sig (SHType (Is t) kt) = LTHType (Is t) (kindedCanon t (logicalToHasKind sig kt)) kt
 semHitToLth _ (SHIdx _ _) = LTHIdx
 semHitToLth _ (SHTerm _ _ _) = LTHTerm
@@ -3726,13 +4049,16 @@ semHitToLth _ (SHCoer _ _) = LTHCoer
 semHitToLth _ (SHCoerR _ _) = LTHCoerR
 
 -- | Semantic closing substitution witnessing every entry of @g@ via closed replacements in @sl@.
-type CloseSub :: Sig -> RoleTable -> List Entry -> SubList -> Type
-data CloseSub sig rt g sl where
-    CSNil :: CloseSub sig rt [] SLNil
+type CloseSubM :: ProgSem -> Sig -> RoleTable -> List Entry -> SubList -> Type
+data CloseSubM ps sig rt g sl where
+    CSNil :: CloseSubM ps sig rt [] SLNil
     CSCons ::
-        CloseSub sig rt g rest ->
-        SemHit sig rt k0 e0 (closeEntryAt Zero rest en) ->
-        CloseSub sig rt (en : g) (SLCons k0 e0 rest)
+        CloseSubM ps sig rt g rest ->
+        SemHitM ps sig rt k0 e0 (closeEntryAt Zero rest en) ->
+        CloseSubM ps sig rt (en : g) (SLCons k0 e0 rest)
+
+-- | Mode-agnostic callable 'CloseSub' alias.
+type CloseSub = CloseSubM ProgCallable
 
 -- | Build a single-variable 'SubstAt' under an arbitrary context prefix @pre@.
 buildSubUnderPre ::
@@ -3755,7 +4081,7 @@ buildLthUnderPre sig k0 e0 en (_ : pre) lth =
 -- | Close a 'HasType' derivation under an arbitrary context prefix @pre@.
 closeHasTypePre ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (e :: Expr) (a :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     HasType sig (appendEntries pre g) e a ->
     HasType sig (closePre sl pre) (closeEAt (lenEntries pre) sl e) (closeTAt (lenEntries pre) sl a)
 closeHasTypePre _ _ [] SLNil pre _ _ CSNil d =
@@ -3785,7 +4111,7 @@ closeHasTypePre sig rt (en : g) (SLCons k0 e0 rest) pre e a (CSCons cs hit) d =
 -- | Close a 'HasKind' derivation under an arbitrary context prefix @pre@.
 closeHasKindPre ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (t :: Ty) (k :: Kind) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     HasKind sig (appendEntries pre g) t k ->
     HasKind sig (closePre sl pre) (closeTAt (lenEntries pre) sl t) (closeKAt (lenEntries pre) sl k)
 closeHasKindPre _ _ [] SLNil pre _ _ CSNil d =
@@ -3815,7 +4141,7 @@ closeHasKindPre sig rt (en : g) (SLCons k0 e0 rest) pre t k (CSCons cs hit) d =
 -- | Close a 'CoHas' derivation under an arbitrary context prefix @pre@.
 closeCoHasPre ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     CoHas sig (appendEntries pre g) co t1 t2 ->
     CoHas sig (closePre sl pre) (closeCoAt (lenEntries pre) sl co) (closeTAt (lenEntries pre) sl t1) (closeTAt (lenEntries pre) sl t2)
 closeCoHasPre _ _ [] SLNil pre _ _ _ CSNil d =
@@ -3845,7 +4171,7 @@ closeCoHasPre sig rt (en : g) (SLCons k0 e0 rest) pre co t1 t2 (CSCons cs hit) d
 -- | Close an 'RCoHas' derivation under an arbitrary context prefix @pre@.
 closeRCoHasPre ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     RCoHas sig (appendEntries pre g) rco t1 t2 ->
     RCoHas sig (closePre sl pre) (closeRCoAt (lenEntries pre) sl rco) (closeTAt (lenEntries pre) sl t1) (closeTAt (lenEntries pre) sl t2)
 closeRCoHasPre _ _ [] SLNil pre _ _ _ CSNil d =
@@ -3874,9 +4200,9 @@ closeRCoHasPre sig rt (en : g) (SLCons k0 e0 rest) pre rco t1 t2 (CSCons cs hit)
 
 -- | Close a 'LogicalKind' derivation under an arbitrary context prefix @pre@.
 closeLogicalKindPre ::
-    forall lvl.
+    forall lvl ps.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (t :: Ty) (k :: Kind) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalKind sig (appendEntries pre g) lvl t k ->
     LogicalKind sig (closePre sl pre) lvl (closeTAt (lenEntries pre) sl t) (closeKAt (lenEntries pre) sl k)
 closeLogicalKindPre _ _ [] SLNil pre _ _ CSNil d =
@@ -3906,9 +4232,9 @@ closeLogicalKindPre sig rt (en : g) (SLCons k0 e0 rest) pre t k (CSCons cs hit) 
 
 -- | Close a 'LogicalRuntimeType' derivation under an arbitrary context prefix @pre@.
 closeLogicalRuntimePre ::
-    forall lvl.
+    forall lvl ps.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (t :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalRuntimeType sig (appendEntries pre g) lvl t ->
     LogicalRuntimeType sig (closePre sl pre) lvl (closeTAt (lenEntries pre) sl t)
 closeLogicalRuntimePre sig rt g sl pre t cs (LLiftedResult kt) =
@@ -3921,7 +4247,7 @@ closeLogicalRuntimePre _ _ _ sl pre (TPrim p) _ LPrimitiveResult =
 -- | Close a 'LogicalKArgs' derivation at the closed empty context.
 closeLogicalKArgs ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalKArgs sig g ts ks env ->
     LogicalKArgs sig [] (closeTs sl ts) ks (closeTs sl env)
 closeLogicalKArgs sig rt g sl ts ks env cs lka = closeLogicalKArgsPre sig rt g sl [] ts ks env cs lka
@@ -3929,7 +4255,7 @@ closeLogicalKArgs sig rt g sl ts ks env cs lka = closeLogicalKArgsPre sig rt g s
 -- | Close a 'LogicalKArgs' derivation under an arbitrary context prefix @pre@.
 closeLogicalKArgsPre ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (pre :: List Entry) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalKArgs sig (appendEntries pre g) ts ks env ->
     LogicalKArgs sig (closePre sl pre) (closeTsAt (lenEntries pre) sl ts) ks (closeTsAt (lenEntries pre) sl env)
 closeLogicalKArgsPre _ _ [] SLNil pre _ _ _ CSNil lka =
@@ -3962,44 +4288,44 @@ closeLogicalKArgsPre sig rt (en : g) (SLCons k0 e0 rest) pre ts ks env (CSCons c
 -- | Closed-context shorthands for closing derivations.
 closeHasType ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (e :: Expr) (a :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     HasType sig g e a ->
     HasType sig [] (closeE sl e) (closeT sl a)
 closeHasType sig rt g sl e a cs d = closeHasTypePre sig rt g sl [] e a cs d
 
 closeHasKind ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (t :: Ty) (k :: Kind) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     HasKind sig g t k ->
     HasKind sig [] (closeT sl t) (closeK sl k)
 closeHasKind sig rt g sl t k cs d = closeHasKindPre sig rt g sl [] t k cs d
 
 closeCoHas ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     CoHas sig g co t1 t2 ->
     CoHas sig [] (closeCo sl co) (closeT sl t1) (closeT sl t2)
 closeCoHas sig rt g sl co t1 t2 cs d = closeCoHasPre sig rt g sl [] co t1 t2 cs d
 
 closeRCoHas ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     RCoHas sig g rco t1 t2 ->
     RCoHas sig [] (closeRCo sl rco) (closeT sl t1) (closeT sl t2)
 closeRCoHas sig rt g sl rco t1 t2 cs d = closeRCoHasPre sig rt g sl [] rco t1 t2 cs d
 
 closeLogicalKind ::
-    forall lvl.
+    forall lvl ps.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (t :: Ty) (k :: Kind) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalKind sig g lvl t k ->
     LogicalKind sig [] lvl (closeT sl t) (closeK sl k)
 closeLogicalKind sig rt g sl t k cs d = closeLogicalKindPre sig rt g sl [] t k cs d
 
 closeLogicalRuntime ::
-    forall lvl.
+    forall lvl ps.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (t :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LogicalRuntimeType sig g lvl t ->
     LogicalRuntimeType sig [] lvl (closeT sl t)
 closeLogicalRuntime sig rt g sl t cs d = closeLogicalRuntimePre sig rt g sl [] t cs d
@@ -4033,16 +4359,19 @@ closeEntryAtShift c (SLCons k0 e0 rest) en =
         Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of
             Refl -> shiftSubstEntry Zero c LEZero (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (closeEntryAt (Succ c) rest en)
 
--- | Result of looking up a variable @x@ in 'CloseSub'.
-data CloseVarRes (sig :: Sig) (rt :: RoleTable) (e :: Expr) (en :: Entry) where
-    CloseVarRes :: foreach (k0 :: RArg) -> SemHit sig rt k0 e en -> CloseVarRes sig rt e en
+-- | Result of looking up a variable @x@ in 'CloseSubM'.
+data CloseVarResM (ps :: ProgSem) (sig :: Sig) (rt :: RoleTable) (e :: Expr) (en :: Entry) where
+    CloseVarRes :: foreach (k0 :: RArg) -> SemHitM ps sig rt k0 e en -> CloseVarResM ps sig rt e en
 
--- | Look up a context variable in 'CloseSub', returning its semantic replacement.
+-- | Mode-agnostic callable 'CloseVarRes' alias.
+type CloseVarRes = CloseVarResM ProgCallable
+
+-- | Look up a context variable in 'CloseSubM', returning its semantic replacement.
 closeVar ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (x :: Nat) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     LookupEntry g x en ->
-    CloseVarRes sig rt (closeE sl (EVar x)) (closeEntry sl en)
+    CloseVarResM ps sig rt (closeE sl (EVar x)) (closeEntry sl en)
 closeVar _ _ (en0 : _) (SLCons k0 e0 rest) Zero (CSCons _ hit) EHere =
     case closeEAtVarZero Zero rest of
         Refl -> case closeEntryAtShift Zero rest en0 of
@@ -4180,7 +4509,7 @@ closeTAtInstTm c (SLCons k0 e0 rest) b e =
 
 closeTAtInstTy ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (c :: Nat) (sl :: SubList) (b :: Ty) (t :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     closeTAt c sl (instTy b t) :~: instTy (closeTAt (Succ c) sl b) (closeTAt c sl t)
 closeTAtInstTy _ _ [] _ SLNil _ _ CSNil = Refl
 closeTAtInstTy sig rt (_ : g) c (SLCons k0 e0 rest) b t (CSCons cs hit) =
@@ -4222,7 +4551,7 @@ closeFieldPisAt c (SLCons k0 e0 rest) pis =
 
 closeTAtGAltTy ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (c :: Nat) (sl :: SubList) (slots :: List Slot) (pis :: List Ty) (ts :: List Ty) (r :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     closeTAt c sl (galtTy slots pis (tyArgs (revTys ts)) r) :~: galtTy slots (closeSlotPisAt c sl slots pis) (tyArgs (revTys (closeTsAt c sl ts))) (closeTAt c sl r)
 closeTAtGAltTy _ _ [] _ SLNil _ _ _ _ CSNil = Refl
 closeTAtGAltTy sig rt (_ : g) c (SLCons k0 e0 rest) slots pis ts r (CSCons cs hit) =
@@ -4232,9 +4561,9 @@ closeTAtGAltTy sig rt (_ : g) c (SLCons k0 e0 rest) slots pis ts r (CSCons cs hi
                 Refl -> Refl
 
 closeTAtAltTy ::
-    forall d j.
+    forall d j ps.
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (c :: Nat) (sl :: SubList) (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     closeTAt c sl (altTy pis fs env i d j ts r acc) :~: altTy (closeFieldPisAt c sl pis) fs (closeArgsAt c sl env) (closeTAt c sl i) d j (closeTsAt c sl ts) (closeTAt c sl r) (closeTsAt c sl acc)
 closeTAtAltTy _ _ [] _ SLNil _ _ _ _ _ _ _ CSNil = Refl
 closeTAtAltTy sig rt (_ : g) c (SLCons k0 e0 rest) pis fs env i ts r acc (CSCons cs hit) =
@@ -4255,7 +4584,7 @@ closeTAtAltTy sig rt (_ : g) c (SLCons k0 e0 rest) pis fs env i ts r acc (CSCons
 
 closeTAtSubstParamsD ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (c :: Nat) (sl :: SubList) (env :: List Arg) (f :: Ty) ->
-    CloseSub sig rt g sl ->
+    CloseSubM ps sig rt g sl ->
     closeTAt c sl (substParamsD Zero env f) :~: substParamsD Zero (closeArgsAt c sl env) f
 closeTAtSubstParamsD _ _ [] _ SLNil _ _ CSNil = Refl
 closeTAtSubstParamsD sig rt (_ : g) c (SLCons k0 e0 rest) env f (CSCons cs hit) =
@@ -4605,24 +4934,27 @@ applyOrdFieldsOf [] _ [] FieldsOfNil SlotsNil = Refl
 applyOrdFieldsOf (SField _ _ : slots) f (e : es) (FieldsOfCons fo) (SlotsField _ rest) =
     applyOrdFieldsOf slots (EApp f e) es fo rest
 
--- | Bare-constructor witness extracted from 'MuData' when the expression is typed at @tConApp d ts@.
-data BareMuData (sig :: Sig) (rt :: RoleTable) (d :: Nat) (env :: List (Expr -> Type)) (codes :: List (List PosCode)) (e :: Expr) where
+-- | Bare-constructor witness extracted from 'MuDataM' when the expression is typed at @tConApp d ts@.
+data BareMuDataM (ps :: ProgSem) (sig :: Sig) (rt :: RoleTable) (d :: Nat) (env :: List (Expr -> Type)) (codes :: List (List PosCode)) (e :: Expr) where
     BareMuData ::
         foreach (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (conCodes :: List PosCode) ->
         Lookup codes j conCodes ->
         ClosedSteps sig e (ECon d j ts ord xs kos es) ->
         FieldsReady ELit ord es ->
-        InterpFields sig env (MuData sig rt d env codes) conCodes es ->
-        BareMuData sig rt d env codes e
+        InterpFieldsM ps sig env (MuDataM ps sig rt d env codes) conCodes es ->
+        BareMuDataM ps sig rt d env codes e
 
--- | A 'MuData' value typed at @tConApp d ts@ cannot terminate in a representational cast 'ECastR'.
+-- | Mode-agnostic callable 'BareMuData' alias.
+type BareMuData = BareMuDataM ProgCallable
+
+-- | A 'MuDataM' value typed at @tConApp d ts@ cannot terminate in a representational cast 'ECastR'.
 muDataBareAtConApp ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ts :: List Ty) (e :: Expr) ->
     WfSig sig ->
     AllCastClosed sig env ->
     HasType sig [] e (tConApp d ts) ->
-    MuData sig rt d env codes e ->
-    BareMuData sig rt d env codes e
+    MuDataM ps sig rt d env codes e ->
+    BareMuDataM ps sig rt d env codes e
 muDataBareAtConApp sig rt d ts e ws acc de md =
     case forceMuData sig rt d ws acc CSNone e de md of
         MkForcedMuData j ts2 ord xs kos es conCodes lcode fcv ifields -> case fcv of
@@ -4641,22 +4973,24 @@ muDataBareAtConApp sig rt d ts e ws acc de md =
                     TyCastRSolo _ _ _ -> tConAppAbsurd d ts Refl
                     TyCastRPrim _ _ -> tConAppAbsurd d ts Refl
 
--- | Eliminate a 'Red0' witness of an ordinary case alternative @galtTy slots pis env r@ across all constructor arguments.
-applyRedGAlt ::
+-- | Eliminate a 'Red0M' witness of an ordinary case alternative @galtTy slots pis env r@ across all constructor arguments.
+applyRedGAltM ::
+    forall ps.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
+    CallableMode ps ModeL ->
     foreach (d :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) (conCodes :: List PosCode) ->
     HasType sig [] acc (galtTy slots pis env r) ->
     ValidU sig rt (eraseTy (galtTy slots pis env r)) ->
     SlotsOk sig [] slots xs kos es env ->
     FieldsReady ELit (slotOrder slots) es ->
     SlotsCodeMatch sig rt d keptArgs slots xs kos es env conCodes ->
-    InterpFields sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) conCodes es ->
-    Red0 sig rt (skel0 sig rt (galtTy slots pis env r)) acc ->
-    Red0 sig rt (skel0 sig rt r) (applySlots slots acc xs kos es)
-applyRedGAlt _ _ _ _ _ _ [] _ _ [] [] [] _ _ [] _ _ SlotsNil ReadyEnd SCMNil IFNil rAcc = rAcc
-applyRedGAlt sig rt ws ls d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env r conCodes dAcc vAcc (SlotsEx kx restOk) rdy (SCMEx restScm) ifields rAcc =
+    InterpFieldsM ps sig (Red0ListM ps sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0M ps sig rt (SKCon d keptArgs)) conCodes es ->
+    Red0M ps sig rt (galtSkel slots (skel0 sig rt (galtTy slots pis env r))) acc ->
+    Red0M ps sig rt (skel0 sig rt r) (applySlots slots acc xs kos es)
+applyRedGAltM _ _ _ _ _ _ _ [] _ _ [] [] [] _ _ [] _ _ SlotsNil ReadyEnd SCMNil IFNil rAcc = rAcc
+applyRedGAltM sig rt ws ls cm d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env r conCodes dAcc vAcc (SlotsEx kx restOk) rdy (SCMEx restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -4664,15 +4998,15 @@ applyRedGAlt sig rt ws ls d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env
             VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
             VUBox _ vBody ->
                 let rStep =
-                        elimRedBox
+                        elimRedBoxM @ps
                             sig
                             rt
                             ws
                             ls
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                            (galtSkel slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))))
                             acc
                             x
-                            (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil))
+                            (galtSkelBounded slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil)))
                             (TyTApp dAcc kx)
                             rAcc
                  in case kindedCanon x kx of
@@ -4692,11 +5026,12 @@ applyRedGAlt sig rt ws ls d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env
                                             Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
                                                 Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy x) [] vBody of
                                                     Refl ->
-                                                        applyRedGAlt
+                                                        applyRedGAltM
                                                             sig
                                                             rt
                                                             ws
                                                             ls
+                                                            cm
                                                             d
                                                             keptArgs
                                                             slots
@@ -4715,7 +5050,7 @@ applyRedGAlt sig rt ws ls d keptArgs (SEx _ : slots) pis acc (x : xs) kos es env
                                                             restScm
                                                             ifields
                                                             rStep
-applyRedGAlt sig rt ws ls d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) es env r conCodes dAcc vAcc (SlotsEq dk restOk) rdy (SCMEq restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -4723,15 +5058,15 @@ applyRedGAlt sig rt ws ls d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) 
             VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
             VUCoArr _ vBody ->
                 let rStep =
-                        elimRedCoArr
+                        elimRedCoArrM @ps
                             sig
                             rt
                             ws
                             ls
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                            (galtSkel slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))))
                             acc
                             k
-                            (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil))
+                            (galtSkelBounded slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil)))
                             (TyCoApp dAcc dk)
                             rAcc
                  in case substGAltTyEnv'
@@ -4749,11 +5084,12 @@ applyRedGAlt sig rt ws ls d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) 
                                     Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
                                         Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) [] vBody of
                                             Refl ->
-                                                applyRedGAlt
+                                                applyRedGAltM
                                                     sig
                                                     rt
                                                     ws
                                                     ls
+                                                    cm
                                                     d
                                                     keptArgs
                                                     slots
@@ -4772,7 +5108,7 @@ applyRedGAlt sig rt ws ls d keptArgs (SEq _ : slots) pis acc xs (RANom k : kos) 
                                                     restScm
                                                     ifields
                                                     rStep
-applyRedGAlt sig rt ws ls d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos) es env r conCodes dAcc vAcc (SlotsEqR dk restOk) rdy (SCMEqR restScm) ifields rAcc =
     case rdy of
         ReadyLazy lz _ -> case lz of {}
         ReadyErased _ rdy' -> case vAcc of
@@ -4780,15 +5116,15 @@ applyRedGAlt sig rt ws ls d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos)
             VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
             VUCoArrR _ vBody ->
                 let rStep =
-                        elimRedCoArrR
+                        elimRedCoArrRM @ps
                             sig
                             rt
                             ws
                             ls
-                            (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))))
+                            (galtSkel slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r)))))
                             acc
                             k
-                            (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil))
+                            (galtSkelBounded slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r)))) (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil)))
                             (TyCoAppR dAcc dk)
                             rAcc
                  in case substGAltTyEnv'
@@ -4806,11 +5142,12 @@ applyRedGAlt sig rt ws ls d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos)
                                     Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
                                         Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) [] vBody of
                                             Refl ->
-                                                applyRedGAlt
+                                                applyRedGAltM
                                                     sig
                                                     rt
                                                     ws
                                                     ls
+                                                    cm
                                                     d
                                                     keptArgs
                                                     slots
@@ -4829,7 +5166,7 @@ applyRedGAlt sig rt ws ls d keptArgs (SEqR _ : slots) pis acc xs (RARep k : kos)
                                                     restScm
                                                     ifields
                                                     rStep
-applyRedGAlt sig rt ws ls d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
+applyRedGAltM sig rt ws ls cm d keptArgs (SPrimField p : slots) pis acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsPrim de restOk) rdy (SCMPrim _ _ restScm) (IFCons _ irest) rAcc =
     case rdy of
         ReadyErased er _ -> case er of {}
         ReadyLazy lz _ -> case lz of {}
@@ -4840,7 +5177,7 @@ applyRedGAlt sig rt ws ls d keptArgs (SPrimField p : slots) pis acc xs kos (e : 
                     VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
                     VUArr _ _ _ vBodyShift ->
                         let dThunk = TyLam KMultMany KMatchability (tyWk sig Zero [] (ELit l) InsZ de) (fTyTPrim p)
-                            rThunk :: Red0 sig rt (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p))) (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
+                            rThunk :: Red0M ps sig rt (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p))) (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
                             rThunk =
                                 case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (TPrim p)) of
                                     Refl -> case primFromTagTag p of
@@ -4848,15 +5185,16 @@ applyRedGAlt sig rt ws ls d keptArgs (SPrimField p : slots) pis acc xs kos (e : 
                                             RedArr
                                                 (Is (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l))))
                                                 (AVBareLam (Is ModeP) (Is TMultMany) (Is TMatchability) (Is (shiftE Zero (ELit l))) StarRefl)
-                                                (\(Is _) _ _ -> red0Expand sig rt (SKPrim p) (ncsSingle Refl SBeta) (PVBare (Is l) Refl StarRefl))
+                                                (\(Is _) _ _ -> red0ExpandM @ps sig rt (SKPrim p) (ncsSingle Refl SBeta) (PVBare (Is l) Refl StarRefl))
                          in case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (galtTy slots pis env r)) of
                                 Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (galtTy slots pis env r)) of
                                     Refl ->
-                                        applyRedGAlt
+                                        applyRedGAltM
                                             sig
                                             rt
                                             ws
                                             ls
+                                            cm
                                             d
                                             keptArgs
                                             slots
@@ -4874,31 +5212,34 @@ applyRedGAlt sig rt ws ls d keptArgs (SPrimField p : slots) pis acc xs kos (e : 
                                             rdy'
                                             restScm
                                             irest
-                                            ( elimRedArr
+                                            ( elimRedArrM
                                                 sig
                                                 rt
                                                 ws
                                                 ls
+                                                cm
                                                 (skel0 sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)))
-                                                (skel0 sig rt (galtTy slots pis env r))
+                                                (galtSkel slots (skel0 sig rt (galtTy slots pis env r)))
                                                 acc
                                                 (ELam ModeP TMultMany TMatchability (shiftE Zero (ELit l)))
                                                 (skel0BoundedAny sig rt (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)))
-                                                (skel0BoundedAny sig rt (galtTy slots pis env r))
+                                                (galtSkelBounded slots (skel0 sig rt (galtTy slots pis env r)) (skel0BoundedAny sig rt (galtTy slots pis env r)))
                                                 (TyApp dAcc dThunk)
                                                 rAcc
                                                 rThunk
                                             )
-applyRedGAlt sig rt ws ls d keptArgs (SField _ f : slots) (altPi : pis) acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
-    applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
-applyRedGAlt sig rt ws ls d keptArgs (SField _ f : slots) [] acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
-    applyRedGAltField sig rt ws ls d keptArgs f slots TMultMany [] acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
+applyRedGAltM sig rt ws ls cm d keptArgs (SField mp f : slots) (altPi : pis) acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+    applyRedGAltFieldM @ps @mp sig rt ws ls cm d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
+applyRedGAltM sig rt ws ls cm d keptArgs (SField mp f : slots) [] acc xs kos (e : es) env r (_ : conCodes) dAcc vAcc (SlotsField de restOk) rdy (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+    applyRedGAltFieldM @ps @mp sig rt ws ls cm d keptArgs f slots TMultMany [] acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc
 
--- | Shared field step for 'applyRedGAlt' handling both non-empty and empty multiplicity lists.
-applyRedGAltField ::
+-- | Shared field step for 'applyRedGAltM' handling both non-empty and empty multiplicity lists.
+applyRedGAltFieldM ::
+    forall ps mpis code.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
+    CallableMode ps ModeL ->
     foreach (d :: Nat) (keptArgs :: List SkelTy) (f :: Ty) (slots :: List Slot) (altPi :: Ty) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (e :: Expr) (es :: List Expr) (env :: List Arg) (r :: Ty) (conCodes :: List PosCode) ->
     HasType sig [] acc (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) ->
     ValidU sig rt (eraseTy (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) ->
@@ -4908,15 +5249,15 @@ applyRedGAltField ::
     DeclBoundPosCode (declBases sig rt d) code ->
     skel0 sig rt (substParamsD Zero env f) :~: evalPosCode (instOpenSkels keptArgs (declBases sig rt d)) (SKCon d keptArgs) code ->
     SlotsCodeMatch sig rt d keptArgs slots xs kos es (ArgTy (reflect e) : env) conCodes ->
-    InterpPos sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) code e ->
-    InterpFields sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) conCodes es ->
-    Red0 sig rt (skel0 sig rt (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) acc ->
-    Red0 sig rt (skel0 sig rt r) (applySlots slots (EApp acc e) xs kos es)
-applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc =
+    InterpPosM ps sig (Red0ListM ps sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0M ps sig rt (SKCon d keptArgs)) code e ->
+    InterpFieldsM ps sig (Red0ListM ps sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0M ps sig rt (SKCon d keptArgs)) conCodes es ->
+    Red0M ps sig rt (galtSkel (SField mpis f : slots) (skel0 sig rt (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))) acc ->
+    Red0M ps sig rt (skel0 sig rt r) (applySlots slots (EApp acc e) xs kos es)
+applyRedGAltFieldM sig rt ws ls cm d keptArgs f slots altPi pis acc xs kos e es env r conCodes dAcc vAcc de restOk rdy dbpc eqCode restScm ip irest rAcc =
     case rdy of
         ReadyErased er _ -> case er of {}
         ReadyLazy _ rdy' ->
-            let re :: Red0 sig rt (skel0 sig rt (substParamsD Zero env f)) e
+            let re :: Red0M ps sig rt (skel0 sig rt (substParamsD Zero env f)) e
                 re = case eqCode of
                     Refl -> fromInterpPos sig rt d keptArgs dbpc ip
                 dApp = applyFunction (mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dAcc de
@@ -4942,11 +5283,12 @@ applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env 
                                                     Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) of
                                                         Refl -> case substShiftU Zero (eraseTy TMatchability) (eraseTy (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) of
                                                             Refl ->
-                                                                applyRedGAlt
+                                                                applyRedGAltM
                                                                     sig
                                                                     rt
                                                                     ws
                                                                     ls
+                                                                    cm
                                                                     d
                                                                     keptArgs
                                                                     slots
@@ -4964,17 +5306,18 @@ applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env 
                                                                     rdy'
                                                                     restScm
                                                                     irest
-                                                                    ( elimRedArr
+                                                                    ( elimRedArrM
                                                                         sig
                                                                         rt
                                                                         ws
                                                                         ls
+                                                                        cm
                                                                         (skel0 sig rt (substParamsD Zero env f))
-                                                                        (skel0 sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                                                                        (galtSkel slots (skel0 sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))))
                                                                         acc
                                                                         e
                                                                         (skel0BoundedAny sig rt (substParamsD Zero env f))
-                                                                        (skel0BoundedAny sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                                                                        (galtSkelBounded slots (skel0 sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) (skel0BoundedAny sig rt (lowerTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))))
                                                                         dApp
                                                                         rAcc
                                                                         re
@@ -4985,17 +5328,18 @@ applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env 
                                         VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
                                         VUArr _ _ _ vBody ->
                                             let rStep =
-                                                    elimRedArr
+                                                    elimRedArrM
                                                         sig
                                                         rt
                                                         ws
                                                         ls
+                                                        cm
                                                         (skel0 sig rt (substParamsD Zero env f))
-                                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))))
+                                                        (galtSkel slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))))
                                                         acc
                                                         e
                                                         (skel0BoundedAny sig rt (substParamsD Zero env f))
-                                                        (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil))
+                                                        (galtSkelBounded slots (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)))) (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) (DBSKCons DBSKMatch DBSKNil)))
                                                         dApp
                                                         rAcc
                                                         re
@@ -5003,11 +5347,12 @@ applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env 
                                                     Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
                                                         Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TTm e)) [] vBody of
                                                             Refl ->
-                                                                applyRedGAlt
+                                                                applyRedGAltM
                                                                     sig
                                                                     rt
                                                                     ws
                                                                     ls
+                                                                    cm
                                                                     d
                                                                     keptArgs
                                                                     slots
@@ -5026,6 +5371,46 @@ applyRedGAltField sig rt ws ls d keptArgs f slots altPi pis acc xs kos e es env 
                                                                     restScm
                                                                     irest
                                                                     rStep
+
+-- | Eliminate a 'ProgCallable' 'Red0' witness of an ordinary case alternative @galtTy slots pis env r@ across all constructor arguments.
+applyRedGAlt ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (d :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (acc :: Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) (conCodes :: List PosCode) ->
+    HasType sig [] acc (galtTy slots pis env r) ->
+    ValidU sig rt (eraseTy (galtTy slots pis env r)) ->
+    SlotsOk sig [] slots xs kos es env ->
+    FieldsReady ELit (slotOrder slots) es ->
+    SlotsCodeMatch sig rt d keptArgs slots xs kos es env conCodes ->
+    InterpFields sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) conCodes es ->
+    Red0 sig rt (skel0 sig rt (galtTy slots pis env r)) acc ->
+    Red0 sig rt (skel0 sig rt r) (applySlots slots acc xs kos es)
+applyRedGAlt sig rt ws ls d keptArgs slots pis acc xs kos es env r conCodes dAcc vAcc ok rdy scm ifields rAcc =
+    applyRedGAltM
+        sig
+        rt
+        ws
+        ls
+        CallAny
+        d
+        keptArgs
+        slots
+        pis
+        acc
+        xs
+        kos
+        es
+        env
+        r
+        conCodes
+        dAcc
+        vAcc
+        ok
+        rdy
+        scm
+        ifields
+        (red0ToGAltSkel sig rt slots (skel0 sig rt (galtTy slots pis env r)) rAcc)
 
 -- | Equal-length witness pairing retained-case alternative multiplicities with field types.
 type SameLenTy :: List Ty -> List Ty -> Type
@@ -5099,11 +5484,13 @@ sameLenFieldMults ::
 sameLenFieldMults FieldsOfNil FieldMultsNil = SLTyNil
 sameLenFieldMults (FieldsOfCons fo) (FieldMultsCons _ fm) = SLTyCons (sameLenFieldMults fo fm)
 
--- | Eliminate a 'Red0' witness of a retained case alternative @altTy pis fs env i d j ts r accTys@ across all fields.
-applyRedAlt ::
+-- | Eliminate a 'Red0M' witness of a retained case alternative @altTy pis fs env i d j ts r accTys@ across all fields.
+applyRedAltM ::
+    forall ps mpis.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
+    CallableMode ps ModeL ->
     foreach (d :: Nat) (j :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (acc :: Expr) (i :: Ty) (ts :: List Ty) (r :: Ty) (accTys :: List Ty) (es :: List Expr) (conCodes :: List PosCode) ->
     SameLenTy pis fs ->
     FieldsOf slots mpis fs ->
@@ -5111,14 +5498,14 @@ applyRedAlt ::
     ValidU sig rt (eraseTy (altTy pis fs env i d j ts r accTys)) ->
     SlotsOk sig [] slots [] [] es env ->
     SlotsCodeMatch sig rt d keptArgs slots [] [] es env conCodes ->
-    InterpFields sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) conCodes es ->
-    Red0 sig rt (skel0 sig rt (altTy pis fs env i d j ts r accTys)) acc ->
-    Red0 sig rt (SKCoArr (skel0 sig rt r)) (applyArgs acc es)
-applyRedAlt sig rt _ _ _ _ _ [] [] [] _ _ _ _ r _ [] [] SLTyNil FieldsOfNil _ _ SlotsNil SCMNil IFNil rAcc =
+    InterpFieldsM ps sig (Red0ListM ps sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0M ps sig rt (SKCon d keptArgs)) conCodes es ->
+    Red0M ps sig rt (altRSkel fs (skel0 sig rt (altTy pis fs env i d j ts r accTys))) acc ->
+    Red0M ps sig rt (SKCoArr (skel0 sig rt r)) (applyArgs acc es)
+applyRedAltM sig rt _ _ _ _ _ _ [] [] [] _ _ _ _ r _ [] [] SLTyNil FieldsOfNil _ _ SlotsNil SCMNil IFNil rAcc =
     case eraseShiftTy Zero r of
         Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy r) of
             Refl -> rAcc
-applyRedAlt sig rt ws ls d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) env acc i ts r accTys (e : es) (_ : conCodes) (SLTyCons slen) (FieldsOfCons fo) dAcc vAcc (SlotsField de restOk) (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
+applyRedAltM sig rt ws ls cm d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) env acc i ts r accTys (e : es) (_ : conCodes) (SLTyCons slen) (FieldsOfCons fo) dAcc vAcc (SlotsField de restOk) (SCMField dbpc eqCode restScm) (IFCons ip irest) rAcc =
     case vAcc of
         VUDecl (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
         VUNew (Is d0) (Is as0) _ _ -> validUNotConApp d0 as0 Refl
@@ -5126,17 +5513,18 @@ applyRedAlt sig rt ws ls d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) en
             let re = case eqCode of
                     Refl -> fromInterpPos sig rt d keptArgs dbpc ip
                 rStep =
-                    elimRedArr
+                    elimRedArrM
                         sig
                         rt
                         ws
                         ls
+                        cm
                         (skel0 sig rt (substParamsD Zero env f))
-                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (altTy pis fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero accTys))))
+                        (altRSkel fs (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (altTy pis fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero accTys)))))
                         acc
                         e
                         (skel0BoundedAny sig rt (substParamsD Zero env f))
-                        (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (altTy pis fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero accTys))) (DBSKCons DBSKMatch DBSKNil))
+                        (altRSkelBounded fs (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy (altTy pis fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero accTys)))) (skelUWithBounded sig rt (lenSig sig) [SKMatch] (eraseTy (altTy pis fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero accTys))) (DBSKCons DBSKMatch DBSKNil)))
                         (TyAppR dAcc de)
                         rAcc
                         re
@@ -5161,11 +5549,12 @@ applyRedAlt sig rt ws ls d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) en
                                             Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vBody of
                                                 Refl -> case skelUSubst sig rt (lenSig sig) Zero (eraseTy (TTm e)) [] vBody of
                                                     Refl ->
-                                                        applyRedAlt
+                                                        applyRedAltM
                                                             sig
                                                             rt
                                                             ws
                                                             ls
+                                                            cm
                                                             d
                                                             j
                                                             keptArgs
@@ -5189,14 +5578,69 @@ applyRedAlt sig rt ws ls d j keptArgs (SField _ f : slots) (_ : pis) (_ : fs) en
                                                             irest
                                                             rStep
 
--- | Level-indexed backward expansion on 'RedAt'.
+-- | Eliminate a 'ProgCallable' 'Red0' witness of a retained case alternative @altTy pis fs env i d j ts r accTys@ across all fields.
+applyRedAlt ::
+    forall mpis.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    foreach (d :: Nat) (j :: Nat) (keptArgs :: List SkelTy) (slots :: List Slot) (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (acc :: Expr) (i :: Ty) (ts :: List Ty) (r :: Ty) (accTys :: List Ty) (es :: List Expr) (conCodes :: List PosCode) ->
+    SameLenTy pis fs ->
+    FieldsOf slots mpis fs ->
+    HasType sig [] acc (altTy pis fs env i d j ts r accTys) ->
+    ValidU sig rt (eraseTy (altTy pis fs env i d j ts r accTys)) ->
+    SlotsOk sig [] slots [] [] es env ->
+    SlotsCodeMatch sig rt d keptArgs slots [] [] es env conCodes ->
+    InterpFields sig (Red0List sig rt (instOpenSkels keptArgs (declBases sig rt d))) (Red0 sig rt (SKCon d keptArgs)) conCodes es ->
+    Red0 sig rt (skel0 sig rt (altTy pis fs env i d j ts r accTys)) acc ->
+    Red0 sig rt (SKCoArr (skel0 sig rt r)) (applyArgs acc es)
+applyRedAlt sig rt ws ls d j keptArgs slots pis fs env acc i ts r accTys es conCodes slen fo dAcc vAcc ok scm ifields rAcc =
+    applyRedAltM
+        sig
+        rt
+        ws
+        ls
+        CallAny
+        d
+        j
+        keptArgs
+        slots
+        pis
+        fs
+        env
+        acc
+        i
+        ts
+        r
+        accTys
+        es
+        conCodes
+        slen
+        fo
+        dAcc
+        vAcc
+        ok
+        scm
+        ifields
+        (red0ToAltRSkel sig rt fs (skel0 sig rt (altTy pis fs env i d j ts r accTys)) rAcc)
+
+-- | Level-indexed backward expansion on 'RedAtM'.
+redAtExpandM ::
+    forall ps e1 e2.
+    foreach (sig :: Sig) (rt :: RoleTable) (lvl :: Level) (t :: Ty) ->
+    ClosedNonCast sig e1 e2 ->
+    RedAtM ps sig rt lvl t e2 ->
+    RedAtM ps sig rt lvl t e1
+redAtExpandM sig rt L0 t st r = red0ExpandM @ps sig rt (skel0 sig rt t) st r
+redAtExpandM sig rt L1 t st r = red1Expand sig rt t st r
+
+-- | Level-indexed backward expansion on 'ProgCallable' 'RedAt'.
 redAtExpand ::
     foreach (sig :: Sig) (rt :: RoleTable) (lvl :: Level) (t :: Ty) ->
     ClosedNonCast sig e1 e2 ->
     RedAt sig rt lvl t e2 ->
     RedAt sig rt lvl t e1
-redAtExpand sig rt L0 t st r = red0Expand sig rt (skel0 sig rt t) st r
-redAtExpand sig rt L1 t st r = red1Expand sig rt t st r
+redAtExpand = redAtExpandM @ProgCallable
 
 -- | Extract retained field multiplicities and types from a 'FieldsOf' witness.
 fieldsOfVal :: foreach (slots :: List Slot) -> FieldsOf slots mpis fs -> Is2 mpis fs

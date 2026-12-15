@@ -35,7 +35,7 @@ module DHCore.Dep.Logical.Open.FixNatFund (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNat (LamB (..), NatDecl, TelLeaf (..), arrDomKind, arrsTy (..), lamsLen (..), lamsLenSucc, lamsLenTelLift, natFixN (..), skArrs (..), skel0Arr, telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (LamB (..), NatDecl, SkelB (..), TelLeaf (..), arrDomKind, arrsTy (..), lamsLen (..), lamsLenSucc, lamsLenTelLift, natFixN (..), skArrs (..), skel0Arr, telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), skel0ConAppEq (..))
 import DHCore.Dep.Logical.Open.FixNat (actTyAtConsShift, wkTyAtTCon)
@@ -103,9 +103,9 @@ hypothesis @i@ and applies the induction hypothesis of @s@.
 --------------------------------------------------------------------------------
 
 -- | The skeletons of the binder types of a telescope under the list action.
-skelsAct :: Sig -> RoleTable -> Nat -> SubList -> List LamB -> List SkelTy
+skelsAct :: Sig -> RoleTable -> Nat -> SubList -> List LamB -> List SkelB
 skelsAct _ _ _ _ [] = []
-skelsAct sig rt n sl (MkLamB _ _ a : bs) = skel0 sig rt (actTyAt n Zero sl a) : skelsAct sig rt n sl bs
+skelsAct sig rt n sl (MkLamB tm _ a : bs) = MkSkelB tm (skel0 sig rt (actTyAt n Zero sl a)) : skelsAct sig rt n sl bs
 
 -- | The skeleton of 'arrsTy' under the list action.
 skelArrs ::

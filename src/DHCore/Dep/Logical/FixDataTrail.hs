@@ -23,9 +23,9 @@ import DHCore.Arith (LE (LEZero))
 import DHCore.Dep.AppendixC.Determinacy (tyUnique)
 import DHCore.Dep.Lemmas (shiftShiftTy)
 import DHCore.Dep.Logical.FixDataSteps (bindArg (..), caseArgsLength, scrutineeLength)
-import DHCore.Dep.Logical.FixNat (TelLeaf (..), TelRed (..), appSL (..), arrDomKind, arrsTy (..), closeCbs (..), closeTAtAppendShift, closeTAtShiftNCancel, lamsRed, skArrs (..), skels (..))
+import DHCore.Dep.Logical.FixNat (SkelB (..), TelLeaf (..), TelRed (..), appSL (..), arrDomKind, arrsTy (..), closeCbs (..), closeTAtAppendShift, closeTAtShiftNCancel, lamsRed, skArrs (..), skels (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..), telCtx (..), telLift (..))
-import DHCore.Dep.Logical.NbE (CloseSub (..), Red0, Red1 (..), SemHit (..), SubList (..), closeEAt (..), closeEAtLam, closeEntryAtTerm, closeTAt (..), preserveNcs)
+import DHCore.Dep.Logical.NbE (CloseSub, CloseSubM (..), Red0, Red1M (..), SemHitM (..), SubList (..), closeEAt (..), closeEAtLam, closeEntryAtTerm, closeTAt (..), preserveNcs)
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime)
 import DHCore.Dep.Logical.Skeleton (SkelTy)
 import DHCore.Dep.Logical.SubAction (lenSL (..))
@@ -39,7 +39,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | A term and its relation for each binder, in application order.
-type TrailArgsC :: Sig -> RoleTable -> SubList -> List LamB -> List SkelTy -> SubList -> Type
+type TrailArgsC :: Sig -> RoleTable -> SubList -> List LamB -> List SkelB -> SubList -> Type
 data TrailArgsC sig rt sl bs sks target where
     TrailDoneC :: TrailArgsC sig rt sl [] [] sl
     TrailTermC ::
@@ -47,7 +47,7 @@ data TrailArgsC sig rt sl bs sks target where
         HasType sig [] u (closeTAt Zero sl a) ->
         Red0 sig rt sk u ->
         TrailArgsC sig rt (bindArg u sl) bs sks target ->
-        TrailArgsC sig rt sl (MkLamB tm mp a : bs) (sk : sks) target
+        TrailArgsC sig rt sl (MkLamB tm mp a : bs) (MkSkelB tmS sk : sks) target
 
 -- | The logical leaf under the substitution supplied by the actual arguments.
 type TrailLeafC sig rt sl bs sks skB branch =
@@ -56,19 +56,19 @@ type TrailLeafC sig rt sl bs sks skB branch =
     Red0 sig rt skB (closeEAt Zero target branch)
 
 -- | One domain skeleton accompanies each argument binder.
-type PairedTrail :: List LamB -> List SkelTy -> Type
+type PairedTrail :: List LamB -> List SkelB -> Type
 data PairedTrail bs sks where
     TrailEnd :: PairedTrail [] []
     TrailNext :: PairedTrail bs sks -> PairedTrail (b : bs) (sk : sks)
 
 -- | The body is reducible when its leaf is reducible for each related argument list.
 trailTelC ::
-    foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (branch :: Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (branch :: Expr) ->
     PairedTrail bs sks ->
     TrailLeafC sig rt sl bs sks skB branch ->
     TelRed sig rt bs sks skB sl (LeafE branch)
 trailTelC _ _ sl [] [] _ _ TrailEnd leaf = TRLeaf (leaf sl TrailDoneC)
-trailTelC sig rt sl (MkLamB _ _ _ : bs) (_ : sks) skB branch (TrailNext paired) leaf =
+trailTelC sig rt sl (MkLamB _ _ _ : bs) (MkSkelB _ _ : sks) skB branch (TrailNext paired) leaf =
     TRCons
         ( \(Is u) du ru ->
             trailTelC
@@ -85,7 +85,7 @@ trailTelC sig rt sl (MkLamB _ _ _ : bs) (_ : sks) skB branch (TrailNext paired) 
 
 -- | Apply the closed lambda relation while retaining each argument at the leaf.
 trailLambdaC ::
-    foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (bs :: List LamB) (sks :: List SkelTy) (skB :: SkelTy) (branch :: Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (bs :: List LamB) (sks :: List SkelB) (skB :: SkelTy) (branch :: Expr) ->
     PairedTrail bs sks ->
     TrailLeafC sig rt sl bs sks skB branch ->
     Red0 sig rt (skArrs sks skB) (closeEAt Zero sl (lamsE bs branch))

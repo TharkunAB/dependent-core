@@ -332,15 +332,22 @@ decEqPrimTy PByteArray PByteArray = Just Refl
 decEqPrimTy PUnit PUnit = Just Refl
 decEqPrimTy _ _ = Nothing
 
+decEqTermMode :: foreach (t1 :: TermMode) (t2 :: TermMode) -> Maybe (t1 :~: t2)
+decEqTermMode ModeP ModeP = Just Refl
+decEqTermMode ModeL ModeL = Just Refl
+decEqTermMode _ _ = Nothing
+
 decEqSkel :: foreach (s1 :: SkelTy) (s2 :: SkelTy) -> Maybe (s1 :~: s2)
 decEqSkel SKMatch SKMatch = Just Refl
 decEqSkel SKMult SKMult = Just Refl
 decEqSkel (SKPrim p1) (SKPrim p2) = case decEqPrimTy p1 p2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
-decEqSkel (SKArr a1 b1) (SKArr a2 b2) = case decEqSkel a1 a2 of
-    Just Refl -> case decEqSkel b1 b2 of
-        Just Refl -> Just Refl
+decEqSkel (SKArr tm1 a1 b1) (SKArr tm2 a2 b2) = case decEqTermMode tm1 tm2 of
+    Just Refl -> case decEqSkel a1 a2 of
+        Just Refl -> case decEqSkel b1 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 decEqSkel (SKBox b1) (SKBox b2) = case decEqSkel b1 b2 of
@@ -414,9 +421,11 @@ decEqSysTTyDesc (TDWrap d1 o1 i1) (TDWrap d2 o2 i2) = case decEqNat d1 d2 of
             Nothing -> Nothing
         Nothing -> Nothing
     No _ -> Nothing
-decEqSysTTyDesc (TDArr a1 b1) (TDArr a2 b2) = case decEqSysTTyDesc a1 a2 of
-    Just Refl -> case decEqSysTTyDesc b1 b2 of
-        Just Refl -> Just Refl
+decEqSysTTyDesc (TDArr tm1 a1 b1) (TDArr tm2 a2 b2) = case decEqTermMode tm1 tm2 of
+    Just Refl -> case decEqSysTTyDesc a1 a2 of
+        Just Refl -> case decEqSysTTyDesc b1 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 decEqSysTTyDesc (TDBox b1) (TDBox b2) = case decEqSysTTyDesc b1 b2 of
@@ -438,7 +447,7 @@ skelToDescSound ::
 skelToDescSound _ SKMatch _ Refl = Refl
 skelToDescSound _ SKMult _ eq = case eq of {}
 skelToDescSound _ (SKPrim _) _ eq = case eq of {}
-skelToDescSound tbl (SKArr a b) desc eq = case reveal (skelToDesc tbl a) of
+skelToDescSound tbl (SKArr _ a b) desc eq = case reveal (skelToDesc tbl a) of
     Reveal Nothing Refl -> case eq of {}
     Reveal (Just da) Refl -> case reveal (skelToDesc tbl b) of
         Reveal Nothing Refl -> case eq of {}
@@ -470,7 +479,7 @@ checkDeclBoundSkel :: foreach (bound :: Nat) (s :: SkelTy) -> Maybe (DeclBoundSk
 checkDeclBoundSkel _ SKMatch = Just DBSKMatch
 checkDeclBoundSkel _ SKMult = Just DBSKMult
 checkDeclBoundSkel _ (SKPrim _) = Just DBSKPrim
-checkDeclBoundSkel b (SKArr x y) = case checkDeclBoundSkel b x of
+checkDeclBoundSkel b (SKArr _ x y) = case checkDeclBoundSkel b x of
     Nothing -> Nothing
     Just dx -> case checkDeclBoundSkel b y of
         Nothing -> Nothing
@@ -528,7 +537,7 @@ skelToDescAppend ::
 skelToDescAppend _ _ SKMatch DBSKMatch = Refl
 skelToDescAppend _ _ SKMult DBSKMult = Refl
 skelToDescAppend _ _ (SKPrim _) DBSKPrim = Refl
-skelToDescAppend pref suf (SKArr a b) (DBSKArr da db) =
+skelToDescAppend pref suf (SKArr _ a b) (DBSKArr da db) =
     case skelToDescAppend pref suf a da of
         Refl -> case reveal (skelToDesc pref a) of
             Reveal Nothing Refl -> Refl
@@ -840,7 +849,7 @@ type WrapAltDescOk :: List SlotTag -> SysTTyDesc -> SysTTyDesc -> SysTTyDesc -> 
 data WrapAltDescOk ord inner descR altDesc where
     WADField ::
         ErasedAltDescOk post descR after ->
-        WrapAltDescOk (TagTm : post) inner descR (TDArr inner after)
+        WrapAltDescOk (TagTm : post) inner descR (TDArr ModeP inner after)
     WADBox ::
         IsTagBox t ->
         WrapAltDescOk rest inner descR body ->
@@ -916,16 +925,16 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl (VMNormal descA : modes) (ETerm a : g) body b descB ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ELam tm mp a body) ty (TDArr descA descB)
+        SystemTFragmentCore allowFix sig rt tbl modes g (ELam tm mp a body) ty (TDArr tm descA descB)
     STF_LamR ::
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl (VMNormal descA : modes) (ERet a : g) body b descB ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ELamR tm vis mp a body) ty (TDArr descA descB)
+        SystemTFragmentCore allowFix sig rt tbl modes g (ELamR tm vis mp a body) ty (TDArr tm descA descB)
     STF_App ::
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g f fTy (TDArr descA descB) ->
+        SystemTFragmentCore allowFix sig rt tbl modes g f fTy (TDArr tm descA descB) ->
         SystemTFragmentCore allowFix sig rt tbl modes g arg aTy descA ->
         SystemTFragmentCore allowFix sig rt tbl modes g (EApp f arg) ty descB
     STF_TLamIdx ::
@@ -999,14 +1008,14 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDNat d) ->
         SystemTFragmentCore allowFix sig rt tbl modes g altZ zTy descR ->
-        SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr (TDNat d) descR) ->
+        SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr tm (TDNat d) descR) ->
         SystemTFragmentCore allowFix sig rt tbl modes g (ECase q e r [altZ, altS]) r descR
     STF_CaseRNat ::
         Is (d :: Nat) ->
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDNat d) ->
         SystemTFragmentCore allowFix sig rt tbl modes g altZ zTy (TDCoArr descR) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr (TDNat d) (TDCoArr descR)) ->
+        SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr tm (TDNat d) (TDCoArr descR)) ->
         SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR q idx e co r [altZ, altS]) r descR
     STF_CaseEnum ::
         Is (d :: Nat) ->
@@ -1039,7 +1048,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (inner :: SysTTyDesc) ->
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDWrap d [TagTm] inner) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g alt altTyW (TDArr inner (TDCoArr descR)) ->
+        SystemTFragmentCore allowFix sig rt tbl modes g alt altTyW (TDArr tm inner (TDCoArr descR)) ->
         SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR q idx e co r [alt]) r descR
     STF_Let ::
         Is (descA :: SysTTyDesc) ->
@@ -1084,7 +1093,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             g
             (EFix funTy (ELam tm1 mp1 (TCon d) (ECase q (EVar Zero) resTy [altZ, ELam tm2 mp2 (TCon d) stepBody])))
             funTy
-            (TDArr (TDNat d) descRes)
+            (TDArr tm1 (TDNat d) descRes)
     STF_PrimRecNatLamR ::
         Is (d :: Nat) ->
         Is (descRes :: SysTTyDesc) ->
@@ -1118,7 +1127,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             g
             (EFix funTy (ELamR tm1 vis mp1 (TCon d) (ECase q (EVar Zero) resTy [altZ, ELamR tm2 vis2 mp2 (TCon d) stepBody])))
             funTy
-            (TDArr (TDNat d) descRes)
+            (TDArr tm1 (TDNat d) descRes)
     STF_PrimRecRNat ::
         Is (d :: Nat) ->
         Is (descRes :: SysTTyDesc) ->
@@ -1152,7 +1161,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             g
             (EFix funTy (ELamR tm1 vis mp1 (TCon d) (ECaseR q idx (EVar Zero) co resTy [altZ, ELamR tm2 vis2 mp2 (TCon d) stepBody])))
             funTy
-            (TDArr (TDNat d) descRes)
+            (TDArr tm1 (TDNat d) descRes)
 
 -- | Length alignment between a Dependent Core context and its 'VarMode' list.
 type ModesForCtx :: List Entry -> List VarMode -> Type
@@ -1430,7 +1439,7 @@ applyWrapAlt ::
     HasTOpen tg oAlt (descToTTy altDesc) ->
     HasTOpen tg oArg (descToTTy inner) ->
     HasTOpen tg (applyWrapTO ord oAlt oArg) (descToTTy descR)
-applyWrapAlt (TagTm : post) inner descR (TDArr _ after) oAlt oArg (WADField ead) hAlt hArg =
+applyWrapAlt (TagTm : post) inner descR (TDArr _ _ after) oAlt oArg (WADField ead) hAlt hArg =
     applyErasedAlt post descR after (TOApp oAlt oArg) ead (HTOApp (Is (descToTTy inner)) (Is (descToTTy after)) hAlt hArg)
 applyWrapAlt (t : rest) inner descR (TDBox body) oAlt oArg (WADBox itb wad) hAlt hArg = case itb of
     ITB_Ty -> applyWrapAlt rest inner descR body (TOApp oAlt TOZ) oArg wad (HTOApp (Is TNat) (Is (descToTTy body)) hAlt HTOZ) hArg
@@ -1448,7 +1457,7 @@ applyWrapAdeq ::
     RAdeq inner (substTO us oArg) x ->
     RAdeq altDesc (substTO us oAlt) rAlt ->
     RAdeq descR (substTO us (applyWrapTO ord oAlt oArg)) (rApplyOrd ord rAlt [x])
-applyWrapAdeq (TagTm : post) inner descR (TDArr _ after) us oAlt oArg rAlt x (WADField ead) trArg adX adAlt =
+applyWrapAdeq (TagTm : post) inner descR (TDArr _ _ after) us oAlt oArg rAlt x (WADField ead) trArg adX adAlt =
     applyErasedAdeq post descR after us (TOApp oAlt oArg) (RApp rAlt x) ead (adAlt (substTO us oArg) x trArg adX)
 applyWrapAdeq (t : rest) inner descR (TDBox body) us oAlt oArg rAlt x (WADBox itb wad) trArg adX adAlt = case itb of
     ITB_Ty -> applyWrapAdeq rest inner descR body us (TOApp oAlt TOZ) oArg (RUnbox rAlt) x wad trArg adX adAlt
@@ -1530,7 +1539,7 @@ erasedAltDescVal descR (EADCo rest) = case erasedAltDescVal descR rest of Is d -
 erasedAltDescVal descR (EADCoR rest) = case erasedAltDescVal descR rest of Is d -> Is (TDCoArrR d)
 
 wrapAltDescVal :: foreach (inner :: SysTTyDesc) (descR :: SysTTyDesc) -> WrapAltDescOk ord inner descR altDesc -> Is altDesc
-wrapAltDescVal inner descR (WADField ead) = case erasedAltDescVal descR ead of Is after -> Is (TDArr inner after)
+wrapAltDescVal inner descR (WADField ead) = case erasedAltDescVal descR ead of Is after -> Is (TDArr ModeP inner after)
 wrapAltDescVal inner descR (WADBox _ rest) = case wrapAltDescVal inner descR rest of Is d -> Is (TDBox d)
 wrapAltDescVal inner descR (WADCo rest) = case wrapAltDescVal inner descR rest of Is d -> Is (TDCoArr d)
 wrapAltDescVal inner descR (WADCoR rest) = case wrapAltDescVal inner descR rest of Is d -> Is (TDCoArrR d)
@@ -1695,13 +1704,14 @@ lookupByROrds (_ : rs) (_ : os) (Succ i) (RBACons _ rest) (LThere l) =
 lookupByROrds [] [] _ RBANil l = case l of {}
 
 mkRAdeqArr ::
+    forall tm.
     foreach (descA :: SysTTyDesc) (descB :: SysTTyDesc) (u :: TTerm) (r :: RTerm) ->
     ( foreach (ux :: TTerm) (rx :: RTerm) ->
       TRel (descToTTy descA) ux ux ->
       RAdeq descA ux rx ->
       RAdeq descB (TApp u ux) (RApp r rx)
     ) ->
-    RAdeq (TDArr descA descB) u r
+    RAdeq (TDArr tm descA descB) u r
 mkRAdeqArr _ _ _ _ f = f
 
 compileEnumAlts ::
@@ -4084,7 +4094,7 @@ checkVMNat (VMNormal desc) = case desc of
     TDEnum _ _ _ -> Nothing
     TDMatch -> Nothing
     TDWrap _ _ _ -> Nothing
-    TDArr _ _ -> Nothing
+    TDArr _ _ _ -> Nothing
     TDBox _ -> Nothing
     TDCoArr _ -> Nothing
     TDCoArrR _ -> Nothing
@@ -4155,12 +4165,14 @@ checkErasedAltDesc _ _ _ = Nothing
 checkWrapAltDesc ::
     foreach (ord :: List SlotTag) (inner :: SysTTyDesc) (descR :: SysTTyDesc) (altDesc :: SysTTyDesc) ->
     Maybe (WrapAltDescOk ord inner descR altDesc)
-checkWrapAltDesc (TagTm : post) inner descR (TDArr inner' after) =
-    case decEqSysTTyDesc inner inner' of
-        Nothing -> Nothing
-        Just Refl -> case checkErasedAltDesc post descR after of
+checkWrapAltDesc (TagTm : post) inner descR (TDArr tm inner' after) =
+    case tm of
+        ModeP -> case decEqSysTTyDesc inner inner' of
             Nothing -> Nothing
-            Just ead -> Just (WADField ead)
+            Just Refl -> case checkErasedAltDesc post descR after of
+                Nothing -> Nothing
+                Just ead -> Just (WADField ead)
+        ModeL -> Nothing
 checkWrapAltDesc (TagTy : rest) inner descR (TDBox body) =
     case checkWrapAltDesc rest inner descR body of
         Just w -> Just (WADBox ITB_Ty w)
@@ -4473,25 +4485,25 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
             Nothing -> Nothing
     EMatch _ -> case dh of
         TyMatch -> Just (MkRecognizedCore TDMatch Refl STF_Match)
-    ELam _ _ a body -> case dh of
+    ELam tm _ a body -> case dh of
         TyLam _ _ dBody _ -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
             Reveal Nothing _ -> Nothing
             Reveal (Just descA) _ -> case typeOfD sig (ETerm a : g) body dBody of
                 Is b -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ETerm a : g) body b dBody of
                     Nothing -> Nothing
                     Just (MkRecognizedCore descB _ coreB) ->
-                        case decEqSkel (descToSkel (TDArr descA descB)) (skel0 sig rt ty) of
-                            Just eqSk -> Just (MkRecognizedCore (TDArr descA descB) eqSk (STF_Lam (Is descA) (Is descB) coreB))
+                        case decEqSkel (descToSkel (TDArr tm descA descB)) (skel0 sig rt ty) of
+                            Just eqSk -> Just (MkRecognizedCore (TDArr tm descA descB) eqSk (STF_Lam (Is descA) (Is descB) coreB))
                             Nothing -> Nothing
-    ELamR _ _ _ a body -> case dh of
+    ELamR tm _ _ a body -> case dh of
         TyLamR _ _ _ dBody -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
             Reveal Nothing _ -> Nothing
             Reveal (Just descA) _ -> case typeOfD sig (ERet a : g) body dBody of
                 Is b -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ERet a : g) body b dBody of
                     Nothing -> Nothing
                     Just (MkRecognizedCore descB _ coreB) ->
-                        case decEqSkel (descToSkel (TDArr descA descB)) (skel0 sig rt ty) of
-                            Just eqSk -> Just (MkRecognizedCore (TDArr descA descB) eqSk (STF_LamR (Is descA) (Is descB) coreB))
+                        case decEqSkel (descToSkel (TDArr tm descA descB)) (skel0 sig rt ty) of
+                            Just eqSk -> Just (MkRecognizedCore (TDArr tm descA descB) eqSk (STF_LamR (Is descA) (Is descB) coreB))
                             Nothing -> Nothing
     ETLam _ k body -> case k of
         KTy kInner -> case dh of
@@ -4669,7 +4681,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                             Just (MkRecognizedCore descR _ coreZ) ->
                                                 case recognizeCore af sig rt tbl ok modes g altS sTy dS of
                                                     Nothing -> Nothing
-                                                    Just (MkRecognizedCore (TDArr (TDNat d') descR') _ coreS) ->
+                                                    Just (MkRecognizedCore (TDArr _ (TDNat d') descR') _ coreS) ->
                                                         case decEqNat d d' of
                                                             No _ -> Nothing
                                                             Yes Refl -> case decEqSysTTyDesc descR descR' of
@@ -4709,7 +4721,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                 )
                         Nothing -> Nothing
                     TDMatch -> Nothing
-                    TDArr _ _ -> Nothing
+                    TDArr _ _ _ -> Nothing
                     TDBox _ -> Nothing
                     TDCoArr _ -> Nothing
                     TDCoArrR _ -> Nothing
@@ -4728,7 +4740,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                             Just (MkRecognizedCore (TDCoArr descR) _ coreZ) ->
                                                 case recognizeCore af sig rt tbl ok modes g altS sTy dS of
                                                     Nothing -> Nothing
-                                                    Just (MkRecognizedCore (TDArr (TDNat d') (TDCoArr descR')) _ coreS) ->
+                                                    Just (MkRecognizedCore (TDArr _ (TDNat d') (TDCoArr descR')) _ coreS) ->
                                                         case decEqNat d d' of
                                                             No _ -> Nothing
                                                             Yes Refl -> case decEqSysTTyDesc descR descR' of
@@ -4756,7 +4768,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                         Reveal (Just descR) eqDesc -> case typeOfD sig g alt dAlt of
                                             Is altTyW -> case recognizeCore af sig rt tbl ok modes g alt altTyW dAlt of
                                                 Nothing -> Nothing
-                                                Just (MkRecognizedCore (TDArr inner' (TDCoArr descR')) _ coreAlt) ->
+                                                Just (MkRecognizedCore (TDArr _ inner' (TDCoArr descR')) _ coreAlt) ->
                                                     case decEqSysTTyDesc inner inner' of
                                                         Nothing -> Nothing
                                                         Just Refl -> case decEqSysTTyDesc descR descR' of
@@ -4772,7 +4784,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                             Nothing -> Nothing
                         Nothing -> Nothing
                     TDMatch -> Nothing
-                    TDArr _ _ -> Nothing
+                    TDArr _ _ _ -> Nothing
                     TDBox _ -> Nothing
                     TDCoArr _ -> Nothing
                     TDCoArrR _ -> Nothing
@@ -4791,7 +4803,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
         True -> case dh of
             TyFix _ dBody -> case checkPrimRecShape body of
                 Nothing -> Nothing
-                Just (PRS_Lam _ _ _ _ _ d _ altZ stepBody) ->
+                Just (PRS_Lam tm1 _ _ _ _ d _ altZ stepBody) ->
                     case dBody of
                         TyLam _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLam _ _ dStep _) AltsNil))) _ ->
                             case reveal (lookupDeclDesc tbl d) of
@@ -4819,17 +4831,17 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                     case decEqSysTTyDesc descRes descRes' of
                                                                         Nothing -> Nothing
                                                                         Just Refl ->
-                                                                            case decEqSkel (descToSkel (TDArr (TDNat d) descRes)) (skel0 sig rt ty) of
+                                                                            case decEqSkel (descToSkel (TDArr tm1 (TDNat d) descRes)) (skel0 sig rt ty) of
                                                                                 Just eqSk ->
                                                                                     Just
                                                                                         ( MkRecognizedCore
-                                                                                            (TDArr (TDNat d) descRes)
+                                                                                            (TDArr tm1 (TDNat d) descRes)
                                                                                             eqSk
                                                                                             (STF_PrimRecNat (Is d) (Is descRes) eqTbl coreZ coreStep)
                                                                                         )
                                                                                 Nothing -> Nothing
                                 _ -> Nothing
-                Just (PRS_LamR _ _ _ _ _ _ _ d _ altZ stepBody) ->
+                Just (PRS_LamR tm1 _ _ _ _ _ _ d _ altZ stepBody) ->
                     case dBody of
                         TyLamR _ _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLamR _ _ _ dStep) AltsNil))) ->
                             case reveal (lookupDeclDesc tbl d) of
@@ -4857,17 +4869,17 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                     case decEqSysTTyDesc descRes descRes' of
                                                                         Nothing -> Nothing
                                                                         Just Refl ->
-                                                                            case decEqSkel (descToSkel (TDArr (TDNat d) descRes)) (skel0 sig rt ty) of
+                                                                            case decEqSkel (descToSkel (TDArr tm1 (TDNat d) descRes)) (skel0 sig rt ty) of
                                                                                 Just eqSk ->
                                                                                     Just
                                                                                         ( MkRecognizedCore
-                                                                                            (TDArr (TDNat d) descRes)
+                                                                                            (TDArr tm1 (TDNat d) descRes)
                                                                                             eqSk
                                                                                             (STF_PrimRecNatLamR (Is d) (Is descRes) eqTbl coreZ coreStep)
                                                                                         )
                                                                                 Nothing -> Nothing
                                 _ -> Nothing
-                Just (PRS_CaseR _ _ _ _ _ _ _ d _ _ _ altZ stepBody) ->
+                Just (PRS_CaseR tm1 _ _ _ _ _ _ d _ _ _ altZ stepBody) ->
                     case dBody of
                         TyLamR _ _ _ (TyCaseR _ _ _ _ _ _ _ (AltsRCons _ _ dZ (AltsRCons _ _ (TyLamR _ _ _ dStep) AltsRNil))) ->
                             case reveal (lookupDeclDesc tbl d) of
@@ -4895,11 +4907,11 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                     case decEqSysTTyDesc descRes descRes' of
                                                                         Nothing -> Nothing
                                                                         Just Refl ->
-                                                                            case decEqSkel (descToSkel (TDArr (TDNat d) descRes)) (skel0 sig rt ty) of
+                                                                            case decEqSkel (descToSkel (TDArr tm1 (TDNat d) descRes)) (skel0 sig rt ty) of
                                                                                 Just eqSk ->
                                                                                     Just
                                                                                         ( MkRecognizedCore
-                                                                                            (TDArr (TDNat d) descRes)
+                                                                                            (TDArr tm1 (TDNat d) descRes)
                                                                                             eqSk
                                                                                             (STF_PrimRecRNat (Is d) (Is descRes) eqTbl coreZ coreStep)
                                                                                         )
@@ -4951,7 +4963,7 @@ recognizeCoreApp af sig rt tbl ok modes g f arg ty (TyApp df dArg) =
         Is fTy -> case typeOfD sig g arg dArg of
             Is aTy -> case recognizeCore af sig rt tbl ok modes g f fTy df of
                 Nothing -> Nothing
-                Just (MkRecognizedCore (TDArr descA descB) _ coreF) ->
+                Just (MkRecognizedCore (TDArr _ descA descB) _ coreF) ->
                     case recognizeCore af sig rt tbl ok modes g arg aTy dArg of
                         Nothing -> Nothing
                         Just (MkRecognizedCore descA' _ coreArg) ->
@@ -4966,7 +4978,7 @@ recognizeCoreApp af sig rt tbl ok modes g f arg ty (TyAppR df dArg) =
         Is fTy -> case typeOfD sig g arg dArg of
             Is aTy -> case recognizeCore af sig rt tbl ok modes g f fTy df of
                 Nothing -> Nothing
-                Just (MkRecognizedCore (TDArr descA descB) _ coreF) ->
+                Just (MkRecognizedCore (TDArr _ descA descB) _ coreF) ->
                     case recognizeCore af sig rt tbl ok modes g arg aTy dArg of
                         Nothing -> Nothing
                         Just (MkRecognizedCore descA' _ coreArg) ->

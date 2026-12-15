@@ -632,7 +632,7 @@ type family RAdeq (desc :: SysTTyDesc) (u :: TTerm) (r :: RTerm) :: Type where
     RAdeq (TDEnum d k ords) u r = EnumAdeq d k ords u r
     RAdeq TDMatch u r = MatchAdeq u r
     RAdeq (TDWrap d ord inner) u r = Both (WrapVal d ord r) (RAdeq inner u (unwrapR ord r))
-    RAdeq (TDArr a b) f r =
+    RAdeq (TDArr _ a b) f r =
         foreach (ux :: TTerm) (rx :: RTerm) ->
         TRel (descToTTy a) ux ux ->
         RAdeq a ux rx ->
@@ -658,7 +658,7 @@ tRelTransfer TDMatch _ _ _ (MkEqNat _ num1 num2) (MkMatchAdeq m num2' steps) =
         Refl -> MkMatchAdeq m num1 steps
 tRelTransfer (TDWrap _ ord inner) u1 u2 r rel (MkBoth wv adInner) =
     MkBoth wv (tRelTransfer inner u1 u2 (unwrapR ord r) rel adInner)
-tRelTransfer (TDArr a b) u1 u2 r rel ad = \ux rx tru adx ->
+tRelTransfer (TDArr _ a b) u1 u2 r rel ad = \ux rx tru adx ->
     tRelTransfer b (TApp u1 ux) (TApp u2 ux) (RApp r rx) (rel ux ux tru) (ad ux rx tru adx)
 tRelTransfer (TDBox b) u1 u2 r rel ad =
     tRelTransfer b (TApp u1 TZ) (TApp u2 TZ) (RUnbox r) (rel TZ TZ tRelZ) ad
@@ -681,7 +681,7 @@ rAdeqRStepBwd (TDWrap _ ord inner) u r1 r2 st (MkBoth (MkWrapVal x oft steps) ad
     MkBoth
         (MkWrapVal x oft (StarStep st steps))
         (rAdeqRStepBwd inner u (unwrapR ord r1) (unwrapR ord r2) (RSCaseScrut st) adInner)
-rAdeqRStepBwd (TDArr a b) f r1 r2 st ad = \ux rx tru adx ->
+rAdeqRStepBwd (TDArr _ a b) f r1 r2 st ad = \ux rx tru adx ->
     rAdeqRStepBwd b (TApp f ux) (RApp r1 rx) (RApp r2 rx) (RSAppL st) (ad ux rx tru adx)
 rAdeqRStepBwd (TDBox b) f r1 r2 st ad =
     rAdeqRStepBwd b (TApp f TZ) (RUnbox r1) (RUnbox r2) (RSUnboxCong st) ad
@@ -717,7 +717,7 @@ rAdeqRStepFwd (TDWrap _ ord inner) u r1 r2 st (MkBoth (MkWrapVal x oft steps) ad
     MkBoth
         (MkWrapVal x oft (rStepFwd st steps (RVCon (oneFieldReady oft))))
         (rAdeqRStepFwd inner u (unwrapR ord r1) (unwrapR ord r2) (RSCaseScrut st) adInner)
-rAdeqRStepFwd (TDArr a b) f r1 r2 st ad = \ux rx tru adx ->
+rAdeqRStepFwd (TDArr _ a b) f r1 r2 st ad = \ux rx tru adx ->
     rAdeqRStepFwd b (TApp f ux) (RApp r1 rx) (RApp r2 rx) (RSAppL st) (ad ux rx tru adx)
 rAdeqRStepFwd (TDBox b) f r1 r2 st ad =
     rAdeqRStepFwd b (TApp f TZ) (RUnbox r1) (RUnbox r2) (RSUnboxCong st) ad
@@ -798,7 +798,7 @@ rAdeqTStepBwd TDMatch _ _ _ st (MkMatchAdeq m num steps) =
     MkMatchAdeq m (numeralPrependStep st num) steps
 rAdeqTStepBwd (TDWrap _ ord inner) u1 u2 r st (MkBoth wv adInner) =
     MkBoth wv (rAdeqTStepBwd inner u1 u2 (unwrapR ord r) st adInner)
-rAdeqTStepBwd (TDArr a b) f1 f2 r st ad = \ux rx tru adx ->
+rAdeqTStepBwd (TDArr _ a b) f1 f2 r st ad = \ux rx tru adx ->
     rAdeqTStepBwd b (TApp f1 ux) (TApp f2 ux) (RApp r rx) (TWStepAppL st) (ad ux rx tru adx)
 rAdeqTStepBwd (TDBox b) f1 f2 r st ad =
     rAdeqTStepBwd b (TApp f1 TZ) (TApp f2 TZ) (RUnbox r) (TWStepAppL st) ad

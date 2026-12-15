@@ -11,9 +11,9 @@ module DHCore.Dep.Logical.FixDataInduction (
     inductDataO,
 ) where
 
-import DHCore.Dep.Logical.NbE (ConVal, InterpFields (..), InterpPos (..), MuData (..))
+import DHCore.Dep.Logical.NbE (ConVal, InterpFields, InterpFieldsM (..), InterpPos, InterpPosM (..), MuData, MuDataM (..))
 import DHCore.Dep.Logical.Neutral (NeVal)
-import qualified DHCore.Dep.Logical.Open.Relation as O
+import DHCore.Dep.Logical.Open.Relation qualified as O
 import DHCore.Dep.Logical.Skeleton (PosCode (..))
 import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
 import DHCore.Dep.Syntax (Expr, RArg, SlotTag, Ty)

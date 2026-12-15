@@ -44,10 +44,13 @@ import DHCore.Dep.Logical.FixNat (
  )
 import DHCore.Dep.Logical.FixNatAct (closeNatFixN)
 import DHCore.Dep.Logical.NbE (
-    CloseSub (..),
+    CloseSub,
+    CloseSubM (..),
     Red0,
-    Red1 (..),
-    SemHit (..),
+    Red1,
+    Red1M (..),
+    SemHit,
+    SemHitM (..),
     SubList (..),
     closeE (..),
     closeEAt (..),

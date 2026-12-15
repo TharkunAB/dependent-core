@@ -9,7 +9,7 @@ import DHCore.Dep.Logical.FixDataApplication (ClosedCall (..))
 import DHCore.Dep.Logical.FixDataSteps (UnfoldedDataFixAt, argsSteps, betaScrutineeAt, bindArg (..))
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt, dataFixAlts (..))
 import DHCore.Dep.Logical.FixDataTrail (PairedTrail, TrailArgsC, TypedTrail (..), trailLambdaC, trailTypingC)
-import DHCore.Dep.Logical.FixNat (skArrs (..))
+import DHCore.Dep.Logical.FixNat (SkelB, skArrs (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB, lamsE (..), lamsLen (..), shiftLamBs (..))
 import DHCore.Dep.Logical.NbE (Red0, SubList (..), closeEAt (..), preserveNcs, red0Expand)
 import DHCore.Dep.Logical.Skeleton (SkelTy)
@@ -32,7 +32,7 @@ type TypedTrailLeafC sig rt sl bs sks skB branch =
 -- | Unfold, bind the scrutinee and use the case proof after trailing applications.
 trailCallC ::
     foreach (sig :: Sig) (rt :: RoleTable) (f :: Expr) (d :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (w :: Expr) ->
-    foreach (sks :: List SkelTy) (skB :: SkelTy) ->
+    foreach (sks :: List SkelB) (skB :: SkelTy) ->
     WfSig sig ->
     PairedTrail (shiftLamBs (Succ Zero) bs) sks ->
     NonCastSteps sig [] f (UnfoldedDataFixAt f tm mp d bs q r alts) ->

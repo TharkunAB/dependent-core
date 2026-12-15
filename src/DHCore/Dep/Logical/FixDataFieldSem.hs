@@ -6,7 +6,7 @@
 module DHCore.Dep.Logical.FixDataFieldSem (OrdinarySlots (..), SlotValues (..), ClosedRelation (..), OpenRelation (..), FieldAt (..), ordinarySlots, closedSlotValues, openSlotValues) where
 
 import DHCore.Dep.Logical.FixDataFields (FieldChoice (..))
-import DHCore.Dep.Logical.NbE (InterpFields (..), Red0, Red0List, fromInterpPos)
+import DHCore.Dep.Logical.NbE (InterpFields, InterpFieldsM (..), Red0, Red0List, fromInterpPos)
 import DHCore.Dep.Logical.Open.Relation qualified as O
 import DHCore.Dep.Logical.Skeleton (SkelTy (..), SlotsCodeMatch (..), declBases (..), instOpenSkels (..), skel0 (..))
 import DHCore.Dep.Sig (RoleTable, Sig, Slot (..))
