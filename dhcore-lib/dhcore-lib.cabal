@@ -90,6 +90,7 @@ library
     Data.Transformer.Number.Dependent
     Data.Transformer.RASP.Dependent
     Data.Transformer.Rasp.Dependent
+    Data.Transformer.RASP.Tracr.Dependent
 
   hs-source-dirs: src
   default-language: GHC2024
