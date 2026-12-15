@@ -178,6 +178,9 @@ if [[ -n "$HS_FILE" ]]; then
   for d in "${INC_DIRS[@]}"; do
     EXPORT_FLAGS+=(-I "$d")
   done
+  if [[ -d "${DHCORE_LIB:-$ROOT/dhcore-lib/src}" ]]; then
+    EXPORT_FLAGS+=(-I "${DHCORE_LIB:-$ROOT/dhcore-lib/src}")
+  fi
   for d in "${DEPENDENT_BASE:-$DEPENDENT_LIBRARIES/dependent-base/src}" \
            "${DEPENDENT_MATH:-$DEPENDENT_LIBRARIES/dependent-math/src}" \
            "${DEPENDENT_CONTAINERS:-$DEPENDENT_LIBRARIES/dependent-containers/src}" \
@@ -187,9 +190,6 @@ if [[ -n "$HS_FILE" ]]; then
       EXPORT_FLAGS+=(-I "$d")
     fi
   done
-  if [[ -d "${DHCORE_LIB:-$ROOT/dhcore-lib/src}" ]]; then
-    EXPORT_FLAGS+=(-I "${DHCORE_LIB:-$ROOT/dhcore-lib/src}")
-  fi
   if [[ -d "$ROOT/src" ]]; then
     EXPORT_FLAGS+=(-I "$ROOT/src")
   fi

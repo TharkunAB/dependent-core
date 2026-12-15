@@ -108,8 +108,8 @@ publish_job_cache() {
   fi
 }
 
-include_flags=(-I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS"
-  -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src")
+include_flags=(-I "$DHCORE_LIB" -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH"
+  -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src")
 vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
 avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"

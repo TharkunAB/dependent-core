@@ -504,10 +504,12 @@ check_dep_eq() {
     grep -q "^OK   mkBoxedEqType " <<<"$depeq" &&
     grep -q "^OK   boxedEqAtType " <<<"$depeq" &&
     grep -q "^28 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
-    { [[ "$fast_mode" -eq 1 ]] || grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; }; then
+    grep -q ' 0 accepted,' <<<"$depeq" &&
+    ! grep -Eq '[1-9][0-9]* accepted,' <<<"$depeq" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(29|31) checked, 0 failed, 0 outside the subset" <<<"$depeq"; }; then
     echo "PASS DepEq.hs"
   else
-    echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 at -O1/-O2 in the subset"
+    echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 or 31 at -O1/-O2 in the subset"
     exit 1
   fi
 }
@@ -1414,7 +1416,7 @@ check_dep_index_alias() {
   for lvl in $(ex_opts 0 2); do
     alias_out=$(run_dep_example "$ROOT/importer/examples/DepIndexAlias.hs" "$lvl") || { echo "$alias_out"; exit 1; }
     echo "$alias_out"
-    grep -Eq '^(9|10) checked, 0 failed, 0 outside the subset' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs at -O$lvl"; exit 1; }
+    grep -Eq '^(9|10|11) checked, 0 failed, 0 outside the subset' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs at -O$lvl"; exit 1; }
     grep -q ' 0 accepted,' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs mutate at -O$lvl"; exit 1; }
     for name in cmpOrdW transOrd mergeGHeap testAlias testMerge; do
       grep -q "^OK   $name ::" <<<"$alias_out" || { echo "FAIL DepIndexAlias.$name at -O$lvl"; exit 1; }
@@ -2490,7 +2492,7 @@ check_ohs_context_slots() {
   local dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
   local dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   local dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
-  local includes=("$dep_base" "$dep_math" "$dep_trans" "$DHCORE_LIB" "$ROOT/src")
+  local includes=("$DHCORE_LIB" "$dep_base" "$dep_math" "$dep_trans" "$ROOT/src")
   local include_flags=() include
   for include in "${includes[@]}"; do include_flags+=(-I "$include"); done
   mkdir -p "$cell" "$native"
@@ -2552,7 +2554,7 @@ check_iota_emit() {
   iota_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   iota_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
   "$build_dir/dhcore-export" \
-    -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
+    -I "$DHCORE_LIB" -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/iota-emit/hi" 0 \
     "$ROOT/src/DHCore/Check.hs" "$build_dir/iota-emit/DHCore.Check.ohs" >/dev/null
   DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
@@ -3354,12 +3356,12 @@ check_lfdag_boot() {
   boot_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   boot_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
   "$build_dir/dhcore-export" \
-    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
+    -I "$DHCORE_LIB" -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
     "$boot_dep_math/Data/Logic/LF/Dag/Dependent.hs" "$build_dir/lfdag-boot/LFDagSyntax.ohs" >/dev/null
   "$build_dir/dhcore-export" \
     --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
-    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
+    -I "$DHCORE_LIB" -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
     "$ROOT/importer/examples/DepLFDagBoot.hs" "$build_dir/lfdag-boot/DepLFDagBoot.ohs" >/dev/null
   "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/lfdag-boot/deptag-out" 0 \
