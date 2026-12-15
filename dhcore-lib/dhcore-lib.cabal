@@ -20,9 +20,12 @@ library
     Data.Algebra.Combinatory.Density.Dependent
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.Iota.Dependent
+    Data.Algebra.Combinatory.Linear.Dependent
+    Data.Algebra.Combinatory.Linear.Syntax.Dependent
     Data.Algebra.Combinatory.Lowering.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
     Data.Algebra.Combinatory.Term.Dependent
+    Data.Algebra.Semiring.Dependent
     Data.Category.Slice.Rel.Adjunction.Dependent
     Data.Category.Slice.Rel.Bare.Dependent
     Data.Category.Slice.Rel.Composite.Dependent
@@ -46,6 +49,8 @@ library
     Data.Category.Tripos.Topos.Dependent
     Data.Category.Tripos.Topos.Limits.Dependent
     Data.Lambda.Scott.Dependent
+    Data.Matrix.Semiring.Dependent
+    Data.Matrix.Semiring.Ops.Dependent
     Data.Realizability.Assembly.CwF.Dependent
     Data.Realizability.Assembly.Dependent
     Data.Realizability.Assembly.Exponential.Dependent

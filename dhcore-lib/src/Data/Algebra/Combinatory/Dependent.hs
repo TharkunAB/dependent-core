@@ -145,9 +145,16 @@ We expect these to move upstream:
     verified transformer compilation modules (@Data.Transformer.*@): the
     difference-integer representation may belong in dependent-base next to
     @Data.Nat.Dependent@.
-  * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
-    affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
-    and semirings with matrices indexed by their dimensions.
+  * @Data.Algebra.Combinatory.Linear.Syntax.Dependent@,
+    @Data.Algebra.Combinatory.Linear.Dependent@,
+    @Data.Algebra.Semiring.Dependent@, @Data.Matrix.Semiring.Ops.Dependent@,
+    and @Data.Matrix.Semiring.Dependent@ (14h): linear (@BCI@), affine
+    (@BCK@), relevant (@BCIW@), and exponential linear combinatory algebras
+    after Abramsky, Haghverdi, and Scott (MSCS 2002) with Girard's Kleisli
+    construction ('expLinearToCA'), the 3-element multiplicity semiring
+    'MultGrade' with 'natToGradeHom', and dimension-indexed matrices over any
+    verified semiring with associative multiplication, identity, transpose
+    involution, @(A * B)^T = B^T * A^T@, and square matrix semiring instances.
 
 Already upstreamed to @dependent-math >= 0.4.1.0@ (34 modules plus
 @leMinGlb@ in @Data.Category.Limits.Dependent@ and @DichR@/@dichR@ in
